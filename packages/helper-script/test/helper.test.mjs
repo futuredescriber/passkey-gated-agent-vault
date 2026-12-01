@@ -123,8 +123,8 @@ test('only a finalized "found" enters the queue, and only if every source agrees
   refundedItem.transactions.push(refundedItem.f.transfer(sniper, 102, 0n, X));
   const good = makeItem();
   const cases = {
-    'nothing sent': [makeItem({ amount: 0n }), /enough/],
-    'too little': [makeItem({ amount: X - 1n }), /enough/],
+    'nothing sent': [makeItem({ amount: 0n }), /large enough.*do not send again/],
+    'too little': [makeItem({ amount: X - 1n }), /large enough.*do not send again/],
     'refunded, then X again (focus 3)': [refundedItem, /taken out/],
     'the backup wallet sent first': [makeItem({ from: backup }), /cannot be the creator/],
     'the agent sent first': [makeItem({ from: agent }), /cannot be the creator/],

@@ -209,7 +209,14 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
     slot: 777, vaultRent: RENT(V.VAULT_LEN), tokenRent: RENT(165), upgradeAuthority: AGENT,
     left: V.X - RENT(V.VAULT_LEN) - RENT(165) - V.DEFAULT_AGENT_FEE - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION,
   });
-  for (const [m, p] of fake.calls.filter(([x]) => x === 'getMultipleAccounts' || x === 'getMinimumBalanceForRentExemption')) assert.equal(p.at(-1).commitment, 'finalized', m);
+  // Everything that could let the address be shown is finalized. Newer reads only look for activity, first and last.
+  const reads = fake.calls.filter(([m]) => m !== 'getGenesisHash' && m !== 'getFirstAvailableBlock').map(([m, p]) => `${m} ${p.at(-1).commitment}`);
+  const activity = ['getMultipleAccounts processed', 'getSignaturesForAddress confirmed', 'getSignaturesForAddress confirmed'];
+  assert.deepEqual(reads.slice(0, 3), activity);
+  assert.deepEqual(reads.slice(-3), activity);
+  assert.ok(reads.slice(3, -3).every((r) => r.endsWith(' finalized')), reads.join());
+  const last = fake.calls.filter(([m, p]) => m !== 'getGenesisHash' && ['processed', 'confirmed'].includes(p?.at(-1)?.commitment)).slice(-3);
+  for (const [, p] of last) assert.equal(p.at(-1).minContextSlot, 777, 'at least as new as the finalized reads');
 });
 
 test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
@@ -244,11 +251,40 @@ test('before a deposit: the wrong network, a missing program, or a used address 
   for (const which of ['vault', 'deposit']) {
     const used = ready();
     used.fake.accounts[used.s[which]] = account(SYSTEM, undefined, 1);
-    await assert.rejects(used.check(), /already been used/, which);
+    await assert.rejects(used.check(), /already happened.*do not send again/, which);
     // Emptied again, so only its history shows it.
     const emptied = ready();
     emptied.fake.getSignaturesForAddress = (a) => (a === emptied.s[which] ? [{ signature: 'x' }] : []);
-    await assert.rejects(emptied.check(), /already been used/, which);
+    await assert.rejects(emptied.check(), /already happened.*do not send again/, which);
+  }
+  // A transfer that is not final yet, at either address, seen first or only at the end.
+  for (const which of ['vault', 'deposit']) for (const from of [1, 2]) {
+    let reads = 0;
+    const processed = ready({ fake: { override: async (m, p, next) => {
+      const r = await next();
+      if (m === 'getMultipleAccounts' && p[1].commitment === 'processed' && ++reads >= from) r.value[['vault', 'deposit'].indexOf(which)] = account(SYSTEM, undefined, 1);
+      return r;
+    } } });
+    await assert.rejects(processed.check(), /already happened.*do not send again/, `${which}, processed, read ${from}`);
+    let lists = 0;
+    const confirmed = ready({ fake: { override: async (m, p, next) => {
+      if (m !== 'getSignaturesForAddress' || p[1].commitment !== 'confirmed' || p[0] !== confirmed.s[which] || ++lists < from) return next();
+      return [{ signature: 'x', slot: 1, err: null, confirmationStatus: 'confirmed' }];
+    } } });
+    await assert.rejects(confirmed.check(), /already happened.*do not send again/, `${which}, confirmed, read ${from}`);
+  }
+  // If it is pending, that is the reason given, not one that says to make a new setup.
+  const both = ready({ fake: { override: async (m, p, next) => {
+    const r = await next();
+    if (m === 'getMultipleAccounts' && p[1].commitment === 'processed') r.value[1] = account(SYSTEM, undefined, 60_000_000);
+    return m === 'getMinimumBalanceForRentExemption' ? 60_000_000 : r;
+  } } });
+  await assert.rejects(both.check(), (e) => /already happened/.test(e.message) && !/new setup/.test(e.message));
+  for (const [method, commitment] of [['getMultipleAccounts', 'processed'], ['getSignaturesForAddress', 'confirmed']]) {
+    for (const answer of [() => Promise.reject(new Error('down')), async () => null, async () => ({}), async () => 'x']) {
+      const r = ready({ fake: { override: (m, p, next) => (m === method && p[1].commitment === commitment ? answer() : next()) } });
+      await assert.rejects(r.check(), undefined, `${method} at ${commitment}`);
+    }
   }
   // Whatever cannot be read, there is no address.
   for (const method of ['getGenesisHash', 'getMultipleAccounts', 'getMinimumBalanceForRentExemption', 'getSignaturesForAddress', 'getFirstAvailableBlock']) {

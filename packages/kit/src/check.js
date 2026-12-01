@@ -5,7 +5,7 @@
 import * as V from '../../vault-client/src/index.js';
 import { readFirstSender } from './history.js';
 import { WrongNetwork, checkNetwork, plain } from './rpc.js';
-import { forbiddenCreators, readSetup, sol } from './setup.js';
+import { WAIT, forbiddenCreators, readSetup, sol } from './setup.js';
 
 const { vault: AT, sleeve: SLEEVE } = V.OFFSETS;
 
@@ -95,14 +95,15 @@ function exitAllowed(v, exit) {
  *   backup wallet was tested.
  * - "stop": something is wrong. Send nothing and confirm nothing.
  *
- * `creator` is the wallet saved in the vault, and is null unless the state is
- * "opened" or "confirmed". `deposit` is the deposit address, and is null until
- * the network has been checked, and for "stop". `firstSender` is what the
- * history shows, and is null if it was not read.
+ * `creator` is the wallet saved in the vault, and `deposit` is the deposit
+ * address. Both are null unless the state is "opened" or "confirmed". While
+ * waiting, a transfer may be on its way, so nothing here gives the address or
+ * says that nothing was sent. `firstSender` is what the finalized history
+ * shows, and is null if it was not read.
  */
 export async function checkVault({ rpc, setup, expectedHelper }, options) {
   const out = { state: 'waiting', creator: null, deposit: null, reasons: [], otherSenders: [], exits: [], firstSender: null };
-  const end = (state, ...reasons) => ({ ...out, ...(state === 'stop' ? { deposit: null } : {}), state, reasons });
+  const end = (state, ...reasons) => ({ ...out, state, reasons });
   let s;
   try {
     s = readSetup({ programId: setup.programId, helper: expectedHelper, bytes: setup.bytes });
@@ -115,8 +116,6 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
   } catch (e) {
     return end(e instanceof WrongNetwork ? 'stop' : 'waiting', plain(e.message));
   }
-  out.deposit = s.deposit;
-
   const history = await readFirstSender(rpc, { programId: s.programId, vault: s.vault, deposit: s.deposit, setup: s.bytes, historyFrom: setup.historyFrom, minimum: V.X }, options);
   const { result, vault: account, opening } = history;
   if (account === undefined) return end('waiting', history.reason);
@@ -141,8 +140,8 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
   if (v === null) {
     if (!found) {
       return end('waiting', history.balance === 0n
-        ? 'nothing has been sent yet'
-        : `the deposit address holds ${sol(history.balance)}, but no single ordinary transfer of at least ${sol(V.X)} has arrived. The backup wallet can take it back with "refund"`);
+        ? `No final transfer has been seen. ${WAIT}`
+        : `the deposit address holds ${sol(history.balance)}, but no single ordinary transfer of at least ${sol(V.X)} is final yet. ${WAIT} Once you are sure that nothing more is on its way, the backup wallet can take the money back with "refund"`);
     }
     if (forbiddenCreators(s).includes(found.creator)) {
       return end('stop', `the first transfer came from ${found.creator}, which cannot be the creator, so the vault can never open. The backup wallet can take the money back with "refund"`);
@@ -154,7 +153,7 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
 
   const active = out.exits.find((e) => e.state === 'active');
   if (!v.creatorConfirmed && active) return end('stop', `an exit to ${active.destination} is in effect, so the creator can no longer be confirmed`);
-  out.creator = v.creatorWallet;
+  Object.assign(out, { creator: v.creatorWallet, deposit: s.deposit });
   const reasons = [];
   if (active) reasons.push(`an exit to ${active.destination} is in effect. Do not send more money`);
   for (const e of out.exits.filter((x) => x.state === 'pending')) {

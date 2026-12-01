@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as V from '../../vault-client/src/index.js';
-import { LocalNetwork, sleep, transfer, until } from './local-network.mjs';
+import { LocalNetwork, assignToSystem, sleep, transfer, until } from './local-network.mjs';
 
 const I = V.instructions;
 const { X } = V;
@@ -184,6 +184,80 @@ test('a pending recovery exit is shown with its deadline, and confirming clears 
   await net.send(await net.decide(owner, checked.creator, 'confirm'), net.payer);
   assert.deepEqual((await net.status(owner, 'confirmed')).exits, []);
   assert.equal((await net.vault(s)).recoveryExitAt, 0n);
+});
+
+// ---------------------------------------------------------------- a stranger's harmless transactions, and transfers that are not final
+
+test('[stranger] unsigned Assigns before and after the first transfer, final before the helper looks: it still opens', async () => {
+  const helper = await net.startHelper();
+  const owner = await net.owner();
+  const { s, wallet } = owner;
+  const stranger = await net.wallet('stranger');
+  await net.send([assignToSystem(s.deposit)], stranger);
+  await pay(wallet, s.deposit);
+  await net.finalized(await net.send([assignToSystem(s.deposit)], stranger));
+  const history = await net.rpc('getSignaturesForAddress', [s.deposit, { commitment: 'finalized' }]);
+  assert.deepEqual(history.map((e) => e.err), [null, null, null]);
+  const checked = await net.status(owner, ['opened', 'stop'], { helper });
+  assert.deepEqual([checked.state, checked.creator, checked.otherSenders], ['opened', wallet.address, []], checked.reasons.join());
+  await net.openedOnce(s, wallet.address);
+});
+
+test('[simulated: when the Assign lands] [stranger] an unsigned Assign after the helper\'s check, before its opening: the kit still accepts the vault', async () => {
+  const owner = await net.owner();
+  const { s, wallet } = owner;
+  const stranger = await net.wallet('stranger');
+  let assigned = null;
+  const url = await net.proxy(async (method, params, forward) => {
+    // The helper has finished checking, and has signed. The Assign is real. Only its timing is arranged.
+    if (method === 'sendTransaction' && !assigned) assigned = await net.send([assignToSystem(s.deposit)], stranger);
+    return forward();
+  });
+  const helper = await net.startHelper({ rpc: [url] });
+  await pay(wallet, s.deposit);
+  const checked = await net.status(owner, ['opened', 'stop'], { helper });
+  assert.deepEqual([checked.state, checked.creator], ['opened', wallet.address], checked.reasons.join());
+  const order = (await net.rpc('getSignaturesForAddress', [s.deposit, { commitment: 'finalized' }])).map((e) => e.signature);
+  const [open] = await net.helperTransactions(s);
+  assert.deepEqual(order.slice(0, 2), [open.transaction.signatures[0], assigned], 'the Assign is the last transaction before the opening');
+  await net.openedOnce(s, wallet.address);
+  await net.send(await net.decide(owner, checked.creator, 'confirm'), net.payer);
+  assert.equal((await net.status(owner, ['confirmed', 'stop'])).state, 'confirmed');
+});
+
+test('[pending] while a transfer is not final, nothing shows the address, says that nothing was sent, or makes another setup', async () => {
+  const helper = await net.startHelper();
+  const owner = await net.owner();
+  const { s, wallet, backup, home } = owner;
+  const stated = '--i-have-not-sent-anything';
+  // Before sending, only the owner's statement shows it again.
+  assert.equal((await net.kit(home, ['status'])).deposit, null);
+  assert.equal((await net.kit(home, ['status', stated])).deposit, s.deposit);
+  assert.match((await net.kit(home, owner.setupArgs())).error, /do not send again/);
+
+  const signature = await pay(wallet, s.deposit);
+  const answers = [];
+  for (const args of [['status'], ['status', stated], ['links'], ['refund', '--backup-keypair', backup.file], [...owner.setupArgs(), stated]]) {
+    answers.push([args.slice(0, 1).concat(args.includes(stated) ? stated : []).join(' '), await net.kit(home, args)]);
+  }
+  const { value: [status] } = await net.rpc('getSignatureStatuses', [[signature]]);
+  assert.equal(status.confirmationStatus, 'confirmed', 'the transfer was still not final after every command');
+  for (const [name, answer] of answers) {
+    const text = JSON.stringify(answer);
+    assert.ok(!text.includes(s.deposit), name);
+    assert.doesNotMatch(text, /nothing (has been|was) sent|Send about/i, name);
+    assert.match(text, /do not send (again|more)/i, name);
+  }
+  for (const [, answer] of answers.slice(0, 2)) {
+    assert.deepEqual([answer.state, answer.deposit], ['waiting', null]);
+    assert.match(answer.reasons.join(), /already happened/);
+  }
+  assert.match(answers.at(-1)[1].error, /earlier setup has money/);
+
+  const checked = await net.status(owner, 'opened', { helper });
+  assert.equal(checked.creator, wallet.address);
+  await net.openedOnce(s, wallet.address);
+  assert.ok((await net.kit(home, owner.setupArgs())).deposit, 'once its vault is open, another setup is fine');
 });
 
 // ---------------------------------------------------------------- Review Focus 4

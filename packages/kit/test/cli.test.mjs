@@ -11,7 +11,7 @@ import * as V from '../../vault-client/src/index.js';
 import { createKeyFile, readKeyFile } from '../src/keys.js';
 import { parseRecord, readSetup } from '../src/setup.js';
 import { FakeRpc, SYSTEM, account, address, signature } from './fake-rpc.mjs';
-import { CODE, KEYS } from './sample.mjs';
+import { CODE, KEYS, fixture } from './sample.mjs';
 import { mode, tempDir } from './temp.mjs';
 
 const BIN = path.resolve(import.meta.dirname, '../bin/agent-vault.mjs');
@@ -79,9 +79,12 @@ function run(args, { env = {}, pty, input } = {}) {
 const home = () => ({ AGENT_VAULT_HOME: tempDir(), AGENT_VAULT_TEST: '1' });
 const common = (n) => ['--program-id', PROGRAM, '--helper', helper, '--network', NETWORK, '--rpc', n.rpc];
 const setupArgs = (n, copy, more = []) => ['setup', '--agent-pubkey', agent, '--passkey-code', CODE, '--copy', copy, ...common(n), ...more];
-async function makeSetup(n, env) {
+/** The flag for --json that says nothing was sent. At a terminal, the owner types SAYS instead. */
+const STATED = '--i-have-not-sent-anything';
+const SAYS = 'I have not sent anything';
+async function makeSetup(n, env, more = []) {
   const copy = tempDir();
-  const r = await run([...setupArgs(n, copy, ['--backup', backup]), '--json'], { env });
+  const r = await run([...setupArgs(n, copy, ['--backup', backup, ...more]), '--json'], { env });
   assert.equal(r.code, 0, r.out + r.err);
   const result = r.json();
   return { ...result, s: readSetup({ ...parseRecord(fs.readFileSync(result.setupFile, 'utf8')) }) };
@@ -130,7 +133,8 @@ test('setup: nothing but the agent\'s public key is needed; both files are saved
   assert.match(instructions.join('\n'), SOL_ONLY);
   assert.equal(parseRecord(fs.readFileSync(setupFile, 'utf8')).historyFrom, n.fake.slot);
   // The text version says the same.
-  const text = await run(setupArgs(n, tempDir(), ['--backup', backup]), { env });
+  assert.match(instructions.join('\n'), /Send only once.*do not send again/);
+  const text = await run(setupArgs(n, tempDir(), ['--backup', backup]), { env: home() });
   assert.match(text.out, SEND);
   assert.match(text.out, SOL_ONLY);
   assert.match(text.out, /NEVER TRADE/);
@@ -235,8 +239,213 @@ test('setup: if the check fails after saving, no address is shown until status p
   const [file] = fs.readdirSync(path.join(env.AGENT_VAULT_HOME, 'setups'));
   const s = readSetup(parseRecord(fs.readFileSync(path.join(env.AGENT_VAULT_HOME, 'setups', file), 'utf8')));
   assert.ok(!r.out.includes(s.deposit));
-  const status = await run(['status', '--rpc', n.rpc, '--json'], { env });
+  const status = await run(['status', '--rpc', n.rpc, '--json', STATED], { env });
   assert.equal(status.json().deposit, s.deposit);
+});
+
+// ---------------------------------------------------------------- never send twice
+
+/** No address, no invitation to send, and no claim that nothing was sent. Says to wait. */
+function withheld(r, deposit, label) {
+  assert.ok(!(r.out + r.err).includes(deposit), `${label}: the address`);
+  assert.doesNotMatch(r.out + r.err, SEND, label);
+  assert.doesNotMatch(r.out + r.err, /nothing (has been|was) sent/i, label);
+  assert.match(r.out, /do not send again/i, label);
+}
+/** One setup, with every way to ask for its address: plain, as text, and with the statement both ways. */
+async function waitingSetup() {
+  const n = await network();
+  const env = home();
+  const made = await makeSetup(n, env);
+  const base = ['status', '--rpc', n.rpc];
+  return {
+    n, env, ...made, base,
+    ways: {
+      json: () => run([...base, '--json'], { env }),
+      text: () => run(base, { env }),
+      'json, stated': () => run([...base, '--json', STATED], { env }),
+      'at the terminal': () => run([...base, '--show-address'], { env, pty: [['Type exactly', SAYS]] }),
+    },
+  };
+}
+const PENDING = {
+  'the deposit address has a processed balance': (s) => async (m, p, next) => {
+    const r = await next();
+    if (m === 'getMultipleAccounts' && p[1].commitment === 'processed' && p[0].includes(s.deposit)) r.value[p[0].indexOf(s.deposit)] = account(SYSTEM, undefined, Number(V.X));
+    return r;
+  },
+  'the deposit address has a confirmed transaction': (s) => (m, p, next) => (m === 'getSignaturesForAddress' && p[0] === s.deposit && p[1].commitment === 'confirmed'
+    ? [{ signature: signature('pending'), slot: 1, err: null, confirmationStatus: 'confirmed' }] : next()),
+  'the vault address has a processed balance': (s) => async (m, p, next) => {
+    const r = await next();
+    if (m === 'getMultipleAccounts' && p[1].commitment === 'processed' && p[0].includes(s.vault)) r.value[p[0].indexOf(s.vault)] = account(SYSTEM, undefined, 1);
+    return r;
+  },
+};
+
+test('[pending] a transfer that is not final yet is never "nothing sent", and the address is never shown, even if the owner says nothing was sent', async () => {
+  const w = await waitingSetup();
+  for (const [name, pending] of Object.entries(PENDING)) {
+    w.n.fake.override = pending(w.s);
+    for (const [way, ask] of Object.entries(w.ways)) {
+      const r = await ask();
+      withheld(r, w.deposit, `${name}, ${way}`);
+      assert.match(r.out, /already happened/, `${name}, ${way}`);
+      assert.ok(!r.err.includes('Type exactly'), 'there is nothing to ask');
+      if (way.startsWith('json')) assert.deepEqual([r.json().state, r.json().deposit], ['waiting', null]);
+    }
+  }
+});
+
+test('[pending] if a newer read fails or makes no sense, the address is not shown', async () => {
+  const w = await waitingSetup();
+  for (const [method, commitment] of [['getMultipleAccounts', 'processed'], ['getSignaturesForAddress', 'confirmed']]) {
+    for (const answer of [() => Promise.reject(new Error('down')), () => null, () => ({})]) {
+      w.n.fake.override = (m, p, next) => (m === method && p[1].commitment === commitment ? answer() : next());
+      for (const way of ['json', 'json, stated', 'at the terminal']) withheld(await w.ways[way](), w.deposit, `${method} ${answer}, ${way}`);
+    }
+  }
+  // Nor if nothing can be read at all.
+  w.n.fake.override = () => Promise.reject(new Error('down'));
+  for (const way of Object.keys(w.ways).slice(0, 3)) withheld(await w.ways[way](), w.deposit, way);
+});
+
+test('[pending] "not seen" is not proof: without the owner\'s statement, no address, and the owner is told to wait', async () => {
+  const w = await waitingSetup();
+  for (const way of ['json', 'text']) {
+    const r = await w.ways[way]();
+    withheld(r, w.deposit, way);
+    assert.match(r.out, /No final transfer has been seen/i);
+    assert.match(r.out, /not seeing one proves nothing/);
+  }
+  assert.match((await w.ways.text()).out, /only if you have not sent anything.*--show-address/i);
+  assert.match((await w.ways.json()).out, new RegExp(`only if.*not sent anything.*${STATED}`, 'i'));
+});
+
+test('[pending] only the exact statement shows the address: no default, empty answer, closed prompt or other text counts', async () => {
+  const w = await waitingSetup();
+  for (const way of ['json, stated', 'at the terminal']) {
+    const r = await w.ways[way]();
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes(w.deposit), way);
+    assert.match(r.out, SEND);
+    assert.match(r.out, SOL_ONLY);
+    assert.match(r.out, /Send only once.*do not send again/);
+  }
+  for (const answer of ['', ' ', 'yes', 'y', 'YES', SAYS.toLowerCase(), `${SAYS}.`, `${SAYS} yet`, '\u0004']) {
+    const r = await run([...w.base, '--show-address'], { env: w.env, pty: [['Type exactly', answer]] });
+    withheld(r, w.deposit, JSON.stringify(answer));
+    assert.match(r.err, /Type exactly/, 'the question was asked');
+  }
+  // Standard input and a missing terminal cannot answer.
+  withheld(await run([...w.base, '--show-address'], { env: w.env, input: `${SAYS}\n` }), w.deposit, 'no terminal');
+  // Each way has its own form, and nothing else is taken as the statement.
+  for (const args of [[STATED], ['--show-address', STATED], ['--json', '--show-address'], ['--json', `${STATED}=true`], ['--json', `${STATED}=false`], ['--json', STATED, 'no'], ['--json', '--yes']]) {
+    const r = await run([...w.base, ...args], { env: w.env, pty: undefined, input: `${SAYS}\n` });
+    assert.equal(r.code, 1, args.join(' '));
+    assert.ok(!(r.out + r.err).includes(w.deposit), args.join(' '));
+  }
+});
+
+test('[pending] a transfer that appears while the owner answers still hides the address', async () => {
+  const w = await waitingSetup();
+  for (const [name, pending] of Object.entries(PENDING)) {
+    const late = pending(w.s);
+    let asked = 0;
+    // The first full check (its two newer reads) sees nothing. The one after the answer does.
+    w.n.fake.override = (m, p, next) => {
+      if (m === 'getMultipleAccounts' && p[1].commitment === 'processed') asked += 1;
+      return asked > 2 ? late(m, p, next) : next();
+    };
+    const r = await w.ways['at the terminal']();
+    assert.match(r.err, /Type exactly/, name);
+    withheld(r, w.deposit, name);
+  }
+});
+
+test('[pending] setup again: refused while an earlier address has money or cannot be checked, whatever the owner says', async () => {
+  const w = await waitingSetup();
+  const again = (more = []) => run([...setupArgs(w.n, tempDir(), ['--backup', backup, ...more]), '--json'], { env: w.env });
+  const files = () => fs.readdirSync(path.join(w.env.AGENT_VAULT_HOME, 'setups')).length;
+  const refused = async (reason, label) => {
+    for (const more of [[], [STATED]]) {
+      const r = await again(more);
+      assert.equal(r.code, 1, label);
+      assert.match(r.json().error, reason, label);
+      assert.ok(!r.out.includes('deposit"'), label);
+    }
+    assert.equal(files(), 1, label);
+  };
+  w.n.fake.override = PENDING['the deposit address has a processed balance'](w.s);
+  await refused(/do not send again.*status --setup/s, 'a pending transfer');
+  for (const answer of [() => Promise.reject(new Error('down')), () => null]) {
+    w.n.fake.override = (m, p, next) => (m === 'getMultipleAccounts' && p[1].commitment === 'processed' ? answer() : next());
+    await refused(/earlier setup could not be checked.*do not send again/s, `${answer}`);
+  }
+  // A final transfer that the helper has not used yet.
+  w.n.use({ depositAddress: w.s.deposit, transactions: [transfer(w.s, owner)] });
+  await refused(/do not send again.*status --setup/s, 'a final transfer');
+});
+
+test('[pending] setup again: needs the same statement unless every earlier setup is finished', async () => {
+  const w = await waitingSetup();
+  const again = (more = [], n = w.n, env = w.env) => run([...setupArgs(n, tempDir(), ['--backup', backup, ...more]), '--json'], { env });
+  let r = await again();
+  assert.equal(r.code, 1);
+  assert.match(r.json().error, new RegExp(`do not send again.*${STATED}`, 'is'));
+  assert.equal((await again([STATED])).code, 0);
+
+  // At the terminal, the statement is typed first. Anything else stops it, with nothing saved.
+  const fresh = await waitingSetup();
+  const env = { AGENT_VAULT_HOME: fresh.env.AGENT_VAULT_HOME };
+  const args = () => setupArgs(fresh.n, tempDir());
+  const rest = [['Backup wallet', backup], ['again', backup], ['Type yes', 'yes']];
+  for (const answer of ['', 'yes', '\u0004']) {
+    r = await run(args(), { env, pty: [['Type exactly', answer]] });
+    assert.equal(r.code, 1, JSON.stringify(answer));
+    assert.equal(fs.readdirSync(path.join(env.AGENT_VAULT_HOME, 'setups')).length, 1);
+  }
+  r = await run(args(), { env, pty: [['Type exactly', SAYS], ...rest] });
+  assert.equal(r.code, 0, r.out + r.err);
+
+  // An open vault, or a refund, finishes a setup: nothing more needs to be said.
+  for (const finished of ['refunded', 'opened']) {
+    const f = await waitingSetup();
+    const first = transfer(f.s, owner);
+    const { vaultData, opening } = fixture(f.s);
+    if (finished === 'refunded') {
+      const refund = {
+        ...first, signature: signature('refund'), slot: 101, signers: [backup], accounts: [backup, f.s.deposit, PROGRAM, SYSTEM],
+        instructions: [{ program: PROGRAM, accounts: [backup, f.s.deposit], data: '16' }],
+        innerInstructions: [{ outer: 0, program: SYSTEM, accounts: [f.s.deposit, backup], data: first.instructions[0].data }], balanceBefore: String(V.X), balanceAfter: '0',
+      };
+      f.n.use({ depositAddress: f.s.deposit, transactions: [first, refund] });
+    } else {
+      f.n.use({ depositAddress: f.s.deposit, transactions: [first, opening(105, V.X)], accounts: { [f.s.vault]: account(PROGRAM, vaultData()) } });
+    }
+    assert.equal((await again([], f.n, f.env)).code, 0, finished);
+  }
+  // A saved file that cannot be read, or one for another network, cannot be ruled out.
+  const damaged = home();
+  fs.mkdirSync(path.join(damaged.AGENT_VAULT_HOME, 'setups'), { mode: 0o700 });
+  fs.writeFileSync(path.join(damaged.AGENT_VAULT_HOME, 'setups', 'x.json'), '{', { mode: 0o600 });
+  const n = await network();
+  assert.match((await again([], n, damaged)).json().error, /do not send again/i);
+  assert.equal((await again([STATED], n, damaged)).code, 0);
+});
+
+test('[pending] setup again: money that arrives while the owner answers stops it before anything is saved', async () => {
+  const w = await waitingSetup();
+  const late = PENDING['the deposit address has a processed balance'](w.s);
+  let reads = 0;
+  w.n.fake.override = (m, p, next) => {
+    if (m === 'getMultipleAccounts' && p[1].commitment === 'processed' && p[0].includes(w.s.deposit)) reads += 1;
+    return reads > 1 ? late(m, p, next) : next();
+  };
+  const r = await run([...setupArgs(w.n, tempDir(), ['--backup', backup, STATED]), '--json'], { env: w.env });
+  assert.equal(r.code, 1);
+  assert.match(r.json().error, /do not send again/);
+  assert.equal(fs.readdirSync(path.join(w.env.AGENT_VAULT_HOME, 'setups')).length, 1);
 });
 
 // ---------------------------------------------------------------- status, links and refund
@@ -245,7 +454,7 @@ test('status: before anything arrives it shows the address again, but only if ev
   const n = await network();
   const env = home();
   const { deposit } = await makeSetup(n, env);
-  const status = () => run(['status', '--rpc', n.rpc, '--helper-url', n.helper, '--json'], { env });
+  const status = () => run(['status', '--rpc', n.rpc, '--helper-url', n.helper, '--json', STATED], { env });
   let r = (await status()).json();
   assert.deepEqual([r.state, r.deposit], ['waiting', deposit]);
   assert.match(r.instructions.join(), SEND);
@@ -276,7 +485,7 @@ test('status: once the first transfer is final, the helper gets the setup, and n
   assert.ok(!/\\u001b|\\n/.test(JSON.stringify(r.json().helper)));
   n.helperAnswer = null;
   r = await run([...args, '--helper-url', n.helper], { env });
-  assert.match(r.json().helper.reason, /did not answer/);
+  assert.match(r.json().helper.reason, /did not answer.*agent-vault status/);
   // Without its address, the helper is not asked.
   r = await run(args, { env });
   assert.match(r.json().helper.reason, /helper-url/);
@@ -303,10 +512,10 @@ test('which setup: the only one, or the one named', async () => {
   const none = await run(['status', '--rpc', n.rpc, '--json'], { env });
   assert.match(none.json().error, /no saved setup/);
   const one = await makeSetup(n, env);
-  const two = await makeSetup(n, env);
+  const two = await makeSetup(n, env, [STATED]);
   assert.match((await run(['status', '--rpc', n.rpc, '--json'], { env })).json().error, /--setup/);
   for (const x of [one, two]) {
-    const r = await run(['status', '--rpc', n.rpc, '--setup', x.copyFile, '--json'], { env });
+    const r = await run(['status', '--rpc', n.rpc, '--setup', x.copyFile, '--json', STATED], { env });
     assert.equal(r.json().deposit, x.deposit, 'the second copy works as well');
   }
 });
@@ -321,6 +530,7 @@ test('links: the passkey page at once, but nothing about a setup before its vaul
   const r = await run(['links', '--rpc', n.rpc, '--json'], { env });
   assert.equal(r.json().passkey, 'https://vault.example/setup/#do=enrol');
   assert.equal(r.json().check, null);
+  assert.match(r.json().reason, /do not send again/);
   for (const secret of [deposit, backup, V.base64urlEncode(s.bytes), V.base64urlEncode(s.bytes.slice(-32))]) assert.ok(!r.out.includes(secret));
 });
 
@@ -342,7 +552,8 @@ test('refund: needs the backup key in a file, on a test network, and says real w
   r = await refund(['--backup-keypair', wrong]);
   assert.match(r.json().error, /not this setup's backup/);
   r = await refund(['--backup-keypair', key]);
-  assert.match(r.json().error, /nothing to refund/);
+  assert.match(r.json().error, /no final money to refund.*If you sent some, wait.*Do not send more/);
+  assert.doesNotMatch(r.json().error, /empty|nothing/i);
 
   const funded = { [address]: account(SYSTEM, undefined, 10_000_000) };
   n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)] });
@@ -383,7 +594,7 @@ test('refund: needs the backup key in a file, on a test network, and says real w
   r = await refund(['--backup-keypair', key]);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual([r.json().to, r.json().lamports], [address, String(V.X)]);
-  assert.match(r.json().note, /Never use this setup again/);
+  assert.match(r.json().note, /Never use this setup again.*still on its way/);
   const tx = Buffer.from(sent[0], 'base64');
   assert.ok(tx.includes(Buffer.from(s.bytes)) && tx.includes(Buffer.from(V.addressBytes(s.deposit))));
 });

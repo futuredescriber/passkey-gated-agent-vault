@@ -17,6 +17,10 @@ node $kit setup --agent-pubkey ADDRESS --passkey-code CODE --token MINT
 node $kit status           # after sending
 ```
 
+**Send only once.** A transfer can take a few minutes to become final and
+show in `status`. If you already sent, wait and do not send again. Not seeing
+a transfer proves nothing.
+
 `node $kit help` lists every option. Every command takes `--json`. `status`
 exits with code 2 if the state is `stop`, and any error exits with code 1.
 
@@ -37,15 +41,27 @@ back to a test key.
   (0600, never overwritten) in two folders, reads both copies back and runs
   its checks again. Only then does it show the deposit address. Until the
   vault opens, keep both files private: anyone who knows the address can
-  send first.
+  send first. A second `setup` makes a different address, so you could pay
+  twice. It is refused while an earlier setup's address holds money (even if
+  not final), or cannot be checked. Otherwise, unless every earlier vault is
+  open or refunded, you must state that you have not sent anything (below).
 - **`status`** runs the check below. Once the first transfer is final, it
-  also gives the setup to the helper. It shows the deposit address only
-  before anything is sent, if every check in "Before an address is shown"
-  passes again, or once the vault is `confirmed` with no exit in effect.
+  also gives the setup to the helper. It shows the deposit address once the
+  vault is `confirmed` with no exit in effect. Before that, it shows it only
+  if you ask for it, every check in "Before an address is shown" passes
+  again, and you state that you have not sent anything. The checks run again
+  after you answer.
+- **The statement** is typed exactly at the terminal: `I have not sent
+  anything`. For `status`, add `--show-address` to be asked. With `--json`,
+  it is the flag `--i-have-not-sent-anything`, so never add that flag by
+  default. A default, an empty answer, other text, a closed prompt or a
+  missing terminal does not count.
 - **`refund`** works before the vault opens and needs the backup wallet's
   signature. **Signing with a real wallet is not built yet.** For devnet and
   local tests, `--backup-keypair` takes a throwaway key file. It never asks
-  for a recovery phrase. Never use a refunded setup again.
+  for a recovery phrase. It refunds only what is final. If you sent money
+  that has not arrived, wait and run it again. Never use a refunded setup
+  again.
 - **`links`** shows where to make a passkey and, once the vault is open, a
   link for checking it. No page opens that second link yet.
 - **`demo`** runs the helper's end-to-end test (see
@@ -63,12 +79,16 @@ agent and backup addresses that could never sign. `checkBeforeDeposit` then
 checks that:
 
 - the RPC is on the setup's network, and the program is there and can run;
-- neither the vault nor the deposit address has ever been used;
+- neither the vault nor the deposit address has ever been used, not even by
+  a transfer that is not final yet;
 - at today's rent, with the helper's full refund, a first transfer of X
   leaves something to wrap, and the agent's fee money can create its account;
 - the RPC keeps history from now on.
 
-If any of this cannot be checked, no address is shown.
+If any of this cannot be checked, no address is shown. The checks look for
+activity at `processed` (accounts) and `confirmed` (transactions), first and
+last. This newer data can only hide an address. It never counts as a first
+transfer, and it cannot show a transfer that the network has not seen yet.
 
 The defaults (`DEFAULTS` in `src/setup.js`) are for devnet: 0.01 SOL per
 trade, 0.05 SOL per 24 hours, 0.005 SOL for the agent's fees, a 3-day
@@ -89,6 +109,10 @@ saved setup: `{ network, programId, bytes, historyFrom }`.
 | `opened` | everything matches, and you have not decided about the creator |
 | `confirmed` | everything matches, and your passkey confirmed the creator. This only describes what is on Solana: the backup wallet has not been tested |
 | `stop` | something is wrong. Send nothing and confirm nothing |
+
+`creator` and `deposit` are null unless the state is `opened` or `confirmed`.
+While waiting, a transfer may be on its way, so never show an address or say
+that nothing was sent.
 
 It checks that the program owns the vault. Every byte of the account must
 match the setup, except what normal use changes. The creator must be the

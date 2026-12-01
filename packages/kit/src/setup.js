@@ -38,6 +38,9 @@ export const LIMITS = Object.freeze({
 export const SOL_ONLY = 'Send SOL only. Any other token sent to this address gets stuck.';
 export const SEND_ONCE = 'Send about 0.06 test SOL, once, from your own wallet. Add more only after the checks pass.';
 
+export const SEND_ONLY_ONCE = 'Send only once. A transfer can take a few minutes to show in "agent-vault status". Until it does, wait: do not send again.';
+export const WAIT = 'If you already sent, wait and do not send again. A transfer can take a while to show, so not seeing one proves nothing.';
+
 const rule = (ok, message) => {
   if (!ok) throw new Error(`this setup cannot be used: ${message}`);
 };
@@ -195,16 +198,36 @@ export function describeSetup(s, passkey) {
 // ---------------------------------------------------------------- before a deposit address is shown
 
 /**
+ * Throws if anything has happened at a setup's addresses, even if it is not
+ * final, or if that cannot be read. These newer reads can only hide an
+ * address. Nothing is ever accepted because of them. Seeing nothing does not
+ * prove that nothing was sent.
+ */
+async function checkNoActivity(rpc, s, atLeast = {}) {
+  const { accounts } = await getAccounts(rpc, [s.vault, s.deposit], { commitment: 'processed', ...atLeast });
+  let seen = accounts.some((a) => a !== null);
+  for (const address of [s.vault, s.deposit]) {
+    const history = await rpc('getSignaturesForAddress', [address, { commitment: 'confirmed', limit: 1, ...atLeast }]);
+    if (!Array.isArray(history)) throw new Error('the RPC gave an unreadable list of transactions');
+    seen ||= history.length > 0;
+  }
+  if (seen) throw new Error("something has already happened at this setup's addresses, and it may be your transfer. Wait, and do not send again");
+}
+
+/**
  * The checks made each time, just before a deposit address is shown for the
  * first transfer. Throws unless every one could be made and passed:
  * - the RPC is on the setup's network, and the program is there and can run;
- * - neither the vault nor the deposit address has ever been used;
+ * - neither the vault nor the deposit address has ever been used, not even by
+ *   a transfer that is not final yet;
  * - with today's rent and the helper's full refund, a first transfer of X
  *   leaves something to wrap, and the agent's fee money can create its account;
  * - the RPC keeps its history from now on, which the later checks need.
  */
 export async function checkBeforeDeposit(rpc, s) {
   await checkNetwork(rpc, s.network);
+  // First, so that a transfer on its way is the reason given. It is checked again at the end.
+  await checkNoActivity(rpc, s);
 
   const programData = V.programDataAddress(s.programId);
   const { accounts } = await getAccounts(rpc, [s.programId, programData], { dataSlice: { offset: 0, length: 45 } });
@@ -216,7 +239,7 @@ export async function checkBeforeDeposit(rpc, s) {
   for (const [i, address] of [s.vault, s.deposit].entries()) {
     const history = await rpc('getSignaturesForAddress', [address, { ...FINALIZED, limit: 1, minContextSlot: slot }]);
     if (!Array.isArray(history)) throw new Error('the RPC gave an unreadable list of transactions');
-    if (unused[i] !== null || history.length > 0) throw new Error('this setup has already been used');
+    if (unused[i] !== null || history.length > 0) throw new Error("something has already happened at this setup's addresses. Wait, and do not send again");
   }
 
   const [vaultRent, tokenRent, emptyRent] = [await getRent(rpc, V.VAULT_LEN), await getRent(rpc, 165), await getRent(rpc, 0)];
@@ -228,6 +251,7 @@ export async function checkBeforeDeposit(rpc, s) {
 
   const earliest = await rpc('getFirstAvailableBlock');
   if (!isCount(earliest) || earliest > slot) throw new Error('this RPC does not keep the history that the checks need');
+  await checkNoActivity(rpc, s, { minContextSlot: slot });
   return { slot, vaultRent, tokenRent, left, upgradeAuthority: program.upgradeAuthority };
 }
 

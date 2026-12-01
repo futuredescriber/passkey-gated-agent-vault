@@ -221,14 +221,15 @@ export class LocalNetwork {
     const code = `vault-passkey:${V.base64urlEncode(V.concat(passkey.pubkey, passkey.rpIdHash, V.utf8(passkey.origin)))}`;
     const [wallet, backup] = [await this.wallet('wallet'), await this.wallet('backup')];
     const agent = (await this.kit(home, ['agent-key'])).publicKey;
-    const made = await this.kit(home, [
+    const setupArgs = () => [
       'setup', '--agent-pubkey', agent, '--passkey-code', code, '--copy', this.folder('copy'), '--backup', backup.address,
       '--program-id', this.program, '--helper', this.helper, '--network', this.network, ...(token ? ['--token', token] : []),
-    ]);
+    ];
+    const made = await this.kit(home, setupArgs());
     assert.ok(made.deposit, JSON.stringify(made));
     const s = readSetup(parseRecord(fs.readFileSync(made.setupFile, 'utf8')));
     assert.equal(s.deposit, made.deposit);
-    return { home, passkey, wallet, backup, agent, s, wsol: V.associatedTokenAddress(s.sleeve, V.WSOL_MINT), text: V.base64urlEncode(s.bytes) };
+    return { home, passkey, wallet, backup, agent, setupArgs, s, wsol: V.associatedTokenAddress(s.sleeve, V.WSOL_MINT), text: V.base64urlEncode(s.bytes) };
   }
 
   /** Runs the kit's `status` until it reaches `state`. With a helper, the kit passes the setup on. */
@@ -330,6 +331,11 @@ export class LocalNetwork {
     return account;
   }
 }
+
+/** Assigns an address to the System Program, which already owns it. Anyone can do this, and nothing changes. */
+export const assignToSystem = (address) => ({
+  programAddress: V.SYSTEM_PROGRAM, accounts: [{ address, signer: false, writable: true }], data: V.concat(V.u8(1), new Uint8Array(3), new Uint8Array(32)),
+});
 
 /** An ordinary SOL transfer. */
 export const transfer = (from, to, lamports) => ({

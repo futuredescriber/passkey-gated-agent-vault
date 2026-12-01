@@ -40,13 +40,17 @@ const stop = async (options, reason) => {
 
 test('waiting: nothing sent, too little sent, and the transfer found but not opened yet', async () => {
   let r = await check({ transactions: [] });
-  assert.deepEqual([r.state, r.creator, r.deposit, r.firstSender], ['waiting', null, s.deposit, { kind: 'none' }]);
+  assert.deepEqual([r.state, r.creator, r.deposit, r.firstSender], ['waiting', null, null, { kind: 'none' }]);
+  assert.match(r.reasons.join(), /no final transfer has been seen.*do not send again.*not seeing one proves nothing/i);
+  assert.doesNotMatch(r.reasons.join(), /nothing has been sent/i);
   r = await check({ transactions: [transfer(owner, 100, 0n, X - 1n)] });
   assert.equal(r.state, 'waiting');
-  assert.match(r.reasons.join(), /0\.059999999 SOL.*no single/);
+  assert.match(r.reasons.join(), /0\.059999999 SOL.*no single ordinary transfer.*is final yet.*do not send again/);
+  assert.equal(r.deposit, null);
   r = await check({ transactions: [first] });
   assert.deepEqual([r.state, r.creator, r.firstSender.creator], ['waiting', null, owner]);
   assert.match(r.reasons.join(), /has not been opened/);
+  assert.equal(r.deposit, null, 'the address is given only for a vault that is open');
 });
 
 test('opened and confirmed', async () => {
