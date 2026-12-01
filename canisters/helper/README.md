@@ -1,0 +1,126 @@
+# Internet Computer helper canister
+
+A Rust canister for the Internet Computer (IC) that finds who sent the first
+ordinary SOL transfer to a vault's deposit address and opens the vault with
+that wallet as its creator. It uses the same shared first-sender rule and test
+cases (`test-vectors/first-sender.json`) as the kit, setup page and script
+helper.
+
+**Pre-release and unaudited. Tested locally in PocketIC only.** Nothing here is
+deployed on the Internet Computer, and this build refuses Solana mainnet and
+testnet.
+
+## Interface (`helper.did`)
+
+There are no admin calls.
+
+| Method | Kind | What it does |
+|---|---|---|
+| `poke_open(setup: blob)` | update | Validates `setup` against the compiled vault program id before any RPC call, checks finalized history across every configured RPC provider, and queues the vault if every provider agrees on a valid first sender |
+| `status(address: text)` | query | Returns `{ address, state, reason }` (`none`, `queued`, `sent`, `done`, `parked`, `busy`) |
+| `health()` | query | Reports cycles balance, cycles floor, helper SOL balance, contributions received, completed openings, queue counts, helper address, compiled program id, network and daily opening count |
+
+## Security boundaries
+
+- **Program id fixed at compile time:** every build requires
+  `AGENT_VAULT_PROGRAM_ID` (base58 32-byte address) and fails without it.
+- **Open-only signing:** threshold Ed25519 signing (`sign_with_schnorr`) accepts
+  only an `OpenMessage` whose private bytes can be constructed solely as a
+  single-instruction tag-21 `open` transaction for the compiled program id. The
+  canister cannot sign any other instruction or target any other program.
+- **Multi-provider finalized agreement:** every configured HTTPS Solana RPC
+  provider must agree on finalized vault state and first-sender history. If
+  providers disagree, nothing is stored (`none`).
+- **Save before send:** signed transaction bytes and `lastValidBlockHeight` are
+  saved into canister state before broadcasting (`sendTransaction`). Until
+  every provider reports finalized `blockHeight > lastValidBlockHeight` and the
+  vault still does not exist, only those exact signed bytes are re-sent.
+- **Upgrade safety:** `pre_upgrade` and `post_upgrade` persist full state in
+  stable memory and clear transient in-flight locks so `queued`, `sent`, `done`
+  and `parked` items resume cleanly without double-signing.
+- **Abuse & cycles protection:** bad inputs are rejected before RPC outcalls;
+  live rent (`getMinimumBalanceForRentExemption`) is verified before queuing;
+  calls per minute, per-address cooldown, concurrent checks, queue size (500)
+  and daily signing attempts (`max_openings_per_day`, charged right before each
+  `sign_with_schnorr`) are capped; `cycles_floor` is enforced before every
+  outcall and every threshold signature.
+- **Consensus-safe response transforms:** replicated HTTPS outcalls strip HTTP
+  headers and normalize fast-moving Solana fields conservatively in
+  `transform_http_response` (stripping `context` on `getBalance` and
+  `follow_transaction`'s `getMultipleAccounts`, flooring `slot`/`blockHeight`
+  to 32-unit buckets on `getEpochInfo` and `getMultipleAccounts`, and rounding
+  `getFirstAvailableBlock` up to 1,000-slot multiples). Live IC subnet
+  consensus across real nodes has not yet been tested.
+
+## Toolchain (pinned)
+
+Tested locally on 2026-12-01 with:
+- Rust `1.100.1` (`wasm32-unknown-unknown` target)
+- `ic-cdk` `0.20.3`, `ic-cdk-management-canister` `0.2.0`, `ic-cdk-timers` `1.0.0`, `candid` `0.10.41`
+- `pocket-ic` crate `16.1.0` and `pocket-ic-server` `16.1.0` (installed in user
+  space from `https://github.com/dfinity/pocketic/releases/download/16.1.0/`)
+
+All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
+
+## Build and test locally
+
+1. Install the `wasm32-unknown-unknown` target and the pinned PocketIC server
+   binary in user space (e.g., `~/.local/bin/pocket-ic`).
+2. Run the pure host tests (all shared `test-vectors/first-sender.json` cases
+   forward and reversed, independent recomputation of Task 1's fixed client
+   vector, and byte-for-byte comparison of `open` instruction and signed
+   transaction bytes against `packages/vault-client` and `packages/kit`):
+
+   ```bash
+   cd canisters/helper
+   AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+     cargo test --test pure_vectors --locked
+   ```
+
+3. Build the release canister Wasm and print its byte size and SHA-256 module
+   hash:
+
+   ```bash
+   AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+     ./scripts/build.sh
+   ```
+
+4. Run the PocketIC integration tests (requires step 3's compiled Wasm and
+   `POCKET_IC_BIN`):
+
+   ```bash
+   AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+     POCKET_IC_BIN="$HOME/.local/bin/pocket-ic" \
+     cargo test --test pocket_ic --locked -- --test-threads=1
+   ```
+
+## What runs locally vs. what is mocked
+
+- **Real locally:** the compiled `wasm32-unknown-unknown` canister running
+  inside PocketIC 16.1.0, real IC threshold Ed25519 key derivation
+  (`schnorr_public_key`) and signing (`sign_with_schnorr`) verified with
+  `ed25519-dalek`, real canister timers, cycle accounting, and `pre_upgrade` /
+  `post_upgrade` stable-memory upgrades.
+- **Mocked in PocketIC:** Solana JSON-RPC HTTPS outcalls (`get_canister_http` /
+  `mock_canister_http_response`). Real IC subnet HTTPS outcalls, the IC SOL RPC
+  canister, live Solana devnet RPCs, and real cycles spending have **not** been
+  tested yet.
+
+## Design notes: recent blockhashes vs. durable nonces, and SOL RPC
+
+- **Recent blockhashes:** This build uses `getLatestBlockhash` (`confirmed`)
+  over non-replicated HTTPS outcalls across all configured RPC providers,
+  verifying that their `lastValidBlockHeight` values agree within 300 blocks.
+  Non-replicated outcalls avoid multi-node consensus jitter on fast-moving
+  blockhashes while every finalized security check (`getMultipleAccounts`,
+  `getSignaturesForAddress`, `getTransaction`, `getBlock`,
+  `getFirstAvailableBlock`, `getEpochInfo`) stays fully replicated. Durable
+  nonces would require on-chain nonce account management and are being
+  deprecated in the Solana ecosystem; recent blockhashes with save-before-send
+  and finalized expiry checks avoid double-signing without nonce accounts.
+- **Direct multi-provider HTTPS outcalls vs. SOL RPC canister:** This canister
+  calls multiple independent HTTPS Solana RPC providers directly so it controls
+  exact finalized pagination, `maxSupportedTransactionVersion: 255`,
+  `getFirstAvailableBlock`, and exact equality checks across providers. Before
+  production deployment, using DFINITY's SOL RPC canister as a transport layer
+  can be evaluated against its cycle overhead (see `docs/CYCLES.md`).

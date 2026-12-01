@@ -37,7 +37,8 @@ these with test code. The sections below say where this matters.
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
 | **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, shows the deposit address and checks the vault | Approve trades or withdraw. Its only way to move money is a refund before opening, which works only with a test key file for now. Its `setup` command needs only the agent's public key |
-| **Helper** (`packages/helper-script`) | A local script that finds who sent first and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
+| **Helper (script)** (`packages/helper-script`) | A local script that finds who sent first and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
+| **Helper (IC canister)** (`canisters/helper`) | A Rust Internet Computer canister that runs the same shared first-sender rule across multiple HTTPS RPCs and signs only tag-21 `open` transactions for its compiled program id with threshold Ed25519. Tested locally in PocketIC only; not deployed | Sign any instruction other than `open` for its compiled program, spend SOL contributions once locked, or run without cycles above its floor |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the sender for the owner to confirm or reject, and tests the backup wallet. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing |
 | **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Backup wallet** | Recovers money, as described below | Approve trades, or choose any other wallet to pay |
@@ -202,9 +203,10 @@ never hold real money.**
 
 **These are goals, not promises.** Some are still undecided.
 
-- **An Internet Computer helper.** It would replace the local script and use the
-  same first-sender rule and test cases. It would be built and tested locally
-  first.
+- **A deployed Internet Computer helper.** The canister (`canisters/helper`)
+  is built and tested locally in PocketIC against the shared first-sender cases,
+  but has not been deployed on the Internet Computer or tested with live IC
+  HTTPS outcalls yet. See [Cycles](CYCLES.md).
 - **Pages at a permanent address.** The hosting is not decided. The address
   matters because a passkey works only there.
 - **Locked versions.** Once a version is stable, its program, helper and pages

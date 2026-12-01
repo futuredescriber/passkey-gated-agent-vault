@@ -11,6 +11,8 @@ Pre-release and unaudited. So far it has been tested only on local networks.
   meant to go, and why it works this way.
 - **[Status](docs/STATUS.md):** what has been tested, known limits and what is
   next.
+- **[Cycles](docs/CYCLES.md):** measured canister size, documented Internet
+  Computer cycle costs and helper funding options.
 
 - Nothing exists on-chain until the owner sends the first transfer. A helper
   reads who sent it and opens the vault. The owner's kit checks the vault
@@ -25,7 +27,8 @@ Pre-release and unaudited. So far it has been tested only on local networks.
 | `programs/vault` | The Solana program and its tests |
 | `packages/vault-client` | Instruction builders and account decoding |
 | `packages/kit` | The owner's command: builds a setup and checks the vault |
-| `packages/helper-script` | The script helper, and the end-to-end test |
+| `packages/helper-script` | The local script helper, and the end-to-end test |
+| `canisters/helper` | The Internet Computer helper canister (PocketIC-tested locally) |
 | `test-vectors` | The first-sender rule, and test cases shared by every implementation |
 | `apps/approval-page` | The approval and setup pages |
 

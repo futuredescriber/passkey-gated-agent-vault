@@ -1,0 +1,52 @@
+type LimitsConfig = record {
+  max_running : nat32;
+  max_stored : nat32;
+  checks_per_minute : nat32;
+  max_openings_per_day : nat32;
+  check_every_secs : nat64;
+  poll_interval_secs : nat64;
+  resend_secs : nat64;
+  max_problems : nat32;
+  max_transactions : nat32;
+  retry_parked_secs : nat64;
+  cycles_floor : nat;
+};
+
+type InitArgs = record {
+  network : text;
+  rpc_urls : vec text;
+  history_from : nat64;
+  key_name : text;
+  limits : opt LimitsConfig;
+};
+
+type StatusResponse = record {
+  address : text;
+  state : text;
+  reason : opt text;
+};
+
+type HealthReport = record {
+  cycles : nat;
+  cycles_floor : nat;
+  below_cycles_floor : bool;
+  sol_balance_lamports : opt nat64;
+  contributions_received_lamports : nat64;
+  openings_completed : nat64;
+  queue_len : nat32;
+  queued_count : nat32;
+  sent_count : nat32;
+  parked_count : nat32;
+  done_count : nat32;
+  helper_address : opt text;
+  program_id : text;
+  network : text;
+  openings_today : nat32;
+  max_openings_per_day : nat32;
+};
+
+service : (InitArgs) -> {
+  poke_open : (blob) -> (StatusResponse);
+  status : (text) -> (StatusResponse) query;
+  health : () -> (HealthReport) query;
+};

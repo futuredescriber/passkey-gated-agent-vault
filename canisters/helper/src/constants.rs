@@ -1,0 +1,80 @@
+//! Program constants and protocol limits, matching `programs/vault/src/limits.rs`
+//! and `packages/vault-client/src/layout.js`.
+
+include!(concat!(env!("OUT_DIR"), "/compiled_program.rs"));
+
+/// Minimum first transfer in lamports that opens a vault (`limits.rs::X`).
+pub const X: u64 = 60_000_000;
+/// Bounds of the agent's starting fee money (`limits.rs`).
+pub const MIN_AGENT_FEE: u64 = 1_000_000;
+pub const AGENT_FEE_CAP: u64 = 10_000_000;
+/// Maximum refund the helper may claim (`limits.rs::HELPER_REFUND_CAP`).
+pub const HELPER_REFUND_CAP: u64 = 500_000;
+/// Fixed contribution paid to the helper per vault (`limits.rs::CYCLES_CONTRIBUTION`).
+pub const CYCLES_CONTRIBUTION: u64 = 1_000_000;
+/// The exact network fee for a single-signature legacy Solana transaction.
+pub const OPEN_FEE: u64 = 5_000;
+
+/// Configuration time limits, in seconds (`limits.rs`).
+pub const MIN_SETTINGS_DELAY_SECS: i64 = 24 * 3600;
+pub const MAX_SETTINGS_DELAY_SECS: i64 = 30 * 24 * 3600;
+pub const MIN_RECOVERY_DELAY_SECS: i64 = 72 * 3600;
+pub const MAX_RECOVERY_DELAY_SECS: i64 = 90 * 24 * 3600;
+pub const MIN_EXECUTION_WINDOW_SECS: i64 = 30;
+pub const MAX_EXECUTION_WINDOW_SECS: i64 = 10 * 60;
+
+/// Wrapped SOL reserve ceilings (`limits.rs::RESERVES`).
+pub const MAX_PER_TRADE_SOL: u64 = 250_000_000;
+pub const MAX_DAY_SOL: u64 = 1_250_000_000;
+pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
+
+/// Vault account layout constants (`state.rs` / `layout.js`).
+pub const VAULT_LEN: usize = 7_062;
+pub const VAULT_TAG: &[u8; 8] = b"vault/v1";
+pub const TAG_OPEN: u8 = 21;
+pub const MAX_TRANSACTION_BYTES: usize = 1_232;
+
+/// Maximum setup bytes accepted (1 sleeve, 8 tokens = 598 bytes; cap tightly).
+pub const MAX_SETUP_BYTES: usize = 1_024;
+
+/// Well-known Solana addresses.
+pub const SYSTEM_PROGRAM_STR: &str = "11111111111111111111111111111111";
+pub const TOKEN_PROGRAM_STR: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+pub const ATA_PROGRAM_STR: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+pub const WSOL_MINT_STR: &str = "So11111111111111111111111111111111111111112";
+
+/// Public Solana genesis hashes. This devnet build refuses mainnet and testnet.
+pub const DEVNET_GENESIS: &str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+pub const MAINNET_GENESIS: &str = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+pub const TESTNET_GENESIS: &str = "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY";
+
+pub const SYSTEM_PROGRAM: [u8; 32] = [0u8; 32];
+
+pub fn decode_address(s: &str) -> Result<[u8; 32], String> {
+    let bytes = bs58::decode(s)
+        .into_vec()
+        .map_err(|_| "not valid base58".to_string())?;
+    let arr: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| "address must be 32 bytes".to_string())?;
+    if bs58::encode(&arr).into_string() != s {
+        return Err("address is not canonical base58".to_string());
+    }
+    Ok(arr)
+}
+
+pub fn encode_address(bytes: &[u8; 32]) -> String {
+    bs58::encode(bytes).into_string()
+}
+
+pub fn token_program() -> [u8; 32] {
+    decode_address(TOKEN_PROGRAM_STR).expect("valid token program")
+}
+
+pub fn ata_program() -> [u8; 32] {
+    decode_address(ATA_PROGRAM_STR).expect("valid ATA program")
+}
+
+pub fn wsol_mint() -> [u8; 32] {
+    decode_address(WSOL_MINT_STR).expect("valid wSOL mint")
+}
