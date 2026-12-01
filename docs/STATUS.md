@@ -8,11 +8,12 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 
 | Part | State |
 |---|---|
-| Vault program and client | Built. An AI review found no critical or important problems; some smaller findings are still to be fixed |
-| Kit and script helper | Built. An AI review found three important problems, which were fixed and checked again; some smaller findings are still to be fixed |
-| Passkey pages | Built. An AI review found three important problems, which were fixed and checked again; some smaller findings are still to be fixed |
+| Vault program and client | Built. An AI review found no critical or important problems. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which **has not been reviewed** |
+| Kit and script helper | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which **has not been reviewed** |
+| Passkey pages | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which **has not been reviewed** |
 | Internet Computer helper | Built locally (`canisters/helper`). An independent AI review found 3 critical, 3 important and 3 minor problems (plus 2 regressions during the first fix round), all fixed and re-reviewed clean. Not deployed on the IC |
-| Review of everything together, then a devnet test | Not started |
+| Fixes planned before a devnet test | Done in `707fdec`. Tested, but not reviewed |
+| Review of everything together, then a devnet test | Not started. Paused by the owner |
 
 These were separate AI reviews of each part, not a human security audit.
 **Nobody independent has audited this code.**
@@ -30,29 +31,34 @@ later commit can change them, so run the tests again before relying on them.
 
 | Tests | Result | Commit |
 |---|---|---|
-| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 9 of 9 | `2a25929` |
-| Internet Computer helper pure host tests (all 117 shared first-sender cases forward & reversed, fixed client vector, byte-for-byte `open` tx comparison with JS, RPC security checks & Candid interface check) | 5 of 5 | `2a25929` |
-| Kit first-sender and history tests against the updated shared cases | 243 of 243 | `2a25929` |
-| Full demo: part 1 uses the real pages and a virtual passkey, from a new passkey to an approved practice swap. Part 2 is the helper's end-to-end tests | Part 1: 1 of 1. Part 2: 22 of 22 | `d31cdf6` |
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 91 of 91 | `7832bb0` |
-| Page unit tests | 181 of 181 | `7832bb0` |
-| Kit, helper and client unit tests | 291, 30 and 20 passed | `a32a80b` |
-| The kit's rules against the real program (in LiteSVM, a local simulator) | 39 of 39 | `a32a80b` |
-| All program tests in LiteSVM, and the main flows on a local validator | 273 and 3 passed | `636a312` |
-| Rust unit tests | 35 passed | `6095976` |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 92 of 92, **over two runs** (see below) | `707fdec` |
+| Page unit tests | 185 of 185 | `707fdec` |
+| The helper's end-to-end tests on a local validator (part 2 of the demo) | 22 of 22 | `707fdec` |
+| Kit, helper and client unit tests | 297, 30 and 20 passed | `707fdec` |
+| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program, and the main flows on a local validator | 276 and 3 passed | `707fdec` |
+| Rust unit tests | 35 passed | `707fdec` |
+| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 9 of 9 | `707fdec` |
+| Internet Computer helper pure host tests (all 120 shared first-sender cases forward & reversed, fixed client vector, byte-for-byte `open` tx comparison with JS, RPC security checks & Candid interface check) | 5 of 5 | `707fdec` |
+| Full demo in one command | Part 1: 1 of 1. Part 2: 22 of 22 | `d31cdf6` |
 
-Between `a32a80b` and `7832bb0`, only the pages, their browser tests and two
-documents changed. The kit, helper, client and program code did not, so their
-results still apply. The whole demo has not been run since the page fixes, but
-part 1 passed again as one of the 91 browser tests. The program's code has not
-changed since `6095976`.
+These results are from the files committed in `707fdec`, just before the
+commit. The full browser run passed 90 of 92. The other two tests failed
+because of a mistake in their shared test code: it replayed a saved answer
+for the wrong request. With that fixed, both passed in a second run. No page
+files changed between the two runs. There has not been one run in which all
+92 passed, and the one-command demo has not been run on this commit.
+
+On the local validator, one opening was final 16.0 seconds after the owner
+sent, and the kit saw the vault open after 32.7 seconds. The helper's Wasm is
+1,632,581 bytes with a placeholder program address.
 
 The helper's end-to-end tests cover someone else sending first, a fake deposit
 address, refunds, opening several vaults at once, and restarting the helper
 after it crashes. Some RPC failures are simulated, and the test names say
 which. The practice swap does not use an exchange or a real price.
 
-GitHub's automatic checks (CI) also passed on `7832bb0`. They include unit
+GitHub's automatic checks (CI) last passed on `1479d25`, before the Internet
+Computer helper and the latest fixes. They include unit
 tests, page file checks and a check for private information. **They do not
 run the program's LiteSVM tests, or the browser, local-validator or
 end-to-end tests.**
@@ -74,6 +80,10 @@ end-to-end tests.**
 - Real exchange routes since the new setup code was added
 
 ## Known limits
+
+**Script helper:** if two helpers start at the same moment and find an old lock
+file, both could start. A vault can still open only once, so this could waste
+a network fee.
 
 **Missing tools.** The program supports these, but no tool outside the tests
 does them yet:
@@ -138,23 +148,27 @@ does them yet:
 
 ## Before a devnet test
 
-Planned fixes:
+The planned fixes to the setup, recovery advice, connections, program and
+pages are in `707fdec`. Still to do:
 
-- **Setup:** check again for a final first transfer or money at the address.
-- **Recovery advice:** explain the safe choices more clearly, and say to wait
-  for any transfer still on its way.
-- **Connections:** require HTTPS, except on the local computer.
-- **Program:** limit what the token-account program can charge the deposit
-  address, and add the missing tests and review notes.
-- **Pages:** put the backup address and limits above the choice, correct the
-  rejected vault's message, and wait until the opening is final before
-  sending the deposit address to an RPC. If a check fails, keep the button off
-  until one succeeds. Do not say "Nothing was sent" when an earlier decision
-  is not final yet.
+- **Review:** an independent review of the whole project, including `707fdec`.
 - **Final program file:** check which helper address it contains. Never deploy
-  a build that uses the public test key.
-- **Network checks:** check current rent, the RPCs' history and transaction
-  support, and who can update the token-account program.
+  a build that uses the public test key. No file for devnet has been built yet.
+
+These read-only checks were made on devnet on 2026-12-01. Nothing was
+deployed or sent. Check them again before deploying:
+
+- **Rent** for 0, 165 and 7,062 bytes was 329,600, 754,475 and 18,514,250
+  lamports. It differs by network, and can change.
+- **The associated-token program** uses an older loader that does not allow
+  updates, so nobody can change it. The SPL Token program has no update
+  authority either. Token-2022 can still be updated, but opening a vault does
+  not use it.
+- **RPCs:** `api.devnet.solana.com` gave what the checks need: its earliest
+  block, transactions up to version 255, positions in a block and
+  `confirmationStatus`. Three other public RPCs did not work without an
+  account or API key. With only one, the helper cannot compare independent
+  answers.
 
 ## Before real money
 
@@ -186,8 +200,9 @@ At least:
 
 ## What is next
 
-- review the whole project together, fix what must be fixed before devnet, then
-  run the devnet test with throwaway keys and free test SOL
+- when the owner resumes it: review the whole project together, fix what must
+  be fixed before devnet, then run the devnet test with throwaway keys and free
+  test SOL
 - prepare the code and docs for the first public release (after devnet)
 
 Publishing the code, hosting pages, creating an Internet Computer app and
