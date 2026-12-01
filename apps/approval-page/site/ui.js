@@ -190,13 +190,14 @@ export async function runAction({ rpc, feeKey }, spec) {
   let d;
   let prepared = null;
   let busy = false;
+  let recheckFailed = false;
   // Refreshes and taps are numbered in the order they start, and `acted` is the
   // newest one that has acted. An older refresh must then do nothing, however it
   // ends, even if the tap is over (cancelled, or to be signed again).
   let started = 0;
   let acted = 0;
   const typed = () => !d.danger || $('confirm').value.trim().toUpperCase() === d.confirmWord;
-  const ready = () => Boolean(wallet.key && prepared && !busy && (!spec.ready || spec.ready(state)) && typed());
+  const ready = () => Boolean(wallet.key && prepared && !busy && !recheckFailed && (!spec.ready || spec.ready(state)) && typed());
   const update = () => {
     $('go').disabled = !ready();
   };
@@ -246,7 +247,12 @@ export async function runAction({ rpc, feeKey }, spec) {
     $('step2').hidden = !d.danger;
     $('word').textContent = d.confirmWord ?? '';
     $('go').textContent = spec.verb;
-    arm();
+    if (recheckFailed) {
+      prepared = null;
+      update();
+    } else {
+      arm();
+    }
   }
 
   /** Reads the vault again; stops if what is shown no longer matches Solana. */
@@ -260,6 +266,7 @@ export async function runAction({ rpc, feeKey }, spec) {
       acted = number;
       if (e instanceof Stop) throw e;
       // One failed re-read keeps the last verified screen; the button waits for a good one.
+      recheckFailed = true;
       prepared = null;
       update();
       status('Could not re-check the vault just now (the network endpoint did not answer properly); retrying. The button stays off until a re-check succeeds.');
@@ -270,6 +277,7 @@ export async function runAction({ rpc, feeKey }, spec) {
     acted = number;
     if (!V.equalBytes(spec.payload(fresh), payload)) throw new Stop('What this page showed has changed on Solana since you opened it. Open the link again and review it.', 'changed');
     const moved = fresh.v.actionCounter !== state.v.actionCounter;
+    recheckFailed = false;
     state = fresh;
     render();
     // Another passkey action, an applied add-passkey change or a recovery exit moves the vault's

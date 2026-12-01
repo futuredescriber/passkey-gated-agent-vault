@@ -252,4 +252,6 @@ export const recoveryPowers = (recoveryDelay) =>
 export const openedRecoveryPowers = (v) =>
   (v.creatorConfirmed
     ? `it can start an exit to the wallet you confirmed (${v.creatorWallet}), which takes effect ${duration(v.recoveryDelay)} later. No passkey can cancel it, but your passkey can start its own exit at once. It can also lock the vault down, at once and for good`
-    : `until you confirm the wallet that sent first, it can start an exit to itself, which takes effect ${duration(v.recoveryDelay)} later. Confirming cancels it`);
+    : v.exiting
+      ? 'the vault is already exiting to this wallet, and the wallet that sent first can no longer be confirmed'
+      : `until you confirm the wallet that sent first, it can start an exit to itself, which takes effect ${duration(v.recoveryDelay)} later. Confirming cancels it`);

@@ -148,7 +148,8 @@ test('only a finalized "found" enters the queue, and only if every source agrees
   const second = { ...other, transactions: [other.f.transfer(sniper, 99, 0n, X)] };
   const differs = {
     pruned: [chain.source(), chain.source((m, p, next) => (m === 'getFirstAvailableBlock' ? 50 : next())), /keep history/],
-    down: [chain.source(), chain.source(() => Promise.reject(new Error('down'))), /down/],
+    down: [chain.source(), chain.source(() => Promise.reject(new Error('secret provider error /etc/key'))), /could not be read/],
+    'a provider error that sounds like a reason of ours': [chain.source(), chain.source((m, p, next) => (m === 'getSignaturesForAddress' ? Promise.reject(new Error('block position: secret provider error /etc/key, too many, keep history')) : next())), /could not be read/],
     'another network': [chain.source(), chain.source((m, p, next) => (m === 'getGenesisHash' ? address('x') : next())), /another network/],
     'another first sender': [new Chain([other]).source(), new Chain([second]).source(), /do not agree/],
     'only one sees it': [new Chain([other]).source(), new Chain([{ ...other, transactions: [] }]).source(), /do not agree/],
@@ -160,6 +161,7 @@ test('only a finalized "found" enters the queue, and only if every source agrees
       const r = await x.helper.open(other.text);
       assert.equal(r.state, 'none', name);
       if (name !== 'only one sees it') assert.match(r.reason, reason, name);
+      assert.doesNotMatch(r.reason ?? '', /secret provider|\/etc\/key/, name);
       assert.deepEqual(x.state(), {}, name);
     }
   }
@@ -314,7 +316,8 @@ test('after five transactions that never land, the item is parked, and a retry i
   assert.equal(new Set(chain.sent).size, 5);
   const parked = h.helper.status(item.s.deposit);
   assert.equal(parked.state, 'parked');
-  assert.match(parked.reason, /0x31/);
+  assert.match(parked.reason, /did not open after 5 tries/);
+  assert.doesNotMatch(parked.reason, /0x31/);
   await h.step();
   assert.equal((await h.helper.open(item.text)).state, 'queued');
   await h.step();

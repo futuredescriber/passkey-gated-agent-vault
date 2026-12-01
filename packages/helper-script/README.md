@@ -59,9 +59,10 @@ Both answer `{ address, state, reason }`.
   at or after that point. Then the whole history is checked again.
 - **After a crash** it carries on from the saved state. The program also
   opens each setup only once.
-- **A damaged state file** stops it from starting and is left unchanged. Starting
-  with a new one is safe once two minutes have passed since the old helper
-  stopped.
+- **A damaged state file** stops it from starting and is left unchanged.
+  Starting with a new one is safe only once every RPC's finalized block height
+  is past the last valid block height of anything the old helper signed, and
+  a fresh finalized check shows that the vault still does not exist.
 
 | What the RPCs say | How it is used |
 |---|---|

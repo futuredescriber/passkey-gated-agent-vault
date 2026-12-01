@@ -39,7 +39,7 @@ function flagLines(v, now) {
   if (v.exiting) out.push([`This vault is EXITING to wallet ${v.exitDestination}.`]);
   if (v.recoveryExitAt !== 0n) {
     out.push([v.opened
-      ? `WARNING: the backup wallet started ${v.exiting ? 'a switch of the exit' : 'an exit'} to wallet ${v.recoveryExitDestination}, taking effect at ${T.utcTime(v.recoveryExitAt, now)}. ${v.creatorConfirmed ? 'No passkey can cancel it, but your passkey can start or switch an exit at once.' : 'Confirming the wallet that sent first cancels it.'}`
+      ? `WARNING: the backup wallet started ${v.exiting ? 'a switch of the exit' : 'an exit'} to wallet ${v.recoveryExitDestination}, taking effect at ${T.utcTime(v.recoveryExitAt, now)}. ${v.creatorConfirmed ? 'No passkey can cancel it, but your passkey can start or switch an exit at once.' : v.exiting ? 'The vault is already exiting, so the wallet that sent first can no longer be confirmed.' : 'Confirming the wallet that sent first cancels it.'}`
       : v.exiting
         ? `WARNING: the recovery key is switching the exit to wallet ${v.recoveryExitDestination} at ${T.utcTime(v.recoveryExitAt, now)}. A passkey can cancel it, or switch the exit itself.`
         : `WARNING: the recovery key started an exit to wallet ${v.recoveryExitDestination}, taking effect at ${T.utcTime(v.recoveryExitAt, now)}. A passkey enrolled before it started can cancel it.`]);

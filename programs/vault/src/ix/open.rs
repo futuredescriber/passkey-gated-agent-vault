@@ -29,7 +29,7 @@ use crate::message::{KIND_CONFIRM_CREATOR, KIND_REJECT_CREATOR};
 use crate::passkey::verify_by;
 use crate::pda::ATA_PROGRAM;
 use crate::state::{load_vault, Vault, VAULT_LEN, VAULT_TAG};
-use crate::token::{read_sleeve_account, TOKEN_PROGRAM};
+use crate::token::{read_sleeve_account, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use crate::{pda, require, Key};
 use pinocchio::{
     account::RefMut,
@@ -134,7 +134,9 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
 
     let bump = [vault_bump];
     let vault_seeds = [Seed::from(b"vault"), Seed::from(&setup_hash), Seed::from(&bump)];
-    let rent = Rent::get()?.try_minimum_balance(VAULT_LEN)?;
+    let rent_sysvar = Rent::get()?;
+    let rent = rent_sysvar.try_minimum_balance(VAULT_LEN)?;
+    let token_rent = rent_sysvar.try_minimum_balance(TOKEN_ACCOUNT_LEN)?;
     create_vault_account(intake, &intake_seeds.seeds(), vault_acc, program_id, VAULT_LEN, rent, &vault_seeds)?;
     {
         let mut data = vault_acc.try_borrow_mut()?;
@@ -156,7 +158,15 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         v.creator_wallet = creator;
     }
 
+    let intake_before = intake.lamports();
+    let wsol_before = wsol_account.lamports();
     create_wsol_account(intake, wsol_account, sleeve, wsol_mint, system, token_program, &intake_seeds)?;
+    // Limit what the associated-token program can charge the deposit address to
+    // the token account's rent shortfall, and check that every lamport taken
+    // landed in the wrapped-SOL account.
+    let charged = intake_before.saturating_sub(intake.lamports());
+    require!(charged <= token_rent.saturating_sub(wsol_before), VaultError::WrongProgramAccount);
+    require!(wsol_account.lamports().saturating_sub(wsol_before) >= charged, VaultError::WrongProgramAccount);
     // Anyone could have made the account already, so check it either way.
     check_wsol_account(wsol_account, &key(sleeve))?;
     let to_helper = helper_refund.checked_add(CYCLES_CONTRIBUTION).ok_or(VaultError::Overflow)?;
@@ -169,11 +179,14 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
 }
 
 /// `refund` (backup wallet): sends everything at the deposit address to the
-/// backup wallet, as long as the vault has not been opened. The setup only
-/// has to hash to the deposit address and name the signer: its shape is not
-/// checked, so money sent to a setup that can never open comes back too. The
-/// signature is needed because a pending `open` shows the setup, and an
-/// unsigned refund could be used to block it again and again.
+/// backup wallet, as long as the vault has not been opened. Only the backup
+/// key is read from the setup (at `RECOVERY_OFFSET`), so it also works for
+/// setup bytes `open` would refuse, as long as the bytes are long enough,
+/// name the signer at that offset, and no vault exists at their hash (a bare
+/// configuration without agent fee and salt can have a vault created at that
+/// hash via `create_vault`). The signature is needed because a pending `open`
+/// shows the setup, and an unsigned refund could be used to block it again
+/// and again.
 ///
 /// Accounts: backup wallet (signer, writable), deposit address (writable),
 /// vault (not created), system program. Data: setup.

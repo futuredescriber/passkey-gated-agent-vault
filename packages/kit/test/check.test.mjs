@@ -86,10 +86,19 @@ test('stop: the wrong creator, helper or history', async () => {
     instructions: [{ program: PROGRAM, accounts: [backup, s.deposit], data: '16' }],
     innerInstructions: [{ outer: 0, ...ix(owner, X), accounts: [s.deposit, backup] }], balanceBefore: String(X), balanceAfter: '0',
   };
-  await stop({ transactions: [first, refund] }, /taken out/);
+  await stop({ transactions: [first, refund] }, /taken out.*Wait first for anything still on its way.*stolen/s);
   const again = [first, refund, transfer(owner, 102, 0n, X)];
-  await stop({ transactions: again }, /taken out/);
-  await stop({ data: vaultData(), transactions: [...again, opening(105, X)] }, /taken out/);
+  await stop({ transactions: again }, /taken out.*Wait first for anything still on its way/s);
+  await stop({ data: vaultData(), transactions: [...again, opening(105, X)] }, /taken out.*recover this vault's money, reject the creator.*do neither if its key may be stolen/s);
+  // A confirmed vault pays only its two destinations. Its creator may be the attacker, so nothing may send money there unless the owner knows it is theirs.
+  for (const over of [
+    { data: vaultData({ confirmed: true }), transactions: [...again, opening(105, X)] },
+    { data: vaultData({ confirmed: true, creator: sniper }), transactions: [first, opening(105, X, { creator: sniper })] },
+  ]) {
+    const { reasons } = await stop(over, /Wait first for anything still on its way.*exit with your passkey to whichever of the two only you control/s);
+    assert.match(reasons.join(), /Do not use the backup wallet's delayed exit, which pays the confirmed creator, unless that wallet is yours/);
+    assert.match(reasons.join(), /key may be stolen/);
+  }
   // Nothing can open these, so waiting would never end.
   for (const bad of [backup, agent, helper]) await stop({ transactions: [transfer(bad, 100, 0n, X)] }, /cannot be the creator/);
 });

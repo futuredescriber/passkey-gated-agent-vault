@@ -47,12 +47,39 @@ function isRunning(pid) {
   }
 }
 
-/** Makes sure only one helper uses a state file. A lock left by a helper that has stopped is replaced. */
+/** Makes sure only one helper uses a state file. Uses exclusive creation; replaces a stale lock once, and removes only its own. */
 function lock(file) {
-  if (fs.existsSync(file) && isRunning(Number(fs.readFileSync(file, 'utf8')))) throw new Error('another helper is already using this state file');
-  fs.rmSync(file, { force: true });
-  writeNew(file, String(process.pid));
-  process.on('exit', () => fs.rmSync(file, { force: true }));
+  const mine = `${process.pid}\n`;
+  const acquire = () => {
+    const fd = fs.openSync(file, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, mine);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+  try {
+    acquire();
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw new Error(`could not create lock file ${file}: ${e.code ?? 'error'}`);
+    let held = NaN;
+    try {
+      held = Number(fs.readFileSync(file, 'utf8').trim());
+    } catch { /* disappeared or unreadable */ }
+    if (isRunning(held)) throw new Error(`another helper (pid ${held}) is already using this state file (lock file: ${file})`);
+    fs.rmSync(file, { force: true });
+    try {
+      acquire();
+    } catch {
+      throw new Error(`another helper is already using this state file (lock file: ${file})`);
+    }
+  }
+  process.on('exit', () => {
+    try {
+      if (fs.readFileSync(file, 'utf8') === mine) fs.rmSync(file, { force: true });
+    } catch { /* already gone */ }
+  });
 }
 
 try {

@@ -160,18 +160,18 @@ async function checkEarlierSetups(rpc, network) {
       continue;
     }
     const s = readSetup(record);
-    let vault, newest;
+    let slot, vault, finalizedDeposit, newest;
     try {
-      ({ accounts: [vault] } = await getAccounts(rpc, [s.vault]));
-      ({ accounts: [, newest] } = await getAccounts(rpc, [s.vault, s.deposit], { commitment: 'processed' }));
+      ({ slot, accounts: [vault, finalizedDeposit] } = await getAccounts(rpc, [s.vault, s.deposit]));
+      ({ accounts: [, newest] } = await getAccounts(rpc, [s.vault, s.deposit], { commitment: 'processed', minContextSlot: slot }));
     } catch (e) {
       throw new Error(`an earlier setup could not be checked (${plain(e.message)}). ${WAIT} Try this again later`);
     }
     if (!notCreated(vault)) continue;
-    if (newest !== null) {
-      throw new Error(`an earlier setup has money at its deposit address, or a transfer on its way. Wait, and do not send again. Run "agent-vault status --setup ${file}". If its vault can never open, get the money back with "refund" first`);
-    }
+    const hasMoney = `an earlier setup has money at its deposit address, or a transfer on its way. Wait, and do not send again. Run "agent-vault status --setup ${file}". If its vault can never open, get the money back with "refund" first`;
+    if (finalizedDeposit !== null || newest !== null) throw new Error(hasMoney);
     const { firstSender } = await checkVault({ rpc, setup: record, expectedHelper: record.helper });
+    if (firstSender?.kind === 'found') throw new Error(hasMoney);
     if (firstSender?.kind !== 'refunded') unsure = true;
   }
   return unsure;

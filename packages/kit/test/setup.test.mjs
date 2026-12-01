@@ -300,7 +300,14 @@ test('before a deposit: the wrong network, a missing program, or a used address 
 
 test('only devnet and local networks, and "local" means an RPC on this computer', () => {
   assert.equal(requireTestNetwork(DEVNET, ['https://rpc.example']), 'devnet');
-  for (const url of ['http://127.0.0.1:8899', 'http://localhost:1', 'http://[::1]:1']) assert.equal(requireTestNetwork(NETWORK, [url]), 'local');
+  for (const url of ['http://127.0.0.1:8899', 'http://localhost:1', 'http://[::1]:1']) {
+    assert.equal(requireTestNetwork(NETWORK, [url]), 'local');
+    assert.equal(requireTestNetwork(DEVNET, [url]), 'devnet');
+  }
+  // Plain http:// is refused for any non-loopback RPC endpoint, including on devnet.
+  for (const url of ['http://rpc.example', 'http://127.0.0.1.example.com', 'http://10.0.0.1:8899']) {
+    assert.throws(() => requireTestNetwork(DEVNET, [url]), /https:\/\//, url);
+  }
   const refused = ['mainnet-beta', 'testnet'].map((n) => ({ 'mainnet-beta': '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', testnet: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' })[n]);
   for (const n of refused) assert.throws(() => requireTestNetwork(n, ['http://127.0.0.1:1']), /never/);
   for (const urls of [[], ['https://rpc.example'], ['http://127.0.0.1:1', 'https://rpc.example'], ['http://127.0.0.1.example.com'], ['file:///x'], ['nonsense']]) {

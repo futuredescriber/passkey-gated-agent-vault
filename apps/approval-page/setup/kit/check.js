@@ -135,7 +135,15 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
     if (opening && opening.creator !== v.creatorWallet) return end('stop', 'the opening transaction names another creator than the vault');
   }
 
-  if (result.kind === 'refunded') return end('stop', 'money was taken out of this deposit address before the vault opened. Never use this setup again: make a new one');
+  const openedRecovery = (vault) => (vault.creatorConfirmed
+    ? "Wait first for anything still on its way. This vault can pay only its backup wallet and the creator it confirmed. To recover its money, start an exit with your passkey to whichever of the two only you control. Never choose the backup wallet if its key may be stolen. Do not use the backup wallet's delayed exit, which pays the confirmed creator, unless that wallet is yours"
+    : "Wait first for anything still on its way. Do not confirm the creator. To recover this vault's money, reject the creator with your passkey, or use the backup wallet's delayed exit. Both pay the backup wallet, so do neither if its key may be stolen");
+
+  if (result.kind === 'refunded') {
+    return end('stop', v
+      ? `money was taken out of this deposit address before the vault opened, yet the vault is open. Do not send more money. ${openedRecovery(v)}. Never use this setup again: once nothing is on its way, make a new one`
+      : 'money was taken out of this deposit address before the vault opened. Wait first for anything still on its way. If anything is left at the deposit address, the backup wallet can take it back with "refund" (unless the backup wallet\'s key may be stolen). Never use this setup again: once nothing is on its way, make a new one');
+  }
   if (result.kind === 'unknown') return end('waiting', history.reason);
   if (v === null) {
     if (!found) {
@@ -148,8 +156,8 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
     }
     return end('waiting', `the first transfer came from ${found.creator}, but the vault has not been opened yet`);
   }
-  if (!found) return end('stop', 'the vault was opened, but no transfer before that counts as the first');
-  if (found.creator !== v.creatorWallet) return end('stop', `the creator saved in the vault is not the first sender, ${found.creator}`);
+  if (!found) return end('stop', `the vault was opened, but no transfer before that counts as the first. ${openedRecovery(v)}`);
+  if (found.creator !== v.creatorWallet) return end('stop', `the creator saved in the vault is not the first sender, ${found.creator}. ${openedRecovery(v)}`);
 
   const active = out.exits.find((e) => e.state === 'active');
   if (!v.creatorConfirmed && active) return end('stop', `an exit to ${active.destination} is in effect, so the creator can no longer be confirmed`);

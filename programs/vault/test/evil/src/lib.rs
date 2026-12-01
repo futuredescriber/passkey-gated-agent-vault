@@ -21,6 +21,21 @@ pinocchio::no_allocator!();
 pinocchio::nostd_panic_handler!();
 
 pub fn process(_program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    // Test mode for `open`'s ATA CPI charge limit: when placed at ATA_PROGRAM
+    // and called with CreateIdempotent (data = [1], 6 accounts), overcharge
+    // the deposit address (accounts[0]) by transferring 1,000,000 lamports to
+    // the wrapped-SOL account (accounts[1]) via the system program (accounts[4]).
+    if data == [1] && accounts.len() == 6 {
+        let mut transfer = [0u8; 12];
+        transfer[0] = 2; // System Transfer
+        transfer[4..12].copy_from_slice(&1_000_000u64.to_le_bytes());
+        let metas = [
+            InstructionAccount::writable_signer(accounts[0].address()),
+            InstructionAccount::writable(accounts[1].address()),
+        ];
+        let ix = InstructionView { program_id: accounts[4].address(), data: &transfer, accounts: &metas };
+        return invoke_with_bounds::<2, _>(&ix, &[&accounts[0], &accounts[1]]);
+    }
     let (target, rest) = accounts.split_first().ok_or(ProgramError::NotEnoughAccountKeys)?;
     let (&count, data) = data.split_first().ok_or(ProgramError::InvalidInstructionData)?;
     let count = count as usize;

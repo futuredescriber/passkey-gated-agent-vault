@@ -244,6 +244,36 @@ test('before the vault opens, no request, link, storage or page content holds an
   assert.throws(() => assertAbsent(d.shown.join('\n'), { 'the backup address': V.addressBytes(o.backup.address) }, 'the page'));
 });
 
+test('[simulated: the vault is not final, or another program owns it] the endpoint never gets the deposit address', async () => {
+  const o = vaults.open;
+  const { page } = A;
+  const url = await kitLink(o, 'confirm', { rpc: PROXY });
+  const sent = () => A.sent.map((r) => r.replace(/#\S*/, '')).join('\n');
+  // Only the page's first read, of the vault alone, is changed. Anything after it would get honest answers.
+  const firstRead = (change) => async (method, params, forward) => {
+    const r = await forward();
+    return method === 'getMultipleAccounts' && params[0].length === 1 && params[0][0] === o.s.vault ? change(r, params[1].commitment) : r;
+  };
+  try {
+    for (const [change, why] of [
+      [(r, commitment) => (commitment === 'finalized' ? { ...r, value: [null] } : r), /not open yet/],
+      [(r) => ({ ...r, value: [{ ...r.value[0], owner: V.TOKEN_PROGRAM }] }), /does not belong to this page's program/],
+    ]) {
+      tamper.call = firstRead(change);
+      A.sent.length = 0;
+      assert.match(await refused(url, 'error'), why);
+      assert.ok(sent().includes(o.s.vault), 'the vault was read');
+      assertAbsent(sent(), depositOf(o), 'a request');
+    }
+  } finally {
+    tamper.call = null;
+  }
+  // With honest answers, the page does read the deposit address, so the search above can find it.
+  A.sent.length = 0;
+  assert.equal(await open(page, url), 'ready');
+  assert.ok(sent().includes(o.s.deposit));
+});
+
 // ---------------------------------------------------------------- links
 
 test('links: the page address must be the passkey\'s, and nothing else in a link is trusted', async () => {
@@ -466,6 +496,10 @@ test('[simulated: the endpoint stops answering, then the device\'s clock moves o
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await isOn(false);
     assert.match(await textOf(page, '#status'), /button stays off until a re-check succeeds/);
+    for (const [decision, word] of [['reject', 'REJECT'], ['confirm', 'CONFIRM']]) {
+      await choose(page, decision, word);
+      assert.equal(await page.locator('#go').isDisabled(), true, `choosing ${decision} does not turn it back on`);
+    }
   } finally {
     tamper.call = null;
   }
@@ -505,6 +539,7 @@ test('confirm: the whole creator and backup addresses, the limits and a pending 
   const warnings = (await page.locator('#decide-warnings li').allInnerTexts()).join('\n');
   const top = async (selector) => (await page.locator(selector).boundingBox()).y;
   assert.ok((await top('#decide-warnings')) < (await top('#decide-confirm')), 'the exit comes before the choices');
+  assert.ok((await top('#config li:last-child')) < (await top('#decide-warnings')), 'so do the backup address and every limit');
   assert.ok(warnings.includes(`recovery exit to the backup wallet ${o.backup.address} takes effect at ${new Date(Number(before.recoveryExitAt) * 1000).toISOString()}. If the creator is right, confirm it before then, which cancels the exit`), warnings);
   assert.ok(warnings.includes("If the backup wallet's key may be stolen, do not reject the creator: that pays the backup wallet too"), warnings);
   const lines = (await page.locator('#config li').allInnerTexts()).join('\n');
@@ -563,6 +598,9 @@ test('reject: someone else sent first. The other sender is a warning, not a bloc
   assert.equal(await waitState(page, ['ready', 'error', 'failed']), 'ready');
   assert.ok((await textOf(page, '#overview')).includes(`this page has not seen the backup wallet (${o.backup.address}) pass a test`));
   assert.match(await textOf(page, '#ov-status'), /INACTIVE for good/);
+  const overview = await textOf(page, '#overview');
+  assert.match(overview, /the wallet that sent first can no longer be confirmed/);
+  assert.doesNotMatch(overview, /Confirming.*cancels it|until you confirm/);
   assert.equal(await page.locator('#sweep').isEnabled(), true, 'it never blocks an exit');
   const url = withParams(`${ORIGIN_A}/setup/`, { do: 'check', setup: o.text, from: '0', rpc: RPC });
   await net.finalized(await pay(net.payer, net.key('later').address));
@@ -807,13 +845,17 @@ test('[simulated: a held call, and a size limit that is too small] after "tap ag
 
 /** The page's finalized reads of this vault stay as they were first seen, so nothing newer is final for the page. */
 function holdFinal(o) {
-  let answer = null;
+  const answers = new Map(); // by the accounts asked for: the page first reads the vault alone
   tamper.call = async (method, params, forward) => {
     if (method !== 'getMultipleAccounts' || params[1].commitment !== 'finalized' || params[0][0] !== o.s.vault) return forward();
-    answer ??= await forward();
-    return structuredClone(answer);
+    const key = params[0].join();
+    if (!answers.has(key)) answers.set(key, await forward());
+    return structuredClone(answers.get(key));
   };
-  return () => V.decodeVault(new Uint8Array(Buffer.from(answer.value[0].data[0], 'base64')));
+  return () => {
+    const [vault] = answers.get([...answers.keys()].find((key) => key.includes(','))).value; // the checks' own read
+    return V.decodeVault(new Uint8Array(Buffer.from(vault.data[0], 'base64')));
+  };
 }
 /** The page says only that something is not final. It claims no decision either way, and offers nothing. */
 async function onlyCautious(page) {
@@ -850,6 +892,11 @@ for (const [name, decision] of [['earlyConfirm', 'confirm'], ['earlyReject', 're
       assert.deepEqual([then.creatorConfirmed, then.passkeys.length, then.exiting], [false, 0, false], 'for the page, it was not final');
       await onlyCautious(page);
       await noDeposit(A, o);
+
+      // Opening the decision link again is refused too. A decision was sent, so it must not say otherwise.
+      const why = await refused(url, 'changed');
+      assert.match(why, /has changed on Solana, but is not final yet.*Do not decide again/);
+      assert.doesNotMatch(why, /Nothing was sent/);
 
       tamper.call = null;
       await net.finalized(landed);
@@ -1163,6 +1210,36 @@ test('[simulated: the endpoint fails] hello: it waits while it cannot be sure, a
     assert.equal(await page.locator('#hello').getAttribute('data-hello'), 'waiting');
     hide = false;
     assert.equal(await helloIs(page, ['passed', 'stopped', 'failed']), 'passed');
+  } finally {
+    tamper.call = null;
+  }
+
+  // The kit's reasons can be long, and their ends say what to do. They are never cut short.
+  assert.equal(await open(page, url), 'check-confirmed');
+  const small = 1_500_000n;
+  const only = await pay(net.payer, o.s.deposit, small);
+  await net.finalized(only);
+  // To the endpoint, the vault is not open, and this one small transfer is all the deposit address ever got.
+  tamper.call = async (method, params, forward) => {
+    const r = await forward();
+    if (method === 'getSignaturesForAddress') return r.filter((e) => e.signature === only);
+    if (method === 'getTransaction' && r) {
+      const at = r.transaction.message.accountKeys.indexOf(o.s.deposit);
+      r.meta.preBalances[at] = 0;
+      r.meta.postBalances[at] = Number(small);
+    }
+    if (method === 'getMultipleAccounts' && params[0][1] === o.s.deposit) {
+      r.value[0] = null;
+      r.value[1].lamports = Number(small);
+    }
+    return r;
+  };
+  try {
+    await page.click('#hello-start');
+    assert.equal(await helloIs(page, ['waiting', 'stopped', 'failed']), 'failed');
+    const words = await textOf(page, '#hello-result');
+    assert.ok(words.length > 300, words);
+    assert.ok(words.startsWith('The test could not start. The deposit address holds 0.0015 SOL') && words.endsWith('the backup wallet can take the money back with "refund". Try again.'), words);
   } finally {
     tamper.call = null;
   }

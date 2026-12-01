@@ -189,6 +189,7 @@ test('two helpers never share a state file, and a killed one frees it', async ()
   const second = await start(c).exited;
   assert.equal(second.code, 1);
   assert.match(second.out, /already using/);
+  assert.ok(second.out.includes(`${c.stateFile}.lock`), second.out);
   first.child.kill('SIGKILL');
   await first.exited;
   const third = start(c);

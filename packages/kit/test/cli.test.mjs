@@ -388,6 +388,26 @@ test('[pending] setup again: refused while an earlier address has money or canno
   // A final transfer that the helper has not used yet.
   w.n.use({ depositAddress: w.s.deposit, transactions: [transfer(w.s, owner)] });
   await refused(/do not send again.*status --setup/s, 'a final transfer');
+  // Even if the processed read lags and returns null, finalized balance and finalized found still refuse,
+  // and the processed read asks for minContextSlot >= finalized slot.
+  const seenMinSlots = [];
+  w.n.fake.override = (m, p, next) => {
+    if (m === 'getMultipleAccounts' && p[1].commitment === 'processed' && p[0].includes(w.s.deposit)) {
+      seenMinSlots.push(p[1].minContextSlot);
+      return { context: { slot: w.n.fake.slot }, value: [null, null] };
+    }
+    return next();
+  };
+  await refused(/do not send again.*status --setup/s, 'finalized balance when processed is null');
+  assert.ok(seenMinSlots.length > 0 && seenMinSlots.every((x) => x === w.n.fake.slot), `minContextSlot=${seenMinSlots}`);
+  // Finalized history shows `found`, even if both account reads return null.
+  w.n.fake.override = (m, p, next) => {
+    if (m === 'getMultipleAccounts' && p[0].includes(w.s.deposit) && p[0].length === 2) {
+      return { context: { slot: w.n.fake.slot }, value: [null, null] };
+    }
+    return next();
+  };
+  await refused(/do not send again.*status --setup/s, 'finalized found history');
 });
 
 test('[pending] setup again: needs the same statement unless every earlier setup is finished', async () => {

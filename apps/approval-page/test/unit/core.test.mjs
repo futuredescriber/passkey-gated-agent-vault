@@ -264,3 +264,12 @@ test('every kind but a trade approval needs the typed step; the kind is the sign
   assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown, M.startChange, M.cancelChange, M.cancelRecoveryExit].sort());
   assert.equal(C.describeApprove(proposalBytes(), { now: T0 }).confirmWord, null);
 });
+
+test('opened vaults: what the backup wallet can still do is true before a decision, after a rejection and after confirming', () => {
+  const v = { creatorConfirmed: false, exiting: false, recoveryDelay: 3 * 86_400, creatorWallet: WALLET };
+  assert.match(T.openedRecoveryPowers(v), /^until you confirm .* an exit to itself, .* 3 days later\. Confirming cancels it$/);
+  const rejected = T.openedRecoveryPowers({ ...v, exiting: true });
+  assert.match(rejected, /already exiting to this wallet, and .* can no longer be confirmed/);
+  assert.doesNotMatch(rejected, /Confirming|cancel/);
+  assert.match(T.openedRecoveryPowers({ ...v, creatorConfirmed: true }), new RegExp(`the wallet you confirmed \\(${WALLET}\\).*No passkey can cancel it`));
+});

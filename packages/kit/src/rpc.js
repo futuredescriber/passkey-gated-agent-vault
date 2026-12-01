@@ -8,7 +8,9 @@ import { FINALIZED, RpcError, lamports, plain } from './reads.js';
 
 export * from './reads.js';
 
-/** An http(s) URL, checked. */
+const LOOPBACK = ['127.0.0.1', 'localhost', '[::1]'];
+
+/** An https:// URL, or http:// on this computer (loopback) only. */
 export function checkUrl(text) {
   let url;
   try {
@@ -16,11 +18,13 @@ export function checkUrl(text) {
   } catch {
     throw new Error('not a URL');
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('the URL must start with https:// or http://');
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.includes(url.hostname))) {
+    throw new Error('the URL must start with https:// (plain http:// is allowed only on this computer: localhost or 127.0.0.1)');
+  }
   return url;
 }
 
-export const isLoopback = (url) => ['127.0.0.1', 'localhost', '[::1]'].includes(checkUrl(url).hostname);
+export const isLoopback = (url) => LOOPBACK.includes(checkUrl(url).hostname);
 
 export function createRpc(url, { timeoutMs = 20_000, maxBytes = 16 * 1024 * 1024 } = {}) {
   checkUrl(url);
@@ -61,8 +65,9 @@ const REFUSED = ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQ
 /** Throws unless `network` is devnet, or another network that is not public and whose RPCs all run on this computer. */
 export function requireTestNetwork(network, urls) {
   V.addressBytes(network);
-  if (network === DEVNET) return 'devnet';
   if (REFUSED.includes(network)) throw new Error('this build works only on devnet and on a local network, never on mainnet or testnet');
+  for (const url of urls) checkUrl(url);
+  if (network === DEVNET) return 'devnet';
   if (urls.length === 0 || !urls.every(isLoopback)) throw new Error('a network other than devnet must be local, with its RPC on this computer (127.0.0.1)');
   return 'local';
 }

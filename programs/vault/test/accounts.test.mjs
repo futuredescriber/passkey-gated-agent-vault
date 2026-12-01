@@ -6,7 +6,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Env, PROGRAM_ID, V, act, approvedSwap, ext, fundSleeve, propose, setupVault, sleeveOf, swapIxs } from './harness.mjs';
+import {
+  Env, PROGRAM_ID, V, act, approvedSwap, ext, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer,
+} from './harness.mjs';
 
 const I = V.instructions;
 
@@ -324,4 +326,68 @@ test('account validation (review list): sweep destination account read-only; swe
   const bad = { ...sol, data: Uint8Array.of(V.TAG.sweepSol, 9) };
   await w.env.fails([bad], [], 'InvalidInstruction');
   await w.env.ok([sweep]);
+});
+
+test('account validation: open, refund, sweep_in, confirm_creator and reject_creator', async () => {
+  const w = await world();
+  const c = await newSetup(w.env);
+  const otherOpen = await openedVault(w.env);
+  await w.env.ok([systemTransfer(w.env.payer.address, c.intake, V.X)]);
+
+  const open = openIx(c);
+  await check(w, 'open', {
+    ixs: [open], signers: [c.helper, w.ctx.executor], feePayer: c.helper,
+    specific: [
+      [0, { address: w.ctx.executor.address }, 'WrongSigner', 'not the helper'],
+      [1, { address: otherOpen.vault }, 'WrongVaultAccount', 'another vault address'],
+      [1, { writable: false }, 'NotWritable', 'vault read-only'],
+      [2, { address: otherOpen.intake }, 'WrongSetupAccount', 'another deposit address'],
+      [2, { writable: false }, 'NotWritable', 'deposit address read-only'],
+      [3, { address: otherOpen.sleeve }, 'WrongSleeveAuthority', 'another sleeve authority'],
+      [4, { address: otherOpen.wsol }, null, 'another wSOL account'],
+      [4, { writable: false }, 'NotWritable', 'wSOL account read-only'],
+      [5, { address: w.meme }, 'WrongProgramAccount', 'not the wSOL mint'],
+      [6, { address: otherOpen.agent.address }, 'WrongSetupAccount', 'another agent'],
+      [6, { writable: false }, 'NotWritable', 'agent read-only'],
+      [7, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
+      [8, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'not the classic token program'],
+      [9, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the associated-token program'],
+    ],
+  });
+
+  const c2 = await newSetup(w.env);
+  await w.env.ok([systemTransfer(w.env.payer.address, c2.intake, 5_000_000n)]);
+  const refund = I.refund({ programId: PROGRAM_ID, setup: c2.setup });
+  await check(w, 'refund', {
+    ixs: [refund], signers: [c2.backup, c2.agent],
+    specific: [
+      [0, { address: c2.agent.address }, 'WrongSigner', 'not the backup'],
+      [0, { writable: false }, 'NotWritable', 'backup read-only'],
+      [1, { address: otherOpen.intake }, 'WrongSetupAccount', 'another deposit address'],
+      [1, { writable: false }, 'NotWritable', 'deposit address read-only'],
+      [2, { address: otherOpen.vault }, 'WrongVaultAccount', 'another vault address'],
+      [3, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
+    ],
+  });
+
+  await w.env.ok([systemTransfer(w.env.payer.address, c.intake, 2_000_000n)]);
+  const sweepIn = I.sweepIn({ programId: PROGRAM_ID, setup: c.setup });
+  await check(w, 'sweep_in', {
+    ixs: [sweepIn], vaultIndex: 0,
+    specific: [
+      [1, { address: otherOpen.intake }, 'WrongSetupAccount', 'another deposit address'],
+      [1, { writable: false }, 'NotWritable', 'deposit address read-only'],
+      [2, { address: otherOpen.sleeve }, 'WrongSleeveAuthority', 'another sleeve authority'],
+      [3, { address: otherOpen.wsol }, 'WrongTokenAccount', 'another wSOL account'],
+      [3, { writable: false }, 'NotWritable', 'wSOL account read-only'],
+      [4, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
+      [5, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'not the classic token program'],
+    ],
+  });
+
+  const sysvar = [[1, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar']];
+  await check(w, 'confirm_creator', { ixs: act.confirmCreator(c), vaultIndex: 0, specific: sysvar });
+
+  const c3 = await openedVault(w.env);
+  await check(w, 'reject_creator', { ixs: act.rejectCreator(c3), vaultIndex: 0, specific: sysvar });
 });

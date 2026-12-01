@@ -41,6 +41,7 @@ always take the money back.
 | Only `HELPER`, fixed at build time, can open. The build fails if it is unset or not a valid address; there is no default | `limits.rs::HELPER`, `open` |
 | Each setup opens at most once. Vault accounts are never closed | `open` (`require_not_created`) |
 | The deposit address holds at least `X`, something is left to wrap after the costs, and it ends at exactly 0 | `open` |
+| The associated-token-account program call can charge the deposit address at most the token account's rent shortfall, and every lamport taken must land in sleeve 0's wrapped-SOL account | `open` |
 | The helper gets at most `HELPER_REFUND_CAP + CYCLES_CONTRIBUTION`. It cannot also be the agent (which is paid the agent fee) or the backup | `open`, `check_setup_shape` |
 | The agent gets exactly the setup's agent fee, within its range, at the setup's own agent address | `read_setup`, `open` |
 | The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the backup, the agent or the helper | `open` |
@@ -68,9 +69,12 @@ account's during an exit.
 **Calls.** `open` makes the program's only call to the
 associated-token-account program, with the deposit address's signature. That
 program creates the token account and takes the rent from the deposit
-address. All of the deposit address's other payments are System
-`Transfer`s. The new instructions never change lamports directly, because
-the runtime refuses such a change before a call that leaves the account out.
+address; `open` checks afterwards that the deposit address lost no more than
+the token account's rent shortfall and that every lamport taken landed in
+sleeve 0's wrapped-SOL account. All of the deposit address's other payments
+are System `Transfer`s. The new instructions never change lamports directly,
+because the runtime refuses such a change before a call that leaves the
+account out.
 
 **Known limits, please consider them:**
 
@@ -254,10 +258,12 @@ deployment that reuses a program id across networks, reopens the replay.
 
 | Pending thing | Passkey (any enrolled) | Recovery key | Proposer | Anyone |
 |---|---|---|---|---|
-| Settings change | yes (`cancel_change`) | yes, except a change that replaces or removes the recovery key itself (`recovery_cancel_change`) | no | no |
+| Deposit before opening (opened vaults only) | no (not enrolled yet) | yes (`refund` to backup wallet) | no | helper only (`open`, once deposit `>= X`) |
+| Creator decision (unconfirmed opened vault) | setup's passkey (`confirm_creator` activates and cancels pending recovery exit; `reject_creator` starts immediate exit to backup) | no (may only start delayed recovery exit to itself; lock down refused) | no | no |
+| Settings change (`create_vault` only; opened vaults refuse all changes) | yes (`cancel_change`) | yes, except a change that replaces or removes the recovery key itself (`recovery_cancel_change`) | no | no |
 | All settings changes and the proposal (lock down, for good; an opened vault refuses both until its creator is confirmed) | yes (`lock_down`) | yes (`recovery_lock_down`) | no | no |
-| Recovery exit (cannot start before a passkey has activated) | cancel: only a passkey enrolled before it started (starting passkeys count as enrolled from the start, `cancel_recovery_exit`); end: any passkey by calling `exit`, which replaces it with an immediate exit to an owner destination | no | no | no |
-| Recovery switch of an exit in effect (`start_recovery_exit` while exiting) | cancel: as for a recovery exit; end: a passkey's own switch (`exit`) | no | no | no |
+| Recovery exit (`create_vault`: cannot start before a passkey activates; opened vault: before confirmation pays backup only, after confirmation pays creator only) | `create_vault`: cancel (`cancel_recovery_exit`, only passkey enrolled before it started) or replace (`exit`); opened vault: before confirmation `confirm_creator` cancels it (and `reject_creator` replaces it with an immediate exit to backup), after confirmation no passkey cancel (only replace via `exit`) | no | no | no |
+| Recovery switch of an exit in effect (`start_recovery_exit` while exiting; opened vault after confirmation: only to creator) | `create_vault`: cancel or replace (`exit`); opened vault: no passkey cancel, replace via `exit` | no | no | no |
 | Proposal | via lock down, and `exit` clears it | via lock down | yes (`cancel_proposal`) | it expires |
 | Exit in effect | no (a passkey may switch it to another enrolled destination at once) | no (it may schedule a delayed switch, above) | no | no |
 | Lock down in effect | no | no | no | no |
@@ -287,13 +293,18 @@ instead cancel it with `cancel_change` (`test/rereview2.test.mjs` [R2-9]).
 
 | The thief can | Effect | The owner's answer |
 |---|---|---|
-| start a recovery exit, or during an exit a switch | only to an enrolled destination; takes effect after the recovery delay | any passkey enrolled before it cancels it |
-| cancel the owner's settings changes | blocks new passkeys, destinations, roles, caps, sleeves | the owner's replacement of the recovery key cannot be cancelled by it: it applies after the delay and the stolen key is dead |
-| lock down | permanent: no trading or changes; also cancels the pending replacement of the key | exit (withdraw and exit keep working) |
-| move funds anywhere | impossible | — |
+| refund before opening (opened vaults, if they also have `S`) | takes the entire deposit at the deposit address to the backup wallet | never reuse a compromised backup wallet; keep `S` private before opening |
+| start a recovery exit before confirmation (opened vaults) | pays the backup wallet (which the thief controls) after the recovery delay; uses one action-counter number; cannot lock down | confirm the creator before the delay ends (cancels the exit); do NOT reject (rejecting also pays the backup) |
+| start a recovery exit, or during an exit a switch (`create_vault`, or opened vaults after confirmation) | `create_vault`: only to an enrolled destination after the delay; opened vault after confirmation: only to the confirmed creator | `create_vault`: any passkey enrolled before it cancels it; opened vault: passkey can start/switch exit at once (cannot cancel, but it only pays the creator) |
+| cancel the owner's settings changes (`create_vault` only) | blocks new passkeys, destinations, roles, caps, sleeves | the owner's replacement of the recovery key cannot be cancelled by it: it applies after the delay and the stolen key is dead |
+| lock down (`create_vault`, or opened vaults after confirmation) | permanent: no trading or changes; also cancels the pending replacement of the key | exit (withdraw and exit keep working) |
+| move funds anywhere else | impossible | — |
 
-Worst case: a forced lock down, after which the owner exits and creates a
-new vault. No funds leave except to the owner's destinations.
+Worst case: for `create_vault` or a confirmed opened vault, a forced lock down,
+after which the owner exits and creates a new vault (no funds leave except to
+the owner's destinations). Before confirmation on an opened vault, a thief
+holding the backup key can take the initial deposit unless the owner confirms
+before the recovery delay ends (see "Known limits" above).
 
 ### Design flaw found during the build (now covered)
 

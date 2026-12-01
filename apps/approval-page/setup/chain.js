@@ -95,9 +95,9 @@ function decodeAccount(v, method) {
   return { owner: checkAddress(v.owner, method), lamports: BigInt(v.lamports), executable: v.executable === true, data: unb64(v.data[0]) };
 }
 
-/** Accounts at `addresses` (null where none), read at "confirmed". */
-export async function getAccounts(rpc, addresses) {
-  const r = await rpc('getMultipleAccounts', [addresses, { encoding: 'base64', commitment: 'confirmed' }]);
+/** Accounts at `addresses` (null where none), read at `commitment` (default "confirmed"). */
+export async function getAccounts(rpc, addresses, { commitment = 'confirmed' } = {}) {
+  const r = await rpc('getMultipleAccounts', [addresses, { encoding: 'base64', commitment }]);
   if (!Array.isArray(r?.value) || r.value.length !== addresses.length) throw new RpcError('malformed', { method: 'getMultipleAccounts' });
   return r.value.map((v) => decodeAccount(v, 'getMultipleAccounts'));
 }

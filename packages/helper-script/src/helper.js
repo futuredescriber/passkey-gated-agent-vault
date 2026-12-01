@@ -32,7 +32,7 @@ import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import { vaultProblem } from '../../kit/src/check.js';
 import { readFirstSender } from '../../kit/src/history.js';
-import { FINALIZED, checkNetwork, getAccounts, isCount, notCreated, plain } from '../../kit/src/rpc.js';
+import { FINALIZED, WrongNetwork, checkNetwork, getAccounts, isCount, notCreated, plain } from '../../kit/src/rpc.js';
 import { forbiddenCreators, readSetup } from '../../kit/src/setup.js';
 import { privateDir, readPrivate, writeAtomic } from '../../kit/src/store.js';
 import { buildTransaction, getBlockhash, sendBytes } from '../../kit/src/transaction.js';
@@ -58,6 +58,16 @@ const LIMITS = {
 export class BadRequest extends Error {}
 /** Something that may work later. */
 class Retry extends Error {}
+
+/**
+ * The only reasons of the kit's history reader that the API repeats, matched
+ * whole. Its other reasons can hold an RPC provider's own words.
+ */
+const HISTORY_REASONS = [
+  /^this RPC does not keep history from when the setup was made$/,
+  /^the deposit address has more transactions than this can check \(\d+\)$/,
+  /^the order of the transfers is not known, or the history contradicts itself$/,
+];
 
 export class Helper {
   #items = {};
@@ -164,7 +174,7 @@ export class Helper {
 
   // ---------------------------------------------------------------- what the sources say
 
-  /** Asks every source, each checked to be on the right network. Any failure is a Retry. */
+  /** Asks every source, each checked to be on the right network. Any failure is a Retry with a fixed API reason. */
   async #askAll(ask) {
     try {
       return await Promise.all(this.rpcs.map(async (rpc) => {
@@ -172,7 +182,11 @@ export class Helper {
         return ask(rpc);
       }));
     } catch (e) {
-      throw new Retry(e instanceof TypeError ? 'an RPC source gave a malformed answer' : plain(e.message));
+      if (e instanceof Retry) throw e;
+      if (e instanceof WrongNetwork) throw new Retry('an RPC source is on another network');
+      this.log(`rpc error: ${plain(e?.message ?? e)}`);
+      if (e instanceof TypeError) throw new Retry('an RPC source gave a malformed answer');
+      throw new Retry('an RPC source could not be read');
     }
   }
 
@@ -197,7 +211,10 @@ export class Helper {
     return this.#same(await this.#askAll(async (rpc) => {
       const { vault, result, reason } = await readFirstSender(rpc, target);
       if (vault) return { vault: this.#vault(vault, s) };
-      if (result.kind === 'unknown') throw new Error(reason);
+      if (result.kind === 'unknown') {
+        if (HISTORY_REASONS.some((r) => r.test(reason))) throw new Retry(reason);
+        throw new Error(reason);
+      }
       // Other senders can still be arriving, and do not decide anything here.
       const { kind, creator, signature, slot } = result;
       return { vault: null, kind, creator, signature, slot };
@@ -244,7 +261,8 @@ export class Helper {
       time.next = this.now() + await this.#step(address, time);
       time.problems = 0;
     } catch (e) {
-      const reason = plain(e.message);
+      const reason = e instanceof Retry ? plain(e.message) : 'an internal error stopped this item';
+      if (!(e instanceof Retry)) this.log(`${address}: ${plain(e?.message ?? e)}`);
       time.problems += 1;
       time.next = this.now() + Math.min(60_000, 1_000 * 2 ** time.problems);
       if (time.problems < this.limits.maxProblems) return;
@@ -280,7 +298,8 @@ export class Helper {
     }
     const attempts = item.attempts + 1;
     if (attempts >= this.limits.maxTransactions) {
-      return this.#park(address, `the vault did not open after ${attempts} tries${time.sendError ? `: ${time.sendError}` : ''}`, { attempts, tx: null });
+      if (time.sendError) this.log(`${address}: last send error: ${time.sendError}`);
+      return this.#park(address, `the vault did not open after ${attempts} tries`, { attempts, tx: null });
     }
     this.#update(address, { state: 'queued', attempts, tx: null });
     return this.limits.pollMs;
@@ -366,7 +385,7 @@ export class Helper {
 
   #load(text) {
     const need = (ok) => {
-      if (!ok) throw new Error(`the state file ${this.stateFile} is damaged, or belongs to another helper, program or network. It was not changed. Starting without it is safe only once two minutes have passed since the last helper stopped`);
+      if (!ok) throw new Error(`the state file ${this.stateFile} is damaged, or belongs to another helper, program or network. It was not changed. Starting without it is safe only once every RPC source's finalized block height is past any earlier transaction's last valid block height and a fresh finalized check shows no vault`);
     };
     let saved;
     try {

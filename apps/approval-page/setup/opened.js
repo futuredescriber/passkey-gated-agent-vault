@@ -23,6 +23,7 @@ const I = V.instructions;
 const MAX_AGE_MS = 90_000;
 const HELLO_EVERY_MS = 5_000;
 const CHANGED = 'The vault is changing on Solana, or has changed since this page read it. Nothing was sent. Wait a minute, then open the link again and read everything.';
+const CHANGING = 'This vault has changed on Solana, but is not final yet. The change may be your decision, or an exit. Do not decide again, and send nothing. Wait a minute, then open the link again.';
 
 /** A reason from the checks, as a whole sentence. It is never shortened. */
 const asSentence = (t) => `${t[0].toUpperCase()}${t.slice(1)}${t.endsWith('.') ? '' : '.'}`;
@@ -58,10 +59,11 @@ export function readLinkSetup(link) {
 }
 
 export async function openedVault({ link, rpc, feeKey }, s) {
-  // First, so that nothing else from the setup is sent before the vault is open.
+  // First, at finalized and owned by this program, so that nothing else from the setup is sent before the vault is open and final.
   checkNetwork(await N.genesisHash(rpc));
-  const [account] = await N.getAccounts(rpc, [s.vault]);
+  const [account] = await N.getAccounts(rpc, [s.vault], { commitment: 'finalized' });
   if (notCreated(account)) throw new Stop('The vault in this link is not open yet, or the link is wrong. If you already sent, wait and do not send again. Get a new link with "agent-vault links".');
+  if (account.owner !== PROGRAM_ID) throw new Stop("The account at this vault's address does not belong to this page's program.");
 
   // The kit's code puts an error's own words in its reasons.
   const read = (...call) => rpc(...call).catch((e) => {
@@ -174,6 +176,7 @@ function decide({ link, rpc, feeKey }, s, check, result) {
     if (r.state !== 'opened') throw new Stop(`Stop. Nothing was sent. ${allReasons(r)}`, 'changed');
     const now = await loadVault(rpc, s.vault);
     const all = JSON.stringify([factsOf(r), now.program, V.hexEncode(now.data)]);
+    if (shown === null && !stillUndecided(now, s, r)) throw new Stop(CHANGING, 'changed');
     if (r.creator !== creator || !stillUndecided(now, s, r) || all !== (shown ?? all)) throw new Stop(CHANGED, 'changed');
     shown = all;
     return { ...now, readAt: r.readAt, result: r };

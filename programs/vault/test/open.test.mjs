@@ -6,6 +6,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { address } from '@solana/kit';
 import { Rent } from 'litesvm';
 import {
   DAY, E, Env, ORIGIN, PROGRAM_ID, V, act, approvedSwap, createNonce, fundSleeve, newPasskey, newSetup, openIx, openedVault, propose,
@@ -1086,4 +1088,58 @@ test('an opened vault refuses every settings change, delayed or immediate, in ev
   await refused();
   await env.ok(act.exit(ctx, { destination: ctx.creator.address }));
   await refused();
+});
+
+// ---------------------------------------------------------------- ATA charge cap and extra state checks
+
+const EVIL_SO = path.resolve(import.meta.dirname, 'evil/target/deploy/evil_relay.so');
+
+test('open limits what the associated-token program can charge the deposit address', async () => {
+  const env = await Env.create();
+  const ctx = await newSetup(env);
+  // Pre-create a valid wSOL account so the legitimate rent shortfall is 0.
+  await env.ata(ctx.sleeve, V.WSOL_MINT);
+  await send(ctx, ctx.intake, V.X);
+  // Stand in for a misbehaving associated-token program that takes 1,000,000 lamports from the deposit address.
+  env.svm.addProgramFromFile(address(V.ATA_PROGRAM), EVIL_SO);
+  failed(await sendOpen(ctx), 'WrongProgramAccount');
+  assert.equal(env.lamports(ctx.intake), V.X, 'nothing leaves the deposit address');
+  assert.equal(env.account(ctx.vault), null);
+});
+
+test('opened-vault state matrix: confirm, reject, sweep_in and refund across states', async () => {
+  const env = await Env.create();
+  const old = await setupVault(env);
+  // create_vault vaults refuse confirm_creator, reject_creator and sweep_in.
+  for (const decide of [act.confirmCreator, act.rejectCreator]) {
+    await env.fails(decide(old, { creator: old.destination.address }), [], 'VaultNotOpened');
+  }
+  const probe = await newSetup(env);
+  await env.fails([replaceAccount(sweepInIx(probe), 0, old.vault)], [], 'VaultNotOpened');
+
+  // After confirmation, neither confirm nor reject can run again; refund fails; sweep_in still works.
+  const confirmed = await openedVault(env);
+  await env.ok(act.confirmCreator(confirmed));
+  await env.fails(act.confirmCreator(confirmed), [], 'CreatorConfirmed');
+  await env.fails(act.rejectCreator(confirmed), [], 'CreatorConfirmed');
+  await env.fails([refundIx(confirmed)], [confirmed.backup], 'AccountInUse');
+  await send(confirmed, confirmed.intake, 2_000_000n);
+  const wsolBefore = env.balance(confirmed.wsol);
+  await env.ok([sweepInIx(confirmed)]);
+  assert.equal(env.balance(confirmed.wsol), wsolBefore + 2_000_000n);
+
+  // After lock down and during an exit, sweep_in still works and refund still fails.
+  await recoveryLockDown(confirmed);
+  await env.ok(act.exit(confirmed, { destination: confirmed.creator.address }));
+  await send(confirmed, confirmed.intake, 3_000_000n);
+  await env.ok([sweepInIx(confirmed)]);
+  assert.equal(env.balance(confirmed.wsol), wsolBefore + 5_000_000n);
+  await env.fails([refundIx(confirmed)], [confirmed.backup], 'AccountInUse');
+
+  // After rejection, neither confirm nor reject can run again, and refund fails.
+  const rejected = await openedVault(env);
+  await env.ok(act.rejectCreator(rejected));
+  await env.fails(act.confirmCreator(rejected), [], 'Exiting');
+  await env.fails(act.rejectCreator(rejected), [], 'Exiting');
+  await env.fails([refundIx(rejected)], [rejected.backup], 'AccountInUse');
 });
