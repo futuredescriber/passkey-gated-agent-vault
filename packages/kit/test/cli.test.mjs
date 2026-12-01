@@ -7,11 +7,12 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as V from '../../vault-client/src/index.js';
-import { createKeyFile, readKeyFile } from '../src/keys.js';
+import { createKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { parseRecord, readSetup } from '../src/setup.js';
 import { FakeRpc, SYSTEM, account, address, signature } from './fake-rpc.mjs';
-import { CODE, KEYS, fixture } from './sample.mjs';
+import { CODE, KEYS, OLDER, fixture, olderSetup } from './sample.mjs';
 import { mode, tempDir } from './temp.mjs';
 import { ACTIONS } from '../../../apps/approval-page/setup/setup-core.js';
 import { parseLink } from '../../../apps/approval-page/setup/text.js';
@@ -20,9 +21,11 @@ const BIN = path.resolve(import.meta.dirname, '../bin/agent-vault.mjs');
 const PROGRAM = address('program');
 const NETWORK = address('a local network');
 const DATA = V.programDataAddress(PROGRAM);
-const { agent, backup, helper, owner } = KEYS;
+const { agent, refundKey, helper, owner } = KEYS;
 const SOL_ONLY = /Send SOL only\. Any other token sent to this address gets stuck\./;
-const SEND = /Send about 0\.06 test SOL, once, from your own wallet\. Add more only after the checks pass\./;
+const SEND = /Send 0\.06 test SOL, once, from your own wallet\. Add more only after the checks pass\./;
+const WARNING = 'Withdrawals only go back to this wallet. Use one you control and have backed up, not an exchange or a wallet the agent can access.';
+const MINIMUM = 'Until the vault is on (your passkey has confirmed this wallet), send only the minimum, 0.06 SOL.';
 
 /** A JSON server on 127.0.0.1. `answer(body, request)` returns the response's JSON. */
 async function serve(answer) {
@@ -86,7 +89,7 @@ const STATED = '--i-have-not-sent-anything';
 const SAYS = 'I have not sent anything';
 async function makeSetup(n, env, more = []) {
   const copy = tempDir();
-  const r = await run([...setupArgs(n, copy, ['--backup', backup, ...more]), '--json'], { env });
+  const r = await run([...setupArgs(n, copy, ['--unattended', ...more]), '--json'], { env });
   assert.equal(r.code, 0, r.out + r.err);
   const result = r.json();
   return { ...result, s: readSetup({ ...parseRecord(fs.readFileSync(result.setupFile, 'utf8')) }) };
@@ -136,51 +139,307 @@ test('setup: nothing but the agent\'s public key is needed; both files are saved
   assert.equal(parseRecord(fs.readFileSync(setupFile, 'utf8')).historyFrom, n.fake.slot);
   // The text version says the same.
   assert.match(instructions.join('\n'), /Send only once.*do not send again/);
-  const text = await run(setupArgs(n, tempDir(), ['--backup', backup]), { env: home() });
+  const text = await run(setupArgs(n, tempDir(), ['--unattended']), { env: home() });
   assert.match(text.out, SEND);
   assert.match(text.out, SOL_ONLY);
   assert.match(text.out, /NEVER TRADE/);
-  assert.match(text.out, /not from an exchange/);
+  // The warning, and the advice to send only the minimum, come with every address.
+  for (const part of [WARNING, MINIMUM]) {
+    assert.ok(instructions.join('\n').includes(part), part);
+    assert.equal(text.out.split(part).length, 3, `${part}: once with the settings, and once with the address`);
+  }
 });
 
-test('setup: --backup works only in tests, and without a terminal there is no other way', async () => {
+test('setup has no backup option', async () => {
   const n = await network();
   const copy = tempDir();
+  const folder = () => ({ AGENT_VAULT_HOME: path.join(tempDir(), 'new') });
+  /** Refused before anything was asked, read from the network, or made. */
+  const refused = async (args, env, reason, more = {}) => {
+    const before = n.fake.calls.length;
+    const r = await run([...args, '--json'], { env, ...more });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.json().error, reason);
+    assert.equal(n.fake.calls.length, before);
+    assert.ok(!fs.existsSync(env.AGENT_VAULT_HOME), 'nothing was made');
+    assert.deepEqual(fs.readdirSync(copy), []);
+  };
+  for (const args of [['--backup', owner], [`--backup=${owner}`], ['--backup']]) {
+    await refused([...setupArgs(n, copy, ['--unattended']), ...args], { ...folder(), AGENT_VAULT_TEST: '1' }, /unknown option '--backup'/i);
+  }
+  await refused(['refund', '--rpc', n.rpc], { ...folder(), AGENT_VAULT_TEST: '1' }, /unknown command/);
+  const usage = await run(['help']);
+  assert.doesNotMatch(usage.out, /backup|refund/i);
+
+  // --unattended needs all of these, whatever else is right. AGENT_VAULT_TEST alone changes nothing.
   for (const value of [undefined, '', '0', 'true']) {
-    const env = { AGENT_VAULT_HOME: tempDir(), ...(value === undefined ? {} : { AGENT_VAULT_TEST: value }) };
-    const r = await run([...setupArgs(n, copy, ['--backup', backup]), '--json'], { env });
-    assert.equal(r.code, 1);
-    assert.match(r.json().error, /only in tests/);
+    const env = { ...folder(), ...(value === undefined ? {} : { AGENT_VAULT_TEST: value }) };
+    await refused(setupArgs(n, copy, ['--unattended']), env, /--unattended works only in tests/);
+    // Not even the settings are read first.
+    await refused(['setup', '--unattended'], env, /--unattended works only in tests/);
   }
-  const r = await run([...setupArgs(n, copy), '--json'], { env: { AGENT_VAULT_HOME: tempDir() }, input: `${backup}\n${backup}\nyes\n` });
-  assert.equal(r.code, 1);
-  assert.match(r.json().error, /terminal/);
-  assert.deepEqual(fs.readdirSync(copy), []);
+  const test = () => ({ ...folder(), AGENT_VAULT_TEST: '1' });
+  const full = setupArgs(n, copy, ['--unattended']);
+  const replace = (flag, value) => full.map((a, i) => (full[i - 1] === flag ? value : a));
+  await refused(full.filter((a, i) => a !== '--copy' && full[i - 1] !== '--copy'), test(), /--copy is missing/);
+  for (const g of ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']) {
+    // Before the other options are looked at.
+    await refused(replace('--network', g).map((a, i, all) => (all[i - 1] === '--agent-pubkey' ? 'x' : a)), test(), /never on mainnet or testnet/);
+  }
+  await refused(replace('--rpc', 'https://rpc.example.invalid'), test(), /must be local/);
+  await refused([...full, '--unattended=false'], test(), /does not take an argument/i);
+  for (const env of [folder(), test()]) await refused(setupArgs(n, copy), env, /terminal/, { input: 'yes\nyes\n' });
 });
 
-test('setup: the backup address and the decision come only from the terminal, after every setting is shown', async () => {
+test('setup: the decision comes only from the terminal, after every setting and the source-wallet warning are shown', async () => {
   const n = await network();
-  const env = () => ({ AGENT_VAULT_HOME: tempDir() });
-  const copy = tempDir();
-  const answers = (last) => [['Backup wallet', backup], ['again', backup], ['Type yes', last]];
-  const ok = await run([...setupArgs(n, copy), '--json'], { env: env(), pty: answers('yes') });
-  assert.equal(ok.code, 0, ok.out + ok.err);
-  const { deposit } = ok.json();
-  const question = ok.err.indexOf('Type yes');
-  for (const part of [PROGRAM, helper, agent, 'NEVER TRADE', '0.01 SOL', 'https://vault.example']) {
-    const at = ok.err.indexOf(part);
-    assert.ok(at >= 0 && at < question, part);
+  // AGENT_VAULT_TEST alone must not skip the questions.
+  for (const env of [() => ({ AGENT_VAULT_HOME: tempDir() }), home]) {
+    const copy = tempDir();
+    const ok = await run([...setupArgs(n, copy), '--json'], { env: env(), pty: [['Type yes', 'yes']] });
+    assert.equal(ok.code, 0, ok.out + ok.err);
+    const { deposit } = ok.json();
+    const question = ok.err.indexOf('Type yes');
+    for (const part of [PROGRAM, helper, agent, 'Refund key: ', 'NEVER TRADE', '0.01 SOL', 'https://vault.example', WARNING, MINIMUM]) {
+      const at = ok.err.indexOf(part);
+      assert.ok(at >= 0 && at < question, part);
+    }
+    assert.ok(!ok.err.includes(deposit), 'no address before the decision');
+    assert.doesNotMatch(ok.out + ok.err, /backup wallet|take everything back/i);
+    assert.equal(fs.readdirSync(copy).length, 1);
   }
-  assert.ok(!ok.err.includes(deposit), 'no address before the decision');
-  assert.equal(fs.readdirSync(copy).length, 1);
-
-  const no = await run([...setupArgs(n, tempDir()), '--json'], { env: env(), pty: answers('y') });
-  assert.equal(no.code, 1);
-  assert.match(no.json().error, /nothing was saved/);
-  const typo = await run([...setupArgs(n, tempDir()), '--json'], { env: env(), pty: [['Backup wallet', backup], ['again', owner]] });
-  assert.match(typo.json().error, /different/);
-  const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env: env(), pty: [...answers('yes').slice(0, 2), ['second copy', tempDir()], ['Type yes', 'yes']] });
+  const env = { AGENT_VAULT_HOME: tempDir() };
+  for (const answer of ['y', '', 'no', 'yes please']) {
+    const no = await run([...setupArgs(n, tempDir()), '--json'], { env, pty: [['Type yes', answer]] });
+    assert.equal(no.code, 1, answer);
+    assert.match(no.json().error, /nothing was saved/);
+    assert.deepEqual(fs.readdirSync(env.AGENT_VAULT_HOME), [], 'and no key');
+  }
+  const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Type yes', 'yes']] });
   assert.equal(where.code, 0, where.out + where.err);
+});
+
+/** Loads `code` into the command before it starts. It can change Node's own functions there. */
+function inCommand(code) {
+  const file = path.join(tempDir(), 'change.mjs');
+  fs.writeFileSync(file, `import fs from 'node:fs';\nimport crypto from 'node:crypto';\n${code}\n`);
+  return { NODE_OPTIONS: `--import=${pathToFileURL(file)}` };
+}
+const setupsIn = (env) => {
+  const folder = path.join(env.AGENT_VAULT_HOME, 'setups');
+  return fs.existsSync(folder) ? fs.readdirSync(folder) : [];
+};
+const keysIn = (env) => path.join(env.AGENT_VAULT_HOME, 'refund-keys');
+
+test('setup saves the refund key before showing an address', async () => {
+  const n = await network();
+  const requests = [];
+  n.fake.override = (m, p, next) => (requests.push([m, p]), next());
+
+  // The order on disk, in the real command.
+  const log = path.join(tempDir(), 'log');
+  const watch = inCommand(`
+    const note = (what, file) => {
+      const kind = /refund-keys\\/[^/]*json$/.test(file) ? 'key' : /setup-[0-9a-f]{16}\\.json$/.test(file) ? 'setup' : null;
+      if (kind) append(${JSON.stringify(log)}, what + ' ' + kind + '\\n');
+    };
+    const append = fs.appendFileSync;
+    const { openSync, readFileSync } = fs;
+    fs.openSync = (file, flags, ...rest) => {
+      if (flags === 'wx') note('write', String(file));
+      return openSync(file, flags, ...rest);
+    };
+    fs.readFileSync = (file, ...rest) => {
+      note('read', String(file));
+      return readFileSync(file, ...rest);
+    };`);
+  const env = { ...home(), ...watch };
+  const copy = tempDir();
+  const made = await run([...setupArgs(n, copy, ['--unattended']), '--json'], { env });
+  assert.equal(made.code, 0, made.out + made.err);
+  const { setupFile, copyFile, deposit } = made.json();
+  const steps = fs.readFileSync(log, 'utf8').trim().split('\n').filter((x, i, all) => x !== all[i - 1]);
+  assert.deepEqual(steps, ['write key', 'read key', 'write setup', 'read setup']);
+
+  const record = fs.readFileSync(setupFile, 'utf8');
+  const s = readSetup(parseRecord(record));
+  assert.equal(deposit, s.deposit);
+  const file = refundKeyFile(env.AGENT_VAULT_HOME, s.bytes);
+  assert.equal(file, path.join(keysIn(env), `refund-key-${V.hexEncode(V.setupHash(s.bytes)).slice(0, 16)}.json`));
+  assert.deepEqual(fs.readdirSync(keysIn(env)), [path.basename(file)]);
+  assert.equal(readKeyFile(file).address, s.refundKey);
+  assert.deepEqual([mode(keysIn(env)), mode(file)], [0o700, 0o600]);
+
+  // Then every other command, and the helper: neither the private key nor its path is anywhere.
+  const outputs = [made];
+  const ask = async (...args) => outputs.push(await run([...args, '--rpc', n.rpc], { env }));
+  for (const more of [['--json'], [], ['--json', STATED]]) await ask('status', ...more);
+  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)], override: n.fake.override });
+  for (const more of [['--json'], []]) {
+    await ask('status', '--helper-url', n.helper, ...more);
+    await ask('links', ...more);
+  }
+  outputs.push(await run([...setupArgs(n, tempDir(), ['--unattended']), '--json'], { env }));
+  outputs.push(await run(setupArgs(n, tempDir(), ['--unattended']), { env: { ...env, AGENT_VAULT_HOME: tempDir() } }));
+  assert.equal(n.helperCalls.length, 2);
+  assert.ok(requests.length > 20);
+  const secrets = (f) => {
+    const bytes = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const [seed, whole] = [Uint8Array.from(bytes.slice(0, 32)), Uint8Array.from(bytes)];
+    return [bytes.slice(0, 6).join(), bytes.slice(0, 6).join(', '), ...[seed, whole].flatMap((b) => [V.hexEncode(b), V.base58Encode(b), V.base64urlEncode(b), Buffer.from(b).toString('base64')])];
+  };
+  const everything = [record, fs.readFileSync(copyFile, 'utf8'), ...outputs.map((r) => r.out + r.err), JSON.stringify(requests), JSON.stringify(n.helperCalls)].join('\n');
+  for (const secret of [...secrets(file), path.basename(file), 'refund-keys', 'refund-key-']) assert.ok(!everything.includes(secret), secret.slice(0, 12));
+});
+
+test('setup: if the refund key cannot be saved or read back, no setup is saved and no address is shown', async () => {
+  const n = await network();
+  // The same salt and key every time, so that the key's file name is known.
+  const fixed = "crypto.randomBytes = (size) => Buffer.alloc(size, 7);";
+  const seed = new Uint8Array(32).fill(7);
+  const known = { ...home(), ...inCommand(fixed) };
+  const first = await run([...setupArgs(n, tempDir(), ['--unattended']), '--json'], { env: known });
+  assert.equal(first.code, 0, first.out);
+  const [name] = fs.readdirSync(keysIn(known));
+  const { deposit } = first.json();
+
+  const fails = async (env, label) => {
+    const copy = tempDir();
+    for (const more of [['--json'], []]) {
+      const r = await run([...setupArgs(n, copy, ['--unattended']), ...more], { env });
+      const text = r.out + r.err;
+      assert.equal(r.code, 1, label);
+      assert.match(text, /the refund key could not be saved and read back, so no setup was saved and no address is shown/, label);
+      assert.doesNotMatch(text, /refund-key|agent-vault-test-|\.m?js/, `${label}: no path`);
+      for (const part of [deposit, seed.slice(0, 5).join(), V.hexEncode(seed)]) assert.ok(!text.includes(part), label);
+    }
+    assert.deepEqual([setupsIn(env), fs.readdirSync(copy)], [[], []], label);
+  };
+  const ready = (code = fixed) => {
+    const env = { ...home(), ...inCommand(code) };
+    fs.mkdirSync(keysIn(env), { mode: 0o700 });
+    return { env, file: path.join(keysIn(env), name) };
+  };
+
+  const exists = ready();
+  fs.writeFileSync(exists.file, 'another key', { mode: 0o600 });
+  await fails(exists.env, 'the file exists');
+  assert.equal(fs.readFileSync(exists.file, 'utf8'), 'another key');
+
+  const open = ready();
+  fs.chmodSync(keysIn(open.env), 0o755);
+  await fails(open.env, 'others can open the folder');
+  assert.deepEqual(fs.readdirSync(keysIn(open.env)), []);
+
+  const full = ready(`${fixed}
+    const { writeFileSync } = fs;
+    fs.writeFileSync = (file, text, ...rest) => {
+      if (String(text).startsWith('[7,7')) throw new Error('no space left for ' + text);
+      return writeFileSync(file, text, ...rest);
+    };`);
+  await fails(full.env, 'it cannot be written');
+  assert.deepEqual(fs.readdirSync(keysIn(full.env)), []);
+
+  // What is read back is another key, cut short, or nothing.
+  const other = path.join(tempDir(), 'other.json');
+  createKeyFile(other);
+  for (const [label, answer] of Object.entries({
+    'another key': `readFileSync(${JSON.stringify(other)}, 'utf8')`, 'cut short': "readFileSync(file, 'utf8').slice(0, 60)", 'cannot be read': "(() => { throw new Error('EIO ' + file); })()",
+  })) {
+    const { env } = ready(`${fixed}
+      const { readFileSync } = fs;
+      fs.readFileSync = (file, ...rest) => (String(file).includes('refund-key-') ? ${answer} : readFileSync(file, ...rest));`);
+    const copy = tempDir();
+    const r = await run([...setupArgs(n, copy, ['--unattended']), '--json'], { env });
+    assert.equal(r.code, 1, label);
+    assert.match(r.json().error, /could not be saved and read back/, label);
+    assert.ok(!r.out.includes(deposit) && !r.out.includes('refund-key') && !r.out.includes('7,7,7'), label);
+    assert.deepEqual([setupsIn(env), fs.readdirSync(copy)], [[], []], label);
+  }
+});
+
+test('setup: if a setup copy cannot be saved after the key, the key file stays and no address is shown', async () => {
+  const n = await network();
+  const deposits = [];
+  const fails = async (env, copy, reason, label) => {
+    const r = await run([...setupArgs(n, copy, ['--unattended']), '--json'], { env });
+    assert.equal(r.code, 1, label);
+    assert.match(r.json().error, reason, label);
+    assert.deepEqual(setupsIn(env), [], label);
+    const [file, ...more] = fs.readdirSync(keysIn(env));
+    assert.deepEqual(more, [], label);
+    const { address } = readKeyFile(path.join(keysIn(env), file));
+    assert.ok(V.isOnCurve(V.addressBytes(address)), label);
+    assert.deepEqual(Object.keys(r.json()), ['error'], 'nothing else is shown');
+    assert.ok(!r.out.includes('refund-key'), label);
+    deposits.push(address);
+  };
+  await fails(home(), path.join(tempDir(), 'missing', 'x.json'), /the folder of .* does not exist/, 'no folder');
+  const taken = path.join(tempDir(), 'x.json');
+  fs.writeFileSync(taken, 'mine');
+  await fails(home(), taken, /already exists/, 'the second copy exists');
+  assert.equal(fs.readFileSync(taken, 'utf8'), 'mine');
+  const changed = inCommand(`
+    const { readFileSync } = fs;
+    fs.readFileSync = (file, ...rest) => readFileSync(file, ...rest) + (/setup-[0-9a-f]+\\.json$/.test(String(file)) ? ' ' : '');`);
+  const copy = tempDir();
+  await fails({ ...home(), ...changed }, copy, /could not be read back correctly/, 'a copy that reads back wrong');
+  assert.deepEqual(fs.readdirSync(copy), []);
+  assert.equal(new Set(deposits).size, 3, 'a new key each time');
+});
+
+test('old setups stop clearly', async () => {
+  const n = await network();
+  const env = home();
+  const { setupFile, copyFile } = await makeSetup(n, env);
+  const keys = fs.readdirSync(keysIn(env));
+  // The only saved setup is from the older version. Its second copy is the same.
+  const record = JSON.parse(fs.readFileSync(setupFile, 'utf8'));
+  const older = JSON.stringify({ ...record, setup: V.base64urlEncode(olderSetup(V.base64urlDecode(record.setup))) });
+  for (const f of [setupFile, copyFile]) fs.writeFileSync(f, older);
+  const stamp = () => [setupFile, copyFile].map((f) => [fs.readFileSync(f, 'utf8'), fs.statSync(f).mtimeMs, fs.statSync(f).ino]);
+  const before = stamp();
+
+  const refused = async (args, file, options = {}) => {
+    for (const more of [['--json'], []]) {
+      const r = await run([...args, ...more], { env, ...options });
+      const text = r.out + r.err;
+      assert.equal(r.code, 1, args[0]);
+      assert.ok(text.includes(OLDER), text);
+      assert.ok(text.includes(file), text);
+      assert.doesNotMatch(text, /have not sent anything|no saved setup|Type /i);
+    }
+    assert.deepEqual([stamp(), fs.readdirSync(path.dirname(setupFile)), fs.readdirSync(keysIn(env))], [before, [path.basename(setupFile)], keys]);
+  };
+  const again = (more) => setupArgs(n, tempDir(), more);
+  await refused(again(['--unattended']), setupFile);
+  // The statement does not get past it, on this network or another one, or at a terminal.
+  await refused(again(['--unattended', STATED]), setupFile);
+  n.fake.genesis = address('another local network');
+  await refused(again(['--unattended', STATED]).map((a, i, all) => (all[i - 1] === '--network' ? n.fake.genesis : a)), setupFile);
+  n.use();
+  await refused(again([]), setupFile, { pty: [] });
+  for (const [args, file] of [[[], setupFile], [['--setup', copyFile], copyFile]]) {
+    await refused(['status', '--rpc', n.rpc, ...args], file);
+    await refused(['links', '--rpc', n.rpc, ...args], file);
+  }
+  await refused(['links', '--page', 'https://vault.example', '--rpc', n.rpc], setupFile);
+  assert.equal(n.fake.count('getMultipleAccounts'), 0, 'nothing was looked up for it');
+
+  // It is found beside newer setups too, whichever comes first.
+  for (const name of ['a.json', 'z.json']) {
+    const beside = home();
+    const made = await makeSetup(n, beside);
+    const file = path.join(path.dirname(made.setupFile), name);
+    fs.writeFileSync(file, older, { mode: 0o600 });
+    const r = await run([...again(['--unattended', STATED]), '--json'], { env: beside });
+    assert.equal(r.json().error, `${OLDER}. The file is ${file}`);
+    assert.equal(fs.readdirSync(keysIn(beside)).length, 1);
+    // Once it is moved, setup goes on as usual: the other one is not finished, so it needs the statement.
+    fs.renameSync(file, path.join(beside.AGENT_VAULT_HOME, name));
+    assert.match((await run([...again(['--unattended']), '--json'], { env: beside })).json().error, /not finished/);
+    assert.equal((await run([...again(['--unattended', STATED]), '--json'], { env: beside })).code, 0);
+  }
 });
 
 test('setup: no address, and no files, if anything is missing or wrong', async () => {
@@ -194,14 +453,13 @@ test('setup: no address, and no files, if anything is missing or wrong', async (
     assert.deepEqual(saved, []);
   };
   const copy = tempDir();
-  const full = setupArgs(n, copy, ['--backup', backup]);
+  const full = setupArgs(n, copy, ['--unattended']);
   for (const [flag, reason] of [['--agent-pubkey', /agent/], ['--passkey-code', /passkey/], ['--program-id', /program-id/], ['--helper', /helper/], ['--network', /network/], ['--rpc', /rpc/], ['--copy', /copy/]]) {
     const i = full.indexOf(flag);
     await bad([...full.slice(0, i), ...full.slice(i + 2)], reason);
   }
   const replace = (flag, value) => full.map((a, i) => (full[i - 1] === flag ? value : a));
-  await bad(replace('--agent-pubkey', backup), /different/);
-  await bad(replace('--backup', helper), /different/);
+  await bad(replace('--agent-pubkey', helper), /different/);
   await bad(replace('--network', 'devnet'), /another network/);
   await bad(replace('--network', '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'), /never on mainnet/);
   await bad(replace('--rpc', 'http://rpc.example.invalid'), /local/);
@@ -220,7 +478,7 @@ test('setup: values can come from the config file, and nothing else fills them i
   const n = await network();
   const env = home();
   const file = path.join(env.AGENT_VAULT_HOME, 'config.json');
-  const args = ['setup', '--agent-pubkey', agent, '--passkey-code', CODE, '--copy', tempDir(), '--backup', backup, '--json'];
+  const args = ['setup', '--agent-pubkey', agent, '--passkey-code', CODE, '--copy', tempDir(), '--unattended', '--json'];
   fs.writeFileSync(file, JSON.stringify({ programId: PROGRAM, helper, network: NETWORK, rpc: n.rpc }), { mode: 0o600 });
   const r = await run(args, { env });
   assert.equal(r.code, 0, r.out);
@@ -235,7 +493,7 @@ test('setup: if the check fails after saving, no address is shown until status p
   const env = home();
   let reads = 0;
   n.fake.override = (m, p, next) => (m === 'getGenesisHash' && ++reads === 3 ? Promise.reject(new Error('went down')) : next());
-  const r = await run([...setupArgs(n, tempDir(), ['--backup', backup]), '--json'], { env });
+  const r = await run([...setupArgs(n, tempDir(), ['--unattended']), '--json'], { env });
   assert.equal(r.code, 1);
   assert.match(r.json().error, /saved.*status/s);
   const [file] = fs.readdirSync(path.join(env.AGENT_VAULT_HOME, 'setups'));
@@ -368,7 +626,7 @@ test('[pending] a transfer that appears while the owner answers still hides the 
 
 test('[pending] setup again: refused while an earlier address has money or cannot be checked, whatever the owner says', async () => {
   const w = await waitingSetup();
-  const again = (more = []) => run([...setupArgs(w.n, tempDir(), ['--backup', backup, ...more]), '--json'], { env: w.env });
+  const again = (more = []) => run([...setupArgs(w.n, tempDir(), ['--unattended', ...more]), '--json'], { env: w.env });
   const files = () => fs.readdirSync(path.join(w.env.AGENT_VAULT_HOME, 'setups')).length;
   const refused = async (reason, label) => {
     for (const more of [[], [STATED]]) {
@@ -412,7 +670,7 @@ test('[pending] setup again: refused while an earlier address has money or canno
 
 test('[pending] setup again: needs the same statement unless every earlier setup is finished', async () => {
   const w = await waitingSetup();
-  const again = (more = [], n = w.n, env = w.env) => run([...setupArgs(n, tempDir(), ['--backup', backup, ...more]), '--json'], { env });
+  const again = (more = [], n = w.n, env = w.env) => run([...setupArgs(n, tempDir(), ['--unattended', ...more]), '--json'], { env });
   let r = await again();
   assert.equal(r.code, 1);
   assert.match(r.json().error, new RegExp(`do not send again.*Ask the owner. Only if they say that they have not sent anything, add ${STATED}`, 's'));
@@ -422,7 +680,7 @@ test('[pending] setup again: needs the same statement unless every earlier setup
   const fresh = await waitingSetup();
   const env = { AGENT_VAULT_HOME: fresh.env.AGENT_VAULT_HOME };
   const args = () => setupArgs(fresh.n, tempDir());
-  const rest = [['Backup wallet', backup], ['again', backup], ['Type yes', 'yes']];
+  const rest = [['Type yes', 'yes']];
   for (const answer of ['', 'yes', '\u0004']) {
     r = await run(args(), { env, pty: [['Type exactly', answer]] });
     assert.equal(r.code, 1, JSON.stringify(answer));
@@ -438,9 +696,9 @@ test('[pending] setup again: needs the same statement unless every earlier setup
     const { vaultData, opening } = fixture(f.s);
     if (finished === 'refunded') {
       const refund = {
-        ...first, signature: signature('refund'), slot: 101, signers: [backup], accounts: [backup, f.s.deposit, PROGRAM, SYSTEM],
-        instructions: [{ program: PROGRAM, accounts: [backup, f.s.deposit], data: '16' }],
-        innerInstructions: [{ outer: 0, program: SYSTEM, accounts: [f.s.deposit, backup], data: first.instructions[0].data }], balanceBefore: String(V.X), balanceAfter: '0',
+        ...first, signature: signature('refund'), slot: 101, signers: [refundKey], accounts: [refundKey, f.s.deposit, PROGRAM, SYSTEM],
+        instructions: [{ program: PROGRAM, accounts: [refundKey, f.s.deposit], data: '16' }],
+        innerInstructions: [{ outer: 0, program: SYSTEM, accounts: [f.s.deposit, refundKey], data: first.instructions[0].data }], balanceBefore: String(V.X), balanceAfter: '0',
       };
       f.n.use({ depositAddress: f.s.deposit, transactions: [first, refund] });
     } else {
@@ -465,7 +723,7 @@ test('[pending] setup again: money that arrives while the owner answers stops it
     if (m === 'getMultipleAccounts' && p[1].commitment === 'processed' && p[0].includes(w.s.deposit)) reads += 1;
     return reads > 1 ? late(m, p, next) : next();
   };
-  const r = await run([...setupArgs(w.n, tempDir(), ['--backup', backup, STATED]), '--json'], { env: w.env });
+  const r = await run([...setupArgs(w.n, tempDir(), ['--unattended', STATED]), '--json'], { env: w.env });
   assert.equal(r.code, 1);
   assert.match(r.json().error, /do not send again/);
   assert.equal(fs.readdirSync(path.join(w.env.AGENT_VAULT_HOME, 'setups')).length, 1);
@@ -488,14 +746,14 @@ test('[pending] setup: if another setup is saved while this one runs, it stops i
       }
       return next();
     };
-    const r = await run([...setupArgs(n, tempDir(), ['--backup', backup, ...(earlier ? [STATED] : [])]), '--json'], { env });
+    const r = await run([...setupArgs(n, tempDir(), ['--unattended', ...(earlier ? [STATED] : [])]), '--json'], { env });
     assert.equal(r.code, 1, r.out);
     assert.match(r.json().error, /changed while this one was being made.*nothing was saved/i);
     assert.deepEqual(fs.readdirSync(folder).sort(), [...before, 'other.json'].sort());
   }
 });
 
-// ---------------------------------------------------------------- status, links and refund
+// ---------------------------------------------------------------- status and links
 
 test('status: before anything arrives it shows the address again, but only if every check still passes', async () => {
   const n = await network();
@@ -544,7 +802,7 @@ test('status: "stop" has its own exit code, and shows no address', async () => {
   const n = await network();
   const env = home();
   const { s, deposit } = await makeSetup(n, env);
-  n.use({ depositAddress: s.deposit, transactions: [transfer(s, backup)] });
+  n.use({ depositAddress: s.deposit, transactions: [transfer(s, s.refundKey)] });
   for (const more of [['--json'], []]) {
     const r = await run(['status', '--rpc', n.rpc, ...more], { env });
     assert.equal(r.code, 2);
@@ -582,7 +840,7 @@ test('links: the passkey page at once, but nothing about a setup before its vaul
       assert.match(r.out, /https:\/\/vault\.example\/setup\/#do=enrol/);
       assert.doesNotMatch(r.out, /do=(confirm|check)/);
       assert.match(r.out, /do not send again/);
-      for (const secret of [deposit, backup, V.base64urlEncode(s.bytes), V.base64urlEncode(s.bytes.slice(-32))]) assert.ok(!r.out.includes(secret));
+      for (const secret of [deposit, s.refundKey, V.base64urlEncode(s.bytes), V.base64urlEncode(s.bytes.slice(-32))]) assert.ok(!r.out.includes(secret));
     }
   }
 });
@@ -620,76 +878,69 @@ test('links: confirm while the vault is opened, check once it is confirmed, and 
   assert.ok(!r.out.includes(V.base64urlEncode(s.bytes)));
 });
 
-test('refund: needs the backup key in a file, on a test network, and says real wallets are not built yet', async () => {
+test('stuck deposits are described honestly', async () => {
   const n = await network();
   const env = home();
-  const key = path.join(tempDir(), 'backup.json');
-  const address = createKeyFile(key);
-  const copy = tempDir();
-  const made = await run([...setupArgs(n, copy, ['--backup', address]), '--json'], { env });
-  const s = readSetup(parseRecord(fs.readFileSync(made.json().setupFile, 'utf8')));
-  const refund = (more, e = env) => run(['refund', '--rpc', n.rpc, ...more, '--json'], { env: e });
-  let r = await refund([]);
-  assert.match(r.json().error, /real wallet.*not built yet/s);
-  assert.doesNotMatch(r.out, /phrase|seed/i);
-
-  const wrong = path.join(path.dirname(key), 'other.json');
-  createKeyFile(wrong);
-  r = await refund(['--backup-keypair', wrong]);
-  assert.match(r.json().error, /not this setup's backup/);
-  r = await refund(['--backup-keypair', key]);
-  assert.match(r.json().error, /no final money to refund.*If you sent some, wait.*Do not send more/);
-  assert.doesNotMatch(r.json().error, /empty|nothing/i);
-
-  const funded = { [address]: account(SYSTEM, undefined, 10_000_000) };
-  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)] });
-  r = await refund(['--backup-keypair', key]);
-  assert.match(r.json().error, /network fee/);
-  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)], accounts: { ...funded, [s.vault]: account(PROGRAM, Uint8Array.of(1)) } });
-  r = await refund(['--backup-keypair', key]);
-  assert.match(r.json().error, /already open/);
-  // Another RPC's network, or a setup for another network, is refused before anything is signed.
-  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)], accounts: funded, genesis: SYSTEM });
-  r = await refund(['--backup-keypair', key]);
-  assert.match(r.json().error, /another network/);
-  assert.equal(n.fake.count('sendTransaction'), 0);
-
-  // If the RPC fails after it was sent, the owner is told that it may have worked, and what to do.
-  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)], accounts: funded });
-  Object.assign(n.fake, {
-    getLatestBlockhash: () => ({ value: { blockhash: SYSTEM, lastValidBlockHeight: 100 } }),
-    getBlockHeight: () => {
-      if (n.fake.count('sendTransaction')) throw new Error('went down');
-      return 1;
-    },
-    sendTransaction: () => 'ok',
-    getSignatureStatuses: () => ({ value: [null] }),
+  const { s, deposit } = await makeSetup(n, env);
+  const f = fixture(s);
+  const status = async () => {
+    const results = [];
+    for (const more of [['--json'], []]) results.push(await run(['status', '--rpc', n.rpc, ...more], { env }));
+    return results;
+  };
+  const never = /\bsafe|backup|reject|recover|start an exit|with "refund"|get .* back|new setup|agent-vault (close|refund)/i;
+  const use = (from, data, transactions = [transfer(s, from), f.opening(105, V.X, { creator: from })]) => n.use({
+    depositAddress: s.deposit, transactions, accounts: data ? { [s.vault]: account(PROGRAM, data) } : {},
   });
-  r = await refund(['--backup-keypair', key]);
-  assert.equal(r.code, 1);
-  assert.match(r.json().error, /may have gone through.*run "agent-vault refund" again.*went down/s);
 
-  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)], accounts: funded });
-  const sent = [];
-  Object.assign(n.fake, {
-    getLatestBlockhash: () => ({ value: { blockhash: SYSTEM, lastValidBlockHeight: 100 } }),
-    getBlockHeight: () => 1,
-    sendTransaction: (bytes) => (sent.push(bytes), 'ok'),
-    getSignatureStatuses: () => ({ value: [sent.length ? { confirmationStatus: 'finalized', err: null } : null] }),
-  });
-  r = await refund(['--backup-keypair', key]);
-  assert.equal(r.code, 0, r.out);
-  assert.deepEqual([r.json().to, r.json().lamports], [address, String(V.X)]);
-  assert.match(r.json().note, /Never use this setup again.*still on its way/);
-  const tx = Buffer.from(sent[0], 'base64');
-  assert.ok(tx.includes(Buffer.from(s.bytes)) && tx.includes(Buffer.from(V.addressBytes(s.deposit))));
+  // Someone else sent first. Only the owner can tell, whether or not the creator is confirmed.
+  use(KEYS.sniper, f.vaultData({ creator: KEYS.sniper }));
+  for (const r of await status()) {
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /If not, do not send more or turn on the vault\. There is no refund\./);
+    assert.ok(r.out.includes(KEYS.sniper) && !r.out.includes(deposit));
+    assert.doesNotMatch(r.out, never);
+  }
+  for (const closed of [false, true]) {
+    use(KEYS.sniper, f.vaultData({ creator: KEYS.sniper, confirmed: true, closed }));
+    for (const r of await status()) {
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.out, /If not, do not send more\. There is no refund\./);
+      assert.ok(r.out.includes(KEYS.sniper) && r.out.includes(deposit) !== closed);
+      assert.doesNotMatch(r.out, never);
+      assert.doesNotMatch(r.out, /withdraw|\bclose\b/i);
+    }
+  }
+  // The confirmed creator is not who sent first, a sender that cannot be the creator, and too little.
+  const cases = [
+    [2, () => use(owner, f.vaultData({ creator: KEYS.sniper, confirmed: true }), [transfer(s, owner), f.opening(105, V.X, { creator: KEYS.sniper })])],
+    [2, () => use(agent, null, [transfer(s, agent)])],
+    [0, () => use(owner, null, [transfer(s, owner, 100, V.X - 1n)])],
+  ];
+  for (const [code, prepare] of cases) {
+    prepare();
+    for (const r of await status()) {
+      assert.equal(r.code, code, r.out);
+      assert.match(r.out, /Do not send more or turn on the vault\. There is no refund/);
+      assert.ok(!r.out.includes(deposit));
+      assert.doesNotMatch(r.out, never);
+      assert.doesNotMatch(r.out, /withdraw|\bclose\b/i);
+    }
+    // Links lead nowhere, and a new setup is not offered as the way out.
+    const links = await run(['links', '--rpc', n.rpc, '--json'], { env });
+    assert.deepEqual([links.json().confirm, links.json().check], [null, null]);
+    if (code === 2 && n.fake.accounts[s.vault]) continue;
+    const again = await run([...setupArgs(n, tempDir(), ['--unattended', STATED]), '--json'], { env });
+    assert.match(again.json().error, /do not send again.*There is no refund/s);
+    assert.doesNotMatch(again.out, never);
+  }
 });
 
 test('every command takes --json, and errors never quote a key', async () => {
   const env = home();
   const none = await run([], { env });
   assert.equal(none.code, 1);
-  for (const command of ['setup', 'status', 'refund', 'nonsense']) {
+  for (const command of ['setup', 'status', 'links', 'nonsense']) {
     const r = await run([command, '--json'], { env });
     assert.equal(r.code, 1);
     assert.ok(r.json().error, command);

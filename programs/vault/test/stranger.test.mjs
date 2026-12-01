@@ -36,7 +36,7 @@ const seed = V.concat(V.u64(1), V.utf8('s'));
 const A = V.addressBytes;
 
 let env;
-/** The last transaction as it landed: the addresses in its instructions, and its inner instructions. */
+/** The last transaction as it landed, even if it failed: the addresses in its instructions, and its inner instructions. */
 let landed;
 test.before(async () => {
   env = await H.Env.create();
@@ -44,20 +44,19 @@ test.before(async () => {
   env.submit = async (signed, bytes) => {
     const result = env.svm.sendTransaction(signed);
     const { staticAccounts, header } = getCompiledTransactionMessageDecoder().decode(signed.messageBytes);
-    if (typeof result.err !== 'function') {
-      const inner = result.innerInstructions().flatMap((list, outer) => list.map((i) => {
-        const c = i.instruction();
-        return { outer, program: staticAccounts[c.programIdIndex()], accounts: [...c.accounts()].map((a) => staticAccounts[a]), data: V.hexEncode(c.data()) };
-      }));
-      landed = { accounts: [...staticAccounts], signers: staticAccounts.slice(0, header.numSignerAccounts), inner };
-    }
+    const meta = typeof result.err === 'function' ? result.meta() : result;
+    const inner = meta.innerInstructions().flatMap((list, outer) => list.map((i) => {
+      const c = i.instruction();
+      return { outer, program: staticAccounts[c.programIdIndex()], accounts: [...c.accounts()].map((a) => staticAccounts[a]), data: V.hexEncode(c.data()) };
+    }));
+    landed = { accounts: [...staticAccounts], signers: staticAccounts.slice(0, header.numSignerAccounts), inner };
     return H.describe(result, bytes);
   };
 });
 
 /** One landed transaction in the shared format of test-vectors/README.md. */
-const shared = (ixs, slot, before, after) => ({
-  signature: V.base58Encode(new Uint8Array(crypto.randomBytes(64)).fill(1, 0, 1)), slot, index: 0, version: 0, succeeded: true,
+const shared = (ixs, slot, before, after, succeeded = true) => ({
+  signature: V.base58Encode(new Uint8Array(crypto.randomBytes(64)).fill(1, 0, 1)), slot, index: 0, version: 0, succeeded,
   signers: landed.signers, accounts: landed.accounts,
   instructions: ixs.map((i) => ({ program: i.programAddress, accounts: i.accounts.map((a) => a.address), data: V.hexEncode(i.data) })),
   innerInstructions: landed.inner, balanceBefore: String(before), balanceAfter: String(after),
@@ -242,22 +241,31 @@ test('a stranger\'s Assign before the opening: the real program opens the vault,
   }
 });
 
-test('the removed refund takes nothing out, also with X, or an Assign, or lamports from a program in the same transaction', async () => {
-  for (const again of ['no', 'a transfer', 'lamports from a program', 'both, and an Assign']) {
+test('the removed refund fails after X, an Assign or lamports from a program, undoes them, and changes nothing in the history', async () => {
+  for (const before of ['nothing', 'a transfer', 'lamports from a program', 'both, and an Assign']) {
     const ctx = await H.newSetup(env);
     const D = ctx.intake;
     const me = await env.keypair(1);
     const transferIn = [H.systemTransfer(me.address, D, X)];
     const credit = () => [token([rw(tokenAccount(me.address, X + 5n)), rw(D), signer(me.address, false)], V.u8(9))];
-    const more = { no: [], 'a transfer': transferIn, 'lamports from a program': credit(), 'both, and an Assign': [...transferIn, ...credit(), system([rw(D)], 1, A(SYSTEM))] }[again];
+    const earlier = { nothing: [], 'a transfer': transferIn, 'lamports from a program': credit(), 'both, and an Assign': [...transferIn, ...credit(), system([rw(D)], 1, A(SYSTEM))] }[before];
     const first = [H.systemTransfer(ctx.creator.address, D, X)];
     await env.ok(first, [ctx.creator]);
     const history = [shared(first, 100, 0n, X)];
+    const found = { kind: 'found', creator: ctx.creator.address, signature: history[0].signature, slot: 100, otherSenders: [] };
     const refund = {
       programAddress: PROGRAM_ID, accounts: [signer(ctx.refundKey.address), rw(D), ro(ctx.vault), ro(SYSTEM)], data: V.concat(V.u8(22), ctx.setup),
     };
-    await env.fails([refund, ...more], [ctx.refundKey, me], 'InvalidInstruction');
-    assert.equal(env.lamports(D), X, again);
-    assert.equal(firstSender({ depositAddress: D, transactions: history, minimum: X }).creator, ctx.creator.address, again);
+    const ixs = [...earlier, refund];
+    const { logs } = await env.fails(ixs, [ctx.refundKey, me], 'InvalidInstruction');
+    // Everything before it ran and worked: only the last instruction failed.
+    assert.equal(logs.filter((l) => / invoke \[1\]$/.test(l)).length, ixs.length, before);
+    assert.deepEqual(logs.filter((l) => / failed: /.test(l)).map((l) => l.split(' ')[1]), [PROGRAM_ID], before);
+    assert.equal(env.lamports(D), X, before);
+    history.push(shared(ixs, 101, X, env.lamports(D), false));
+    assert.deepEqual(firstSender({ depositAddress: D, transactions: history, minimum: X }), found, before);
+    // Only because it failed. If it had worked, taking X out would give "refunded".
+    history[1] = { ...history[1], succeeded: true, balanceAfter: '0' };
+    assert.deepEqual(firstSender({ depositAddress: D, transactions: history, minimum: X }), { kind: 'refunded' }, before);
   }
 });

@@ -15,7 +15,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
-import { createKeyFile, readKeyFile } from '../../kit/src/keys.js';
+import { createKeyFile, readKeyFile, refundKeyFile } from '../../kit/src/keys.js';
 import { createRpc, getAccounts, isLoopback } from '../../kit/src/rpc.js';
 import { parseRecord, readSetup } from '../../kit/src/setup.js';
 import { buildTransaction, getBlockhash, sendBytes } from '../../kit/src/transaction.js';
@@ -231,26 +231,28 @@ export class LocalNetwork {
   }
 
   /**
-   * A new owner: a passkey, a funded wallet and backup wallet, and a setup
-   * made by the kit. `passkeyCode` is a code from a page, used instead of a
-   * new software passkey.
+   * A new owner: a passkey, a funded wallet, and a setup made by the kit.
+   * `refundKeyFile` is where the kit saved its refund key. `passkeyCode` is
+   * a code from a page, used instead of a new software passkey.
    */
   async owner({ token, passkeyCode } = {}) {
     const home = this.folder('home');
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const passkey = { privateKey, pubkey: V.compressP256(new Uint8Array(publicKey.export({ format: 'der', type: 'spki' }))), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
     const code = passkeyCode ?? `vault-passkey:${V.base64urlEncode(V.concat(passkey.pubkey, passkey.rpIdHash, V.utf8(passkey.origin)))}`;
-    const [wallet, backup] = [await this.wallet('wallet'), await this.wallet('backup')];
+    const wallet = await this.wallet('wallet');
     const agent = (await this.kit(home, ['agent-key'])).publicKey;
     const setupArgs = () => [
-      'setup', '--agent-pubkey', agent, '--passkey-code', code, '--copy', this.folder('copy'), '--backup', backup.address,
+      'setup', '--agent-pubkey', agent, '--passkey-code', code, '--copy', this.folder('copy'), '--unattended',
       '--program-id', this.program, '--helper', this.helper, '--network', this.network, ...(token ? ['--token', token] : []),
     ];
     const made = await this.kit(home, setupArgs());
     assert.ok(made.deposit, JSON.stringify(made));
     const s = readSetup(parseRecord(fs.readFileSync(made.setupFile, 'utf8')));
     assert.equal(s.deposit, made.deposit);
-    return { home, passkey, wallet, backup, agent, setupArgs, s, wsol: V.associatedTokenAddress(s.sleeve, V.WSOL_MINT), text: V.base64urlEncode(s.bytes) };
+    const keyFile = refundKeyFile(home, s.bytes);
+    assert.equal(readKeyFile(keyFile).address, s.refundKey);
+    return { home, passkey, wallet, refundKeyFile: keyFile, agent, setupArgs, s, wsol: V.associatedTokenAddress(s.sleeve, V.WSOL_MINT), text: V.base64urlEncode(s.bytes) };
   }
 
   /** Runs the kit's `status` until it reaches `state`. With a helper, the kit passes the setup on. */

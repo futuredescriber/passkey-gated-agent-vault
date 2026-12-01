@@ -8,17 +8,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import * as Page from '../../../apps/approval-page/setup/setup-core.js';
-import { DEFAULTS, LIMITS, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText } from '../src/setup.js';
+import { DEFAULTS, LIMITS, OlderSetup, SOURCE_WALLET, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText } from '../src/setup.js';
 import { requireTestNetwork, DEVNET } from '../src/rpc.js';
 import { FakeRpc, SYSTEM, account, address } from './fake-rpc.mjs';
-import { CODE, KEYS, PASSKEY } from './sample.mjs';
+import { CODE, KEYS, OLDER, PASSKEY, olderSetup } from './sample.mjs';
 
 const I = V.instructions;
 const PROGRAM = address('program');
-const { agent: AGENT, backup: BACKUP, helper: HELPER } = KEYS;
+const { agent: AGENT, refundKey: REFUND, helper: HELPER } = KEYS;
 const NETWORK = address('a local network');
 
-const input = { network: NETWORK, agent: AGENT, backup: BACKUP, helper: HELPER, passkeyCode: CODE };
+const input = { network: NETWORK, agent: AGENT, refundKey: REFUND, helper: HELPER, passkeyCode: CODE };
 
 // ---------------------------------------------------------------- limits and defaults
 
@@ -41,8 +41,9 @@ test('every limit is the one in the program source', () => {
 test('a setup from the defaults: exact values, a fresh salt each time, and nothing silent', () => {
   const bytes = buildSetup(input);
   const s = readSetup({ programId: PROGRAM, helper: HELPER, bytes });
-  assert.deepEqual([s.config.proposer, s.config.executor, s.config.recovery], [AGENT, AGENT, BACKUP]);
-  assert.deepEqual(s.config.destinations, [BACKUP]);
+  assert.deepEqual([s.config.proposer, s.config.executor, s.config.recovery], [AGENT, AGENT, REFUND]);
+  assert.deepEqual([s.config.destinations, s.config.singleDestinationOk, s.refundKey, s.backup], [[], true, REFUND, undefined]);
+  assert.throws(() => buildSetup({ ...input, backup: REFUND }), /unknown setting: backup/);
   assert.equal(s.agentFee, V.DEFAULT_AGENT_FEE);
   assert.equal(V.toAddress(s.config.network), NETWORK);
   assert.deepEqual(s.config.sleeves, [{ reserveMint: V.WSOL_MINT, perTradeCap: DEFAULTS.perTradeCap, dayCap: DEFAULTS.dayCap, strict: true, tokens: [] }]);
@@ -94,18 +95,17 @@ test('each rule the program enforces is checked on the exact bytes', () => {
     'another reserve': [config({}, { reserveMint: V.USDC_MINT }), /wrapped SOL/],
     'not strict': [config({}, { strict: false }), /strict/],
     'two sleeves': [config({ sleeves: [0, 1].map(() => ({ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true })) }), /one sleeve/],
-    'no recovery key': [config({ recovery: null }), /backup/],
-    'the recovery key is not the destination': [config({ destinations: [AGENT] }), /backup/],
-    'two destinations': [config({ destinations: [BACKUP, AGENT] }), /one destination/],
+    'no refund key': [config({ recovery: null }), /refund key/],
+    'two destinations': [config({ destinations: [REFUND, AGENT] }), /no destination/],
     'the single destination was not accepted': [config({ singleDestinationOk: false }), /accepted/],
     'two passkeys': [config({ passkeys: [PASSKEY, { ...PASSKEY, origin: 'https://b.example' }] }), /one passkey/],
     'two agent keys': [config({ executor: address('x') }), /agent/],
-    'the agent is the backup': [config({ proposer: BACKUP, executor: BACKUP }), /agent/],
+    'the agent is the refund key': [config({ recovery: AGENT }), /agent/],
     'the agent is the helper': [config({ proposer: HELPER, executor: HELPER }), /helper/],
-    'the backup is the helper': [config({ recovery: HELPER, destinations: [HELPER] }), /helper/],
+    'the refund key is the helper': [config({ recovery: HELPER }), /helper/],
     // Neither is a program rule, but such a key could never sign.
     'the agent address cannot sign': [config({ proposer: V.vaultAddress(PROGRAM, new Uint8Array(1))[0], executor: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] }), /cannot sign/],
-    'the backup address cannot sign': [config({ recovery: V.vaultAddress(PROGRAM, new Uint8Array(1))[0], destinations: [V.vaultAddress(PROGRAM, new Uint8Array(1))[0]] }), /cannot sign/],
+    'the refund key cannot sign': [config({ recovery: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] }), /the refund key cannot sign/],
   };
   for (const [name, [c, message]] of Object.entries(bad)) assert.throws(() => check(bytes(c)), message, name);
   assert.throws(() => check(bytes(base.config, { agentFee: V.MIN_AGENT_FEE - 1n })), /agent fee/);
@@ -122,6 +122,15 @@ test('each rule the program enforces is checked on the exact bytes', () => {
   assert.equal(flag[accepted], 1);
   flag[accepted] = 2;
   assert.throws(() => check(flag), /accepted/);
+});
+
+test('old setups stop clearly', () => {
+  // The older version's setups had one destination: the backup wallet, which was also the recovery key.
+  const bytes = olderSetup(buildSetup(input));
+  const older = (e) => e instanceof OlderSetup && e.message === OLDER;
+  assert.throws(() => readSetup({ programId: PROGRAM, helper: HELPER, bytes }), older);
+  const saved = recordText({ network: NETWORK, programId: PROGRAM, helper: HELPER, historyFrom: 12, bytes, passkeyCode: CODE });
+  assert.throws(() => parseRecord(saved), older);
 });
 
 // ---------------------------------------------------------------- passkey codes
@@ -175,10 +184,10 @@ test('every fixed setting is shown, with a plain warning when no token can be tr
   const describe = (over) => describeSetup(readSetup({ programId: PROGRAM, helper: HELPER, bytes: buildSetup({ ...input, ...over }) }), parsePasskeyCode(CODE)).join('\n');
   const text = describe({ tokens, perTradeCap: 1_234_567n, dayCap: 1_000_000_000n, agentFee: 1_000_001n });
   for (const part of [
-    NETWORK, PROGRAM, HELPER, AGENT, BACKUP, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
+    NETWORK, PROGRAM, HELPER, AGENT, REFUND, SOURCE_WALLET, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
     '0.001234567 SOL', '1 SOL', '0.001000001 SOL', '3 days', '2 minutes', 'can never be changed',
   ]) assert.ok(text.includes(part), part);
-  assert.doesNotMatch(text, /NEVER TRADE/);
+  assert.doesNotMatch(text, /NEVER TRADE|backup wallet/i);
   assert.match(describe({}), /NEVER TRADE/);
 });
 

@@ -65,7 +65,7 @@ fn make_setup_with_fee(salt_byte: u8, agent_fee: u64) -> Vec<u8> {
     let agent = SigningKey::from_bytes(&[0x11; 32])
         .verifying_key()
         .to_bytes();
-    let backup = SigningKey::from_bytes(&[0x22; 32])
+    let refund_key = SigningKey::from_bytes(&[0x22; 32])
         .verifying_key()
         .to_bytes();
     let network = decode_address(DEVNET_GENESIS).unwrap();
@@ -87,7 +87,7 @@ fn make_setup_with_fee(salt_byte: u8, agent_fee: u64) -> Vec<u8> {
     setup.extend_from_slice(&network);
     setup.extend_from_slice(&agent);
     setup.extend_from_slice(&agent);
-    setup.extend_from_slice(&backup);
+    setup.extend_from_slice(&refund_key);
     setup.extend_from_slice(&86_400i64.to_le_bytes());
     setup.extend_from_slice(&259_200i64.to_le_bytes());
     setup.extend_from_slice(&120i64.to_le_bytes());
@@ -95,8 +95,7 @@ fn make_setup_with_fee(salt_byte: u8, agent_fee: u64) -> Vec<u8> {
     setup.push(1);
     setup.extend_from_slice(&origin_hash);
     setup.extend_from_slice(&wire_hash);
-    setup.push(1);
-    setup.extend_from_slice(&backup);
+    setup.push(0); // no destination
     setup.push(1);
     setup.extend_from_slice(&wsol_mint());
     setup.extend_from_slice(&10_000_000u64.to_le_bytes());
@@ -118,7 +117,7 @@ fn build_opened_vault_bytes(s: &ParsedSetup, creator: [u8; 32]) -> Vec<u8> {
     d[0..8].copy_from_slice(VAULT_TAG);
     d[8] = s.vault_bump;
     d[11] = 0; // passkeyCount
-    d[12] = 1; // destinationCount
+    d[12] = 0; // destinationCount
     d[13] = 1; // sleeveCount
     d[14] = 1; // hasRecovery
     d[15] = 0; // active
@@ -130,11 +129,10 @@ fn build_opened_vault_bytes(s: &ParsedSetup, creator: [u8; 32]) -> Vec<u8> {
     d[209..241].copy_from_slice(&s.network);
     d[241..273].copy_from_slice(&s.agent);
     d[273..305].copy_from_slice(&s.agent);
-    d[305..337].copy_from_slice(&s.backup);
+    d[305..337].copy_from_slice(&s.refund_key);
     d[337..345].copy_from_slice(&s.settings_delay.to_le_bytes());
     d[345..353].copy_from_slice(&s.recovery_delay.to_le_bytes());
     d[353..361].copy_from_slice(&s.execution_window.to_le_bytes());
-    d[1141..1173].copy_from_slice(&s.backup);
     d[1269..1301].copy_from_slice(&wsol_mint());
     d[1301..1309].copy_from_slice(&s.per_trade_cap.to_le_bytes());
     d[1309..1317].copy_from_slice(&s.day_cap.to_le_bytes());
@@ -195,7 +193,7 @@ fn rpc_tx_transfer(
 fn rpc_tx_refund(
     sig: &str,
     slot: u64,
-    backup: &str,
+    to: &str,
     deposit: &str,
     amount: u64,
     before: u64,
@@ -209,7 +207,7 @@ fn rpc_tx_refund(
             "signatures": [sig],
             "message": {
                 "header": { "numRequiredSignatures": 1, "numReadonlySignedAccounts": 0, "numReadonlyUnsignedAccounts": 1 },
-                "accountKeys": [backup, deposit, SYSTEM_PROGRAM_STR],
+                "accountKeys": [to, deposit, SYSTEM_PROGRAM_STR],
                 "instructions": [{
                     "programIdIndex": 2,
                     "accounts": [1, 0],
@@ -850,7 +848,7 @@ fn refunded_address_receiving_another_x_is_never_opened() {
     let parsed = parse_setup(&setup_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
     let dep = parsed.deposit_str();
     let creator = encode_address(&[0x33; 32]);
-    let backup = encode_address(&parsed.backup);
+    let refund_key = encode_address(&parsed.refund_key);
 
     let s1 = "SigRefaxx1111111111111111111111111111111111111111111111111111111111111111111111111111111";
     let s2 = "SigRefbxx1111111111111111111111111111111111111111111111111111111111111111111111111111111";
@@ -869,7 +867,7 @@ fn refunded_address_receiving_another_x_is_never_opened() {
                 ]],
             );
             p.txs.insert(s1.into(), rpc_tx_transfer(s1, 100, Some(0), &creator, &dep, X, 0, X));
-            p.txs.insert(s2.into(), rpc_tx_refund(s2, 101, &backup, &dep, X, X, 0));
+            p.txs.insert(s2.into(), rpc_tx_refund(s2, 101, &refund_key, &dep, X, X, 0));
             p.txs.insert(s3.into(), rpc_tx_transfer(s3, 102, Some(0), &creator, &dep, X, 0, X));
         }
     }

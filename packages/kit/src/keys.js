@@ -19,14 +19,24 @@ function signer(seed) {
   };
 }
 
+/** Makes a new key in memory. `text` is its key file, and holds the private key: only ever save it. */
+export function newKey() {
+  const seed = new Uint8Array(crypto.randomBytes(32));
+  const { address } = signer(seed);
+  return { address, text: `${JSON.stringify([...seed, ...V.addressBytes(address)])}\n` };
+}
+
 /** Makes a new key in a new private file. Returns only its address. */
 export function createKeyFile(file) {
   privateDir(path.dirname(file));
-  const seed = new Uint8Array(crypto.randomBytes(32));
-  const { address } = signer(seed);
-  writeNew(file, `${JSON.stringify([...seed, ...V.addressBytes(address)])}\n`);
+  const { address, text } = newKey();
+  writeNew(file, text);
   return address;
 }
+
+/** Where a setup's refund key is kept. `home` is the kit's own folder. */
+export const refundKeyFile = (home, setupBytes) =>
+  path.join(home, 'refund-keys', `refund-key-${V.hexEncode(V.setupHash(setupBytes)).slice(0, 16)}.json`);
 
 /** The key in a private file, as `{ address, sign }`. */
 export function readKeyFile(file) {

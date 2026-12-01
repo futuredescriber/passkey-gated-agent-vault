@@ -338,7 +338,7 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
                     deposit,
                     "none",
                     Some(
-                        "the first sender cannot be the creator, so this can only be refunded"
+                        "the first sender cannot be the creator, so the vault can never open. Do not send more. There is no refund"
                             .to_string(),
                     ),
                 );

@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
-import { createKeyFile, readKeyFile } from '../src/keys.js';
+import { createKeyFile, newKey, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { privateDir, readPrivate, writeAtomic, writeBoth, writeNew } from '../src/store.js';
 import { buildTransaction, sendAndFinalize } from '../src/transaction.js';
 import { mode, tempDir } from './temp.mjs';
@@ -30,6 +30,18 @@ test('an agent key: 0600 in a 0700 folder, readable by standard tools, never ove
   assert.ok(crypto.verify(null, message, { key: spki, format: 'der', type: 'spki' }, signature));
   assert.equal(JSON.stringify(key), JSON.stringify({ address }), 'the key object shows only the address');
   assert.equal(Object.keys(key).join(), 'address,sign');
+});
+
+test('a new key stays in memory until it is saved, in the same format as a key file', () => {
+  const dir = tempDir();
+  const { address, text, ...rest } = newKey();
+  assert.deepEqual([rest, fs.readdirSync(dir)], [{}, []]);
+  const file = refundKeyFile(dir, Uint8Array.of(1, 2, 3));
+  assert.equal(file, path.join(dir, 'refund-keys', 'refund-key-039058c6f2c0cb49.json')); // SHA-256 of 01 02 03
+  privateDir(path.dirname(file));
+  writeNew(file, text);
+  assert.equal(readKeyFile(file).address, address);
+  assert.notEqual(newKey().address, address);
 });
 
 test('a bad key file is refused without quoting any of it', () => {

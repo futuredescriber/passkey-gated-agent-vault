@@ -10,13 +10,14 @@ import * as V from '../../vault-client/src/index.js';
 import { createKeyFile, readKeyFile } from '../../kit/src/keys.js';
 import { buildSetup, readSetup } from '../../kit/src/setup.js';
 import { FakeRpc, account, address } from '../../kit/test/fake-rpc.mjs';
-import { CODE, KEYS, fixture } from '../../kit/test/sample.mjs';
+import { CODE, KEYS, OLDER, fixture, olderSetup } from '../../kit/test/sample.mjs';
 import { mode, tempDir } from '../../kit/test/temp.mjs';
+import { buildTransaction } from '../../kit/src/transaction.js';
 import { BadRequest, Helper } from '../src/helper.js';
 
 const NETWORK = address('a local network');
 const PROGRAM = address('program');
-const { agent, backup, owner, sniper } = KEYS;
+const { agent, refundKey, owner, sniper } = KEYS;
 const X = V.X;
 
 const keyFile = path.join(tempDir(), 'helper.json');
@@ -25,7 +26,7 @@ const key = readKeyFile(keyFile);
 
 /** One vault's setup, its first transfer, and what is on-chain. */
 function makeItem({ from = owner, amount = X, options = {} } = {}) {
-  const bytes = buildSetup({ network: NETWORK, agent, backup, helper: key.address, passkeyCode: CODE, ...options });
+  const bytes = buildSetup({ network: NETWORK, agent, refundKey, helper: key.address, passkeyCode: CODE, ...options });
   const s = readSetup({ programId: PROGRAM, helper: key.address, bytes });
   const f = fixture(s);
   return { s, f, text: V.base64urlEncode(bytes), transactions: amount ? [f.transfer(from, 100, 0n, amount)] : [] };
@@ -109,9 +110,14 @@ test('a bad setup is refused before any network call', async () => {
     'a bare configuration': V.base64urlEncode(decoded.config), 'a byte too many': V.base64urlEncode(V.concat(s.bytes, Uint8Array.of(0))),
     'another network': encode(config({ network: new Uint8Array(32).fill(1) })), 'a delay out of range': encode(config({ recoveryDelay: 1 })),
     'a cap over the ceiling': encode(config({ sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 2_000_000_000n, strict: true }] })),
-    'the helper as backup': encode(config({ recovery: key.address, destinations: [key.address] })),
+    'a destination': encode(config({ destinations: [owner] })), 'two destinations': encode(config({ destinations: [owner, sniper] })),
+    'no refund key': encode(config({ recovery: null })), 'the agent as refund key': encode(config({ recovery: agent })),
+    'the helper as refund key': encode(config({ recovery: key.address })),
+    'a refund key that cannot sign': encode(config({ recovery: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] })),
   };
   for (const [name, value] of Object.entries(bad)) await assert.rejects(helper.open(value), BadRequest, name);
+  const older = V.base64urlEncode(olderSetup(s.bytes));
+  await assert.rejects(helper.open(older), (e) => e instanceof BadRequest && e.message === OLDER);
   assert.deepEqual(source.calls, []);
   assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')).items, {});
 });
@@ -119,15 +125,15 @@ test('a bad setup is refused before any network call', async () => {
 test('only a finalized "found" enters the queue, and only if every source agrees', async () => {
   const refundedItem = makeItem();
   const [first] = refundedItem.transactions;
-  refundedItem.transactions.push({ ...first, signature: address('r') + address('r').slice(0, 43), slot: 101, signers: [backup], accounts: [backup, refundedItem.s.deposit, V.SYSTEM_PROGRAM], instructions: [{ ...first.instructions[0], accounts: [refundedItem.s.deposit, backup] }], balanceBefore: String(X), balanceAfter: '0' });
+  refundedItem.transactions.push({ ...first, signature: address('r') + address('r').slice(0, 43), slot: 101, signers: [refundKey], accounts: [refundKey, refundedItem.s.deposit, V.SYSTEM_PROGRAM], instructions: [{ ...first.instructions[0], accounts: [refundedItem.s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0' });
   refundedItem.transactions.push(refundedItem.f.transfer(sniper, 102, 0n, X));
   const good = makeItem();
   const cases = {
     'nothing sent': [makeItem({ amount: 0n }), /large enough.*do not send again/],
     'too little': [makeItem({ amount: X - 1n }), /large enough.*do not send again/],
     'refunded, then X again (focus 3)': [refundedItem, /taken out/],
-    'the backup wallet sent first': [makeItem({ from: backup }), /cannot be the creator/],
-    'the agent sent first': [makeItem({ from: agent }), /cannot be the creator/],
+    'the refund key sent first': [makeItem({ from: refundKey }), /cannot be the creator.*Do not send more\. There is no refund/],
+    'the agent sent first': [makeItem({ from: agent }), /cannot be the creator.*Do not send more\. There is no refund/],
   };
   const chain = new Chain([good, ...Object.values(cases).map(([i]) => i)]);
   const h = makeHelper([chain.source(), chain.source()]);
@@ -390,7 +396,7 @@ test('[focus 3] an item refunded while it waits is dropped and never signed; a c
   item.transactions = [item.f.transfer(sniper, 90, 0n, X), { ...first, balanceBefore: String(X), balanceAfter: String(2n * X) }];
   await h.step();
   assert.deepEqual([chain.hashes, h.helper.status(item.s.deposit).state], [0, 'queued']);
-  item.transactions = [first, { ...first, signature: item.f.transfer(backup, 1, 0n, X).signature, slot: 101, signers: [backup], accounts: [backup, item.s.deposit, V.SYSTEM_PROGRAM], instructions: [{ ...first.instructions[0], accounts: [item.s.deposit, backup] }], balanceBefore: String(X), balanceAfter: '0' }];
+  item.transactions = [first, { ...first, signature: item.f.transfer(refundKey, 1, 0n, X).signature, slot: 101, signers: [refundKey], accounts: [refundKey, item.s.deposit, V.SYSTEM_PROGRAM], instructions: [{ ...first.instructions[0], accounts: [item.s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0' }];
   await h.step();
   assert.deepEqual([chain.hashes, chain.sent, h.state()], [0, [], {}]);
   assert.equal(h.helper.status(item.s.deposit).state, 'none');
@@ -410,6 +416,48 @@ test('an unexpected account at the vault address is parked, not "done"', async (
   wrong = true;
   await h.step();
   assert.equal(h.helper.status(item.s.deposit).state, 'parked');
+});
+
+test('an unconfirmed, confirmed or closed vault is "done"; any other payout address, refund key or exit is not', async () => {
+  const { vault: AT } = V.OFFSETS;
+  const states = { unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } };
+  const put = (at, ...parts) => (d) => d.set(V.concat(...parts), at);
+  const changes = {
+    'another number of destinations': (d) => (d[AT.destinationCount] ^= 1), 'another destination': put(AT.destinations, V.addressBytes(sniper)),
+    'another refund key': put(AT.recovery, V.addressBytes(sniper)), 'an exit to another address': put(AT.exiting, V.u8(1)),
+    'another exit address': put(AT.exitDestination, V.addressBytes(sniper)), 'a delayed exit': put(AT.recoveryExitAt, V.i64(1)),
+  };
+  for (const [name, options] of Object.entries(states)) {
+    for (const [change, f] of Object.entries({ none: () => {}, ...changes })) {
+      if (name === 'closed' && change === 'an exit to another address') continue; // it already has an exit
+      const item = makeItem();
+      const chain = new Chain([item]);
+      chain.open(item);
+      const data = item.f.vaultData({ ...options, change: f });
+      const h = makeHelper([chain.source(async (m, p, next) => {
+        const r = await next();
+        if (m === 'getMultipleAccounts' && p[0][0] === item.s.vault) r.value[0] = account(PROGRAM, data);
+        return r;
+      })]);
+      const { state, reason } = await h.helper.open(item.text);
+      assert.deepEqual([state, reason], change === 'none' ? ['done', null] : ['none', 'the vault on Solana does not match this setup'], `${name}: ${change}`);
+      assert.deepEqual(chain.sent, []);
+    }
+  }
+});
+
+test('the signed transaction is exactly the client\'s open instruction for a strict setup', async () => {
+  for (const tokens of [[], [address('token')], Array.from({ length: 8 }, (_, i) => address(`token ${i}`))]) {
+    const item = makeItem({ options: { tokens } });
+    const chain = new Chain([item]);
+    const h = makeHelper([chain.source()]);
+    await h.helper.open(item.text);
+    await h.step();
+    const instruction = V.instructions.open({ programId: PROGRAM, helper: key.address, creator: owner, helperRefund: 5_000n, setup: item.s.bytes });
+    assert.deepEqual([...instruction.data], [21, ...V.addressBytes(owner), ...V.u64(5_000n), ...item.s.bytes]);
+    const { bytes } = buildTransaction({ payer: key, instructions: [instruction], blockhash: address('block 1') });
+    assert.deepEqual(chain.sent, [Buffer.from(bytes).toString('base64')]);
+  }
 });
 
 // ---------------------------------------------------------------- limits
@@ -555,5 +603,5 @@ test('neither the log, the answers nor the state file holds the helper\'s privat
   const everything = JSON.stringify([lines, answers]) + fs.readFileSync(h.stateFile, 'utf8');
   for (const secret of [V.hexEncode(seed), V.base64urlEncode(seed), V.base58Encode(Uint8Array.from(bytes)), bytes.slice(0, 6).join()]) assert.ok(!everything.includes(secret));
   assert.ok(lines.length >= 2);
-  for (const part of [item.text, backup, V.base64urlEncode(item.s.bytes.slice(-32))]) assert.ok(!JSON.stringify([lines, answers]).includes(part));
+  for (const part of [item.text, refundKey, V.base64urlEncode(item.s.bytes.slice(-32))]) assert.ok(!JSON.stringify([lines, answers]).includes(part));
 });

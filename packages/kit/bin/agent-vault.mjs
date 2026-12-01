@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // The owner's command. See README.md. Every command takes --json.
 //
-// An agent may run this, so the two things only the owner may decide, the
-// backup address and whether to go ahead, are typed at the terminal itself,
-// not read from standard input or the command line.
+// An agent may run this. Whether to go ahead is for the owner alone to
+// decide, so that is typed at the terminal itself, not read from standard
+// input or the command line.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,13 +12,12 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as V from '../../vault-client/src/index.js';
 import { checkVault } from '../src/check.js';
-import { createKeyFile, readKeyFile } from '../src/keys.js';
+import { createKeyFile, newKey, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, isLoopback, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
 import {
-  DEFAULTS, SEND_ONCE, SEND_ONLY_ONCE, SOL_ONLY, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
+  DEFAULTS, MINIMUM, OlderSetup, SEND_ONCE, SEND_ONLY_ONCE, SOL_ONLY, SOURCE_WALLET, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
 } from '../src/setup.js';
-import { privateDir, readPrivate, writeBoth } from '../src/store.js';
-import { buildTransaction, getBlockhash, sendAndFinalize } from '../src/transaction.js';
+import { privateDir, readPrivate, writeBoth, writeNew } from '../src/store.js';
 
 const USAGE = `Usage: agent-vault <command> [options]
 
@@ -32,8 +31,6 @@ const USAGE = `Usage: agent-vault <command> [options]
   status      check the vault using your own RPC   [--setup FILE] --rpc URL [--helper-url URL]
                 To see the deposit address again, only if you have not sent anything:
                 --show-address, or with --json: --i-have-not-sent-anything
-  refund      before the vault opens, send everything back to the backup wallet
-                [--setup FILE] --rpc URL --backup-keypair FILE  (devnet and local tests only)
   links       the pages to open                    [--page https://HOST] or [--setup FILE] --rpc URL
   demo        run the whole flow on a local network
 
@@ -75,7 +72,7 @@ function openTerminal() {
   try {
     fd = fs.openSync('/dev/tty', 'r+');
   } catch {
-    throw new Error('this needs you at a terminal, to type the backup wallet and confirm. Run it yourself in a terminal window');
+    throw new Error('this needs you at a terminal, to answer its questions. Run it yourself in a terminal window');
   }
   const show = (text) => fs.writeSync(fd, text);
   return {
@@ -126,8 +123,9 @@ function agentKey() {
 /** How and what to send, shown with every deposit address for the first transfer. */
 const FIRST_TRANSFER = [
   SEND_ONCE,
+  SOURCE_WALLET,
+  MINIMUM,
   SEND_ONLY_ONCE,
-  'Use a wallet whose key only you hold, not from an exchange: a vault can only pay the wallet that sent first, or the backup wallet. Do not send from the backup wallet itself.',
   SOL_ONLY,
   'Until the vault opens, keep this address to yourself. If someone else sends enough first, the vault takes them as its creator.',
 ];
@@ -137,21 +135,32 @@ const savedSetups = () => {
   return fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => f.endsWith('.json')).map((f) => path.join(folder, f)) : [];
 };
 
+/** Reads a saved setup. If the older version made it, the error also says which file it is. The file is never changed. */
+function readRecord(file) {
+  try {
+    return parseRecord(readPrivate(file));
+  } catch (e) {
+    throw e instanceof OlderSetup ? new OlderSetup(`${e.message}. The file is ${file}`) : e;
+  }
+}
+
 /**
  * A new setup has a new address, so someone who already sent to an earlier
  * one could pay twice. Throws if an earlier setup's address holds money (even
  * if it is not final), or if that cannot be checked. Returns whether a
  * transfer to an earlier one still cannot be ruled out. Once a vault is open,
  * or its money was taken out, that setup is finished. Newer data can only stop
- * a new setup. Only finalized data can finish an earlier one.
+ * a new setup. Only finalized data can finish an earlier one. A setup from
+ * the older version cannot be checked here, so it always throws.
  */
 async function checkEarlierSetups(rpc, network) {
   let unsure = false;
   for (const file of savedSetups()) {
     let record;
     try {
-      record = parseRecord(readPrivate(file));
-    } catch {
+      record = readRecord(file);
+    } catch (e) {
+      if (e instanceof OlderSetup) throw e;
       unsure = true;
       continue;
     }
@@ -168,7 +177,7 @@ async function checkEarlierSetups(rpc, network) {
       throw new Error(`an earlier setup could not be checked (${plain(e.message)}). ${WAIT} Try this again later`);
     }
     if (!notCreated(vault)) continue;
-    const hasMoney = `an earlier setup has money at its deposit address, or a transfer on its way. Wait, and do not send again. Run "agent-vault status --setup ${file}". If its vault can never open, get the money back with "refund" first`;
+    const hasMoney = `an earlier setup has money at its deposit address, or a transfer on its way. Wait, and do not send again. Run "agent-vault status --setup ${file}". There is no refund`;
     if (finalizedDeposit !== null || newest !== null) throw new Error(hasMoney);
     const { firstSender } = await checkVault({ rpc, setup: record, expectedHelper: record.helper });
     if (firstSender?.kind === 'found') throw new Error(hasMoney);
@@ -177,16 +186,37 @@ async function checkEarlierSetups(rpc, network) {
   return unsure;
 }
 
+/**
+ * Saves the refund key, then reads it back and checks that it is this
+ * setup's. Never replaces or removes a key file. Its errors are always this
+ * one: others could show the file's path.
+ */
+function saveRefundKey(home, s, { text }) {
+  try {
+    const file = refundKeyFile(home, s.bytes);
+    privateDir(path.dirname(file));
+    writeNew(file, text);
+    if (readPrivate(file) !== text || readKeyFile(file).address !== s.refundKey) throw new Error();
+  } catch {
+    throw new Error("the refund key could not be saved and read back, so no setup was saved and no address is shown. No file was overwritten. Check that the kit's own folder, and every folder in it, is private (its mode must be 0700) and that the disk has space. Then run setup again");
+  }
+}
+
 async function setup(options) {
+  // For tests only: no questions. This comes before anything else is read or done.
+  const { unattended } = options;
+  if (unattended && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--unattended works only in tests. Run this yourself in a terminal window');
+  if (unattended) required(options, 'copy');
+  const name = required(options, 'network');
+  const url = required(options, 'rpc');
+  const network = name === 'devnet' ? DEVNET : name;
+  requireTestNetwork(network, [url]);
+
   const agent = signingAddress(options['agent-pubkey'], 'the agent\'s public key (--agent-pubkey)');
   const passkeyCode = required(options, 'passkeyCode').trim();
   const passkey = parsePasskeyCode(passkeyCode);
   const programId = required(options, 'programId');
   const helper = required(options, 'helper');
-  const name = required(options, 'network');
-  const url = required(options, 'rpc');
-  const network = name === 'devnet' ? DEVNET : name;
-  requireTestNetwork(network, [url]);
   const amount = (flag) => {
     if (options[flag] === undefined) return undefined;
     if (!/^[0-9]{1,18}$/.test(options[flag])) throw new Error(`--${flag} must be a whole number of lamports`);
@@ -194,10 +224,7 @@ async function setup(options) {
   };
   const amounts = { perTradeCap: amount('per-trade-cap'), dayCap: amount('day-cap'), agentFee: amount('agent-fee') };
 
-  const testing = options.backup !== undefined;
-  if (testing && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--backup works only in tests. The backup wallet is typed at the terminal');
-  if (testing) required(options, 'copy');
-  const terminal = testing ? null : openTerminal();
+  const terminal = unattended ? null : openTerminal();
   const rpc = createRpc(url);
   await checkNetwork(rpc, network); // before asking for anything
   const earlier = savedSetups().join('\n');
@@ -206,16 +233,11 @@ async function setup(options) {
     requireStatement(options, terminal && (() => terminal), 'You have an earlier setup that is not finished. Have you sent anything to its deposit address? A new setup has a different address, so you could pay twice.');
   } else if (options[STATED] && !options.json && terminal) throw new Error(`--${STATED} is only for --json`);
 
-  let { backup } = options;
   let { copy } = options;
-  if (terminal) {
-    terminal.show('The backup wallet can take everything back if the vault never opens. If you lose your passkey, its exit pays the wallet you confirm.\nUse a wallet of your own that you keep safe, and never send the first transfer from it.');
-    backup = terminal.ask('Backup wallet address: ');
-    if (terminal.ask('Type it again: ') !== backup) throw new Error('the two backup addresses are different');
-    copy ??= terminal.ask('Where should the second copy of the setup go? Choose a folder that will still be there if you lose this one: ');
-  }
+  if (terminal) copy ??= terminal.ask('Where should the second copy of the setup go? Choose a folder that will still be there if you lose this one: ');
 
-  const bytes = buildSetup({ network, agent, backup, helper, passkeyCode, ...amounts, tokens: options.token ?? DEFAULTS.tokens });
+  const refundKey = newKey(); // only in memory until the owner says yes
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, passkeyCode, ...amounts, tokens: options.token ?? DEFAULTS.tokens });
   const s = readSetup({ programId, helper, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
@@ -237,7 +259,9 @@ async function setup(options) {
   if (savedSetups().join('\n') !== earlier || (unsureNow && !unsure)) {
     throw new Error(`your earlier setups changed while this one was being made, so nothing was saved. ${WAIT} To go on, run setup again`);
   }
-  const folder = privateDir(path.join(privateDir(HOME), 'setups'));
+  const home = privateDir(HOME);
+  saveRefundKey(home, s, refundKey); // before any setup file or address. If saving those fails, it stays
+  const folder = privateDir(path.join(home, 'setups'));
   const fileName = `setup-${V.hexEncode(V.setupHash(bytes)).slice(0, 16)}.json`;
   const setupFile = path.join(folder, fileName);
   const copyFile = path.resolve(fs.existsSync(copy) && fs.statSync(copy).isDirectory() ? path.join(copy, fileName) : copy);
@@ -270,7 +294,7 @@ function loadSetup(options) {
     if (files.length > 1) throw new Error(`there is more than one saved setup. Choose one with --setup: ${files.join(', ')}`);
     [file] = files;
   }
-  const record = parseRecord(readPrivate(file));
+  const record = readRecord(file);
   const url = required(options, 'rpc');
   requireTestNetwork(record.network, [url]);
   return { record, s: readSetup(record), rpc: createRpc(url) };
@@ -326,19 +350,17 @@ async function status(options) {
   const { record, s, rpc } = loadSetup(options);
   const { firstSender, ...result } = await checkVault({ rpc, setup: record, expectedHelper: record.helper });
   const r = { ...result, deposit: null, helper: null, instructions: result.state === 'waiting' ? [WAIT] : [] };
-  const active = r.exits.some((e) => e.state === 'active');
+  const active = r.exits.length > 0;
   if (r.state === 'waiting' && firstSender?.kind === 'none') {
     await showAddressAgain(options, rpc, s, r);
   } else if (r.state === 'waiting' && firstSender?.kind === 'found') {
     r.helper = await askHelper(setting(options, 'helperUrl'), record.bytes);
     r.instructions = ['Do not send again. Run "agent-vault status" again in a minute.'];
   } else if (r.state === 'opened') {
-    r.instructions = ['Is the creator your own wallet, the one you sent from? If not, do not confirm it.', 'Do not send more until it is confirmed and the backup wallet has been tested.'];
-  } else if (r.state === 'confirmed' && !active) {
-    Object.assign(r, {
-      deposit: s.deposit,
-      instructions: ['These checks do not cover the backup wallet. Add more only after it has been tested too.', SOL_ONLY],
-    });
+    r.instructions = ['Is the creator your own wallet, the one you sent from? If not, do not send more or turn on the vault. There is no refund.', 'If it is, still send nothing more until you have confirmed it.'];
+  } else if (r.state === 'confirmed') {
+    r.instructions = ['Is the creator your own wallet, the one you sent from? If not, do not send more. There is no refund.'];
+    if (!active) Object.assign(r, { deposit: s.deposit, instructions: [...r.instructions, SOL_ONLY] });
   }
   const meaning = {
     waiting: 'WAITING: not open yet, or not everything could be checked.',
@@ -353,44 +375,12 @@ async function status(options) {
       meaning,
       ...(r.creator ? [`Creator (who sent first): ${r.creator}`] : []),
       ...(r.otherSenders.length ? [`Others also sent enough: ${r.otherSenders.join(', ')}`] : []),
-      ...r.exits.map((e) => `Exit ${e.state}: to ${e.destination}${e.deadline === null ? '' : `, ${e.state === 'active' ? 'in effect since' : 'takes effect at'} ${new Date(e.deadline * 1000).toISOString()}`}`),
+      ...r.exits.map((e) => `Exit ${e.state}: to ${e.destination}`),
       ...r.reasons.map((x) => `- ${x}`),
       ...(r.helper ? [`Helper: ${r.helper.state ?? 'not asked'}${r.helper.reason ? ` (${r.helper.reason})` : ''}`] : []),
       ...(r.deposit ? [`Deposit address: ${r.deposit}`] : []),
       ...r.instructions,
     ].join('\n'),
-  };
-}
-
-async function refund(options) {
-  const { s, rpc } = loadSetup(options);
-  const file = options['backup-keypair'];
-  if (!file) {
-    throw new Error("a refund needs the backup wallet's signature, and signing with a real wallet is not built yet. For devnet and local tests only, pass a throwaway key file with --backup-keypair FILE");
-  }
-  const backup = readKeyFile(file);
-  if (backup.address !== s.backup) throw new Error(`that key is not this setup's backup wallet (${s.backup})`);
-  await checkNetwork(rpc, s.network);
-  const { accounts: [vault, deposit, wallet] } = await getAccounts(rpc, [s.vault, s.deposit, s.backup]);
-  if (!notCreated(vault)) throw new Error('the vault is already open, so there is nothing left to refund');
-  if (deposit === null || deposit.lamports === 0n) throw new Error('there is no final money to refund at the deposit address. If you sent some, wait and run "agent-vault refund" again. Do not send more');
-  if ((wallet?.lamports ?? 0n) < 5_000n) throw new Error('the backup wallet needs a little SOL first, to pay the network fee');
-
-  const { blockhash, lastValidBlockHeight } = await getBlockhash(rpc);
-  const transaction = buildTransaction({ payer: backup, instructions: [V.instructions.refund({ programId: s.programId, setup: s.bytes })], blockhash });
-  let result;
-  try {
-    result = await sendAndFinalize(rpc, { ...transaction, lastValidBlockHeight });
-  } catch (e) {
-    throw new Error(`the refund may have gone through, but this could not be checked. In a minute, run "agent-vault refund" again: that is safe. (${plain(e.message)})`);
-  }
-  if (result.state !== 'finalized') throw new Error(`the refund did not go through (${result.state}${result.error ? `: ${result.error}` : ''}). Nothing was moved, so you can try again`);
-  return {
-    to: s.backup,
-    lamports: String(deposit.lamports),
-    signature: transaction.signature,
-    note: 'Never use this setup again: no vault will be opened from it. If you sent anything else to it that is still on its way, wait and refund that too. Only then make a new setup.',
-    text: (r) => `Refunded to ${r.to}. The deposit address held ${sol(r.lamports)} just before.\nTransaction: ${r.signature}\n${r.note}`,
   };
 }
 
@@ -422,7 +412,7 @@ async function links(options) {
     text: (r) => [
       `Make a passkey: ${r.passkey}`,
       ...(r.confirm ? [`Decide whether the creator is your wallet, with your passkey: ${r.confirm}`] : []),
-      ...(r.check ? [`Check the vault again, and test the backup wallet: ${r.check}`] : []),
+      ...(r.check ? [`Check the vault again: ${r.check}`] : []),
       r.reason ? `(${r.reason})` : 'The page asks for an RPC URL. Use a different RPC from this kit\'s.',
     ].join('\n'),
   };
@@ -453,9 +443,8 @@ function demo(options) {
 const NETWORK_FLAGS = ['program-id', 'helper', 'network', 'rpc'];
 const COMMANDS = {
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'backup', 'token', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED]],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', 'helper-url'], [STATED, 'show-address']],
-  refund: [refund, ['setup', 'rpc', 'backup-keypair']],
   links: [links, ['setup', 'rpc', 'page']],
   demo: [demo, []],
 };

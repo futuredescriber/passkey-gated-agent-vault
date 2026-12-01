@@ -22,7 +22,7 @@ pub struct ParsedSetup {
     pub helper: [u8; 32],
     pub network: [u8; 32],
     pub agent: [u8; 32],
-    pub backup: [u8; 32],
+    pub refund_key: [u8; 32],
     pub settings_delay: i64,
     pub recovery_delay: i64,
     pub execution_window: i64,
@@ -57,7 +57,7 @@ impl ParsedSetup {
             self.deposit,
             self.vault,
             self.sleeve,
-            self.backup,
+            self.refund_key,
             self.agent,
             self.helper,
         ]
@@ -156,6 +156,9 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// What the kit says about a setup from the older version (`packages/kit/src/setup-rules.js`).
+pub const OLDER_SETUP: &str = "this setup is from the older backup-wallet version. It cannot be used here. Keep the file, move it out of the setups folder, then run setup again";
+
 /// Parses and validates setup bytes `S` against every rule enforced by
 /// `programs/vault/src/ix/open.rs` and `packages/kit/src/setup-rules.js`.
 pub fn parse_setup(
@@ -208,12 +211,14 @@ pub fn parse_setup(
     }
 
     let dest_count = r.u8()?;
-    if dest_count != 1 {
-        return Err("setup must have exactly one destination".to_string());
+    if dest_count == 1 {
+        return Err(OLDER_SETUP.to_string());
     }
-    let destination = r.key()?;
-    if recovery == [0u8; 32] || destination != recovery {
-        return Err("destination must match the backup wallet".to_string());
+    if dest_count != 0 {
+        return Err("setup must have no destination".to_string());
+    }
+    if recovery == [0u8; 32] {
+        return Err("setup needs a refund key".to_string());
     }
 
     let sleeve_count = r.u8()?;
@@ -266,16 +271,16 @@ pub fn parse_setup(
         return Err("agent key must be non-zero and match proposer and executor".to_string());
     }
     if proposer == recovery {
-        return Err("agent key cannot be the backup wallet".to_string());
+        return Err("agent key cannot be the refund key".to_string());
     }
     if proposer == *helper || recovery == *helper {
-        return Err("helper cannot be the agent or backup wallet".to_string());
+        return Err("helper cannot be the agent or the refund key".to_string());
     }
     if !is_on_curve(&proposer) {
         return Err("agent key cannot sign".to_string());
     }
     if !is_on_curve(&recovery) {
-        return Err("backup wallet cannot sign".to_string());
+        return Err("refund key cannot sign".to_string());
     }
 
     let setup_hash = sha256(&[bytes]);
@@ -291,7 +296,7 @@ pub fn parse_setup(
         helper: *helper,
         network,
         agent: proposer,
-        backup: recovery,
+        refund_key: recovery,
         settings_delay,
         recovery_delay,
         execution_window,
@@ -360,22 +365,21 @@ pub fn check_vault_account(
     let locked_down = data[AT_LOCKED_DOWN];
     let passkey_count = data[AT_PASSKEY_COUNT];
 
-    if opened != 1 || confirmed_u8 > 1 || exiting > 1 || passkey_count > 1 {
+    if opened != 1 || confirmed_u8 > 1 {
         return Err(problem());
     }
+    // Until the creator is confirmed, the vault can pay nobody: it has no
+    // passkey, destination, exit or lock down. After that, the creator is
+    // its only destination, and the only address it can exit to.
     let confirmed = confirmed_u8 == 1;
-    let decided = passkey_count == 1;
-    if locked_down > u8::from(confirmed) {
-        return Err(problem());
-    }
-    if decided && !confirmed && exiting == 0 {
+    if passkey_count != confirmed_u8 || locked_down > confirmed_u8 || exiting > confirmed_u8 {
         return Err(problem());
     }
     let creator_wallet: [u8; 32] = data[AT_CREATOR_WALLET..AT_CREATOR_WALLET + 32]
         .try_into()
         .unwrap();
 
-    if decided {
+    if confirmed {
         let pk_wire = &data[AT_PASSKEYS..AT_PASSKEYS + PASSKEY_WIRE_LEN];
         let origin_len = pk_wire[65] as usize;
         if origin_len > 96 {
@@ -393,14 +397,14 @@ pub fn check_vault_account(
     want[0..8].copy_from_slice(VAULT_TAG);
     want[AT_BUMP] = s.vault_bump;
     // passkeyCount, destinationCount, sleeveCount, hasRecovery, active, unprovenCount
-    want[AT_PASSKEY_COUNT] = u8::from(decided);
-    want[AT_PASSKEY_COUNT + 1] = if confirmed { 2 } else { 1 };
+    want[AT_PASSKEY_COUNT] = confirmed_u8;
+    want[AT_PASSKEY_COUNT + 1] = confirmed_u8;
     want[AT_PASSKEY_COUNT + 2] = 1;
     want[AT_PASSKEY_COUNT + 3] = 1;
-    want[AT_PASSKEY_COUNT + 4] = u8::from(confirmed);
-    want[AT_PASSKEY_COUNT + 5] = u8::from(!decided);
+    want[AT_PASSKEY_COUNT + 4] = confirmed_u8;
+    want[AT_PASSKEY_COUNT + 5] = u8::from(!confirmed);
 
-    if !decided {
+    if !confirmed {
         let commitment = sha256(&[&s.passkey_slot.origin_hash, &s.passkey_slot.wire_hash]);
         want[AT_UNPROVEN..AT_UNPROVEN + 32].copy_from_slice(&commitment);
     }
@@ -409,7 +413,7 @@ pub fn check_vault_account(
     want[AT_CONFIG_HASH + 64..AT_CONFIG_HASH + 96].copy_from_slice(&s.network);
     want[AT_CONFIG_HASH + 96..AT_CONFIG_HASH + 128].copy_from_slice(&s.agent);
     want[AT_CONFIG_HASH + 128..AT_CONFIG_HASH + 160].copy_from_slice(&s.agent);
-    want[AT_CONFIG_HASH + 160..AT_CONFIG_HASH + 192].copy_from_slice(&s.backup);
+    want[AT_CONFIG_HASH + 160..AT_CONFIG_HASH + 192].copy_from_slice(&s.refund_key);
 
     want[AT_SETTINGS_DELAY..AT_SETTINGS_DELAY + 8]
         .copy_from_slice(&s.settings_delay.to_le_bytes());
@@ -418,16 +422,16 @@ pub fn check_vault_account(
     want[AT_SETTINGS_DELAY + 16..AT_SETTINGS_DELAY + 24]
         .copy_from_slice(&s.execution_window.to_le_bytes());
 
-    if decided {
+    if confirmed {
         want[AT_PASSKEYS..AT_PASSKEYS + PASSKEY_WIRE_LEN]
             .copy_from_slice(&data[AT_PASSKEYS..AT_PASSKEYS + PASSKEY_WIRE_LEN]);
         want[AT_PASSKEYS + PASSKEY_WIRE_LEN] = 1; // proven
         want[AT_PASSKEYS + PASSKEY_WIRE_LEN + 1..AT_PASSKEYS + PASSKEY_WIRE_LEN + 9]
             .copy_from_slice(&0u64.to_le_bytes());
+        want[AT_DESTINATIONS..AT_DESTINATIONS + 32].copy_from_slice(&creator_wallet);
     }
-    want[AT_DESTINATIONS..AT_DESTINATIONS + 32].copy_from_slice(&s.backup);
-    if confirmed {
-        want[AT_DESTINATIONS + 32..AT_DESTINATIONS + 64].copy_from_slice(&creator_wallet);
+    if exiting == 1 {
+        want[AT_EXIT_DESTINATION..AT_EXIT_DESTINATION + 32].copy_from_slice(&creator_wallet);
     }
 
     want[AT_SLEEVES..AT_SLEEVES + 32].copy_from_slice(&wsol_mint());
@@ -448,8 +452,6 @@ pub fn check_vault_account(
     want[AT_EXITING] = exiting;
     want[AT_ACTION_COUNTER..AT_PROPOSAL_SEQ]
         .copy_from_slice(&data[AT_ACTION_COUNTER..AT_PROPOSAL_SEQ]);
-    want[AT_EXIT_DESTINATION..AT_PASSKEYS]
-        .copy_from_slice(&data[AT_EXIT_DESTINATION..AT_PASSKEYS]);
     if confirmed {
         want[AT_PROPOSAL_SEQ..AT_EXIT_DESTINATION]
             .copy_from_slice(&data[AT_PROPOSAL_SEQ..AT_EXIT_DESTINATION]);

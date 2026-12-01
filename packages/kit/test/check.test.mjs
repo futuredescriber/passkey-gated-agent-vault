@@ -7,13 +7,13 @@ import * as V from '../../vault-client/src/index.js';
 import { checkVault, vaultProblem } from '../src/check.js';
 import { buildSetup, readSetup } from '../src/setup.js';
 import { FakeRpc, account, address, signature } from './fake-rpc.mjs';
-import { CODE, KEYS, fixture } from './sample.mjs';
+import { CODE, KEYS, OLDER, fixture, olderSetup } from './sample.mjs';
 
 const { vault: AT, sleeve: SLEEVE_AT, passkey: PASSKEY_AT } = V.OFFSETS;
 const NETWORK = address('a local network');
 const PROGRAM = address('program');
-const { agent, backup, helper, owner, sniper, other } = KEYS;
-const bytes = buildSetup({ network: NETWORK, agent, backup, helper, passkeyCode: CODE, tokens: [address('token')] });
+const { agent, refundKey, helper, owner, sniper, other } = KEYS;
+const bytes = buildSetup({ network: NETWORK, agent, refundKey, helper, passkeyCode: CODE, tokens: [address('token')] });
 const setup = { network: NETWORK, programId: PROGRAM, helper, historyFrom: 0, bytes, passkeyCode: CODE };
 const s = readSetup({ programId: PROGRAM, helper, bytes });
 const X = V.X;
@@ -30,10 +30,10 @@ async function check({ data, owner: program = PROGRAM, transactions = [opening(1
   });
   return checkVault({ rpc: fake.rpc, setup: use, expectedHelper });
 }
-const stop = async (options, reason) => {
+const stop = async (options, reason, label = '') => {
   const r = await check(options);
-  assert.equal(r.state, 'stop', r.reasons.join());
-  assert.match(r.reasons.join(), reason);
+  assert.equal(r.state, 'stop', `${label} ${r.reasons.join()}`);
+  assert.match(r.reasons.join(), reason, label);
   assert.equal(r.deposit, null, 'no deposit address');
   return r;
 };
@@ -82,25 +82,16 @@ test('stop: the wrong creator, helper or history', async () => {
   await stop({ data: vaultData(), expectedHelper: other }, /another helper/);
   await stop({ data: vaultData(), transactions: [transfer(owner, 100, 0n, X - 1n), opening(105, X - 1n)] }, /no transfer/);
   const refund = {
-    ...first, signature: signature('refund'), slot: 101, signers: [backup], accounts: [backup, s.deposit, PROGRAM, V.SYSTEM_PROGRAM],
-    instructions: [{ program: PROGRAM, accounts: [backup, s.deposit], data: '16' }],
-    innerInstructions: [{ outer: 0, ...ix(owner, X), accounts: [s.deposit, backup] }], balanceBefore: String(X), balanceAfter: '0',
+    ...first, signature: signature('refund'), slot: 101, signers: [refundKey], accounts: [refundKey, s.deposit, PROGRAM, V.SYSTEM_PROGRAM],
+    instructions: [{ program: PROGRAM, accounts: [refundKey, s.deposit], data: '16' }],
+    innerInstructions: [{ outer: 0, ...ix(owner, X), accounts: [s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0',
   };
-  await stop({ transactions: [first, refund] }, /taken out.*Wait first for anything still on its way.*stolen/s);
+  await stop({ transactions: [first, refund] }, /taken out/);
   const again = [first, refund, transfer(owner, 102, 0n, X)];
-  await stop({ transactions: again }, /taken out.*Wait first for anything still on its way/s);
-  await stop({ data: vaultData(), transactions: [...again, opening(105, X)] }, /taken out.*recover this vault's money, reject the creator.*do neither if its key may be stolen/s);
-  // A confirmed vault pays only its two destinations. Its creator may be the attacker, so nothing may send money there unless the owner knows it is theirs.
-  for (const over of [
-    { data: vaultData({ confirmed: true }), transactions: [...again, opening(105, X)] },
-    { data: vaultData({ confirmed: true, creator: sniper }), transactions: [first, opening(105, X, { creator: sniper })] },
-  ]) {
-    const { reasons } = await stop(over, /Wait first for anything still on its way.*exit with your passkey to whichever of the two only you control/s);
-    assert.match(reasons.join(), /Do not use the backup wallet's delayed exit, which pays the confirmed creator, unless that wallet is yours/);
-    assert.match(reasons.join(), /key may be stolen/);
-  }
+  await stop({ transactions: again }, /taken out/);
+  for (const confirmed of [false, true]) await stop({ data: vaultData({ confirmed }), transactions: [...again, opening(105, X)] }, /taken out.*yet the vault is open/);
   // Nothing can open these, so waiting would never end.
-  for (const bad of [backup, agent, helper]) await stop({ transactions: [transfer(bad, 100, 0n, X)] }, /cannot be the creator/);
+  for (const bad of [refundKey, agent, helper]) await stop({ transactions: [transfer(bad, 100, 0n, X)] }, /cannot be the creator/);
 });
 
 test('stop: the wrong network, program or setup', async () => {
@@ -124,13 +115,12 @@ test('stop: any byte of the vault that differs from the setup', async () => {
       usable(AT.sleeves + SLEEVE_AT.positions, V.SIZES.sleeve - SLEEVE_AT.positions), usable(AT.proposal, AT.opened - AT.proposal),
     ],
   };
-  const exits = [usable(AT.exitDestination, 32), usable(AT.recoveryExitAt, 48)];
-  const flags = [AT.lockedDown, AT.exiting];
   for (const [name, options] of Object.entries({ undecided: {}, confirmed: { confirmed: true } })) {
     const good = vaultData(options);
     assert.equal(vaultProblem(good, s), null, name);
     for (let i = 0; i < good.length; i++) {
-      if (flags.includes(i) || [...changing[name], ...exits].some(([a, b]) => i >= a && i < b)) continue;
+      // Only a confirmed vault can be locked down. Nothing here can be closed: an exit needs its address too.
+      if ((i === AT.lockedDown && name === 'confirmed') || changing[name].some(([a, b]) => i >= a && i < b)) continue;
       // The creator is compared with the first sender and the opening instead.
       if (i >= AT.creatorWallet && i < AT.creatorWallet + 32 && name === 'undecided') continue;
       const bad = good.slice();
@@ -144,61 +134,113 @@ test('stop: any byte of the vault that differs from the setup', async () => {
       assert.equal(vaultProblem(changed, s), null, `${name}: bytes ${from} to ${to}`);
     }
   }
-  assert.equal(vaultProblem(vaultData({ rejected: true }), s), null);
-  for (const flag of flags) assert.ok(vaultProblem(vaultData({ change: (d) => (d[flag] = 2) }), s), `flag ${flag}`);
+  for (const flag of [AT.lockedDown, AT.exiting, AT.creatorConfirmed]) {
+    for (const confirmed of [false, true]) assert.ok(vaultProblem(vaultData({ confirmed, closed: confirmed, change: (d) => (d[flag] = 2) }), s), `flag ${flag}`);
+  }
   // The passkey that decided must be the setup's.
   const wrongPasskey = vaultData({ confirmed: true, change: (d) => (d[AT.passkeys + PASSKEY_AT.pubkey + 5] ^= 1) });
   await stop({ data: wrongPasskey }, /does not match/);
 });
 
-test('exits: pending and active ones are shown, with destination and deadline', async () => {
-  const exit = (at, to) => (d) => {
-    d.set(V.i64(at), AT.recoveryExitAt);
-    d.set(V.addressBytes(to), AT.recoveryExitDestination);
-    d.set(V.u64(1), AT.recoveryExitSeq);
-  };
-  const deadline = NOW + 1000;
-  const pending = { data: vaultData({ change: exit(deadline, backup) }) };
-  let r = await check(pending);
-  assert.equal(r.state, 'opened');
-  assert.deepEqual(r.exits, [{ state: 'pending', destination: backup, deadline }]);
-  // The whole warning: the part about a stolen key matters most, and comes last.
-  assert.match(r.reasons.join('\n'), /confirm it before then, which cancels the exit/);
-  assert.match(r.reasons.join('\n'), /If the backup wallet's key may be stolen, do not reject the creator: that pays the backup wallet too$/);
-  assert.equal((await check({ ...pending, time: deadline - 1 })).state, 'opened');
-  // From its deadline on, it is in effect, even if nothing has recorded it yet.
-  r = await stop({ ...pending, time: deadline }, /exit to/);
-  assert.deepEqual(r.exits, [{ state: 'active', destination: backup, deadline }]);
-
-  const rejected = await stop({ data: vaultData({ rejected: true }) }, /exit to/);
-  assert.deepEqual(rejected.exits, [{ state: 'active', destination: backup, deadline: null }]);
-
-  // After confirmation the state still says what is on-chain, with the exit beside it.
-  r = await check({ data: vaultData({ confirmed: true, change: exit(deadline, owner) }) });
-  assert.deepEqual([r.state, r.exits], ['confirmed', [{ state: 'pending', destination: owner, deadline }]]);
-  const active = (to, more = () => {}) => vaultData({
-    confirmed: true, change: (d) => {
-      d[AT.exiting] = 1;
-      d.set(V.addressBytes(to), AT.exitDestination);
-      more(d);
-    },
-  });
-  r = await check({ data: active(backup, exit(deadline, owner)) });
-  assert.deepEqual(r.exits, [{ state: 'active', destination: backup, deadline: null }, { state: 'pending', destination: owner, deadline }]);
-  assert.match(r.reasons.join(), /Do not send more/);
-  r = await check({ data: active(backup, exit(NOW, owner)) });
-  assert.deepEqual(r.exits, [{ state: 'active', destination: owner, deadline: NOW }], 'a switch that is due replaces the exit');
-  r = await check({ data: vaultData({ confirmed: true, change: (d) => (d[AT.lockedDown] = 1) }) });
-  assert.match(r.reasons.join(), /locked down/);
-
-  // Exits the program could never allow. A deadline too large for a date must not throw.
-  for (const at of [2n ** 63n - 1n, 8_640_000_000_001n, -1n]) {
-    for (const confirmed of [false, true]) await stop({ data: vaultData({ confirmed, change: exit(at, confirmed ? owner : backup) }) }, /exit that the program does not allow/);
+test('strict checks match the vault', async () => {
+  const states = { unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } };
+  const put = (at, ...parts) => (d) => d.set(V.concat(...parts), at);
+  for (const [name, options] of Object.entries(states)) {
+    const good = vaultData(options);
+    assert.equal(vaultProblem(good, s), null, name);
+    const { destinations, recovery } = V.decodeVault(good);
+    assert.deepEqual([destinations, recovery], [name === 'unconfirmed' ? [] : [owner], refundKey], name);
+    const changes = {
+      'one destination more': put(AT.destinationCount, V.u8(destinations.length + 1)),
+      'the refund key as a destination more': (d) => {
+        d[AT.destinationCount] += 1;
+        d.set(V.addressBytes(refundKey), AT.destinations + 32 * destinations.length);
+      },
+      'the refund key as the first destination': put(AT.destinations, V.addressBytes(refundKey)),
+      'an unused destination': put(AT.destinations + 32, V.addressBytes(sniper)),
+      'another refund key': put(AT.recovery, V.addressBytes(other)),
+      'no refund key': put(AT.hasRecovery, V.u8(0)),
+      ...(destinations.length ? { 'no destination': put(AT.destinationCount, V.u8(0)) } : {}),
+      // No exit is delayed, and the only one there is pays the confirmed creator.
+      'a delayed exit': put(AT.recoveryExitAt, V.i64(NOW + 1000), V.addressBytes(owner), V.u64(1)),
+      'a delayed exit that is due': put(AT.recoveryExitAt, V.i64(NOW), V.addressBytes(owner), V.u64(1)),
+      'an exit to the refund key': (d) => {
+        d[AT.exiting] = 1;
+        d.set(V.addressBytes(refundKey), AT.exitDestination);
+      },
+      'an exit to nobody': (d) => {
+        d[AT.exiting] = 1;
+        d.fill(0, AT.exitDestination, AT.exitDestination + 32);
+      },
+      ...(name === 'closed' ? {} : { 'an exit address with no exit': put(AT.exitDestination, V.addressBytes(owner)) }),
+      ...(name === 'unconfirmed' ? {
+        'an exit to the creator': (d) => {
+          d[AT.exiting] = 1;
+          d.set(V.addressBytes(owner), AT.exitDestination);
+        },
+        'a lock down': put(AT.lockedDown, V.u8(1)),
+        'a passkey': put(AT.passkeyCount, V.u8(1)),
+      } : {}),
+    };
+    for (const [change, f] of Object.entries(changes)) await stop({ data: vaultData({ ...options, change: f }) }, /does not match/, `${name}: ${change}`);
   }
-  await stop({ data: vaultData({ change: exit(deadline, owner) }) }, /exit that the program does not allow/);
-  await stop({ data: vaultData({ confirmed: true, change: exit(deadline, backup) }) }, /exit that the program does not allow/);
-  await stop({ data: active(sniper) }, /exit that the program does not allow/);
-  await stop({ data: vaultData({ change: (d) => (d[AT.lockedDown] = 1) }) }, /does not match/);
+
+  // A vault that was closed correctly is no error, and its exit is shown.
+  for (const lockedDown of [0, 1]) {
+    const r = await check({ data: vaultData({ ...states.closed, change: put(AT.lockedDown, V.u8(lockedDown)) }) });
+    assert.deepEqual([r.state, r.creator, r.exits], ['confirmed', owner, [{ state: 'active', destination: owner, deadline: null }]]);
+    assert.match(r.reasons.join(), new RegExp(`an exit to ${owner} is in effect. Do not send more money`));
+  }
+  const locked = await check({ data: vaultData({ confirmed: true, change: put(AT.lockedDown, V.u8(1)) }) });
+  assert.equal(locked.state, 'confirmed');
+  assert.match(locked.reasons.join(), /locked down/);
+  // It is also shown while the history cannot be read.
+  const unread = await check({ data: vaultData(states.closed), override: (m, p, next) => (m === 'getFirstAvailableBlock' ? Promise.reject(new Error('down')) : next()) });
+  assert.deepEqual([unread.state, unread.exits], ['waiting', [{ state: 'active', destination: owner, deadline: null }]]);
+});
+
+test('old setups stop clearly', async () => {
+  const r = await stop({ setup: { ...setup, bytes: olderSetup(bytes) } }, /./);
+  assert.deepEqual(r.reasons, [OLDER]);
+});
+
+test('stuck deposits are described honestly', async () => {
+  const taken = {
+    ...first, signature: signature('taken'), slot: 101, signers: [refundKey], accounts: [refundKey, s.deposit, PROGRAM, V.SYSTEM_PROGRAM],
+    instructions: [{ program: PROGRAM, accounts: [refundKey, s.deposit], data: '16' }],
+    innerInstructions: [{ outer: 0, ...ix(owner, X), accounts: [s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0',
+  };
+  const bySniper = { transactions: [first, opening(105, X, { creator: sniper })] };
+  const tooSmall = { transactions: [transfer(owner, 100, 0n, X - 1n), opening(105, X - 1n)] };
+  const emptied = { transactions: [first, taken, transfer(owner, 102, 0n, X), opening(105, X)] };
+  const cases = {
+    'too little arrived': { transactions: [transfer(owner, 100, 0n, X - 1n)] },
+    'a sender that cannot be the creator': { transactions: [transfer(agent, 100, 0n, X)] },
+    'money was taken out, not opened': { transactions: [first, taken] },
+  };
+  // In an open vault, whether the wrong creator is not confirmed yet or already is. In the last four, the kit cannot tell who it should be.
+  for (const [name, options] of Object.entries({ unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } })) {
+    const data = vaultData(options);
+    Object.assign(cases, {
+      [`${name}: not the first sender`]: { data: vaultData({ ...options, creator: sniper }), ...bySniper },
+      [`${name}: not the creator in the opening`]: { data: vaultData({ ...options, creator: sniper }) },
+      [`${name}: opened by another helper`]: { data, transactions: [first, opening(105, X, { by: other })] },
+      [`${name}: no transfer counts as the first`]: { data, ...tooSmall },
+      [`${name}: money was taken out`]: { data, ...emptied },
+      [`${name}: another program's vault`]: { data, owner: other },
+      [`${name}: another vault than the setup's`]: { data: vaultData({ ...options, change: (d) => (d[AT.recovery] ^= 1) }) },
+    });
+  }
+  for (const [name, options] of Object.entries(cases)) {
+    const r = await check(options);
+    const text = r.reasons.join(' ');
+    assert.equal(r.state, name === 'too little arrived' ? 'waiting' : 'stop', `${name}: ${text}`);
+    assert.deepEqual([r.creator, r.deposit], [null, null], name);
+    assert.match(text, /Do not send more or turn on the vault\. There is no refund/, name);
+    // Closing, an exit and a withdrawal all pay the confirmed creator. A new setup would be paid a second time.
+    assert.doesNotMatch(text, /\bsafe|backup|reject|recover|\bclos(e|ing)|start an exit|withdraw|with "refund"|get .* back|new setup|make a new|refund key/i, name);
+    if (options.data) assert.match(text, /take nothing out: everything it pays goes to the creator it confirmed, which may not be your wallet/, name);
+  }
 });
 
 test('waiting, and never more, whenever something is missing', async () => {
@@ -216,10 +258,4 @@ test('waiting, and never more, whenever something is missing', async () => {
   const late = { ...transfer(sniper, 100, X, X), index: null };
   const r = await check({ data: vaultData(), transactions: [{ ...first, index: null }, late, opening(105, 2n * X)] });
   assert.equal(r.state, 'waiting', 'same slot, order unknown');
-});
-
-test('a pending exit is shown even while the history cannot be read', async () => {
-  const data = vaultData({ change: (d) => d.set(V.concat(V.i64(NOW + 5), V.addressBytes(backup), V.u64(1)), AT.recoveryExitAt) });
-  const r = await check({ data, override: (m, p, next) => (m === 'getFirstAvailableBlock' ? Promise.reject(new Error('down')) : next()) });
-  assert.deepEqual([r.state, r.exits], ['waiting', [{ state: 'pending', destination: backup, deadline: NOW + 5 }]]);
 });

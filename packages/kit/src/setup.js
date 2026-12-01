@@ -1,10 +1,10 @@
 // Building a setup, and checking it before its deposit address is shown.
 //
-// Once money arrives, nothing in a setup can change, and a setup that can
-// never open can only be refunded. So `readSetup` (setup-rules.js) applies
-// every rule the program has, to the exact bytes that are hashed. It is the
-// only way to get a deposit address. `checkBeforeDeposit` then checks the
-// network itself.
+// Once money arrives, nothing in a setup can change. If it can never open,
+// the money is stuck: there is no refund. So `readSetup` (setup-rules.js)
+// applies every rule the program has, to the exact bytes that are hashed. It
+// is the only way to get a deposit address. `checkBeforeDeposit` then checks
+// the network itself.
 
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
@@ -27,8 +27,12 @@ export const DEFAULTS = Object.freeze({
   tokens: Object.freeze([]), // with none, the vault can never trade: see describeSetup
 });
 
+/** "This wallet" is the one that sends first, so it is always shown next to something that says so. */
+export const SOURCE_WALLET = 'Withdrawals only go back to this wallet. Use one you control and have backed up, not an exchange or a wallet the agent can access.';
 export const SOL_ONLY = 'Send SOL only. Any other token sent to this address gets stuck.';
-export const SEND_ONCE = 'Send about 0.06 test SOL, once, from your own wallet. Add more only after the checks pass.';
+/** All of X: a smaller transfer cannot open the vault, and there is no refund. */
+export const SEND_ONCE = 'Send 0.06 test SOL, once, from your own wallet. Add more only after the checks pass.';
+export const MINIMUM = `Until the vault is on (your passkey has confirmed this wallet), send only the minimum, ${sol(V.X)}. There is no refund: if the vault cannot open, or you cannot confirm this wallet, what you sent is stuck.`;
 
 export const SEND_ONLY_ONCE = 'Send only once. A transfer can take a few minutes to show in "agent-vault status". Until it does, wait: do not send again.';
 
@@ -69,22 +73,22 @@ export function parsePasskeyCode(code) {
 // ---------------------------------------------------------------- building and checking
 
 /** Builds a setup's bytes with a fresh salt. Everything that decides who controls the vault must be given. */
-export function buildSetup({ network, agent, backup, helper, passkeyCode, ...options }) {
+export function buildSetup({ network, agent, refundKey, helper, passkeyCode, ...options }) {
   const unknown = Object.keys(options).filter((k) => !(k in DEFAULTS));
   if (unknown.length) throw new Error(`unknown setting: ${unknown.join(', ')}`);
   const set = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
-  const addresses = [signingAddress(agent, 'the agent key'), signingAddress(backup, 'the backup wallet'), signingAddress(helper, 'the helper')];
-  rule(new Set(addresses).size === 3, 'the agent, the backup wallet and the helper must all be different');
+  const addresses = [signingAddress(agent, 'the agent key'), signingAddress(refundKey, 'the refund key'), signingAddress(helper, 'the helper')];
+  rule(new Set(addresses).size === 3, 'the agent, the refund key and the helper must all be different');
   const config = I.encodeConfig({
     network: V.addressBytes(network),
     proposer: agent,
     executor: agent,
-    recovery: backup,
+    recovery: refundKey,
     settingsDelay: set.settingsDelay,
     recoveryDelay: set.recoveryDelay,
     executionWindow: set.executionWindow,
     passkeys: [parsePasskeyCode(passkeyCode)],
-    destinations: [backup],
+    destinations: [], // once confirmed, the creator is the only one
     singleDestinationOk: true,
     sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: set.perTradeCap, dayCap: set.dayCap, strict: true, tokens: set.tokens }],
   });
@@ -109,11 +113,13 @@ export function describeSetup(s, passkey) {
     `  Helper, the only key that can open the vault: ${s.helper}`,
     `  Agent key, which can propose trades and carry out the ones you approve: ${s.agent}`,
     `  Agent's starting money for fees: ${sol(s.agentFee)}`,
-    `  Backup wallet: ${s.backup}`,
-    '    Before the vault opens, it can take everything back.',
-    `    Then, until you confirm who sent the first transfer, it can start an exit to itself that takes ${duration(s.config.recoveryDelay)}.`,
-    '    After you confirm, its exit can only go to the wallet you confirmed. It takes just as long, and your passkey cannot cancel it.',
-    '    Anyone with the backup wallet\'s key can do all of this. Keep it safe and offline.',
+    '  Source wallet: whichever wallet sends first. The vault can pay it only after you confirm it with your passkey.',
+    `    ${SOURCE_WALLET}`,
+    `    ${MINIMUM}`,
+    `  Refund key: ${s.refundKey}`,
+    '    A new key made for this vault. Its private key is saved on this computer, in the kit\'s own folder. Keep that folder private.',
+    '    It can do nothing until you confirm the source wallet. Then it can only close the vault, at once and for good.',
+    '    Closing pays only the source wallet. This key cannot choose another, take money out before then, or trade.',
     `  Passkey page: ${passkey.origin}`,
     `  Passkey public key: ${V.hexEncode(passkey.pubkey)}`,
     `  Most that one trade can spend: ${sol(sleeve.perTradeCap)}`,
@@ -124,6 +130,7 @@ export function describeSetup(s, passkey) {
       : ['  Tokens it can trade: none. THIS VAULT CAN NEVER TRADE. It can only hold SOL and pay it out.',
         '    Tokens cannot be added later. To trade, stop now and list them with --token.']),
     `  Settings delay: ${duration(s.config.settingsDelay)} (required, but not used: these settings never change)`,
+    `  Recovery delay: ${duration(s.config.recoveryDelay)} (required, but not used: closing the vault takes effect at once)`,
   ];
 }
 

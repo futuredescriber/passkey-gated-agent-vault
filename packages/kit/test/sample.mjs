@@ -11,31 +11,39 @@ export const keyAddress = (name) => {
     if (V.isOnCurve(a)) return V.toAddress(a);
   }
 };
-export const KEYS = Object.fromEntries(['agent', 'backup', 'helper', 'owner', 'sniper', 'other'].map((n) => [n, keyAddress(n)]));
+export const KEYS = Object.fromEntries(['agent', 'refundKey', 'helper', 'owner', 'sniper', 'other'].map((n) => [n, keyAddress(n)]));
 
 const spki = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'der', type: 'spki' });
 export const PASSKEY = { pubkey: V.compressP256(new Uint8Array(spki)), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
 export const passkeyCode = (p) => `vault-passkey:${V.base64urlEncode(V.concat(p.pubkey, p.rpIdHash, V.utf8(p.origin)))}`;
 export const CODE = passkeyCode(PASSKEY);
 
+export const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. Keep the file, move it out of the setups folder, then run setup again';
+/** The same setup as the older version made it: with one destination, the backup wallet, which was also its recovery key. */
+export function olderSetup(bytes) {
+  const at = 4 * 32 + 3 * 8 + 2 + 64; // the number of destinations
+  return V.concat(bytes.slice(0, at), V.u8(1), bytes.slice(3 * 32, 4 * 32), bytes.slice(at + 1));
+}
+
 /** What Solana holds for a setup (from `readSetup`): its vault account, and its history in the shared format. */
 export function fixture(s) {
   const { vault: AT, sleeve: SLEEVE_AT } = V.OFFSETS;
 
   /** The vault account as the program writes it (programs/vault/test/kit.test.mjs checks the real one too). */
-  function vaultData({ creator = KEYS.owner, confirmed = false, rejected = false, change = () => {} } = {}) {
+  function vaultData({ creator = KEYS.owner, confirmed = false, closed = false, change = () => {} } = {}) {
     const d = new Uint8Array(V.VAULT_LEN);
     const [sleeve] = s.config.sleeves;
     const slot = s.config.passkeys[0];
     const put = (at, ...parts) => d.set(V.concat(...parts), at);
     put(0, V.utf8(V.VAULT_TAG), V.u8(V.setupVaultAddress(s.programId, s.bytes)[1]));
-    put(AT.exiting, V.u8(rejected ? 1 : 0), V.u8(confirmed || rejected ? 1 : 0), V.u8(confirmed ? 2 : 1), V.u8(1), V.u8(1), V.u8(confirmed ? 1 : 0), V.u8(confirmed || rejected ? 0 : 1));
-    if (!confirmed && !rejected) put(AT.unproven, V.sha256(slot.originHash, slot.wireHash));
-    put(AT.configHash, V.sha256(s.bytes), V.addressBytes(s.deposit), V.addressBytes(s.network), ...[s.agent, s.agent, s.backup].map(V.addressBytes),
+    const on = V.u8(confirmed ? 1 : 0);
+    put(AT.exiting, V.u8(closed ? 1 : 0), on, on, V.u8(1), V.u8(1), on, V.u8(confirmed ? 0 : 1));
+    if (!confirmed) put(AT.unproven, V.sha256(slot.originHash, slot.wireHash));
+    put(AT.configHash, V.sha256(s.bytes), V.addressBytes(s.deposit), V.addressBytes(s.network), ...[s.agent, s.agent, s.refundKey].map(V.addressBytes),
       V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
-    if (confirmed || rejected) put(AT.passkeys, V.instructions.passkeyWire(PASSKEY), V.u8(1));
-    put(AT.destinations, V.addressBytes(s.backup), ...(confirmed ? [V.addressBytes(creator)] : []));
-    if (rejected) put(AT.exitDestination, V.addressBytes(s.backup));
+    if (confirmed) put(AT.passkeys, V.instructions.passkeyWire(PASSKEY), V.u8(1));
+    if (confirmed) put(AT.destinations, V.addressBytes(creator));
+    if (closed) put(AT.exitDestination, V.addressBytes(creator));
     put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
     put(AT.sleeves + SLEEVE_AT.strict, V.u8(1), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, 0)[1]), ...sleeve.tokens.map(V.addressBytes));
     put(AT.opened, V.u8(1), V.addressBytes(creator), V.u8(confirmed ? 1 : 0));

@@ -33,18 +33,31 @@ back to a test key.
 - **`agent-key`** makes the agent's key in a 0600 file, never replaces it,
   and prints only the public key. `setup` needs only the public key, so the
   agent can run on another computer.
-- **`setup`** asks for the backup wallet, twice, and for your decision. It
-  asks at the terminal itself, so an agent running the command cannot answer
-  through standard input. `--backup` skips these questions. It works only in
-  tests, with `AGENT_VAULT_TEST=1`, so that variable is not protection
-  against software that already controls your computer. `setup` saves the setup
-  (0600, never overwritten) in two folders, reads both copies back and runs
-  its checks again. Only then does it show the deposit address. Until the
+- **`setup`** shows every setting and asks for your decision. It asks at
+  the terminal itself, so an agent running the command cannot answer through
+  standard input. `--unattended` skips the questions. It is for tests only:
+  it needs `AGENT_VAULT_TEST=1`, `--copy`, and devnet or a local network.
+  That variable is not protection against software that already controls
+  your computer. After you type `yes`, `setup` first saves a new refund key
+  in `refund-keys` (0600, in a 0700 folder, never overwritten) and reads it
+  back. If that fails, it saves no setup and shows no address. Then it saves
+  the setup (0600, never overwritten) in two folders, reads both copies back
+  and runs its checks again. If it cannot save them, the key file stays.
+  Only then does it show the deposit address. The setup holds only the
+  refund key's public address. The kit never prints the private key or the
+  path of its file. **Withdrawals only go back to the wallet that sends
+  first.** Use one you control and have backed up, not an exchange or a
+  wallet the agent can access. Until the vault is on (confirmed), send only
+  the minimum, 0.06 SOL. There is no refund. Until the
   vault opens, keep both files private: anyone who knows the address can
   send first. A second `setup` makes a different address, so you could pay
   twice. It is refused while an earlier setup's address holds money (even if
   not final), or cannot be checked. Otherwise, unless every earlier vault is
-  open or refunded, you must state that you have not sent anything (below).
+  open or had its money taken out (which the program no longer allows), you
+  must state that you have not sent anything (below). A setup from the older
+  backup-wallet version is always refused, with its path. It may have been
+  sent money, so keep the file, and move it out of the `setups` folder
+  before running `setup` again. The kit never changes it.
 - **`status`** runs the check below. Once the first transfer is final, it
   also gives the setup to the helper. It shows the deposit address once the
   vault is `confirmed` with no exit in effect. Before that, it shows it only
@@ -56,20 +69,13 @@ back to a test key.
   it is the flag `--i-have-not-sent-anything`, so never add that flag by
   default. A default, an empty answer, other text, a closed prompt or a
   missing terminal does not count.
-- **`refund`** works before the vault opens and needs the backup wallet's
-  signature. **Signing with a real wallet is not built yet.** For devnet and
-  local tests, `--backup-keypair` takes a throwaway key file. It never asks
-  for a recovery phrase. It refunds only what is final. If you sent money
-  that has not arrived, wait and run it again. Never use a refunded setup
-  again.
 - **`links`** shows where to make a passkey. Once the vault is open and every
   check passes, it also gives a link for the setup page. While the vault is
-  `opened`, that is `confirm`, where your passkey confirms or rejects the
-  creator. Once it is `confirmed`, it is `check`, which only reads the vault
-  and tests the backup wallet. The links hold the setup and the slot it was
-  made at. They never hold your RPC URL, program or helper: the page has its
-  own program and helper, and asks for an RPC URL. Use a different RPC there,
-  so one RPC cannot mislead both.
+  `opened`, that is `confirm`, where your passkey can confirm the creator.
+  Once it is `confirmed`, it is `check`, which checks the vault again. The
+  links hold the setup and the slot it was made at. They never hold your RPC
+  URL, program or helper: the page has its own program and helper, and asks
+  for an RPC URL. Use a different RPC there, so one RPC cannot mislead both.
 - **`demo`** runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
   the real pages with a virtual passkey, from a new passkey to an approved
@@ -86,7 +92,7 @@ back to a test key.
 `readSetup` is the only way to get a deposit address. It decodes the exact
 bytes that are hashed and applies every configuration rule the program has.
 A configuration without the agent fee and salt is refused. It also refuses
-agent and backup addresses that could never sign. `checkBeforeDeposit` then
+agent and refund key addresses that could never sign. `checkBeforeDeposit` then
 checks that:
 
 - the RPC is on the setup's network, and the program is there and can run;
@@ -102,11 +108,11 @@ last. This newer data can only hide an address. It never counts as a first
 transfer, and it cannot show a transfer that the network has not seen yet.
 
 The defaults (`DEFAULTS` in `src/setup.js`) are for devnet: 0.01 SOL per
-trade, 0.05 SOL per 24 hours, 0.005 SOL for the agent's fees, a 3-day
-recovery delay, 2 minutes to carry out an approved trade, and no tokens. An
-opened vault's settings can never change. **With no tokens listed, the vault
-opens but can never trade.** It can only hold SOL and pay it out, and `setup`
-says so before you decide. List tokens with `--token`.
+trade, 0.05 SOL per 24 hours, 0.005 SOL for the agent's fees, a 3-day recovery
+delay (required, but not used), 2 minutes to carry out an approved trade, and
+no tokens. An opened vault's settings can never change. **With no tokens
+listed, the vault opens but can never trade.** It can only hold SOL and pay it
+out, and `setup` says so before you decide. List tokens with `--token`.
 
 ## The check (`checkVault`)
 
@@ -118,7 +124,7 @@ saved setup: `{ network, programId, bytes, historyFrom }`.
 |---|---|
 | `waiting` | not open yet, or something could not be read |
 | `opened` | everything matches, and you have not decided about the creator |
-| `confirmed` | everything matches, and your passkey confirmed the creator. This only describes what is on Solana: the backup wallet has not been tested |
+| `confirmed` | everything matches, and your passkey confirmed the creator. This only describes what is on Solana. A closed vault is also `confirmed`, with its exit in `exits` |
 | `stop` | something is wrong. Send nothing and confirm nothing |
 
 `creator` and `deposit` are null unless the state is `opened` or `confirmed`.
@@ -127,10 +133,13 @@ that nothing was sent.
 
 It checks that the program owns the vault. Every byte of the account must
 match the setup, except what normal use changes. The creator must be the
-first sender, and the expected helper must have signed the opening. `exits` lists each
-pending or active exit with its destination and deadline (seconds since
-1970, or `null` for an exit that took effect at once). If the backup wallet's
-key may be stolen, do not reject the creator: that pays the backup wallet.
+first sender, and the expected helper must have signed the opening. Only a
+confirmed vault can be paid out or closed, and only to its creator. `exits`
+shows a closed vault's exit: its state (`active`), its destination and its
+deadline (always `null`, because it takes effect at once). Any other exit is
+`stop`. If the creator is wrong, do not send more or turn on the vault. If it
+is already on, take nothing out: everything goes to that creator. There is no
+refund.
 
 The first-sender rule and its transaction format are in
 `test-vectors/README.md`. The setup page carries exact copies of

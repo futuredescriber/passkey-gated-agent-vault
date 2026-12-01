@@ -166,7 +166,7 @@ export class Helper {
     if (facts.vault) return this.#answer(deposit, 'done', null);
     if (facts.kind === 'refunded') return this.#answer(deposit, 'none', 'money was taken out of this deposit address, so it will never be opened');
     if (facts.kind !== 'found') return this.#answer(deposit, 'none', 'no single ordinary transfer that is large enough is final yet. If you already sent one, wait and do not send again');
-    if (forbiddenCreators(s).includes(facts.creator)) return this.#answer(deposit, 'none', 'the first sender cannot be the creator, so this can only be refunded');
+    if (forbiddenCreators(s).includes(facts.creator)) return this.#answer(deposit, 'none', 'the first sender cannot be the creator, so the vault can never open. Do not send more. There is no refund');
     if (!this.#makeRoom()) return this.#answer(deposit, 'busy', 'there is no room for another vault');
     this.#update(deposit, { state: 'queued', setup: text, creator: facts.creator, first: facts.signature, attempts: 0, tx: null, reason: null });
     return this.status(deposit);
