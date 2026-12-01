@@ -342,6 +342,46 @@ test('R7: if an account cannot be closed, its tokens still move, and only its re
   assert.deepEqual([u.left.map((x) => x.account), unpaid.tried], [[stuck], []]);
 });
 
+for (const where of ['associated', 'spare']) {
+  for (const outcome of ['expired', 'failed']) {
+    for (const amount of [50_000_000n, 0n]) {
+      test(`R8: wrapped SOL is never retried without closing its account, so it only ever arrives as SOL (${where}, ${outcome}, balance ${amount})`, async () => {
+        const chain = chainWith({ closed: true });
+        // Nothing else here needs a new account, so any rent would be for wrapped SOL.
+        chain.give(setup.sleeve, 2_000_000n);
+        const held = { associated: chain.token(V.WSOL_MINT, amount), spare: chain.token(V.WSOL_MINT, amount, { at: address('spare wrapped SOL') }) };
+        const later = chain.token(JUNK, 0n);
+        const { [where]: bad, ...good } = held;
+        const isBad = (steps) => steps.includes(`sweep ${bad} close`);
+        if (outcome === 'expired') {
+          chain.drops = isBad;
+        } else {
+          chain.stuckOpen.add(bad);
+          chain.lands = isBad;
+        }
+        const [source, payer] = [chain.lamports(SOURCE), chain.lamports(key.address)];
+        const r = await close(chain);
+        assert.deepEqual([r.closed, r.left.map((x) => x.account), r.notes], [true, [bad], []]);
+        assert.match(r.left[0].reason, outcome === 'expired' ? /^its transaction did not go through$/ : /^its transaction failed/);
+        assert.deepEqual(new Set(r.swept), new Set([...Object.values(good), setup.sleeve, later]), 'the other steps still ran');
+        assert.deepEqual(chain.tried.flatMap((t) => t.steps).filter((x) => x.includes(bad)), [`sweep ${bad} close`], 'one sweep');
+        assert.ok(!chain.tried.some((t) => t.steps.some((x) => x.startsWith('create'))));
+        assert.equal(chain.accounts.get(ata(SOURCE, V.WSOL_MINT)), undefined);
+        // The fees of the three that worked, and of one that landed and failed. No rent.
+        assert.equal(chain.lamports(key.address), payer - (outcome === 'failed' ? 4n : 3n) * FEE);
+
+        // Again: it arrives as SOL, with its rent.
+        chain.drops = chain.lands = null;
+        chain.stuckOpen.clear();
+        const again = await close(chain);
+        assert.deepEqual([again.closed, again.swept, again.left, again.notes], [true, [bad], [], []]);
+        assert.equal(chain.lamports(SOURCE), source + 2_000_000n + 2n * amount + 3n * rent(165));
+        assert.equal(chain.accounts.get(ata(SOURCE, V.WSOL_MINT)), undefined);
+      });
+    }
+  }
+}
+
 test('R6: junk tokens cannot use up the refund key\'s SOL before the owner\'s money has moved', async () => {
   // Enough for the exit, SOL, wrapped SOL, the listed token, and two of 40 junk tokens.
   const payer = EMPTY_RENT + rent(170) + 2n * rent(165) + 12n * FEE;

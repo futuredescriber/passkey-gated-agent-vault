@@ -155,7 +155,9 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
   /**
    * Empties and closes one token account. If that definitely fails, and it
    * holds tokens, tries once more without closing it: some accounts cannot
-   * be closed, but their tokens can still move.
+   * be closed, but their tokens can still move. Never for wrapped SOL: only
+   * closing its account pays the wallet in SOL, and it can always be closed,
+   * so running `close` again is enough.
    */
   async function sweepToken({ address, mint, tokenProgram }) {
     const to = V.associatedTokenAddress(destination, mint, tokenProgram);
@@ -178,8 +180,8 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
         notes.push(`${address} is empty, but could not be closed, so only its rent stays there (${reason})`);
         return;
       }
-      // Nothing to transfer, or wrapped SOL that goes straight to the wallet as SOL.
-      const direct = now.amount === 0n || (close && isWsol(now));
+      // Nothing to transfer, or wrapped SOL, which always goes straight to the wallet as SOL.
+      const direct = now.amount === 0n || isWsol(now);
       const { instructions, rent } = direct ? { instructions: [], rent: 0n } : await creating(destination, mint, tokenProgram, target);
       const sweep = I.sweep({ programId: s.programId, vault: s.vault, sleeveIndex: 0, account: address, mint, tokenProgram, destination, close });
       const r = await send([...instructions, sweep], payer, rent);
@@ -192,7 +194,7 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
       if (r.tried && rent > 0n && tokenProgram === V.TOKEN_2022_PROGRAM) {
         reason += `. If this token needs a larger account than usual, the refund key ${key.address} may need more test SOL`;
       }
-      if (!r.tried) break;
+      if (!r.tried || isWsol(now)) break;
     }
     left.set(address, reason);
   }

@@ -137,9 +137,11 @@ node $kit close [--setup FILE] [--key-file FILE]
   still run.
 - If an account cannot be moved, the others still are. If one cannot be
   closed, its tokens are moved without closing it, and only its rent stays.
-  That is a note, not money left behind. A transaction that the RPC refuses
-  is only given up once it can no longer land, after a minute or more. Each
-  account that cannot be moved can take two of those.
+  That is a note, not money left behind. Wrapped SOL is never moved that
+  way, so it always arrives as SOL. If its transaction does not go through,
+  it is in `left`, and the next run tries again. A transaction that the RPC
+  refuses is only given up once it can no longer land, after a minute or
+  more. Each other token account that cannot be moved can take two of those.
 - At the end, it reads everything again. Whatever still holds money is in
   `left`, with the reason, even if it only just arrived. `swept` lists the
   accounts that were moved. The vault account keeps its rent.

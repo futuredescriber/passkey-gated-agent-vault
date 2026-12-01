@@ -113,6 +113,7 @@ export class FakeChain {
     if (this.landed.has(tx.signature)) return tx.signature;
     const steps = tx.instructions.map((ix) => this.#name(ix));
     if (this.tried.at(-1)?.signature !== tx.signature) this.tried.push({ signature: tx.signature, steps });
+    if (this.drops?.(steps)) return tx.signature; // accepted, but it never lands
     const before = new Map([...this.accounts].map(([k, a]) => [k, { ...a, data: a.data.slice() }]));
     try {
       this.#run(tx);
