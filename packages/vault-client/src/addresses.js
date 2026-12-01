@@ -74,9 +74,8 @@ export const setupVaultAddress = (programId, setup) => findProgramAddress(['vaul
 
 /**
  * A setup's deposit address: the first transfer and every later deposit go
- * here. First run `decodeSetup` on these exact bytes. `refund` cannot be
- * relied on for an address made from a bare configuration: anyone could use
- * `create_vault` to make a vault for it, and the money would be stuck.
+ * here. First run `decodeSetup` on these exact bytes: money sent to an
+ * address whose setup `open` refuses is stuck.
  */
 export const intakeAddress = (programId, setup) => findProgramAddress(['intake', setupHash(setup)], programId);
 

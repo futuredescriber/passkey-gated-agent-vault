@@ -9,30 +9,30 @@
 //! helper is not trusted with that: the creator is paid nothing, and is no
 //! destination, until the setup's passkey signs for exactly that wallet.
 //!
-//! - Before that, the only ways out are the passkey rejecting the creator
-//!   (an exit to the backup wallet at once) and the backup wallet's own
-//!   delayed exit to itself.
-//! - Confirming cancels a pending recovery exit. From then on the recovery
-//!   exit can go only to the creator (`ix/exit.rs`).
-//! - Until the vault is opened, the backup wallet can take everything back.
+//! - Before that, the vault has no destination and nothing can leave it.
+//! - Confirming makes the creator the only destination, for good. From then
+//!   on the passkey can withdraw or exit to it, and the creator's own key or
+//!   the refund key (stored as the recovery key) can close the vault to it
+//!   (`close_to_source` in `ix/exit.rs`). The refund key can do nothing else.
+//! - Until the vault is opened, only `open` can move what is at the deposit
+//!   address, so money sent to an address whose setup `open` refuses is stuck.
 //!
 //! Setup: configuration (`config.rs`) | agent fee (u64) | salt (32).
 
 use crate::bytes::Reader;
 use crate::common::*;
-use crate::config::{add_destination, apply_starting_config, check_way_out, RECOVERY_OFFSET};
+use crate::config::{add_destination, apply_starting_config, check_way_out};
 use crate::cpi::{create_vault_account, create_wsol_account, intake_transfer_sol, sync_native, IntakeSeeds, SYSTEM_PROGRAM};
 use crate::error::VaultError;
 use crate::ix::create::{enrol_starting_passkey, read_activation, require_not_created};
 use crate::limits::*;
-use crate::message::{KIND_CONFIRM_CREATOR, KIND_REJECT_CREATOR};
+use crate::message::KIND_CONFIRM_CREATOR;
 use crate::passkey::verify_by;
 use crate::pda::ATA_PROGRAM;
 use crate::state::{load_vault, Vault, VAULT_LEN, VAULT_TAG};
 use crate::token::{read_sleeve_account, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use crate::{pda, require, Key};
 use pinocchio::{
-    account::RefMut,
     cpi::Seed,
     error::ProgramError,
     sysvars::{rent::Rent, Sysvar},
@@ -57,18 +57,18 @@ fn read_setup(setup: &[u8]) -> Result<(&[u8], u64), ProgramError> {
 }
 
 /// The rules a setup's configuration keeps besides those of every
-/// configuration (which include accepting the single destination).
+/// configuration.
 fn check_setup_shape(v: &Vault) -> ProgramResult {
     require!(v.unproven_count == 1, VaultError::BadConfig);
-    // One destination, the backup wallet, which is also the recovery key.
-    require!(v.destination_count == 1 && v.has_recovery == 1, VaultError::BadConfig);
-    require!(v.destinations[0] == v.recovery, VaultError::BadConfig);
+    // No destination, and a refund key (stored as the recovery key).
+    require!(v.destination_count == 0 && v.has_recovery == 1, VaultError::BadConfig);
     require!(v.sleeve_count == 1 && v.sleeves[0].strict == 1, VaultError::BadConfig);
     require!(&v.sleeves[0].reserve_mint == WSOL_MINT.as_array(), VaultError::BadConfig);
-    // One agent key, which must not hold the backup's powers.
+    // One agent key, which must not hold the refund key's power.
     require!(v.proposer == v.executor && v.proposer != [0; 32], VaultError::BadConfig);
     require!(v.proposer != v.recovery, VaultError::BadConfig);
-    // As the agent or the backup, the helper would be paid more than its cap.
+    // As the agent, the helper would be paid more than its cap. It must not
+    // hold the refund key's power either.
     require!(v.proposer != HELPER && v.recovery != HELPER, VaultError::BadConfig);
     Ok(())
 }
@@ -145,7 +145,7 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         v.bump = vault_bump;
         v.creator = key(intake);
         v.config_hash = setup_hash;
-        apply_starting_config(program_id, &vault_key, v, config)?;
+        apply_starting_config(program_id, &vault_key, v, config, true)?;
         check_setup_shape(v)?;
         require!(key(agent) == v.proposer, VaultError::WrongSetupAccount);
         sleeve_authority(program_id, &vault_key, v, 0, sleeve)?;
@@ -176,41 +176,6 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     intake_transfer_sol(intake, helper, &intake_seeds, to_helper)?;
     intake_transfer_sol(intake, wsol_account, &intake_seeds, intake.lamports())?;
     sync_native(token_program, wsol_account)
-}
-
-/// `refund` (backup wallet): sends everything at the deposit address to the
-/// backup wallet, as long as the vault has not been opened. Only the backup
-/// key is read from the setup (at `RECOVERY_OFFSET`), so it also works for
-/// setup bytes `open` would refuse, as long as the bytes are long enough,
-/// name the signer at that offset, and no vault exists at their hash (a bare
-/// configuration without agent fee and salt can have a vault created at that
-/// hash via `create_vault`). The signature is needed because a pending `open`
-/// shows the setup, and an unsigned refund could be used to block it again
-/// and again.
-///
-/// Accounts: backup wallet (signer, writable), deposit address (writable),
-/// vault (not created), system program. Data: setup.
-pub fn refund(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let [backup, intake, vault_acc, system] = accounts else {
-        return Err(VaultError::WrongAccountCount.into());
-    };
-    require_signer(backup)?;
-    require_writable(backup)?;
-    require_writable(intake)?;
-    require_key(system, &SYSTEM_PROGRAM)?;
-    let mut r = Reader::new(data);
-    r.take(RECOVERY_OFFSET)?;
-    require!(key(backup) == r.array::<32>()?, VaultError::WrongSigner);
-    let setup_hash = hashv(&[data]).to_bytes();
-    let seeds = intake_seeds(program_id, &setup_hash, intake)?;
-    let (vault_key, _) = pda::find_vault_address(program_id, &setup_hash);
-    require!(key(vault_acc) == vault_key, VaultError::WrongVaultAccount);
-    require_not_created(vault_acc)?;
-    // A refund that moves nothing fails, so every refund in a deposit
-    // address's history sent money out.
-    let held = intake.lamports();
-    require!(held > 0, VaultError::DepositTooSmall);
-    intake_transfer_sol(intake, backup, &seeds, held)
 }
 
 /// `sweep_in` (anyone): wraps everything at an opened vault's deposit
@@ -246,16 +211,13 @@ pub fn sweep_in(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     sync_native(token_program, wsol_account)
 }
 
-/// The shared part of `confirm_creator` and `reject_creator`: checks that the
-/// setup's passkey signed this decision about this creator, and enrols it.
-/// Every refusal comes after `refresh_exit`, so a recovery exit that is due
-/// counts as in effect. A rejection is also an exit, so neither can follow one.
-fn decide<'a>(
-    program_id: &Address,
-    accounts: &'a mut [AccountView],
-    data: &[u8],
-    kind: u8,
-) -> Result<RefMut<'a, Vault>, ProgramError> {
+/// `confirm_creator` (the setup's passkey): checks that the passkey signed
+/// for this creator, and enrols it. The creator becomes the only destination
+/// and the vault becomes active.
+///
+/// Accounts and data: as for `activate`. Signed payload: the setup's hash
+/// (32) | the creator wallet (32), as kind 11.
+pub fn confirm_creator(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [vault_acc, instructions] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
     };
@@ -266,44 +228,19 @@ fn decide<'a>(
     v.refresh_exit(now);
     require!(v.opened == 1, VaultError::VaultNotOpened);
     require!(v.creator_confirmed == 0, VaultError::CreatorConfirmed);
+    // Backstops: an unconfirmed vault can neither exit nor be locked down
+    // (`settings.rs::lock`).
     require!(v.exiting == 0, VaultError::Exiting);
-    // An unconfirmed vault cannot be locked down (`settings.rs::lock`), so this
-    // is a backstop. Rejecting would still work: it can only pay the backup.
-    require!(kind == KIND_REJECT_CREATOR || v.locked_down == 0, VaultError::LockedDown);
+    require!(v.locked_down == 0, VaultError::LockedDown);
+    let creator = v.creator_wallet;
     let mut payload = [0u8; 64];
     payload[..32].copy_from_slice(&v.config_hash);
-    payload[32..].copy_from_slice(&v.creator_wallet);
-    verify_by(program_id, &vault_key, &mut v, instructions, now, kind, &passkey, expires_at, client_data, &payload)?;
+    payload[32..].copy_from_slice(&creator);
+    verify_by(program_id, &vault_key, &mut v, instructions, now, KIND_CONFIRM_CREATOR, &passkey, expires_at, client_data, &payload)?;
     require!(enrol_starting_passkey(&mut v, passkey)?, VaultError::WrongPasskey);
-    Ok(v)
-}
-
-/// `confirm_creator` (the setup's passkey): the creator becomes the second
-/// destination and the vault becomes active. Cancels a pending recovery
-/// exit, which would otherwise pay the backup wallet later.
-///
-/// Accounts and data: as for `activate`. Signed payload: the setup's hash
-/// (32) | the creator wallet (32), as kind 11.
-pub fn confirm_creator(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let mut v = decide(program_id, accounts, data, KIND_CONFIRM_CREATOR)?;
-    let creator = v.creator_wallet;
     add_destination(&mut v, creator)?;
     check_way_out(&v)?;
     v.creator_confirmed = 1;
     v.active = 1;
-    v.clear_recovery_exit();
-    Ok(())
-}
-
-/// `reject_creator` (the setup's passkey): starts an exit to the backup
-/// wallet at once. For good: the creator can never become a destination.
-/// A lock down does not block it.
-///
-/// Accounts and data: as for `activate`. Signed payload: the setup's hash
-/// (32) | the creator wallet (32), as kind 12.
-pub fn reject_creator(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let mut v = decide(program_id, accounts, data, KIND_REJECT_CREATOR)?;
-    let backup = v.recovery;
-    v.begin_exit(backup);
     Ok(())
 }

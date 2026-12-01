@@ -55,7 +55,7 @@ test('[validator] create, propose, approve with a passkey, swap, withdraw, exit 
   assert.equal(env.balance(V.associatedTokenAddress(ctx.destination.address, V.USDC_MINT)), 90_000_000n);
 });
 
-test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit and a withdrawal; a pre-funded setup is rejected', async () => {
+test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit, a withdrawal and a close; a pre-funded setup is closed too', async () => {
   const I = V.instructions;
   const rent = { vault: env.rent(V.VAULT_LEN), token: env.rent(165) };
   const deposit = (ctx, amount, to = ctx.intake) => env.ok([H.systemTransfer(ctx.creator.address, to, amount)], [ctx.creator]);
@@ -79,11 +79,14 @@ test('[validator] a first transfer, open with a durable nonce, confirm, a later 
   const rest = V.X - rent.vault - rent.token - ctx.agentFee - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION;
   assert.equal(env.balance(ctx.wsol), rest);
   console.log(`  open on the validator (8 tokens, durable nonce): ${r.bytes} bytes, ${r.cu} CU; vault rent ${rent.vault}, ${rest} left to wrap`);
-  assert.equal((await env.send([I.refund({ programId: PROGRAM, setup: ctx.setup })], [ctx.backup])).code, H.E.AccountInUse);
-  await env.ok([I.startRecoveryExit({ programId: PROGRAM, recovery: ctx.backup.address, vault: ctx.vault, destination: ctx.backup.address })], [ctx.backup]);
+  const close = (c, by) => I.closeToSource({ programId: PROGRAM, authority: by.address, vault: c.vault });
+  const sweep = (c, destination) => I.sweep({ programId: PROGRAM, vault: c.vault, sleeveIndex: 0, account: c.wsol, mint: V.WSOL_MINT, destination });
+  assert.deepEqual(env.vault(ctx.vault).destinations, []);
+  const recoveryExit = I.startRecoveryExit({ programId: PROGRAM, recovery: ctx.refundKey.address, vault: ctx.vault, destination: ctx.creator.address });
+  await env.fails([recoveryExit], [ctx.refundKey], 'VaultOpened');
+  for (const by of [ctx.creator, ctx.refundKey]) await env.fails([close(ctx, by)], [by], 'CreatorNotConfirmed');
   await env.ok(act.confirmCreator(ctx));
-  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.backup.address, ctx.creator.address]);
-  assert.equal(env.vault(ctx.vault).recoveryExitAt, 0n);
+  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.creator.address]);
   // Exactly MIN_HELLO, to the empty deposit address: it must be at least this
   // validator's minimum for an empty account, the highest one known.
   assert.equal(env.account(ctx.intake), null);
@@ -96,27 +99,34 @@ test('[validator] a first transfer, open with a durable nonce, confirm, a later 
   await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 1_000n, destination: ctx.creator.address }));
   assert.equal(env.balance(paid), 1_000n);
 
-  // SOL already at every address, then a rejection: everything wrapped goes to the backup.
-  const pre = 5_000_000n;
-  const rejected = await H.newSetup(env);
-  for (const to of [rejected.vault, rejected.wsol, rejected.sleeve]) await deposit(rejected, pre, to);
-  await deposit(rejected, V.X);
-  await openWithNonce(rejected);
-  const spent = rent.vault - pre + rejected.agentFee + V.HELPER_REFUND_CAP + V.CYCLES_CONTRIBUTION;
-  assert.equal(env.lamports(rejected.wsol), pre + V.X - spent, 'the token account\'s rent was already there');
-  await env.ok(act.rejectCreator(rejected));
-  const before = env.lamports(rejected.backup.address);
-  const all = env.lamports(rejected.wsol);
-  await env.ok([I.sweep({ programId: PROGRAM, vault: rejected.vault, sleeveIndex: 0, account: rejected.wsol, mint: V.WSOL_MINT, destination: rejected.backup.address })]);
-  assert.equal(env.lamports(rejected.backup.address) - before, all);
+  /** `by` closes the vault (the payer pays the fee), and everything wrapped goes to the source wallet at once. */
+  const closeAndSweep = async (c, by) => {
+    await env.ok([close(c, by)], [by]);
+    assert.deepEqual([env.vault(c.vault).exiting, env.vault(c.vault).exitDestination], [true, c.creator.address]);
+    await env.fails([sweep(c, c.refundKey.address)], [], 'DestinationNotEnrolled');
+    const before = env.lamports(c.creator.address);
+    const all = env.lamports(c.wsol);
+    await env.ok([sweep(c, c.creator.address)]);
+    assert.equal(env.lamports(c.creator.address) - before, all);
+  };
+  await closeAndSweep(ctx, ctx.creator);
 
-  // Refunded before it ever opens.
-  const refunded = await H.newSetup(env);
-  await deposit(refunded, V.X - 1n);
-  assert.equal((await H.sendOpen(refunded)).code, H.E.DepositTooSmall);
-  const start = env.lamports(refunded.backup.address);
-  await env.ok([I.refund({ programId: PROGRAM, setup: refunded.setup })], [refunded.backup]);
-  assert.equal(env.lamports(refunded.backup.address) - start, V.X - 1n);
+  // SOL already at every address, then closed by the refund key.
+  const pre = 5_000_000n;
+  const prefunded = await H.newSetup(env);
+  for (const to of [prefunded.vault, prefunded.wsol, prefunded.sleeve]) await deposit(prefunded, pre, to);
+  await deposit(prefunded, V.X);
+  await openWithNonce(prefunded);
+  const spent = rent.vault - pre + prefunded.agentFee + V.HELPER_REFUND_CAP + V.CYCLES_CONTRIBUTION;
+  assert.equal(env.lamports(prefunded.wsol), pre + V.X - spent, 'the token account\'s rent was already there');
+  await env.ok(act.confirmCreator(prefunded));
+  await closeAndSweep(prefunded, prefunded.refundKey);
+
+  // Below X it never opens, and nothing else can move the deposit.
+  const small = await H.newSetup(env);
+  await deposit(small, V.X - 1n);
+  assert.equal((await H.sendOpen(small)).code, H.E.DepositTooSmall);
+  assert.equal(env.lamports(small.intake), V.X - 1n);
 });
 
 test('[P7] the client reads whether the program is final; it is not until the upgrade authority is removed', async () => {

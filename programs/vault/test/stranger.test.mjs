@@ -242,8 +242,7 @@ test('a stranger\'s Assign before the opening: the real program opens the vault,
   }
 });
 
-test('a real refund is always "refunded", also when X arrives again, or a program hides it, in the same transaction', async () => {
-  const I = V.instructions;
+test('the removed refund takes nothing out, also with X, or an Assign, or lamports from a program in the same transaction', async () => {
   for (const again of ['no', 'a transfer', 'lamports from a program', 'both, and an Assign']) {
     const ctx = await H.newSetup(env);
     const D = ctx.intake;
@@ -254,11 +253,11 @@ test('a real refund is always "refunded", also when X arrives again, or a progra
     const first = [H.systemTransfer(ctx.creator.address, D, X)];
     await env.ok(first, [ctx.creator]);
     const history = [shared(first, 100, 0n, X)];
-    const ixs = [I.refund({ programId: PROGRAM_ID, setup: ctx.setup }), ...more];
-    await env.ok(ixs, [ctx.backup, me]);
-    const after = env.lamports(D);
-    assert.equal(after >= X, again !== 'no', again);
-    history.push(shared(ixs, 101, X, after));
-    assert.deepEqual(firstSender({ depositAddress: D, transactions: history, minimum: X }), { kind: 'refunded' }, again);
+    const refund = {
+      programAddress: PROGRAM_ID, accounts: [signer(ctx.refundKey.address), rw(D), ro(ctx.vault), ro(SYSTEM)], data: V.concat(V.u8(22), ctx.setup),
+    };
+    await env.fails([refund, ...more], [ctx.refundKey, me], 'InvalidInstruction');
+    assert.equal(env.lamports(D), X, again);
+    assert.equal(firstSender({ depositAddress: D, transactions: history, minimum: X }).creator, ctx.creator.address, again);
   }
 });

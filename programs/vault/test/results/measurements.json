@@ -1,24 +1,24 @@
 {
- "date": "2026-12-01T03:57:07.532Z",
- "programBytes": 108544,
+ "date": "2026-12-01T20:08:10.935Z",
+ "programBytes": 107848,
  "vaultAccountBytes": 7062,
  "rows": [
   {
    "instruction": "create_vault (2 passkeys, 3 sleeves, 1 destination; unsigned)",
    "bytes": 706,
-   "cu": 15357,
+   "cu": 10897,
    "note": "create only"
   },
   {
    "instruction": "activate (first starting passkey)",
    "bytes": 761,
-   "cu": 5778,
+   "cu": 5774,
    "note": "precompile + activate"
   },
   {
    "instruction": "activate (last starting passkey: the vault becomes active)",
    "bytes": 762,
-   "cu": 5688,
+   "cu": 5684,
    "note": "precompile + activate"
   },
   {
@@ -60,7 +60,7 @@
   {
    "instruction": "execute_move",
    "bytes": 403,
-   "cu": 11526,
+   "cu": 14526,
    "note": ""
   },
   {
@@ -72,37 +72,37 @@
   {
    "instruction": "start_change (delayed: add destination)",
    "bytes": 763,
-   "cu": 3395,
+   "cu": 3397,
    "note": ""
   },
   {
    "instruction": "cancel_change",
    "bytes": 608,
-   "cu": 3287,
+   "cu": 3284,
    "note": ""
   },
   {
    "instruction": "start_change (immediate: lower caps)",
    "bytes": 763,
-   "cu": 3644,
+   "cu": 3646,
    "note": ""
   },
   {
    "instruction": "apply_change (add passkey)",
    "bytes": 213,
-   "cu": 3165,
+   "cu": 3166,
    "note": ""
   },
   {
    "instruction": "wrap_sol",
    "bytes": 338,
-   "cu": 7560,
+   "cu": 7562,
    "note": ""
   },
   {
    "instruction": "recovery_cancel_change",
    "bytes": 310,
-   "cu": 1949,
+   "cu": 1951,
    "note": ""
   },
   {
@@ -114,19 +114,19 @@
   {
    "instruction": "cancel_recovery_exit",
    "bytes": 600,
-   "cu": 3198,
+   "cu": 3196,
    "note": ""
   },
   {
    "instruction": "lock_down",
    "bytes": 600,
-   "cu": 3130,
+   "cu": 3131,
    "note": ""
   },
   {
    "instruction": "recovery_lock_down",
    "bytes": 302,
-   "cu": 1941,
+   "cu": 1943,
    "note": ""
   },
   {
@@ -138,74 +138,68 @@
   {
    "instruction": "sweep (token account, transfer + close)",
    "bytes": 405,
-   "cu": 9455,
+   "cu": 7956,
    "note": ""
   },
   {
    "instruction": "sweep (wrapped SOL, unwrap by close)",
    "bytes": 405,
-   "cu": 5074,
+   "cu": 5075,
    "note": ""
   },
   {
    "instruction": "sweep_sol",
    "bytes": 305,
-   "cu": 4784,
+   "cu": 4782,
    "note": ""
   },
   {
    "instruction": "open (1 listed token, recent blockhash)",
-   "bytes": 885,
-   "cu": 48635,
+   "bytes": 853,
+   "cu": 53121,
    "note": "highest of 25 setups; no compute-budget instruction"
   },
   {
    "instruction": "open (1 listed token, durable nonce)",
-   "bytes": 959,
-   "cu": 50285,
+   "bytes": 927,
+   "cu": 56271,
    "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
   },
   {
    "instruction": "open (8 listed tokens, recent blockhash)",
-   "bytes": 1109,
-   "cu": 52433,
+   "bytes": 1077,
+   "cu": 49440,
    "note": "highest of 25 setups; no compute-budget instruction"
   },
   {
    "instruction": "open (8 listed tokens, durable nonce)",
-   "bytes": 1183,
-   "cu": 49583,
+   "bytes": 1151,
+   "cu": 58590,
    "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
   },
   {
    "instruction": "open (8 listed tokens, durable nonce, compute-unit price)",
-   "bytes": 1227,
-   "cu": 60233,
-   "note": "the price is optional; adding a compute-unit limit too would not fit"
-  },
-  {
-   "instruction": "refund (no listed tokens)",
-   "bytes": 711,
-   "cu": 7840,
-   "note": ""
+   "bytes": 1195,
+   "cu": 48240,
+   "note": "the price is optional; a compute-unit limit would fit too (8 more bytes)"
   },
   {
    "instruction": "sweep_in",
    "bytes": 370,
-   "cu": 9139,
+   "cu": 12140,
    "note": ""
   },
   {
    "instruction": "confirm_creator",
    "bytes": 761,
-   "cu": 5958,
+   "cu": 5939,
    "note": "precompile + confirm_creator"
   },
   {
-   "instruction": "reject_creator",
-   "bytes": 761,
-   "cu": 5823,
-   "note": "precompile + reject_creator"
+   "instruction": "close_to_source",
+   "bytes": 302,
+   "cu": 1956,
+   "note": "the payer also signs, to pay the fee"
   }
  ]
 }

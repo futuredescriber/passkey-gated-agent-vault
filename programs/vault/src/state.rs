@@ -241,8 +241,8 @@ pub struct Vault {
     pub unproven_count: u8,
     pub unproven: [[u8; 32]; MAX_PASSKEYS],
     /// SHA-256 of the starting configuration; activations sign it.
-    /// For a vault made by `open`: SHA-256 of its setup, which the creator
-    /// decision signs.
+    /// For a vault made by `open`: SHA-256 of its setup, which the
+    /// confirmation signs.
     pub config_hash: [u8; 32],
     /// Who paid for the account (informational). For a vault made by `open`,
     /// its deposit address. Not the creator wallet, which is `creator_wallet`.
@@ -251,6 +251,8 @@ pub struct Vault {
     pub network: [u8; 32],
     pub proposer: Key,
     pub executor: Key,
+    /// For a vault made by `open`: its refund key, which can only call
+    /// `close_to_source`.
     pub recovery: Key,
     pub settings_delay: LeI64,
     pub recovery_delay: LeI64,
@@ -278,13 +280,13 @@ pub struct Vault {
     /// hours whatever the sleeves' caps were at the time.
     pub reserve_windows: [Window; RESERVE_COUNT],
     /// 1 if `open` made this vault; 0 if `create_vault` did. Its settings are
-    /// fixed and its recovery exit is restricted (`ix/open.rs`).
+    /// fixed, and only its confirmed creator can be paid (`ix/open.rs`).
     pub opened: u8,
     /// Opened vaults: who the helper says sent the first transfer. Never
     /// paid, and not a destination, until `creator_confirmed`.
     pub creator_wallet: Key,
-    /// 1 once the passkey has confirmed `creator_wallet`. A rejection leaves
-    /// this 0 and is an exit to the backup wallet.
+    /// 1 once the passkey has confirmed `creator_wallet`, which is then the
+    /// only destination.
     pub creator_confirmed: u8,
 }
 

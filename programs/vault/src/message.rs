@@ -39,8 +39,7 @@ pub const KIND_ACTIVATE: u8 = 9;
 pub const KIND_SWITCH_EXIT: u8 = 10;
 /// payload: the setup's SHA-256 (32) | the creator wallet (32). Confirms the creator.
 pub const KIND_CONFIRM_CREATOR: u8 = 11;
-/// payload: the setup's SHA-256 (32) | the creator wallet (32). Rejects the creator.
-pub const KIND_REJECT_CREATOR: u8 = 12;
+// Never reuse kind 12, which rejected the creator and was removed.
 
 pub fn challenge(
     network: &[u8; 32],

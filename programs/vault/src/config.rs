@@ -1,8 +1,9 @@
 //! The rules a vault's configuration must keep, at creation and after every
 //! settings change, and the parser for the starting configuration.
 //!
-//! Starting configuration (written unsigned by `create_vault`; each starting
-//! passkey later signs its SHA-256 in `activate`):
+//! Starting configuration. `create_vault` writes it unsigned, and each
+//! starting passkey later signs its SHA-256 in `activate`. `open` reads it
+//! from the start of a setup (`ix/open.rs`); it then has no destinations:
 //!
 //! ```text
 //! network (32) | proposer (32) | executor (32) | recovery key (32, zeros = none)
@@ -28,7 +29,8 @@ use pinocchio::{error::ProgramError, Address};
 /// passkey, at least one destination, and either a recovery key or two
 /// proven passkeys on different page addresses (so losing one page host does
 /// not lock funds). Only passkeys that have signed count: a passkey enrolled
-/// with an address no browser produces never could.
+/// with an address no browser produces never could. A vault made by `open`
+/// has no way out until its creator is confirmed, when this is checked.
 pub fn check_way_out(v: &Vault) -> Result<(), ProgramError> {
     require!(v.destination_count >= 1, VaultError::WouldStrand);
     let proven = || v.passkeys().iter().filter(|p| p.proven == 1);
@@ -193,12 +195,16 @@ fn check_range(value: i64, min: i64, max: i64) -> Result<(), ProgramError> {
 }
 
 /// Parses the starting configuration into a freshly created (zeroed) vault
-/// and checks every rule it can before the passkeys activate.
+/// and checks every rule it can before the passkeys activate. With
+/// `source_only` (`open`) it must list no destination, because the confirmed
+/// creator becomes the only one, and must accept having a single destination.
+/// Otherwise (`create_vault`) it needs at least one destination.
 pub fn apply_starting_config(
     program_id: &Address,
     vault_key: &Key,
     v: &mut Vault,
     config: &[u8],
+    source_only: bool,
 ) -> Result<(), ProgramError> {
     let mut r = Reader::new(config);
     v.network = r.array()?;
@@ -235,8 +241,12 @@ pub fn apply_starting_config(
     for _ in 0..r.u8()? {
         add_destination(v, r.array()?)?;
     }
-    require!(v.destination_count >= 1, VaultError::WouldStrand);
-    require!(v.destination_count >= 2 || single_destination_accepted == 1, VaultError::BadConfig);
+    if source_only {
+        require!(v.destination_count == 0 && single_destination_accepted == 1, VaultError::BadConfig);
+    } else {
+        require!(v.destination_count >= 1, VaultError::WouldStrand);
+        require!(v.destination_count >= 2 || single_destination_accepted == 1, VaultError::BadConfig);
+    }
     for i in 0..r.u8()? {
         let reserve_mint = r.array()?;
         let (per_trade, day_cap, strict) = (r.u64()?, r.u64()?, r.u8()?);
@@ -254,9 +264,6 @@ pub fn apply_starting_config(
     require!(two_pages || v.has_recovery == 1, VaultError::WouldStrand);
     Ok(())
 }
-
-/// Where the recovery key starts in a configuration, and so in a setup.
-pub const RECOVERY_OFFSET: usize = 3 * 32;
 
 /// What a starting passkey slot stores: SHA-256(SHA-256(page address) |
 /// SHA-256(wire bytes)). `activate` recomputes it from the passkey it is

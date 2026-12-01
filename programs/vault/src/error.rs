@@ -104,7 +104,7 @@ pub enum VaultError {
     /// A queued change was signed against settings that have changed since.
     ChangeStale = 48,
     /// The deposit address holds less than the minimum, not enough to leave
-    /// anything in the vault after the setup costs, or nothing to refund.
+    /// anything in the vault after the setup costs.
     DepositTooSmall = 49,
     /// The helper asked for more than its refund cap.
     HelperRefundTooLarge = 50,
@@ -116,12 +116,11 @@ pub enum VaultError {
     VaultNotOpened = 53,
     /// The creator wallet has already been confirmed.
     CreatorConfirmed = 54,
-    /// An opened vault's recovery exit pays only the backup wallet before the
-    /// creator is confirmed, and only the creator wallet after.
-    RecoveryDestination = 55,
+    // Never reuse 55 (RecoveryDestination), which was removed.
     /// The deposit address or the agent account is not the setup's.
     WrongSetupAccount = 56,
-    /// An opened vault cannot be locked down until its creator is confirmed.
+    /// An opened vault cannot be locked down, or closed to its creator, until
+    /// its creator is confirmed.
     CreatorNotConfirmed = 57,
 }
 

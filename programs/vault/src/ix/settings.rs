@@ -7,8 +7,8 @@
 //! refuses new ones for good, leaving withdraw and exit working.
 //!
 //! The settings of a vault made by `open` are fixed: it refuses `start_change`
-//! and `apply_change` whatever the change, and whatever its state. It cannot
-//! be locked down until its creator is confirmed (see `lock`).
+//! and `apply_change` whatever the change, and whatever its state. Only its
+//! passkey can lock it down, once its creator is confirmed (see `lock`).
 //!
 //! Change data (`CHANGE_DATA_LEN` bytes, zero-padded):
 //!
@@ -264,9 +264,8 @@ pub fn lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
 
 /// Locks the vault down; nothing else sets `locked_down`. Refused on an
 /// opened vault whose creator is not confirmed: a lock down would block
-/// confirming for good, so a thief of the backup wallet's key could lock it
-/// and then wait for its own recovery exit. This also covers a rejected
-/// vault, which is already exiting and has nothing left to lock.
+/// confirming for good. No passkey is enrolled before then, so nothing
+/// reaches this check; it is a backstop.
 fn lock(v: &mut Vault) -> ProgramResult {
     require!(v.opened == 0 || v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
     v.locked_down = 1;
@@ -285,8 +284,7 @@ fn require_recovery(v: &Vault, recovery: &AccountView) -> ProgramResult {
 /// `recovery_lock_down` (recovery key): the same as `lock_down`. It only
 /// removes powers; but a thief of the recovery key can lock down for good,
 /// which also cancels a pending replacement of the key: the owner's answer
-/// is then an exit. Refused on an opened vault until its creator is
-/// confirmed, so a thief cannot use it to block confirming.
+/// is then an exit. Not for a vault made by `open`.
 ///
 /// Accounts: recovery key (signer), vault (writable). Data: none.
 pub fn recovery_lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -296,6 +294,7 @@ pub fn recovery_lock_down(program_id: &Address, accounts: &mut [AccountView], da
     require!(data.is_empty(), VaultError::InvalidInstruction);
     let mut v = load_vault(program_id, vault_acc)?;
     v.refresh_exit(now()?);
+    require!(v.opened == 0, VaultError::VaultOpened);
     require_recovery(&v, recovery)?;
     require!(v.locked_down == 0, VaultError::LockedDown);
     lock(&mut v)

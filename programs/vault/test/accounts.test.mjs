@@ -244,7 +244,7 @@ test('account validation: sweep, sweep_sol, wrap_sol', async () => {
 test('instruction data: unknown tags, empty data and trailing bytes are refused', async () => {
   const w = await world();
   const ix = I.applyChange({ programId: PROGRAM_ID, vault: w.ctx.vault, id: 1n });
-  for (const data of [new Uint8Array(0), Uint8Array.of(26), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 5)]) {
+  for (const data of [new Uint8Array(0), Uint8Array.of(22), Uint8Array.of(25), Uint8Array.of(27), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 5)]) {
     const r = await w.env.send([{ ...ix, data }]);
     assert.equal(r.code, V.ERROR_CODE.InvalidInstruction, `${V.hexEncode(data)}: ${r.err}`);
   }
@@ -328,7 +328,7 @@ test('account validation (review list): sweep destination account read-only; swe
   await w.env.ok([sweep]);
 });
 
-test('account validation: open, refund, sweep_in, confirm_creator and reject_creator', async () => {
+test('account validation: open, sweep_in, confirm_creator and close_to_source', async () => {
   const w = await world();
   const c = await newSetup(w.env);
   const otherOpen = await openedVault(w.env);
@@ -355,21 +355,6 @@ test('account validation: open, refund, sweep_in, confirm_creator and reject_cre
     ],
   });
 
-  const c2 = await newSetup(w.env);
-  await w.env.ok([systemTransfer(w.env.payer.address, c2.intake, 5_000_000n)]);
-  const refund = I.refund({ programId: PROGRAM_ID, setup: c2.setup });
-  await check(w, 'refund', {
-    ixs: [refund], signers: [c2.backup, c2.agent],
-    specific: [
-      [0, { address: c2.agent.address }, 'WrongSigner', 'not the backup'],
-      [0, { writable: false }, 'NotWritable', 'backup read-only'],
-      [1, { address: otherOpen.intake }, 'WrongSetupAccount', 'another deposit address'],
-      [1, { writable: false }, 'NotWritable', 'deposit address read-only'],
-      [2, { address: otherOpen.vault }, 'WrongVaultAccount', 'another vault address'],
-      [3, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
-    ],
-  });
-
   await w.env.ok([systemTransfer(w.env.payer.address, c.intake, 2_000_000n)]);
   const sweepIn = I.sweepIn({ programId: PROGRAM_ID, setup: c.setup });
   await check(w, 'sweep_in', {
@@ -388,6 +373,15 @@ test('account validation: open, refund, sweep_in, confirm_creator and reject_cre
   const sysvar = [[1, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar']];
   await check(w, 'confirm_creator', { ixs: act.confirmCreator(c), vaultIndex: 0, specific: sysvar });
 
-  const c3 = await openedVault(w.env);
-  await check(w, 'reject_creator', { ixs: act.rejectCreator(c3), vaultIndex: 0, specific: sysvar });
+  for (const by of [c.creator, c.refundKey]) {
+    const opened = by === c.creator ? c : await openedVault(w.env, { refundKey: by });
+    if (opened !== c) await w.env.ok(act.confirmCreator(opened));
+    await check(w, 'close_to_source', {
+      ixs: [I.closeToSource({ programId: PROGRAM_ID, authority: by.address, vault: opened.vault })], signers: [by, opened.agent], vaultIndex: 1,
+      specific: [
+        [0, { address: opened.agent.address }, 'WrongSigner', 'the agent as the authority'],
+        [1, { address: otherOpen.vault }, 'CreatorNotConfirmed', 'another vault, not confirmed'],
+      ],
+    });
+  }
 });

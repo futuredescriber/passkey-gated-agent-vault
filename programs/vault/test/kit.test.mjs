@@ -68,8 +68,7 @@ const refused = {
   'no sleeve': { settings: { sleeves: [] } },
   'no recovery key': { settings: { recovery: null } },
   'two destinations': { settings: { destinations: [key(), key()] } },
-  'no destination': { settings: { destinations: [] } },
-  'another destination than the backup': { settings: { destinations: [key()] } },
+  'a destination': { settings: { destinations: [key()] } },
   'the single destination not accepted': { settings: { singleDestinationOk: false } },
   'two passkeys': { settings: { passkeys: [H.newPasskey(), H.newPasskey('https://b.example')].map(H.passkeyEntry) } },
   'no passkey': { settings: { passkeys: [] } },
@@ -95,7 +94,7 @@ for (const [name, options] of Object.entries(refused)) {
   });
 }
 
-test('[kit] both refuse a flag that is neither 0 nor 1, and the helper as agent or backup', async () => {
+test('[kit] both refuse a flag that is neither 0 nor 1, and the helper as agent or refund key', async () => {
   const ctx = await H.newSetup(env);
   const strictAt = ctx.setup.length - 40 - 2;
   const flags = { 'single destination accepted': 4 * 32 + 3 * 8, strict: strictAt };
@@ -107,8 +106,8 @@ test('[kit] both refuse a flag that is neither 0 nor 1, and the helper as agent 
   }
   const { helper } = ctx;
   await both(await H.newSetup(env, { agent: helper }), 'the helper is the agent');
-  await both(await H.newSetup(env, { backup: helper }), 'the helper is the backup');
-  await both(await H.newSetup(env, { agent: ctx.backup, backup: ctx.backup }), 'the agent is the backup');
+  await both(await H.newSetup(env, { refundKey: helper }), 'the helper is the refund key');
+  await both(await H.newSetup(env, { agent: ctx.refundKey, refundKey: ctx.refundKey }), 'the agent is the refund key');
 
   async function both(c, name) {
     const at = { ...c, intake: V.intakeAddress(PROGRAM_ID, c.setup)[0] };
@@ -132,12 +131,9 @@ test('[kit] the byte-for-byte check accepts every real state of an opened vault,
     const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup });
     assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), setup), null, state);
   };
-  const recoveryExit = (ctx, destination) => env.ok([I.startRecoveryExit({ programId: PROGRAM_ID, recovery: ctx.backup.address, vault: ctx.vault, destination })], [ctx.backup]);
   const token = await env.createMint();
   const ctx = await H.openedVault(env, { tokens: [token, key()] });
   accepts(ctx, 'opened');
-  await recoveryExit(ctx, ctx.backup.address);
-  accepts(ctx, 'opened, with a pending recovery exit');
   await env.ok(H.act.confirmCreator(ctx));
   accepts(ctx, 'confirmed');
 
@@ -155,16 +151,15 @@ test('[kit] the byte-for-byte check accepts every real state of an opened vault,
   assert.equal(env.vault(ctx.vault).sleeves[0].positions.length, 1);
   accepts(ctx, 'after a swap');
 
-  await recoveryExit(ctx, ctx.creator.address);
-  accepts(ctx, 'confirmed, with a pending recovery exit');
   await env.ok(H.act.lockDown(ctx));
   accepts(ctx, 'locked down');
   await env.ok(H.act.exit(ctx, { destination: ctx.creator.address }));
   accepts(ctx, 'exiting');
 
-  const rejected = await H.openedVault(env);
-  await env.ok(H.act.rejectCreator(rejected));
-  accepts(rejected, 'rejected');
-  const data = Uint8Array.from(env.account(rejected.vault).data);
+  const closed = await H.openedVault(env);
+  await env.ok(H.act.confirmCreator(closed));
+  await env.ok([I.closeToSource({ programId: PROGRAM_ID, authority: closed.refundKey.address, vault: closed.vault })], [closed.refundKey]);
+  accepts(closed, 'closed to its source wallet');
+  const data = Uint8Array.from(env.account(closed.vault).data);
   assert.notEqual(vaultProblem(data, readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup })), null, 'another setup');
 });

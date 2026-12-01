@@ -13,33 +13,35 @@ const key = (n) => V.base58Encode(fill(n));
 const hex = (s) => V.hexDecode(s);
 const PROGRAM = key(2);
 const AGENT = key(0x11);
-const BACKUP = key(0x22);
+const REFUND_KEY = key(0x22);
 const CREATOR = key(0x33);
 const HELPER = key(0x77);
 const PASSKEY = { pubkey: Uint8Array.of(2, ...fill(0x44)), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
 const SLEEVE = { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens: [key(0x55)] };
 
 const settings = (over = {}) => ({
-  network: fill(1), proposer: AGENT, executor: AGENT, recovery: BACKUP, settingsDelay: 86_400, recoveryDelay: 259_200,
-  executionWindow: 120, singleDestinationOk: true, passkeys: [PASSKEY], destinations: [BACKUP], sleeves: [SLEEVE], ...over,
+  network: fill(1), proposer: AGENT, executor: AGENT, recovery: REFUND_KEY, settingsDelay: 86_400, recoveryDelay: 259_200,
+  executionWindow: 120, singleDestinationOk: true, passkeys: [PASSKEY], destinations: [], sleeves: [SLEEVE], ...over,
 });
 const config = (over) => I.encodeConfig(settings(over), { check: false });
 const parts = (over = {}) => ({ config: config(), agentFee: V.DEFAULT_AGENT_FEE, salt: fill(0x66), ...over });
 const SETUP = () => I.encodeSetup(parts());
 
-// Computed with node:crypto and @solana/kit, not with this client.
+// Computed with node:crypto and @solana/kit, and again in Python, not with this client.
 const VECTOR = {
-  setupHash: hex('153f4041 abe4f4be d1082ade 79eee961 303043fd 00d241f1 37842c56 5cd86ead'),
-  vault: V.base58Encode(hex('4fe305f0 32c4c74e 6910a011 5297c7be 22f1b633 dbb46b3d 6e4dfc23 9d1a1807')),
-  vaultBump: 253,
-  intake: V.base58Encode(hex('8a7b0049 d0ad2185 b49a7238 63e9c27a 95de3144 370f1465 0aeb343c 51d05417')),
+  setupHash: hex('af26bd3a 58246bec 5037edb0 7db2929c e9d3cd34 057c2c53 f067c5dd c13caf34'),
+  vault: V.base58Encode(hex('d4a66c16 7a63a499 357f7f54 eebc886d 40a0e1fd 205a400e 2862df9b dd3c8ab3')),
+  vaultBump: 255,
+  intake: V.base58Encode(hex('fded75be c1a65d00 6dbef6f3 f70bd83a 25108f7d ae602a7f 4463ff66 676db736')),
   intakeBump: 255,
-  challenge: hex('2f8c16b8 0e0b3ec2 5cb0046c c1fde043 7ddc6c12 b91bc010 46e39b14 94883e58'),
+  challenge: hex('a0cd9cfa 5a09228f da1dbee4 b070cb80 63e12aac e387da1d 886f8ee4 9cd71e5d'),
 };
 
-test('a setup is config | agent fee | salt, and round-trips', () => {
+test('a setup is config | agent fee | salt with no destination, and round-trips', () => {
   const p = parts();
   const s = I.encodeSetup(p);
+  const decoded = I.decodeConfig(I.decodeSetup(s).config);
+  assert.deepEqual([decoded.destinations, decoded.recovery, decoded.singleDestinationOk], [[], REFUND_KEY, true]);
   assert.deepEqual(s, V.concat(p.config, V.u64(5_000_000n), p.salt));
   assert.deepEqual(I.decodeSetup(s), p);
   assert.deepEqual(I.encodeSetup(I.decodeSetup(s)), s);
@@ -47,7 +49,7 @@ test('a setup is config | agent fee | salt, and round-trips', () => {
   for (const agentFee of [V.MIN_AGENT_FEE, V.AGENT_FEE_CAP]) assert.equal(I.decodeSetup(I.encodeSetup(parts({ agentFee }))).agentFee, agentFee);
   for (const n of [0, 8]) {
     const c = config({ sleeves: [{ ...SLEEVE, tokens: Array.from({ length: n }, (_, i) => key(0x80 + i)) }] });
-    assert.equal(I.encodeSetup(parts({ config: c })).length, 302 + 32 * n + 40);
+    assert.equal(I.encodeSetup(parts({ config: c })).length, 270 + 32 * n + 40);
   }
 });
 
@@ -56,19 +58,18 @@ test('encodeSetup and decodeSetup refuse every wrong shape', () => {
   const bad = {
     'two passkeys': [{ config: config({ passkeys: [PASSKEY, other] }) }, /one passkey/],
     'no passkey': [{ config: config({ passkeys: [] }) }, /one passkey/],
-    'two destinations': [{ config: config({ destinations: [BACKUP, CREATOR] }) }, /one destination/],
-    'no destination': [{ config: config({ destinations: [] }) }, /one destination/],
-    'a destination that is not the backup': [{ config: config({ destinations: [CREATOR] }) }, /backup/],
-    'a recovery key that is not the backup': [{ config: config({ recovery: CREATOR }) }, /backup/],
-    'no recovery key': [{ config: config({ recovery: null }) }, /backup/],
-    'one destination not accepted': [{ config: config({ singleDestinationOk: false }) }, /single destination/],
+    'the refund key as a destination': [{ config: config({ destinations: [REFUND_KEY] }) }, /no destination/],
+    'another destination': [{ config: config({ destinations: [CREATOR] }) }, /no destination/],
+    'two destinations': [{ config: config({ destinations: [REFUND_KEY, CREATOR] }) }, /no destination/],
+    'no refund key': [{ config: config({ recovery: null }) }, /refund key/],
+    'a single destination not accepted': [{ config: config({ singleDestinationOk: false }) }, /single destination/],
     'two sleeves': [{ config: config({ sleeves: [SLEEVE, SLEEVE] }) }, /one sleeve/],
     'no sleeve': [{ config: config({ sleeves: [] }) }, /one sleeve/],
     'a USDC reserve': [{ config: config({ sleeves: [{ ...SLEEVE, reserveMint: V.USDC_MINT }] }) }, /wrapped SOL/],
     'a sleeve that is not strict': [{ config: config({ sleeves: [{ ...SLEEVE, strict: false }] }) }, /strict/],
     'a proposer that is not the executor': [{ config: config({ proposer: CREATOR }) }, /agent/],
     'no agent key': [{ config: config({ proposer: V.SYSTEM_PROGRAM, executor: V.SYSTEM_PROGRAM }) }, /agent/],
-    'the agent as the backup': [{ config: config({ proposer: BACKUP, executor: BACKUP }) }, /agent/],
+    'the agent key as the refund key': [{ config: config({ proposer: REFUND_KEY, executor: REFUND_KEY }) }, /agent/],
     'no agent fee': [{ agentFee: 0n }, /agent fee/],
     'an agent fee one below the minimum': [{ agentFee: V.MIN_AGENT_FEE - 1n }, /agent fee/],
     'an agent fee one above the cap': [{ agentFee: V.AGENT_FEE_CAP + 1n }, /agent fee/],
@@ -98,12 +99,11 @@ test('the fixed vector: setup hash, vault and deposit addresses, and the kind 11
   assert.deepEqual(V.setupVaultAddress(PROGRAM, s), [VECTOR.vault, VECTOR.vaultBump]);
   assert.deepEqual(V.intakeAddress(PROGRAM, s), [VECTOR.intake, VECTOR.intakeBump]);
   assert.equal(V.MESSAGE.confirmCreator, 11);
-  assert.equal(V.MESSAGE.rejectCreator, 12);
   const payload = V.payloads.creator({ setupHash: V.setupHash(s), creator: CREATOR });
   assert.deepEqual(payload, V.concat(VECTOR.setupHash, fill(0x33)));
   const message = { network: fill(1), programId: PROGRAM, vault: VECTOR.vault, kind: 11, actionCounter: 0n, expiresAt: 1_800_000_300n, payload };
   assert.deepEqual(V.challenge(message), VECTOR.challenge);
-  assert.notDeepEqual(V.challenge({ ...message, kind: V.MESSAGE.rejectCreator }), VECTOR.challenge);
+  assert.notDeepEqual(V.challenge({ ...message, kind: V.MESSAGE.activate }), VECTOR.challenge);
   assert.throws(() => V.payloads.creator({ setupHash: new Uint8Array(31), creator: CREATOR }), /32 bytes/);
   assert.throws(() => V.setupHash('not bytes'), /setup bytes/);
 });
@@ -134,25 +134,40 @@ test('open: accounts and data in the published order, and the refusals the progr
 
   assert.ok(I.open({ ...args, helperRefund: V.HELPER_REFUND_CAP }));
   for (const helperRefund of [V.HELPER_REFUND_CAP + 1n, -1n]) assert.throws(() => I.open({ ...args, helperRefund }), /refund/);
-  for (const creator of [V.SYSTEM_PROGRAM, VECTOR.intake, VECTOR.vault, sleeve, BACKUP, AGENT, HELPER]) {
+  for (const creator of [V.SYSTEM_PROGRAM, VECTOR.intake, VECTOR.vault, sleeve, REFUND_KEY, AGENT, HELPER]) {
     assert.throws(() => I.open({ ...args, creator }), /cannot be the creator/, creator);
   }
-  for (const helper of [AGENT, BACKUP]) assert.throws(() => I.open({ ...args, helper }), /helper/);
+  for (const helper of [AGENT, REFUND_KEY]) assert.throws(() => I.open({ ...args, helper }), /helper/);
   const bad = I.encodeSetup(parts({ agentFee: 0n }), { check: false });
   assert.throws(() => I.open({ ...args, setup: bad }), /agent fee/);
 });
 
-test('refund, sweep_in, confirm_creator and reject_creator: accounts and data in the published order', () => {
+test('close_to_source: the authority signs, the vault is writable, and the data is only the tag', () => {
+  for (const authority of [CREATOR, REFUND_KEY]) {
+    const ix = I.closeToSource({ programId: PROGRAM, authority, vault: VECTOR.vault });
+    assert.equal(ix.programAddress, PROGRAM);
+    assert.deepEqual(ix.accounts, [
+      { address: authority, signer: true, writable: false }, { address: VECTOR.vault, signer: false, writable: true },
+    ]);
+    assert.deepEqual(ix.data, Uint8Array.of(26));
+  }
+});
+
+test('refund and reject_creator are gone, and their numbers are not used again', () => {
+  assert.equal(I.refund, undefined);
+  assert.equal(I.rejectCreator, undefined);
+  assert.deepEqual([V.TAG.refund, V.TAG.rejectCreator, V.MESSAGE.rejectCreator], [undefined, undefined, undefined]);
+  for (const n of [22, 25]) assert.ok(!Object.values(V.TAG).includes(n), `tag ${n}`);
+  assert.ok(!Object.values(V.MESSAGE).includes(12));
+  const src = (name) => readFileSync(new URL(`../../../programs/vault/src/${name}.rs`, import.meta.url), 'utf8');
+  assert.doesNotMatch(src('lib'), /pub const TAG_\w+: u8 = (22|25);/);
+  assert.doesNotMatch(src('message'), /pub const KIND_\w+: u8 = 12;/);
+});
+
+test('sweep_in and confirm_creator: accounts and data in the published order', () => {
   const s = SETUP();
   const [sleeve] = V.sleeveAddress(PROGRAM, VECTOR.vault, 0);
   const a = (address, flags = '') => ({ address, signer: flags.includes('s'), writable: flags.includes('w') });
-  const refund = I.refund({ programId: PROGRAM, setup: s });
-  assert.deepEqual(refund.accounts, [a(BACKUP, 'ws'), a(VECTOR.intake, 'w'), a(VECTOR.vault), a(V.SYSTEM_PROGRAM)]);
-  assert.deepEqual(refund.data, V.concat(V.u8(22), s));
-  // Money sent to a setup that can never open must still be refundable.
-  const unopenable = I.encodeSetup(parts({ agentFee: 0n }), { check: false });
-  assert.equal(I.refund({ programId: PROGRAM, setup: unopenable }).accounts[0].address, BACKUP);
-
   const sweep = I.sweepIn({ programId: PROGRAM, setup: s });
   assert.deepEqual(sweep.accounts, [
     a(VECTOR.vault, 'w'), a(VECTOR.intake, 'w'), a(sleeve), a(V.associatedTokenAddress(sleeve, V.WSOL_MINT), 'w'),
@@ -163,11 +178,9 @@ test('refund, sweep_in, confirm_creator and reject_creator: accounts and data in
   const approval = { expiresAt: 1_800_000_300n, clientDataJSON: V.utf8('{}') };
   const args = { programId: PROGRAM, vault: VECTOR.vault, passkey: PASSKEY, approval };
   const activate = I.activate(args);
-  for (const [build, tag] of [[I.confirmCreator, 24], [I.rejectCreator, 25]]) {
-    const ix = build(args);
-    assert.deepEqual(ix.accounts, activate.accounts);
-    assert.deepEqual(ix.data, V.concat(V.u8(tag), activate.data.subarray(1)));
-  }
+  const confirm = I.confirmCreator(args);
+  assert.deepEqual(confirm.accounts, activate.accounts);
+  assert.deepEqual(confirm.data, V.concat(V.u8(24), activate.data.subarray(1)));
 });
 
 test('decodeVault reads the creator fields; a vault that was not opened has no creator wallet', () => {
@@ -198,14 +211,13 @@ test('the constants, tags, message kinds and errors match the program\'s source'
   assert.equal(V.DEFAULT_AGENT_FEE, 5_000_000n);
   assert.equal(V.MIN_HELLO, 1_000_000n);
 
-  const tags = { open: 21, refund: 22, sweepIn: 23, confirmCreator: 24, rejectCreator: 25 };
+  const tags = { open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26 };
   for (const [name, n] of Object.entries(tags)) {
     const rust = name.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase();
     assert.equal(V.TAG[name], n);
     assert.match(src('lib'), new RegExp(`pub const TAG_${rust}: u8 = ${n};`));
   }
   assert.match(src('message'), /pub const KIND_CONFIRM_CREATOR: u8 = 11;/);
-  assert.match(src('message'), /pub const KIND_REJECT_CREATOR: u8 = 12;/);
   const errors = Object.fromEntries([...src('error').matchAll(/^ {4}([A-Za-z0-9]+) = (\d+),$/gm)].map((m) => [m[2], m[1]]));
   assert.deepEqual(V.ERRORS, errors);
 });

@@ -94,16 +94,13 @@ for (const n of [1, V.MAX_TOKENS_PER_SLEEVE]) {
   add(`${label}, durable nonce)`, await measureOpen(n, { durable: true }), `${openNote}; advance nonce + open`);
 }
 add(`open (${V.MAX_TOKENS_PER_SLEEVE} listed tokens, durable nonce, compute-unit price)`,
-  await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; adding a compute-unit limit too would not fit');
+  await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; a compute-unit limit would fit too (8 more bytes)');
 
-const refundable = await newSetup(env);
-await env.ok([systemTransfer(env.payer.address, refundable.intake, V.X)]);
-add('refund (no listed tokens)', await env.ok([I.refund({ programId: PROGRAM_ID, setup: refundable.setup })], [refundable.backup]));
 const opened = await openedVault(env);
 await env.ok([systemTransfer(env.payer.address, opened.intake, V.X)]);
 add('sweep_in', await env.ok([I.sweepIn({ programId: PROGRAM_ID, setup: opened.setup })]));
 add('confirm_creator', await env.ok(act.confirmCreator(opened)), 'precompile + confirm_creator');
-add('reject_creator', await env.ok(act.rejectCreator(await openedVault(env))), 'precompile + reject_creator');
+add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, authority: opened.refundKey.address, vault: opened.vault })], [opened.refundKey]), 'the payer also signs, to pay the fee');
 
 const so = fs.statSync(PROGRAM_SO).size;
 const out = { date: new Date().toISOString(), programBytes: so, vaultAccountBytes: V.VAULT_LEN, rows };

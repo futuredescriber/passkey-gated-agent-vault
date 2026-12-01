@@ -507,15 +507,15 @@ export async function testHelper() {
  * the `act` shorthands work on it. `settings` overrides the configuration's
  * fields; `agentFee` and `salt` the setup's own.
  */
-export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, backup } = {}) {
+export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, refundKey } = {}) {
   const helper = await testHelper();
   if (env.lamports(helper.address) < 1_000_000_000n) await env.fund(helper.address, 10_000_000_000n);
   agent ??= await env.keypair(0);
-  backup ??= await env.keypair();
+  refundKey ??= await env.keypair();
   const creator = await env.keypair();
   const config = {
-    network: NETWORK, proposer: agent.address, executor: agent.address, recovery: backup.address, settingsDelay: DAY,
-    recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [backup.address],
+    network: NETWORK, proposer: agent.address, executor: agent.address, recovery: refundKey.address, settingsDelay: DAY,
+    recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [],
     singleDestinationOk: true,
     sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens }],
     ...settings,
@@ -526,9 +526,9 @@ export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.D
   const [intake] = V.intakeAddress(PROGRAM_ID, setup);
   const [sleeve] = V.sleeveAddress(PROGRAM_ID, vault, 0);
   return {
-    env, helper, agent, backup, creator, config, encoded, setup, agentFee, vault, intake, sleeve,
+    env, helper, agent, refundKey, creator, config, encoded, setup, agentFee, vault, intake, sleeve,
     wsol: V.associatedTokenAddress(sleeve, V.WSOL_MINT), passkeys: [passkey],
-    proposer: agent, executor: agent, recovery: backup, destination: backup,
+    proposer: agent, executor: agent, recovery: refundKey, destination: creator,
   };
 }
 
@@ -597,22 +597,15 @@ export const act = {
     const pk = ctx.passkeys[i];
     return passkeyAction(ctx, { kind: V.MESSAGE.activate, payload: ctx.env.vault(ctx.vault).configHash, passkey: pk, build: (approval) => I.activate({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(pk), approval }), ...o });
   },
-  /** The setup's passkey confirms or rejects the creator the vault stores (`creator` and `setupHash` override what is signed). */
-  confirmCreator: (ctx, o = {}) => creatorAction(ctx, V.MESSAGE.confirmCreator, I.confirmCreator, o),
-  rejectCreator: (ctx, o = {}) => creatorAction(ctx, V.MESSAGE.rejectCreator, I.rejectCreator, o),
+  /** The setup's passkey confirms the creator the vault stores (`creator` and `setupHash` override what is signed). */
+  confirmCreator: (ctx, { creator, setupHash, passkey = ctx.passkeys[0], ...o } = {}) => {
+    const v = ctx.env.vault(ctx.vault);
+    const payload = V.payloads.creator({ setupHash: setupHash ?? v.configHash, creator: creator ?? v.creatorWallet });
+    return passkeyAction(ctx, { kind: V.MESSAGE.confirmCreator, payload, passkey, build: (approval) => I.confirmCreator({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(passkey), approval }), ...o });
+  },
   cancelRecoveryExit: (ctx, o = {}) =>
     passkeyAction(ctx, { kind: V.MESSAGE.cancelRecoveryExit, payload: V.payloads.cancelRecoveryExit(ctx.env.vault(ctx.vault)), build: (approval) => I.cancelRecoveryExit({ programId: PROGRAM_ID, vault: ctx.vault, approval }), ...o }),
 };
-
-function creatorAction(ctx, kind, build, { creator, setupHash, passkey = ctx.passkeys[0], ...o }) {
-  const v = ctx.env.vault(ctx.vault);
-  const payload = V.payloads.creator({ setupHash: setupHash ?? v.configHash, creator: creator ?? v.creatorWallet });
-  return passkeyAction(ctx, {
-    kind, payload, passkey,
-    build: (approval) => build({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(passkey), approval }),
-    ...o,
-  });
-}
 
 /** Records a proposal with the proposer key. */
 export function propose(ctx, fields) {

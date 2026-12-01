@@ -23,7 +23,7 @@
 //! `create_vault` cannot make a vault at a setup's address (`ix/open.rs`):
 //! the configuration at the start of a setup says where it ends, and the
 //! bytes after it are refused. A vault made by `open` refuses `activate`:
-//! its passkey is enrolled only by deciding about the creator.
+//! its passkey is enrolled only by confirming the creator.
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -73,7 +73,7 @@ pub fn create_vault(program_id: &Address, accounts: &mut [AccountView], data: &[
     v.bump = bump;
     v.creator = key(payer);
     v.config_hash = config_hash;
-    apply_starting_config(program_id, &vault_key, v, config)
+    apply_starting_config(program_id, &vault_key, v, config, false)
 }
 
 /// Checks that nothing has been created at a vault's address. Lamports may
@@ -84,9 +84,8 @@ pub fn require_not_created(vault_acc: &AccountView) -> ProgramResult {
     Ok(())
 }
 
-/// Reads the data `activate`, `confirm_creator` and `reject_creator` all
-/// take: expiry, passkey (its form checked, not its signature) and
-/// clientDataJSON.
+/// Reads the data `activate` and `confirm_creator` both take: expiry,
+/// passkey (its form checked, not its signature) and clientDataJSON.
 pub fn read_activation(data: &[u8]) -> Result<(i64, Passkey, &[u8]), ProgramError> {
     let mut r = Reader::new(data);
     let expires_at = r.i64()?;

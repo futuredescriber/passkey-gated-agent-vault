@@ -9,10 +9,10 @@
 //! destination. An account that cannot be transferred (frozen, paused, a
 //! hook mint someone sent) only fails its own sweep and never blocks others.
 //!
-//! In a vault made by `open`, the recovery key is the backup wallet. Its
-//! exit pays only itself before the creator is confirmed, and only the
-//! creator after, and no passkey can cancel it (a passkey can still start
-//! its own exit at once, which replaces it).
+//! A vault made by `open` has no recovery exit. Once its creator is
+//! confirmed, its passkey can exit, and the creator's own key or the refund
+//! key can call `close_to_source`. Each takes effect at once and pays only
+//! the creator.
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -65,9 +65,8 @@ pub fn exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
 /// `start_recovery_exit` (recovery key): an exit to an enrolled destination
 /// that takes effect after the recovery delay unless a passkey cancels it.
 /// While an exit is in effect, the same call schedules a switch of its
-/// destination to another enrolled one, on the same terms. In a vault made
-/// by `open` there is only one destination it may name: the backup wallet
-/// before the creator is confirmed, and the creator wallet after.
+/// destination to another enrolled one, on the same terms. Not for a vault
+/// made by `open`.
 ///
 /// Accounts: recovery key (signer), vault (writable).
 /// Data: destination wallet (32).
@@ -82,16 +81,10 @@ pub fn start_recovery_exit(program_id: &Address, accounts: &mut [AccountView], d
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
     v.refresh_exit(now);
+    require!(v.opened == 0, VaultError::VaultOpened);
     require!(v.has_recovery == 1 && key(recovery) == v.recovery, VaultError::WrongSigner);
-    if v.opened == 1 {
-        // Confirming the creator clears this exit, so it does not have to
-        // wait for a passkey that could cancel it.
-        let only = if v.creator_confirmed == 1 { v.creator_wallet } else { v.recovery };
-        require!(destination == only, VaultError::RecoveryDestination);
-    } else {
-        // Not before a passkey has activated: none could cancel the exit.
-        require!(v.passkey_count >= 1, VaultError::RecoveryState);
-    }
+    // Not before a passkey has activated: none could cancel the exit.
+    require!(v.passkey_count >= 1, VaultError::RecoveryState);
     require!(v.recovery_exit_at.get() == 0, VaultError::RecoveryState);
     require!(v.exiting == 0 || v.exit_destination != destination, VaultError::RecoveryState);
     require!(v.is_destination(&destination), VaultError::DestinationNotEnrolled);
@@ -130,6 +123,32 @@ pub fn cancel_recovery_exit(program_id: &Address, accounts: &mut [AccountView], 
     let i = passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_CANCEL_RECOVERY_EXIT, &approval(header, r.rest()), &payload)?;
     require!(v.passkeys[i].enrolled_seq.get() < v.recovery_exit_seq.get(), VaultError::PasskeyTooNew);
     v.clear_recovery_exit();
+    Ok(())
+}
+
+/// `close_to_source` (the confirmed creator or the refund key): starts an
+/// exit to the creator at once, for good. Only for a vault made by `open`
+/// whose creator is confirmed, also after a lock down. The call chooses no
+/// destination, and nothing can cancel it. It cannot run inside a swap:
+/// `begin_swap` refuses any instruction of this program before its finish.
+///
+/// Accounts: authority (signer: the creator or the refund key), vault
+/// (writable). Data: none.
+pub fn close_to_source(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let [authority, vault_acc] = accounts else {
+        return Err(VaultError::WrongAccountCount.into());
+    };
+    require_signer(authority)?;
+    require_writable(vault_acc)?;
+    require!(data.is_empty(), VaultError::InvalidInstruction);
+    let mut v = load_vault(program_id, vault_acc)?;
+    v.refresh_exit(now()?);
+    require!(v.opened == 1, VaultError::VaultNotOpened);
+    require!(v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
+    require!(v.exiting == 0, VaultError::Exiting);
+    let source = v.creator_wallet;
+    require!(key(authority) == source || key(authority) == v.recovery, VaultError::WrongSigner);
+    v.begin_exit(source);
     Ok(())
 }
 
