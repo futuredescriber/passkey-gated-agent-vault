@@ -8,6 +8,12 @@ transaction is cancelled unless the sleeve received at least the approved
 minimum. The owner's passkey alone can withdraw to an enrolled destination,
 exit, lock down, and start or cancel delayed settings changes.
 
+A vault is made in one of two ways. `open` makes one after an ordinary SOL
+transfer to its deposit address (see "Opening a vault from its first
+transfer"); its settings can never change. `create_vault` is the older way,
+kept for the inherited tests: its vaults accept settings changes, so it must
+never hold real money, and no product code uses it.
+
 Pre-release. Not audited. Local networks only: nothing here has run on a
 public network. Read [REVIEW_GUIDE.md](REVIEW_GUIDE.md) for what it promises
 and how to attack it.
@@ -25,6 +31,8 @@ and how to attack it.
   harness, the attacker program (`test/evil/`), the validator tests
   (`test/validator/`), the mainnet-fork tests (`test/fork/`) and the
   measurements (`test/measure.mjs`).
+- `test/test-helper.mjs` the public TEST helper key, which the tests sign
+  with. Run on its own, it prints that key's address.
 - `../../packages/vault-client/` the client library the tests use: no
   dependencies; instruction builders, the passkey message, account decoding.
 
@@ -41,42 +49,56 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    export PATH="$HOME/.local/share/solana/install/active_release/bin:$HOME/.cargo/bin:$PATH"
    ```
 
-2. Build the program (creates a throwaway program keypair in
-   `target/deploy/`) and the test-only attacker program:
+2. Set the helper's address for every build and every host test. Without
+   it, or with an invalid address, the build fails; nothing fills it in for
+   you. For tests, use the public TEST helper key:
 
    ```bash
    cd programs/vault
+   export AGENT_VAULT_HELPER="$(node test/test-helper.mjs)"   # tests only
+   ```
+
+   **Never deploy a build made with the test key.** Its private key is
+   public, so anyone could open vaults with it and name any creator. To
+   deploy, set your own helper's address and build again. Cargo rebuilds
+   when the address changes.
+
+3. Build the program (creates a throwaway program keypair in
+   `target/deploy/`) and the test-only attacker program:
+
+   ```bash
    cargo build-sbf
    (cd test/evil && cargo build-sbf)
    ```
 
-3. Host unit tests:
+4. Host unit tests:
 
    ```bash
    cargo test --release
    ```
 
-4. Instruction-level tests in LiteSVM (real secp256r1 precompile, real
+5. Instruction-level tests in LiteSVM (real secp256r1 precompile, real
    SPL Token, Token-2022 and associated-token-account programs; about 10 s):
 
    ```bash
    (cd test && npm ci && npm test)
    ```
 
-5. Client library tests:
+6. Client library tests:
 
    ```bash
    (cd ../../packages/vault-client && npm test)
    ```
 
-6. The main flows on a real `solana-test-validator`, including making the
-   program final (about 30 s; uses ports 48899-48950):
+7. The main flows on a real `solana-test-validator`, including opening a
+   vault with a durable nonce and making the program final (about a minute;
+   uses ports 48899-48950; always builds for the public TEST helper key):
 
    ```bash
    (cd test && npm run test:validator)
    ```
 
-7. Real Jupiter routes on a local mainnet fork (about 3 minutes per case;
+8. Real Jupiter routes on a local mainnet fork (about 3 minutes per case;
    reads mainnet over the public RPC and Jupiter's keyless API, which allows
    about one request every two seconds; each case fetches a fresh route and
    clones its accounts just before it runs, and ends PASS, FAIL or
@@ -97,11 +119,73 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
 
    The long property tests: `VAULT_LONG_TESTS=1 cargo test --release`.
 
-8. Measurements (compute units and bytes of every instruction):
+9. Measurements (compute units and bytes of every instruction):
 
    ```bash
    (cd test && npm run measure)
    ```
+
+## Opening a vault from its first transfer
+
+A **setup** is `configuration | agent fee (u64) | salt (32)` (`encodeSetup`,
+`decodeSetup`). Its SHA-256, the setup hash, gives two addresses. Neither
+has anything on-chain until money arrives:
+
+- the deposit address, `["intake", setup hash]` (`intakeAddress`): where the
+  first transfer and every later deposit go;
+- the vault, `["vault", setup hash]` (`setupVaultAddress`). It is also the
+  vault's `configHash`. Never send money here.
+
+The configuration must have exactly one passkey, one destination (the backup
+wallet, which is also the recovery key, with `singleDestinationOk` set), and
+one strict sleeve whose reserve is wrapped SOL. The proposer and the executor
+must be the same agent key, which cannot be the backup wallet. The salt
+cannot be all zeros, and neither the agent nor the backup can be the helper.
+
+| Constant (`limits.rs`, lamports) | Value | Meaning |
+|---|---|---|
+| `X` | 60,000,000 | smallest deposit-address balance that opens a vault |
+| `MIN_AGENT_FEE`, `AGENT_FEE_CAP` | 1,000,000 and 10,000,000 | range of the agent's starting fee money |
+| `HELPER_REFUND_CAP` | 500,000 | most the helper can be refunded for opening one vault |
+| `CYCLES_CONTRIBUTION` | 1,000,000 | paid to the helper for every vault, on top of the refund |
+
+These are devnet placeholders. Rent is read when the vault opens, and it
+differs between networks, so check it before choosing amounts:
+
+- At 5,080 lamports per byte (LiteSVM), the two accounts need 38,013,640
+  lamports, and X always leaves something to wrap.
+- At 6,960 (`solana-test-validator`), they need 52,081,680. If exactly X is
+  sent and the helper takes its full refund, the agent fee must be below
+  6,418,320, or `open` fails until more SOL arrives. A transfer that leaves
+  the empty deposit address below 890,880 lamports also fails there, and that
+  includes the client's `MIN_HELLO` (700,000).
+
+1. **`open`** (helper, tag 21). The deposit address pays the vault's rent,
+   the token account's rent, the agent fee, and the helper's refund plus the
+   contribution. Everything left is wrapped into sleeve 0, and the deposit
+   address ends at exactly 0. SOL already at the vault or token-account
+   address only lowers the rent it pays. The wallet the helper names is saved
+   as `creatorWallet`, but it is not a destination yet.
+2. **`confirm_creator`** (passkey, tag 24, kind 11) enrols the passkey, adds
+   the creator as the second destination, makes the vault active, and
+   clears any pending recovery exit. **`reject_creator`** (tag 25, kind 12)
+   enrols the passkey and starts an exit to the backup wallet at once, for
+   good. Both sign `payloads.creator({ setupHash, creator })`. Neither works
+   once an exit is in effect, and only rejecting works after a lock down.
+   `activate` does not work on an opened vault.
+3. **`sweep_in`** (anyone, tag 23) wraps everything at the deposit address
+   into sleeve 0, in every state. If sweeping an exit closed the token
+   account, anyone can create it again first.
+
+Before the vault opens, **`refund`** (the backup wallet, tag 22) returns
+everything at the deposit address. It reads only the backup key from the
+setup, so a setup that could never open can be refunded too. The program
+cannot see history: it would open a refunded address that received X again.
+Refusing that is the helper's job.
+
+The builders are `open`, `refund`, `sweepIn`, `confirmCreator` and
+`rejectCreator` in the client's `instructions`. `open` fits in one
+transaction even with eight listed tokens (sizes in REVIEW_GUIDE.md).
 
 ## Using the program
 
@@ -113,7 +197,8 @@ WebAuthn assertion (it converts the DER signature to low-S, which the
 precompile requires). The challenge to ask the passkey for comes from
 `actionChallenge` (for `activate`: kind `MESSAGE.activate`, payload the vault's `configHash`; for `exit`: kind `exitKind(vault)`).
 
-A vault is created by `create_vault` at the address derived from its
+The rest of this section describes `create_vault` vaults unless it says
+otherwise. A vault is created by `create_vault` at the address derived from its
 configuration's hash (`vaultAddress(programId, config)`), which writes the
 configuration unsigned (`encodeConfig` names every starting passkey by
 hashes of its page address and key, and refuses, as the program does, a

@@ -1,7 +1,7 @@
 # Review guide
 
 This program is meant to be locked (made immutable) once reviewed. It is
-small on purpose: about 2,150 lines of Rust without comments or blank lines,
+small on purpose: about 2,450 lines of Rust without comments or blank lines,
 one account type, no framework macros, and every account an instruction
 takes is checked in the instruction's own handler. Please try to break it.
 Two independent reviews have been through it once (fix round 1 is in the
@@ -17,6 +17,79 @@ re-exported from `limits.rs`); error numbers in `src/error.rs`. There are two
 and the stack-height syscall (`lib.rs`). Build profile: `opt-level = 2`,
 fat LTO, overflow checks on.
 
+## Opened vaults: what is different
+
+`ix/open.rs` adds a second way to make a vault: an ordinary SOL transfer to a
+deposit address comes first, then the helper calls `open`. README.md
+describes the steps. `Vault::opened` is 1 for these vaults and 0 for
+`create_vault` vaults. Where an opened vault differs, this section overrides
+the rest of this guide. Please attack it first: it is the newest code, and
+so far only its author has tested it. Its tests are in `test/open.test.mjs`,
+with one end-to-end flow in `test/validator/`.
+
+**Who has to be trusted.** A program cannot read earlier transactions, so it
+cannot check who sent the first transfer. The helper reports it. A helper
+gone wrong can name any creator the list below allows, but that wallet is
+paid nothing until the setup's passkey signs the setup hash and that exact
+wallet. If the owner signs for a wrong wallet, withdrawals can go there. The
+helper can also refuse to open a vault. Before opening, the backup wallet can
+always take the money back.
+
+| Rule | Enforced in |
+|---|---|
+| Only `HELPER`, fixed at build time, can open. The build fails if it is unset or not a valid address; there is no default | `limits.rs::HELPER`, `open` |
+| Each setup opens at most once. Vault accounts are never closed | `open` (`require_not_created`) |
+| The deposit address holds at least `X`, something is left to wrap after the costs, and it ends at exactly 0 | `open` |
+| The helper gets at most `HELPER_REFUND_CAP + CYCLES_CONTRIBUTION`. It cannot also be the agent (which is paid the agent fee) or the backup | `open`, `check_setup_shape` |
+| The agent gets exactly the setup's agent fee, within its range, at the setup's own agent address | `read_setup`, `open` |
+| The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the backup, the agent or the helper | `open` |
+| The creator is not a destination until confirmed, and cannot be confirmed after a rejection, a lock down or any exit | `decide`, `confirm_creator` |
+| The passkey is enrolled only by deciding about the creator: `activate` refuses | `decide`, `create.rs::activate` |
+| Confirming clears a pending recovery exit. One that is already due is in effect, so confirming is refused | `confirm_creator`, `decide` (`refresh_exit` comes first) |
+| The recovery key (the backup) can name only itself before confirmation, and only the creator after. This also covers switching an exit in effect | `exit.rs::start_recovery_exit` |
+| No passkey can cancel the recovery exit. A passkey's own exit replaces it at once | `exit.rs::cancel_recovery_exit`, `exit` |
+| `refund` works only before opening, only for the setup's backup, which must sign, and fails if there is nothing to send | `refund` |
+| `sweep_in` can only move the deposit address's SOL into its own vault's sleeve 0, and never inside a swap | `sweep_in`, `swap.rs::require_finish_next` |
+| Settings never change: every `start_change` and `apply_change` is refused, whatever the vault's state | `settings.rs` |
+| `create_vault` cannot make a vault at a setup's address. A setup starts with a whole configuration, and the parser refuses the 40 bytes after it | `config.rs::apply_starting_config` (`finish`) |
+
+**SOL sent early.** Anyone can send SOL to the vault, sleeve or token-account
+address before `open`, or create the token account, which is a
+predictable address. None of this blocks opening. It only lowers the rent
+the deposit address pays, and never counts towards `X`. A token account that
+already exists is used only if it is the sleeve's associated account, native,
+initialised and not frozen, and has no delegate or close authority
+(`check_wsol_account`). SOL left at the vault or sleeve address stays there:
+`wrap_sol` or `sweep_sol` handles the sleeve's, and `sweep_sol` the vault
+account's during an exit.
+
+**Calls.** `open` makes the program's only call to the
+associated-token-account program, with the deposit address's signature. That
+program creates the token account and takes the rent from the deposit
+address. All of the deposit address's other payments are System
+`Transfer`s. The new instructions never change lamports directly, because
+the runtime refuses such a change before a call that leaves the account out.
+
+**Known limits, please consider them:**
+
+- A thief with the backup key **before** confirmation can lock the vault
+  down, which blocks confirming for good, then start the recovery exit to
+  the backup wallet, which they control. Rejecting also pays that wallet, so
+  the owner cannot stop this. At this stage the vault holds only the first
+  transfer and whatever was sent after it. After confirmation, the thief can
+  only send a delayed exit to the creator, lock the vault down, or make a
+  signature in flight fail by taking its counter number.
+- Once an exit is in effect, whether by rejection, the passkey or the backup
+  wallet, the creator cannot be confirmed.
+- The program cannot tell that an address was refunded. If X arrives again,
+  it would let the helper open it, and it counts the balance, not a single
+  transfer. The first-sender rule and refusing refunded addresses are the
+  helper's job.
+- A setup that keeps the shape rules can still break another configuration
+  rule, such as a delay out of range or a cap above the ceiling. The client
+  does not check those when it encodes a setup. `open` refuses it, and its
+  deposit can only be refunded.
+
 ## What the program promises
 
 The seven promises, verbatim from the design, with where each is enforced and
@@ -25,7 +98,7 @@ secp256r1 precompile and token programs), `unit-tests/` (host), `test/validator/
 and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 
 1. **Destinations.** Tokens leave a vault only in two ways: to a destination the owner's passkey enrolled, or as the input of a swap the owner's passkey approved. A new destination takes effect only after the vault's delay.
-   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/transfer.rs::execute_move` (between two sleeves of the same vault), and `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination). Destinations are added only by `ix/settings.rs::apply` after `start_change` and the delay (`config.rs::add_destination`).
+   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/transfer.rs::execute_move` (between two sleeves of the same vault), and `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination). An opened vault's two destinations are the backup wallet, from its setup, and the creator, added by `confirm_creator`. Other destinations are added only by `ix/settings.rs::apply` after `start_change` and the delay (`config.rs::add_destination`).
    - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `settings.test.mjs` "[P1][P2] a new passkey or destination…"; `attack.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination).
 
 2. **Approval.** Every swap was approved by an enrolled passkey, for that exact proposal, on that passkey's enrolled page address. The first passkeys are the ones the starting configuration names (by hashes of page address and key), each enrolled only by its own signature over the configuration's hash (`activate`); any later passkey takes effect only after the delay. Which keys the configuration names is whatever the setup page wrote: the owner checks that (setup procedure below), the program cannot.
@@ -306,6 +379,25 @@ table). An activation carries one passkey (a fixed 162 bytes) and its
 browser data, so it fits for every allowed page address (up to 96
 characters), Chrome's random extra field included.
 
+`open`, sent by the helper as the only signer and fee payer, measured by
+`test/measure.mjs` (the highest of 25 setups). The durable-nonce rows include
+the advance instruction, which comes first. `open` needs no compute-budget
+instruction: it stays well below the default 200,000-unit limit.
+
+| `open` | Bytes |
+|---|---|
+| 1 listed token, recent blockhash | 885 |
+| 1 listed token, durable nonce | 959 |
+| 8 listed tokens, recent blockhash | 1,109 |
+| 8 listed tokens, durable nonce | 1,183 |
+| 8 listed tokens, durable nonce, compute-unit price | 1,227 |
+
+Every case used fewer than 60,000 compute units. The exact number changes
+with how many bumps each derived address needs.
+
+Eight tokens with a durable nonce have room for a compute-unit price, but
+not for a compute-unit limit as well (1,235 bytes).
+
 | Configuration | Creation |
 |---|---|
 | 4 sleeves, no listed tokens, 4 destinations, 4 passkeys | 980 B |
@@ -371,7 +463,7 @@ risk, use the second, which asks for the same work in the words of what it
 is: a pre-deployment correctness review of this project's own program.
 
 > You are reviewing a Solana program meant to become immutable and hold real
-> funds. It is in `programs/vault/` (Rust, Pinocchio, about 2,150 lines).
+> funds. It is in `programs/vault/` (Rust, Pinocchio, about 2,450 lines).
 > Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/`.
 > Your goal is to find any way to move funds anywhere other than an enrolled
 > destination or the input of an approved swap; to approve or execute
@@ -388,7 +480,7 @@ is: a pre-deployment correctness review of this project's own program.
 > may write new ones (README.md says how to run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, about 2,150 lines), before we make it
+> `programs/vault/` (Rust, Pinocchio, about 2,450 lines), before we make it
 > immutable. `programs/vault/REVIEW_GUIDE.md` states seven guarantees it must
 > uphold (destinations, approval, swap bounds, no reuse, caps, exit,
 > locked). Read the guide, then all of `programs/vault/src/`. For each
