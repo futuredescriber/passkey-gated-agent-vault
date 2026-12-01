@@ -55,9 +55,11 @@ four bytes of their data.
    exactly one. Keep only earlier transactions. In the opening's own slot,
    every position must be known and different, including the opening's. The
    last balance before the opening must be the opening's `balanceBefore`.
-   Otherwise the result is `unknown`. Later transactions need no order, so
-   nobody can block the check by sending more. Only the format of any that
-   are given is checked.
+   Otherwise the result is `unknown`. Later transactions need no order, and
+   only the format of any that are given is checked. This rule does not limit
+   how many there can be, but code that reads the history can: the kit's
+   check stops if the deposit address has more than 50,000 transactions,
+   including later ones.
 1. **Check the format** of every transaction, as in the table. Also:
    - no two transactions have the same signature;
    - each lists the deposit address, and only uses accounts it lists;

@@ -7,12 +7,26 @@ publish.
 
 ## What it is
 
-A Solana vault that any AI trading agent can plug into. The vault does not
+A Solana vault designed for any AI trading agent to plug into. No adapter
+for a specific agent exists yet. The vault does not
 exist until its owner sends to its address: a helper reads who sent that
 first transfer and opens the vault, and the owner's passkey confirms the
 wallet and approves every trade. Agents can propose and execute approved
 trades, but not approve them. Keep trading strategies and analysts out of
 this repository.
+
+Read `docs/ARCHITECTURE.md`, then `docs/STATUS.md`. If they disagree with the
+code or tests, trust the code and tests, and report the difference.
+
+## Keeping the docs right
+
+- `docs/ARCHITECTURE.md` says how it works. Change "What is built" only when
+  the code changes, and "Where it is meant to go" only when the owner decides
+  something. Never describe a goal as if it were built.
+- `docs/STATUS.md` says what has been tested, with the commit for each result.
+  Update it when a task ends. Never list a test that was not run.
+- Folder README files have the exact rules and commands. Link to them
+  instead of repeating them.
 
 ## Rules
 
