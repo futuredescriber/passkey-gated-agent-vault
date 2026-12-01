@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Runs the leak gate over the staged content and the commit identity.
+# Enable with: git config core.hooksPath .githooks
+. "$(dirname "$0")/leak-gate-env.sh"
+exec bash "$leak_gate" --staged

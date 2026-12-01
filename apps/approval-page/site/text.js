@@ -1,0 +1,232 @@
+// Words and numbers shared by the approval page and the setup page (pure
+// functions). A sentence is a list of parts: a string is derived from bytes
+// the passkey signs; `{ label }` is anything that is not (a name from this
+// page's list, or a value read from Solana), and the page marks it as such.
+
+import * as V from './vault-client/index.js';
+import { NETWORKS, TOKENS } from './config.js';
+
+export const text = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.label)).join('');
+export const label = (s) => ({ label: s });
+
+// ---------------------------------------------------------------- text from outside
+
+const SHOWN_AS_IS = /^[\x20-\x7e]$/;
+
+/**
+ * Text that comes from outside the page (the network endpoint, the link):
+ * every character outside printable ASCII is shown escaped (control,
+ * right-to-left, zero-width and look-alike characters become \u{...}), and
+ * the length is capped. The page shows the result only in a box labelled
+ * with where it came from, never as its own words.
+ */
+export function clean(s, max = 300) {
+  const chars = [...String(s)];
+  const shown = chars.slice(0, max).map((c) => (SHOWN_AS_IS.test(c) ? c : `\\u{${c.codePointAt(0).toString(16)}}`)).join('');
+  return chars.length > max ? `${shown}… (${chars.length - max} more characters not shown)` : shown;
+}
+
+/**
+ * A page address the program accepts (`config.rs::check_origin`): exactly as
+ * browsers write it, `https://host[:port]` with a lower-case host and no
+ * default port, or `http://localhost[:port]`; at most 96 bytes.
+ */
+export function isCanonicalOrigin(origin) {
+  const m = /^(?:https:\/\/([a-z0-9.-]+)|http:\/\/localhost())(?::([0-9]{1,5}))?$/.exec(origin);
+  if (!m || origin.length > V.MAX_ORIGIN_LEN) return false;
+  const host = m[1];
+  // Hosts a browser never accepts as a relying party: empty labels, IP literals (the program refuses them too).
+  if (host !== undefined && (!host || /^[.-]|[.-]$/.test(host) || host.includes('..') || /^[0-9.]+$/.test(host))) return false;
+  const port = m[3];
+  return !(port !== undefined && (port[0] === '0' || Number(port) > 65_535 || port === (host === undefined ? '80' : '443')));
+}
+
+/** A page address from bytes (chain or link): itself when canonical, otherwise said to be invalid, in hex. */
+export const originText = (origin) => (isCanonicalOrigin(origin) ? origin : `an INVALID page address (hex ${V.hexEncode(V.utf8(origin))})`);
+
+/** What a relying-party hash means for a page address: the program requires the page's own host. */
+export function relyingParty(rpIdHash, origin) {
+  if (!isCanonicalOrigin(origin)) return 'not checked (invalid page address)';
+  const host = new URL(origin).hostname;
+  return V.equalBytes(V.rpIdHash(host), rpIdHash) ? `${host} (matches the page address)` : `hash ${V.hexEncode(rpIdHash)}, NOT the page address's host (${host}): the program refuses it`;
+}
+
+// ---------------------------------------------------------------- links
+
+export class LinkError extends Error {}
+
+const ADDRESS = (v) => {
+  let ok = false;
+  try {
+    ok = V.base58Decode(v).length === 32;
+  } catch {
+    ok = false;
+  }
+  if (!ok) throw new LinkError('it is not a Solana address');
+  return v;
+};
+const U64 = (v) => {
+  if (!/^[0-9]{1,20}$/.test(v) || BigInt(v) >= 2n ** 64n) throw new LinkError('it is not a whole number in range');
+  return BigInt(v);
+};
+const B64 = (max) => (v) => {
+  if (!/^[A-Za-z0-9_-]+$/.test(v)) throw new LinkError('it is not base64url');
+  if (v.length > Math.ceil((max * 4) / 3)) throw new LinkError('it is too long');
+  return V.base64urlDecode(v);
+};
+const FEE = (v) => {
+  let b = null;
+  try {
+    b = V.base58Decode(v);
+  } catch {
+    b = null;
+  }
+  if (!b || b.length !== 64) throw new LinkError('it is not a 64-byte Solana key');
+  return b;
+};
+const KIND = (v) => {
+  if (!/^[0-9]{1,2}$/.test(v) || Number(v) < 1 || Number(v) > 11) throw new LinkError('it is not a settings change kind this page knows');
+  return Number(v);
+};
+
+export function checkRpc(v) {
+  let u;
+  try {
+    u = new URL(v);
+  } catch {
+    throw new LinkError('it is not a URL');
+  }
+  const local = ['localhost', '127.0.0.1'].includes(u.hostname);
+  if (u.username || u.password || !(u.protocol === 'https:' || (u.protocol === 'http:' && local))) {
+    throw new LinkError('a network endpoint must be https (plain http only on this machine)');
+  }
+  return v;
+}
+export const rpcOrigin = (v) => new URL(v).origin;
+
+export const FIELDS = {
+  rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, seq: U64, id: U64, amount: U64, kind: KIND,
+  data: B64(V.CHANGE_DATA_LEN), cfg: B64(1232), more: B64(4 * V.PASSKEY_WIRE_LEN),
+};
+
+/**
+ * Reads a link against `actions` ({ action: [required, optional] }).
+ * Parameters must be in the fragment (after `#`), which browsers never send
+ * to the page's host. A repeated, unknown, empty or malformed parameter
+ * refuses the whole link; values are never echoed in full.
+ */
+export function parseLink(search, hash, actions) {
+  if (search && search !== '?') throw new LinkError('This link has parameters before "#", which would be sent to the page\'s host. Refusing it.');
+  const raw = hash.replace(/^#/, '');
+  if (!raw) return { action: 'start' };
+  if (raw.length > 8000) throw new LinkError('This link is far longer than any link this page makes. Refusing it.');
+  const seen = new Map();
+  for (const [k, v] of new URLSearchParams(raw)) {
+    if (seen.has(k)) throw new LinkError(`The link repeats a parameter (${clean(k, 20)}). Refusing it.`);
+    seen.set(k, v);
+  }
+  const action = seen.get('do');
+  if (!Object.hasOwn(actions, action)) throw new LinkError('The link names no action this page knows.');
+  const [required, optional] = actions[action];
+  const out = { action, fee: null };
+  for (const [k, v] of seen) {
+    if (k === 'do') continue;
+    if (!required.includes(k) && !optional.includes(k)) throw new LinkError(`The link has a parameter this page does not use (${clean(k, 20)}). Refusing it.`);
+    if (!v) throw new LinkError(`The link's ${k} is empty.`);
+    try {
+      out[k] = FIELDS[k](v);
+    } catch (e) {
+      throw new LinkError(`The link's "${k}" is not valid: ${e.message}. Refusing the link.`);
+    }
+  }
+  for (const k of required) if (!seen.has(k)) throw new LinkError(`The link is missing "${k}".`);
+  return out;
+}
+
+// ---------------------------------------------------------------- numbers and times
+
+export const groupDigits = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/** An amount in base units with `decimals`, exactly (at least two decimals shown, thousands grouped). */
+export function formatAmount(units, decimals) {
+  const s = BigInt(units).toString().padStart(decimals + 1, '0');
+  if (decimals === 0) return groupDigits(s);
+  let frac = s.slice(s.length - decimals).replace(/0+$/, '');
+  if (frac.length < 2) frac = frac.padEnd(Math.min(2, decimals), '0');
+  return `${groupDigits(s.slice(0, s.length - decimals))}.${frac}`;
+}
+
+/** num/den as a decimal rounded half up to `sig` significant digits. */
+export function ratio(num, den, sig = 6) {
+  if (num === 0n) return '0';
+  const round = (a, b) => (2n * a + b) / (2n * b);
+  const intDigits = (num / den).toString().length;
+  if (num >= den && intDigits >= sig) {
+    const scale = 10n ** BigInt(intDigits - sig);
+    return groupDigits((round(num, den * scale) * scale).toString());
+  }
+  let k = 0;
+  while (num * 10n ** BigInt(k) < den * 10n ** BigInt(sig - 1)) k++;
+  const v = round(num * 10n ** BigInt(k), den).toString().padStart(k + 1, '0');
+  const int = v.slice(0, v.length - k);
+  const frac = v.slice(v.length - k).replace(/0+$/, '');
+  return frac ? `${groupDigits(int)}.${frac}` : groupDigits(int);
+}
+
+const iso = (t) => new Date(Number(t) * 1000).toISOString();
+const two = (n) => String(n).padStart(2, '0');
+/**
+ * "14:32 UTC (23:32 your time)": UTC, with the date when it is not today
+ * (by `now`), and the device's own clock time, which a link or endpoint
+ * cannot change.
+ */
+export function utcTime(t, now) {
+  const a = iso(t);
+  const time = `${a.slice(11, 16)} UTC`;
+  const d = new Date(Number(t) * 1000);
+  const localDate = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  const shownDate = a.slice(0, 10) === iso(now).slice(0, 10) ? iso(now).slice(0, 10) : a.slice(0, 10);
+  // The device's own date is added whenever it differs from the UTC date the reader would assume.
+  const local = `${localDate === shownDate ? '' : `${localDate} `}${two(d.getHours())}:${two(d.getMinutes())} your time`;
+  return `${a.slice(0, 10) === iso(now).slice(0, 10) ? time : `${a.slice(0, 10)} ${time}`} (${local})`;
+}
+
+export function duration(secs) {
+  const s = Number(secs);
+  const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (s % 86_400 === 0 && s >= 2 * 86_400) return plural(s / 86_400, 'day');
+  if (s % 3600 === 0) return plural(s / 3600, 'hour');
+  if (s % 60 === 0) return plural(s / 60, 'minute');
+  return plural(s, 'second');
+}
+
+export function remaining(secs) {
+  const s = Number(secs);
+  if (s < 60) return 'less than a minute';
+  const d = Math.floor(s / 86_400);
+  const h = Math.floor((s % 86_400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d >= 2) return `${d} d ${h} h`;
+  const hours = Math.floor(s / 3600);
+  return hours ? `${hours} h ${m} min` : `${m} min`;
+}
+
+// ---------------------------------------------------------------- names
+
+export const sleeveName = (i) => (i === 0 ? 'Treasury (sleeve 0)' : `Sleeve ${i}`);
+export const sleeveRef = (i) => (i === 0 ? 'the treasury (sleeve 0)' : `sleeve ${i}`);
+
+/** "25.00 USDC" with USDC a label, for an amount whose decimals are known. */
+export function amountParts(units, decimals, mint) {
+  const known = TOKENS[mint];
+  return known ? [`${formatAmount(units, decimals)} `, label(known.symbol)] : [`${formatAmount(units, decimals)} of an unlisted token`];
+}
+
+export function networkParts(network) {
+  const b58 = V.toAddress(network);
+  return NETWORKS[b58] ? [`${b58} (`, label(NETWORKS[b58]), ')'] : [`${b58} (not a network this page knows)`];
+}
+
+/** Everything the recovery key can do, said wherever it is mentioned. */
+export const recoveryPowers = (recoveryDelay) =>
+  `it can start an exit to an enrolled destination that takes effect ${recoveryDelay === undefined ? "after the vault's recovery delay" : `${duration(recoveryDelay)} later`} unless a passkey cancels it; it can lock the vault down at once and for good; and it can cancel pending settings changes, except one that replaces or removes the recovery key`;

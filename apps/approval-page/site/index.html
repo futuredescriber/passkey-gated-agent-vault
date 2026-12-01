@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Vault approval</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body data-state="loading">
+<main>
+<h1>Vault approval</h1>
+<noscript><p>This page needs JavaScript.</p></noscript>
+<p id="loading" role="status"></p>
+
+<section id="error" hidden>
+  <h2>Stopped</h2>
+  <p id="error-text" role="alert"></p>
+  <div id="error-said"></div>
+</section>
+
+<section id="start" hidden>
+  <p>Open this page from a link the desk sends. To create a passkey or set up a vault, use the <a href="setup/">setup page</a>. If a link opened inside a chat app, open it in Safari or Chrome instead.</p>
+  <h2>Open a vault without a link</h2>
+  <p>For when no link is coming, for example to exit after the desk is gone. You will paste a fee key on the next screen.</p>
+  <form id="manual">
+    <label for="manual-rpc">Network endpoint (https)</label>
+    <input id="manual-rpc" type="url" autocomplete="off" spellcheck="false" required>
+    <label for="manual-vault">Vault address</label>
+    <input id="manual-vault" autocomplete="off" spellcheck="false" required>
+    <label for="manual-do">What to do</label>
+    <select id="manual-do">
+      <option value="overview">See the vault</option>
+      <option value="exit">Exit (permanent)</option>
+      <option value="lockdown">Lock down (permanent)</option>
+    </select>
+    <button id="manual-go" type="submit">Open</button>
+  </form>
+</section>
+
+<section id="action" hidden>
+  <p id="banner" class="banner"></p>
+  <p id="sentence" class="sentence"></p>
+  <p id="consequence" class="consequence" hidden></p>
+  <p id="price" hidden></p>
+  <div id="choose" hidden></div>
+  <ol id="config" class="config" hidden></ol>
+  <ul id="warnings" class="warnings" hidden></ul>
+  <p class="small">A <span class="label">dotted underline</span> marks a name from this page's own list or a value read from Solana: it is not part of what you sign. Addresses and amounts without it are.</p>
+  <h2>Read from Solana now (not part of what you sign)</h2>
+  <ul id="facts" class="facts"></ul>
+  <details>
+    <summary>Also part of what you sign</summary>
+    <dl id="signed"></dl>
+  </details>
+  <h2>Fee</h2>
+  <div id="fee"></div>
+  <div id="step2" hidden>
+    <label for="confirm">This is not a trade approval. To continue, type <strong id="word"></strong> below.</label>
+    <input id="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false">
+  </div>
+  <button id="go" type="button" disabled>Approve with passkey</button>
+  <p id="status" role="status"></p>
+  <div id="after"></div>
+</section>
+
+<section id="overview" hidden></section>
+
+<section id="apply" hidden>
+  <p class="banner">APPLY A SETTINGS CHANGE (NO PASSKEY)</p>
+  <p class="small">Read from Solana now; nothing here is signed. Once its delay has passed, anyone may apply a pending change; applying adds nothing to it.</p>
+  <p id="apply-sentence" class="sentence"></p>
+  <p id="apply-when"></p>
+  <h2>Fee</h2>
+  <div id="apply-fee"></div>
+  <button id="apply-go" type="button" disabled>Apply this change</button>
+  <p id="apply-status" role="status"></p>
+</section>
+<p id="where" class="small"></p>
+</main>
+</body>
+</html>

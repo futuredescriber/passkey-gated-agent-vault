@@ -1,0 +1,116 @@
+# Leak-gate patterns: one extended regular expression (ERE) per line.
+# Lines starting with "#" and blank lines are ignored. A leading "(?i)" makes
+# that pattern case-insensitive; "(?" anywhere else is an error.
+#
+# This file holds only generic, non-personal patterns, and it is published.
+# Every pattern here must be a regular expression (contain at least one of
+# [ ( | \ * + ? { ^ $); literal words, names and addresses belong in the
+# private patterns file that LEAK_GATE_EXTRA points to, which is also the only
+# place for an [allow-identity] section. The gate scans this file too: each
+# pattern line with every pattern except its own, and comments and allow-list
+# entries with every pattern.
+#
+# Solana addresses: the gate flags every run of 32 or more base58 characters
+# that is not exactly an entry of the [allow] section (built-in rule
+# "base58-address", not listed here). Test placeholders, a short readable
+# prefix padded with twelve or more 1s (ResearchMint1111...), are not flagged;
+# that exception applies to this rule only.
+#
+# Commit identities: emails must be GitHub noreply addresses
+# (<id>+<login>@users.noreply.github.com or <login>@users.noreply.github.com),
+# accepted by shape. A name equal to that login is accepted too.
+
+# 64-byte secret keys as JSON number arrays
+\[[[:space:]]*([0-9]{1,3}[[:space:]]*,[[:space:]]*){63}[0-9]{1,3}[[:space:]]*\]
+# PEM and PGP private keys
+-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----
+# chat bot tokens: <digits>:<35+ url-safe characters>
+(^|[^0-9])[0-9]{6,12}:[A-Za-z0-9_-]{35,}
+# sk-/sk_live_/rk_ style API keys
+(^|[^A-Za-z0-9])(sk|rk)[-_]([A-Za-z0-9]+[-_]){0,3}[A-Za-z0-9]{20,}
+# AWS access key ids
+(^|[^A-Z0-9])(AKIA|ASIA)[A-Z0-9]{16}([^A-Z0-9]|$)
+# Slack tokens
+xox[baprs]-[A-Za-z0-9-]{10,}
+# GitHub tokens
+(^|[^A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36,}
+github_pat_[A-Za-z0-9_]{22,}
+# JWTs
+eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
+# long hex or base64 values assigned to secret-like keys
+(?i)(secret|passw(or)?d|pwd|api[_-]?key|apikey|private[_-]?key|access[_-]?key|(access|auth|bot|bearer|refresh|session|api|id)[_-]?token)[a-z0-9_-]*["']?[[:space:]]*(:|=>|=)[[:space:]]*["']?[A-Za-z0-9+-]{32,}
+# tailnet hostnames and addresses
+(?i)[a-z0-9-]+\.ts\.net
+(^|[^0-9.])100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)
+(?i)fd7a:115c:a1e0:[0-9a-f:]
+# personal home directories
+(?i)(^|[^a-z0-9_.-])/(users|home)/[a-z0-9_]
+(?i)%2f(users|home)%2f[a-z0-9_]
+(?i)[a-z]:(\\)+users(\\)+[a-z0-9_]
+(?i)(^|[[:space:]"'=:(])~[a-z_][a-z0-9_-]*/
+# chat service banned by name (also with a separator inside), and its links
+(?i)tele[-_. ]?gram
+(?i)(^|[^a-z0-9.])t\.me/[a-z0-9_+]
+# chat or user ids: a 9-14 digit number given to a chat/user/owner id key
+(?i)(chat|user|owner|admin|tg|channel)([_-]?ids?)?["']?[[:blank:]]*(:|=>|=|[[:blank:]])[[:blank:]]*([a-z_]+\()?[[("'{[:space:]]*-?[0-9]{9,14}([^0-9]|$)
+(?i)"(chat|from|user|sender|owner)"[[:space:]]*:[[:space:]]*\{[^}]{0,255}"id"[[:space:]]*:[[:space:]]*"?-?[0-9]{9,14}
+(^|[^0-9])-100[0-9]{10}([^0-9]|$)
+# personal email addresses
+(?i)[a-z0-9._%+-]+@(gmail|googlemail|outlook|hotmail|live|icloud|me|yahoo|proton|protonmail)\.[a-z.]+
+
+[allow-binary]
+# Exact repository paths of images, PDFs and archives that a person has
+# checked for hidden metadata. They are still scanned byte by byte.
+# The unmodified Liberation Sans font, gzip-compressed (no name or time in
+# the header): the raw font's hinting tables contain long letter runs.
+packages/trader/assets/fonts/LiberationSans-Regular.ttf.gz
+
+[allow]
+# Public Solana program ids, sysvars and mints. Exact base58 strings of 32-88
+# characters; each allows only that exact run of characters.
+11111111111111111111111111111111
+So11111111111111111111111111111111111111112
+EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v
+TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
+TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb
+ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL
+ComputeBudget111111111111111111111111111111
+MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
+JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4
+SysvarRent111111111111111111111111111111111
+# Public genesis hashes (mainnet-beta, devnet), pinned in the vault client.
+5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
+EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
+SysvarC1ock11111111111111111111111111111111
+# Public token mints used by the trader's default markets and tests: JUP,
+# cbBTC, BONK, JTO, Wormhole WETH, Wormhole WBTC
+JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN
+cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij
+DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263
+jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL
+7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs
+3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh
+# Public program ids and program-derived authorities: Raydium AMM v4, its
+# authority, the Raydium CPMM authority, Serum DEX v3
+675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8
+5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1
+GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL
+9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin
+# Not addresses: base58-looking runs inside the full commit SHAs that pin
+# GitHub Actions in .github/workflows (actions/setup-node v7.1.0).
+949feb2413d6458794dcd2491c4babbbce
+# Vault program: the secp256r1 verifier, the instructions sysvar, the
+# upgradeable loader and the lookup-table program; mints used by its
+# mainnet-fork tests: WIF, a pump.fun Token-2022 token, PYUSD
+Secp256r1SigVerify1111111111111111111111111
+Sysvar1nstructions1111111111111111111111111
+BPFLoaderUpgradeab1e11111111111111111111111
+EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm
+GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump
+2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo
+AddressLookupTab1e1111111111111111111111111
+# Genesis hashes of Solana mainnet, devnet and testnet (the approval page
+# names networks by them)
+5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
+EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
+4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY

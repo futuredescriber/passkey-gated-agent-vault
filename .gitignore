@@ -1,0 +1,13 @@
+node_modules/
+dist/
+target/
+.worktrees/
+__pycache__/
+.venv/
+*.db
+.env*
+# Example environment files hold field names and placeholders only; they are tracked (and leak-gated).
+!.env.example
+!*.env.example
+test-ledger/
+.local/

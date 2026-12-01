@@ -1,0 +1,45 @@
+{
+  "about": "Real WebAuthn output from Chromium 159 (Chrome Headless Shell 159.0.8154.6, CDP virtual authenticator: ctap2, internal, resident key, user verification), page served at http://localhost:47801. Captured by the approval-page spike. Hex is lowercase, in groups of 8 characters separated by spaces (remove the spaces before decoding); clientDataJSON strings are the exact bytes (UTF-8, no trailing newline).",
+  "rpId": "localhost",
+  "origin": "http://localhost:47801",
+  "sets": [
+    {
+      "name": "low-S assertion with crossOrigin false",
+      "registrationAuthenticatorData": "49960de5 880e8c68 7434170f 6476605b 8fe4aeb9 a28632c7 995cf3ba 831d9763 45000000 01010203 04050607 08010203 04050607 08002019 94894699 045dcc7b cfd5c5e3 8bba6ba5 cae7eda6 29a7b012 9a8db4ea cbd0a3a5 01020326 20012158 20ee5ff3 35a405fe 93609185 2ff0e981 94e4eba4 61fe939a cda7c140 07ed52be 45225820 e7ca5abe 9cfb5d2e 97c7f94b 3fdd9325 e4b328cb 56ae11bd e1626b4d 76e0d1f8",
+      "registrationClientDataJSON": "{\"type\":\"webauthn.create\",\"challenge\":\"PBE388OKOXItgfrpUtSmJahiYTAId58i0bRGb3Co6vY\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":false}",
+      "authenticatorData": "49960de5 880e8c68 7434170f 6476605b 8fe4aeb9 a28632c7 995cf3ba 831d9763 05000000 02",
+      "clientDataJSON": "{\"type\":\"webauthn.get\",\"challenge\":\"r0LtLIZnHOnFyjDPQF6Vf7sN50XBQz9E09F_ib4rZoc\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":false}",
+      "signatureDer": "30450221 009b5bec 98e57557 b2c398b5 b309c769 69599397 6feefe5a 395ebe73 62be9c2f 0b022018 5d0fe592 09b88ca0 0b7654a8 1df5cb39 86b6b702 19fbd158 5a0f1186 18a222"
+    },
+    {
+      "name": "high-S assertion with crossOrigin false",
+      "registrationAuthenticatorData": "49960de5 880e8c68 7434170f 6476605b 8fe4aeb9 a28632c7 995cf3ba 831d9763 45000000 01010203 04050607 08010203 04050607 08002019 134ccbad 6ddb691d fac21905 b45ebcb0 8e9bcc57 602354c5 23f9fa4a df9d40a5 01020326 20012158 206212fc eb2d2914 362002e0 bb5d78b8 4f8d5278 85783687 791174db 2cfc7d44 af225820 682932a2 8fa943bd d9698e74 4d4b01b0 81f08485 c308a027 f99a50e5 c0f57db5",
+      "registrationClientDataJSON": "{\"type\":\"webauthn.create\",\"challenge\":\"CwaanVb18sNCgnUAgvWulNsN15cbTnB8IObLrUkAsqk\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":false}",
+      "authenticatorData": "49960de5 880e8c68 7434170f 6476605b 8fe4aeb9 a28632c7 995cf3ba 831d9763 05000000 02",
+      "clientDataJSON": "{\"type\":\"webauthn.get\",\"challenge\":\"7Rr4aEYrNWOmxrXfLdGrk67nXtaxO9G9GRI1NUERw0U\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":false}",
+      "signatureDer": "30460221 00bac5fd 7d61b5cb 2c5565af 8fb43b21 575e33fc cd7fcf43 5d3cfeb3 87befa0f 5a022100 937b59f6 d4f2b15a 66eba929 c4b61563 d165cbb4 690c7189 af50db9e 1f32d432"
+    }
+  ],
+  "clientDataOnly": [
+    {
+      "name": "assertion inside a cross-origin frame (crossOrigin true, topOrigin)",
+      "accept": false,
+      "clientDataJSON": "{\"type\":\"webauthn.get\",\"challenge\":\"jExsrXHwDO55UNBBngnkYZxF5Kt-gE1HAyxuQa-bN6E\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":true,\"topOrigin\":\"http://localhost:47803\"}"
+    },
+    {
+      "name": "assertion inside a cross-origin frame, second capture",
+      "accept": false,
+      "clientDataJSON": "{\"type\":\"webauthn.get\",\"challenge\":\"PQFevvsOO0PdHVovGAWLSkgFq-88XcvAc4ZTFeFJ2GQ\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":true,\"topOrigin\":\"http://localhost:47803\"}"
+    },
+    {
+      "name": "assertion with Chrome random extra key",
+      "accept": true,
+      "clientDataJSON": "{\"type\":\"webauthn.get\",\"challenge\":\"19LWH40yJ6EJ5NQgCy1vRrHDyPaua-4RPYdrbjkCvos\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":false,\"other_keys_can_be_added_here\":\"do not compare clientDataJSON against a template. See https://goo.gl/yabPex\"}"
+    },
+    {
+      "name": "registration (webauthn.create)",
+      "accept": false,
+      "clientDataJSON": "{\"type\":\"webauthn.create\",\"challenge\":\"PBE388OKOXItgfrpUtSmJahiYTAId58i0bRGb3Co6vY\",\"origin\":\"http://localhost:47801\",\"crossOrigin\":false}"
+    }
+  ]
+}

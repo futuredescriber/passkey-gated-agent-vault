@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Vault setup</title>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="setup.js"></script>
+</head>
+<body data-state="loading">
+<main>
+<h1>Vault setup</h1>
+<noscript><p>This page needs JavaScript.</p></noscript>
+<p id="loading" role="status"></p>
+
+<section id="error" hidden>
+  <h2>Stopped</h2>
+  <p id="error-text" role="alert"></p>
+  <div id="error-said"></div>
+</section>
+
+<section id="start" hidden>
+  <p>This page creates passkeys and sets up vaults. Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
+  <p><a class="button" href="#do=enrol">Create a passkey on this page</a></p>
+</section>
+
+<section id="enrol" hidden>
+  <h2>Create a passkey for this page</h2>
+  <p>The passkey will be bound to this page address:</p>
+  <p id="enrol-origin" class="addr big"></p>
+  <p>It can approve only on exactly this address (this setup page and the approval page next to it). A copy of the pages at any other address cannot use it.</p>
+  <button id="enrol-go" type="button">Create passkey</button>
+  <p id="enrol-status" role="status"></p>
+  <div id="enrol-done" hidden>
+    <p>Passkey created. Give this enrolment code to whoever sets up your vault. It holds only the passkey's public key and this page address; it is not secret.</p>
+    <p id="enrol-code" class="addr code"></p>
+    <button id="enrol-copy" type="button">Copy the code</button>
+    <p id="enrol-key" class="small"></p>
+  </div>
+</section>
+
+<section id="draft" hidden>
+  <p class="banner danger">⚠ NEW VAULT: STEP 1, CREATE THE DRAFT</p>
+  <p class="sentence">Step 1: write this configuration on Solana. Next, each passkey activates it on its own device.</p>
+  <p class="warn">Send nothing to this vault yet. In a draft nothing can move funds, and if no passkey ever activates they stay there for good. Once one passkey has activated, it can withdraw or exit to the configured destinations, and the recovery key can start a delayed exit, while proposals and settings changes wait for every passkey. The destinations are whatever this link wrote.</p>
+  <ul id="draft-warnings" class="warnings" hidden></ul>
+  <h2>The configuration</h2>
+  <ol id="draft-config" class="config"></ol>
+  <h2>Read from Solana now</h2>
+  <ul id="draft-facts" class="facts"></ul>
+  <h2>Fee</h2>
+  <div id="draft-fee"></div>
+  <button id="draft-go" type="button" disabled>Create the draft</button>
+  <p id="draft-status" role="status"></p>
+</section>
+
+<section id="action" hidden>
+  <p id="banner" class="banner"></p>
+  <p id="sentence" class="sentence"></p>
+  <p id="consequence" class="consequence" hidden></p>
+  <p id="price" hidden></p>
+  <div id="choose" hidden></div>
+  <ul id="warnings" class="warnings" hidden></ul>
+  <ol id="config" class="config" hidden></ol>
+  <p class="small">A <span class="label">dotted underline</span> marks a name from this page's own list or a value read from Solana: it is not part of what you sign.</p>
+  <h2>Read from Solana now (not part of what you sign)</h2>
+  <ul id="facts" class="facts"></ul>
+  <details>
+    <summary>Also part of what you sign</summary>
+    <dl id="signed"></dl>
+  </details>
+  <h2>Fee</h2>
+  <div id="fee"></div>
+  <div id="step2" hidden>
+    <label for="confirm">To continue, type <strong id="word"></strong> below.</label>
+    <input id="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false">
+  </div>
+  <button id="go" type="button" disabled>Activate with passkey</button>
+  <p id="status" role="status"></p>
+  <div id="after"></div>
+</section>
+
+<section id="deposit" hidden></section>
+<p id="where" class="small"></p>
+</main>
+</body>
+</html>

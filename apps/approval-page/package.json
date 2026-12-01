@@ -1,0 +1,16 @@
+{
+  "name": "approval-page",
+  "private": true,
+  "type": "module",
+  "description": "The vault's approval page: a static page (site/) and its tests. The page itself has no dependencies; Playwright is for the end-to-end tests only.",
+  "scripts": {
+    "test": "TZ=UTC node --test test/unit/*.test.mjs",
+    "test:e2e": "test/e2e/run.sh",
+    "hashes": "node scripts/page.mjs hashes",
+    "check": "node scripts/page.mjs check",
+    "copy": "node scripts/page.mjs copy"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}

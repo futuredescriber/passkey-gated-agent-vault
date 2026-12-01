@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Runs the leak gate in history mode over the commits being pushed.
+. "$(dirname "$0")/leak-gate-env.sh"
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac   # branch deletion
+  case "$remote_sha" in
+    # Commits already on any remote ref were scanned when they were first pushed.
+    *[!0]*) bash "$leak_gate" --history "$local_sha" --not "$remote_sha" --remotes || status=1 ;;
+    *) bash "$leak_gate" --history "$local_sha" --not --remotes || status=1 ;;
+  esac
+done
+exit "$status"

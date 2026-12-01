@@ -1,0 +1,12 @@
+{
+  "name": "@agent-vault/vault-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Instruction builders, passkey message hashing and account decoding for the vault program. No dependencies.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": { ".": "./src/index.js" },
+  "files": ["src/"],
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

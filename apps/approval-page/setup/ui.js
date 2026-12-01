@@ -1,0 +1,386 @@
+// Screen helpers shared by the approval page and the setup page: text-only
+// DOM building, refusals, failures in words, loading a vault, the fee key,
+// and `runAction`, which shows one passkey action and runs it.
+
+import * as V from './vault-client/index.js';
+import * as N from './chain.js';
+import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
+import { clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
+
+const T_group = (n) => groupDigits(String(n));
+
+const CLOCK = 'SysvarC1ock11111111111111111111111111111111';
+export const $ = (id) => document.getElementById(id);
+export const setState = (s) => {
+  document.body.dataset.state = s;
+};
+
+/** A refusal shown to the owner in place of the action. */
+export class Stop extends Error {
+  constructor(message, state = 'error', said = null) {
+    super(message);
+    this.state = state;
+    this.said = said;
+  }
+}
+
+// ---------------------------------------------------------------- DOM (text only, never HTML strings)
+
+export function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...children.flat());
+  return e;
+}
+export const partNodes = (parts) => parts.map((p) => (typeof p === 'string' || p instanceof Node ? p : el('span', { class: 'label' }, p.label)));
+export const li = (parts, attrs = {}) => el('li', attrs, ...partNodes(Array.isArray(parts) ? parts : [parts]));
+export const status = (msg) => {
+  $('status').replaceChildren(...(typeof msg === 'string' ? [msg] : msg));
+};
+
+/** Text from outside (the endpoint, the link), in a box that says where it came from. */
+export const outsideBox = (source, said) =>
+  el('div', { class: 'outside' }, el('p', { class: 'small' }, `${source} (not this page's words; shown as plain text, shortened, unusual characters escaped):`), el('pre', {}, clean(said)));
+
+export function show(...ids) {
+  for (const s of document.querySelectorAll('main > section')) s.hidden = !ids.includes(s.id);
+}
+
+export function stop(message, state = 'error', said = null) {
+  show('error');
+  $('error-text').textContent = message;
+  $('error-said').replaceChildren(...(said ? [outsideBox('The network endpoint said', said)] : []));
+  setState(state);
+}
+
+export function showWhere() {
+  $('where').textContent = `This page: ${location.origin}, version ${VERSION}. Vault program: ${PROGRAM_ID}.`;
+}
+
+/** What went wrong with the network endpoint, in words, with what the owner can do. */
+export function failureText(e, rpc) {
+  const where = rpc ? `The network endpoint ${clean(rpcOrigin(rpc), 120)}` : 'The network endpoint';
+  const advice = ' Check the link, or open this page without a link (its start screen) and type another endpoint.';
+  if (e instanceof N.RpcError) {
+    const what = {
+      timeout: `${where} did not answer within ${N.RPC_TIMEOUT_MS / 1000} seconds.`,
+      unreachable: `${where} could not be reached (offline, refused, or it does not allow this page).`,
+      status: `${where} answered with HTTP status ${e.code}.`,
+      'too-large': `${where} sent an answer far larger than any real one. Stopped reading it.`,
+      malformed: `${where} sent an answer this page cannot read.`,
+      error: `${where} returned an error${e.code === null ? '' : ` (code ${e.code})`}.`,
+    }[e.kind] ?? `${where} failed.`;
+    return { message: what + advice, said: e.said };
+  }
+  return { message: `Something went wrong in this page (${clean(e?.name ?? 'error', 40)}). Reload it and try again.`, said: null };
+}
+
+export function fail(e, rpc) {
+  if (e instanceof Stop) return stop(e.message, e.state, e.said);
+  const { message, said } = failureText(e, rpc);
+  stop(message, 'failed', said);
+}
+
+// ---------------------------------------------------------------- the vault as read from Solana
+
+/** The vault as the program would see it now: a matured recovery exit is in effect (`refresh_exit`). */
+function refreshExit(v, now) {
+  if (v.exiting || v.recoveryExitAt === 0n || now < Number(v.recoveryExitAt)) return v;
+  return { ...v, exiting: true, exitDestination: v.recoveryExitDestination, recoveryExitAt: 0n, proposal: { ...v.proposal, state: V.PROPOSAL_STATE.none } };
+}
+
+export async function loadVault(rpc, address) {
+  const genesis = await N.genesisHash(rpc);
+  checkNetwork(genesis);
+  const [acc, prog, progData, clock] = await N.getAccounts(rpc, [address, PROGRAM_ID, V.programDataAddress(PROGRAM_ID), CLOCK]);
+  if (!acc || (acc.owner === V.SYSTEM_PROGRAM && acc.data.length === 0)) throw new Stop('There is no vault at this address on this network.');
+  if (acc.owner !== PROGRAM_ID) throw new Stop("This address is not a vault of this page's program.");
+  let v;
+  try {
+    v = V.decodeVault(acc.data);
+  } catch {
+    throw new Stop('This address does not hold a vault.');
+  }
+  if (!clock || clock.data.length < 40) throw new N.RpcError('malformed', { method: 'getMultipleAccounts' });
+  if (V.toAddress(v.network) !== genesis) {
+    throw new Stop(`This network endpoint serves a different network (genesis hash ${genesis}) from the one this vault was created for (${V.toAddress(v.network)}). Use an endpoint of the vault's network.`, 'wrong-network');
+  }
+  const now = Number(V.readI64(clock.data, 32));
+  return { address, v: refreshExit(v, now), genesis, program: N.programState(PROGRAM_ID, prog, progData), now };
+}
+
+/** Stops unless the endpoint serves the one network this page's program id is pinned to. */
+export function checkNetwork(genesis) {
+  const pinned = DEPLOYMENTS[PROGRAM_ID];
+  if (genesis !== pinned) {
+    throw new Stop(`This network endpoint is not the network this vault lives on. It serves genesis hash ${genesis}; this page's vault program lives only on ${NETWORKS[pinned] ?? 'the network with genesis hash'} ${pinned}. Use an endpoint of that network.`, 'wrong-network');
+  }
+}
+
+export function programLine(p) {
+  if (p.state === 'final') return ['Read from this endpoint, not proven: the vault program is locked (no upgrade authority). Confirm it once on an explorer or a second endpoint.'];
+  if (p.state === 'upgradeable') return [`WARNING (read from Solana): the vault program is not locked; key ${p.upgradeAuthority} can still change it.`];
+  return [`WARNING: this page could not confirm that the vault program is locked (${clean(p.reason ?? 'unknown', 120)}). Treat it as changeable.`];
+}
+
+// ---------------------------------------------------------------- the fee key
+
+/** The fee key: from the link, or pasted. It pays fees and grants nothing. */
+export function renderFee(box, rpc, wallet, update) {
+  const grants = 'It pays the network fee only; it cannot approve or move anything.';
+  async function showKey(from) {
+    const [acc] = await N.getAccounts(rpc, [wallet.key.address]);
+    const sol = acc ? `${Number(acc.lamports) / 1e9}`.slice(0, 12) : '0';
+    box.replaceChildren(el('p', {}, `Fee payer (${from}): `, el('span', { class: 'addr' }, wallet.key.address), `, holding ${sol} SOL (read from Solana). ${grants}`));
+    update();
+  }
+  if (wallet.key) return showKey('from the link');
+  const input = el('textarea', { id: 'fee-key', rows: '3', autocomplete: 'off', spellcheck: 'false' });
+  const use = el('button', { id: 'fee-use', type: 'button' }, 'Use this fee key');
+  const msg = el('p', { id: 'fee-msg' });
+  use.addEventListener('click', async () => {
+    try {
+      wallet.key = await N.importFeeKey(N.parseFeeKey(input.value));
+      input.value = '';
+      await showKey('pasted, kept only in this page until you close it');
+    } catch {
+      msg.textContent = 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.';
+    }
+  });
+  box.replaceChildren(
+    el('label', { for: 'fee-key' }, 'This link carries no fee key. Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
+    input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),
+  );
+  update();
+}
+
+// ---------------------------------------------------------------- one passkey action
+
+const REFRESH_MS = 60_000;
+const VALIDITY_SECS = 600;
+
+/**
+ * Shows one passkey action and runs it. Everything that needs the network
+ * happens before the button is enabled; the tap calls WebAuthn at once with
+ * options prepared beforehand (Safari requires the call within the tap).
+ * `spec`:
+ *   verb                          the button's words
+ *   load()                        chain state; throws Stop if the action cannot go ahead
+ *   payload(state)                the bytes the passkey signs (besides the fixed fields)
+ *   describe(state, payload)      the words, from the payload only
+ *   signed(state)                 other signed values to list
+ *   facts(state, d)               context read from Solana (not signed)
+ *   passkeys(state)               enrolled passkeys, in the order the program indexes them
+ *   kind(state)                   the message kind (default: describe(...).kind)
+ *   build(state, approval, fee)   -> { pre, ix }
+ *   after(rpc, state, fee)        what happened, in words
+ *   choose(state, rerender, update), ready(state)   optional
+ */
+export async function runAction({ rpc, feeKey }, spec) {
+  const wallet = { key: feeKey };
+  let state;
+  let payload;
+  let d;
+  let prepared = null;
+  let busy = false;
+  const typed = () => !d.danger || $('confirm').value.trim().toUpperCase() === d.confirmWord;
+  const ready = () => Boolean(wallet.key && prepared && !busy && (!spec.ready || spec.ready(state)) && typed());
+  const update = () => {
+    $('go').disabled = !ready();
+  };
+
+  /** The challenge for the current state and payload (no network). */
+  function arm() {
+    const expiresAt = state.now + VALIDITY_SECS;
+    const kind = spec.kind ? spec.kind(state) : d.kind;
+    prepared = {
+      expiresAt, payload,
+      counter: state.v.actionCounter,
+      challenge: V.actionChallenge({ programId: PROGRAM_ID, vaultAddress: state.address, vault: state.v, kind, expiresAt, payload, genesisHash: state.genesis, deployments: DEPLOYMENTS }),
+    };
+    $('valid-until').textContent = `${utcTime(expiresAt, state.now)} (renewed every minute while this screen is open)`;
+    update();
+  }
+
+  function render() {
+    payload = spec.payload(state);
+    d = spec.describe(state, payload);
+    document.body.classList.toggle('danger', d.danger);
+    $('banner').className = d.danger ? 'banner danger' : 'banner';
+    $('banner').textContent = d.danger ? `⚠ ${d.banner}` : d.banner;
+    $('sentence').replaceChildren(...partNodes(d.sentence));
+    $('consequence').hidden = !d.consequence;
+    if (d.consequence) $('consequence').replaceChildren(...partNodes(d.consequence));
+    $('config').hidden = !d.lines;
+    if (d.lines) $('config').replaceChildren(...d.lines.map((l) => li(l)));
+    $('signed').replaceChildren(
+      ...spec.signed(state).flatMap(([k, val]) => [el('dt', {}, k), el('dd', {}, ...partNodes(Array.isArray(val) ? val : [val]))]),
+      el('dt', {}, 'Valid until'), el('dd', { id: 'valid-until' }, ''),
+    );
+    $('warnings').hidden = !d.warnings.length;
+    $('warnings').replaceChildren(...d.warnings.map((w) => li(w)));
+    const facts = spec.facts(state, d);
+    const isWarning = (f) => text(f).startsWith('WARNING');
+    $('facts').replaceChildren(...[...facts.filter(isWarning), ...facts.filter((f) => !isWarning(f))].map((f) => li(f, isWarning(f) ? { class: 'warn' } : {})));
+    const price = spec.price?.(state, d);
+    $('price').hidden = !price;
+    if (price) $('price').replaceChildren(...partNodes(price));
+    $('step2').hidden = !d.danger;
+    $('word').textContent = d.confirmWord ?? '';
+    $('go').textContent = spec.verb;
+    arm();
+  }
+
+  /** Reads the vault again; stops if what is shown no longer matches Solana. */
+  async function refresh() {
+    let fresh;
+    try {
+      fresh = await spec.load();
+    } catch (e) {
+      if (e instanceof Stop) throw e;
+      // One failed re-read keeps the last verified screen; the button waits for a good one.
+      prepared = null;
+      update();
+      status('Could not re-check the vault just now (the network endpoint did not answer properly); retrying. The button stays off until a re-check succeeds.');
+      setTimeout(again, 10_000);
+      return;
+    }
+    if (!V.equalBytes(spec.payload(fresh), payload)) throw new Stop('What this page showed has changed on Solana since you opened it. Open the link again and review it.', 'changed');
+    const moved = fresh.v.actionCounter !== state.v.actionCounter;
+    state = fresh;
+    render();
+    // Another passkey action, an applied add-passkey change or a recovery exit moves the vault's
+    // action counter: the passkey must sign the new one, so the prepared message is rebuilt.
+    status(moved ? 'The vault changed on Solana since this screen opened (its action number moved); what you would sign was prepared again. Read it once more before you tap.' : '');
+  }
+
+  setState('loading');
+  state = await spec.load();
+  show('action', ...(spec.alsoShow ?? []));
+  if (spec.choose) spec.choose(state, render, update);
+  render();
+  renderFee($('fee'), rpc, wallet, update);
+  $('confirm').addEventListener('input', update);
+  // Re-read while the screen is open (every minute, and whenever it comes back into view), so a
+  // change on Solana, such as another tab's approval, shows before the tap rather than after it.
+  function again() {
+    if (!busy) refresh().catch((e) => {
+      clearInterval(timer);
+      fail(e, rpc.url);
+    });
+  }
+  const timer = setInterval(again, REFRESH_MS);
+  addEventListener('focus', again);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && again());
+  setState('ready');
+
+  $('go').addEventListener('click', () => {
+    if (!ready()) return;
+    busy = true;
+    update();
+    const p = prepared;
+    setState('passkey');
+    status('Waiting for your passkey…');
+    // Nothing asynchronous between the tap and this call.
+    const asking = navigator.credentials.get({ publicKey: { challenge: p.challenge, userVerification: 'required', timeout: 120_000 } });
+    finish(asking, p).catch((e) => {
+      clearInterval(timer);
+      fail(e, rpc.url);
+    });
+  });
+
+  async function finish(asking, p) {
+    let cred;
+    try {
+      cred = await asking;
+    } catch {
+      busy = false;
+      status('You cancelled, or the passkey timed out. Nothing was sent.');
+      setState('ready');
+      return update();
+    }
+    setState('checking');
+    status('Checking the vault again…');
+    const fresh = await spec.load();
+    if (!V.equalBytes(spec.payload(fresh), p.payload) || fresh.v.actionCounter !== p.counter) {
+      throw new Stop('The vault changed on Solana while you were signing (another approval may have landed). Nothing was sent. Open the link again.', 'changed');
+    }
+    const authData = new Uint8Array(cred.response.authenticatorData);
+    const clientDataJSON = new Uint8Array(cred.response.clientDataJSON);
+    const signature = V.derToRawLowS(new Uint8Array(cred.response.signature));
+    const message = V.concat(authData, V.sha256(clientDataJSON));
+    // Which enrolled passkey signed: checked here, so a wrong passkey is reported in words and nothing is sent.
+    const keys = spec.passkeys(fresh);
+    let signer = -1;
+    for (let i = 0; i < keys.length && signer < 0; i++) {
+      const k = keys[i];
+      if (k.origin === location.origin && V.equalBytes(k.rpIdHash, authData.subarray(0, 32)) && (await N.verifyP256(k.pubkey, signature, message))) signer = i;
+    }
+    if (signer < 0) throw new Stop('This passkey is not enrolled in this vault for this page address. Nothing was sent.', 'not-enrolled');
+    if (spec.check) spec.check(fresh, keys[signer]);
+    const { pre = [], ix } = spec.build(fresh, { signer, expiresAt: p.expiresAt, clientDataJSON }, wallet.key, keys[signer]);
+    const precompile = V.secp256r1Instruction({ publicKey: keys[signer].pubkey, signature, message });
+    setState('sending');
+    status('Sending to Solana…');
+    const r = await N.submit(rpc, wallet.key, [...pre, precompile, ix]);
+    if (r.tooLarge) {
+      // Checked here, before sending: browsers sometimes add optional fields to the passkey's answer.
+      busy = false;
+      status(`Too long by a few bytes (${r.tooLarge}, over Solana's limit of 1,232; your browser added optional fields). Nothing was sent. Tap again to sign once more.`);
+      setState('retry');
+      return update();
+    }
+    clearInterval(timer);
+    document.body.dataset.tx = r.signature ?? '';
+    await settle(r, p, fresh, { precompileIndex: pre.length, vaultIndex: pre.length + 1 });
+  }
+
+  /**
+   * What happened, decided only by reading the vault again: done (the vault
+   * changed as this action changes it), not done (it can no longer happen),
+   * or unknown. The endpoint's own report is shown only in the labelled box.
+   */
+  async function settle(r, p, before, where) {
+    const reported = r.reported === 'confirmed' ? 'reports that Solana accepted it' : r.reported === 'error' ? `reports that ${N.explainError(r.err, where)}` : 'gave no clear answer';
+    const box = r.said ? [outsideBox('The network endpoint said', r.said)] : [];
+    // Read the vault a few times: a transaction can land a moment after the endpoint's reply.
+    const test = spec.landed ?? ((a, b) => a.v.actionCounter > b.v.actionCounter);
+    let after = null;
+    let landed = false;
+    for (let i = 0; i < 6 && !landed; i++) {
+      if (i) await new Promise((res) => setTimeout(res, 1500));
+      try {
+        after = await loadVault(rpc, before.address);
+        landed = await test(after, before);
+        if (!landed && after.v.actionCounter !== p.counter) break;
+      } catch {
+        after = null;
+      }
+    }
+    if (landed) {
+      $('after').replaceChildren();
+      const words = await spec.after(rpc, after, wallet.key, before);
+      status(`Done — confirmed on Solana (read through the network endpoint): ${words}`);
+      $('after').prepend(...box);
+      return setState('done');
+    }
+    if (after && after.v.actionCounter !== p.counter) {
+      status(`Not done — confirmed on Solana: the vault's action number moved on without this action, so this signature can no longer be used. The network endpoint ${reported}. Open the link again if you still want this.`);
+      $('after').replaceChildren(...box);
+      return setState('not-done');
+    }
+    if (after && after.now > p.expiresAt) {
+      status(`Not done — confirmed on Solana that nothing changed: this signature expired at ${utcTime(p.expiresAt, after.now)} unused. The network endpoint ${reported}. Open the link again if you still want this.`);
+      $('after').replaceChildren(...box);
+      return setState('not-done');
+    }
+    status(`Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt, before.now)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
+    const check = el('button', { id: 'check-again', type: 'button' }, 'Check again');
+    check.addEventListener('click', () => {
+      check.disabled = true;
+      settle(r, p, before, where).catch((e) => fail(e, rpc.url));
+    });
+    $('after').replaceChildren(check, ...box);
+    setState('unknown');
+  }
+}

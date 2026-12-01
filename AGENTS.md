@@ -1,0 +1,53 @@
+# Working in this repository
+
+This repository is pre-release and private. "Agent vault" is a placeholder
+name. It is meant to become public, so everything committed here, including
+commit messages, author names and emails, and old revisions, must be safe to
+publish.
+
+## What it is
+
+A Solana vault that any AI trading agent can plug into. The vault does not
+exist until its owner sends to its address: a helper reads who sent that
+first transfer and opens the vault, and the owner's passkey confirms the
+wallet and approves every trade. Agents can propose and execute approved
+trades, but not approve them. Keep trading strategies and analysts out of
+this repository.
+
+## Rules
+
+- Never change the GitHub repository's visibility. It stays private until the
+  owner decides otherwise.
+- Fresh history only. Code arrives as cleaned copies: never copy `.git` data,
+  merge, or cherry-pick from another repository.
+- Nothing personal: no owner names, local account names, assistant names,
+  hostnames, chat or user ids, personal wallet addresses, `/Users/<name>`
+  paths, secrets or tokens, or private plans and reviews.
+- Commit with a GitHub noreply email, and with `TZ=UTC` set.
+- Never commit key files. Throwaway devnet keys live outside the repository.
+- Keep to the scope the owner has approved; ask before adding a feature.
+- Every commit message ends with the committing agent's trailer.
+
+## Limits for agents
+
+- Local networks and Solana devnet only: throwaway keys, fake funds. No
+  mainnet transactions and no real money. Creating an Internet Computer
+  canister, buying cycles, or hosting a page publicly each needs the owner's
+  approval first.
+- The inherited program still accepts settings changes on vaults made with
+  `create_vault`, which allows the two-delay theft. It must never hold real
+  money, and nothing is locked yet.
+- No `sudo`, no system services, no one's API keys. Do not read `.env` or key
+  files other than this project's own throwaway test keys. Toolchains may be
+  installed in user space from their official sources.
+- Report what was not tested. Never call anything here safe or audited.
+
+## Leak gate
+
+- Once per clone: `git config core.hooksPath .githooks`. The hooks check
+  staged content, the commit identity, messages and pushed history, and also
+  load `~/.config/agent-vault/leak-patterns-private.txt` when it exists. That
+  file is never committed.
+- Run `scripts/leak-gate.sh` and `scripts/leak-gate.sh --history` before
+  pushing. Never weaken a pattern to get a commit through, and never use
+  `--no-verify`.

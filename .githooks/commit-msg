@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Runs the leak gate over the commit message.
+. "$(dirname "$0")/leak-gate-env.sh"
+exec bash "$leak_gate" --message "$1"

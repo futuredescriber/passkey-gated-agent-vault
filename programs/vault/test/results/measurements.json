@@ -1,0 +1,157 @@
+{
+ "date": "2026-11-30T15:52:55.083Z",
+ "programBytes": 92312,
+ "vaultAccountBytes": 7028,
+ "rows": [
+  {
+   "instruction": "create_vault (2 passkeys, 3 sleeves, 1 destination; unsigned)",
+   "bytes": 706,
+   "cu": 15340,
+   "note": "create only"
+  },
+  {
+   "instruction": "activate (first starting passkey)",
+   "bytes": 761,
+   "cu": 5715,
+   "note": "precompile + activate"
+  },
+  {
+   "instruction": "activate (last starting passkey: the vault becomes active)",
+   "bytes": 762,
+   "cu": 5625,
+   "note": "precompile + activate"
+  },
+  {
+   "instruction": "record_proposal",
+   "bytes": 395,
+   "cu": 2331,
+   "note": ""
+  },
+  {
+   "instruction": "cancel_proposal",
+   "bytes": 302,
+   "cu": 1915,
+   "note": ""
+  },
+  {
+   "instruction": "approve",
+   "bytes": 600,
+   "cu": 3262,
+   "note": "precompile + approve"
+  },
+  {
+   "instruction": "begin_swap + one token transfer + finish_swap (buy)",
+   "bytes": 524,
+   "cu": 22975,
+   "note": "the stand-in route is one SPL transfer (~4,600 CU)"
+  },
+  {
+   "instruction": "approve + begin + route + finish in one transaction",
+   "bytes": 892,
+   "cu": 26142,
+   "note": ""
+  },
+  {
+   "instruction": "begin_swap + one token transfer + finish_swap (sell)",
+   "bytes": 524,
+   "cu": 22883,
+   "note": ""
+  },
+  {
+   "instruction": "execute_move",
+   "bytes": 403,
+   "cu": 14527,
+   "note": ""
+  },
+  {
+   "instruction": "withdraw",
+   "bytes": 805,
+   "cu": 11139,
+   "note": "precompile + withdraw"
+  },
+  {
+   "instruction": "start_change (delayed: add destination)",
+   "bytes": 763,
+   "cu": 3394,
+   "note": ""
+  },
+  {
+   "instruction": "cancel_change",
+   "bytes": 608,
+   "cu": 3284,
+   "note": ""
+  },
+  {
+   "instruction": "start_change (immediate: lower caps)",
+   "bytes": 763,
+   "cu": 3641,
+   "note": ""
+  },
+  {
+   "instruction": "apply_change (add passkey)",
+   "bytes": 213,
+   "cu": 3163,
+   "note": ""
+  },
+  {
+   "instruction": "wrap_sol",
+   "bytes": 338,
+   "cu": 9062,
+   "note": ""
+  },
+  {
+   "instruction": "recovery_cancel_change",
+   "bytes": 310,
+   "cu": 1951,
+   "note": ""
+  },
+  {
+   "instruction": "start_recovery_exit",
+   "bytes": 334,
+   "cu": 2014,
+   "note": ""
+  },
+  {
+   "instruction": "cancel_recovery_exit",
+   "bytes": 600,
+   "cu": 3140,
+   "note": ""
+  },
+  {
+   "instruction": "lock_down",
+   "bytes": 600,
+   "cu": 3128,
+   "note": ""
+  },
+  {
+   "instruction": "recovery_lock_down",
+   "bytes": 302,
+   "cu": 1939,
+   "note": ""
+  },
+  {
+   "instruction": "exit",
+   "bytes": 632,
+   "cu": 3262,
+   "note": ""
+  },
+  {
+   "instruction": "sweep (token account, transfer + close)",
+   "bytes": 405,
+   "cu": 7955,
+   "note": ""
+  },
+  {
+   "instruction": "sweep (wrapped SOL, unwrap by close)",
+   "bytes": 405,
+   "cu": 5074,
+   "note": ""
+  },
+  {
+   "instruction": "sweep_sol",
+   "bytes": 305,
+   "cu": 4782,
+   "note": ""
+  }
+ ]
+}

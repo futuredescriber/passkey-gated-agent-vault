@@ -1,0 +1,16 @@
+{
+  "name": "vault-program-tests",
+  "private": true,
+  "type": "module",
+  "description": "Instruction-level tests of the vault program in LiteSVM (real secp256r1 precompile, real SPL Token / Token-2022 / ATA programs).",
+  "scripts": {
+    "test": "node --test --test-concurrency=1 *.test.mjs",
+    "test:validator": "./validator/run.sh",
+    "test:fork": "node fork/fork.mjs",
+    "measure": "node measure.mjs"
+  },
+  "devDependencies": {
+    "litesvm": "1.6.2",
+    "@solana/kit": "8.6.0"
+  }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "evil_relay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test-only attacker program: relays any call it is given, claiming any signer it likes"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pinocchio = { version = "=0.12.0", default-features = false, features = ["cpi"] }
+
+[profile.release]
+overflow-checks = true
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
