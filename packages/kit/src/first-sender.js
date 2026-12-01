@@ -7,9 +7,31 @@
 // gives "unknown", never a guess and never "none".
 
 const SYSTEM_PROGRAM = '1'.repeat(32);
-/** System instruction numbers, as the first four bytes of the data in hex. */
+/** A System instruction's number is the first four bytes of its data, here in hex. */
+const ASSIGN = '01000000';
 const TRANSFER = '02000000';
-const TRANSFER_WITH_SEED = '0b000000';
+const CREATE_WITH_SEED = '03000000';
+/**
+ * Every System instruction this rule knows, and the places of three accounts
+ * in its list: who pays (`from`), who is paid (`to`), and whose owner or data
+ * it can change (`sets`).
+ */
+const SYSTEM_INSTRUCTIONS = {
+  '00000000': { from: 0, to: 1, sets: 1 }, // CreateAccount
+  [ASSIGN]: { sets: 0 },
+  [TRANSFER]: { from: 0, to: 1 },
+  [CREATE_WITH_SEED]: { from: 0, to: 1, sets: 1 },
+  '04000000': { sets: 0 }, // AdvanceNonceAccount
+  '05000000': { from: 0, to: 1 }, // WithdrawNonceAccount
+  '06000000': { sets: 0 }, // InitializeNonceAccount
+  '07000000': { sets: 0 }, // AuthorizeNonceAccount
+  '08000000': { sets: 0 }, // Allocate
+  '09000000': { sets: 0 }, // AllocateWithSeed
+  '0a000000': { sets: 0 }, // AssignWithSeed
+  '0b000000': { from: 0, to: 2 }, // TransferWithSeed
+  '0c000000': { sets: 0 }, // UpgradeNonceAccount
+  '0d000000': { from: 1, to: 0, sets: 0 }, // CreateAccountAllowPrefund
+};
 /** `open`'s instruction number, and where the setup starts in its data (hex characters). */
 const OPEN = '15';
 const OPEN_CREATOR = 2;
@@ -32,10 +54,19 @@ function lamports(v) {
   return n;
 }
 
-/** The u64 after the instruction number, or null if the data is too short to hold one. */
+/** The u64 that starts at this hex character of the data. Throws if the data ends before it does. */
+function u64(data, at) {
+  const hex = data.slice(at, at + 16);
+  need(hex.length === 16);
+  return BigInt(`0x${hex.match(/../g).reverse().join('')}`);
+}
+
+/** How much a System instruction that can move money moves. CreateAccountWithSeed puts a key and a seed before it. */
 function amount(data) {
-  if (data.length < 24) return null;
-  return BigInt(`0x${data.slice(8, 24).match(/../g).reverse().join('')}`);
+  if (!data.startsWith(CREATE_WITH_SEED)) return u64(data, 8);
+  const length = u64(data, 8 + 64);
+  need(length < data.length);
+  return u64(data, 8 + 64 + 16 + 2 * Number(length));
 }
 
 /** Checks one transaction's format and returns what the rule uses. */
@@ -70,16 +101,30 @@ function readAll(transactions, deposit) {
   return all.filter((r) => r.tx.succeeded);
 }
 
-/** Did this successful transaction take money out of the address? */
+/**
+ * Did this successful transaction take money out of the address? Listing the
+ * address proves nothing: anyone can list it, and some System instructions
+ * then succeed without its signature. Money left only if a System instruction
+ * paid some from it to another account, or if its balance shows it. Throws if
+ * that is not clear.
+ */
 function movedOut({ before, after, touching }, deposit) {
   let received = 0n;
-  for (const i of touching.filter((x) => x.program === SYSTEM_PROGRAM)) {
-    // The System Program takes money from an instruction's first account.
-    if (i.accounts[0] === deposit) return true;
-    const to = { [TRANSFER]: i.accounts[1], [TRANSFER_WITH_SEED]: i.accounts[2] }[i.data.slice(0, 8)];
-    if (to === deposit) received += amount(i.data) ?? 0n;
+  let out = false;
+  for (const { accounts, data } of touching.filter((i) => i.program === SYSTEM_PROGRAM)) {
+    const number = data.slice(0, 8);
+    need(Object.hasOwn(SYSTEM_INSTRUCTIONS, number));
+    const { from, to, sets } = SYSTEM_INSTRUCTIONS[number];
+    if (sets !== undefined && accounts[sets] === deposit) {
+      // Anyone can assign it to the System Program: that already owns it, so nothing
+      // changes. Extra data after the owner is allowed. Nothing else may change it.
+      need(data.startsWith(ASSIGN) && data.slice(8, 72) === '0'.repeat(64));
+    }
+    if (from === undefined || accounts[from] === accounts[to]) continue;
+    if (accounts[from] === deposit && amount(data) > 0n) out = true;
+    if (accounts[to] === deposit) received += amount(data);
   }
-  return after < before + received;
+  return out || after < before + received;
 }
 
 /** Sorts by slot, then position in the block. Throws if that does not settle the order. */
@@ -104,7 +149,7 @@ function ordinaryTransfer({ tx, before, after, touching }, deposit) {
   if (touching.length !== 1 || !tx.instructions.includes(i) || i.program !== SYSTEM_PROGRAM) return null;
   if (i.data.length !== 24 || !i.data.startsWith(TRANSFER)) return null;
   if (i.accounts[1] !== deposit || i.accounts.filter((a) => a === deposit).length !== 1) return null;
-  const sent = amount(i.data);
+  const sent = u64(i.data, 8);
   need(tx.signers.includes(i.accounts[0]) && after - before === sent);
   if (tx.version !== 'legacy' && tx.version !== 0) return null;
   return { sender: i.accounts[0], sent };
@@ -121,7 +166,9 @@ export function firstSender({ depositAddress, transactions, minimum } = {}) {
   try {
     need(typeof minimum === 'bigint' && minimum > 0n);
     const all = readAll(transactions, depositAddress);
-    if (all.some((r) => movedOut(r, depositAddress))) return { kind: 'refunded' };
+    // Every transaction is looked at first, so "unknown" wins in any input order.
+    const out = all.map((r) => movedOut(r, depositAddress));
+    if (out.includes(true)) return { kind: 'refunded' };
     const sorted = inOrder(all);
     checkNothingMissing(sorted);
     const found = sorted

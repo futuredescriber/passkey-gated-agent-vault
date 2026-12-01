@@ -65,15 +65,44 @@ four bytes of their data.
      instruction that lists the address.
 
    Then drop the failed transactions.
-2. **Refunded.** If any remaining transaction took money out, the result is
-   `refunded`. Order does not matter here. Money went out if any of these is
-   true:
-   - the balance fell;
-   - a System instruction (top-level or inner) lists the deposit address as
-     its first account, which is the one that pays;
-   - the balance rose by less than the total of the System `Transfer` (2) and
-     `TransferWithSeed` (11) instructions, top-level and inner, that paid the
-     address.
+2. **Refunded** means that money left the deposit address, whichever
+   instruction moved it. An instruction that only lists the address proves
+   nothing: anyone can list it, and some System instructions then succeed
+   without its signature. Look at every System instruction, top-level and
+   inner, that lists the address:
+   - **Number:** if it is not in the table below, or the data is too short to
+     have one, the result is `unknown`.
+   - **Owner or data:** if the account in its "changes" place is the address,
+     the result is `unknown`. There is one exception: `Assign` (1) to the
+     System Program. The System Program already owns the address, so this
+     changes nothing, and anyone can do it. The owner is bytes 4 to 35, all
+     zeros. Ignore any bytes after it, because Solana accepts them.
+   - **Payment:** skip this if the payer and the receiver are the same
+     account. If the address is the payer, the amount decides: above 0 means
+     money left, and 0 means nothing moved. If the address is the receiver,
+     add the amount to the total received. If the data is too short to hold
+     the amount, the result is `unknown`.
+
+   | Number | Instruction | Payer | Receiver | Changes |
+   |---|---|---|---|---|
+   | 0 | CreateAccount | 1st | 2nd | 2nd |
+   | 1 | Assign | | | 1st |
+   | 2 | Transfer | 1st | 2nd | |
+   | 3 | CreateAccountWithSeed | 1st | 2nd | 2nd |
+   | 4, 6, 7, 12 | nonce: Advance, Initialize, Authorize, Upgrade | | | 1st |
+   | 5 | WithdrawNonceAccount | 1st | 2nd | |
+   | 8, 9, 10 | Allocate, AllocateWithSeed, AssignWithSeed | | | 1st |
+   | 11 | TransferWithSeed | 1st | 3rd | |
+   | 13 | CreateAccountAllowPrefund | **2nd** | 1st | 1st |
+
+   The amount is a little-endian u64 right after the number. For
+   `CreateAccountWithSeed` it comes after the number, a 32-byte key, the
+   seed's length (u64) and the seed.
+
+   Money also left if the balance fell, or rose by less than the total
+   received. Check every transaction before choosing: `unknown` beats
+   `refunded` in any input order. If money left in any transaction, the
+   result is `refunded`. Order does not matter here.
 3. **Order** by slot, then position, as numbers. Two transactions in the same
    slot need known, different positions. Otherwise the result is `unknown`.
 4. **Nothing missing.** The first balance before must be 0, and each balance
@@ -100,10 +129,21 @@ four bytes of their data.
 - **Transfer data longer than 12 bytes** does not qualify, although Solana
   accepts it. It still counts as money received in step 2.
 - **Version 1 and later** do not qualify. They still count in steps 2 to 4.
-- **Lamports credited by a program**, without a System transfer, are neither
-  a transfer nor a refund. The System Program owns the deposit address, so
-  only a System instruction can take money out of it. Step 2's first and
-  third checks are there in case that ever changes.
+- **Lamports credited by a program**, or withdrawn to the address from a
+  nonce account, are neither a transfer nor a refund. The System Program owns
+  the deposit address, so only a System instruction can take money out of it.
+  Step 2's balance checks are there in case that ever changes.
+- **A stranger's harmless instructions** never block an opening.
+  `programs/vault/test/stranger.test.mjs` tries them on the real runtime. Of
+  the System instructions, only `Assign` to the System Program succeeds with
+  the address first and no signature from it. `CreateAccountAllowPrefund`
+  accepts the address as a payer that does not sign, if the amount is 0. So a
+  payer's place proves nothing without an amount. These instructions still
+  disqualify a transfer in the same transaction.
+- **What stays `unknown`:** changes to the address's owner or data, because
+  another program could then take its money. They need the address's own
+  signature, so a stranger cannot cause them. A new System instruction would
+  also give `unknown`, so add it to the table first if a stranger could use it.
 - **Unreadable data beats `refunded`**, but a problem with the order or with
   missing transactions does not. Both mean the vault must not be opened.
 - **A transfer whose source did not sign** cannot succeed on Solana. Seeing
