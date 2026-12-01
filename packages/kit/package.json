@@ -1,0 +1,10 @@
+{
+  "name": "@agent-vault/kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Builds a vault's setup, shows its deposit address, and checks the opened vault. No dependencies.",
+  "type": "module",
+  "bin": { "agent-vault": "bin/agent-vault.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}
