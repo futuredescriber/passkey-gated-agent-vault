@@ -54,7 +54,8 @@ which. The practice swap does not use an exchange or a real price.
 
 GitHub's automatic checks (CI) also passed on `d31cdf6`. They include unit
 tests, page file checks and a check for private information. **They do not
-run the browser, local-validator or end-to-end tests.**
+run the program's LiteSVM tests, or the browser, local-validator or
+end-to-end tests.**
 
 ## Not tested
 
@@ -71,8 +72,26 @@ run the browser, local-validator or end-to-end tests.**
 
 ## Known limits
 
+**Missing tools.** The program supports these, but no tool outside the tests
+does them yet:
+
+- **Recovering with the backup wallet after opening.** Its delayed exit and
+  permanent lock-down need custom code. If the passkey or its page is lost,
+  an owner has no ready-made way to get the money out. Refunds before opening
+  work only with a test key file, not a real wallet.
+- **Moving later deposits into the vault (`sweep_in`).** This includes the
+  backup test. Until someone does this, that SOL cannot be traded or
+  withdrawn.
+- **Suggesting or carrying out trades.** The demo and tests use test code.
+
 **Money could be at risk if:**
 
+- **The first transfer comes from an exchange.** If the owner confirms its
+  wallet, the vault could pay the exchange's wallet instead of theirs. Use a
+  wallet whose key only you hold, and not the backup wallet.
+- **The owner approves a bad trade.** The limits do not cap how much value can
+  be lost. Selling limits use what the tokens cost, not what they are worth
+  now, so one bad sale can lose more than the limit for one trade.
 - **The older `create_vault` path is used.** Its settings changes make a known
   theft possible.
 - **Any other token is sent to the deposit address.** It gets stuck.
@@ -95,9 +114,12 @@ run the browser, local-validator or end-to-end tests.**
 
 **Setup could be blocked or misled if:**
 
-- **Someone sends many tiny transactions.** Over 5,000 can stop the checks
-  from finding the first sender, or fewer if an RPC cannot give block
-  positions. Before opening, the backup wallet can take the money back.
+- **Someone sends many tiny transactions.** Over 5,000 before opening can stop
+  the checks from finding the first sender, or fewer if an RPC cannot give
+  block positions. **More than 50,000 in total can block the checks even after
+  opening.** The kit then gives no page links, and the setup page cannot
+  confirm or reject the creator. Before opening, the backup wallet can take
+  the money back. After that, see "Missing tools" above.
 - **An RPC is dishonest, or does not show a transaction.** The checks rely on
   it. If it is also missing older history, a dishonest kit could hide an
   earlier sender, so check the full creator address.
@@ -107,7 +129,6 @@ run the browser, local-validator or end-to-end tests.**
 
 **Also:**
 
-- Refunds work only with a test key file, not a real wallet yet.
 - An RPC address typed into a page is saved in the browser's history as part
   of the page's link. Do not use one that contains a private API key.
 - A page does not remember a backup test after it is reloaded.
@@ -138,7 +159,10 @@ At least:
 - recovery and moving to a new vault, practised with the helper and page offline
 - a way to check that the deployed program matches this code
 - a way to recover other tokens sent to the deposit address
-- refunds using a real wallet, and removing the test-only backup options
+- tools for an owner's real backup wallet (refunds, recovery and lock-down),
+  and removing the test-only backup options
+- a tool that moves later deposits into the vault
+- a fix for checks that too many transactions can block after opening
 - removing or disabling the older `create_vault` path
 - a tiny, owner-only trial while updates are still possible, then locking the
   program, helper and pages, with each lock checked in public
@@ -158,9 +182,11 @@ At least:
 ## What is next
 
 1. Finish the page fixes, check them again, and update this page.
-2. Build and test the Internet Computer helper locally.
-3. Review the whole project, fix what must be fixed before devnet, then run
-   the devnet test with throwaway keys and free test SOL.
+2. Still needed, though what comes first is not decided:
+   - build and test the Internet Computer helper locally
+   - review the whole project, fix what must be fixed before devnet, then run
+     the devnet test with throwaway keys and free test SOL
+   - prepare the code and docs for a possible public release
 
 Publishing the code, hosting pages, creating an Internet Computer app and
 spending money each need the project owner's approval.

@@ -4,8 +4,9 @@ This program is meant to be locked (made immutable) once reviewed. It is
 small on purpose: about 2,450 lines of Rust without comments or blank lines,
 one account type, no framework macros, and every account an instruction
 takes is checked in the instruction's own handler. Please try to break it.
-Two independent reviews have been through it once (fix round 1 is in the
-build report); their attack tests are in `test/review.test.mjs` and
+Two separate AI reviews have been through the older code once, and some
+problems were fixed. They are not a human security audit. Their attack tests
+are in `test/review.test.mjs` and
 `test/codex.test.mjs`.
 
 Start with `src/lib.rs` (dispatch and the top-level-only rule), then
@@ -23,8 +24,8 @@ fat LTO, overflow checks on.
 deposit address comes first, then the helper calls `open`. README.md
 describes the steps. `Vault::opened` is 1 for these vaults and 0 for
 `create_vault` vaults. Where an opened vault differs, this section overrides
-the rest of this guide. Please attack it first: it is the newest code, and
-so far only its author has tested it. Its tests are in `test/open.test.mjs`,
+the rest of this guide. Please attack it first: it is the newest code. It
+has also had an AI review, but no human security audit. Its tests are in `test/open.test.mjs`,
 with one end-to-end flow in `test/validator/`.
 
 **Who has to be trusted.** A program cannot read earlier transactions, so it

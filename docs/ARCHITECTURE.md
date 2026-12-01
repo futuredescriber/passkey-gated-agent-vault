@@ -22,6 +22,11 @@ connection is needed. Once the vault opens, its settings cannot change. The
 trading strategy stays outside this project, which is designed to plug into
 any trader. **No adapter for a specific trader exists yet.**
 
+**Not everything the program supports has a tool yet.** No tool outside the
+tests can start the backup wallet's recovery after opening, move later
+deposits into a vault, or suggest and carry out trades. The demo and tests do
+these with test code. The sections below say where this matters.
+
 ---
 
 ## 1. What is built
@@ -31,10 +36,10 @@ any trader. **No adapter for a specific trader exists yet.**
 | Part | What it does | What it cannot do |
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
-| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, shows the deposit address and checks the vault | Approve or withdraw. Its `setup` command needs only the agent's public key |
-| **Helper** (`packages/helper-script`) | A local script that finds who sent first and opens the vault | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
+| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, shows the deposit address and checks the vault | Approve trades or withdraw. Its only way to move money is a refund before opening, which works only with a test key file for now. Its `setup` command needs only the agent's public key |
+| **Helper** (`packages/helper-script`) | A local script that finds who sent first and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the sender for the owner to confirm or reject, and tests the backup wallet. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing |
-| **Agent key** | Suggests trades, carries out approved ones and pays small fees | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
+| **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Backup wallet** | Recovers money, as described below | Approve trades, or choose any other wallet to pay |
 
 The kit and setup page use exact copies of the same checking code.
@@ -80,7 +85,16 @@ should use different Solana connections (RPCs).
    addresses. Both are program-derived addresses, which have no private key.
 2. **Only the kit shows the deposit address.** The page gets no settings until
    the vault is open, and the setup flow described here never shows that address.
-3. **The first transfer pays for setup.** It covers rent, the agent's starting
+   **It isn't secret from every service:** the kit's RPC sees it even before
+   the first transfer, and so can the wallet app and the services it uses. The
+   helper and its RPCs see it once that transfer is final, and the page's RPC
+   sees it after the vault opens. Anyone who learns it could send first.
+3. **The first transfer opens the vault and pays for setup.** It must be one
+   ordinary transfer of at least 0.06 SOL, a test amount that can still change.
+   Several smaller transfers do not add up. **Use a wallet whose key only you
+   hold, and not the backup wallet. Never send from an exchange:** if you
+   confirmed its wallet, the vault could pay the exchange's wallet instead of
+   yours. The transfer covers rent, the agent's starting
    fee money, a capped refund to the helper and a fixed contribution to the
    helper's running costs. The rest becomes the vault's first deposit, held as
    wrapped SOL. The limits are in the
@@ -93,8 +107,9 @@ should use different Solana connections (RPCs).
 5. **The backup test** turns green only if the first transfer of that exact
    amount comes from the saved backup wallet. The owner sends it to the
    address saved from the kit. It proves only that this wallet can send.
-   **Add more money only when the kit says `confirmed` with no problems and
-   the page's backup test is green.** Also compare both full wallet addresses.
+   **Before adding more money, make sure the kit says `confirmed` with no
+   problems, the page's backup test is green, and both full wallet addresses
+   are right. First read the warning below about later deposits.**
 
 ### Trading
 
@@ -124,19 +139,30 @@ based on what those tokens cost. Those rules are in the
 
 The delay is set when the vault is made, and is at least 72 hours. After
 confirmation, a passkey cannot cancel the backup wallet's exit, but it can
-start its own exit, which replaces it. During an exit, anyone can send the
-vault's tokens to the exit wallet (a "sweep").
+start its own exit, which replaces it. **Once an exit takes effect, the vault
+can never trade again.** Anyone can then send its tokens to the exit wallet (a
+"sweep"). The trade limits do not apply to withdrawals or exits.
+
+**The backup wallet's actions after opening have no tool yet.** The program
+supports its delayed exit and permanent lock-down, but only code such as the
+client library can use them. Until there is a tool, do not count on them if
+the passkey or its page is lost. Refunds before opening work only with a test
+key file, not a real wallet.
 
 **Send SOL only.** Any other token sent to the deposit address gets stuck.
-After opening, anyone can move SOL from the deposit address into the vault
-(`sweep_in`), and only there.
+
+**Later deposits use the same address, but do not enter the vault by
+themselves.** This includes the backup test. After opening, anyone can use
+`sweep_in` to move SOL from there into the vault, and only there. **No owner
+tool does this yet.** Until it happens, that SOL cannot be traded or
+withdrawn, so do not send extra deposits except as a test.
 
 ### What must be trusted
 
 - **The page.** A dishonest page could show one thing and ask the passkey to
   sign another. The passkey works only at the exact page address where it was
-  made. If that address is lost, so is the passkey, and only the backup
-  wallet's recovery above is left.
+  made. If that address is lost, so is the use of the passkey. Only
+  the backup wallet's recovery above would be left, and it has no tool yet.
 - **The kit and the owner's computer.** They could show a false deposit
   address. The first transfer could then be lost, as could anything sent later
   to a false address. The owner must check the full creator address on the
@@ -151,9 +177,12 @@ After opening, anyone can move SOL from the deposit address into the vault
   far back to check. A dishonest kit and a connection missing older history
   could hide an earlier sender.
 - **The agent.** If hacked, it can take the difference between a fair price and
-  the approved minimum, within the trade limits. If the owner also approves a
-  bad proposal, such as one shown by a dishonest page, the loss can be larger,
-  but still within those limits.
+  the approved minimum, on each approved trade. If the owner also approves a
+  bad proposal, such as one shown by a dishonest page, the loss can be much
+  larger. **The trade limits do not cap how much value can be lost.** Selling
+  limits use what the tokens cost, not what they are worth now, so one bad
+  sale of tokens that have gone up can lose more than the limit for one trade.
+  Buying and selling also have separate 24-hour limits.
 - **Whoever can update the program.** Until it is made final, they can change
   its rules. The pages warn when the program is not locked.
 
@@ -194,14 +223,8 @@ depends on whoever runs the helper, hosts the pages and controls program
 updates. Even a locked version would still rely on Solana, the Internet
 Computer, its gateways, RPCs and passkey providers.
 
-**Still undecided:** whether the real version needs a backup wallet, whether
-deposits from other wallets should be returned (today the helper only opens
-vaults), whether proposals should be private, and how larger approvals could be
-checked separately from the page.
-
-**Required before real money,** besides the review and testing in the
-[status page](STATUS.md): a way to recover other tokens sent to the deposit
-address, and removing or disabling the older `create_vault` path.
+The [status page](STATUS.md) lists what is still undecided and what is needed
+before real money.
 
 ---
 

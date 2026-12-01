@@ -7,7 +7,8 @@ publish.
 
 ## What it is
 
-A Solana vault that any AI trading agent can plug into. The vault does not
+A Solana vault designed for any AI trading agent to plug into. No adapter
+for a specific agent exists yet. The vault does not
 exist until its owner sends to its address: a helper reads who sent that
 first transfer and opens the vault, and the owner's passkey confirms the
 wallet and approves every trade. Agents can propose and execute approved
