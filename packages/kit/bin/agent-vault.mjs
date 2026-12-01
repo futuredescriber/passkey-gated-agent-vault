@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The owner's command. See README.md. Every command takes --json.
+// The owner's command. See README.md. Every command takes --json, except
+// `refund-key`, which refuses it.
 //
 // An agent may run this. Whether to go ahead is for the owner alone to
 // decide, so that is typed at the terminal itself, not read from standard
@@ -12,7 +13,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as V from '../../vault-client/src/index.js';
 import { checkVault } from '../src/check.js';
-import { createKeyFile, newKey, readKeyFile, refundKeyFile } from '../src/keys.js';
+import { closeVault, readConfirmedVault } from '../src/close.js';
+import { createKeyFile, newKey, parseKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, isLoopback, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
 import {
   DEFAULTS, MINIMUM, OlderSetup, SEND_ONCE, SEND_ONLY_ONCE, SOL_ONLY, SOURCE_WALLET, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
@@ -32,9 +34,14 @@ const USAGE = `Usage: agent-vault <command> [options]
                 To see the deposit address again, only if you have not sent anything:
                 --show-address, or with --json: --i-have-not-sent-anything
   links       the pages to open                    [--page https://HOST] or [--setup FILE] --rpc URL
+  refund-key  show the vault's refund key, only at your terminal and only once the vault
+              is confirmed   [--setup FILE] --rpc URL   (--json is refused)
+  close       close a confirmed vault for good, and move everything in it to its source
+              wallet. Never do this if that is not your own wallet.
+                [--setup FILE] --rpc URL [--key-file FILE]   (FILE: your own copy of the refund key)
   demo        run the whole flow on a local network
 
-Every command takes --json. Files are kept in ~/.config/agent-vault/devnet,
+Every other command takes --json. Files are kept in ~/.config/agent-vault/devnet,
 or in AGENT_VAULT_HOME. Its config.json can hold programId, helper, network,
 rpc and helperUrl. An option given here is used instead of the one there.`;
 
@@ -384,6 +391,98 @@ async function status(options) {
   };
 }
 
+// ---------------------------------------------------------------- the refund key and closing
+
+/**
+ * A setup's refund key, as `{ text, key }`: from `file`, or from where the
+ * kit saved it. Read it only after the vault was checked. Nothing here may
+ * show where the kit saved it, so those errors are always the same one.
+ */
+function loadRefundKey(s, file, hint = '') {
+  let text, key;
+  try {
+    const from = file ?? refundKeyFile(HOME, s.bytes);
+    text = readPrivate(from);
+    key = parseKeyFile(text, from);
+  } catch (e) {
+    if (file) throw e;
+    throw new Error(`this setup's refund key is missing from this computer, or its file cannot be used. Check that the kit's own folder is here, and that every folder in it is private (0700) and the key's file is too (0600)${hint}`);
+  }
+  if (key.address !== s.refundKey) throw new Error(`${file ?? 'the saved key'} is not this setup's refund key (${s.refundKey})`);
+  return { text, key };
+}
+
+/** Shows the private key, so only ever on the terminal itself. */
+async function refundKey(options) {
+  if (options.json) throw new Error('refund-key does not work with --json: it shows the key only at your terminal. Run it yourself in a terminal window');
+  const terminal = openTerminal();
+  const { s, rpc } = loadSetup(options);
+  const { vault, exiting } = await readConfirmedVault(rpc, s);
+  const { text } = loadRefundKey(s);
+  terminal.show([
+    '',
+    `Vault: ${s.vault}${exiting ? ' (already closed)' : ''}`,
+    `Refund key (public address): ${s.refundKey}`,
+    'It can only close this vault, for good, and pay the fees for that. It cannot choose where the money goes, or trade.',
+    'The vault can only ever pay this wallet:',
+    `  ${vault.creatorWallet}`,
+    'If that is not your own wallet, stop: never use this key. Everything would go to that wallet. This command cannot check whose it is.',
+    '',
+    "Anyone who has this private key can close the vault. Keep it private, and off the agent's computer:",
+    '',
+    text.trim(),
+    '',
+    'To keep a copy, save that whole line as a file that only you can read (chmod 600), with a copy of your setup.',
+    'Only if that wallet is yours, "agent-vault close --setup FILE --key-file FILE" can use them on another computer.',
+  ].join('\n'));
+  return { text: () => 'The refund key was shown only at your terminal.' };
+}
+
+async function close(options) {
+  // For tests only: no question. This comes before anything else is read or done.
+  const unasked = options['confirm-close'];
+  if (unasked && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--confirm-close works only in tests. Run this yourself in a terminal window');
+  const terminal = unasked ? null : openTerminal();
+  const { s, rpc } = loadSetup(options); // only for devnet or a local network
+  const { vault, exiting } = await readConfirmedVault(rpc, s);
+  const destination = vault.creatorWallet;
+  const { key } = loadRefundKey(s, options['key-file'], '. If you have your own copy of the key, pass it with --key-file FILE');
+  if (terminal) {
+    terminal.show([
+      '',
+      exiting
+        ? `The vault ${s.vault} is already closed, for good. This only finishes moving its money.`
+        : `This closes the vault ${s.vault}. All trading stops for good. This cannot be undone.`,
+      'Everything in the vault goes to this wallet, and it cannot go anywhere else:',
+      `  ${destination}`,
+      'If that is not your own wallet, stop now: do not type close. This command cannot check whose it is.',
+      `The refund key ${s.refundKey} pays the network fees, and the rent of any new accounts.`,
+      '',
+    ].join('\n'));
+    if (terminal.ask('Type close if that is your own wallet and you want this: ') !== 'close') throw new Error('you did not type close, so nothing was sent');
+    terminal.show('This can take several minutes.');
+  }
+  const notes = [];
+  const result = await closeVault({ rpc, setup: s, key }, { agreed: { destination, exiting }, notes });
+  const done = result.closed && result.left.length === 0;
+  process.exitCode = done ? 0 : 1;
+  const meaning = () => {
+    if (!result.closed) return 'NOT CLOSED: the vault is still open, and no money was moved.';
+    if (!done) return `NOT FINISHED: the vault is closed, but something could not be moved to ${destination}. See below.`;
+    return `CLOSED: the vault is closed. Its money goes only to ${destination}, and a last check found none left to move.`;
+  };
+  return {
+    ...result,
+    notes,
+    text: () => [
+      meaning(),
+      ...result.swept.map((a) => `Moved: ${a}`),
+      ...result.left.map(({ account, reason }) => `Left: ${account}: ${reason}`),
+      ...notes.map((x) => `Note: ${x}`),
+    ].join('\n'),
+  };
+}
+
 async function links(options) {
   const anySetup = options.setup || (fs.existsSync(path.join(HOME, 'setups')) && fs.readdirSync(path.join(HOME, 'setups')).length > 0);
   let origin = options.page;
@@ -433,7 +532,7 @@ function demo(options) {
     console.log('Part 1: from a new passkey to an approved practice swap, through the real pages. This takes about 2 minutes.\n');
   }
   run('bash', [path.join(page, 'run.sh'), '--test-reporter=spec', path.join(page, 'demo.test.mjs')]);
-  if (!options.json) console.log('\nPart 2: attacks, failures and crashes. This takes about 20 minutes.\n');
+  if (!options.json) console.log('\nPart 2: attacks, failures and crashes. This takes about 30 minutes.\n');
   run(process.execPath, ['--test', '--test-reporter=spec', path.join(root, 'packages/helper-script/test/e2e.test.mjs')]);
   return { passed: true, text: () => '\nThe local demo passed. It tested nothing on devnet or mainnet.' };
 }
@@ -446,6 +545,8 @@ const COMMANDS = {
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', 'helper-url'], [STATED, 'show-address']],
   links: [links, ['setup', 'rpc', 'page']],
+  'refund-key': [refundKey, ['setup', 'rpc']],
+  close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
   demo: [demo, []],
 };
 

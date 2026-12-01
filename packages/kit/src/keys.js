@@ -39,8 +39,10 @@ export const refundKeyFile = (home, setupBytes) =>
   path.join(home, 'refund-keys', `refund-key-${V.hexEncode(V.setupHash(setupBytes)).slice(0, 16)}.json`);
 
 /** The key in a private file, as `{ address, sign }`. */
-export function readKeyFile(file) {
-  const text = readPrivate(file);
+export const readKeyFile = (file) => parseKeyFile(readPrivate(file), file);
+
+/** The same, from the text of `file`. */
+export function parseKeyFile(text, file) {
   const bad = new Error(`${file} is not a valid key file`);
   let bytes;
   try {

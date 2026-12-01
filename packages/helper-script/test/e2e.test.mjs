@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as V from '../../vault-client/src/index.js';
+import { readKeyFile } from '../../kit/src/keys.js';
 import { LocalNetwork, assignToSystem, sleep, transfer, until } from './local-network.mjs';
 
 const I = V.instructions;
@@ -26,6 +27,22 @@ async function wrapped(amount, s) {
   const rent = async (size) => BigInt(await net.rpc('getMinimumBalanceForRentExemption', [size]));
   return amount - (await rent(V.VAULT_LEN)) - (await rent(165)) - s.agentFee - 5_000n - V.CYCLES_CONTRIBUTION;
 }
+/** The old `refund` (tag 22), with its old accounts. The program must refuse it. */
+const oldRefund = ({ s }) => ({
+  programAddress: net.program, data: V.u8(22),
+  accounts: [
+    { address: s.refundKey, signer: true, writable: true }, { address: s.deposit, signer: false, writable: true }, { address: V.SYSTEM_PROGRAM, signer: false, writable: false },
+  ],
+});
+/** The old `reject_creator` (tag 25), signed by the passkey as its message said (kind 12). The program must refuse it. */
+async function oldReject(owner, creator) {
+  const payload = V.payloads.creator({ setupHash: V.setupHash(owner.s.bytes), creator });
+  const { pubkey, rpIdHash, origin } = owner.passkey;
+  return net.passkeyAction(owner, 12, payload, (approval) => {
+    const confirm = I.confirmCreator({ programId: net.program, vault: owner.s.vault, passkey: { pubkey, rpIdHash, origin }, approval });
+    return { ...confirm, data: V.concat(V.u8(25), confirm.data.subarray(1)) };
+  });
+}
 /** An owner whose vault a helper has opened from a transfer of X. */
 async function openedOwner(helper, options) {
   const owner = await net.owner(options);
@@ -37,7 +54,7 @@ async function openedOwner(helper, options) {
 test('normal: send, open, confirm, deposit, withdraw and exit', async () => {
   const helper = await net.startHelper();
   const owner = await net.owner();
-  const { s, wallet, backup, wsol } = owner;
+  const { s, wallet, wsol } = owner;
   // Anyone can send failing transactions that list the address. This one fails while loading, so it records no inner instructions.
   const noise = await net.submit([{ programAddress: net.key('nothing').address, accounts: [{ address: s.deposit, signer: false, writable: true }], data: new Uint8Array(1) }], net.payer, [], { preflight: false });
   const { err } = await net.landed(noise);
@@ -62,7 +79,7 @@ test('normal: send, open, confirm, deposit, withdraw and exit', async () => {
   const confirmed = await net.status(owner, 'confirmed');
   assert.equal(confirmed.deposit, s.deposit);
   assert.match(confirmed.instructions.join(), /Send SOL only\. Any other token sent to this address gets stuck\./);
-  assert.deepEqual((await net.vault(s)).destinations, [backup.address, wallet.address]);
+  assert.deepEqual((await net.vault(s)).destinations, [wallet.address]);
 
   await pay(wallet, confirmed.deposit, 10_000_000n);
   await sweepIn(owner);
@@ -82,28 +99,36 @@ test('normal: send, open, confirm, deposit, withdraw and exit', async () => {
   }), [[{ state: 'active', destination: wallet.address, deadline: null }], null], after.reasons.join());
 });
 
-test('a sniper who knows the address sends first: the check names them, and rejecting pays the backup wallet', async () => {
+test('a sniper who knows the address sends first: the check names them, rejecting is refused, and nothing can be paid out', async () => {
   const helper = await net.startHelper();
   const owner = await net.owner();
-  const { s, wallet, backup, wsol } = owner;
+  const { s, wallet, wsol } = owner;
   const sniper = await net.wallet('sniper');
+  const refundKey = readKeyFile(owner.refundKeyFile);
   await pay(sniper, s.deposit);
   await sleep(1_000);
   await net.finalized(await pay(wallet, s.deposit));
   const checked = await net.status(owner, 'opened', { helper });
   assert.deepEqual([checked.creator, checked.otherSenders], [sniper.address, [wallet.address]]);
+  assert.match(checked.instructions.join(), /If not, do not send more or turn on the vault\. There is no refund\./);
   await net.openedOnce(s, sniper.address);
 
-  await net.send(await net.decide(owner, checked.creator, 'reject'), net.payer);
-  await net.fails(await net.decide(owner, checked.creator, 'confirm'), net.payer, 'Exiting');
-  const [before, held] = [await net.lamports(backup.address), await net.lamports(wsol)];
-  const sweep = (destination) => [I.sweep({ programId: net.program, vault: s.vault, sleeveIndex: 0, account: wsol, mint: V.WSOL_MINT, destination })];
-  const sniperBefore = await net.lamports(sniper.address);
-  assert.notEqual((await net.landed(await net.submit(sweep(sniper.address), net.payer, [], { preflight: false }))).err, null);
-  await net.send(sweep(backup.address), net.payer);
-  assert.equal(await net.lamports(backup.address), before + held);
-  assert.equal(await net.lamports(sniper.address), sniperBefore);
-  assert.deepEqual((await net.status(owner, 'stop')).exits, [{ state: 'active', destination: backup.address, deadline: null }]);
+  const addresses = [s.vault, wsol, s.deposit, s.sleeve, sniper.address, wallet.address];
+  const balances = () => Promise.all(addresses.map((a) => net.lamports(a)));
+  const before = await balances();
+  await net.fails(await oldReject(owner, checked.creator), net.payer, 'InvalidInstruction');
+  // Nobody can close it, or take anything out.
+  for (const authority of [refundKey, sniper, wallet]) {
+    await net.fails([I.closeToSource({ programId: net.program, authority: authority.address, vault: s.vault })], net.payer, 'CreatorNotConfirmed', [authority]);
+  }
+  for (const destination of [sniper.address, wallet.address]) {
+    await net.fails([I.sweep({ programId: net.program, vault: s.vault, sleeveIndex: 0, account: wsol, mint: V.WSOL_MINT, destination })], net.payer, 'NotExiting');
+  }
+  const { code, answer } = await net.kitResult(owner.home, ['close', '--confirm-close']);
+  assert.deepEqual([code, /not confirmed/.test(answer.error)], [1, true], answer.error);
+  assert.deepEqual(await balances(), before);
+  const v = await net.vault(s);
+  assert.deepEqual([v.creatorConfirmed, v.exiting, v.destinations], [false, false, []]);
 });
 
 test('a fake address, with the attacker forwarding the amount: the check never names the victim as creator', async () => {
@@ -118,27 +143,26 @@ test('a fake address, with the attacker forwarding the amount: the check never n
   await net.openedOnce(owner.s, attacker.address);
 });
 
-test('[focus 3] refunded with the kit, then X again: never opened, and the old sender is never the creator', async () => {
+test('[focus 3] a refund is refused, by the kit and by the program: the first sender stays the creator, even if X comes again', async () => {
   const helper = await net.startHelper();
   const owner = await net.owner();
-  const { s, wallet, backup } = owner;
+  const { s, wallet } = owner;
+  const refundKey = readKeyFile(owner.refundKeyFile);
   await net.finalized(await pay(wallet, s.deposit));
-  const before = await net.lamports(backup.address);
-  const refunded = await net.kit(owner.home, ['refund', '--backup-keypair', backup.file]);
-  assert.equal(refunded.lamports, String(X), JSON.stringify(refunded));
-  assert.equal(await net.lamports(backup.address), before + X - 5_000n);
-  assert.equal(await net.account(s.deposit), null);
-  const sniper = await net.wallet('second sender');
-  await net.finalized(await pay(sniper, s.deposit));
-  const answer = await helper.open(owner);
-  assert.equal(answer.state, 'none');
-  assert.match(answer.reason, /taken out/);
-  const checked = await net.status(owner, 'stop', { helper });
-  assert.deepEqual([checked.creator, checked.deposit], [null, null]);
-  await sleep(5_000);
-  assert.equal(await net.account(s.vault), null);
-  assert.equal(helper.item(s), undefined);
+  for (const args of [['refund'], ['refund', '--backup-keypair', owner.refundKeyFile]]) {
+    const { code, answer } = await net.kitResult(owner.home, args);
+    assert.deepEqual([code, answer.error], [1, 'unknown command']);
+  }
+  await net.fails([oldRefund(owner)], net.payer, 'InvalidInstruction', [refundKey]);
   assert.equal(await net.lamports(s.deposit), X);
+  assert.equal(await net.account(refundKey.address), null);
+  const second = await net.wallet('second sender');
+  await net.finalized(await pay(second, s.deposit));
+  const checked = await net.status(owner, 'opened', { helper });
+  assert.deepEqual([checked.creator, checked.otherSenders], [wallet.address, [second.address]]);
+  await net.openedOnce(s, wallet.address);
+  // Nor once it is open.
+  await net.fails([oldRefund(owner)], net.payer, 'InvalidInstruction', [refundKey]);
 });
 
 test('three openings at once', async () => {
@@ -169,22 +193,160 @@ test('a transfer of X after opening, and its sweep, do not turn the check into "
   assert.deepEqual([r.creator, r.otherSenders], [owner.wallet.address, []]);
 });
 
-test('a pending recovery exit is shown with its deadline, and confirming clears it', async () => {
+test('a recovery exit is refused, before and after the creator is confirmed', async () => {
   const helper = await net.startHelper();
   const { owner, checked } = await openedOwner(helper);
-  const { s, backup } = owner;
-  await net.send([I.startRecoveryExit({ programId: net.program, recovery: backup.address, vault: s.vault, destination: backup.address })], backup);
-  const shown = await until('the exit to show', async () => {
-    const r = await net.kit(owner.home, ['status']);
-    return r.exits.length ? r : null;
-  });
-  const { recoveryExitAt } = await net.vault(s);
-  assert.equal(shown.state, 'opened');
-  assert.deepEqual(shown.exits, [{ state: 'pending', destination: backup.address, deadline: Number(recoveryExitAt) }]);
-  assert.match(shown.reasons.join(), /do not reject the creator: that pays the backup wallet too/);
+  const { s, wallet } = owner;
+  const refundKey = readKeyFile(owner.refundKeyFile);
+  const refused = async () => {
+    for (const destination of [wallet.address, refundKey.address]) {
+      await net.fails([I.startRecoveryExit({ programId: net.program, recovery: refundKey.address, vault: s.vault, destination })], net.payer, 'VaultOpened', [refundKey]);
+    }
+    const v = await net.vault(s);
+    assert.deepEqual([v.exiting, v.recoveryExitAt], [false, 0n]);
+  };
+  await refused();
   await net.send(await net.decide(owner, checked.creator, 'confirm'), net.payer);
+  await refused();
   assert.deepEqual((await net.status(owner, 'confirmed')).exits, []);
-  assert.equal((await net.vault(s)).recoveryExitAt, 0n);
+});
+
+// ---------------------------------------------------------------- closing
+
+const at = (address, flags = '') => ({ address, signer: flags.includes('s'), writable: flags.includes('w') });
+/** A token program's own instruction. */
+const token = (tokenProgram, accounts, ...data) => ({ programAddress: tokenProgram, accounts, data: V.concat(...data) });
+const rentFor = async (size) => BigInt(await net.rpc('getMinimumBalanceForRentExemption', [size]));
+async function newAccount(size, tokenProgram, ...after) {
+  const key = net.key('account');
+  const create = {
+    programAddress: V.SYSTEM_PROGRAM, accounts: [at(net.payer.address, 'sw'), at(key.address, 'sw')],
+    data: V.concat(new Uint8Array(4), V.u64(await rentFor(size)), V.u64(size), V.addressBytes(tokenProgram)),
+  };
+  await net.send([create, ...after.map((ix) => ix(key.address))], net.payer, [key]);
+  return key.address;
+}
+/** A mint that the payer controls. For Token-2022, it has a transfer fee (of 0), so its accounts are larger than usual. */
+async function newMint(tokenProgram) {
+  const authority = V.addressBytes(net.payer.address);
+  const fee = (mint) => token(tokenProgram, [at(mint, 'w')], Uint8Array.of(26, 0, 0, 0), new Uint8Array(2), V.u64(0));
+  const init = (mint) => token(tokenProgram, [at(mint, 'w')], Uint8Array.of(20, 0), authority, V.u8(1), authority);
+  return tokenProgram === V.TOKEN_2022_PROGRAM ? newAccount(278, tokenProgram, fee, init) : newAccount(82, tokenProgram, init);
+}
+const mintTo = (tokenProgram, mint, account, amount) =>
+  net.send([token(tokenProgram, [at(mint, 'w'), at(account, 'w'), at(net.payer.address, 's')], V.u8(7), V.u64(amount))], net.payer);
+/** Gives the vault's sleeve `amount` of a token, in its associated account. Returns that account. */
+async function giveTokens(s, mint, tokenProgram, amount) {
+  await net.send([I.createTokenAccountIdempotent({ payer: net.payer.address, owner: s.sleeve, mint, tokenProgram })], net.payer);
+  const account = V.associatedTokenAddress(s.sleeve, mint, tokenProgram);
+  await mintTo(tokenProgram, mint, account, amount);
+  return account;
+}
+/** The same, in an account that is not associated. `stuckOpen`: a stranger keeps the right to close it, so the vault cannot. */
+async function giveOther(s, mint, amount, { stuckOpen = false } = {}) {
+  const authority = (kind, to) => (account) =>
+    token(V.TOKEN_PROGRAM, [at(account, 'w'), at(net.payer.address, 's')], Uint8Array.of(6, kind, 1), V.addressBytes(to));
+  const init = (account) => token(V.TOKEN_PROGRAM, [at(account, 'w'), at(mint)], V.u8(18), V.addressBytes(net.payer.address));
+  const account = await newAccount(165, V.TOKEN_PROGRAM, init, ...(stuckOpen ? [authority(3, net.payer.address)] : []), authority(2, s.sleeve));
+  await mintTo(V.TOKEN_PROGRAM, mint, account, amount);
+  return account;
+}
+/** A vault whose creator is confirmed, after which its passkey is thrown away and its helper is stopped. */
+async function lostPasskey(options) {
+  const helper = await net.startHelper();
+  const { owner, checked } = await openedOwner(helper, options);
+  await net.send(await net.decide(owner, checked.creator, 'confirm'), net.payer);
+  await net.status(owner, 'confirmed');
+  delete owner.passkey;
+  await helper.kill();
+  return owner;
+}
+/** Every transaction that listed this vault, confirmed, oldest first. */
+const vaultTransactions = async (s) => (await net.rpc('getSignaturesForAddress', [s.vault, { commitment: 'confirmed' }])).map((e) => e.signature).reverse();
+
+test('strict vault survives a lost passkey', { timeout: 600_000 }, async () => {
+  const [spl, t22] = [await newMint(V.TOKEN_PROGRAM), await newMint(V.TOKEN_2022_PROGRAM)];
+  const owner = await lostPasskey({ token: spl });
+  const { s, wallet, wsol, home } = owner;
+  assert.equal(await net.tokens(wsol), await wrapped(X, s));
+
+  // SOL in all three places, and tokens of both programs. One account is not associated.
+  const splAccount = await giveTokens(s, spl, V.TOKEN_PROGRAM, 700n);
+  const otherAccount = await giveOther(s, spl, 11n);
+  const t22Account = await giveTokens(s, t22, V.TOKEN_2022_PROGRAM, 900n);
+  const amounts = { [s.deposit]: 7_000_000n, [s.sleeve]: 2_000_000n, [s.vault]: 1_000_000n, [s.refundKey]: 20_000_000n };
+  let last;
+  for (const [to, amount] of Object.entries(amounts)) last = await net.send([transfer(net.payer.address, to, amount)], net.payer);
+  await net.finalized(last);
+
+  const t22Rent = await net.lamports(t22Account);
+  assert.equal((await net.account(t22Account)).data.length, 182);
+  assert.equal(t22Rent, await rentFor(182));
+  const everything = [wsol, s.deposit, s.sleeve, splAccount, otherAccount, t22Account];
+  const held = (await Promise.all(everything.map((a) => net.lamports(a)))).reduce((a, b) => a + b, amounts[s.vault]);
+  assert.equal(held, (await wrapped(X, s)) + 10_000_000n + 3n * (await rentFor(165)) + t22Rent);
+  const [source, key] = [await net.lamports(wallet.address), await net.lamports(s.refundKey)];
+  const earlier = (await vaultTransactions(s)).length;
+
+  const { code, answer, output } = await net.kitResult(home, ['close', '--confirm-close']);
+  assert.equal(code, 0, output);
+  assert.deepEqual([answer.destination, answer.closed, answer.left, answer.notes], [wallet.address, true, [], []]);
+  assert.deepEqual(answer.swept.slice(0, 4), [wsol, s.sleeve, s.vault, splAccount]);
+  assert.deepEqual(new Set(answer.swept.slice(4)), new Set([otherAccount, t22Account]));
+
+  // Every lamport and token is at the source wallet, and the refund key paid only the fees and the rent of two accounts.
+  assert.equal(await net.lamports(wallet.address), source + held);
+  assert.equal(await net.tokens(V.associatedTokenAddress(wallet.address, spl)), 711n);
+  assert.equal(await net.tokens(V.associatedTokenAddress(wallet.address, t22, V.TOKEN_2022_PROGRAM)), 900n);
+  assert.equal(await net.lamports(s.refundKey), key - 7n * 5_000n - (await rentFor(165)) - t22Rent);
+  for (const account of everything) assert.equal(await net.account(account), null, account);
+  assert.equal(await net.lamports(s.vault), await rentFor(V.VAULT_LEN));
+  const v = await net.vault(s);
+  assert.deepEqual([v.exiting, v.exitDestination, v.creatorWallet], [true, wallet.address, wallet.address]);
+  assert.equal((await vaultTransactions(s)).length, earlier + 7);
+
+  // Again: there is nothing to do, so nothing is sent.
+  const again = await net.kitResult(home, ['close', '--confirm-close']);
+  assert.deepEqual([again.code, again.answer], [0, { destination: wallet.address, closed: true, swept: [], left: [], notes: [] }]);
+  assert.equal((await vaultTransactions(s)).length, earlier + 7);
+  assert.equal(await net.lamports(wallet.address), source + held);
+  const bytes = JSON.parse(fs.readFileSync(owner.refundKeyFile, 'utf8'));
+  for (const secret of [bytes.slice(0, 6).join(), V.hexEncode(Uint8Array.from(bytes.slice(0, 32))), V.base58Encode(Uint8Array.from(bytes)), owner.refundKeyFile]) {
+    assert.ok(!(output + again.output).includes(secret));
+  }
+});
+
+test('a vault closed by its source wallet (this test signs and sends that, and the kit has no command for it): `close` finishes it, and reports what cannot move', { timeout: 900_000 }, async () => {
+  const [good, frozen] = [await newMint(V.TOKEN_PROGRAM), await newMint(V.TOKEN_PROGRAM)];
+  const owner = await lostPasskey();
+  const { s, wallet, wsol, home } = owner;
+  const [refundKey, stranger] = [readKeyFile(owner.refundKeyFile), await net.wallet('stranger')];
+  const closeBy = (authority) => I.closeToSource({ programId: net.program, authority: authority.address, vault: s.vault });
+  await net.fails([closeBy(stranger)], stranger, 'WrongSigner');
+  await net.send([closeBy(wallet)], wallet);
+  await net.fails([closeBy(refundKey)], net.payer, 'Exiting', [refundKey]);
+
+  // One account that the vault cannot close, though its tokens can move, and one that is frozen.
+  const stuck = await giveOther(s, good, 5n, { stuckOpen: true });
+  const bad = await giveTokens(s, frozen, V.TOKEN_PROGRAM, 3n);
+  await net.send([token(V.TOKEN_PROGRAM, [at(bad, 'w'), at(frozen), at(net.payer.address, 's')], V.u8(10))], net.payer);
+  await net.finalized(await net.send([transfer(net.payer.address, s.refundKey, 20_000_000n)], net.payer));
+  const [source, key, inWsol] = [await net.lamports(wallet.address), await net.lamports(s.refundKey), await net.lamports(wsol)];
+  const { actionCounter } = await net.vault(s);
+
+  const { code, answer, output } = await net.kitResult(home, ['close', '--confirm-close']);
+  assert.equal(code, 1, output);
+  assert.deepEqual([answer.destination, answer.closed, answer.swept, answer.left.map((x) => x.account)], [wallet.address, true, [wsol, stuck], [bad]], output);
+  assert.match(answer.left[0].reason, /did not go through/);
+  assert.equal(answer.notes.length, 1);
+  assert.ok(answer.notes[0].includes(stuck) && /could not be closed/.test(answer.notes[0]), answer.notes[0]);
+  assert.equal(await net.lamports(wallet.address), source + inWsol);
+  assert.equal(await net.tokens(V.associatedTokenAddress(wallet.address, good)), 5n);
+  assert.deepEqual([await net.tokens(stuck), await net.tokens(bad)], [0n, 3n]);
+  assert.equal(await net.account(V.associatedTokenAddress(wallet.address, frozen)), null, 'no rent was spent on the frozen token');
+  assert.equal(await net.lamports(s.refundKey), key - 2n * 5_000n - (await rentFor(165)));
+  const v = await net.vault(s);
+  assert.deepEqual([v.exiting, v.exitDestination, v.actionCounter], [true, wallet.address, actionCounter]);
 });
 
 // ---------------------------------------------------------------- a stranger's harmless transactions, and transfers that are not final
@@ -229,7 +391,7 @@ test('[simulated: when the Assign lands] [stranger] an unsigned Assign after the
 test('[pending] while a transfer is not final, nothing shows the address, says that nothing was sent, or makes another setup', async () => {
   const helper = await net.startHelper();
   const owner = await net.owner();
-  const { s, wallet, backup, home } = owner;
+  const { s, wallet, home } = owner;
   const stated = '--i-have-not-sent-anything';
   // Before sending, only the owner's statement shows it again.
   assert.equal((await net.kit(home, ['status'])).deposit, null);
@@ -238,7 +400,7 @@ test('[pending] while a transfer is not final, nothing shows the address, says t
 
   const signature = await pay(wallet, s.deposit);
   const answers = [];
-  for (const args of [['status'], ['status', stated], ['links'], ['refund', '--backup-keypair', backup.file], [...owner.setupArgs(), stated]]) {
+  for (const args of [['status'], ['status', stated], ['links'], [...owner.setupArgs(), stated]]) {
     answers.push([args.slice(0, 1).concat(args.includes(stated) ? stated : []).join(' '), await net.kit(home, args)]);
   }
   const { value: [status] } = await net.rpc('getSignatureStatuses', [[signature]]);

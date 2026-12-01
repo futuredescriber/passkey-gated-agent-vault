@@ -224,10 +224,14 @@ export class LocalNetwork {
   // ---------------------------------------------------------------- the kit and the helper
 
   /** Runs the real kit command, and returns its JSON. */
-  async kit(home, args, rpc = this.url) {
+  async kit(...args) {
+    return (await this.kitResult(...args)).answer;
+  }
+  /** The same, as `{ code, answer, output }`: its exit code, its JSON, and everything it printed. */
+  async kitResult(home, args, rpc = this.url) {
     const child = this.spawn(process.execPath, [KIT, ...args, ...(args[0] === 'agent-key' ? [] : ['--rpc', rpc]), '--json'], { env: { AGENT_VAULT_HOME: home, AGENT_VAULT_TEST: '1' } });
-    await new Promise((r) => child.once('close', r));
-    return JSON.parse(child.output);
+    const code = await new Promise((r) => child.once('close', r));
+    return { code, answer: JSON.parse(child.output), output: child.output };
   }
 
   /**
@@ -329,12 +333,12 @@ export class LocalNetwork {
     const signatureDer = new Uint8Array(crypto.sign('sha256', V.concat(authenticatorData, V.sha256(clientDataJSON)), { key: privateKey, dsaEncoding: 'der' }));
     return [V.assertionInstruction({ publicKey: pubkey, authenticatorData, clientDataJSON, signatureDer }), build({ signer: 0, expiresAt, clientDataJSON })];
   }
-  /** The passkey confirms or rejects the creator that the kit's check reported. */
+  /** The passkey confirms the creator that the kit's check reported. There is no other decision. */
   async decide(owner, creator, decision) {
+    assert.equal(decision, 'confirm');
     const payload = V.payloads.creator({ setupHash: V.setupHash(owner.s.bytes), creator });
     const { pubkey, rpIdHash, origin } = owner.passkey;
-    const [kind, builder] = decision === 'confirm' ? [V.MESSAGE.confirmCreator, I.confirmCreator] : [V.MESSAGE.rejectCreator, I.rejectCreator];
-    return this.passkeyAction(owner, kind, payload, (approval) => builder({ programId: this.program, vault: owner.s.vault, passkey: { pubkey, rpIdHash, origin }, approval }));
+    return this.passkeyAction(owner, V.MESSAGE.confirmCreator, payload, (approval) => I.confirmCreator({ programId: this.program, vault: owner.s.vault, passkey: { pubkey, rpIdHash, origin }, approval }));
   }
   withdraw(owner, destination, amount) {
     return this.passkeyAction(owner, V.MESSAGE.withdraw, V.payloads.withdraw({ mint: V.WSOL_MINT, amount, decimals: 9, destination }),
@@ -346,11 +350,7 @@ export class LocalNetwork {
   /** Makes a wallet's wrapped-SOL account, and returns its address. */
   async wsolAccount(wallet) {
     const account = V.associatedTokenAddress(wallet, V.WSOL_MINT);
-    const ro = (address) => ({ address, signer: false, writable: false });
-    await this.send([{
-      programAddress: V.ATA_PROGRAM, data: V.u8(1),
-      accounts: [{ address: this.payer.address, signer: true, writable: true }, { address: account, signer: false, writable: true }, ro(wallet), ro(V.WSOL_MINT), ro(V.SYSTEM_PROGRAM), ro(V.TOKEN_PROGRAM)],
-    }], this.payer);
+    await this.send([I.createTokenAccountIdempotent({ payer: this.payer.address, owner: wallet, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM })], this.payer);
     return account;
   }
 }

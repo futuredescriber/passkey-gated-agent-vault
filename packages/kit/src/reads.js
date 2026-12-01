@@ -59,6 +59,44 @@ export async function getAccounts(rpc, addresses, options = {}) {
 /** Nothing has been created here. Anyone can have sent lamports. */
 export const notCreated = (account) => account === null || (account.owner === V.SYSTEM_PROGRAM && account.data.length === 0 && !account.executable);
 
+/**
+ * A token account of `owner`, read as an account, as { mint, tokenProgram,
+ * amount }. Throws if it is anything else. Token-2022 accounts can be longer
+ * than 165 bytes, and then the next byte says that it is an account (2).
+ */
+export function readTokenAccount(account, owner) {
+  const { data } = account ?? {};
+  const tokens2022 = account?.owner === V.TOKEN_2022_PROGRAM;
+  const ok = (tokens2022 || account?.owner === V.TOKEN_PROGRAM) && !account.executable
+    && (data.length === 165 || (tokens2022 && data.length > 165 && data[165] === 2))
+    && V.toAddress(data.subarray(32, 64)) === owner && (data[108] === 1 || data[108] === 2); // in use, or frozen
+  if (!ok) throw new RpcError('the RPC gave an account that is not a token account of this owner');
+  return { mint: V.toAddress(data.subarray(0, 32)), tokenProgram: account.owner, amount: V.readU64(data, 64) };
+}
+
+/** Every token account that `owner` has, associated or not, in both token programs. Refuses the whole answer if any part is wrong. */
+export async function getTokenAccounts(rpc, owner, options = {}) {
+  const bad = new RpcError('the RPC gave an unreadable list of token accounts');
+  const found = new Map();
+  for (const programId of [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM]) {
+    const r = await rpc('getTokenAccountsByOwner', [owner, { programId }, { ...FINALIZED, encoding: 'base64', ...options }]);
+    if (!isCount(r?.context?.slot) || !Array.isArray(r.value)) throw bad;
+    for (const entry of r.value) {
+      const address = entry?.pubkey;
+      let valid;
+      try {
+        valid = typeof address === 'string' && V.toAddress(V.addressBytes(address)) === address;
+      } catch {
+        valid = false;
+      }
+      const account = valid && !found.has(address) ? readAccount(entry.account) : null;
+      if (account?.owner !== programId) throw bad;
+      found.set(address, { address, ...readTokenAccount(account, owner) });
+    }
+  }
+  return [...found.values()];
+}
+
 export class WrongNetwork extends Error {}
 
 /** Throws unless the RPC is on `network` (a genesis hash): WrongNetwork only if it is on another one. */

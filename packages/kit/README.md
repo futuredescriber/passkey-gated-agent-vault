@@ -21,8 +21,10 @@ node $kit status           # after sending
 show in `status`. If you already sent, wait and do not send again. Not seeing
 a transfer proves nothing.
 
-`node $kit help` lists every option. Every command takes `--json`. `status`
-exits with code 2 if the state is `stop`, and any error exits with code 1.
+`node $kit help` lists every option. Every command takes `--json`, except
+`refund-key`, which refuses it. `status` exits with code 2 if the state is
+`stop`. `close` exits with code 0 only if the vault is closed and nothing is
+left. Any error exits with code 1.
 
 Files are kept in `~/.config/agent-vault/devnet` (or `AGENT_VAULT_HOME`),
 which must be private (0700). Its `config.json` (0600) can hold `programId`,
@@ -44,11 +46,12 @@ back to a test key.
   the setup (0600, never overwritten) in two folders, reads both copies back
   and runs its checks again. If it cannot save them, the key file stays.
   Only then does it show the deposit address. The setup holds only the
-  refund key's public address. The kit never prints the private key or the
-  path of its file. **Withdrawals only go back to the wallet that sends
-  first.** Use one you control and have backed up, not an exchange or a
-  wallet the agent can access. Until the vault is on (confirmed), send only
-  the minimum, 0.06 SOL. There is no refund. Until the
+  refund key's public address. Only `refund-key` ever shows the private
+  key, and only at your terminal. The kit never prints the path of its
+  file. **Withdrawals only go back to the wallet that sends first.** Use one
+  you control and have backed up, not an exchange or a wallet the agent can
+  access. Until the vault is on (confirmed), send only the minimum, 0.06 SOL.
+  There is no refund. Until the
   vault opens, keep both files private: anyone who knows the address can
   send first. A second `setup` makes a different address, so you could pay
   twice. It is refused while an earlier setup's address holds money (even if
@@ -79,16 +82,80 @@ back to a test key.
   links hold the setup and the slot it was made at. They never hold your RPC
   URL, program or helper: the page has its own program and helper, and asks
   for an RPC URL. Use a different RPC there, so one RPC cannot mislead both.
+- **`refund-key`** shows the vault's refund key, as a line that you can save
+  as a key file (0600) for `close --key-file`. It shows it only at your
+  terminal, never in its output. The vault must be confirmed (it can be
+  closed). The key file is read only after that check, and must match the
+  setup. The key can only close the vault. It cannot choose where the money
+  goes. Keep it off the agent's computer: software that controls your
+  terminal can see what it shows. The vault can only ever pay the wallet
+  shown. If that is not your own wallet, never use the key.
+- **`close`** is only for a confirmed vault. See "Closing a vault" below.
 - **`demo`** runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
   the real pages with a virtual passkey, from a new passkey to an approved
-  practice swap (see `apps/approval-page/README.md`). The second (about 20
+  practice swap (see `apps/approval-page/README.md`). The second (about 30
   minutes) is the helper's end-to-end test of attacks, failures and crashes
   (see `packages/helper-script/README.md`). It needs the Solana tools and
   Rust. The first time, it installs the page's test packages and downloads
   its own headless browser.
 
 **Send SOL only. Any other token sent to the deposit address gets stuck.**
+
+## Closing a vault
+
+`close` ends a confirmed vault for good, without its passkey or a helper,
+and moves what it holds to its source wallet (the creator your passkey
+confirmed). It cannot pay any other wallet.
+
+**It cannot check whose wallet that is.** Neither `close` nor `refund-key`
+reads transaction history, so nobody can block them by flooding an address.
+`close` shows the full address. If it is not your own wallet, stop, and
+never close the vault: everything would go to that wallet.
+
+```bash
+node $kit close [--setup FILE] [--key-file FILE]
+```
+
+- The setup's refund key signs. `--key-file` uses your own copy of it
+  (0600), such as on another computer. Otherwise, the kit uses the one that
+  `setup` saved. Nothing overwrites or deletes a key file.
+- It checks the vault and the key, then you type `close` at the terminal,
+  even with `--json`. `--confirm-close` skips that question. It is for tests
+  only: it needs `AGENT_VAULT_TEST=1`, and devnet or a local network.
+- The refund key's address needs a little test SOL for the network fees
+  (0.000005 SOL for each transaction) and for the rent of new accounts
+  (about 0.002 SOL each). The rent goes into accounts that end up with the
+  source wallet, so it does not come back to the refund key. Before each
+  step, `close` checks that the key can pay for it, at today's rent, and
+  still keep the minimum that Solana requires (or exactly nothing).
+- After closing the vault, it wraps SOL at the deposit address. Then it
+  moves the vault's wrapped SOL (as SOL), its other SOL, the tokens in the
+  setup and everything else, in that order. Each account has its own
+  transaction. Junk tokens come last, so they cannot use up the key's SOL
+  first. If the key cannot pay for one step, later ones that cost less
+  still run.
+- If an account cannot be moved, the others still are. If one cannot be
+  closed, its tokens are moved without closing it, and only its rent stays.
+  That is a note, not money left behind. A transaction that the RPC refuses
+  is only given up once it can no longer land, after a minute or more. Each
+  account that cannot be moved can take two of those.
+- At the end, it reads everything again. Whatever still holds money is in
+  `left`, with the reason, even if it only just arrived. `swept` lists the
+  accounts that were moved. The vault account keeps its rent.
+- If it cannot tell what happened, it stops and says so. If the wallet
+  shown is yours, **run `close` again after any problem.** It keeps no
+  progress file. It reads the vault first, never closes it twice, and moves
+  what is left. An already closed vault needs the same answer.
+
+Known limits: the rent of a new Token-2022 account is worked out for the
+smallest size (170 bytes). If a token needs more than the key has, that
+token is left. If an address has so many token accounts that the RPC cannot
+list them, `close` ends with an error, but only after it has tried the SOL,
+the wrapped SOL and the setup's tokens in their usual (associated) accounts.
+It does not move confidential Token-2022 balances. The last check does not
+include SOL sent to the address of a wrapped-SOL account that no longer
+exists.
 
 ## Before an address is shown
 

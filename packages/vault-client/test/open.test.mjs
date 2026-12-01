@@ -153,6 +153,27 @@ test('close_to_source: the authority signs, the vault is writable, and the data 
   }
 });
 
+test('createTokenAccountIdempotent: the associated-token program\'s instruction 1, for either token program', () => {
+  const mint = V.toAddress(fill(0x44));
+  for (const tokenProgram of [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM]) {
+    const ix = I.createTokenAccountIdempotent({ payer: REFUND_KEY, owner: CREATOR, mint, tokenProgram });
+    assert.equal(ix.programAddress, V.ATA_PROGRAM);
+    assert.deepEqual(ix.accounts, [
+      { address: REFUND_KEY, signer: true, writable: true },
+      { address: V.associatedTokenAddress(CREATOR, mint, tokenProgram), signer: false, writable: true },
+      { address: CREATOR, signer: false, writable: false },
+      { address: mint, signer: false, writable: false },
+      { address: V.SYSTEM_PROGRAM, signer: false, writable: false },
+      { address: tokenProgram, signer: false, writable: false },
+    ]);
+    assert.deepEqual(ix.data, Uint8Array.of(1));
+  }
+  const addresses = [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].map((tokenProgram) =>
+    I.createTokenAccountIdempotent({ payer: REFUND_KEY, owner: CREATOR, mint, tokenProgram }).accounts[1].address);
+  assert.notEqual(...addresses);
+  assert.throws(() => I.createTokenAccountIdempotent({ payer: REFUND_KEY, owner: CREATOR, mint }), /token program/);
+});
+
 test('refund and reject_creator are gone, and their numbers are not used again', () => {
   assert.equal(I.refund, undefined);
   assert.equal(I.rejectCreator, undefined);

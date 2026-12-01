@@ -1,0 +1,291 @@
+// Closing a confirmed vault with its refund key, and moving everything to
+// its source wallet (the confirmed creator).
+//
+// Nothing here reads transaction history, so nobody can block it by flooding
+// an address. That also means it cannot tell whose wallet the creator is:
+// only the owner can. There is no saved progress. Every step reads the chain
+// first, so after any problem it is safe to run again.
+
+import * as V from './client.js';
+import { vaultProblem } from './check.js';
+import { RpcError, checkNetwork, getAccounts, getRent, getTokenAccounts, notCreated, plain, readTokenAccount } from './rpc.js';
+import { sol } from './setup-rules.js';
+import { buildTransaction, getBlockhash, sendAndFinalize } from './transaction.js';
+
+const I = V.instructions;
+/** The network fee of every transaction here: one signature, and no priority fee. */
+const FEE = 5_000n;
+/**
+ * The size of a new associated token account. For Token-2022 this is the
+ * smallest: some tokens need a few bytes more. If the key cannot pay for
+ * those, the transaction fails, and that account is left.
+ */
+const ACCOUNT_SIZE = { [V.TOKEN_PROGRAM]: 165, [V.TOKEN_2022_PROGRAM]: 170 };
+const LATE = 'it still holds something, which may have arrived while this was running. Run "agent-vault close" again';
+
+/** Something may have happened, and it could not be checked. The message says what finished before. */
+export class UnclearResult extends Error {
+  constructor(message, { swept, left }) {
+    super(message);
+    Object.assign(this, { swept, left });
+  }
+}
+
+/**
+ * Reads a strict vault at finalized, and checks the network, its owner and
+ * its whole layout. `s` is what `readSetup` returns. Never reads transaction
+ * history. The vault can be unconfirmed: check `confirmed`.
+ */
+export async function readStrictVault(rpc, s) {
+  await checkNetwork(rpc, s.network);
+  const { accounts: [account] } = await getAccounts(rpc, [s.vault]);
+  if (notCreated(account)) throw new Error('the vault is not open, or this RPC does not show it as final yet');
+  if (account.owner !== s.programId) throw new Error('the account at the vault address does not belong to the vault program');
+  const problem = vaultProblem(account.data, s);
+  if (problem) throw new Error(problem);
+  const vault = V.decodeVault(account.data);
+  return { vault, confirmed: vault.creatorConfirmed, exiting: vault.exiting };
+}
+
+/** The same. Throws unless the vault is confirmed: before that, its refund key can do nothing. */
+export async function readConfirmedVault(rpc, s) {
+  const v = await readStrictVault(rpc, s);
+  if (!v.confirmed) throw new Error("this vault's source wallet is not confirmed, so its refund key cannot do anything");
+  return v;
+}
+
+/**
+ * Closes the vault, if it is not closed yet, and moves everything to its
+ * source wallet. It never asks anything: the caller must have asked the
+ * owner. `setup` is what `readSetup` returns, and `key` is from
+ * `readKeyFile`. The key pays every fee, and the rent of new accounts.
+ *
+ * The order keeps junk that anyone can send from using up the key's SOL:
+ * SOL, wrapped SOL and the setup's own tokens go first, without needing the
+ * list of every account. If the key cannot pay for one step, that account is
+ * left, and later steps that cost less still run.
+ *
+ * Returns `{ destination, closed, swept, left }`. Everything is done only if
+ * `closed` is true and `left` is empty. If anything cannot be checked after
+ * the first transaction is sent, it stops and throws `UnclearResult`.
+ *
+ * `agreed` is what the owner was shown, `{ destination, exiting }`. If the
+ * vault differs from it, nothing is sent. `notes` collects things the owner
+ * should know that are not money left behind.
+ */
+export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], pollMs } = {}) {
+  const swept = [];
+  const left = new Map();
+  let sent = false;
+  let closed = false;
+  let slot = 0; // the newest that was read
+  const leftList = () => [...left].map(([account, reason]) => ({ account, reason }));
+
+  async function read(addresses, options) {
+    const r = await getAccounts(rpc, addresses, options);
+    slot = Math.max(slot, r.slot);
+    return r.accounts;
+  }
+
+  /**
+   * Sends one transaction, and returns `{ ok: true }` or, if it definitely
+   * changed nothing, `{ ok: false, tried, reason }`. `tried` is false if the
+   * key could not pay, so nothing was sent. Throws if the result is unclear.
+   * `payer` is the key's account, just read.
+   */
+  async function send(instructions, payer, rent = 0n) {
+    const [balance, minimum] = [payer?.lamports ?? 0n, await getRent(rpc, 0)];
+    const after = balance - FEE - rent;
+    // Solana refuses to leave an account with less than the minimum, except nothing at all.
+    if (after !== 0n && after < minimum) {
+      return {
+        ok: false, tried: false,
+        reason: `the refund key ${key.address} needs a little test SOL, for the network fee and any rent: at least ${sol(minimum - after)} more for this step. Send it some, then run "agent-vault close" again`,
+      };
+    }
+    if (closed && !(await isClosed())) throw new Error('the vault no longer shows as closed');
+    const { blockhash, lastValidBlockHeight } = await getBlockhash(rpc);
+    const transaction = buildTransaction({ payer: key, instructions, blockhash });
+    sent = true;
+    const { state, error } = await sendAndFinalize(rpc, { ...transaction, lastValidBlockHeight }, { pollMs });
+    if (state === 'finalized') return { ok: true };
+    return {
+      ok: false, tried: true,
+      reason: state === 'failed' ? 'its transaction failed, and changed nothing' : `its transaction did not go through${error ? ` (${plain(error)})` : ''}`,
+    };
+  }
+
+  // ---------------------------------------------------------------- the vault
+
+  const first = await readConfirmedVault(rpc, s);
+  const destination = first.vault.creatorWallet;
+  if (key.address !== s.refundKey) throw new Error(`this key is not this setup's refund key (${s.refundKey})`);
+  if (agreed && (agreed.destination !== destination || (agreed.exiting && !first.exiting))) {
+    throw new Error('the vault is not what you were shown, so nothing was sent');
+  }
+
+  /** Reads the vault again. It must still name the same source wallet. True if its exit, to that wallet, is in effect. */
+  async function isClosed() {
+    const { vault, confirmed, exiting } = await readStrictVault(rpc, s);
+    if (!confirmed || vault.creatorWallet !== destination) throw new Error('the vault now shows another source wallet, or is not confirmed');
+    return exiting && vault.exitDestination === destination;
+  }
+
+  // ---------------------------------------------------------------- the steps
+
+  /** What it takes to make `owner`'s associated token account, if `existing` (just read) is not one yet. */
+  async function creating(owner, mint, tokenProgram, existing) {
+    if (!notCreated(existing)) return { instructions: [], rent: 0n };
+    const rent = (await getRent(rpc, ACCOUNT_SIZE[tokenProgram])) - (existing?.lamports ?? 0n); // anyone can have sent it lamports
+    return { instructions: [I.createTokenAccountIdempotent({ payer: key.address, owner, mint, tokenProgram })], rent: rent > 0n ? rent : 0n };
+  }
+
+  const wsol = V.associatedTokenAddress(s.sleeve, V.WSOL_MINT);
+  const isWsol = ({ mint, tokenProgram }) => mint === V.WSOL_MINT && tokenProgram === V.TOKEN_PROGRAM;
+
+  /** Wraps what the deposit address holds into the vault's own account. */
+  async function sweepDeposit() {
+    const [deposit, account, payer] = await read([s.deposit, wsol, key.address]);
+    if (!deposit?.lamports) return;
+    const { instructions, rent } = await creating(s.sleeve, V.WSOL_MINT, V.TOKEN_PROGRAM, account);
+    const r = await send([...instructions, I.sweepIn({ programId: s.programId, setup: s.bytes })], payer, rent);
+    if (!r.ok) left.set(s.deposit, r.reason);
+  }
+
+  /**
+   * Empties and closes one token account. If that definitely fails, and it
+   * holds tokens, tries once more without closing it: some accounts cannot
+   * be closed, but their tokens can still move.
+   */
+  async function sweepToken({ address, mint, tokenProgram }) {
+    const to = V.associatedTokenAddress(destination, mint, tokenProgram);
+    let reason;
+    for (const close of [true, false]) {
+      const [account, target, payer] = await read([address, to, key.address]);
+      if (notCreated(account)) return;
+      let now = null;
+      try {
+        now = readTokenAccount(account, s.sleeve);
+      } catch {
+        // handled below
+      }
+      if (now?.mint !== mint || now.tokenProgram !== tokenProgram) {
+        // It can only have been closed, then made again by someone else.
+        left.set(address, 'it changed while this was running. Run "agent-vault close" again');
+        return;
+      }
+      if (!close && now.amount === 0n) {
+        notes.push(`${address} is empty, but could not be closed, so only its rent stays there (${reason})`);
+        return;
+      }
+      // Nothing to transfer, or wrapped SOL that goes straight to the wallet as SOL.
+      const direct = now.amount === 0n || (close && isWsol(now));
+      const { instructions, rent } = direct ? { instructions: [], rent: 0n } : await creating(destination, mint, tokenProgram, target);
+      const sweep = I.sweep({ programId: s.programId, vault: s.vault, sleeveIndex: 0, account: address, mint, tokenProgram, destination, close });
+      const r = await send([...instructions, sweep], payer, rent);
+      if (r.ok) {
+        swept.push(address);
+        if (!close) notes.push(`the tokens in ${address} moved, but the empty account could not be closed, so its rent stays there (${reason})`);
+        return;
+      }
+      reason = r.reason;
+      if (r.tried && rent > 0n && tokenProgram === V.TOKEN_2022_PROGRAM) {
+        reason += `. If this token needs a larger account than usual, the refund key ${key.address} may need more test SOL`;
+      }
+      if (!r.tried) break;
+    }
+    left.set(address, reason);
+  }
+
+  const aboveRent = async (account) => {
+    const rent = await getRent(rpc, account.data.length);
+    return account.lamports > rent ? account.lamports - rent : 0n;
+  };
+  /** What the vault's account holds above its rent, which stays there. */
+  function vaultExtra(account) {
+    if (account?.owner !== s.programId || account.data.length !== V.VAULT_LEN) throw new RpcError('the RPC gave a vault account that is not valid');
+    return aboveRent(account);
+  }
+
+  /** Moves the sleeve's SOL, and what the vault's account holds above its rent. */
+  async function sweepSol() {
+    const [sleeve, vault, target, payer] = await read([s.sleeve, s.vault, destination, key.address]);
+    const held = [[s.sleeve, sleeve?.lamports ?? 0n], [s.vault, await vaultExtra(vault)]].filter(([, n]) => n > 0n);
+    if (held.length === 0) return;
+    const r = await send([I.sweepSol({ programId: s.programId, vault: s.vault, sleeveIndex: 0, destination })], payer);
+    if (r.ok) {
+      swept.push(...held.map(([address]) => address));
+      return;
+    }
+    const total = held.reduce((n, [, amount]) => n + amount, 0n);
+    const tooSmall = r.tried && target === null && total < (await getRent(rpc, 0));
+    const why = tooSmall ? `${r.reason}. The source wallet does not exist yet, and ${sol(total)} is too little to create it` : r.reason;
+    for (const [address] of held) left.set(address, why);
+  }
+
+  /** Reads everything again. Whatever still holds money goes in `left`, even if every transaction worked. */
+  async function checkWhatIsLeft() {
+    const atLeast = { minContextSlot: slot };
+    const still = (address) => left.has(address) || left.set(address, LATE);
+    const [deposit, sleeve, vault] = await read([s.deposit, s.sleeve, s.vault], atLeast);
+    if (deposit?.lamports) still(s.deposit);
+    if (sleeve?.lamports) still(s.sleeve);
+    if ((await vaultExtra(vault)) > 0n) still(s.vault);
+    const accounts = await getTokenAccounts(rpc, s.sleeve, atLeast);
+    const empty = [];
+    for (const { address, amount } of accounts) {
+      if (amount > 0n) still(address);
+      else empty.push(address);
+    }
+    // An empty account can hold extra SOL, such as wrapped SOL that its balance does not show yet.
+    for (let i = 0; i < empty.length; i += 100) {
+      const batch = empty.slice(i, i + 100);
+      for (const [j, account] of (await read(batch, atLeast)).entries()) {
+        if (account !== null && (await aboveRent(account)) > 0n) still(batch[j]);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- in order
+
+  try {
+    if (!first.exiting) {
+      const [payer] = await read([key.address]);
+      const r = await send([I.closeToSource({ programId: s.programId, authority: key.address, vault: s.vault })], payer);
+      const exiting = await isClosed(); // even if this did not close it, the source wallet can have done so first
+      if (r.ok && !exiting) throw new Error('the closing transaction is final, but this RPC does not show the vault as closed');
+      if (!exiting) return { destination, closed, swept, left: [{ account: s.vault, reason: `the vault is not closed: ${r.reason}` }] };
+    }
+    closed = true;
+
+    // A fixed number of accounts, whatever anyone sends.
+    const { tokens } = s.config.sleeves[0];
+    const known = [
+      { address: wsol, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM },
+      ...tokens.flatMap((mint) => [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].map((tokenProgram) => (
+        { address: V.associatedTokenAddress(s.sleeve, mint, tokenProgram), mint, tokenProgram }))),
+    ];
+    await sweepDeposit();
+    await sweepToken(known[0]);
+    await sweepSol();
+    for (const account of known.slice(1)) await sweepToken(account);
+
+    // Then everything else. Accounts that hold something go first.
+    const done = new Set(known.map((a) => a.address));
+    const rank = (a) => (a.amount === 0n ? 3 : isWsol(a) ? 0 : tokens.includes(a.mint) ? 1 : 2);
+    const others = (await getTokenAccounts(rpc, s.sleeve)).filter((a) => !done.has(a.address)).sort((a, b) => rank(a) - rank(b));
+    for (const account of others) await sweepToken(account);
+    await checkWhatIsLeft();
+  } catch (e) {
+    if (!sent) throw e;
+    const list = [
+      ...(closed ? ['the vault is closed'] : []), ...(swept.length ? [`moved to ${destination}: ${swept.join(', ')}`] : []),
+      ...leftList().map(({ account, reason }) => `not moved: ${account} (${reason})`), ...notes,
+    ];
+    throw new UnclearResult(
+      `it is not clear how this ended, so it stopped. The last transaction may have gone through (${plain(e.message)}). Run "agent-vault close" again: it reads the vault first, then carries on.${list.length ? ` Known before this stopped: ${list.join('; ')}.` : ''}`,
+      { swept, left: leftList() },
+    );
+  }
+  return { destination, closed, swept, left: leftList() };
+}

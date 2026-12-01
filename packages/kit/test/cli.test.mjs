@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import * as V from '../../vault-client/src/index.js';
 import { createKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { parseRecord, readSetup } from '../src/setup.js';
+import { FakeChain } from './fake-chain.mjs';
 import { FakeRpc, SYSTEM, account, address, signature } from './fake-rpc.mjs';
 import { CODE, KEYS, OLDER, fixture, olderSetup } from './sample.mjs';
 import { mode, tempDir } from './temp.mjs';
@@ -169,7 +170,7 @@ test('setup has no backup option', async () => {
   }
   await refused(['refund', '--rpc', n.rpc], { ...folder(), AGENT_VAULT_TEST: '1' }, /unknown command/);
   const usage = await run(['help']);
-  assert.doesNotMatch(usage.out, /backup|refund/i);
+  assert.doesNotMatch(usage.out, /backup|refund(?![ -]key)/i);
 
   // --unattended needs all of these, whatever else is right. AGENT_VAULT_TEST alone changes nothing.
   for (const value of [undefined, '', '0', 'true']) {
@@ -531,6 +532,363 @@ test('setup: if the check fails after saving, no address is shown until status p
   assert.ok(!r.out.includes(s.deposit));
   const status = await run(['status', '--rpc', n.rpc, '--json', STATED], { env });
   assert.equal(status.json().deposit, s.deposit);
+});
+
+// ---------------------------------------------------------------- refund-key and close
+
+/** Every way that a test looks for a private key. */
+function secretsOf(file) {
+  const bytes = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const [seed, whole] = [Uint8Array.from(bytes.slice(0, 32)), Uint8Array.from(bytes)];
+  return [
+    ...[',', ', ', ' '].flatMap((gap) => [bytes.slice(0, 6).join(gap), bytes.slice(26, 32).join(gap)]),
+    ...[seed, whole].flatMap((b) => [V.hexEncode(b), V.hexEncode(b).toUpperCase(), V.base58Encode(b), V.base64urlEncode(b), Buffer.from(b).toString('base64')]),
+  ];
+}
+function assertNoSecret(text, file, label) {
+  for (const secret of secretsOf(file)) assert.ok(!text.includes(secret), `${label}: ${secret.slice(0, 8)}`);
+}
+/** A saved setup whose vault is on a fake network that can run `close`. */
+async function strictVault(options) {
+  const n = await network();
+  const env = home();
+  const made = await makeSetup(n, env);
+  const keyFile = refundKeyFile(env.AGENT_VAULT_HOME, made.s.bytes);
+  const chain = (more = options) => (n.fake = new FakeChain(made.s, more));
+  chain();
+  /** Every file kept here, so that a test can tell that none changed. */
+  const files = () => [keyFile, made.setupFile, made.copyFile].map((f) => [fs.readFileSync(f, 'utf8'), fs.statSync(f).mtimeMs, fs.statSync(f).ino, mode(f)]);
+  const command = (name, args = [], how = {}) => run([name, '--rpc', n.rpc, ...args], { env, ...how });
+  return { n, env, ...made, keyFile, chain, files, command };
+}
+/** Loads this into the command, which then writes down each key file it opens. */
+function watchKeys() {
+  const log = path.join(tempDir(), 'log');
+  const env = inCommand(`
+    const { readFileSync, appendFileSync } = fs;
+    fs.readFileSync = (file, ...rest) => {
+      if (/refund-key|copy-of-key/.test(String(file))) appendFileSync(${JSON.stringify(log)}, 'read\\n');
+      return readFileSync(file, ...rest);
+    };`);
+  return { env, reads: () => fs.existsSync(log) };
+}
+const confirmClose = ['--confirm-close'];
+
+test('refund-key shows only after confirmation', async () => {
+  const v = await strictVault();
+  const { s, keyFile, env, command, files } = v;
+  const before = files();
+  // Also once the vault is closed: there can still be something to sweep.
+  for (const closed of [false, true]) {
+    const chain = v.chain({ closed });
+    const r = await command('refund-key', [], { pty: [] });
+    assert.equal(r.code, 0, r.out + r.err);
+    const shown = r.err;
+    const line = shown.split(/\r?\n/).find((x) => x.startsWith('['));
+    // What the terminal shows can be saved, and used with --key-file.
+    const copy = path.join(tempDir(), 'saved.json');
+    fs.writeFileSync(copy, line, { mode: 0o600 });
+    assert.equal(readKeyFile(copy).address, s.refundKey);
+    assert.ok(shown.includes(owner) && shown.includes(s.refundKey) && shown.includes('--key-file'));
+    for (const part of [/can only close this vault/, /cannot choose where/, /off the agent's computer/, /only ever pay this wallet/, /If that is not your own wallet, stop: never use this key/]) assert.match(shown, part);
+    assert.ok(shown.indexOf('If that is not your own wallet') < shown.indexOf('[') && shown.indexOf(owner) < shown.indexOf('If that is not your own wallet'));
+    assertNoSecret(r.out, keyFile, 'standard output');
+    assert.doesNotMatch(r.out, /refund-keys|refund-key-/);
+    assert.equal(chain.count('sendTransaction'), 0);
+    assertNoSecret(JSON.stringify(chain.calls), keyFile, 'the RPC');
+  }
+
+  /** Refused: no part of the key anywhere, and its file is not even read. */
+  const refused = async (reason, { args = [], how = { pty: [] }, read = false } = {}) => {
+    const watch = watchKeys();
+    const r = await command('refund-key', args, { ...how, env: { ...env, ...watch.env } });
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.out + r.err, reason);
+    assertNoSecret(r.out + r.err, keyFile, String(reason));
+    assert.doesNotMatch(r.out + r.err, /refund-keys|refund-key-/);
+    assert.ok(!r.err.includes('['), 'no key is shown');
+    assert.equal(watch.reads(), read, `${reason}: the key file`);
+    return r;
+  };
+  v.chain();
+  // --json, at a terminal or not, before the network or any file is read.
+  for (const how of [{ pty: [] }, {}]) {
+    const r = await refused(/--json/, { args: ['--json'], how });
+    assert.ok(r.json().error);
+  }
+  assert.equal((await run(['refund-key', '--json', '--setup', '/nonexistent'])).json().error.includes('--json'), true);
+  await refused(/terminal/, { how: { input: 'yes\n' } });
+  assert.equal(v.n.fake.calls.length, 0);
+
+  v.chain({ confirmed: false });
+  await refused(/not confirmed/);
+  v.chain().accounts.delete(s.vault);
+  await refused(/not open/);
+  v.chain().accounts.get(s.vault).data[V.OFFSETS.vault.proposer] ^= 1;
+  await refused(/does not match/);
+  v.chain().accounts.get(s.vault).owner = address('other');
+  await refused(/does not belong/);
+  v.chain().genesis = address('elsewhere');
+  await refused(/another network/);
+  v.chain().override = () => null;
+  await refused(/Error/);
+  assert.deepEqual(files(), before);
+
+  // The file is for another setup, damaged, open to others, or missing.
+  v.chain();
+  const text = fs.readFileSync(keyFile, 'utf8');
+  const other = path.join(tempDir(), 'other.json');
+  createKeyFile(other);
+  fs.writeFileSync(keyFile, fs.readFileSync(other));
+  const r = await command('refund-key', [], { pty: [] });
+  assert.equal(r.code, 1);
+  assert.match(r.err + r.out, new RegExp(`not this setup's refund key \\(${s.refundKey}\\)`));
+  for (const f of [keyFile]) assertNoSecret(r.out + r.err, f, 'another key');
+  assert.doesNotMatch(r.out + r.err, /refund-keys|refund-key-|agent-vault close/);
+  fs.writeFileSync(keyFile, text.slice(0, 80));
+  const damaged = await command('refund-key', [], { pty: [] });
+  assert.equal(damaged.code, 1);
+  assert.ok(!(damaged.out + damaged.err).includes(text.slice(1, 20)));
+  assert.doesNotMatch(damaged.out + damaged.err, /refund-keys|refund-key-/);
+  fs.writeFileSync(keyFile, text);
+  fs.chmodSync(keyFile, 0o644);
+  await refused(/missing from this computer, or its file cannot be used/);
+  fs.chmodSync(keyFile, 0o600);
+  fs.renameSync(keyFile, `${keyFile}.moved`);
+  const gone = await command('refund-key', [], { pty: [] });
+  assert.equal(gone.code, 1);
+  assert.match(gone.out + gone.err, /missing from this computer, or its file cannot be used.*0700.*0600/);
+  assert.doesNotMatch(gone.out + gone.err, /refund-keys|refund-key-/);
+  assert.deepEqual(fs.readdirSync(path.dirname(keyFile)), [`${path.basename(keyFile)}.moved`], 'nothing was made');
+});
+
+test('flooded history does not block either command', async () => {
+  const v = await strictVault();
+  const chain = v.chain();
+  for (const method of ['getSignaturesForAddress', 'getTransaction', 'getBlock']) await assert.rejects(chain.rpc(method, [v.deposit, {}]), /too much history/);
+  chain.calls = [];
+  // `status` cannot check this vault, but both commands can use it.
+  assert.equal((await v.command('status', ['--json'])).json().state, 'waiting');
+  chain.calls = [];
+  const shown = await v.command('refund-key', [], { pty: [] });
+  assert.equal(shown.code, 0, shown.err);
+  assert.match(shown.err, /^\[\d+,/m);
+  chain.give(v.s.deposit, 5_000_000n);
+  const r = await v.command('close', ['--json'], { pty: [['Type close', 'close']] });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(r.json(), { destination: owner, closed: true, swept: [chain.wsol], left: [], notes: [] });
+  for (const method of ['getSignaturesForAddress', 'getTransaction', 'getBlock']) assert.equal(chain.count(method), 0, method);
+});
+
+test('close asks first', async () => {
+  const v = await strictVault();
+  const { s, keyFile, env, command, files } = v;
+  const before = files();
+  const fresh = (options) => {
+    const chain = v.chain(options);
+    chain.give(s.sleeve, 2_000_000n);
+    return chain;
+  };
+  // At the real terminal, also with --json, and with AGENT_VAULT_TEST=1. Standard input says "wrong", and cannot answer.
+  for (const more of [[], ['--json']]) {
+    for (const variable of ['1', undefined]) {
+      const chain = fresh();
+      const { AGENT_VAULT_TEST, ...rest } = env;
+      const r = await command('close', more, { env: { ...rest, ...(variable ? { AGENT_VAULT_TEST } : {}) }, pty: [['Type close', 'close']] });
+      assert.equal(r.code, 0, r.out + r.err);
+      const question = r.err.indexOf('Type close');
+      const parts = [s.vault, owner, 'All trading stops for good', 'This cannot be undone', 'Everything in the vault goes to this wallet', 'If that is not your own wallet, stop now'];
+      for (const part of parts) {
+        const at = r.err.indexOf(part);
+        assert.ok(at >= 0 && at < question, part);
+      }
+      assert.ok(r.err.indexOf(owner) < r.err.indexOf('If that is not your own wallet, stop now'));
+      assert.deepEqual(chain.sent, ['closeToSource', 'sweepSol']);
+      if (more.length) assert.deepEqual(r.json(), { destination: owner, closed: true, swept: [s.sleeve], left: [], notes: [] });
+      else assert.match(r.out, new RegExp(`closed.*${owner}`, 's'));
+      assertNoSecret(r.out + r.err + JSON.stringify(chain.calls), keyFile, 'close');
+      assert.doesNotMatch(r.out + r.err, /refund-keys|refund-key-/);
+    }
+  }
+  for (const answer of ['', 'yes', 'Close', 'CLOSE', 'close it', 'y', '\u0004']) {
+    const chain = fresh();
+    const r = await command('close', ['--json'], { pty: [['Type close', answer]] });
+    assert.equal(r.code, 1, JSON.stringify(answer));
+    assert.ok(r.json().error, JSON.stringify(answer));
+    assert.deepEqual([chain.count('sendTransaction'), chain.count('getLatestBlockhash')], [0, 0], JSON.stringify(answer));
+  }
+  // A closed vault needs the same answer, but the words say what is left to do.
+  const closed = fresh({ closed: true });
+  const no = await command('close', [], { pty: [['Type close', 'no']] });
+  assert.deepEqual([no.code, closed.count('sendTransaction')], [1, 0]);
+  const yes = await command('close', [], { pty: [['Type close', 'close']] });
+  assert.equal(yes.code, 0, yes.out + yes.err);
+  assert.match(yes.err, /already closed.*only finishes moving/s);
+  assert.doesNotMatch(yes.err, /trading stops/i);
+  assert.ok(yes.err.includes(owner) && yes.err.includes('If that is not your own wallet, stop now'));
+  assert.deepEqual(closed.sent, ['sweepSol']);
+
+  // No terminal: not from standard input, and nothing is read.
+  const watch = watchKeys();
+  const chain = fresh();
+  for (const more of [[], ['--json']]) {
+    const r = await command('close', more, { input: 'close\n', env: { ...env, ...watch.env } });
+    assert.equal(r.code, 1);
+    assert.match(r.out + r.err, /terminal/);
+  }
+  // --confirm-close needs AGENT_VAULT_TEST=1, before anything is read or asked, whatever else is wrong.
+  for (const value of [undefined, '', '0', 'true']) {
+    const rest = { AGENT_VAULT_HOME: env.AGENT_VAULT_HOME, ...watch.env, ...(value === undefined ? {} : { AGENT_VAULT_TEST: value }) };
+    for (const args of [confirmClose, [...confirmClose, '--setup', '/nonexistent']]) {
+      const r = await command('close', [...args, '--json'], { env: rest });
+      assert.equal(r.code, 1);
+      assert.match(r.json().error, /--confirm-close works only in tests/);
+    }
+  }
+  assert.deepEqual([chain.calls.length, watch.reads()], [0, false]);
+  // And devnet or a local network. Nothing is asked of the RPC first.
+  const record = JSON.parse(fs.readFileSync(v.setupFile, 'utf8'));
+  for (const [network, rpc, reason] of [
+    ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', v.n.rpc, /never on mainnet/], ['4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY', v.n.rpc, /never on mainnet/], [record.network, 'https://rpc.example.invalid', /must be local/],
+  ]) {
+    const bytes = V.base64urlDecode(record.setup);
+    bytes.set(V.addressBytes(network), 0);
+    const file = path.join(tempDir(), 'network.json');
+    fs.writeFileSync(file, JSON.stringify({ ...record, network, setup: V.base64urlEncode(bytes) }), { mode: 0o600 });
+    const r = await run(['close', ...confirmClose, '--setup', file, '--rpc', rpc, '--json'], { env: { ...env, ...watch.env } });
+    assert.equal(r.code, 1);
+    assert.match(r.json().error, reason);
+  }
+  assert.deepEqual([chain.calls.length, watch.reads()], [0, false]);
+  const unasked = await command('close', [...confirmClose, '--json']);
+  assert.equal(unasked.code, 0, unasked.out);
+  assert.deepEqual(chain.sent, ['closeToSource', 'sweepSol']);
+  assert.deepEqual(files(), before, 'no file changed');
+});
+
+test('close: a vault that cannot be closed is refused before the key is read or anything is asked or sent', async () => {
+  const v = await strictVault();
+  const cases = [
+    [/not confirmed/, () => v.chain({ confirmed: false })],
+    [/not open/, () => v.chain().accounts.delete(v.s.vault)],
+    [/does not match/, () => (v.chain().accounts.get(v.s.vault).data[V.OFFSETS.vault.proposer] ^= 1)],
+    [/does not belong/, () => (v.chain().accounts.get(v.s.vault).owner = address('other'))],
+    [/another network/, () => (v.chain().genesis = address('elsewhere'))],
+    [/unreadable/, () => (v.chain().override = (m, p, next) => (m === 'getMultipleAccounts' ? null : next()))],
+  ];
+  for (const [reason, prepare] of cases) {
+    for (const how of [{ pty: [] }, { test: true }]) {
+      prepare();
+      const watch = watchKeys();
+      const r = await v.command('close', ['--json', ...(how.test ? confirmClose : [])], { ...how, env: { ...v.env, ...watch.env } });
+      assert.equal(r.code, 1);
+      assert.match(r.json().error, reason);
+      assert.doesNotMatch(r.err, /Type close/);
+      assert.deepEqual([watch.reads(), v.n.fake.count('sendTransaction')], [false, 0], String(reason));
+      assertNoSecret(r.out + r.err, v.keyFile, String(reason));
+    }
+  }
+});
+
+test('bad refund keys send nothing: the command says how to fix each one', async () => {
+  const v = await strictVault();
+  const { s, keyFile, command } = v;
+  const copyFolder = tempDir();
+  const copy = path.join(copyFolder, 'copy-of-key.json');
+  fs.copyFileSync(keyFile, copy);
+  fs.chmodSync(copy, 0o600);
+  const other = path.join(copyFolder, 'other.json');
+  createKeyFile(other);
+  const refused = async (args, reason, label) => {
+    const chain = v.chain();
+    for (const how of [{ pty: [] }, {}]) {
+      const r = await command('close', [...args, '--json', ...(how.pty ? [] : confirmClose)], how);
+      assert.equal(r.code, 1, label);
+      assert.match(r.json().error, reason, label);
+      assert.doesNotMatch(r.err, /Type close/, label);
+      assertNoSecret(r.out + r.err, copy, label);
+      assertNoSecret(r.out + r.err, other, label);
+      assert.doesNotMatch(r.out + r.err, /refund-keys|refund-key-/, label);
+    }
+    assert.equal(chain.count('sendTransaction'), 0, label);
+  };
+  await refused(['--key-file', other], new RegExp(`other\\.json is not this setup's refund key \\(${s.refundKey}\\)`), 'another key');
+  await refused(['--key-file', path.join(copyFolder, 'missing.json')], /missing\.json cannot be read/, 'a missing copy');
+  fs.chmodSync(copy, 0o640);
+  await refused(['--key-file', copy], /must be readable by only you \(mode 0600\)/, 'a copy that others can read');
+  fs.chmodSync(copy, 0o600);
+  const link = path.join(copyFolder, 'link.json');
+  fs.symlinkSync(copy, link);
+  await refused(['--key-file', link], /is a link/, 'a link');
+  const cut = path.join(copyFolder, 'cut.json');
+  fs.writeFileSync(cut, fs.readFileSync(copy, 'utf8').slice(0, 90), { mode: 0o600 });
+  await refused(['--key-file', cut], /not a valid key file/, 'a damaged copy');
+
+  const missing = /this setup's refund key is missing from this computer, or its file cannot be used.*0700.*0600.*--key-file/;
+  const whole = fs.readFileSync(keyFile);
+  fs.writeFileSync(keyFile, '[1,2');
+  await refused([], missing, 'the saved key is damaged');
+  fs.writeFileSync(keyFile, fs.readFileSync(other));
+  await refused([], new RegExp(`the saved key is not this setup's refund key \\(${s.refundKey}\\)`), 'the saved key is another one');
+  fs.writeFileSync(keyFile, whole);
+  fs.renameSync(keyFile, path.join(copyFolder, 'moved.json'));
+  await refused([], missing, 'the saved key is missing');
+
+  // Another computer: only the setup's second copy and a saved copy of the key.
+  const before = [copy, v.copyFile].map((f) => [fs.readFileSync(f, 'utf8'), fs.statSync(f).mtimeMs, fs.statSync(f).ino]);
+  const elsewhere = { AGENT_VAULT_HOME: path.join(tempDir(), 'new') };
+  const chain = v.chain();
+  chain.give(s.sleeve, 2_000_000n);
+  const r = await command('close', ['--setup', v.copyFile, '--key-file', copy, '--json'], { env: elsewhere, pty: [['Type close', 'close']] });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(chain.sent, ['closeToSource', 'sweepSol']);
+  assert.ok(!fs.existsSync(elsewhere.AGENT_VAULT_HOME));
+  assert.deepEqual([copy, v.copyFile].map((f) => [fs.readFileSync(f, 'utf8'), fs.statSync(f).mtimeMs, fs.statSync(f).ino]), before);
+
+  // No SOL for the first step: nothing is sent.
+  for (const more of [['--json'], []]) {
+    const poor = v.chain({ payer: 0n });
+    const p = await command('close', [...more, ...confirmClose, '--key-file', copy]);
+    assert.equal(p.code, 1);
+    assert.match(p.out, new RegExp(`${s.refundKey} needs a little test SOL, for the network fee and any rent`));
+    assert.equal(poor.count('sendTransaction'), 0);
+    if (more.length) assert.equal(p.json().closed, false);
+    else assert.match(p.out, /^NOT CLOSED/);
+  }
+});
+
+test('close: exit code 0 only if the vault is closed and nothing is left, and never a false success', async () => {
+  const v = await strictVault();
+  const { s, command } = v;
+  const junk = address('junk');
+  for (const more of [['--json'], []]) {
+    const chain = v.chain();
+    chain.give(s.sleeve, 2_000_000n);
+    const at = chain.token(junk, 5n);
+    chain.frozen.add(at);
+    let r = await command('close', [...more, ...confirmClose]);
+    assert.notEqual(r.code, 0);
+    assert.doesNotMatch(r.out + r.err, /recovered|nothing is left|everything (was|found|has)/i);
+    for (const part of [at, s.sleeve, '0x11']) assert.ok(r.out.includes(part), part);
+    if (more.length) assert.deepEqual([r.json().closed, r.json().swept, r.json().left.map((x) => x.account)], [true, [s.sleeve], [at]]);
+    else assert.match(r.out, /^NOT FINISHED/);
+
+    // Its tokens move, and only the empty account stays: that is said, but it is not money left behind.
+    chain.frozen.clear();
+    chain.stuckOpen.add(at);
+    r = await command('close', [...more, ...confirmClose]);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /could not be closed/);
+
+    const unclear = v.chain();
+    unclear.override = (m, p, next) => (m === 'getSignatureStatuses' && unclear.sent.length ? Promise.reject(new Error('down')) : next());
+    r = await command('close', [...more, ...confirmClose]);
+    assert.equal(r.code, 1);
+    assert.match(r.out + r.err, /not clear.*may have gone through.*Run \\?"agent-vault close\\?" again/);
+    assert.doesNotMatch(r.out + r.err, /nothing (was|has|happened)|CLOSED:/i);
+    assert.deepEqual(unclear.sent, ['closeToSource']);
+    assertNoSecret(r.out + r.err + JSON.stringify(unclear.calls), v.keyFile, 'an unclear result');
+  }
 });
 
 // ---------------------------------------------------------------- never send twice
@@ -970,7 +1328,7 @@ test('every command takes --json, and errors never quote a key', async () => {
   const env = home();
   const none = await run([], { env });
   assert.equal(none.code, 1);
-  for (const command of ['setup', 'status', 'links', 'nonsense']) {
+  for (const command of ['setup', 'status', 'links', 'refund-key', 'close', 'nonsense']) {
     const r = await run([command, '--json'], { env });
     assert.equal(r.code, 1);
     assert.ok(r.json().error, command);

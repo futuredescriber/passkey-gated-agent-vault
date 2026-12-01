@@ -339,6 +339,21 @@ export const recoveryCancelChange = ({ programId, recovery, vault, id }) =>
 /** Token `SyncNative`: put it before `begin_swap` for a wrapped-SOL sleeve account (the program refuses unsynced ones). */
 export const syncNative = (account) => ({ programAddress: TOKEN_PROGRAM, accounts: [rw(account)], data: u8(17) });
 
+/**
+ * Associated-token program, instruction 1 (`CreateIdempotent`): makes
+ * `owner`'s associated token account for `mint`, with `payer` paying its
+ * rent. It changes nothing if that account already exists. `tokenProgram`
+ * is the one that owns the mint, so it has no default.
+ */
+export function createTokenAccountIdempotent({ payer, owner, mint, tokenProgram }) {
+  if (!tokenProgram) throw new Error('createTokenAccountIdempotent needs the mint\'s token program');
+  return ix(
+    ATA_PROGRAM,
+    [signer(payer, true), rw(associatedTokenAddress(owner, mint, tokenProgram)), ro(owner), ro(mint), ro(SYSTEM_PROGRAM), ro(tokenProgram)],
+    u8(1),
+  );
+}
+
 /** Change data encoders (program: `settings.rs`). */
 export const changeData = {
   passkey: (p) => passkeyWire(p),

@@ -99,7 +99,7 @@ npm run test:e2e    # a real local validator
 `test:e2e` (also the second part of `agent-vault demo`) needs the Solana tools from
 `programs/vault/README.md`. It builds the program for the tests (never the
 deployable file), starts its own validator on free local ports, and removes
-everything when it ends. It takes about 20 minutes. CI does not run it. It uses the
+everything when it ends. It takes about 30 minutes. CI does not run it. It uses the
 real program, kit command, helper processes and transactions, with software
 passkeys. Crashes are real (SIGKILL). A proxy between the helper and
 validator chooses the moment, and also fakes faulty RPCs. The names of those
