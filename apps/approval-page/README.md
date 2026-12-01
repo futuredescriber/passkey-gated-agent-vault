@@ -2,8 +2,9 @@
 
 Two static pages for the vault program (`programs/vault/`). They have no
 server, no framework, no build step and no third-party code. The vault
-program checks everything again on-chain: the pages are only a screen and a
-messenger.
+program enforces its own rules for every action, whatever the pages say. It
+cannot check who sent the first transfer, or the backup test. The kit checks
+the first sender too, but only the setup page checks the backup test.
 
 - **The approval page** (`site/`, served at `<origin>/`) is what an owner uses
   day to day. It approves a trade or a move between sleeves, withdraws, exits
@@ -148,8 +149,9 @@ from the kit's, so that one endpoint cannot mislead both.
 
 ## Opened vaults
 
-**Before a vault opens, the page has no setup, so it knows no address. At no
-time does it show, copy or link to a deposit address.** Only the kit shows
+**This section covers only opened vaults, not the older `create_vault` flow.
+Before a vault opens, the page has no setup, so it knows no address. At no
+time does this flow show, copy or link to a deposit address.** Only the kit shows
 it. If someone opens a link too early, the page sends its endpoint only the
 vault's address. Once the vault is open, the page works out the deposit
 address itself, and sends it to the endpoint to read its history.
@@ -310,6 +312,11 @@ as built, for `create_vault` vaults):
 > visible only as a public key the owner must recognise. See "The older
 > setup procedure".
 
+**"One swap inside the caps" does not limit how much value can be lost.**
+Selling limits use what the tokens cost, not what they are worth now. One bad
+sale of tokens that have gone up can lose more than the limit for one trade.
+This is also true for opened vaults.
+
 For an opened vault, settings can never change. A dishonest setup page can
 show a false creator and get the owner to confirm the wrong wallet, or to
 reject the right one, which pays the backup wallet. It can also show a false
@@ -327,7 +334,7 @@ owner comparing it with their own wallet is the check that remains.
 ```bash
 cd apps/approval-page
 npm test                 # unit tests: Node only, a few seconds
-test/e2e/run.sh          # end to end: about 13 minutes
+test/e2e/run.sh          # end to end: about 14 minutes
 test/e2e/run.sh test/e2e/open.test.mjs     # one file: opened vaults
 test/e2e/run.sh test/e2e/demo.test.mjs     # the local demo: setup to a practice swap
 ```

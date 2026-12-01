@@ -10,23 +10,18 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 |---|---|
 | Vault program and client | Built. An AI review found no critical or important problems; some smaller findings are still to be fixed |
 | Kit and script helper | Built. An AI review found three important problems, which were fixed and checked again; some smaller findings are still to be fixed |
-| Passkey pages | Built. An AI review found no critical problems and three important ones. **Fixes are in progress** (see below) |
+| Passkey pages | Built. An AI review found three important problems, which were fixed and checked again; some smaller findings are still to be fixed |
 | Internet Computer helper | Not started |
 | Review of everything together, then a devnet test | Not started |
 
 These were separate AI reviews of each part, not a human security audit.
 **Nobody independent has audited this code.**
 
-**Being fixed in the pages.** The review found no way for these problems to
-lose money, but the pages could report the wrong result:
-
-- A slow check that started before the owner's tap could replace the correct
-  result.
-- Just after the owner confirms or rejects the creator, the check could still
-  say that they had not decided.
-- On the older exit screen, changing the destination after the tap could make
-  the page report the wrong result. The review found this by reading the code
-  and did not reproduce it.
+The three page problems could show the wrong result, but the review found no
+way for them to lose money. A slow check could replace the result, the page
+could say that the owner had not decided when they had, and the exit screen
+could report a completed exit as "Not done". Each now has tests that failed on
+the old pages.
 
 ## What has been tested
 
@@ -36,23 +31,25 @@ later commit can change them, so run the tests again before relying on them.
 | Tests | Result | Commit |
 |---|---|---|
 | Full demo: part 1 uses the real pages and a virtual passkey, from a new passkey to an approved practice swap. Part 2 is the helper's end-to-end tests | Part 1: 1 of 1. Part 2: 22 of 22 | `d31cdf6` |
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator | 77 of 77 | `a32a80b` |
-| Page unit tests | 181 of 181 | `a32a80b` |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 91 of 91 | `7832bb0` |
+| Page unit tests | 181 of 181 | `7832bb0` |
 | Kit, helper and client unit tests | 291, 30 and 20 passed | `a32a80b` |
 | The kit's rules against the real program (in LiteSVM, a local simulator) | 39 of 39 | `a32a80b` |
 | All program tests in LiteSVM, and the main flows on a local validator | 273 and 3 passed | `636a312` |
 | Rust unit tests | 35 passed | `6095976` |
 
-The only change from `a32a80b` to `d31cdf6` is the project name in two
-documents. The program's code has not changed since `6095976`. No result in
-this table includes the page fixes in progress.
+Between `a32a80b` and `7832bb0`, only the pages, their browser tests and two
+documents changed. The kit, helper, client and program code did not, so their
+results still apply. The whole demo has not been run since the page fixes, but
+part 1 passed again as one of the 91 browser tests. The program's code has not
+changed since `6095976`.
 
 The helper's end-to-end tests cover someone else sending first, a fake deposit
 address, refunds, opening several vaults at once, and restarting the helper
 after it crashes. Some RPC failures are simulated, and the test names say
 which. The practice swap does not use an exchange or a real price.
 
-GitHub's automatic checks (CI) also passed on `d31cdf6`. They include unit
+GitHub's automatic checks (CI) also passed on `7832bb0`. They include unit
 tests, page file checks and a check for private information. **They do not
 run the program's LiteSVM tests, or the browser, local-validator or
 end-to-end tests.**
@@ -145,7 +142,9 @@ Planned fixes:
   address, and add the missing tests and review notes.
 - **Pages:** put the backup address and limits above the choice, correct the
   rejected vault's message, and wait until the opening is final before
-  sending the deposit address to an RPC.
+  sending the deposit address to an RPC. If a check fails, keep the button off
+  until one succeeds. Do not say "Nothing was sent" when an earlier decision
+  is not final yet.
 - **Final program file:** check which helper address it contains. Never deploy
   a build that uses the public test key.
 - **Network checks:** check current rent, the RPCs' history and transaction
@@ -181,12 +180,12 @@ At least:
 
 ## What is next
 
-1. Finish the page fixes, check them again, and update this page.
-2. Still needed, though what comes first is not decided:
-   - build and test the Internet Computer helper locally
-   - review the whole project, fix what must be fixed before devnet, then run
-     the devnet test with throwaway keys and free test SOL
-   - prepare the code and docs for a possible public release
+What comes first is not decided:
+
+- build and test the Internet Computer helper locally
+- review the whole project, fix what must be fixed before devnet, then run the
+  devnet test with throwaway keys and free test SOL
+- prepare the code and docs for a possible public release
 
 Publishing the code, hosting pages, creating an Internet Computer app and
 spending money each need the project owner's approval.
