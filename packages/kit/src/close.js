@@ -8,7 +8,7 @@
 
 import * as V from './client.js';
 import { vaultProblem } from './check.js';
-import { RpcError, checkNetwork, getAccounts, getRent, getTokenAccounts, notCreated, plain, readTokenAccount } from './rpc.js';
+import { RpcError, checkNetwork, getAccounts, getRent, getTokenAccounts, isCount, notCreated, plain, readTokenAccount } from './rpc.js';
 import { sol } from './setup-rules.js';
 import { buildTransaction, getBlockhash, sendAndFinalize } from './transaction.js';
 
@@ -74,19 +74,29 @@ export async function readConfirmedVault(rpc, s) {
  * vault differs from it, nothing is sent. `notes` collects things the owner
  * should know that are not money left behind.
  */
-export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], pollMs } = {}) {
+export async function closeVault({ rpc: ask, setup: s, key }, { agreed, notes = [], pollMs } = {}) {
   const swept = [];
   const left = new Map();
   let sent = false;
   let closed = false;
-  let slot = 0; // the newest that was read
+  let slot = 0; // the newest of every account and token list answer
   const leftList = () => [...left].map(([account, reason]) => ({ account, reason }));
 
-  async function read(addresses, options) {
-    const r = await getAccounts(rpc, addresses, options);
-    slot = Math.max(slot, r.slot);
-    return r.accounts;
+  /**
+   * Everything here asks the RPC through this, so no read can be missed. It
+   * does not count the slot of a transaction's status: that one is not final.
+   */
+  async function rpc(method, params) {
+    const r = await ask(method, params);
+    if (method === 'getMultipleAccounts' || method === 'getTokenAccountsByOwner') {
+      const at = r?.context?.slot;
+      if (!isCount(at)) throw new RpcError('the RPC gave an unreadable slot');
+      if (at < (params.at(-1).minContextSlot ?? 0)) throw new RpcError('the RPC gave an answer older than the slot it was asked for');
+      slot = Math.max(slot, at);
+    }
+    return r;
   }
+  const read = async (addresses, options) => (await getAccounts(rpc, addresses, options)).accounts;
 
   /**
    * Sends one transaction, and returns `{ ok: true }` or, if it definitely
@@ -228,13 +238,15 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
 
   /**
    * Reads everything again. Whatever still holds money goes in `left`, even
-   * if every transaction worked. The order matters: once the vault is closed,
-   * SOL can move from the deposit address or the sleeve into wrapped SOL, but
-   * never back. So those are read first, and the token accounts at that slot
-   * or later.
+   * if every transaction worked. No read here is older than anything this run
+   * has read, including the vault read that showed its exit. The one
+   * exception is the second token list, which can be older than the first.
+   * The order matters: once the vault is closed, SOL can move from the
+   * deposit address or the sleeve into wrapped SOL, but never back. So those
+   * are read first, then the token accounts at that slot or later.
    */
   async function checkWhatIsLeft() {
-    const atLeast = () => ({ minContextSlot: slot }); // worked out for each read: never older than the newest account read
+    const atLeast = () => ({ minContextSlot: slot }); // the newest so far, so work it out for each read
     const still = (address) => left.has(address) || left.set(address, LATE);
     const [deposit, sleeve, vault] = await read([s.deposit, s.sleeve, s.vault], atLeast());
     if (deposit?.lamports) still(s.deposit);

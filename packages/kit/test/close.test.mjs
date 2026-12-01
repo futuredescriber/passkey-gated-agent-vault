@@ -597,6 +597,120 @@ test('the last check never uses a list that is older than its other reads: SOL t
   await unclearWithSol(other, 5_000_000n);
 });
 
+const READS = ['getMultipleAccounts', 'getTokenAccountsByOwner'];
+const isVaultRead = (m, p) => m === 'getMultipleAccounts' && p[0].join() === setup.vault;
+/** It must stop at the minimum slot, with a plain error if nothing was sent. Run again with current reads, it moves the money. */
+async function stopsThenFinishes(chain, { sent, still, swept }) {
+  const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
+  assert.match(e.message, /Minimum context slot/);
+  assert.equal(e instanceof UnclearResult, sent.length > 0, e.stack);
+  assert.deepEqual(chain.sent, sent);
+  still();
+  chain.override = chain.older = null;
+  const again = await close(chain);
+  assert.deepEqual([again.closed, again.swept, again.left], [true, swept, []]);
+}
+
+for (const [name, mint, amount, where] of [['tokens', JUNK, 9n, undefined], ['spare wrapped SOL', V.WSOL_MINT, 5_000_000n, address('spare wrapped SOL')]]) {
+  test(`every read counts: the main token list shows ${name}, and every later read is older`, async () => {
+    const chain = chainWith({ closed: true });
+    let old, at;
+    chain.override = (m, p, next) => {
+      if (m === 'getTokenAccountsByOwner' && !old) {
+        old = chain.snapshot();
+        chain.slot += 1;
+        at = chain.token(mint, amount, { at: where });
+      }
+      return next();
+    };
+    // The whole main list (one request for each token program) is current. Nothing after it is.
+    chain.older = (m) => (READS.includes(m) && chain.count('getTokenAccountsByOwner') > (m === 'getTokenAccountsByOwner' ? 2 : 0) ? old : undefined);
+    await stopsThenFinishes(chain, { sent: [], still: () => assert.equal(chain.tokens(at), amount), swept: [where ?? ata(setup.sleeve, mint)] });
+  });
+}
+
+test('every read counts: after the exit, only the vault reads are current, and the rest are from before SOL arrived', async () => {
+  const chain = chainWith();
+  let old;
+  chain.override = (m, p, next) => {
+    if (m === 'sendTransaction' && !old) {
+      old = chain.snapshot(); // newer than every read before the exit
+      chain.slot += 1;
+      chain.give(setup.deposit, 4_000_000n);
+    }
+    return next();
+  };
+  chain.older = (m, p) => (READS.includes(m) && !isVaultRead(m, p) ? old : undefined);
+  await stopsThenFinishes(chain, { sent: ['closeToSource'], still: () => assert.equal(chain.lamports(setup.deposit), 4_000_000n), swept: [chain.wsol] });
+  assert.equal(exits(chain), 1);
+});
+
+test('every read counts: the vault was already closed, and all reads but its own are from before SOL arrived', async () => {
+  const chain = chainWith({ closed: true });
+  const old = chain.snapshot();
+  chain.slot += 1;
+  chain.give(setup.deposit, 4_000_000n);
+  chain.older = (m, p) => (READS.includes(m) && !isVaultRead(m, p) ? old : undefined);
+  await stopsThenFinishes(chain, { sent: [], still: () => assert.equal(chain.lamports(setup.deposit), 4_000_000n), swept: [chain.wsol] });
+});
+
+test('every read counts: the last list is newer than the read of its empty accounts, where extra SOL arrived', async () => {
+  const chain = chainWith({ closed: true });
+  let old;
+  chain.override = (m, p, next) => {
+    // The last check's first list: calls 1 and 2 were the main list.
+    if (m === 'getTokenAccountsByOwner' && chain.count(m) === 3) {
+      chain.token(V.WSOL_MINT, 0n);
+      old = chain.snapshot();
+      chain.slot += 1;
+      chain.give(chain.wsol, 5n); // its balance does not show this yet
+    }
+    return next();
+  };
+  chain.older = (m, p) => (m === 'getMultipleAccounts' && p[0].join() === chain.wsol ? old : undefined);
+  await stopsThenFinishes(chain, { sent: [], still: () => assert.equal(chain.lamports(chain.wsol), rent(165) + 5n), swept: [chain.wsol] });
+});
+
+test('the slot of a transaction\'s status is not counted: it is processed, and far ahead of every finalized read', async () => {
+  const chain = full();
+  chain.override = async (m, p, next) => {
+    const r = await next();
+    return m === 'getSignatureStatuses' ? { ...r, context: { slot: r.context.slot + 1_000_000 } } : r;
+  };
+  const r = await close(chain);
+  assert.deepEqual([r.closed, r.left], [true, []]);
+});
+
+test('a missing or invalid slot stops the run', async () => {
+  const change = {
+    'no context': ({ value }) => ({ value }),
+    ...Object.fromEntries([undefined, null, -1, 1.5, '1000', 2 ** 60].map((slot) => [`slot ${slot}`, (r) => ({ ...r, context: { slot } })])),
+  };
+  for (const method of READS) {
+    for (const [name, edit] of Object.entries(change)) {
+      const chain = chainWith({ closed: true });
+      chain.override = async (m, p, next) => (m === method ? edit(await next()) : next());
+      await assert.rejects(close(chain), (e) => /the RPC gave/.test(e.message) && !(e instanceof UnclearResult), `${method}, ${name}`);
+      // Also after something was sent.
+      const later = full();
+      later.override = async (m, p, next) => (m === method && later.sent.length ? edit(await next()) : next());
+      await assert.rejects(close(later), UnclearResult, `${method}, ${name}`);
+    }
+  }
+});
+
+for (const method of READS) {
+  test(`an answer older than the minimum slot stops the run, even if the node ignores that minimum (${method})`, async () => {
+    const chain = chainWith({ closed: true });
+    chain.override = async (m, p, next) => {
+      const r = await next();
+      const minimum = p.at(-1)?.minContextSlot;
+      return m === method && minimum ? { ...r, context: { slot: minimum - 1 } } : r;
+    };
+    await assert.rejects(close(chain), /the RPC gave.*older/);
+  });
+}
+
 test('the destination never changes while close runs, whatever the RPC says', async () => {
   for (const count of [2, 3, 5]) {
     const chain = full();
