@@ -853,7 +853,7 @@ test('bad refund keys send nothing: the command says how to fix each one', async
     assert.match(p.out, new RegExp(`${s.refundKey} needs a little test SOL, for the network fee and any rent`));
     assert.equal(poor.count('sendTransaction'), 0);
     if (more.length) assert.equal(p.json().closed, false);
-    else assert.match(p.out, /^NOT CLOSED/);
+    else assert.match(p.out, /^NOT CLOSED: nothing was sent/);
   }
 });
 
@@ -888,6 +888,15 @@ test('close: exit code 0 only if the vault is closed and nothing is left, and ne
     assert.doesNotMatch(r.out + r.err, /nothing (was|has|happened)|CLOSED:/i);
     assert.deepEqual(unclear.sent, ['closeToSource']);
     assertNoSecret(r.out + r.err + JSON.stringify(unclear.calls), v.keyFile, 'an unclear result');
+
+    // The exit was sent, and the vault looks open. That is not proof that it is.
+    const sent = v.chain();
+    sent.drops = () => true;
+    r = await command('close', [...more, ...confirmClose]);
+    assert.equal(r.code, 1);
+    assert.match(r.out + r.err, /not clear.*its transaction did not go through.*Run \\?"agent-vault close\\?" again/);
+    assert.doesNotMatch(r.out + r.err, /NOT CLOSED|"closed":false|still open/);
+    assert.equal(sent.tried.length, 1);
   }
 });
 

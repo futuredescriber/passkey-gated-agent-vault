@@ -164,28 +164,84 @@ test('a transaction: accounts in the right order, signed, and never too large', 
   assert.throws(() => build({ instructions: [{ ...instruction, data: new Uint8Array(1200) }] }), /too large/);
 });
 
-test('waiting for a transaction: finalized, failed, and expired are told apart', async () => {
-  const run = async ({ statuses, heights = [10], sendError }) => {
-    const calls = [];
-    const rpc = async (method) => {
-      calls.push(method);
-      if (method === 'sendTransaction') {
-        if (sendError) throw new Error(sendError);
-        return 'sig';
-      }
-      if (method === 'getBlockHeight') return heights.length > 1 ? heights.shift() : heights[0];
-      const status = statuses.length > 1 ? statuses.shift() : statuses[0];
-      return { value: [status] };
-    };
-    const result = await sendAndFinalize(rpc, { bytes: Uint8Array.of(1), signature: 'sig', lastValidBlockHeight: 100 }, { pollMs: 1 });
-    return { result, calls };
+/**
+ * Runs `sendAndFinalize`. Each list's last answer repeats. `nodes` has the
+ * slot of each epoch answer, and `seen` the slot of each status answer.
+ */
+async function follow({ statuses, heights = [10], nodes = [1_000], seen = [1_000], sendError, change = (method, answer) => answer }) {
+  const calls = [];
+  const take = (list) => (list.length > 1 ? list.shift() : list[0]);
+  const rpc = async (method, params) => {
+    calls.push([method, params]);
+    if (method === 'sendTransaction') {
+      if (sendError) throw new Error(sendError);
+      return 'sig';
+    }
+    if (method === 'getEpochInfo') return change(method, { absoluteSlot: take(nodes), blockHeight: take(heights) });
+    return change(method, { context: { slot: take(seen) }, value: [take(statuses)] });
   };
-  const status = (confirmationStatus, err = null) => ({ confirmationStatus, err });
-  assert.deepEqual((await run({ statuses: [null, status('confirmed'), status('finalized')] })).result, { state: 'finalized' });
-  assert.deepEqual((await run({ statuses: [status('processed', { x: 1 }), status('finalized', { x: 1 })] })).result, { state: 'failed' });
-  assert.deepEqual((await run({ statuses: [null], heights: [99, 100, 101] })).result, { state: 'expired' });
+  const result = await sendAndFinalize(rpc, { bytes: Uint8Array.of(1), signature: 'sig', lastValidBlockHeight: 100 }, { pollMs: 1 }).catch((e) => e);
+  return { result, calls, count: (m) => calls.filter(([x]) => x === m).length };
+}
+const status = (confirmationStatus, err = null) => ({ confirmationStatus, err });
+
+test('waiting for a transaction: finalized, failed, and expired are told apart', async () => {
+  assert.deepEqual((await follow({ statuses: [null, status('confirmed'), status('finalized')] })).result, { state: 'finalized' });
+  assert.deepEqual((await follow({ statuses: [status('processed', { x: 1 }), status('finalized', { x: 1 })] })).result, { state: 'failed' });
+  assert.deepEqual((await follow({ statuses: [null], heights: [99, 100, 101] })).result, { state: 'expired' });
   // It landed just before it expired.
-  assert.deepEqual((await run({ statuses: [null, status('finalized')], heights: [99, 101] })).result, { state: 'finalized' });
-  const refused = await run({ statuses: [null], heights: [99, 101], sendError: 'simulation failed' });
+  assert.deepEqual((await follow({ statuses: [null, status('finalized')], heights: [99, 101] })).result, { state: 'finalized' });
+  const refused = await follow({ statuses: [null], heights: [99, 101], sendError: 'simulation failed' });
   assert.deepEqual(refused.result, { state: 'expired', error: 'simulation failed' });
+  // The finalized height and its slot come first, from one answer.
+  assert.deepEqual(refused.calls.slice(0, 2), [
+    ['getEpochInfo', [{ commitment: 'finalized' }]], ['getSignatureStatuses', [['sig'], { searchTransactionHistory: true }]],
+  ]);
+});
+
+test('a missing status means expired only if it is at least as new as the height that shows it', async () => {
+  // Old status answers after the end: it keeps asking, and does not send again.
+  const late = await follow({ statuses: [null, null, null, null, status('finalized')], heights: [99, 101], seen: [1_000, 999, 999, 999, 1_000] });
+  assert.deepEqual([late.result, late.count('getSignatureStatuses'), late.count('sendTransaction')], [{ state: 'finalized' }, 5, 1]);
+  const failed = await follow({ statuses: [null, status('finalized', { x: 1 })], heights: [101], seen: [999, 1_000] });
+  assert.deepEqual(failed.result, { state: 'failed' });
+  // At that slot, or after it, missing is definite.
+  for (const slot of [1_000, 1_001]) {
+    const gone = await follow({ statuses: [null], heights: [101], seen: [999, 999, slot] });
+    assert.deepEqual([gone.result, gone.count('getSignatureStatuses')], [{ state: 'expired' }, 3], String(slot));
+  }
+  // Each status is compared with the height read just before it.
+  const moving = await follow({ statuses: [null], heights: [101], nodes: [1_000, 1_010], seen: [999, 1_005, 1_010] });
+  assert.deepEqual([moving.result, moving.count('getSignatureStatuses')], [{ state: 'expired' }, 3]);
+});
+
+test('a status node that never catches up is unclear, not expired', async () => {
+  // Whether it has no status, or one that never becomes final.
+  for (const stuck of [null, status('confirmed')]) {
+    const { result, count } = await follow({ statuses: [stuck], heights: [101], seen: [999] });
+    assert.ok(result instanceof Error && /behind/.test(result.message), JSON.stringify(result));
+    assert.equal(count('getSignatureStatuses'), 120);
+    assert.equal(count('sendTransaction'), 0);
+  }
+  // It can still catch up at the last moment.
+  const last = await follow({ statuses: [null], heights: [101], seen: [...Array(119).fill(999), 1_000] });
+  assert.deepEqual(last.result, { state: 'expired' });
+});
+
+test('a slot, height or status that makes no sense is unclear, never an answer', async () => {
+  const bad = [undefined, null, -1, 1.5, '1000', 2 ** 60];
+  const cases = [
+    ...bad.flatMap((v) => [
+      ['getEpochInfo', (r) => ({ ...r, absoluteSlot: v })], ['getEpochInfo', (r) => ({ ...r, blockHeight: v })],
+      ['getSignatureStatuses', (r) => ({ ...r, context: { slot: v } })],
+    ]),
+    ['getEpochInfo', () => null], ['getSignatureStatuses', () => null],
+    ['getSignatureStatuses', ({ value }) => ({ value })], ['getSignatureStatuses', ({ context }) => ({ context })],
+    ['getSignatureStatuses', (r) => ({ ...r, value: [] })], ['getSignatureStatuses', (r) => ({ ...r, value: [null, null] })],
+  ];
+  for (const [i, [method, change]] of cases.entries()) {
+    const { result, count } = await follow({ statuses: [null], heights: [101], change: (m, answer) => (m === method ? change(answer) : answer) });
+    assert.ok(result instanceof Error, `case ${i}, ${method}: ${JSON.stringify(result)}`);
+    assert.equal(count('sendTransaction'), 0);
+  }
 });

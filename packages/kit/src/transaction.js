@@ -51,21 +51,46 @@ export const sendBytes = (rpc, bytes) =>
   rpc('sendTransaction', [Buffer.from(bytes).toString('base64'), { encoding: 'base64', preflightCommitment: 'confirmed', maxRetries: 0 }]);
 
 /**
+ * How many status answers can be older than the height, once the transaction
+ * has passed its end. At the default `pollMs`, that is at least two minutes.
+ * A status answer only has to reach a slot that is already final elsewhere,
+ * and working nodes get there about as soon as it is. Two minutes is about
+ * 300 slots, so a node that is still behind is not keeping up.
+ */
+const MAX_BEHIND = 120;
+
+/**
  * Sends the same bytes again and again until the transaction is finalized or
  * can no longer land. Returns `{ state: 'finalized' | 'failed' | 'expired' }`,
  * with the last sending error if it expired. "failed" means it landed, and
- * changed nothing.
+ * changed nothing but its fee.
+ *
+ * One URL can be many nodes, some behind others. So "expired" needs two
+ * answers: a finalized block height past the transaction's end, then a
+ * missing status from that height's slot or later. An older one proves
+ * nothing, so it asks again. Throws if the status stays behind for too long,
+ * or if an answer cannot be used. Then the result is unclear: the
+ * transaction may have landed.
  */
 export async function sendAndFinalize(rpc, { bytes, signature, lastValidBlockHeight }, { pollMs = 1000 } = {}) {
   let error;
+  let behind = 0;
   for (;;) {
-    // The height first. If it is past the end and the status is still missing, the transaction can never land.
-    const height = await rpc('getBlockHeight', [FINALIZED]);
-    const { value: [status] } = await rpc('getSignatureStatuses', [[signature], { searchTransactionHistory: true }]);
+    const epoch = await rpc('getEpochInfo', [FINALIZED]); // before the status
+    const statuses = await rpc('getSignatureStatuses', [[signature], { searchTransactionHistory: true }]);
+    const slot = statuses?.context?.slot;
+    if (!isCount(epoch?.absoluteSlot) || !isCount(epoch.blockHeight)) throw new Error('the RPC gave no usable block height');
+    if (!isCount(slot) || !Array.isArray(statuses.value) || statuses.value.length !== 1) throw new Error('the RPC gave no usable transaction status');
+    const [status] = statuses.value;
     if (status?.confirmationStatus === 'finalized') return { state: status.err === null ? 'finalized' : 'failed' };
-    if (!isCount(height)) throw new Error('the RPC gave no block height');
-    if (!status && height > lastValidBlockHeight) return { state: 'expired', ...(error ? { error } : {}) };
-    if (!status) {
+    const ended = epoch.blockHeight > lastValidBlockHeight;
+    if (ended && slot < epoch.absoluteSlot) {
+      behind += 1;
+      if (behind >= MAX_BEHIND) throw new Error('the RPC gave transaction statuses that stayed behind its block height');
+    } else if (ended && !status) {
+      return { state: 'expired', ...(error ? { error } : {}) };
+    }
+    if (!status && !ended) {
       try {
         await sendBytes(rpc, bytes);
       } catch (e) {

@@ -467,7 +467,7 @@ async function close(options) {
   const done = result.closed && result.left.length === 0;
   process.exitCode = done ? 0 : 1;
   const meaning = () => {
-    if (!result.closed) return 'NOT CLOSED: the vault is still open, and no money was moved.';
+    if (!result.closed) return 'NOT CLOSED: nothing was sent, so this did not close the vault or move any money.';
     if (!done) return `NOT FINISHED: the vault is closed, but something could not be moved to ${destination}. See below.`;
     return `CLOSED: the vault is closed. Its money goes only to ${destination}, and a last check found none left to move.`;
   };

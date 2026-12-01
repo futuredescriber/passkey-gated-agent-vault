@@ -142,9 +142,18 @@ node $kit close [--setup FILE] [--key-file FILE]
   it is in `left`, and the next run tries again. A transaction that the RPC
   refuses is only given up once it can no longer land, after a minute or
   more. Each other token account that cannot be moved can take two of those.
-- At the end, it reads everything again. Whatever still holds money is in
+- At the end, it reads everything again: SOL first, then the token accounts
+  at that slot or later. If the RPC cannot answer from there, the result is
+  unclear. Whatever still holds money is in
   `left`, with the reason, even if it only just arrived. `swept` lists the
   accounts that were moved. The vault account keeps its rent.
+- One RPC URL can be many nodes, some behind others. A transaction counts as
+  expired only if its status is missing at or after the slot of a final block
+  that is past its end. If the status stays behind for too long (at least
+  two minutes), the result is unclear.
+- `NOT CLOSED` (`closed: false`) means that nothing was sent. If the closing
+  transaction was sent but the vault does not show as closed, the result is
+  unclear, whatever happened to that transaction.
 - If it cannot tell what happened, it stops and says so. If the wallet
   shown is yours, **run `close` again after any problem.** It keeps no
   progress file. It reads the vault first, never closes it twice, and moves

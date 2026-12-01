@@ -49,12 +49,23 @@ export class FakeChain {
       this.slot += 1;
       const next = async () => {
         if (HISTORY.includes(method) || !(typeof this[method] === 'function')) throw new Error(`${method} is not available: too much history`);
-        const minimum = params.find((p) => p?.minContextSlot)?.minContextSlot ?? 0;
-        if (minimum > this.slot) throw new Error('Minimum context slot has not been reached');
-        return structuredClone(await this[method](...params));
+        const old = this.older?.(method, params);
+        const { slot, accounts, landed } = this;
+        Object.assign(this, old);
+        try {
+          const minimum = params.find((p) => p?.minContextSlot)?.minContextSlot ?? 0;
+          if (minimum > this.slot) throw new Error('Minimum context slot has not been reached');
+          return structuredClone(this[method](...params));
+        } finally {
+          if (old) Object.assign(this, { slot, accounts, landed });
+        }
       };
       return this.override ? this.override(method, params, next) : next();
     };
+  }
+  /** This network as it is now. If `older(method, params)` returns one, a node that is still there answers that request. */
+  snapshot() {
+    return { slot: this.slot, accounts: structuredClone(this.accounts), landed: new Map(this.landed) };
   }
   count(method) {
     return this.calls.filter(([m]) => m === method).length;
@@ -101,11 +112,11 @@ export class FakeChain {
   getLatestBlockhash() {
     return { value: { blockhash: address(`blockhash ${this.slot}`), lastValidBlockHeight: this.height + 150 } };
   }
-  getBlockHeight() {
-    return (this.height += 100);
+  getEpochInfo() {
+    return { absoluteSlot: this.slot, blockHeight: (this.height += 100) };
   }
   getSignatureStatuses([signature]) {
-    return { value: [this.landed.get(signature) ?? null] };
+    return { context: { slot: this.slot }, value: [this.landed.get(signature) ?? null] };
   }
   /** Like a real RPC, it tries the transaction first, and refuses it if it would fail. */
   sendTransaction(text) {

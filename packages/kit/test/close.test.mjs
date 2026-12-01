@@ -151,7 +151,7 @@ test('close can be run again', async () => {
     // After this many final transactions, the RPC stops answering.
     const chain = full();
     chain.override = (m, p, next) => {
-      if (chain.tried.length === stop && m !== 'sendTransaction' && m !== 'getBlockHeight' && m !== 'getSignatureStatuses') throw new Error('gone');
+      if (chain.tried.length === stop && m !== 'sendTransaction' && m !== 'getEpochInfo' && m !== 'getSignatureStatuses') throw new Error('gone');
       return next();
     };
     await assert.rejects(close(chain), (e) => e instanceof UnclearResult && /agent-vault close" again/.test(e.message) && e.message.includes('the vault is closed') === (stop > 1), `stopped after ${stop}`);
@@ -195,7 +195,7 @@ test('an unclear result stops close at once, and is never called success, or not
     };
   };
   for (const [step, finished] of [['closeToSource', []], ['sweepIn', [/vault is closed/]], ['sweepSol', [/vault is closed/, 'wsol']], [`sweep ${ata(setup.sleeve, LISTED, T22)}`, ['wsol', setup.sleeve]]]) {
-    for (const method of ['getSignatureStatuses', 'getBlockHeight']) {
+    for (const method of ['getSignatureStatuses', 'getEpochInfo']) {
       for (const lands of [true, false]) {
         const chain = full();
         breakAt(chain, step, method, lands);
@@ -246,7 +246,7 @@ test('if a read fails after something was sent, close stops, says what finished,
   assert.deepEqual(chain.sent, ['closeToSource']);
 });
 
-test('an exit that definitely fails is not reported as closed, and nothing is swept', async () => {
+test('an exit that was sent, while the vault looks open, is unclear: never "not closed", and nothing is swept', async () => {
   for (const lands of [true, false]) {
     const chain = full();
     const { sendTransaction } = FakeChain.prototype;
@@ -262,23 +262,85 @@ test('an exit that definitely fails is not reported as closed, and nothing is sw
         this.accounts.get(setup.vault).data = data;
       }
     };
-    const r = await close(chain);
-    assert.deepEqual([r.closed, r.swept, r.left.map((x) => x.account), chain.sent], [false, [], [setup.vault], []]);
-    assert.match(r.left[0].reason, lands ? /not closed.*failed/ : /not closed.*Exiting/);
+    const e = await close(chain).then(() => assert.fail(), (x) => x);
+    assert.ok(e instanceof UnclearResult, e.stack);
+    assert.match(e.message, lands ? /its transaction failed/ : /its transaction did not go through.*Exiting/);
+    assert.match(e.message, /Run "agent-vault close" again/);
+    assert.deepEqual([e.swept, e.left, chain.sent, chain.tried.map((t) => t.steps)], [[], [], [], [['closeToSource']]]);
   }
-  // Someone else (the source wallet) closed it first: it carries on.
-  const chain = full();
-  chain.override = (m, p, next) => {
-    if (m === 'sendTransaction' && !chain.tried.length) {
-      const { data } = chain.accounts.get(setup.vault);
-      data[V.OFFSETS.vault.exiting] = 1;
-      data.set(V.addressBytes(SOURCE), V.OFFSETS.vault.exitDestination);
-    }
-    return next();
-  };
-  const r = await close(chain);
-  assert.deepEqual([r.closed, r.left, exits(chain)], [true, [], 0]);
+  // The whole reason is shown, even a long one.
+  const long = full();
+  long.override = (m, p, next) => (m === 'sendTransaction' ? Promise.reject(new Error('x'.repeat(5_000))) : next());
+  await assert.rejects(close(long), (e) => e instanceof UnclearResult && e.message.includes(`(${'x'.repeat(200)})`));
 });
+
+for (const current of [false, true]) {
+  test(`the exit lands, but its status is missing (from ${current ? 'a node that claims to be current' : 'an old node'}) and the vault read is old: unclear, never "not closed"`, async () => {
+    const chain = full();
+    let old;
+    chain.override = async (m, p, next) => {
+      if (m === 'sendTransaction') old ??= chain.snapshot();
+      const r = await next();
+      return m === 'getSignatureStatuses' && current ? { ...r, value: [null] } : r;
+    };
+    chain.older = (m) => (m === 'getMultipleAccounts' || (m === 'getSignatureStatuses' && !current) ? old : undefined);
+    const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
+    assert.ok(e instanceof UnclearResult, e.stack);
+    assert.match(e.message, /Run "agent-vault close" again/);
+    assert.deepEqual(chain.sent, ['closeToSource']);
+    chain.override = chain.older = null;
+    assert.deepEqual([(await close(chain)).left, exits(chain)], [[], 1]);
+  });
+}
+
+for (const lands of [true, false]) {
+  for (const stale of [false, true]) {
+    test(`the source wallet closes the vault first, our exit ${lands ? 'lands and fails' : 'is refused'}, and the vault read is ${stale ? 'old: unclear' : 'current: close carries on'}`, async () => {
+      const chain = full();
+      chain.lands = () => lands;
+      let old;
+      chain.override = (m, p, next) => {
+        if (m === 'sendTransaction' && !old) {
+          old = chain.snapshot();
+          const { data } = chain.accounts.get(setup.vault);
+          data[V.OFFSETS.vault.exiting] = 1;
+          data.set(V.addressBytes(SOURCE), V.OFFSETS.vault.exitDestination);
+        }
+        return next();
+      };
+      chain.older = (m) => (stale && m === 'getMultipleAccounts' ? old : undefined);
+      if (stale) {
+        const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
+        assert.ok(e instanceof UnclearResult, e.stack);
+        assert.match(e.message, lands ? /its transaction failed/ : /its transaction did not go through.*Exiting/);
+        assert.deepEqual([chain.sent, chain.tried.length], [[], 1]);
+        chain.older = null;
+      }
+      const r = await close(chain);
+      assert.deepEqual([r.closed, r.left, exits(chain)], [true, [], 0]);
+    });
+  }
+}
+
+for (const catchesUp of [true, false]) {
+  test(`R7: an old node without the status of a sweep never causes a second sweep (it ${catchesUp ? 'catches up' : 'never catches up'})`, async () => {
+    const chain = chainWith({ closed: true });
+    const at = chain.token(JUNK, 9n);
+    let old;
+    let asked = 0;
+    chain.override = (m, p, next) => {
+      if (m === 'sendTransaction') old ??= chain.snapshot();
+      if (m === 'getSignatureStatuses' && old) asked += 1;
+      return next();
+    };
+    // Well past the transaction's last block height, the status still comes from the old node, and so do the accounts.
+    chain.older = (m) => ((m === 'getSignatureStatuses' || m === 'getMultipleAccounts') && !(catchesUp && asked >= 10) ? old : undefined);
+    const r = await close(chain).catch((e) => e);
+    assert.deepEqual(chain.tried.map((t) => t.steps), [[`create ${ata(SOURCE, JUNK)}`, `sweep ${at} close`]]);
+    if (catchesUp) assert.deepEqual([r.swept, r.left, r.notes], [[at], [], []]);
+    else assert.ok(r instanceof UnclearResult, JSON.stringify(r));
+  });
+}
 
 test('one bad token does not stop the rest', async () => {
   const chain = full();
@@ -490,6 +552,49 @@ test('money that arrives while close is running is listed, even if every transac
     return next();
   };
   assert.deepEqual((await close(chain)).left.map((x) => x.account), [chain.wsol]);
+});
+
+/** The last check's first read. */
+const isLast = (m, p) => m === 'getMultipleAccounts' && p[0].join() === [setup.deposit, setup.sleeve, setup.vault].join();
+const unclearWithSol = async (chain, amount) => {
+  const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
+  assert.ok(e instanceof UnclearResult, e.stack);
+  assert.match(e.message, /Minimum context slot/);
+  assert.equal(chain.tokens(chain.wsol), amount, 'it is still there');
+  chain.override = chain.older = null;
+  const again = await close(chain);
+  assert.deepEqual([again.swept, again.left], [[chain.wsol], []]);
+};
+test('the last check never uses a list that is older than its other reads: SOL that this run wrapped', async () => {
+  // Only this run's own transactions. After its `sweepIn`, an older node answers all but the last check's first read.
+  const own = chainWith({ closed: true });
+  own.give(setup.deposit, 4_000_000n);
+  let before;
+  own.override = (m, p, next) => {
+    if (m === 'sendTransaction') before ??= own.snapshot();
+    return next();
+  };
+  own.older = (m, p) => ((m === 'getMultipleAccounts' && !isLast(m, p)) || m === 'getTokenAccountsByOwner' ? before : undefined);
+  await unclearWithSol(own, 4_000_000n);
+});
+
+test('the last check never uses a list that is older than its other reads: SOL that arrived, and that someone else wrapped', async () => {
+  // SOL arrives during the run, and someone else wraps it just before the last check's first read.
+  const other = chainWith({ closed: true });
+  other.give(setup.sleeve, 2_000_000n); // so that something is sent
+  let earlier;
+  other.override = (m, p, next) => {
+    if (isLast(m, p)) {
+      other.give(setup.deposit, 5_000_000n);
+      earlier = other.snapshot();
+      other.slot += 1;
+      other.accounts.delete(setup.deposit);
+      other.token(V.WSOL_MINT, 5_000_000n);
+    }
+    return next();
+  };
+  other.older = (m) => (m === 'getTokenAccountsByOwner' ? earlier : undefined);
+  await unclearWithSol(other, 5_000_000n);
 });
 
 test('the destination never changes while close runs, whatever the RPC says', async () => {

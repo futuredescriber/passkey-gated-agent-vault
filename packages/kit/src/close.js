@@ -66,8 +66,9 @@ export async function readConfirmedVault(rpc, s) {
  * left, and later steps that cost less still run.
  *
  * Returns `{ destination, closed, swept, left }`. Everything is done only if
- * `closed` is true and `left` is empty. If anything cannot be checked after
- * the first transaction is sent, it stops and throws `UnclearResult`.
+ * `closed` is true and `left` is empty. `closed` is false only if nothing was
+ * sent. If anything cannot be checked after the first transaction is sent,
+ * it stops and throws `UnclearResult`.
  *
  * `agreed` is what the owner was shown, `{ destination, exiting }`. If the
  * vault differs from it, nothing is sent. `notes` collects things the owner
@@ -111,7 +112,7 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
     if (state === 'finalized') return { ok: true };
     return {
       ok: false, tried: true,
-      reason: state === 'failed' ? 'its transaction failed, and changed nothing' : `its transaction did not go through${error ? ` (${plain(error)})` : ''}`,
+      reason: state === 'failed' ? 'its transaction failed' : `its transaction did not go through${error ? ` (${plain(error)})` : ''}`,
     };
   }
 
@@ -225,15 +226,21 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
     for (const [address] of held) left.set(address, why);
   }
 
-  /** Reads everything again. Whatever still holds money goes in `left`, even if every transaction worked. */
+  /**
+   * Reads everything again. Whatever still holds money goes in `left`, even
+   * if every transaction worked. The order matters: once the vault is closed,
+   * SOL can move from the deposit address or the sleeve into wrapped SOL, but
+   * never back. So those are read first, and the token accounts at that slot
+   * or later.
+   */
   async function checkWhatIsLeft() {
-    const atLeast = { minContextSlot: slot };
+    const atLeast = () => ({ minContextSlot: slot }); // worked out for each read: never older than the newest account read
     const still = (address) => left.has(address) || left.set(address, LATE);
-    const [deposit, sleeve, vault] = await read([s.deposit, s.sleeve, s.vault], atLeast);
+    const [deposit, sleeve, vault] = await read([s.deposit, s.sleeve, s.vault], atLeast());
     if (deposit?.lamports) still(s.deposit);
     if (sleeve?.lamports) still(s.sleeve);
     if ((await vaultExtra(vault)) > 0n) still(s.vault);
-    const accounts = await getTokenAccounts(rpc, s.sleeve, atLeast);
+    const accounts = await getTokenAccounts(rpc, s.sleeve, atLeast());
     const empty = [];
     for (const { address, amount } of accounts) {
       if (amount > 0n) still(address);
@@ -242,10 +249,22 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
     // An empty account can hold extra SOL, such as wrapped SOL that its balance does not show yet.
     for (let i = 0; i < empty.length; i += 100) {
       const batch = empty.slice(i, i + 100);
-      for (const [j, account] of (await read(batch, atLeast)).entries()) {
+      for (const [j, account] of (await read(batch, atLeast())).entries()) {
         if (account !== null && (await aboveRent(account)) > 0n) still(batch[j]);
       }
     }
+  }
+
+  /** Why it stopped, and what is known. `why` must be safe to print. */
+  function unclear(why) {
+    const list = [
+      ...(closed ? ['the vault is closed'] : []), ...(swept.length ? [`moved to ${destination}: ${swept.join(', ')}`] : []),
+      ...leftList().map(({ account, reason }) => `not moved: ${account} (${reason})`), ...notes,
+    ];
+    return new UnclearResult(
+      `it is not clear how this ended, so it stopped. The last transaction may have gone through (${why}). Run "agent-vault close" again: it reads the vault first, then carries on.${list.length ? ` Known before this stopped: ${list.join('; ')}.` : ''}`,
+      { swept, left: leftList() },
+    );
   }
 
   // ---------------------------------------------------------------- in order
@@ -255,7 +274,10 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
       const [payer] = await read([key.address]);
       const r = await send([I.closeToSource({ programId: s.programId, authority: key.address, vault: s.vault })], payer);
       const exiting = await isClosed(); // even if this did not close it, the source wallet can have done so first
-      if (r.ok && !exiting) throw new Error('the closing transaction is final, but this RPC does not show the vault as closed');
+      if (!exiting && (r.ok || r.tried)) {
+        // It was sent, and this read can be old, so this does not prove that the vault is open.
+        throw unclear(`this RPC does not show the vault as closed. The closing transaction: ${r.ok ? 'it is final' : r.reason}`);
+      }
       if (!exiting) return { destination, closed, swept, left: [{ account: s.vault, reason: `the vault is not closed: ${r.reason}` }] };
     }
     closed = true;
@@ -279,15 +301,8 @@ export async function closeVault({ rpc, setup: s, key }, { agreed, notes = [], p
     for (const account of others) await sweepToken(account);
     await checkWhatIsLeft();
   } catch (e) {
-    if (!sent) throw e;
-    const list = [
-      ...(closed ? ['the vault is closed'] : []), ...(swept.length ? [`moved to ${destination}: ${swept.join(', ')}`] : []),
-      ...leftList().map(({ account, reason }) => `not moved: ${account} (${reason})`), ...notes,
-    ];
-    throw new UnclearResult(
-      `it is not clear how this ended, so it stopped. The last transaction may have gone through (${plain(e.message)}). Run "agent-vault close" again: it reads the vault first, then carries on.${list.length ? ` Known before this stopped: ${list.join('; ')}.` : ''}`,
-      { swept, left: leftList() },
-    );
+    if (!sent || e instanceof UnclearResult) throw e;
+    throw unclear(plain(e.message));
   }
   return { destination, closed, swept, left: leftList() };
 }
