@@ -33,7 +33,7 @@ import * as V from '../../vault-client/src/index.js';
 import { vaultProblem } from '../../kit/src/check.js';
 import { readFirstSender } from '../../kit/src/history.js';
 import { FINALIZED, WrongNetwork, checkNetwork, getAccounts, isCount, notCreated, plain } from '../../kit/src/rpc.js';
-import { forbiddenCreators, readSetup } from '../../kit/src/setup.js';
+import { OlderSetup, forbiddenCreators, readSetup } from '../../kit/src/setup.js';
 import { privateDir, readPrivate, writeAtomic } from '../../kit/src/store.js';
 import { buildTransaction, getBlockhash, sendBytes } from '../../kit/src/transaction.js';
 
@@ -132,7 +132,7 @@ export class Helper {
       if (V.base64urlEncode(bytes) !== text) throw new Error('it is not base64url');
       s = readSetup({ programId: this.programId, helper: this.key.address, bytes });
     } catch (e) {
-      throw new BadRequest(plain(e.message));
+      throw new BadRequest(e instanceof OlderSetup ? e.message : plain(e.message)); // our own fixed text, too long for `plain`
     }
     if (s.network !== this.network) throw new BadRequest('the setup is for another network');
     return s;

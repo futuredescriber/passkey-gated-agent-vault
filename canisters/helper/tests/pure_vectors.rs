@@ -3,7 +3,7 @@ use agent_vault_helper_canister::first_sender::{
     before_opening, first_sender, FirstSenderResult, OpeningTarget, TransactionRecord,
 };
 use agent_vault_helper_canister::setup::{
-    check_vault_account, intake_address, parse_setup, setup_vault_address, sha256, OLDER_SETUP,
+    check_vault_account, intake_address, parse_setup, setup_vault_address, sha256,
 };
 use agent_vault_helper_canister::tx::{build_open_instruction, serialize_legacy_message, OpenMessage};
 use serde::Deserialize;
@@ -380,6 +380,9 @@ fn node(script: &str, input: &serde_json::Value) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// What the kit and both helpers say about a setup from the older version, in full.
+const OLDER_SETUP: &str = "this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again";
+
 const AT_REFUND_KEY: usize = 96;
 const AT_DEST_COUNT: usize = 4 * 32 + 3 * 8 + 2 + 64;
 
@@ -577,6 +580,19 @@ fn vault_checks_cover_unconfirmed_confirmed_and_closed_vaults_as_the_kit_does() 
             data[*at..*at + bytes.len()].copy_from_slice(bytes);
             cases.push((format!("{state}: {change}"), data, matches.contains(&state)));
         }
+        // Extreme values, above all an origin length over 96: nothing may fail to answer.
+        let mut extreme = |change: String, edit: &dyn Fn(&mut [u8])| {
+            let mut data = vault(confirmed, closed);
+            edit(&mut data);
+            cases.push((format!("{state}: {change}"), data, false));
+        };
+        for n in [97u8, 127, 128, 255] {
+            extreme(format!("an origin length of {n}"), &|d| d[457 + 65] = n);
+        }
+        for at in (457..1141).chain(9..=16).chain([1269 + 464, 1269 + 465, 1269 + 466, 7028, 7061]) {
+            extreme(format!("byte {at} is 0xff"), &|d| d[at] = if d[at] == 0xff { 0xfe } else { 0xff });
+        }
+        extreme("the whole passkey area is 0xff".to_string(), &|d| d[457..1141].fill(0xff));
         // With an address, an exit is still only for a confirmed vault, and only to its creator.
         for (change, to) in [("creator", creator), ("refund key", refund_key), ("another address", other)] {
             let mut data = vault(confirmed, closed);

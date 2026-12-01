@@ -40,7 +40,7 @@ export function signingAddress(address, name) {
 
 /** The older version made this setup, with a backup wallet. Never take this to mean that nothing was sent to it. */
 export class OlderSetup extends Error {}
-const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. Keep the file, move it out of the setups folder, then run setup again';
+const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again';
 
 /** Only those setups have exactly one destination. The agent fee and the salt follow the configuration. */
 function isOlder(bytes) {

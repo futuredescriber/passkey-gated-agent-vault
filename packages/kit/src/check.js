@@ -5,9 +5,16 @@
 import * as V from './client.js';
 import { readFirstSender } from './history.js';
 import { WrongNetwork, checkNetwork, plain } from './reads.js';
-import { WAIT, forbiddenCreators, readSetup, sol } from './setup-rules.js';
+import { OlderSetup, WAIT, forbiddenCreators, readSetup, sol } from './setup-rules.js';
 
-const { vault: AT, sleeve: SLEEVE } = V.OFFSETS;
+const { vault: AT, sleeve: SLEEVE, passkey: PASSKEY } = V.OFFSETS;
+
+/** Whether these bytes of a vault are the passkey that `slot` names. They can hold anything, so this only compares hashes. */
+function isPasskey(wire, slot) {
+  const length = wire[PASSKEY.originLen];
+  return length <= V.MAX_ORIGIN_LEN && V.equalBytes(V.sha256(wire.subarray(PASSKEY.origin, PASSKEY.origin + length)), slot.originHash)
+    && V.equalBytes(V.sha256(wire), slot.wireHash);
+}
 
 /**
  * Compares a vault account byte for byte with what the setup must have
@@ -16,6 +23,9 @@ const { vault: AT, sleeve: SLEEVE } = V.OFFSETS;
  * creator is confirmed, the vault can pay nobody, so it has no destination
  * and no exit, and there is no trading to leave out. After that, the creator
  * is its only destination, and the only address it can exit to.
+ *
+ * Nothing in `data` can make this throw. After `decodeVault`, its bytes are
+ * only compared or copied, never decoded and encoded again.
  */
 export function vaultProblem(data, s) {
   const problem = 'the vault on Solana does not match this setup';
@@ -29,7 +39,9 @@ export function vaultProblem(data, s) {
   const [slot] = s.config.passkeys;
   const [sleeve] = s.config.sleeves;
   if (!v.opened || Math.max(data[AT.exiting], data[AT.lockedDown]) > (confirmed ? 1 : 0)) return problem;
-  if (confirmed && !(v.passkeys.length === 1 && V.instructions.slotMatches(slot, v.passkeys[0]))) return problem;
+  const passkey = data.subarray(AT.passkeys, AT.passkeys + PASSKEY.proven);
+  const creator = data.subarray(AT.creatorWallet, AT.creatorConfirmed);
+  if (confirmed && !isPasskey(passkey, slot)) return problem;
 
   const want = new Uint8Array(V.VAULT_LEN);
   const put = (at, ...parts) => want.set(V.concat(...parts), at);
@@ -40,10 +52,10 @@ export function vaultProblem(data, s) {
   put(AT.configHash, V.setupHash(s.bytes), V.addressBytes(s.deposit), s.config.network, ...[s.agent, s.agent, s.refundKey].map(V.addressBytes));
   put(AT.settingsDelay, V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
   if (confirmed) {
-    put(AT.passkeys, V.instructions.passkeyWire(v.passkeys[0]), V.u8(1), V.u64(0));
-    put(AT.destinations, V.addressBytes(v.creatorWallet));
+    put(AT.passkeys, passkey, V.u8(1), V.u64(0));
+    put(AT.destinations, creator);
   }
-  if (v.exiting) put(AT.exitDestination, V.addressBytes(v.creatorWallet));
+  if (v.exiting) put(AT.exitDestination, creator);
   put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
   put(AT.sleeves + SLEEVE.strict, V.u8(1), V.u8(sleeve.tokens.length), V.u8(s.sleeveBump));
   put(AT.sleeves + SLEEVE.tokens, ...sleeve.tokens.map(V.addressBytes));
@@ -101,7 +113,7 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
     s = readSetup({ programId: setup.programId, helper: expectedHelper, bytes: setup.bytes });
     if (setup.network !== s.network) throw new Error('the saved network is not the one in the setup');
   } catch (e) {
-    return end('stop', plain(e.message));
+    return end('stop', e instanceof OlderSetup ? e.message : plain(e.message)); // our own fixed text, too long for `plain`
   }
   try {
     await checkNetwork(rpc, s.network);

@@ -442,6 +442,36 @@ test('old setups stop clearly', async () => {
   }
 });
 
+test('old setups stop clearly, even if one is the only setup saved and the owner says that nothing was sent', async () => {
+  const n = await network();
+  const made = await makeSetup(n, home());
+  const record = JSON.parse(fs.readFileSync(made.setupFile, 'utf8'));
+  const older = Buffer.from(JSON.stringify({ ...record, setup: V.base64urlEncode(olderSetup(made.s.bytes)) }, null, 2));
+  const env = home();
+  const folder = path.join(env.AGENT_VAULT_HOME, 'setups');
+  fs.mkdirSync(folder, { mode: 0o700 });
+  const file = path.join(folder, 'old.json');
+  fs.writeFileSync(file, older, { mode: 0o600 });
+  const copy = tempDir();
+  const setup = (...more) => run([...setupArgs(n, copy, ['--unattended']), ...more], { env });
+  const whole = `${OLDER}. The file is ${file}`;
+  for (const more of [[], [STATED]]) {
+    const json = await setup(...more, '--json');
+    assert.deepEqual([json.code, json.json()], [1, { error: whole }]);
+    const text = await setup(...more);
+    assert.deepEqual([text.code, text.out, text.err], [1, '', `Error: ${whole}\n`]);
+  }
+  const terminal = await run([...setupArgs(n, copy), '--json'], { env, pty: [] });
+  assert.deepEqual([terminal.code, terminal.json(), terminal.err], [1, { error: whole }, '']);
+  for (const command of ['status', 'links']) {
+    const r = await run([command, '--rpc', n.rpc, '--json'], { env });
+    assert.deepEqual([r.code, r.json()], [1, { error: whole }], command);
+  }
+  assert.deepEqual(fs.readdirSync(env.AGENT_VAULT_HOME), ['setups'], 'no refund key, not even its folder');
+  assert.deepEqual([fs.readdirSync(folder), fs.readdirSync(copy)], [['old.json'], []]);
+  assert.ok(fs.readFileSync(file).equals(older));
+});
+
 test('setup: no address, and no files, if anything is missing or wrong', async () => {
   const n = await network();
   const bad = async (args, reason, env = home()) => {

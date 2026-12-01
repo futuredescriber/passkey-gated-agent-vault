@@ -157,7 +157,7 @@ impl<'a> Reader<'a> {
 }
 
 /// What the kit says about a setup from the older version (`packages/kit/src/setup-rules.js`).
-pub const OLDER_SETUP: &str = "this setup is from the older backup-wallet version. It cannot be used here. Keep the file, move it out of the setups folder, then run setup again";
+pub const OLDER_SETUP: &str = "this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again";
 
 /// Parses and validates setup bytes `S` against every rule enforced by
 /// `programs/vault/src/ix/open.rs` and `packages/kit/src/setup-rules.js`.

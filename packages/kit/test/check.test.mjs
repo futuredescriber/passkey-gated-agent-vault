@@ -142,6 +142,53 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   await stop({ data: wrongPasskey }, /does not match/);
 });
 
+test('stop: no value in the vault account can make the check throw', async () => {
+  const STUCK = 'the vault on Solana does not match this setup. Do not send more or turn on the vault. There is no refund. If it is already on, take nothing out: everything it pays goes to the creator it confirmed, which may not be your wallet';
+  const states = { unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } };
+  const originLen = AT.passkeys + PASSKEY_AT.originLen;
+  const counts = [
+    AT.lockedDown, AT.exiting, AT.passkeyCount, AT.destinationCount, AT.sleeveCount, AT.hasRecovery, AT.active, AT.unprovenCount,
+    originLen, AT.sleeves + SLEEVE_AT.strict, AT.sleeves + SLEEVE_AT.tokenCount, AT.sleeves + SLEEVE_AT.bump, AT.opened, AT.creatorConfirmed,
+  ];
+  const passkeys = Array.from({ length: AT.destinations - AT.passkeys }, (_, i) => AT.passkeys + i);
+  for (const [name, options] of Object.entries(states)) {
+    const good = vaultData(options);
+    const changed = (label, change) => {
+      const data = good.slice();
+      change(data);
+      return [`${name}: ${label}`, data];
+    };
+    // A random byte of the passkey can be 0xff already.
+    const high = (i) => changed(`byte ${i} is 0xff`, (d) => (d[i] = d[i] === 0xff ? 0xfe : 0xff));
+    for (const [label, data] of passkeys.map(high)) assert.equal(vaultProblem(data, s), 'the vault on Solana does not match this setup', label);
+    const cases = [
+      ...counts.map(high),
+      ...[97, 127, 128].map((n) => changed(`an origin length of ${n}`, (d) => (d[originLen] = n))),
+      changed('every count is 0xff', (d) => counts.forEach((i) => (d[i] = 0xff))),
+      ...[0, 0xff].map((n) => changed(`every byte of the creator is ${n}`, (d) => d.fill(n, AT.creatorWallet, AT.creatorConfirmed))),
+      changed('the whole passkey area is 0xff', (d) => d.fill(0xff, AT.passkeys, AT.destinations)),
+      changed('everything after the tag is 0xff', (d) => d.fill(0xff, AT.bump)),
+      changed('everything after the tag is 0xff, but it is opened and confirmed', (d) => {
+        d.fill(0xff, AT.bump);
+        for (const i of [AT.passkeyCount, AT.destinationCount, AT.sleeveCount, AT.opened, AT.creatorConfirmed]) d[i] = 1;
+      }),
+    ];
+    for (const [label, data] of cases) {
+      if (label.startsWith('unconfirmed: every byte of the creator')) {
+        // Not a byte that the setup fixes: checkVault compares it with the opening instead.
+        assert.equal(vaultProblem(data, s), null, label);
+        await stop({ data }, /names another creator.*take nothing out/, label);
+        continue;
+      }
+      assert.equal(vaultProblem(data, s), 'the vault on Solana does not match this setup', label);
+      const r = await stop({ data }, /./, label);
+      assert.deepEqual([r.reasons, r.creator, r.exits], [[STUCK], null, []], label);
+    }
+  }
+  // A mistake in the setup given is never reported as a vault that does not match.
+  for (const state of Object.values(states)) assert.throws(() => vaultProblem(vaultData(state), { ...s, config: { ...s.config, passkeys: [] } }), TypeError);
+});
+
 test('strict checks match the vault', async () => {
   const states = { unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } };
   const put = (at, ...parts) => (d) => d.set(V.concat(...parts), at);

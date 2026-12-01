@@ -14,6 +14,7 @@ import { CODE, KEYS, OLDER, fixture, olderSetup } from '../../kit/test/sample.mj
 import { mode, tempDir } from '../../kit/test/temp.mjs';
 import { buildTransaction } from '../../kit/src/transaction.js';
 import { BadRequest, Helper } from '../src/helper.js';
+import { serve } from '../src/server.js';
 
 const NETWORK = address('a local network');
 const PROGRAM = address('program');
@@ -118,6 +119,16 @@ test('a bad setup is refused before any network call', async () => {
   for (const [name, value] of Object.entries(bad)) await assert.rejects(helper.open(value), BadRequest, name);
   const older = V.base64urlEncode(olderSetup(s.bytes));
   await assert.rejects(helper.open(older), (e) => e instanceof BadRequest && e.message === OLDER);
+  // The API gives the whole message too.
+  const server = await serve(helper, 0);
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/open`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ setup: older }),
+    });
+    assert.deepEqual([response.status, await response.json()], [400, { error: OLDER }]);
+  } finally {
+    server.close();
+  }
   assert.deepEqual(source.calls, []);
   assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')).items, {});
 });

@@ -55,9 +55,12 @@ back to a test key.
   not final), or cannot be checked. Otherwise, unless every earlier vault is
   open or had its money taken out (which the program no longer allows), you
   must state that you have not sent anything (below). A setup from the older
-  backup-wallet version is always refused, with its path. It may have been
-  sent money, so keep the file, and move it out of the `setups` folder
-  before running `setup` again. The kit never changes it.
+  backup-wallet version is always refused, with its path, whatever you
+  state. The kit never changes it, and cannot check its address. If you may
+  have sent anything to that address, do not send again, move the file or
+  run `setup` again: you could pay twice. Only if you are sure that nothing
+  was ever sent to it, keep the file, move it out of the `setups` folder,
+  then run `setup` again.
 - **`status`** runs the check below. Once the first transfer is final, it
   also gives the setup to the helper. It shows the deposit address once the
   vault is `confirmed` with no exit in effect. Before that, it shows it only

@@ -959,6 +959,25 @@ fn burst_of_bad_and_repeated_calls_hits_rate_limits_without_rpcs() {
 }
 
 #[test]
+fn a_setup_from_the_older_version_gets_the_whole_message_without_rpcs() {
+    let pic = new_pic();
+    let cluster = new_cluster();
+    let canister = install_helper(&pic, None, 20_000_000_000_000);
+    let strict = make_setup(0x44);
+    let at = 4 * 32 + 3 * 8 + 2 + 64; // the number of destinations
+    let older = [&strict[..at], &[1u8][..], &strict[96..128], &strict[at + 1..]].concat();
+    let r = call_poke_open(&pic, canister, &cluster, older);
+    assert_eq!(r.state, "none");
+    assert_eq!(
+        r.reason.as_deref(),
+        Some("this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again")
+    );
+    for provider in cluster.lock().unwrap().values() {
+        assert_eq!(provider.http_calls, 0);
+    }
+}
+
+#[test]
 fn cycles_floor_stops_new_work_until_topped_up() {
     let pic = new_pic();
     let cluster = new_cluster();

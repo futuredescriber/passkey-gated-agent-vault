@@ -18,7 +18,7 @@ export const PASSKEY = { pubkey: V.compressP256(new Uint8Array(spki)), rpIdHash:
 export const passkeyCode = (p) => `vault-passkey:${V.base64urlEncode(V.concat(p.pubkey, p.rpIdHash, V.utf8(p.origin)))}`;
 export const CODE = passkeyCode(PASSKEY);
 
-export const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. Keep the file, move it out of the setups folder, then run setup again';
+export const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again';
 /** The same setup as the older version made it: with one destination, the backup wallet, which was also its recovery key. */
 export function olderSetup(bytes) {
   const at = 4 * 32 + 3 * 8 + 2 + 64; // the number of destinations
