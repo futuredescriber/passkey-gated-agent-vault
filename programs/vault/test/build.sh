@@ -64,11 +64,13 @@ rm -f "$out/vault.so"
 clean=(env -i PATH="$PATH" HOME="$HOME" ${TMPDIR:+"TMPDIR=$TMPDIR"} ${CARGO_HOME:+"CARGO_HOME=$CARGO_HOME"} ${RUSTUP_HOME:+"RUSTUP_HOME=$RUSTUP_HOME"})
 helper=$("${clean[@]}" node "$prog/test/test-helper.mjs")
 echo "building the program for the public TEST helper key: never deploy this build" >&2
+# Unstable options are off because Cargo's artifact-dir would copy the build to another folder.
 "${clean[@]}" AGENT_VAULT_HELPER="$helper" CARGO_TARGET_DIR="$target/test-build" CARGO_BUILD_BUILD_DIR="$target/test-build" \
-  cargo-build-sbf --manifest-path "$prog/Cargo.toml" --sbf-out-dir "$out" || status=$?
+  CARGO_UNSTABLE_UNSTABLE_OPTIONS=false cargo-build-sbf --manifest-path "$prog/Cargo.toml" --sbf-out-dir "$out" || status=$?
 
 [ "$before" = "$(deployable_files)" ] ||
-  fail "a file that a plain build writes has changed, and may now use the TEST helper key. Do not deploy it. Build it again with your own helper's address"
+  fail "a file that a plain build writes has changed, and may now use the TEST helper key. Do not deploy it. Delete it first, because a rebuild can leave it in place. Then build again with your own helper's address, and check which helper the new file uses before you deploy it (README.md). It is at (if there are several, delete them all):
+$(printf '%s/vault.so\n' "${deployable[@]}" | sort -u)"
 [ "${status:-0}" -eq 0 ] || exit "$status"
 [ ! -L "$target/test-build" ] && [ ! -L "$out" ] && [ ! -L "$out/vault.so" ] && [ -s "$out/vault.so" ] ||
   fail "the build did not write $out/vault.so"

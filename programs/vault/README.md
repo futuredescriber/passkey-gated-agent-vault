@@ -75,11 +75,18 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    `target/test-build/deploy/` (`vault.so` and a throwaway program keypair),
    which every test and measurement reads. Only a plain `cargo build-sbf`,
    which needs your own helper's address in `AGENT_VAULT_HELPER`, writes the
-   file to deploy (normally `target/deploy/vault.so`). `build.sh` ignores
-   settings that could redirect its output. It refuses to run if a plain
-   build would use the same folder, including through links, and it fails if
-   a file that a plain build writes has changed. `test/build.test.mjs` checks
-   this in a scratch copy of the program.
+   file to deploy (normally `target/deploy/vault.so`). `build.sh` refuses to
+   run if it finds that a plain build would use the same folder, including
+   through links. It fails if a file that a plain build writes changes while
+   it runs. `test/build.test.mjs` checks this, and each redirecting setting it
+   lists, in a scratch copy of the program. Unusual Cargo settings or a
+   replaced build tool could still redirect a build.
+
+   If `build.sh` says that a file changed, **delete that file first**.
+   Rebuilding alone can leave the TEST build there without an error, because
+   the build tool keeps a newer file. The next run of `build.sh` does not
+   warn again. Then run `cargo build-sbf` with your own helper's address.
+   Always check which helper the final file uses before you deploy it (step 2).
 
 4. Host unit tests:
 

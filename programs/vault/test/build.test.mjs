@@ -212,6 +212,46 @@ test('[build] it fails if the tool writes nothing, or anything but its own file'
   }
 });
 
+test('[build] Cargo\'s unstable artifact-dir cannot replace the deployable file, and the advice for a changed one works', { timeout: 300_000 }, async (t) => {
+  await t.test('the build fails, and the deployable file is unchanged', () => {
+    reset();
+    config('[unstable]\nunstable-options = true\n\n[build]\nartifact-dir = "target/deploy"\n');
+    const { code, text } = build();
+    untouched('artifact-dir');
+    assert.notEqual(code, 0, text.slice(-600));
+  });
+
+  const advice = /Do not deploy it\. Delete it first, because a rebuild can leave it in place\. Then build again with your own helper's address, and check which helper/;
+  await t.test('the message says to delete a changed file first, and where it is; the script leaves it there', () => {
+    reset();
+    const deployable = path.join(DEPLOY, 'vault.so');
+    const bin = path.dirname(script('cargo-build-sbf', `echo built > "${OUT}/vault.so"; echo changed > "${deployable}"`));
+    const { code, text } = build({ PATH: `${bin}:${TOOLS}` });
+    assert.notEqual(code, 0);
+    assert.match(text, advice);
+    assert.ok(text.includes(deployable), 'it says which file');
+    assert.equal(fs.readFileSync(deployable, 'utf8'), 'changed\n');
+  });
+
+  await t.test('a plain build keeps a TEST build that is newer, but makes a fresh one once that is deleted', () => {
+    reset();
+    assert.equal(build().code, 0);
+    const testBuild = fs.readFileSync(path.join(OUT, 'vault.so'));
+    const deployable = path.join(DEPLOY, 'vault.so');
+    const plain = () => {
+      const { code, text } = build({ AGENT_VAULT_HELPER: 'So11111111111111111111111111111111111111112' }, ['cargo', 'build-sbf']);
+      assert.equal(code, 0, text.slice(-600));
+      return fs.readFileSync(deployable);
+    };
+    const owners = plain();
+    assert.ok(owners.length > 50_000 && !owners.equals(testBuild));
+    fs.writeFileSync(deployable, testBuild);
+    assert.ok(plain().equals(testBuild), 'rebuilding alone leaves the TEST build there, with no error');
+    fs.rmSync(deployable);
+    assert.ok(plain().equals(owners), 'after deleting it, the owner\'s build is back');
+  });
+});
+
 test('[build] the tool gets an explicit output folder and a clean environment', () => {
   reset();
   const log = path.join(scratch, 'log');
@@ -225,7 +265,7 @@ test('[build] the tool gets an explicit output folder and a clean environment', 
   const set = Object.fromEntries(env.map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
   assert.deepEqual([set.AGENT_VAULT_HELPER, set.CARGO_TARGET_DIR, set.CARGO_BUILD_BUILD_DIR], [TEST_HELPER_ADDRESS, TEST_BUILD, TEST_BUILD]);
   // bash itself sets PWD, SHLVL and _, and macOS adds one that starts with __CF.
-  const allowed = ['PATH', 'HOME', 'TMPDIR', 'CARGO_HOME', 'RUSTUP_HOME', 'AGENT_VAULT_HELPER', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'PWD', 'SHLVL', '_', 'OLDPWD'];
+  const allowed = ['PATH', 'HOME', 'TMPDIR', 'CARGO_HOME', 'RUSTUP_HOME', 'AGENT_VAULT_HELPER', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CARGO_UNSTABLE_UNSTABLE_OPTIONS', 'PWD', 'SHLVL', '_', 'OLDPWD'];
   assert.deepEqual(Object.keys(set).filter((k) => !allowed.includes(k) && !k.startsWith('__CF')), []);
 });
 
