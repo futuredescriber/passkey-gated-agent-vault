@@ -39,6 +39,39 @@ jobs:
           node-version: "22"
       - run: npm test
 
+  kit:
+    # The shared first-sender cases, and the kit against a fake RPC.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/kit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: npm test
+
+  helper-script:
+    # The helper against a simulated chain. Its end-to-end test needs the
+    # Solana toolchain; it is run locally with `npm run test:e2e`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/helper-script
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: npm test
+
   approval-page:
     # The page's pure functions, its transaction and passkey helpers, and the
     # shipped files (PAGE_HASHES current, client copy unchanged, CSP). The

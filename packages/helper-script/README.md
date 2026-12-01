@@ -1,0 +1,108 @@
+# Script helper
+
+Opens vaults. Someone gives it a setup. It finds who sent the first transfer
+to the deposit address and opens the vault with that wallet as its creator.
+It can do nothing else with a vault, and the owner's kit checks its work
+independently. It has no dependencies, and shares the kit's code. It needs
+Node 20.11 or later.
+
+Pre-release and not audited. It runs only on devnet and local networks.
+
+## Run
+
+```bash
+node packages/helper-script/bin/helper.mjs --config FILE
+```
+
+`FILE` must be private (0600) and hold every one of these:
+
+| Setting | Value |
+|---|---|
+| `port` | port on 127.0.0.1 (0 picks a free one) |
+| `rpc` | a list of different RPC URLs. They must all agree, so use independent ones |
+| `programId`, `network` | the program, and `devnet` or a local network's genesis hash |
+| `historyFrom` | a slot from before the program was first deployed on this network. Every RPC must keep history from then on. 0 always works, but needs RPCs that keep all of it |
+| `keyFile` | the helper's key (0600). It must be the key the program was built with, and it pays the network fees |
+| `stateFile` | where it keeps its state, in a private folder (0700). Only one helper can use it |
+
+Never use the public TEST helper key outside a local network. Run only one
+helper with each key.
+
+## API
+
+It listens only on 127.0.0.1 and refuses web pages (any `Origin` header or
+another `Host`, with no CORS). There is no admin request. Request bodies must be
+JSON of at most 4 KB and arrive within 10 seconds.
+
+- `POST /open {"setup": "<base64url>"}` checks the setup before any network
+  call.
+- `GET /status/<deposit address>`
+
+Both answer `{ address, state, reason }`.
+
+| State | Meaning |
+|---|---|
+| `none` | not stored. `reason` may say why, such as no first transfer yet, a refund, or RPCs that disagree |
+| `queued` | the first sender is known, and no transaction that could still land exists |
+| `sent` | the signed transaction is saved, and has probably been sent |
+| `done` | every RPC shows the vault open, at finalized |
+| `parked` | stopped after too many problems. `POST /open` tries again after a minute's pause |
+| `busy` | (only from `POST /open`, with status 503) too many requests or no room. Nothing changed |
+
+## How it avoids paying twice
+
+- **Save, then send.** The signed bytes are saved, in one step and safely on
+  disk, before they are first sent. Until their blockhash expires, only those
+  exact bytes are sent.
+- **Before signing again,** every RPC must show, at finalized, that the block
+  height is past the old transaction's end, and that the vault did not exist
+  at or after that point. Then the whole history is checked again.
+- **After a crash** it carries on from the saved state. The program also
+  opens each setup only once.
+- **A damaged state file** stops it from starting and is left unchanged. Starting
+  with a new one is safe once two minutes have passed since the old helper
+  stopped.
+
+| What the RPCs say | How it is used |
+|---|---|
+| The vault, the first sender, whether money was taken out | finalized. All must give the same answer. Otherwise it retries, and parks the item after 8 problems in a row |
+| Other senders | not used to decide, so not compared: more can arrive between reads |
+| Block heights | finalized. Not compared, but every RPC must be past the end |
+| Blockhashes | confirmed. Not compared. It uses the latest end that any RPC gives, and a different RPC's blockhash for each try. Ends more than 300 blocks apart count as a problem |
+
+A new setup is stored only once every RPC agrees on its first sender. If they
+disagree before then, the answer is `none`, and nothing is parked. An item
+refunded while it waits is dropped. After 5 transactions that never open the
+vault, it is parked. At most 5 items and 5 new checks run at once. At most
+500 items are stored. Finished ones make room first, then parked ones with
+no transaction. New checks are limited to 60 a minute, and one every 3
+seconds for each address. A failing item waits longer before each try, so it
+does not hold up the others.
+
+Its refund is exactly its network fee (5,000 lamports). It adds no priority
+fee or compute-budget instruction, so on a busy network it may be slow.
+
+**Known limit:** the program cannot see history. If the backup wallet takes
+a refund and someone sends X again after the helper's last check, but before
+its transaction lands, the vault could open with the earlier sender as its
+creator. The kit's check then says `stop`.
+
+## Tests
+
+```bash
+cd packages/helper-script
+npm test            # a simulated chain, the API, and the real command
+npm run test:e2e    # a real local validator
+```
+
+`test:e2e` (or `agent-vault demo`) needs the Solana tools from
+`programs/vault/README.md`. It builds the program for the tests (never the
+deployable file), starts its own validator on free local ports, and removes
+everything when it ends. It takes about 20 minutes. CI does not run it. It uses the
+real program, kit command, helper processes and transactions, with software
+passkeys. Crashes are real (SIGKILL). A proxy between the helper and
+validator chooses the moment, and also fakes faulty RPCs. The names of those
+tests say what is simulated.
+
+Not tested: devnet, public RPC providers, real passkeys, long runs, and power
+loss. Nobody independent has reviewed this.

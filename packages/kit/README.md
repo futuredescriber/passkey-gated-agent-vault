@@ -1,0 +1,120 @@
+# Kit
+
+The owner's command, `agent-vault`. It builds a vault's setup, shows its
+deposit address, and later checks the vault through your own RPC, without
+trusting the helper. It has no dependencies and needs Node 20.11 or later.
+
+Pre-release and not audited. It works only on devnet and local networks, and
+refuses mainnet and testnet. Use test money only.
+
+## Use
+
+```bash
+kit=packages/kit/bin/agent-vault.mjs
+node $kit agent-key        # where the agent runs: makes its key, prints the public key
+node $kit links --page https://HOST     # where to make your passkey
+node $kit setup --agent-pubkey ADDRESS --passkey-code CODE --token MINT
+node $kit status           # after sending
+```
+
+`node $kit help` lists every option. Every command takes `--json`. `status`
+exits with code 2 if the state is `stop`, and any error exits with code 1.
+
+Files are kept in `~/.config/agent-vault/devnet` (or `AGENT_VAULT_HOME`),
+which must be private (0700). Its `config.json` (0600) can hold `programId`,
+`helper`, `network` (`devnet` or a genesis hash), `rpc` and `helperUrl`.
+Whatever is in neither that file nor an option is an error. Nothing falls
+back to a test key.
+
+- **`agent-key`** makes the agent's key in a 0600 file, never replaces it,
+  and prints only the public key. `setup` needs only the public key, so the
+  agent can run on another computer.
+- **`setup`** asks for the backup wallet, twice, and for your decision. It
+  asks at the terminal itself, so an agent running the command cannot answer
+  through standard input. `--backup` skips these questions. It works only in
+  tests, with `AGENT_VAULT_TEST=1`, so that variable is not protection
+  against software that already controls your computer. `setup` saves the setup
+  (0600, never overwritten) in two folders, reads both copies back and runs
+  its checks again. Only then does it show the deposit address. Until the
+  vault opens, keep both files private: anyone who knows the address can
+  send first.
+- **`status`** runs the check below. Once the first transfer is final, it
+  also gives the setup to the helper. It shows the deposit address only
+  before anything is sent, if every check in "Before an address is shown"
+  passes again, or once the vault is `confirmed` with no exit in effect.
+- **`refund`** works before the vault opens and needs the backup wallet's
+  signature. **Signing with a real wallet is not built yet.** For devnet and
+  local tests, `--backup-keypair` takes a throwaway key file. It never asks
+  for a recovery phrase. Never use a refunded setup again.
+- **`links`** shows where to make a passkey and, once the vault is open, a
+  link for checking it. No page opens that second link yet.
+- **`demo`** runs the helper's end-to-end test (see
+  `packages/helper-script/README.md`) on a new local network with throwaway
+  keys. It never connects to devnet or mainnet.
+
+**Send SOL only. Any other token sent to the deposit address gets stuck.**
+
+## Before an address is shown
+
+`readSetup` is the only way to get a deposit address. It decodes the exact
+bytes that are hashed and applies every configuration rule the program has.
+A configuration without the agent fee and salt is refused. It also refuses
+agent and backup addresses that could never sign. `checkBeforeDeposit` then
+checks that:
+
+- the RPC is on the setup's network, and the program is there and can run;
+- neither the vault nor the deposit address has ever been used;
+- at today's rent, with the helper's full refund, a first transfer of X
+  leaves something to wrap, and the agent's fee money can create its account;
+- the RPC keeps history from now on.
+
+If any of this cannot be checked, no address is shown.
+
+The defaults (`DEFAULTS` in `src/setup.js`) are for devnet: 0.01 SOL per
+trade, 0.05 SOL per 24 hours, 0.005 SOL for the agent's fees, a 3-day
+recovery delay, 2 minutes to carry out an approved trade, and no tokens. An
+opened vault's settings can never change. **With no tokens listed, the vault
+opens but can never trade.** It can only hold SOL and pay it out, and `setup`
+says so before you decide. List tokens with `--token`.
+
+## The check (`checkVault`)
+
+`checkVault({ rpc, setup, expectedHelper })` returns `state`, `creator`,
+`deposit`, `reasons`, `otherSenders`, `exits` and `firstSender`. `setup` is a
+saved setup: `{ network, programId, bytes, historyFrom }`.
+
+| State | Meaning |
+|---|---|
+| `waiting` | not open yet, or something could not be read |
+| `opened` | everything matches, and you have not decided about the creator |
+| `confirmed` | everything matches, and your passkey confirmed the creator. This only describes what is on Solana: the backup wallet has not been tested |
+| `stop` | something is wrong. Send nothing and confirm nothing |
+
+It checks that the program owns the vault. Every byte of the account must
+match the setup, except what normal use changes. The creator must be the
+first sender, and the expected helper must have signed the opening. `exits` lists each
+pending or active exit with its destination and deadline (seconds since
+1970, or `null` for an exit that took effect at once). If the backup wallet's
+key may be stolen, do not reject the creator: that pays the backup wallet.
+
+The first-sender rule and its transaction format are in
+`test-vectors/README.md`. `src/first-sender.js` stands alone, so a page can
+carry an exact copy. `src/history.js` reads the history at finalized. It uses
+`historyFrom`, the slot at which the setup was made, to tell whether the RPC
+has deleted any history it needs. It reads up to 50,000 signatures and 5,000
+transactions, and answers "unknown" beyond that. For an opened vault, it
+reads transactions only up to the opening.
+
+## Tests
+
+```bash
+cd packages/kit && npm test     # also needs python3, for the terminal tests
+```
+
+They cover the shared cases (as they are, and as raw RPC answers), missing
+or changed answers, every byte of the vault account, the files, and the real
+command at a real terminal. `programs/vault/test/kit.test.mjs` compares the
+kit's rules and vault check with the real program in LiteSVM.
+
+Not tested: devnet, public RPC providers, real wallets or passkeys, and
+Windows. Nobody independent has reviewed this.
