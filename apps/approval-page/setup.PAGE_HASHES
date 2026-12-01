@@ -8,13 +8,13 @@ aaf780cc 969cf4d9 b7d1f9c1 a65c19ba 4cb76d81 8f46c234 578e6c38 6b4bee83  kit/fir
 d9a53ae0 1ce1263c 8cdb7e28 d76bece6 b59ac569 c6ffa3c2 43fc6bfd bf464f5d  kit/history.js
 8b1895ef 5c347a92 fe99d2eb 63f44794 f137a35a 38f39681 4c7ee97e 224f01d6  kit/reads.js
 59c901b3 49c99cec baeca34c fae016f2 eaffe082 6ed34428 e42d2cb9 7587a22a  kit/setup-rules.js
-8a8d58db 2aa57abd 0d999080 b463cee8 3b60eaf7 be405adb 999c6668 6f754876  opened.js
+a2e9f3d0 d4e72858 54cb0727 ab1f7860 90319aa4 5f94e19d 61acd80e 310f2b30  opened.js
 d46dd5f7 ba62657e 080d2638 38289f10 62e5d1f2 555f3d9c 6e50740b 6bb9b0cd  recover-key.js
 535d664a c2edf10e 97b1c914 163905fc 5b80e043 096ebd70 4617250d ccf457a4  setup-core.js
 8f7b5791 22efaebc 8fe4718b 3a5e5ab4 7846b02c 84b33f70 911f86ea f19f6a74  setup.js
 a4094e45 6f4eb726 7fab3c29 11b273a3 be7439bb ff0787e9 b3f5a003 ff900487  style.css
 ad77a1ab bee4959f bc0ff19a 2edf78b3 d1aecd63 3ce5c026 e0ece98e a99abb30  text.js
-3cdcc6a3 53c5b52a bfd82eaf 2513807f 2e6daf41 68089593 3453c3e4 fc69fa7d  ui.js
+38023019 68b9ebe9 82ae8626 c72a8014 7244b090 1b5f130a f5a0edb0 af00186f  ui.js
 f012bf7c 2fec7f5c 77fb2965 3bade893 18ee6349 845a6cda 2eb9c96a 19bad753  vault-client/addresses.js
 325f6bd1 0127216f 3d13093d 4d424e88 3e450b81 dcdb11a8 838d4bc4 a91e53dd  vault-client/bytes.js
 60c7e6ce c5c4b603 561c5a00 36f9ae02 36692528 7c99bcea 5d44d3f8 d2129d8a  vault-client/index.js

@@ -121,7 +121,8 @@ export function serveProxy(port) {
       const data = tamper.account(address, Uint8Array.from(Buffer.from(acc.data[0], 'base64')));
       return data ? { ...acc, data: [Buffer.from(data).toString('base64'), 'base64'] } : acc;
     };
-    if (call.method === 'getMultipleAccounts' && answer.result) answer.result.value = answer.result.value.map((a, i) => rewrite(call.params[0][i], a));
+    // A test may give an answer without a list, which the page must get as it is.
+    if (call.method === 'getMultipleAccounts' && Array.isArray(answer.result?.value)) answer.result.value = answer.result.value.map((a, i) => rewrite(call.params[0][i], a));
     if (call.method === 'getAccountInfo' && answer.result) answer.result.value = rewrite(call.params[0], answer.result.value);
     res.writeHead(200, { ...cors, 'content-type': 'application/json' });
     res.end(JSON.stringify(answer));
@@ -240,7 +241,7 @@ export async function open(page, url) {
   await page.goto('about:blank'); // the same URL again would only change the fragment, not load the page
   await page.goto(url);
   return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'done', 'no-change', 'framed', 'inactive', 'failed', 'wrong-network', 'waiting', 'active', 'changed',
-    'endpoint', 'check-waiting', 'check-opened', 'check-confirmed', 'check-stop']);
+    'endpoint', 'check-waiting', 'check-changing', 'check-opened', 'check-confirmed', 'check-stop']);
 }
 
 /** Enrols a passkey on the page at `port` and returns the parsed enrolment code. */

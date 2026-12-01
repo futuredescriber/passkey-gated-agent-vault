@@ -9,7 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readKeyFile } from '../../../../packages/kit/src/keys.js';
-import { LocalNetwork, transfer } from '../../../../packages/helper-script/test/local-network.mjs';
+import { LocalNetwork, transfer, until } from '../../../../packages/helper-script/test/local-network.mjs';
 import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
 import {
   ORIGIN_A, ORIGIN_B, PORT_A, PROGRAM_ID, PROXY, RPC, S, V,
@@ -102,7 +102,9 @@ test.before(async () => {
         o.sameSlot = (await slotOf(signatures[0])) === (await slotOf(signatures[1]));
       },
     },
-    open: {}, changes: {}, changesLater: {}, lost: {}, stale: {}, switched: {}, offered: { after: startExit },
+    open: {}, changes: {}, changesLater: {}, lost: {}, stale: {}, switched: {},
+    heldSlow: {}, heldTimeout: {}, heldReject: {}, notSent: {}, cancelled: {},
+    earlyConfirm: { after: startExit }, earlyReject: {}, exitByMouse: {}, exitByKeyboard: {}, offered: { after: startExit },
   };
   await Promise.all(Object.entries(make).map(async ([name, options]) => (vaults[name] = await openedVault(options))));
   await net.finalized(await pay(net.payer, net.key('last').address, X));
@@ -592,6 +594,379 @@ test('[simulated: slow endpoint answers] the choice cannot change once the passk
   assert.match(await textOf(page, '#status'), /you confirmed/);
   assert.equal((await net.vault(o.s)).creatorConfirmed, true);
 });
+
+// ---------------------------------------------------------------- a refresh from before the tap
+
+const focus = (page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+/** Everything a refresh could change. */
+const screenOf = (page) => page.evaluate(() => ({
+  state: document.body.dataset.state,
+  sections: [...document.querySelectorAll('main > section')].filter((x) => !x.hidden).map((x) => x.id),
+  status: document.getElementById('status').textContent,
+  after: document.getElementById('after').textContent,
+  error: document.getElementById('error-text').textContent,
+  button: document.getElementById('go').disabled,
+  choices: [...document.querySelectorAll('#choose input')].map((x) => [x.id, x.checked, x.disabled]),
+}));
+/**
+ * Starts a refresh, and holds one of its calls. `release()` lets that call go
+ * on, and `release('bad answer')` gives it an answer that cannot be read. (The
+ * browser can send a call again by itself if its connection is cut.) If it is
+ * never released, the page's own timeout ends it. Every other call goes to `other`.
+ */
+async function heldRefresh(page, other = (method, forward) => forward()) {
+  const held = { calls: [], release: null };
+  await new Promise((resolve) => {
+    tamper.call = async (method, params, forward) => {
+      held.calls.push([method, params]);
+      if (method === 'getTransaction' && !held.release) {
+        const how = await new Promise((release) => {
+          held.release = release;
+          resolve();
+        });
+        if (how === 'bad answer') return undefined;
+      }
+      return other(method, forward);
+    };
+    focus(page);
+  });
+  return held;
+}
+/** Ends the held refresh, waits until the page has dealt with it, and returns the screens before and after. */
+async function endOld(page, held, how) {
+  const before = await screenOf(page);
+  const from = held.calls.length;
+  if (how === 'slow answer') {
+    held.release();
+    // The refresh's last read is the newest account, with the program's accounts and the clock.
+    await until('the old refresh to end', () => held.calls.slice(from).some(([m, p]) => m === 'getMultipleAccounts' && p[0].length === 4), 30);
+  } else if (how === 'bad answer') {
+    const answered = page.waitForEvent('requestfinished', { timeout: 30_000 });
+    held.release(how);
+    await answered;
+  } else {
+    await page.waitForEvent('requestfailed', { timeout: 30_000 }); // the page gives up on the call
+  }
+  await sleep(1_000);
+  return { before, after: await screenOf(page) };
+}
+async function cancelOnce(page) {
+  await page.evaluate(() => {
+    const real = navigator.credentials.get;
+    navigator.credentials.get = () => {
+      navigator.credentials.get = real;
+      return Promise.reject(new DOMException('cancelled', 'NotAllowedError'));
+    };
+  });
+}
+
+for (const [name, decision, how] of [['heldSlow', 'confirm', 'slow answer'], ['heldTimeout', 'confirm', 'timeout'], ['heldReject', 'reject', 'slow answer']]) {
+  test(`[simulated: one call of a refresh is held] ${decision}: a refresh from before the tap (${how}) never changes "Done"`, async () => {
+    const o = vaults[name];
+    const { page } = A;
+    assert.equal(await open(page, await kitLink(o, 'confirm', { rpc: PROXY })), 'ready');
+    await choose(page, decision, decision.toUpperCase());
+    try {
+      const held = await heldRefresh(page);
+      assert.equal(await page.locator('#go').isEnabled(), true);
+      await page.click('#go');
+      assert.equal(await waitState(page, ['done', 'not-done', 'unknown', 'failed', 'changed', 'retry']), 'done');
+      const { before, after } = await endOld(page, held, how);
+      assert.match(before.status, /^Done — confirmed on Solana/);
+      assert.deepEqual(after, before);
+    } finally {
+      tamper.call = null;
+    }
+    const v = await net.vault(o.s);
+    assert.deepEqual([v.creatorConfirmed, v.exiting], decision === 'confirm' ? [true, false] : [false, true], 'it really landed');
+  });
+}
+
+for (const how of ['slow answer', 'timeout']) {
+  test(`[simulated: one call of a refresh is held, and the transaction never reaches Solana] a refresh from before the tap (${how}) never changes "Unknown" or its warning`, async () => {
+    const { page } = A;
+    assert.equal(await open(page, await kitLink(vaults.notSent, 'confirm', { rpc: PROXY })), 'ready');
+    await choose(page, 'confirm', 'CONFIRM');
+    try {
+      const held = await heldRefresh(page, (method, forward) => {
+        if (method === 'sendTransaction') throw new Error('cut');
+        return forward();
+      });
+      await page.click('#go');
+      assert.equal(await waitState(page, ['done', 'not-done', 'unknown', 'failed', 'changed', 'retry']), 'unknown');
+      const { before, after } = await endOld(page, held, how);
+      assert.match(before.status, /^Unknown — could not confirm\..*do not sign again before then/);
+      assert.deepEqual(after, before);
+      assert.equal(await page.locator('#check-again').isEnabled(), true);
+      // The choice stays locked while the result is unknown.
+      await tapWithMouse(page, 'decide-reject');
+      await page.focus('#decide-confirm');
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await screenOf(page), before);
+      assert.deepEqual(before.choices, [['decide-confirm', true, true], ['decide-reject', false, true]]);
+    } finally {
+      tamper.call = null;
+    }
+    assert.equal((await net.vault(vaults.notSent.s)).passkeys.length, 0);
+  });
+}
+
+test('[simulated: one call of a refresh is held] without a tap, an older refresh that fails late cannot undo a newer one', async () => {
+  const { page } = A;
+  await readyToTap(vaults.notSent, { rpc: PROXY });
+  try {
+    const held = await heldRefresh(page);
+    const from = held.calls.length;
+    await focus(page);
+    await until('the newer refresh', () => held.calls.slice(from).some(([m, p]) => m === 'getMultipleAccounts' && p[0].length === 4), 30);
+    await sleep(500);
+    const { before, after } = await endOld(page, held, 'bad answer');
+    assert.deepEqual(after, before);
+    assert.equal(after.button, false, 'the button stays on');
+  } finally {
+    tamper.call = null;
+  }
+});
+
+/** With a refresh held, taps the button, and the prompt is cancelled. */
+async function heldThenCancelled(page) {
+  const held = await heldRefresh(page);
+  await cancelOnce(page);
+  await page.click('#go');
+  await page.waitForFunction(() => /^You cancelled/.test(document.getElementById('status').textContent));
+  return held;
+}
+
+test('[simulated: one call of a refresh is held, and the prompt is cancelled] an old refresh that then fails changes nothing and starts no retry, the choice unlocks, and a new refresh works', async () => {
+  const { page } = A;
+  await readyToTap(vaults.cancelled, { rpc: PROXY });
+  try {
+    const held = await heldThenCancelled(page);
+    const { before, after } = await endOld(page, held, 'bad answer');
+    assert.deepEqual(after, before);
+    assert.deepEqual([after.state, after.button], ['ready', false], 'the button is on');
+    const calls = held.calls.length;
+    await sleep(12_000); // a retry would come after 10 seconds
+    assert.equal(held.calls.length, calls, 'no retry was started');
+
+    await choose(page, 'reject', 'REJECT');
+    assert.equal(await textOf(page, '#banner'), '⚠ REJECT THIS WALLET');
+    await choose(page, 'confirm', 'CONFIRM');
+    await focus(page);
+    await page.waitForFunction(() => document.getElementById('status').textContent === '');
+    assert.equal(await page.locator('#go').isEnabled(), true);
+  } finally {
+    tamper.call = null;
+  }
+});
+
+test('[simulated: one call of a refresh is held, and the prompt is cancelled] an old refresh that then finds a change does not stop the page, and a new one does', async () => {
+  const { page } = A;
+  await readyToTap(vaults.cancelled, { rpc: PROXY });
+  try {
+    const held = await heldThenCancelled(page);
+    await startExit(vaults.cancelled);
+    const { before, after } = await endOld(page, held, 'slow answer');
+    assert.deepEqual(after, before);
+    await focus(page);
+    assert.equal(await waitState(page, ['changed', 'failed', 'error'], 20_000), 'changed');
+  } finally {
+    tamper.call = null;
+  }
+});
+
+test('[simulated: a held call, and a size limit that is too small] after "tap again", the choice unlocks, old refreshes stay ignored, and new ones work', async () => {
+  const { page } = A;
+  await page.route('**/setup/chain.js', async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    assert.ok(body.includes('export const MAX_TX_BYTES = 1232;'));
+    await route.fulfill({ response, body: body.replace('export const MAX_TX_BYTES = 1232;', 'export const MAX_TX_BYTES = 100;') });
+  });
+  try {
+    await readyToTap(vaults.notSent, { rpc: PROXY });
+    const held = await heldRefresh(page);
+    await page.click('#go');
+    assert.equal(await waitState(page, ['retry', 'done', 'not-done', 'unknown', 'failed', 'changed']), 'retry');
+    const { before, after } = await endOld(page, held, 'bad answer');
+    assert.match(before.status, /Nothing was sent\. Tap again/);
+    assert.deepEqual(after, before);
+    assert.ok(!held.calls.some(([m]) => m === 'sendTransaction'));
+    await choose(page, 'reject', 'REJECT');
+    assert.equal(await textOf(page, '#banner'), '⚠ REJECT THIS WALLET');
+    await focus(page);
+    await page.waitForFunction(() => document.getElementById('status').textContent === '');
+    assert.equal(await page.locator('#go').isEnabled(), true);
+  } finally {
+    tamper.call = null;
+    await page.unroute('**/setup/chain.js');
+  }
+});
+
+// ---------------------------------------------------------------- the check, before a decision is final
+
+/** The page's finalized reads of this vault stay as they were first seen, so nothing newer is final for the page. */
+function holdFinal(o) {
+  let answer = null;
+  tamper.call = async (method, params, forward) => {
+    if (method !== 'getMultipleAccounts' || params[1].commitment !== 'finalized' || params[0][0] !== o.s.vault) return forward();
+    answer ??= await forward();
+    return structuredClone(answer);
+  };
+  return () => V.decodeVault(new Uint8Array(Buffer.from(answer.value[0].data[0], 'base64')));
+}
+/** The page says only that something is not final. It claims no decision either way, and offers nothing. */
+async function onlyCautious(page) {
+  const words = await textOf(page, '#check');
+  assert.match(words, /has changed on Solana, but is not final yet/);
+  assert.doesNotMatch(words, /have not decided|Everything on Solana matches|confirm it before then|passkey confirmed|Decide with your passkey/);
+  assert.equal(await page.locator('#check-next, #hello, #check [data-result="ok"]').count(), 0);
+  for (const href of await page.locator('#check a').evaluateAll((list) => list.map((a) => a.href))) assert.doesNotMatch(href, /do=confirm/);
+  await cannotDecide(page);
+}
+
+for (const [name, decision] of [['earlyConfirm', 'confirm'], ['earlyReject', 'reject']]) {
+  test(`[simulated: the endpoint's finalized answers are held back] the check right after ${decision} says a change is not final, never that nothing was decided`, async () => {
+    const o = vaults[name];
+    const { page } = A;
+    const url = await kitLink(o, 'confirm', { rpc: PROXY });
+    const checkUrl = withParams(url, { do: 'check' });
+    const finalized = holdFinal(o);
+    try {
+      assert.equal(await open(page, url), 'ready');
+      await choose(page, decision);
+      assert.equal(await confirmAndGo(page, decision.toUpperCase()), 'done', await textOf(page, 'main'));
+      const landed = await page.evaluate(() => document.body.dataset.tx);
+      const newest = await net.vault(o.s);
+      assert.deepEqual([newest.creatorConfirmed, newest.exiting], decision === 'confirm' ? [true, false] : [false, true], 'the decision landed');
+
+      if (decision === 'confirm') {
+        await Promise.all([page.waitForEvent('load'), page.click('#after a')]); // "Next: check the vault..."
+        assert.equal(await waitState(page, ['check-changing', 'check-opened', 'check-confirmed', 'check-waiting', 'check-stop', 'failed', 'error']), 'check-changing');
+      } else {
+        assert.equal(await open(page, checkUrl), 'check-changing');
+      }
+      const then = finalized();
+      assert.deepEqual([then.creatorConfirmed, then.passkeys.length, then.exiting], [false, 0, false], 'for the page, it was not final');
+      await onlyCautious(page);
+      await noDeposit(A, o);
+
+      tamper.call = null;
+      await net.finalized(landed);
+      assert.equal(await open(page, checkUrl), decision === 'confirm' ? 'check-confirmed' : 'check-stop');
+      assert.equal(await page.locator('#hello-start:enabled').count(), decision === 'confirm' ? 1 : 0);
+    } finally {
+      tamper.call = null;
+    }
+  });
+}
+
+test('[simulated: the newest account is wrong or unreadable] the check never says that nothing was decided, and offers no decision', async () => {
+  const o = vaults.notSent;
+  const { page } = A;
+  const url = withParams(await kitLink(o, 'confirm', { rpc: PROXY }), { do: 'check' });
+  const newest = (change) => async (method, params, forward) => {
+    if (method !== 'getMultipleAccounts' || params[1].commitment !== 'confirmed' || params[0].length !== 4) return forward();
+    return change(await forward());
+  };
+  try {
+    tamper.call = newest((r) => {
+      const data = Buffer.from(r.value[0].data[0], 'base64');
+      data[V.OFFSETS.vault.proposer] ^= 1;
+      r.value[0].data[0] = data.toString('base64');
+      return r;
+    });
+    assert.equal(await open(page, url), 'check-changing');
+    await onlyCautious(page);
+    for (const [change, state, why] of [
+      [() => { throw new Error('cut'); }, 'failed', /could not be reached/],
+      [(r) => ({ ...r, value: [null, ...r.value.slice(1)] }), 'error', /no vault at this address/],
+      [() => ({}), 'failed', /sent an answer this page cannot read/],
+    ]) {
+      tamper.call = newest(change);
+      assert.equal(await open(page, url), state);
+      assert.match(await textOf(page, '#error-text'), why);
+      assert.doesNotMatch(await textOf(page, 'main'), /have not decided|Decide with your passkey/);
+      assert.equal(await page.locator('#check-next:visible, #hello').count(), 0);
+    }
+  } finally {
+    tamper.call = null;
+  }
+  assert.equal(await open(page, url), 'check-opened', 'with honest answers, nothing has changed');
+  assert.equal(await page.locator('#check-next').isVisible(), true);
+});
+
+// ---------------------------------------------------------------- the exit screen's choice
+
+/** Real mouse clicks, on a choice and on its label. */
+async function tapWithMouse(page, id) {
+  for (const selector of [`#${id}`, `label[for="${id}"] span`]) {
+    await page.locator(selector).scrollIntoViewIfNeeded();
+    const box = await page.locator(selector).boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  }
+}
+
+for (const [name, how] of [['exitByMouse', 'mouse'], ['exitByKeyboard', 'keyboard']]) {
+  test(`[simulated: the reply to the send is held] exit: after the send, the ${how} cannot change the destination, and the result is for the one that was signed`, async () => {
+    const o = vaults[name];
+    const { page } = A;
+    await readyToTap(o);
+    assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, 'main')); // the word is already typed
+
+    assert.equal(await open(page, link(PORT_A, { do: 'exit', rpc: PROXY, vault: o.s.vault, fee: fee.b58 })), 'ready');
+    const ids = await page.locator('#choose input').evaluateAll((list) => list.map((x) => [x.value, x.id]));
+    const { [o.wallet.address]: signedId, [o.backup.address]: otherId } = Object.fromEntries(ids);
+    assert.ok(signedId && otherId, JSON.stringify(ids));
+
+    // A cancelled prompt unlocks the choice. Both destinations can be chosen again.
+    await page.check(`#${otherId}`);
+    await page.fill('#confirm', 'EXIT');
+    await cancelOnce(page);
+    await page.click('#go');
+    await page.waitForFunction(() => /^You cancelled/.test(document.getElementById('status').textContent));
+    await page.check(`#${signedId}`);
+    assert.ok((await textOf(page, '#sentence')).includes(o.wallet.address));
+
+    let tried = false;
+    tamper.call = async (method, params, forward) => {
+      const result = await forward();
+      if (method === 'sendTransaction') {
+        // Solana has it, and the page has not read the result yet.
+        if (how === 'mouse') await tapWithMouse(page, otherId);
+        else {
+          await page.focus(`#${signedId}`);
+          for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'Space']) {
+            await page.keyboard.press(key);
+            if (await page.locator(`#${otherId}`).isChecked()) break; // a change that another key could undo
+          }
+          await page.focus(`#${otherId}`);
+          await page.keyboard.press('Space');
+        }
+        tried = true;
+      }
+      return result;
+    };
+    try {
+      assert.equal(await page.locator('#go').isEnabled(), true);
+      await page.click('#go');
+      const state = await waitState(page, ['done', 'not-done', 'unknown', 'failed', 'changed', 'retry']);
+      assert.equal((await net.vault(o.s)).exitDestination, o.wallet.address, 'Solana has the signed destination');
+      assert.equal(state, 'done', await textOf(page, '#status'));
+    } finally {
+      tamper.call = null;
+    }
+    assert.ok(tried);
+    assert.ok((await textOf(page, '#status')).includes(`an exit is in effect, to wallet ${o.wallet.address}`));
+    assert.ok((await textOf(page, '#sentence')).includes(o.wallet.address));
+    // It stays locked once it is done.
+    await tapWithMouse(page, otherId);
+    assert.deepEqual(await page.locator('#choose input').evaluateAll((list) => list.filter((x) => x.checked).map((x) => x.id)), [signedId]);
+    assert.equal(await page.locator('#choose input:enabled').count(), 0);
+  });
+}
+
+// ---------------------------------------------------------------- a lost reply
 
 test('[simulated: the reply is lost and the endpoint goes down] the result is "unknown", never done or failed, and checking again shows what happened', async () => {
   const o = vaults.lost;

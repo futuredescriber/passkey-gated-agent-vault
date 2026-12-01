@@ -78,6 +78,16 @@ export async function openedVault({ link, rpc, feeKey }, s) {
   return showCheck({ link, rpc, read }, s, check, result);
 }
 
+/**
+ * Does the newest (confirmed) account agree with finalized checks that found
+ * no decision? It is not final, so it can only add caution.
+ */
+function stillUndecided({ data, v }, s, r) {
+  const exits = v.recoveryExitAt === 0n ? [] : [{ state: 'pending', destination: v.recoveryExitDestination, deadline: Number(v.recoveryExitAt) }];
+  return !vaultProblem(data, s) && !v.creatorConfirmed && v.passkeys.length === 0 && !v.exiting
+    && v.creatorWallet === r.creator && JSON.stringify(exits) === JSON.stringify(r.exits);
+}
+
 // ---------------------------------------------------------------- what the owner reads
 
 /** The fixed settings, all from the setup whose hash the passkey signs. */
@@ -163,12 +173,8 @@ function decide({ link, rpc, feeKey }, s, check, result) {
     if (r.state === 'waiting') throw new NotChecked(`Not everything could be checked, so nothing was sent. ${allReasons(r)} Open the link again.`);
     if (r.state !== 'opened') throw new Stop(`Stop. Nothing was sent. ${allReasons(r)}`, 'changed');
     const now = await loadVault(rpc, s.vault);
-    const { v } = now;
-    const exits = v.recoveryExitAt === 0n ? [] : [{ state: 'pending', destination: v.recoveryExitDestination, deadline: Number(v.recoveryExitAt) }];
-    const agrees = !vaultProblem(now.data, s) && !v.creatorConfirmed && v.passkeys.length === 0 && !v.exiting
-      && v.creatorWallet === creator && JSON.stringify(exits) === JSON.stringify(r.exits);
     const all = JSON.stringify([factsOf(r), now.program, V.hexEncode(now.data)]);
-    if (!agrees || all !== (shown ?? all)) throw new Stop(CHANGED, 'changed');
+    if (r.creator !== creator || !stillUndecided(now, s, r) || all !== (shown ?? all)) throw new Stop(CHANGED, 'changed');
     shown = all;
     return { ...now, readAt: r.readAt, result: r };
   }
@@ -181,10 +187,6 @@ function decide({ link, rpc, feeKey }, s, check, result) {
     choose: (_, rerender, update) => {
       const choice = (name) => {
         const input = el('input', { type: 'radio', name: 'decide', id: `decide-${name}` });
-        // From the tap on, the choice must stay the one that is signed. Before it, or if nothing was sent, it can change.
-        input.addEventListener('click', (e) => {
-          if (!['ready', 'retry'].includes(document.body.dataset.state)) e.preventDefault();
-        });
         input.addEventListener('change', () => {
           decision = name;
           $('confirm').value = '';
@@ -237,6 +239,7 @@ function decide({ link, rpc, feeKey }, s, check, result) {
 
 const MEANING = {
   waiting: ['wait', 'Not everything could be checked. Send nothing and decide nothing. Try again in a minute.'],
+  changing: ['wait', 'This vault has changed on Solana, but is not final yet. The change may be your decision, or an exit. Do not decide again, and send nothing. Wait a minute, then check everything again.'],
   opened: ['wait', 'Everything on Solana matches your setup. You have not decided about this wallet yet.'],
   confirmed: ['ok', 'Everything on Solana matches your setup, and your passkey confirmed this wallet. This does not cover the backup wallet.'],
   stop: ['stop', 'Stop. Something is wrong. Send nothing and confirm nothing.'],
@@ -245,29 +248,32 @@ const MEANING = {
 async function showCheck({ link, rpc, read }, s, check, r) {
   const matches = r.state === 'opened' || r.state === 'confirmed';
   const active = r.exits.find((e) => e.state === 'active');
-  const [color, meaning] = MEANING[r.state];
+  const newest = matches ? await loadVault(rpc, s.vault) : null;
+  const changing = r.state === 'opened' && !stillUndecided(newest, s, r);
+  const state = changing ? 'changing' : r.state;
+  const [color, meaning] = MEANING[state];
   const list = (id, items, attrs = {}) => (items.length ? [el('ul', { id, ...attrs }, ...items.map((i) => li(i)))] : []);
-  const program = matches ? (await loadVault(rpc, s.vault)).program : null;
   const again = el('button', { type: 'button', id: 'check-reload' }, 'Check everything again');
   again.addEventListener('click', () => location.reload());
   const parts = [
     el('h2', {}, 'Vault check'),
     el('p', { class: 'result', 'data-result': color === 'ok' && r.reasons.length ? 'wait' : color }, meaning),
-    ...list('check-reasons', warningLines(r), { class: 'warnings' }),
-    ...list('check-exits', r.exits.map(exitLine), { class: 'warnings' }),
+    // The reasons are about deciding, so they no longer apply while a change is not final.
+    ...list('check-reasons', warningLines(changing ? { ...r, reasons: [] } : r), { class: 'warnings' }),
+    ...list('check-exits', r.exits.map((e) => `${changing ? 'Before this change: ' : ''}${exitLine(e)}`), { class: 'warnings' }),
   ];
   if (matches) {
     parts.push(
       el('h3', {}, 'The wallet that sent first'), el('p', { id: 'check-creator', class: 'addr big' }, r.creator),
       el('h3', {}, 'Your setup'), ...list('check-settings', settingLines(s), { class: 'config' }),
-      el('p', { class: program.state === 'final' ? 'small' : 'warn' }, ...programLine(program)),
+      el('p', { class: newest.program.state === 'final' ? 'small' : 'warn' }, ...programLine(newest.program)),
       el('p', { class: 'small' }, `Read from Solana through ${T.clean(T.rpcOrigin(rpc.url), 120)}. Nothing on this screen is signed.`),
     );
   }
   if (active) {
     if (active.destination === s.backup) parts.push(el('p', { class: 'warn' }, T.backupNotTested(s.backup)));
     parts.push(el('a', { class: 'button', href: overviewLink(link, s) }, 'Open the vault on the approval page, to send the money on'));
-  } else if (r.state === 'opened') {
+  } else if (state === 'opened') {
     parts.push(el('a', { id: 'check-next', class: 'button', href: linkTo('confirm') }, 'Decide with your passkey'));
   } else if (r.state === 'confirmed' && link.action === 'confirm') {
     parts.push(el('a', { id: 'check-next', class: 'button', href: linkTo('check') }, 'Test the backup wallet'));
@@ -276,7 +282,7 @@ async function showCheck({ link, rpc, read }, s, check, r) {
   }
   $('check').replaceChildren(...parts, again);
   show('check');
-  setState(`check-${r.state}`);
+  setState(`check-${state}`);
 }
 
 // ---------------------------------------------------------------- the backup test

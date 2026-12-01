@@ -190,10 +190,21 @@ export async function runAction({ rpc, feeKey }, spec) {
   let d;
   let prepared = null;
   let busy = false;
+  // Refreshes and taps are numbered in the order they start, and `acted` is the
+  // newest one that has acted. An older refresh must then do nothing, however it
+  // ends, even if the tap is over (cancelled, or to be signed again).
+  let started = 0;
+  let acted = 0;
   const typed = () => !d.danger || $('confirm').value.trim().toUpperCase() === d.confirmWord;
   const ready = () => Boolean(wallet.key && prepared && !busy && (!spec.ready || spec.ready(state)) && typed());
   const update = () => {
     $('go').disabled = !ready();
+  };
+  /** From the tap until the owner may tap again, the choice must stay the one that is signed. */
+  const setBusy = (on) => {
+    busy = on;
+    for (const control of $('choose').querySelectorAll('input, button')) control.disabled = on;
+    update();
   };
 
   /** The challenge for the current state and payload (no network). */
@@ -240,10 +251,13 @@ export async function runAction({ rpc, feeKey }, spec) {
 
   /** Reads the vault again; stops if what is shown no longer matches Solana. */
   async function refresh() {
+    const number = ++started;
     let fresh;
     try {
       fresh = await spec.load();
     } catch (e) {
+      if (number < acted) return;
+      acted = number;
       if (e instanceof Stop) throw e;
       // One failed re-read keeps the last verified screen; the button waits for a good one.
       prepared = null;
@@ -252,6 +266,8 @@ export async function runAction({ rpc, feeKey }, spec) {
       setTimeout(again, 10_000);
       return;
     }
+    if (number < acted) return;
+    acted = number;
     if (!V.equalBytes(spec.payload(fresh), payload)) throw new Stop('What this page showed has changed on Solana since you opened it. Open the link again and review it.', 'changed');
     const moved = fresh.v.actionCounter !== state.v.actionCounter;
     state = fresh;
@@ -283,8 +299,8 @@ export async function runAction({ rpc, feeKey }, spec) {
 
   $('go').addEventListener('click', () => {
     if (!ready()) return;
-    busy = true;
-    update();
+    acted = ++started;
+    setBusy(true);
     const p = prepared;
     setState('passkey');
     status('Waiting for your passkey…');
@@ -301,10 +317,9 @@ export async function runAction({ rpc, feeKey }, spec) {
     try {
       cred = await asking;
     } catch {
-      busy = false;
       status('You cancelled, or the passkey timed out. Nothing was sent.');
       setState('ready');
-      return update();
+      return setBusy(false);
     }
     setState('checking');
     status('Checking the vault again…');
@@ -332,10 +347,9 @@ export async function runAction({ rpc, feeKey }, spec) {
     const r = await N.submit(rpc, wallet.key, [...pre, precompile, ix]);
     if (r.tooLarge) {
       // Checked here, before sending: browsers sometimes add optional fields to the passkey's answer.
-      busy = false;
       status(`Too long by a few bytes (${r.tooLarge}, over Solana's limit of 1,232; your browser added optional fields). Nothing was sent. Tap again to sign once more.`);
       setState('retry');
-      return update();
+      return setBusy(false);
     }
     clearInterval(timer);
     document.body.dataset.tx = r.signature ?? '';
