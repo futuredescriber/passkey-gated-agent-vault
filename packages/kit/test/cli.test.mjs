@@ -319,7 +319,8 @@ test('[pending] "not seen" is not proof: without the owner\'s statement, no addr
     assert.match(r.out, /not seeing one proves nothing/);
   }
   assert.match((await w.ways.text()).out, /only if you have not sent anything.*--show-address/i);
-  assert.match((await w.ways.json()).out, new RegExp(`only if.*not sent anything.*${STATED}`, 'i'));
+  // Agents read the JSON, and only the owner knows whether something was sent.
+  assert.match((await w.ways.json()).out, new RegExp(`Ask the owner. Only if they say that they have not sent anything, add ${STATED}`));
 });
 
 test('[pending] only the exact statement shows the address: no default, empty answer, closed prompt or other text counts', async () => {
@@ -392,7 +393,7 @@ test('[pending] setup again: needs the same statement unless every earlier setup
   const again = (more = [], n = w.n, env = w.env) => run([...setupArgs(n, tempDir(), ['--backup', backup, ...more]), '--json'], { env });
   let r = await again();
   assert.equal(r.code, 1);
-  assert.match(r.json().error, new RegExp(`do not send again.*${STATED}`, 'is'));
+  assert.match(r.json().error, new RegExp(`do not send again.*Ask the owner. Only if they say that they have not sent anything, add ${STATED}`, 's'));
   assert.equal((await again([STATED])).code, 0);
 
   // At the terminal, the statement is typed first. Anything else stops it, with nothing saved.
@@ -446,6 +447,30 @@ test('[pending] setup again: money that arrives while the owner answers stops it
   assert.equal(r.code, 1);
   assert.match(r.json().error, /do not send again/);
   assert.equal(fs.readdirSync(path.join(w.env.AGENT_VAULT_HOME, 'setups')).length, 1);
+});
+
+test('[pending] setup: if another setup is saved while this one runs, it stops instead of making a second address', async () => {
+  const other = await waitingSetup();
+  // Also if there already was an unfinished one, and the owner said that nothing was sent: that was before this one was saved.
+  for (const earlier of [false, true]) {
+    const n = await network();
+    const env = home();
+    if (earlier) await makeSetup(n, env);
+    const folder = path.join(env.AGENT_VAULT_HOME, 'setups');
+    const late = path.join(folder, 'other.json');
+    const before = earlier ? fs.readdirSync(folder) : [];
+    n.fake.override = async (m, p, next) => {
+      if (m === 'getMinimumBalanceForRentExemption' && !fs.existsSync(late)) {
+        fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+        fs.copyFileSync(other.setupFile, late);
+      }
+      return next();
+    };
+    const r = await run([...setupArgs(n, tempDir(), ['--backup', backup, ...(earlier ? [STATED] : [])]), '--json'], { env });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.json().error, /changed while this one was being made.*nothing was saved/i);
+    assert.deepEqual(fs.readdirSync(folder).sort(), [...before, 'other.json'].sort());
+  }
 });
 
 // ---------------------------------------------------------------- status, links and refund

@@ -212,6 +212,23 @@ test('[build] it fails if the tool writes nothing, or anything but its own file'
   }
 });
 
+test('[build] the tool gets an explicit output folder and a clean environment', () => {
+  reset();
+  const log = path.join(scratch, 'log');
+  const bin = path.dirname(script('cargo-build-sbf', `printf '%s\\n' "$@" > "${log}"; echo --- >> "${log}"; env >> "${log}"; echo built > "${OUT}/vault.so"`));
+  const { code, text } = build({
+    PATH: `${bin}:${TOOLS}`, SBF_OUT_PATH: DEPLOY, SBF_SDK_PATH: DEPLOY, RUSTFLAGS: 'x', RUSTC_WRAPPER: 'x', CARGO_BUILD_TARGET: 'x', CARGO_ALIAS_BUILD_SBF: 'x', AGENT_VAULT_HELPER: 'x', NODE_OPTIONS: '--no-warnings', ANYTHING: 'x',
+  });
+  assert.equal(code, 0, text);
+  const [args, env] = fs.readFileSync(log, 'utf8').split('---\n').map((part) => part.trim().split('\n'));
+  assert.deepEqual(args, ['--manifest-path', path.join(PROG, 'Cargo.toml'), '--sbf-out-dir', OUT]);
+  const set = Object.fromEntries(env.map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+  assert.deepEqual([set.AGENT_VAULT_HELPER, set.CARGO_TARGET_DIR, set.CARGO_BUILD_BUILD_DIR], [TEST_HELPER_ADDRESS, TEST_BUILD, TEST_BUILD]);
+  // bash itself sets PWD, SHLVL and _, and macOS adds one that starts with __CF.
+  const allowed = ['PATH', 'HOME', 'TMPDIR', 'CARGO_HOME', 'RUSTUP_HOME', 'AGENT_VAULT_HELPER', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'PWD', 'SHLVL', '_', 'OLDPWD'];
+  assert.deepEqual(Object.keys(set).filter((k) => !allowed.includes(k) && !k.startsWith('__CF')), []);
+});
+
 test('[build] the build holds the TEST helper\'s address, whatever AGENT_VAULT_HELPER is', { timeout: 300_000 }, async () => {
   const { addressBytes, sha256, toAddress, utf8 } = await import('../../../packages/vault-client/src/bytes.js');
   reset();

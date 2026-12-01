@@ -93,6 +93,8 @@ function openTerminal() {
 /** What the owner says before an address is shown while a transfer cannot be ruled out. Only this exact text counts. */
 const STATEMENT = 'I have not sent anything';
 const STATED = 'i-have-not-sent-anything';
+/** Agents read the JSON, and only the owner knows whether something was sent. */
+const ASK_OWNER = `Ask the owner. Only if they say that they have not sent anything, add --${STATED}`;
 
 /**
  * Throws unless the owner says that nothing was sent: typed exactly at the
@@ -102,7 +104,7 @@ const STATED = 'i-have-not-sent-anything';
  */
 function requireStatement(options, openIt, why) {
   if (options.json || openIt === null) {
-    if (options[STATED] !== true) throw new Error(`${why} ${WAIT} Only if you are sure that you have not sent anything, add --${STATED}`);
+    if (options[STATED] !== true) throw new Error(`${why} ${WAIT} ${ASK_OWNER}`);
     return;
   }
   if (options[STATED]) throw new Error(`--${STATED} is only for --json. At a terminal, you are asked instead`);
@@ -198,7 +200,9 @@ async function setup(options) {
   const terminal = testing ? null : openTerminal();
   const rpc = createRpc(url);
   await checkNetwork(rpc, network); // before asking for anything
-  if (await checkEarlierSetups(rpc, network)) {
+  const earlier = savedSetups().join('\n');
+  const unsure = await checkEarlierSetups(rpc, network);
+  if (unsure) {
     requireStatement(options, terminal && (() => terminal), 'You have an earlier setup that is not finished. Have you sent anything to its deposit address? A new setup has a different address, so you could pay twice.');
   } else if (options[STATED] && !options.json && terminal) throw new Error(`--${STATED} is only for --json`);
 
@@ -228,7 +232,11 @@ async function setup(options) {
     if (terminal.ask('Type yes to save this setup and see its deposit address: ') !== 'yes') throw new Error('you did not type yes, so nothing was saved');
   }
 
-  await checkEarlierSetups(rpc, network); // again: time may have passed at the prompts
+  // Again, because time may have passed at the prompts. The owner's answer does not cover anything new.
+  const unsureNow = await checkEarlierSetups(rpc, network);
+  if (savedSetups().join('\n') !== earlier || (unsureNow && !unsure)) {
+    throw new Error(`your earlier setups changed while this one was being made, so nothing was saved. ${WAIT} To go on, run setup again`);
+  }
   const folder = privateDir(path.join(privateDir(HOME), 'setups'));
   const fileName = `setup-${V.hexEncode(V.setupHash(bytes)).slice(0, 16)}.json`;
   const setupFile = path.join(folder, fileName);
@@ -300,7 +308,7 @@ async function showAddressAgain(options, rpc, s, r) {
     await checkBeforeDeposit(rpc, s);
     if (!asked) {
       r.instructions.push(options.json
-        ? `To see the deposit address again, and only if you are sure that you have not sent anything, add --${STATED}.`
+        ? `To see the deposit address again: ${ASK_OWNER}`
         : 'To see the deposit address again, and only if you have not sent anything, run "agent-vault status --show-address".');
       return;
     }
