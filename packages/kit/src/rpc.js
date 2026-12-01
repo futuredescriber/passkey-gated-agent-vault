@@ -17,7 +17,10 @@ export class RpcError extends Error {
   }
 }
 
-/** Text from outside, safe to print: one line, no control characters, at most 200 characters. */
+/**
+ * Text from outside, safe to print: one line, no control characters, at most
+ * 200 characters. Never use it on our own warnings: it would cut them short.
+ */
 export const plain = (text) => String(text).replace(/[^\x20-\x7e]+/g, ' ').slice(0, 200);
 
 /** An http(s) URL, checked. */

@@ -68,7 +68,7 @@ test('over RPC: the cases an RPC answer cannot hold are the expected ones', () =
     'a transaction could not be read', 'a transaction could not be read, even though another moved money out',
     'amounts beyond 2^53 are exact',
     'an instruction uses an account the transaction does not list', 'instruction data is not whole bytes of hex',
-    'the same transaction twice',
+    'the same transaction twice', 'two different transactions with the same signature',
   ].sort());
 });
 
@@ -177,6 +177,7 @@ test('a missing, changed or malformed answer is unknown', async () => {
     'no metadata': ['getTransaction', tx((t) => (t.meta = null))],
     'no version': ['getTransaction', tx((t) => delete t.version)],
     'the result differs from the list': ['getTransaction', tx((t) => (t.meta.err = { x: 1 }))],
+    'the list says it failed': ['getSignaturesForAddress', (l) => l.map((e) => ({ ...e, err: { x: 1 } }))],
     'no result': ['getTransaction', tx((t) => delete t.meta.err)],
     'no inner instructions': ['getTransaction', tx((t) => (t.meta.innerInstructions = null))],
     'inner instructions without a list': ['getTransaction', tx((t) => (t.meta.innerInstructions = [{ index: 0 }]))],

@@ -403,10 +403,33 @@
       "expected": {"kind": "none"}
     },
     {
-      "name": "an ordinary transfer and one through another program, in one transaction",
+      "name": "a transfer through another program whose own instruction does not list the deposit address",
       "transactions": [
         {
           "signature": "SigAhxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "slot": 100,
+          "index": 0,
+          "version": "legacy",
+          "succeeded": true,
+          "signers": ["Sender1111111111111111111111111111111111111"],
+          "accounts": ["Sender1111111111111111111111111111111111111", "11111111111111111111111111111111", "SomeProgram11111111111111111111111111111111", "Deposit111111111111111111111111111111111111"],
+          "instructions": [
+            {"program": "SomeProgram11111111111111111111111111111111", "accounts": ["Sender1111111111111111111111111111111111111", "11111111111111111111111111111111"], "data": "01"}
+          ],
+          "innerInstructions": [
+            {"outer": 0, "program": "11111111111111111111111111111111", "accounts": ["Sender1111111111111111111111111111111111111", "Deposit111111111111111111111111111111111111"], "data": "020000000087930300000000"}
+          ],
+          "balanceBefore": "0",
+          "balanceAfter": "60000000"
+        }
+      ],
+      "expected": {"kind": "none"}
+    },
+    {
+      "name": "an ordinary transfer and one through another program, in one transaction",
+      "transactions": [
+        {
+          "signature": "SigBaxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -430,7 +453,7 @@
       "name": "TransferWithSeed",
       "transactions": [
         {
-          "signature": "SigBaxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -451,7 +474,7 @@
       "name": "an unknown transaction version",
       "transactions": [
         {
-          "signature": "SigBbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": 1,
@@ -472,7 +495,7 @@
       "name": "an unknown version first, then a version 0 transfer",
       "transactions": [
         {
-          "signature": "SigBcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBdxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 101,
           "index": 0,
           "version": 0,
@@ -487,7 +510,7 @@
           "balanceAfter": "120000000"
         },
         {
-          "signature": "SigBbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": 1,
@@ -502,13 +525,13 @@
           "balanceAfter": "60000000"
         }
       ],
-      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigBcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 101, "otherSenders": []}
+      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigBdxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 101, "otherSenders": []}
     },
     {
       "name": "another instruction also lists the deposit address",
       "transactions": [
         {
-          "signature": "SigBdxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBexx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -530,7 +553,7 @@
       "name": "an instruction that does not list the deposit address does not matter",
       "transactions": [
         {
-          "signature": "SigBexx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBfxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -546,13 +569,13 @@
           "balanceAfter": "60000000"
         }
       ],
-      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigBexx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 100, "otherSenders": []}
+      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigBfxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 100, "otherSenders": []}
     },
     {
       "name": "a transfer with an extra reference account (payment links add one)",
       "transactions": [
         {
-          "signature": "SigBfxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBgxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -567,13 +590,13 @@
           "balanceAfter": "60000000"
         }
       ],
-      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigBfxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 100, "otherSenders": []}
+      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigBgxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 100, "otherSenders": []}
     },
     {
       "name": "a transfer that lists the deposit address twice",
       "transactions": [
         {
-          "signature": "SigBgxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigBhxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -594,7 +617,7 @@
       "name": "transfer data with a byte too many",
       "transactions": [
         {
-          "signature": "SigBhxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCaxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -616,7 +639,7 @@
       "lookedUp": ["Deposit111111111111111111111111111111111111"],
       "transactions": [
         {
-          "signature": "SigCaxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": 0,
@@ -631,13 +654,13 @@
           "balanceAfter": "60000000"
         }
       ],
-      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigCaxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 100, "otherSenders": []}
+      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigCbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 100, "otherSenders": []}
     },
     {
       "name": "lamports credited by a program, without a transfer, are no transfer and no refund",
       "transactions": [
         {
-          "signature": "SigCcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCdxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 101,
           "index": 0,
           "version": "legacy",
@@ -652,7 +675,7 @@
           "balanceAfter": "120000000"
         },
         {
-          "signature": "SigCbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -667,13 +690,13 @@
           "balanceAfter": "60000000"
         }
       ],
-      "expected": {"kind": "found", "creator": "Sniper1111111111111111111111111111111111111", "signature": "SigCcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 101, "otherSenders": []}
+      "expected": {"kind": "found", "creator": "Sniper1111111111111111111111111111111111111", "signature": "SigCdxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 101, "otherSenders": []}
     },
     {
       "name": "tiny and zero transfers before it do not matter",
       "transactions": [
         {
-          "signature": "SigCfxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCgxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 102,
           "index": 0,
           "version": "legacy",
@@ -688,7 +711,7 @@
           "balanceAfter": "61000000"
         },
         {
-          "signature": "SigCexx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCfxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 101,
           "index": 0,
           "version": "legacy",
@@ -703,7 +726,7 @@
           "balanceAfter": "1000000"
         },
         {
-          "signature": "SigCdxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCexx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -718,7 +741,7 @@
           "balanceAfter": "1000000"
         }
       ],
-      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigCfxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 102, "otherSenders": []}
+      "expected": {"kind": "found", "creator": "Sender1111111111111111111111111111111111111", "signature": "SigCgxx11111111111111111111111111111111111111111111111111111111111111111111111111111111", "slot": 102, "otherSenders": []}
     },
     {
       "name": "same slot: the lower position in the block wins, as a number (7 before 31)",
@@ -1765,10 +1788,46 @@
       "expected": {"kind": "unknown"}
     },
     {
-      "name": "a transaction could not be read",
+      "name": "two different transactions with the same signature",
       "transactions": [
         {
           "signature": "SigBhxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "slot": 101,
+          "index": 0,
+          "version": "legacy",
+          "succeeded": true,
+          "signers": ["Sniper1111111111111111111111111111111111111"],
+          "accounts": ["Sniper1111111111111111111111111111111111111", "Deposit111111111111111111111111111111111111", "11111111111111111111111111111111"],
+          "instructions": [
+            {"program": "11111111111111111111111111111111", "accounts": ["Sniper1111111111111111111111111111111111111", "Deposit111111111111111111111111111111111111"], "data": "020000000087930300000000"}
+          ],
+          "innerInstructions": [],
+          "balanceBefore": "60000000",
+          "balanceAfter": "120000000"
+        },
+        {
+          "signature": "SigBhxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "slot": 100,
+          "index": 0,
+          "version": "legacy",
+          "succeeded": true,
+          "signers": ["Sender1111111111111111111111111111111111111"],
+          "accounts": ["Sender1111111111111111111111111111111111111", "Deposit111111111111111111111111111111111111", "11111111111111111111111111111111"],
+          "instructions": [
+            {"program": "11111111111111111111111111111111", "accounts": ["Sender1111111111111111111111111111111111111", "Deposit111111111111111111111111111111111111"], "data": "020000000087930300000000"}
+          ],
+          "innerInstructions": [],
+          "balanceBefore": "0",
+          "balanceAfter": "60000000"
+        }
+      ],
+      "expected": {"kind": "unknown"}
+    },
+    {
+      "name": "a transaction could not be read",
+      "transactions": [
+        {
+          "signature": "SigCbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -1790,7 +1849,7 @@
       "name": "a transaction could not be read, even though another moved money out",
       "transactions": [
         {
-          "signature": "SigBhxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCbxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 100,
           "index": 0,
           "version": "legacy",
@@ -1805,7 +1864,7 @@
           "balanceAfter": "60000000"
         },
         {
-          "signature": "SigCaxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
+          "signature": "SigCcxx11111111111111111111111111111111111111111111111111111111111111111111111111111111",
           "slot": 101,
           "index": 0,
           "version": "legacy",

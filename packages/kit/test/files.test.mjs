@@ -28,7 +28,8 @@ test('an agent key: 0600 in a 0700 folder, readable by standard tools, never ove
   const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), V.addressBytes(address)]);
   const signature = key.sign(message);
   assert.ok(crypto.verify(null, message, { key: spki, format: 'der', type: 'spki' }, signature));
-  assert.ok(!JSON.stringify(key).includes(String(bytes[0])) && Object.keys(key).join() === 'address,sign', 'the key object shows only the address');
+  assert.equal(JSON.stringify(key), JSON.stringify({ address }), 'the key object shows only the address');
+  assert.equal(Object.keys(key).join(), 'address,sign');
 });
 
 test('a bad key file is refused without quoting any of it', () => {

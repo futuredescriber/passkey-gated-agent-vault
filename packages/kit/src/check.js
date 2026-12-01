@@ -71,8 +71,12 @@ function readExits(v, time) {
   return [...(v.exiting ? [{ state: 'active', destination: v.exitDestination, deadline: null }] : []), ...(recovery ? [recovery] : [])];
 }
 
-/** The program lets an exit go only here (`ix/exit.rs`, and `reject_creator`). */
+/** The latest time a date can hold, in seconds. */
+const MAX_DATE = 8_640_000_000_000;
+
+/** The program lets an exit go only here (`ix/exit.rs`, and `reject_creator`), with a real time as its deadline. */
 function exitAllowed(v, exit) {
+  if (exit.deadline !== null && !(exit.deadline > 0 && exit.deadline <= MAX_DATE)) return false;
   if (!v.creatorConfirmed) return exit.destination === v.recovery;
   const fromRecovery = exit.state === 'pending' || exit.deadline !== null;
   return exit.destination === v.creatorWallet || (!fromRecovery && exit.destination === v.recovery);
@@ -98,18 +102,18 @@ function exitAllowed(v, exit) {
  */
 export async function checkVault({ rpc, setup, expectedHelper }, options) {
   const out = { state: 'waiting', creator: null, deposit: null, reasons: [], otherSenders: [], exits: [], firstSender: null };
-  const end = (state, ...reasons) => ({ ...out, ...(state === 'stop' ? { deposit: null } : {}), state, reasons: reasons.map(plain) });
+  const end = (state, ...reasons) => ({ ...out, ...(state === 'stop' ? { deposit: null } : {}), state, reasons });
   let s;
   try {
     s = readSetup({ programId: setup.programId, helper: expectedHelper, bytes: setup.bytes });
     if (setup.network !== s.network) throw new Error('the saved network is not the one in the setup');
   } catch (e) {
-    return end('stop', e.message);
+    return end('stop', plain(e.message));
   }
   try {
     await checkNetwork(rpc, s.network);
   } catch (e) {
-    return end(e instanceof WrongNetwork ? 'stop' : 'waiting', e.message);
+    return end(e instanceof WrongNetwork ? 'stop' : 'waiting', plain(e.message));
   }
   out.deposit = s.deposit;
 
@@ -157,7 +161,8 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
     const when = new Date(e.deadline * 1000).toISOString();
     reasons.push(v.creatorConfirmed
       ? `a recovery exit to ${e.destination} takes effect at ${when}`
-      : `a recovery exit to the backup wallet ${e.destination} takes effect at ${when}. If the creator is right, confirm it before then, which cancels the exit. If the backup wallet's key may be stolen, do not reject: that pays the backup wallet too`);
+      : `a recovery exit to the backup wallet ${e.destination} takes effect at ${when}. If the creator is right, confirm it before then, which cancels the exit`);
+    if (!v.creatorConfirmed) reasons.push("If the backup wallet's key may be stolen, do not reject the creator: that pays the backup wallet too");
   }
   if (v.lockedDown) reasons.push('the vault is locked down, so it can no longer trade');
   return end(v.creatorConfirmed ? 'confirmed' : 'opened', ...reasons);

@@ -224,7 +224,7 @@ async function status(options) {
       Object.assign(r, { deposit: s.deposit, instructions: FIRST_TRANSFER });
     } catch (e) {
       // Money has arrived, or a check failed: the reason says which.
-      if (!r.reasons.some((x) => x.startsWith('the deposit address holds'))) r.reasons.push(`the deposit address is not shown: ${plain(e.message)}`);
+      if (!r.reasons.some((x) => x.startsWith('the deposit address holds'))) r.reasons.push(`the deposit address is not shown: ${e.message}`);
     }
   } else if (r.state === 'waiting' && firstSender?.kind === 'found') {
     r.helper = await askHelper(setting(options, 'helperUrl'), record.bytes);
@@ -275,7 +275,12 @@ async function refund(options) {
 
   const { blockhash, lastValidBlockHeight } = await getBlockhash(rpc);
   const transaction = buildTransaction({ payer: backup, instructions: [V.instructions.refund({ programId: s.programId, setup: s.bytes })], blockhash });
-  const result = await sendAndFinalize(rpc, { ...transaction, lastValidBlockHeight });
+  let result;
+  try {
+    result = await sendAndFinalize(rpc, { ...transaction, lastValidBlockHeight });
+  } catch (e) {
+    throw new Error(`the refund may have gone through, but this could not be checked. In a minute, run "agent-vault refund" again: that is safe. (${plain(e.message)})`);
+  }
   if (result.state !== 'finalized') throw new Error(`the refund did not go through (${result.state}${result.error ? `: ${result.error}` : ''}). Nothing was moved, so you can try again`);
   return {
     to: s.backup,
@@ -311,7 +316,7 @@ async function links(options) {
 
 function demo(options) {
   const test = path.resolve(import.meta.dirname, '../../helper-script/test/e2e.test.mjs');
-  if (!options.json) console.log('Running the whole flow on a new local network. It uses throwaway keys only, and never connects to devnet or mainnet. This takes several minutes.\n');
+  if (!options.json) console.log('Running the whole flow on a new local network. It uses throwaway keys only, and never connects to devnet or mainnet. This takes about 20 minutes.\n');
   const { status: code, error } = spawnSync(process.execPath, ['--test', '--test-reporter=spec', test], { stdio: options.json ? 'ignore' : 'inherit' });
   if (error || code !== 0) throw new Error('the local demo failed. It needs the Solana tools: see packages/helper-script/README.md');
   return { passed: true, text: () => '\nThe local demo passed. It tested nothing on devnet or mainnet.' };

@@ -160,10 +160,12 @@ test('passkey codes: the same answers as the page, or stricter', () => {
   assert.throws(() => parsePasskeyCode(`vault-passkey:${V.base64urlEncode(V.concat(Uint8Array.of(2), new Uint8Array(32).fill(0xff), raw.slice(33)))}`), /public key/);
   for (const bad of [`${CODE}=`, CODE.replace('vault-passkey:', 'vault-passkey: '), 'vault-passkey:A', undefined, 7]) assert.throws(() => parsePasskeyCode(bad));
   // A different last character that decodes to the same bytes is refused, so each passkey has one code.
-  const tail = Page.enrolmentCode({ ...PASSKEY, origin: 'https://abc.example' });
+  const tail = Page.enrolmentCode({ ...PASSKEY, origin: 'https://abcd.example', rpIdHash: V.rpIdHash('abcd.example') });
+  assert.doesNotThrow(() => parsePasskeyCode(tail));
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   const same = [...alphabet].map((c) => tail.slice(0, -1) + c).filter((c) => c !== tail && V.hexEncode(V.base64urlDecode(c.slice(14))) === V.hexEncode(V.base64urlDecode(tail.slice(14))));
-  for (const c of same) assert.throws(() => parsePasskeyCode(c));
+  assert.ok(same.length > 0);
+  for (const c of same) assert.throws(() => parsePasskeyCode(c), /not a passkey code/);
 });
 
 // ---------------------------------------------------------------- what the owner sees

@@ -149,7 +149,9 @@ test('exits: pending and active ones are shown, with destination and deadline', 
   let r = await check(pending);
   assert.equal(r.state, 'opened');
   assert.deepEqual(r.exits, [{ state: 'pending', destination: backup, deadline }]);
-  assert.match(r.reasons.join(), /before/);
+  // The whole warning: the part about a stolen key matters most, and comes last.
+  assert.match(r.reasons.join('\n'), /confirm it before then, which cancels the exit/);
+  assert.match(r.reasons.join('\n'), /If the backup wallet's key may be stolen, do not reject the creator: that pays the backup wallet too$/);
   assert.equal((await check({ ...pending, time: deadline - 1 })).state, 'opened');
   // From its deadline on, it is in effect, even if nothing has recorded it yet.
   r = await stop({ ...pending, time: deadline }, /exit to/);
@@ -176,7 +178,10 @@ test('exits: pending and active ones are shown, with destination and deadline', 
   r = await check({ data: vaultData({ confirmed: true, change: (d) => (d[AT.lockedDown] = 1) }) });
   assert.match(r.reasons.join(), /locked down/);
 
-  // Exits the program could never allow.
+  // Exits the program could never allow. A deadline too large for a date must not throw.
+  for (const at of [2n ** 63n - 1n, 8_640_000_000_001n, -1n]) {
+    for (const confirmed of [false, true]) await stop({ data: vaultData({ confirmed, change: exit(at, confirmed ? owner : backup) }) }, /exit that the program does not allow/);
+  }
   await stop({ data: vaultData({ change: exit(deadline, owner) }) }, /exit that the program does not allow/);
   await stop({ data: vaultData({ confirmed: true, change: exit(deadline, backup) }) }, /exit that the program does not allow/);
   await stop({ data: active(sniper) }, /exit that the program does not allow/);

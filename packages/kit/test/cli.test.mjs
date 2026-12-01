@@ -357,6 +357,21 @@ test('refund: needs the backup key in a file, on a test network, and says real w
   assert.match(r.json().error, /another network/);
   assert.equal(n.fake.count('sendTransaction'), 0);
 
+  // If the RPC fails after it was sent, the owner is told that it may have worked, and what to do.
+  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)], accounts: funded });
+  Object.assign(n.fake, {
+    getLatestBlockhash: () => ({ value: { blockhash: SYSTEM, lastValidBlockHeight: 100 } }),
+    getBlockHeight: () => {
+      if (n.fake.count('sendTransaction')) throw new Error('went down');
+      return 1;
+    },
+    sendTransaction: () => 'ok',
+    getSignatureStatuses: () => ({ value: [null] }),
+  });
+  r = await refund(['--backup-keypair', key]);
+  assert.equal(r.code, 1);
+  assert.match(r.json().error, /may have gone through.*run "agent-vault refund" again.*went down/s);
+
   n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)], accounts: funded });
   const sent = [];
   Object.assign(n.fake, {
