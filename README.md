@@ -1,9 +1,16 @@
 # Passkey-gated agent vault
 
-A Solana vault that plugs into any AI agent's trading flow. The name is a
-working name: the passkey gates access to the vault and is not stored in it.
-Pre-release, unaudited, for test networks only. **Do not use it with real
-money.**
+A Solana vault designed to plug into any AI agent's trading flow. No adapter
+for a specific trader exists yet. This is a working name: a passkey controls
+access, and its private key is never stored in the vault.
+
+Pre-release and unaudited. So far it has been tested only on local networks.
+**Do not use it with real money.**
+
+- **[Architecture](docs/ARCHITECTURE.md):** how it works today, where it is
+  meant to go, and why it works this way.
+- **[Status](docs/STATUS.md):** what has been tested, known limits and what is
+  next.
 
 - Nothing exists on-chain until the owner sends the first transfer. A helper
   reads who sent it and opens the vault. The owner's kit checks the vault
