@@ -1,13 +1,17 @@
 // Building a setup, and checking it before its deposit address is shown.
 //
 // Once money arrives, nothing in a setup can change, and a setup that can
-// never open can only be refunded. So `readSetup` applies every rule the
-// program has, to the exact bytes that are hashed. It is the only way to get
-// a deposit address. `checkBeforeDeposit` then checks the network itself.
+// never open can only be refunded. So `readSetup` (setup-rules.js) applies
+// every rule the program has, to the exact bytes that are hashed. It is the
+// only way to get a deposit address. `checkBeforeDeposit` then checks the
+// network itself.
 
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
 import { FINALIZED, checkNetwork, getAccounts, getRent, isCount } from './rpc.js';
+import { readSetup, rule, signingAddress, sol } from './setup-rules.js';
+
+export * from './setup-rules.js';
 
 const I = V.instructions;
 const DAY = 24n * 3600n;
@@ -23,40 +27,10 @@ export const DEFAULTS = Object.freeze({
   tokens: Object.freeze([]), // with none, the vault can never trade: see describeSetup
 });
 
-/** The program's limits (programs/vault/src/limits.rs). A test compares them with it. */
-export const LIMITS = Object.freeze({
-  MIN_SETTINGS_DELAY_SECS: DAY,
-  MAX_SETTINGS_DELAY_SECS: 30n * DAY,
-  MIN_RECOVERY_DELAY_SECS: 3n * DAY,
-  MAX_RECOVERY_DELAY_SECS: 90n * DAY,
-  MIN_EXECUTION_WINDOW_SECS: 30n,
-  MAX_EXECUTION_WINDOW_SECS: 600n,
-  MAX_PER_TRADE: 250_000_000n,
-  MAX_DAY: 1_250_000_000n,
-});
-
 export const SOL_ONLY = 'Send SOL only. Any other token sent to this address gets stuck.';
 export const SEND_ONCE = 'Send about 0.06 test SOL, once, from your own wallet. Add more only after the checks pass.';
 
 export const SEND_ONLY_ONCE = 'Send only once. A transfer can take a few minutes to show in "agent-vault status". Until it does, wait: do not send again.';
-export const WAIT = 'If you already sent, wait and do not send again. A transfer can take a while to show, so not seeing one proves nothing.';
-
-const rule = (ok, message) => {
-  if (!ok) throw new Error(`this setup cannot be used: ${message}`);
-};
-
-/** An address that can sign. A program's address never can, and neither can some mistyped ones. */
-export function signingAddress(address, name) {
-  if (typeof address !== 'string' || address === '') throw new Error(`${name} is missing`);
-  let bytes;
-  try {
-    bytes = V.addressBytes(address);
-  } catch {
-    throw new Error(`${name} is not a Solana address`);
-  }
-  rule(V.toAddress(bytes) === address && V.isOnCurve(bytes), `${name} cannot sign, so it cannot be used (check for typing mistakes)`);
-  return address;
-}
 
 // ---------------------------------------------------------------- passkey codes
 
@@ -117,49 +91,7 @@ export function buildSetup({ network, agent, backup, helper, passkeyCode, ...opt
   return I.encodeSetup({ config, agentFee: set.agentFee, salt: new Uint8Array(crypto.randomBytes(32)) });
 }
 
-/**
- * Checks these exact bytes against every rule the program has, then works out
- * their addresses. Throws, saying why, if the vault could never open.
- */
-export function readSetup({ programId, helper, bytes }) {
-  V.addressBytes(programId);
-  signingAddress(helper, 'the helper');
-  const { config: encoded, agentFee } = I.decodeSetup(bytes); // the setup's shape, as the program checks it
-  const config = I.decodeConfig(encoded);
-  const [sleeve] = config.sleeves;
-  const within = (value, name) => value >= LIMITS[`MIN_${name}`] && value <= LIMITS[`MAX_${name}`];
-  rule(within(config.settingsDelay, 'SETTINGS_DELAY_SECS'), 'the settings delay is out of range');
-  rule(within(config.recoveryDelay, 'RECOVERY_DELAY_SECS'), 'the recovery delay is out of range');
-  rule(within(config.executionWindow, 'EXECUTION_WINDOW_SECS'), 'the execution window is out of range');
-  rule(sleeve.perTradeCap <= sleeve.dayCap && sleeve.perTradeCap <= LIMITS.MAX_PER_TRADE, 'the per-trade cap is too high');
-  rule(sleeve.dayCap <= LIMITS.MAX_DAY, 'the 24-hour cap is too high');
-  rule(sleeve.tokens.length <= V.MAX_TOKENS_PER_SLEEVE, `at most ${V.MAX_TOKENS_PER_SLEEVE} tokens can be listed`);
-  rule(!sleeve.tokens.some((t) => t === V.WSOL_MINT || t === V.SYSTEM_PROGRAM), 'SOL cannot be listed as a token to trade');
-  rule(new Set(sleeve.tokens).size === sleeve.tokens.length, 'a token is listed twice');
-  signingAddress(config.proposer, 'the agent key');
-  signingAddress(config.recovery, 'the backup wallet');
-  rule(config.proposer !== helper && config.recovery !== helper, 'the helper cannot also be the agent or the backup wallet');
-
-  const [vault, vaultBump] = V.setupVaultAddress(programId, bytes);
-  const [deposit] = V.intakeAddress(programId, bytes);
-  const [sleeveAddress, sleeveBump] = V.sleeveAddress(programId, vault, 0);
-  return {
-    programId, helper, bytes, config, agentFee, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
-    network: V.toAddress(config.network), agent: config.proposer, backup: config.recovery,
-  };
-}
-
-/** Addresses that can never be the creator (program: `open`). */
-export const forbiddenCreators = (s) => [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, s.backup, s.agent, s.helper];
-
 // ---------------------------------------------------------------- showing it
-
-/** Lamports as an exact amount of SOL. */
-export function sol(lamports) {
-  const digits = String(lamports).padStart(10, '0');
-  const fraction = digits.slice(-9).replace(/0+$/, '');
-  return `${digits.slice(0, -9)}${fraction && `.${fraction}`} SOL`;
-}
 
 /** A whole number of seconds in words. */
 export function duration(seconds) {

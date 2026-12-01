@@ -2,10 +2,10 @@
 // whoever really sent first? This asks the owner's own RPC and believes
 // nothing the helper says.
 
-import * as V from '../../vault-client/src/index.js';
+import * as V from './client.js';
 import { readFirstSender } from './history.js';
-import { WrongNetwork, checkNetwork, plain } from './rpc.js';
-import { WAIT, forbiddenCreators, readSetup, sol } from './setup.js';
+import { WrongNetwork, checkNetwork, plain } from './reads.js';
+import { WAIT, forbiddenCreators, readSetup, sol } from './setup-rules.js';
 
 const { vault: AT, sleeve: SLEEVE } = V.OFFSETS;
 

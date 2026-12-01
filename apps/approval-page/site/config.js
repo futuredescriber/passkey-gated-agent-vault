@@ -23,6 +23,15 @@ export const PINNED_GENESIS = '11111111111111111111111111111111';
 export const DEPLOYMENTS = Object.freeze({ [PROGRAM_ID]: PINNED_GENESIS });
 
 /**
+ * The helper that must have signed a vault's opening: the one this program
+ * was built with. Nothing in a link can change it. The placeholder is the
+ * System Program, which can never sign, so this build accepts no opened
+ * vault. The end-to-end tests serve it replaced by their public TEST helper
+ * key, which anyone can sign with, so `tools/pin.mjs` refuses that key.
+ */
+export const HELPER = '11111111111111111111111111111111';
+
+/**
  * Names for a few token addresses. A name is only a label: what the passkey
  * signs is the address, and amounts use the decimals recorded on Solana with
  * the proposal. `decimals` here is used only where the signed bytes carry

@@ -14,13 +14,15 @@
 // - Before opening, all changes must add up to the address's balance. For an
 //   opened vault, the balances must continue up to the opening.
 
-import * as V from '../../vault-client/src/index.js';
+import * as V from './client.js';
 import { beforeOpening, firstSender } from './first-sender.js';
-import { CLOCK, FINALIZED, getAccounts, isCount, lamports, notCreated, plain } from './rpc.js';
+import { CLOCK, FINALIZED, getAccounts, isCount, lamports, notCreated, plain } from './reads.js';
 
 /** An unknown transaction version is still returned, and the rule decides what it means. */
 const VERSIONS = { maxSupportedTransactionVersion: 255 };
-const AT_ONCE = 8;
+export const AT_ONCE = 8;
+/** It answers "unknown" beyond these. */
+export const READ_LIMITS = Object.freeze({ pageSize: 1000, maxSignatures: 50_000, maxTransactions: 5_000 });
 const B58 = /^[1-9A-HJ-NP-Za-km-z]*$/;
 
 const need = (ok, reason) => {
@@ -86,8 +88,12 @@ function convert(t, entry, depositAddress) {
   };
 }
 
+/** Reads a listed transaction in the shared format. */
+export const readTransaction = async (rpc, entry, depositAddress) =>
+  convert(await rpc('getTransaction', [entry.signature, { ...FINALIZED, ...VERSIONS, encoding: 'json' }]), entry, depositAddress);
+
 /** Every finalized signature of `address` up to `slot`, oldest slot first. */
-async function listSignatures(rpc, address, slot, { pageSize, maxSignatures }) {
+export async function listSignatures(rpc, address, slot, { pageSize, maxSignatures } = READ_LIMITS) {
   const list = [];
   const seen = new Set();
   for (;;) {
@@ -107,7 +113,7 @@ async function listSignatures(rpc, address, slot, { pageSize, maxSignatures }) {
 }
 
 /** Fills in positions in the block for successful transactions that share a slot. Any that stay unknown keep null. */
-async function fillPositions(rpc, transactions) {
+export async function fillPositions(rpc, transactions) {
   const bySlot = new Map();
   for (const t of transactions.filter((x) => x.succeeded)) bySlot.set(t.slot, [...(bySlot.get(t.slot) ?? []), t]);
   for (const [slot, list] of bySlot) {
@@ -131,7 +137,9 @@ async function fillPositions(rpc, transactions) {
  * - `opening`: for an opened vault, the opening's signature, slot, helper and
  *   creator.
  */
-export async function readFirstSender(rpc, target, { pageSize = 1000, maxSignatures = 50_000, maxTransactions = 5_000 } = {}) {
+export async function readFirstSender(rpc, target, {
+  pageSize = READ_LIMITS.pageSize, maxSignatures = READ_LIMITS.maxSignatures, maxTransactions = READ_LIMITS.maxTransactions,
+} = {}) {
   const { programId, vault, deposit, setup, historyFrom, minimum } = target;
   const out = { result: { kind: 'unknown' }, reason: null, slot: null, time: null, vault: undefined, balance: null, opening: null };
   try {
@@ -148,9 +156,7 @@ export async function readFirstSender(rpc, target, { pageSize = 1000, maxSignatu
     for (let i = 0; i < list.length && list[i].slot <= openedAt;) {
       const next = list.slice(i, i + AT_ONCE);
       need(transactions.length + next.length <= maxTransactions, `the deposit address has more transactions than this can check (${maxTransactions})`);
-      const read = await Promise.all(next.map(async (e) => convert(
-        await rpc('getTransaction', [e.signature, { ...FINALIZED, ...VERSIONS, encoding: 'json' }]), e, deposit,
-      )));
+      const read = await Promise.all(next.map((e) => readTransaction(rpc, e, deposit)));
       transactions.push(...read);
       if (exists) openedAt = read.find(isOpening)?.slot ?? openedAt;
       i += next.length;

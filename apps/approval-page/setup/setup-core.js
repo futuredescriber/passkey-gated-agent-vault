@@ -13,6 +13,10 @@ const isZero = (b) => b.every((x) => x === 0);
 /** The setup page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
   enrol: [[], []],
+  // For a vault opened by its first transfer. Without `rpc`, the owner types an endpoint.
+  confirm: [['setup', 'from'], ['rpc', 'fee']],
+  check: [['setup', 'from'], ['rpc', 'fee']],
+  // For a vault made with `create_vault`. Nothing for opened vaults uses it.
   setup: [['rpc', 'cfg'], ['fee', 'more']],
 };
 

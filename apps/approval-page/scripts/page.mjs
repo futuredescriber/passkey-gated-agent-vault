@@ -1,8 +1,9 @@
 // Maintenance of the two shipped pages (no dependencies).
 //
 //   node scripts/page.mjs hashes        writes site.PAGE_HASHES and setup.PAGE_HASHES
-//   node scripts/page.mjs copy          copies packages/vault-client/src into both pages, and the
-//                                       shared files from site/ into setup/
+//   node scripts/page.mjs copy          copies packages/vault-client/src into both pages, the
+//                                       shared files from site/ into setup/, and the kit's
+//                                       checks (KIT_SHARED) into setup/kit/
 //   node scripts/page.mjs check         exits 1 if a hash list or a copy is out of date
 //   node scripts/page.mjs verify DIR [site|setup]
 //                                       checks a copy of a page (a directory) against its hash list
@@ -27,6 +28,14 @@ export const PAGES = { site: SITE, setup: SETUP };
 const CLIENT = path.resolve(APP, '../../packages/vault-client/src');
 /** Files of site/ that setup/ ships as identical copies. */
 export const SHARED = ['chain.js', 'config.js', 'style.css', 'text.js', 'ui.js'];
+const KIT = path.resolve(APP, '../../packages/kit/src');
+const PAGE_KIT = path.join(SETUP, 'kit');
+/**
+ * The kit's files that setup/kit/ ships as identical copies, so the page and
+ * the kit apply the same checks. Only client.js there is the page's own: it
+ * says where the page's vault client is.
+ */
+export const KIT_SHARED = ['check.js', 'first-sender.js', 'history.js', 'reads.js', 'setup-rules.js'];
 export const hashFile = (page) => path.join(APP, `${page}.PAGE_HASHES`);
 
 /** Every file under a page directory, as sorted paths relative to it with "/" separators. */
@@ -60,7 +69,7 @@ export function verify(dir, page = 'site') {
   return problems;
 }
 
-/** Which copies differ from their source: the client in both pages, the shared files in setup/. */
+/** Which copies differ from their source: the client in both pages, the shared files in setup/, the kit's in setup/kit/. */
 export function copiesDiffer() {
   const out = [];
   const same = (a, b) => fs.existsSync(b) && fs.readFileSync(a).equals(fs.readFileSync(b));
@@ -71,6 +80,8 @@ export function copiesDiffer() {
     for (const f of client) if (!same(path.join(CLIENT, f), path.join(dir, 'vault-client', f))) out.push(`${path.basename(dir)}/vault-client/${f}`);
   }
   for (const f of SHARED) if (!same(path.join(SITE, f), path.join(SETUP, f))) out.push(`setup/${f}`);
+  if (fs.readdirSync(PAGE_KIT).sort().join() !== [...KIT_SHARED, 'client.js'].sort().join()) out.push('setup/kit file list');
+  for (const f of KIT_SHARED) if (!same(path.join(KIT, f), path.join(PAGE_KIT, f))) out.push(`setup/kit/${f}`);
   return out;
 }
 
@@ -87,7 +98,9 @@ if (process.argv[1] === import.meta.filename) {
       for (const f of fs.readdirSync(CLIENT).filter((x) => x.endsWith('.js'))) fs.copyFileSync(path.join(CLIENT, f), path.join(dest, f));
     }
     for (const f of SHARED) fs.copyFileSync(path.join(SITE, f), path.join(SETUP, f));
-    console.log('copied the client library and the shared files; run "hashes" next');
+    for (const f of fs.readdirSync(PAGE_KIT)) if (f !== 'client.js') fs.rmSync(path.join(PAGE_KIT, f), { recursive: true });
+    for (const f of KIT_SHARED) fs.copyFileSync(path.join(KIT, f), path.join(PAGE_KIT, f));
+    console.log('copied the client library, the shared files and the kit\'s checks; run "hashes" next');
   } else if (cmd === 'check') {
     let ok = true;
     for (const d of copiesDiffer()) {

@@ -8,7 +8,10 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PAGES, copiesDiffer, hashFile, hashLines, siteFiles, verify } from '../../scripts/page.mjs';
+import * as V from '../../setup/vault-client/index.js';
+import { keyAddress } from '../../../../packages/kit/test/sample.mjs';
+import { KIT_SHARED, PAGES, copiesDiffer, hashFile, hashLines, siteFiles, verify } from '../../scripts/page.mjs';
+import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
 
 const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
 
@@ -39,12 +42,100 @@ test('the client library and the shared files are unchanged copies', () => {
   assert.deepEqual(copiesDiffer(), [], 'run: node scripts/page.mjs copy');
 });
 
+test('the setup page carries exact copies of the kit\'s checks, and only its client.js differs', () => {
+  const kit = path.resolve(PAGES.setup, '../../../packages/kit/src');
+  assert.ok(['first-sender.js', 'history.js', 'check.js'].every((f) => KIT_SHARED.includes(f)));
+  for (const f of KIT_SHARED) assert.equal(read(PAGES.setup, `kit/${f}`), read(kit, f), f);
+  assert.deepEqual(fs.readdirSync(path.join(PAGES.setup, 'kit')).sort(), [...KIT_SHARED, 'client.js'].sort());
+  // Nothing from Node, and nothing outside the page.
+  for (const f of siteFiles(PAGES.setup).filter((x) => x.startsWith('kit/'))) {
+    assert.doesNotMatch(read(PAGES.setup, f), /\bnode:|\bBuffer\b|\bprocess\b|\brequire\(/, f);
+    for (const [, from] of read(PAGES.setup, f).matchAll(/from '([^']+)'/g)) {
+      assert.ok(fs.existsSync(path.resolve(PAGES.setup, 'kit', from)) && path.resolve(PAGES.setup, 'kit', from).startsWith(PAGES.setup + path.sep), `${f}: ${from}`);
+    }
+  }
+});
+
+test('page.mjs check notices a changed, missing or extra copy of the kit\'s files, and copy repairs it', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-check-'));
+  try {
+    const { app, page } = scratch(root);
+    const kit = path.join(app, 'setup/kit');
+    page('check');
+    for (const breakIt of [
+      () => fs.appendFileSync(path.join(kit, 'first-sender.js'), '\n'),
+      () => fs.rmSync(path.join(kit, 'history.js')),
+      () => fs.writeFileSync(path.join(kit, 'extra.js'), ''),
+      () => fs.appendFileSync(path.join(root, 'packages/kit/src/check.js'), '\n'),
+    ]) {
+      breakIt();
+      page('hashes'); // so only the copies are wrong
+      assert.throws(() => page('check'), /out of date: setup\/kit/);
+      page('copy');
+      page('hashes');
+      page('check');
+    }
+    assert.ok(fs.existsSync(path.join(kit, 'client.js')), 'copy keeps the page\'s own client.js');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** A scratch copy of what page.mjs and pin.mjs use, so a test never changes the real files. */
+function scratch(root) {
+  const repo = path.resolve(PAGES.site, '../../..');
+  for (const f of ['apps/approval-page/site', 'apps/approval-page/setup', 'apps/approval-page/scripts', 'apps/approval-page/tools', 'apps/approval-page/site.PAGE_HASHES', 'apps/approval-page/setup.PAGE_HASHES',
+    'packages/vault-client/src', 'packages/kit/src', 'programs/vault/test/test-helper.mjs']) {
+    fs.cpSync(path.join(repo, f), path.join(root, f), { recursive: true });
+  }
+  fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+  const real = fs.realpathSync(root);
+  const app = path.join(real, 'apps/approval-page');
+  const run = (script) => (...args) => execFileSync(process.execPath, [path.join(app, script), ...args], { stdio: 'pipe', encoding: 'utf8' });
+  return { app, page: run('scripts/page.mjs'), pin: run('tools/pin.mjs') };
+}
+
+test('tools/pin.mjs pins the program, network and helper together, and refuses the public TEST helper key', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-pin-'));
+  try {
+    const { app, page, pin } = scratch(root);
+    const config = () => read(path.join(app, 'site'), 'config.js');
+    const before = config();
+    const [program, genesis] = [V.toAddress(V.sha256(V.utf8('program'))), V.toAddress(V.sha256(V.utf8('genesis')))];
+    const helper = keyAddress('a helper');
+    const all = { '--program-id': program, '--genesis': genesis, '--helper': helper };
+    const args = (o) => Object.entries(o).flat();
+    for (const missing of Object.keys(all)) {
+      const { [missing]: _, ...rest } = all;
+      assert.throws(() => pin(...args(rest)), /--program-id, --genesis and --helper/, missing);
+    }
+    assert.throws(() => pin(...args({ ...all, '--helper': TEST_HELPER_ADDRESS })), /public TEST helper key/);
+    // Not a key: the placeholder, text that is too short or long, and an address that no key has.
+    for (const bad of [V.SYSTEM_PROGRAM, '1', `${helper}1`, V.intakeAddress(program, new Uint8Array(1))[0]]) {
+      assert.throws(() => pin(...args({ ...all, '--helper': bad })), /helper/, bad);
+    }
+    assert.equal(config(), before, 'nothing is changed when it refuses');
+
+    pin(...args(all));
+    for (const [name, value] of [['PROGRAM_ID', program], ['PINNED_GENESIS', genesis], ['HELPER', helper]]) assert.ok(config().includes(`export const ${name} = '${value}';`), name);
+    assert.equal(read(path.join(app, 'setup'), 'config.js'), config());
+    page('check');
+    // Edited by hand: it refuses before it makes any hash list to publish.
+    fs.writeFileSync(path.join(app, 'site/config.js'), config().replace(helper, TEST_HELPER_ADDRESS));
+    assert.throws(() => pin(), /public TEST helper key/);
+    assert.throws(() => page('check'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('only page files are shipped; the approval page holds no setup code', () => {
   for (const [page, dir] of Object.entries(PAGES)) {
-    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$/, `${page}: ${f}`);
+    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^kit\/[a-z-]+\.js$/, `${page}: ${f}`);
   }
+  assert.ok(!siteFiles(PAGES.site).some((f) => f.startsWith('kit/')));
   const app = siteFiles(PAGES.site).filter((f) => !f.startsWith('vault-client/')).map((f) => read(PAGES.site, f)).join('\n');
-  assert.doesNotMatch(app, /credentials\.create|createVault\(|enrolmentCode|activate\(/);
+  assert.doesNotMatch(app, /credentials\.create|createVault\(|enrolmentCode|activate\(|confirmCreator\(|rejectCreator\(/);
 });
 
 test('the Content-Security-Policy: no inline script, no eval, nothing but the RPC endpoint', () => {
@@ -92,8 +183,11 @@ test('the program id is pinned to one network in config.js; no link parameter ca
   assert.deepEqual(Object.keys(cfg.DEPLOYMENTS), [cfg.PROGRAM_ID]);
   assert.equal(cfg.DEPLOYMENTS[cfg.PROGRAM_ID], cfg.PINNED_GENESIS);
   assert.ok(Object.isFrozen(cfg.DEPLOYMENTS));
+  // The placeholder helper is the System Program, which can never sign. The TEST key must never be a default.
+  assert.equal(cfg.HELPER, V.SYSTEM_PROGRAM);
+  for (const dir of Object.values(PAGES)) for (const f of siteFiles(dir)) assert.ok(!read(dir, f).includes(TEST_HELPER_ADDRESS), f);
   const { FIELDS } = await import('../../site/text.js');
-  for (const k of Object.keys(FIELDS)) assert.doesNotMatch(k, /program|deploy|genesis|network/i);
+  for (const k of Object.keys(FIELDS)) assert.doesNotMatch(k, /program|deploy|genesis|network|helper/i);
   for (const [page, dir] of Object.entries(PAGES)) {
     const code = siteFiles(dir).filter((f) => f.endsWith('.js') && !f.startsWith('vault-client/')).map((f) => read(dir, f)).join('\n');
     assert.doesNotMatch(code, /DEPLOYMENTS\s*\[[^\]]*\]\s*=|Object\.assign\(\s*DEPLOYMENTS/, page);

@@ -84,6 +84,15 @@ const FEE = (v) => {
   if (!b || b.length !== 64) throw new LinkError('it is not a 64-byte Solana key');
   return b;
 };
+const SETUP = (v) => {
+  const b = B64(1232)(v);
+  if (V.base64urlEncode(b) !== v) throw new LinkError('it is not base64url');
+  return b;
+};
+const SLOT = (v) => {
+  if (!/^(0|[1-9][0-9]{0,15})$/.test(v) || !Number.isSafeInteger(Number(v))) throw new LinkError('it is not a slot number');
+  return Number(v);
+};
 const KIND = (v) => {
   if (!/^[0-9]{1,2}$/.test(v) || Number(v) < 1 || Number(v) > 11) throw new LinkError('it is not a settings change kind this page knows');
   return Number(v);
@@ -107,6 +116,7 @@ export const rpcOrigin = (v) => new URL(v).origin;
 export const FIELDS = {
   rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, seq: U64, id: U64, amount: U64, kind: KIND,
   data: B64(V.CHANGE_DATA_LEN), cfg: B64(1232), more: B64(4 * V.PASSKEY_WIRE_LEN),
+  setup: SETUP, from: SLOT,
 };
 
 /**
