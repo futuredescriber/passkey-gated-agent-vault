@@ -62,8 +62,14 @@ back to a test key.
   for a recovery phrase. It refunds only what is final. If you sent money
   that has not arrived, wait and run it again. Never use a refunded setup
   again.
-- **`links`** shows where to make a passkey and, once the vault is open, a
-  link for checking it. No page opens that second link yet.
+- **`links`** shows where to make a passkey. Once the vault is open and every
+  check passes, it also gives a link for the setup page. While the vault is
+  `opened`, that is `confirm`, where your passkey confirms or rejects the
+  creator. Once it is `confirmed`, it is `check`, which only reads the vault
+  and tests the backup wallet. The links hold the setup and the slot it was
+  made at. They never hold your RPC URL, program or helper: the page has its
+  own program and helper, and asks for an RPC URL. Use a different RPC there,
+  so one RPC cannot mislead both.
 - **`demo`** runs the helper's end-to-end test (see
   `packages/helper-script/README.md`) on a new local network with throwaway
   keys. It never connects to devnet or mainnet.
@@ -122,8 +128,11 @@ pending or active exit with its destination and deadline (seconds since
 key may be stolen, do not reject the creator: that pays the backup wallet.
 
 The first-sender rule and its transaction format are in
-`test-vectors/README.md`. `src/first-sender.js` stands alone, so a page can
-carry an exact copy. `src/history.js` reads the history at finalized. It uses
+`test-vectors/README.md`. The setup page carries exact copies of
+`first-sender.js`, `history.js`, `check.js`, `reads.js` and `setup-rules.js`
+(see `apps/approval-page/README.md`). After changing one, run
+`node apps/approval-page/scripts/page.mjs copy`, then `hashes`. These files
+must not use anything from Node. `src/history.js` reads the history at finalized. It uses
 `historyFrom`, the slot at which the setup was made, to tell whether the RPC
 has deleted any history it needs. It reads up to 50,000 signatures and 5,000
 transactions, and answers "unknown" beyond that. For an opened vault, it

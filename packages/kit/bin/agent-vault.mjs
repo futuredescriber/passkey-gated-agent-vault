@@ -397,24 +397,35 @@ async function refund(options) {
 async function links(options) {
   const anySetup = options.setup || (fs.existsSync(path.join(HOME, 'setups')) && fs.readdirSync(path.join(HOME, 'setups')).length > 0);
   let origin = options.page;
-  let check = null;
+  const made = { confirm: null, check: null };
   let reason = 'there is no saved setup yet';
   if (!origin || anySetup) {
     if (!anySetup) throw new Error('pass your page address with --page https://HOST');
     const { record, s, rpc } = loadSetup(options);
     origin = parsePasskeyCode(record.passkeyCode).origin;
     const { state } = await checkVault({ rpc, setup: record, expectedHelper: record.helper });
-    reason = `the check link is available once the vault is open (it is now: ${state})${state === 'waiting' ? `. ${WAIT}` : ''}`;
-    if (state === 'opened' || state === 'confirmed') {
-      reason = 'the page that opens the check link is not built yet';
-      check = `${origin}/setup/#${new URLSearchParams({
-        do: 'check', program: s.programId, helper: s.helper, from: String(record.historyFrom), setup: V.base64urlEncode(s.bytes),
-      })}`;
+    const action = { opened: 'confirm', confirmed: 'check' }[state];
+    if (action) {
+      // Never this kit's RPC (it can hold an API key), program or helper. The page has its own.
+      made[action] = `${origin}/setup/#${new URLSearchParams({ do: action, from: String(record.historyFrom), setup: V.base64urlEncode(s.bytes) })}`;
+      reason = null;
+    } else {
+      reason = `there is no link for this vault until it is open and every check passes (it is now: ${state})${state === 'waiting' ? `. ${WAIT}` : ''}`;
     }
   } else if (!/^(https:\/\/[a-z0-9.-]+|http:\/\/localhost)(:[0-9]{1,5})?$/.test(origin)) {
     throw new Error('--page must be a page address, such as https://vault.example');
   }
-  return { passkey: `${origin}/setup/#do=enrol`, check, reason, text: (r) => `Make a passkey: ${r.passkey}\nCheck the vault: ${r.check ?? '-'}\n(${r.reason})` };
+  return {
+    passkey: `${origin}/setup/#do=enrol`,
+    ...made,
+    reason,
+    text: (r) => [
+      `Make a passkey: ${r.passkey}`,
+      ...(r.confirm ? [`Decide whether the creator is your wallet, with your passkey: ${r.confirm}`] : []),
+      ...(r.check ? [`Check the vault again, and test the backup wallet: ${r.check}`] : []),
+      r.reason ? `(${r.reason})` : 'The page asks for an RPC URL. Use a different RPC from this kit\'s.',
+    ].join('\n'),
+  };
 }
 
 function demo(options) {

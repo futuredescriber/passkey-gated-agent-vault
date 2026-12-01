@@ -13,6 +13,8 @@ import { parseRecord, readSetup } from '../src/setup.js';
 import { FakeRpc, SYSTEM, account, address, signature } from './fake-rpc.mjs';
 import { CODE, KEYS, fixture } from './sample.mjs';
 import { mode, tempDir } from './temp.mjs';
+import { ACTIONS } from '../../../apps/approval-page/setup/setup-core.js';
+import { parseLink } from '../../../apps/approval-page/setup/text.js';
 
 const BIN = path.resolve(import.meta.dirname, '../bin/agent-vault.mjs');
 const PROGRAM = address('program');
@@ -549,14 +551,53 @@ test('links: the passkey page at once, but nothing about a setup before its vaul
   const n = await network();
   const env = home();
   const page = await run(['links', '--page', 'https://vault.example', '--json'], { env });
-  assert.deepEqual(page.json(), { passkey: 'https://vault.example/setup/#do=enrol', check: null, reason: 'there is no saved setup yet' });
+  assert.deepEqual(page.json(), { passkey: 'https://vault.example/setup/#do=enrol', confirm: null, check: null, reason: 'there is no saved setup yet' });
   assert.match((await run(['links', '--page', 'http://vault.example', '--json'], { env })).json().error, /page address/);
   const { s, deposit } = await makeSetup(n, env);
+  // Nothing sent, then a first transfer that is final but has not opened the vault yet.
+  for (const transactions of [[], [transfer(s, owner)]]) {
+    n.use({ depositAddress: s.deposit, transactions });
+    for (const more of [['--json'], []]) {
+      const r = await run(['links', '--rpc', n.rpc, ...more], { env });
+      assert.match(r.out, /https:\/\/vault\.example\/setup\/#do=enrol/);
+      assert.doesNotMatch(r.out, /do=(confirm|check)/);
+      assert.match(r.out, /do not send again/);
+      for (const secret of [deposit, backup, V.base64urlEncode(s.bytes), V.base64urlEncode(s.bytes.slice(-32))]) assert.ok(!r.out.includes(secret));
+    }
+  }
+});
+
+test('links: confirm while the vault is opened, check once it is confirmed, and neither if something is wrong', async () => {
+  const n = await network();
+  const env = home();
+  const { s, setupFile } = await makeSetup(n, env);
+  const { historyFrom } = parseRecord(fs.readFileSync(setupFile, 'utf8'));
+  const f = fixture(s);
+  const opened = (data) => n.use({
+    depositAddress: s.deposit, transactions: [transfer(s, owner), f.opening(105, V.X)], accounts: { [s.vault]: account(PROGRAM, data) },
+  });
+  for (const [action, other, data] of [['confirm', 'check', f.vaultData()], ['check', 'confirm', f.vaultData({ confirmed: true })]]) {
+    opened(data);
+    const r = await run(['links', '--rpc', n.rpc, '--json'], { env });
+    const links = r.json();
+    assert.deepEqual([links[other], links.reason], [null, null], action);
+    const url = new URL(links[action]);
+    assert.equal(url.origin + url.pathname + url.search, 'https://vault.example/setup/');
+    // The page itself reads it, and these are all the parameters there are: no RPC URL, program, helper or fee key.
+    assert.deepEqual([...new URLSearchParams(url.hash.slice(1)).keys()].sort(), ['do', 'from', 'setup']);
+    const link = parseLink(url.search, url.hash, ACTIONS);
+    assert.deepEqual([link.action, link.setup, link.from], [action, s.bytes, historyFrom]);
+    for (const own of [n.rpc, encodeURIComponent(n.rpc), PROGRAM, helper]) assert.ok(!r.out.includes(own), own);
+
+    const text = (await run(['links', '--rpc', n.rpc], { env })).out;
+    assert.ok(text.includes(links[action]));
+    assert.match(text, /different RPC/);
+    assert.doesNotMatch(text, /not built/);
+  }
+  opened(f.vaultData({ creator: KEYS.sniper }));
   const r = await run(['links', '--rpc', n.rpc, '--json'], { env });
-  assert.equal(r.json().passkey, 'https://vault.example/setup/#do=enrol');
-  assert.equal(r.json().check, null);
-  assert.match(r.json().reason, /do not send again/);
-  for (const secret of [deposit, backup, V.base64urlEncode(s.bytes), V.base64urlEncode(s.bytes.slice(-32))]) assert.ok(!r.out.includes(secret));
+  assert.deepEqual([r.json().confirm, r.json().check, /stop/.test(r.json().reason)], [null, null, true]);
+  assert.ok(!r.out.includes(V.base64urlEncode(s.bytes)));
 });
 
 test('refund: needs the backup key in a file, on a test network, and says real wallets are not built yet', async () => {
