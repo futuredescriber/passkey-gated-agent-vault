@@ -5,7 +5,9 @@
 //! can sign for. A proposer records a proposal, the owner's passkey approves
 //! it, and an executor carries out a swap by "hand over, then check". The
 //! owner's passkey alone can withdraw to an enrolled destination, exit,
-//! lock down, and start or cancel delayed settings changes.
+//! lock down, and start or cancel delayed settings changes. A vault made by
+//! `open` is different: an ordinary SOL transfer comes before it, the
+//! passkey confirms who sent it, and its settings never change (`ix/open.rs`).
 //!
 //! Every instruction must be a top-level instruction of its transaction:
 //! the program refuses to be called by another program.
@@ -33,6 +35,7 @@ pub mod ix {
     pub mod create;
     pub mod exit;
     pub mod housekeeping;
+    pub mod open;
     pub mod proposal;
     pub mod settings;
     pub mod swap;
@@ -66,6 +69,11 @@ pub const TAG_WRAP_SOL: u8 = 17;
 pub const TAG_ACTIVATE: u8 = 18;
 pub const TAG_RECOVERY_LOCK_DOWN: u8 = 19;
 pub const TAG_RECOVERY_CANCEL_CHANGE: u8 = 20;
+pub const TAG_OPEN: u8 = 21;
+pub const TAG_REFUND: u8 = 22;
+pub const TAG_SWEEP_IN: u8 = 23;
+pub const TAG_CONFIRM_CREATOR: u8 = 24;
+pub const TAG_REJECT_CREATOR: u8 = 25;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
@@ -112,6 +120,11 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
         TAG_ACTIVATE => create::activate(program_id, accounts, rest),
         TAG_RECOVERY_LOCK_DOWN => settings::recovery_lock_down(program_id, accounts, rest),
         TAG_RECOVERY_CANCEL_CHANGE => settings::recovery_cancel_change(program_id, accounts, rest),
+        TAG_OPEN => open::open(program_id, accounts, rest),
+        TAG_REFUND => open::refund(program_id, accounts, rest),
+        TAG_SWEEP_IN => open::sweep_in(program_id, accounts, rest),
+        TAG_CONFIRM_CREATOR => open::confirm_creator(program_id, accounts, rest),
+        TAG_REJECT_CREATOR => open::reject_creator(program_id, accounts, rest),
         _ => Err(VaultError::InvalidInstruction.into()),
     }
 }

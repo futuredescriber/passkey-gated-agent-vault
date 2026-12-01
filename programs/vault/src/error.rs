@@ -103,6 +103,24 @@ pub enum VaultError {
     Inactive = 47,
     /// A queued change was signed against settings that have changed since.
     ChangeStale = 48,
+    /// The deposit address holds less than the minimum, not enough to leave
+    /// anything in the vault after the setup costs, or nothing to refund.
+    DepositTooSmall = 49,
+    /// The helper asked for more than its refund cap.
+    HelperRefundTooLarge = 50,
+    /// This address cannot be a vault's creator (see `ix/open.rs`).
+    BadCreator = 51,
+    /// An opened vault does not take this instruction.
+    VaultOpened = 52,
+    /// Only a vault made by `open` takes this instruction.
+    VaultNotOpened = 53,
+    /// The creator wallet has already been confirmed.
+    CreatorConfirmed = 54,
+    /// An opened vault's recovery exit pays only the backup wallet before the
+    /// creator is confirmed, and only the creator wallet after.
+    RecoveryDestination = 55,
+    /// The deposit address or the agent account is not the setup's.
+    WrongSetupAccount = 56,
 }
 
 impl From<VaultError> for ProgramError {

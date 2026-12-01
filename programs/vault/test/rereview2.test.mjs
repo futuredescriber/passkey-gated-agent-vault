@@ -26,8 +26,8 @@ test('[R2-1] squatting the owner\'s exact draft: same bytes except `creator`; th
   await env.ok([{ programAddress: V.SYSTEM_PROGRAM, accounts: [{ address: squatter.address, signer: true, writable: true }, { address: owner.vault, signer: false, writable: true }], data: V.concat(V.u8(2), new Uint8Array(3), V.u64(7_000_000_000n)) }], [squatter], { feePayer: squatter });
   await env.ok([I.createVault({ programId: PROGRAM_ID, payer: squatter.address, config: owner.encoded })], [squatter], { feePayer: squatter });
   const a = env.account(owner.vault);
-  assert.equal(a.data.length, 7028);
-  assert.ok(a.lamports > env.rent(7028), 'extra lamports kept in the vault account');
+  assert.equal(a.data.length, 7062);
+  assert.ok(a.lamports > env.rent(7062), 'extra lamports kept in the vault account');
   const squatted = Uint8Array.from(a.data);
   // Same configuration created by the owner in a fresh env: identical except the creator field.
   const env2 = await Env.create();

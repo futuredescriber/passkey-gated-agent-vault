@@ -255,6 +255,9 @@ pub fn apply_starting_config(
     Ok(())
 }
 
+/// Where the recovery key starts in a configuration, and so in a setup.
+pub const RECOVERY_OFFSET: usize = 3 * 32;
+
 /// What a starting passkey slot stores: SHA-256(SHA-256(page address) |
 /// SHA-256(wire bytes)). `activate` recomputes it from the passkey it is
 /// given, so a slot activates only with a passkey on the page address the

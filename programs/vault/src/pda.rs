@@ -3,7 +3,12 @@
 //! - vault: `["vault", SHA-256 of its starting configuration]` under this
 //!   program. The configuration names every starting passkey, so a vault at
 //!   a given address can only ever hold that configuration: nobody can take
-//!   the address the owner expects with a configuration of their own;
+//!   the address the owner expects with a configuration of their own. A
+//!   vault made by `open` uses the SHA-256 of its setup instead (the
+//!   configuration, the agent fee and a salt, see `ix/open.rs`);
+//! - deposit address: `["intake", SHA-256 of the setup]` under this program.
+//!   It never holds data: it receives the first transfer and later deposits,
+//!   and only this program can sign for it;
 //! - sleeve authority: `["sleeve", vault, [index]]` under this program. It
 //!   holds no data; it owns the sleeve's token accounts, and only this
 //!   program can sign for it;
@@ -25,6 +30,11 @@ pub fn vault_address(program_id: &Address, config_hash: &Key, bump: u8) -> Resul
 
 pub fn find_vault_address(program_id: &Address, config_hash: &Key) -> (Key, u8) {
     let (a, bump) = Address::find_program_address(&[b"vault", config_hash], program_id);
+    (*a.as_array(), bump)
+}
+
+pub fn find_intake_address(program_id: &Address, setup_hash: &Key) -> (Key, u8) {
+    let (a, bump) = Address::find_program_address(&[b"intake", setup_hash], program_id);
     (*a.as_array(), bump)
 }
 

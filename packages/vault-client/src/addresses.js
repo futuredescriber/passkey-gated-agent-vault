@@ -63,6 +63,18 @@ export function vaultAddress(programId, config) {
   return findProgramAddress(['vault', sha256(config)], programId);
 }
 
+/** SHA-256 of a setup's bytes (`encodeSetup`). */
+export function setupHash(setup) {
+  if (!(setup instanceof Uint8Array)) throw new Error('setupHash needs the encoded setup bytes');
+  return sha256(setup);
+}
+
+/** Where a setup's vault will be opened. Not the address to send money to: that is `intakeAddress`. */
+export const setupVaultAddress = (programId, setup) => findProgramAddress(['vault', setupHash(setup)], programId);
+
+/** A setup's deposit address: the first transfer and every later deposit go here. */
+export const intakeAddress = (programId, setup) => findProgramAddress(['intake', setupHash(setup)], programId);
+
 export function sleeveAddress(programId, vault, index) {
   return findProgramAddress(['sleeve', addressBytes(vault), Uint8Array.of(index)], programId);
 }

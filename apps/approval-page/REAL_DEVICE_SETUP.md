@@ -10,6 +10,9 @@ anything by itself; each step below is run by the owner.
 ```bash
 export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
 cd programs/vault
+# Your devnet helper's own address. Never the public TEST helper key
+# (test/test-helper.mjs): anyone can sign as that helper. Unset, the build fails.
+export AGENT_VAULT_HELPER=YOUR_DEVNET_HELPER_ADDRESS
 cargo build-sbf
 solana-keygen new --no-bip39-passphrase -o /tmp/devnet-vault-program.json   # a NEW program id, never reused
 solana-keygen new --no-bip39-passphrase -o /tmp/devnet-deployer.json

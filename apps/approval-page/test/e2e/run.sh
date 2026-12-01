@@ -20,7 +20,12 @@ export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$app/.local/ms-play
 mkdir -p "$local_dir"
 
 command -v solana-test-validator > /dev/null || { echo "solana-test-validator not on PATH (see programs/vault/README.md)" >&2; exit 2; }
-[ -f "$prog/target/deploy/vault.so" ] || (cd "$prog" && cargo build-sbf)
+# Local tests only: a missing program is built for the public TEST helper key.
+# Never deploy that build.
+[ -f "$prog/target/deploy/vault.so" ] || {
+  echo "building the program for the public TEST helper key: never deploy this build" >&2
+  (cd "$prog" && AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo build-sbf)
+}
 [ -d "$prog/test/node_modules" ] || (cd "$prog/test" && npm ci)
 [ -d "$app/node_modules/playwright" ] || (cd "$app" && npm ci)
 ls "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-* > /dev/null 2>&1 || (cd "$app" && npx playwright install --only-shell chromium)

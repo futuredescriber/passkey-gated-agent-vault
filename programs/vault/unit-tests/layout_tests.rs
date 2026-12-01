@@ -6,7 +6,7 @@ use crate::window::Window;
 use core::mem::{offset_of, size_of};
 
 pub fn layout() -> serde_json::Value {
-    serde_json::json!({
+    let mut layout = serde_json::json!({
         "vaultLen": VAULT_LEN,
         "passkeyLen": size_of::<Passkey>(),
         "sleeveLen": size_of::<Sleeve>(),
@@ -54,7 +54,12 @@ pub fn layout() -> serde_json::Value {
         "swap": { "open": offset_of!(SwapState, open), "inputAccount": offset_of!(SwapState, input_account),
             "outputAccount": offset_of!(SwapState, output_account), "inputBefore": offset_of!(SwapState, input_before),
             "outputBefore": offset_of!(SwapState, output_before) },
-    })
+    });
+    // Added here because `json!` reaches its recursion limit with more keys.
+    layout["vault"]["opened"] = offset_of!(Vault, opened).into();
+    layout["vault"]["creatorWallet"] = offset_of!(Vault, creator_wallet).into();
+    layout["vault"]["creatorConfirmed"] = offset_of!(Vault, creator_confirmed).into();
+    layout
 }
 
 #[test]

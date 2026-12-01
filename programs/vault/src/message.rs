@@ -37,6 +37,10 @@ pub const KIND_CANCEL_CHANGE: u8 = 8;
 pub const KIND_ACTIVATE: u8 = 9;
 /// payload: the new destination wallet (32) | the current one (32). Switches an exit in effect.
 pub const KIND_SWITCH_EXIT: u8 = 10;
+/// payload: the setup's SHA-256 (32) | the creator wallet (32). Confirms the creator.
+pub const KIND_CONFIRM_CREATOR: u8 = 11;
+/// payload: the setup's SHA-256 (32) | the creator wallet (32). Rejects the creator.
+pub const KIND_REJECT_CREATOR: u8 = 12;
 
 pub fn challenge(
     network: &[u8; 32],

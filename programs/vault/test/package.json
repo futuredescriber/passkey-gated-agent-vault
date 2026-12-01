@@ -10,7 +10,8 @@
     "measure": "node measure.mjs"
   },
   "devDependencies": {
-    "litesvm": "1.6.2",
-    "@solana/kit": "8.6.0"
+    "@solana/kit": "8.6.0",
+    "@solana/sysvars": "8.6.0",
+    "litesvm": "1.6.2"
   }
 }

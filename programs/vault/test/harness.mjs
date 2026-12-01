@@ -11,6 +11,7 @@ import {
   address,
   appendTransactionMessageInstructions,
   compileTransaction,
+  createKeyPairSignerFromBytes,
   createTransactionMessage,
   generateKeyPairSigner,
   getTransactionEncoder,
@@ -19,7 +20,9 @@ import {
   setTransactionMessageFeePayer,
   signTransaction,
 } from '@solana/kit';
+import { SYSVAR_RECENT_BLOCKHASHES_ADDRESS, SYSVAR_RENT_ADDRESS } from '@solana/sysvars';
 import * as VaultClient from '../../../packages/vault-client/src/index.js';
+import { TEST_HELPER_ADDRESS, TEST_HELPER_KEY } from './test-helper.mjs';
 
 /** The client library, with challenges built against TEST_DEPLOYMENTS. */
 export const V = { ...VaultClient, actionChallenge: (a) => VaultClient.actionChallenge({ deployments: TEST_DEPLOYMENTS, ...a }) };
@@ -182,10 +185,16 @@ export class Env {
    * Sends instructions (client-library objects) signed by `signers` (kit key
    * pair signers); the payer pays unless `feePayer` is given. Returns
    * { ok, code, err, logs, cu, bytes }. `code` is the vault's error number
-   * when the vault failed with a custom error.
+   * when the vault failed with a custom error. With `nonce` (from
+   * `createNonce`), the transaction uses that durable nonce instead of a
+   * recent blockhash, so its first instruction advances the nonce.
    */
-  async send(ixs, signers = [], { feePayer = this.payer } = {}) {
-    const lifetime = await this.lifetime();
+  async send(ixs, signers = [], { feePayer = this.payer, nonce = null } = {}) {
+    let lifetime = await this.lifetime();
+    if (nonce) {
+      lifetime = { ...lifetime, blockhash: this.nonceValue(nonce) };
+      ixs = [advanceNonce(nonce), ...ixs];
+    }
     const msg = pipe(
       createTransactionMessage({ version: 0 }),
       (m) => setTransactionMessageFeePayer(feePayer.address, m),
@@ -206,6 +215,11 @@ export class Env {
   async lifetime() {
     this.svm.expireBlockhash();
     return { blockhash: this.svm.latestBlockhash(), lastValidBlockHeight: 0n };
+  }
+
+  /** The value a durable nonce account holds now. */
+  nonceValue(nonce) {
+    return V.toAddress(Uint8Array.from(this.account(nonce.address).data).subarray(40, 72));
   }
 
   async submit(signed, bytes) {
@@ -319,6 +333,35 @@ export class Env {
   vault(addr) {
     return V.decodeVault(Uint8Array.from(this.account(addr).data));
   }
+}
+
+/** System `AdvanceNonceAccount` (4): must be a durable-nonce transaction's first instruction. */
+const advanceNonce = (nonce) => ({
+  programAddress: V.SYSTEM_PROGRAM,
+  accounts: [
+    { address: nonce.address, signer: false, writable: true }, { address: SYSVAR_RECENT_BLOCKHASHES_ADDRESS, signer: false, writable: false },
+    { address: nonce.authority, signer: true, writable: false },
+  ],
+  data: V.concat(V.u8(4), new Uint8Array(3)),
+});
+
+/** Creates a durable nonce account that `authority` controls. */
+export async function createNonce(env, authority) {
+  const account = await generateKeyPairSigner();
+  const nonce = { address: account.address, authority: authority.address };
+  const rw = (a, signer = false) => ({ address: a, signer, writable: true });
+  const ro = (a) => ({ address: a, signer: false, writable: false });
+  const create = {
+    programAddress: V.SYSTEM_PROGRAM, accounts: [rw(env.payer.address, true), rw(account.address, true)],
+    data: V.concat(V.u8(0), new Uint8Array(3), V.u64(env.rent(80)), V.u64(80), V.addressBytes(V.SYSTEM_PROGRAM)),
+  };
+  const init = {
+    programAddress: V.SYSTEM_PROGRAM,
+    accounts: [rw(account.address), ro(SYSVAR_RECENT_BLOCKHASHES_ADDRESS), ro(SYSVAR_RENT_ADDRESS)],
+    data: V.concat(V.u8(6), new Uint8Array(3), V.addressBytes(authority.address)),
+  };
+  await env.ok([create, init], [account]);
+  return nonce;
 }
 
 export function systemTransfer(from, to, amount) {
@@ -448,6 +491,62 @@ async function createAndActivate(env, opts, { proposer, executor, recovery, dest
   return ctx;
 }
 
+// ---------------------------------------------------------------- opening a vault
+
+/** The TEST helper's signer (`test-helper.mjs`): the program under test must be built with its address. */
+export async function testHelper() {
+  const helper = await createKeyPairSignerFromBytes(TEST_HELPER_KEY);
+  assert.equal(helper.address, TEST_HELPER_ADDRESS);
+  return helper;
+}
+
+/**
+ * A setup and its addresses, not opened and not funded. The context also has
+ * the names `setupVault` uses (proposer, executor, recovery, destination), so
+ * the `act` shorthands work on it. `settings` overrides the configuration's
+ * fields; `agentFee` and `salt` the setup's own.
+ */
+export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, backup } = {}) {
+  const helper = await testHelper();
+  if (env.lamports(helper.address) < 1_000_000_000n) await env.fund(helper.address, 10_000_000_000n);
+  agent ??= await env.keypair(0);
+  backup ??= await env.keypair();
+  const creator = await env.keypair();
+  const config = {
+    network: NETWORK, proposer: agent.address, executor: agent.address, recovery: backup.address, settingsDelay: DAY,
+    recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [backup.address],
+    singleDestinationOk: true,
+    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens }],
+    ...settings,
+  };
+  const encoded = I.encodeConfig(config, { check: false }); // the program's own checks are under test
+  const setup = I.encodeSetup({ config: encoded, agentFee, salt: salt ?? new Uint8Array(crypto.randomBytes(32)) }, { check: false });
+  const [vault] = V.setupVaultAddress(PROGRAM_ID, setup);
+  const [intake] = V.intakeAddress(PROGRAM_ID, setup);
+  const [sleeve] = V.sleeveAddress(PROGRAM_ID, vault, 0);
+  return {
+    env, helper, agent, backup, creator, config, encoded, setup, agentFee, vault, intake, sleeve,
+    wsol: V.associatedTokenAddress(sleeve, V.WSOL_MINT), passkeys: [passkey],
+    proposer: agent, executor: agent, recovery: backup, destination: backup,
+  };
+}
+
+/** `open` without the client's own checks (the program's are under test). */
+export const openIx = (ctx, { creator = ctx.creator.address, helperRefund = 10_000n, helper = ctx.helper } = {}) =>
+  I.open({ programId: PROGRAM_ID, helper: helper.address, creator, helperRefund, setup: ctx.setup }, { check: false });
+
+/** Sends `open` as the helper does: it is the only signer and pays the network fee. */
+export const sendOpen = (ctx, { nonce, ...o } = {}) => ctx.env.send([openIx(ctx, o)], [], { feePayer: ctx.helper, nonce });
+
+/** The creator sends `amount` to a new setup's deposit address, and the helper opens its vault. */
+export async function openedVault(env, { amount = 1_000_000_000n, ...opts } = {}) {
+  const ctx = await newSetup(env, opts);
+  await env.ok([systemTransfer(ctx.creator.address, ctx.intake, amount)], [ctx.creator]);
+  ctx.openResult = await sendOpen(ctx);
+  assert.equal(ctx.openResult.err, null, `open failed: ${ctx.openResult.err}\n${ctx.openResult.logs.join('\n')}`);
+  return ctx;
+}
+
 export const sleeveOf = (ctx, i) => V.sleeveAddress(PROGRAM_ID, ctx.vault, i)[0];
 
 /**
@@ -497,9 +596,22 @@ export const act = {
     const pk = ctx.passkeys[i];
     return passkeyAction(ctx, { kind: V.MESSAGE.activate, payload: ctx.env.vault(ctx.vault).configHash, passkey: pk, build: (approval) => I.activate({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(pk), approval }), ...o });
   },
+  /** The setup's passkey confirms or rejects the creator the vault stores (`creator` and `setupHash` override what is signed). */
+  confirmCreator: (ctx, o = {}) => creatorAction(ctx, V.MESSAGE.confirmCreator, I.confirmCreator, o),
+  rejectCreator: (ctx, o = {}) => creatorAction(ctx, V.MESSAGE.rejectCreator, I.rejectCreator, o),
   cancelRecoveryExit: (ctx, o = {}) =>
     passkeyAction(ctx, { kind: V.MESSAGE.cancelRecoveryExit, payload: V.payloads.cancelRecoveryExit(ctx.env.vault(ctx.vault)), build: (approval) => I.cancelRecoveryExit({ programId: PROGRAM_ID, vault: ctx.vault, approval }), ...o }),
 };
+
+function creatorAction(ctx, kind, build, { creator, setupHash, passkey = ctx.passkeys[0], ...o }) {
+  const v = ctx.env.vault(ctx.vault);
+  const payload = V.payloads.creator({ setupHash: setupHash ?? v.configHash, creator: creator ?? v.creatorWallet });
+  return passkeyAction(ctx, {
+    kind, payload, passkey,
+    build: (approval) => build({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(passkey), approval }),
+    ...o,
+  });
+}
 
 /** Records a proposal with the proposer key. */
 export function propose(ctx, fields) {

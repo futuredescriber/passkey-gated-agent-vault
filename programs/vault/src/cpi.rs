@@ -1,17 +1,24 @@
 //! Every call this program makes into another program.
 //!
-//! There are exactly two callees, the system program and the token program
-//! the account belongs to (classic or Token-2022), and these instructions:
+//! There are exactly three callees, the system program, the token program
+//! the account belongs to (classic or Token-2022) and the
+//! associated-token-account program, and these instructions:
 //!
 //! - system `CreateAccount`, `Transfer`, `Allocate`, `Assign`: creating a
-//!   vault account (signed by the vault address), and moving stray SOL out
-//!   of a sleeve address (signed by the sleeve);
+//!   vault account (signed by the vault address), moving stray SOL out of a
+//!   sleeve address (signed by the sleeve), and every payment out of a
+//!   deposit address (signed by it);
 //! - token `TransferChecked`, `CloseAccount`, `SyncNative`, signed by a
-//!   sleeve address.
+//!   sleeve address;
+//! - associated token `CreateIdempotent`, only in `open`, for sleeve 0's
+//!   wrapped-SOL account, signed by the deposit address that pays its rent.
 //!
 //! The program never calls any other program, never signs `Approve` or
 //! `SetAuthority`, and never passes a signature to anything but these.
 
+use crate::limits::WSOL_MINT;
+use crate::pda::ATA_PROGRAM;
+use crate::token::TOKEN_PROGRAM;
 use crate::Key;
 use pinocchio::{
     cpi::{invoke, invoke_signed, Seed, Signer},
@@ -38,6 +45,17 @@ impl SleeveSeeds {
     }
     pub fn seeds(&self) -> [Seed<'_>; 4] {
         [Seed::from(b"sleeve"), Seed::from(&self.vault), Seed::from(&self.index), Seed::from(&self.bump)]
+    }
+}
+
+/// Seeds of a deposit address: `["intake", setup hash, [bump]]`.
+pub struct IntakeSeeds {
+    pub setup_hash: Key,
+    pub bump: [u8; 1],
+}
+impl IntakeSeeds {
+    pub fn seeds(&self) -> [Seed<'_>; 3] {
+        [Seed::from(b"intake"), Seed::from(&self.setup_hash), Seed::from(&self.bump)]
     }
 }
 
@@ -103,21 +121,68 @@ pub fn sleeve_transfer_sol(
     seeds: &SleeveSeeds,
     lamports: u64,
 ) -> ProgramResult {
+    transfer_sol(sleeve, to, lamports, &[Signer::from(&seeds.seeds())])
+}
+
+/// System `Transfer` (2) of `lamports` out of a deposit address, signed by it.
+pub fn intake_transfer_sol(
+    intake: &AccountView,
+    to: &AccountView,
+    seeds: &IntakeSeeds,
+    lamports: u64,
+) -> ProgramResult {
+    transfer_sol(intake, to, lamports, &[Signer::from(&seeds.seeds())])
+}
+
+/// System `Transfer` (2). `signers` is empty when `from` signed the transaction itself.
+fn transfer_sol(from: &AccountView, to: &AccountView, lamports: u64, signers: &[Signer]) -> ProgramResult {
     let mut data = [0u8; 12];
     data[0] = 2;
     data[4..12].copy_from_slice(&lamports.to_le_bytes());
-    let accounts = [InstructionAccount::writable_signer(sleeve.address()), InstructionAccount::writable(to.address())];
+    let accounts = [InstructionAccount::writable_signer(from.address()), InstructionAccount::writable(to.address())];
     let system = Address::new_from_array(SYSTEM_PROGRAM);
     let ix = InstructionView { program_id: &system, data: &data, accounts: &accounts };
+    invoke_signed(&ix, &[from, to], signers)
+}
+
+/// Associated token `CreateIdempotent` (1): creates a sleeve's wrapped-SOL
+/// account, with a deposit address paying what its rent still needs. SOL
+/// already at the address does not block it. An account that already exists
+/// is left as it is, so the caller must check it (`token::read_sleeve_account`).
+pub fn create_wsol_account(
+    intake: &AccountView,
+    wsol_account: &AccountView,
+    sleeve: &AccountView,
+    wsol_mint: &AccountView,
+    system_program: &AccountView,
+    token_program: &AccountView,
+    seeds: &IntakeSeeds,
+) -> ProgramResult {
+    let (system, token) = (Address::new_from_array(SYSTEM_PROGRAM), Address::new_from_array(TOKEN_PROGRAM));
+    let accounts = [
+        InstructionAccount::writable_signer(intake.address()),
+        InstructionAccount::writable(wsol_account.address()),
+        InstructionAccount::readonly(sleeve.address()),
+        InstructionAccount::readonly(&WSOL_MINT),
+        InstructionAccount::readonly(&system),
+        InstructionAccount::readonly(&token),
+    ];
+    let ix = InstructionView { program_id: &ATA_PROGRAM, data: &[1], accounts: &accounts };
     let s = seeds.seeds();
-    invoke_signed(&ix, &[sleeve, to], &[Signer::from(&s)])
+    invoke_signed(
+        &ix,
+        &[intake, wsol_account, sleeve, wsol_mint, system_program, token_program],
+        &[Signer::from(&s)],
+    )
 }
 
 /// Creates the vault account at its derived address, owned by this program.
 /// Works even if someone sent lamports to the address beforehand (which
 /// would make `CreateAccount` fail): then it tops up, allocates and assigns.
+/// `payer_seeds` is empty when the payer signed the transaction itself.
 pub fn create_vault_account(
     payer: &AccountView,
+    payer_seeds: &[Seed],
     vault: &AccountView,
     program_id: &Address,
     space: usize,
@@ -125,7 +190,10 @@ pub fn create_vault_account(
     vault_seeds: &[Seed],
 ) -> ProgramResult {
     let system = Address::new_from_array(SYSTEM_PROGRAM);
-    let signer = [Signer::from(vault_seeds)];
+    // A payer that signed the transaction is left out, not added with no seeds.
+    let all = [Signer::from(vault_seeds), Signer::from(payer_seeds)];
+    let signers = &all[..if payer_seeds.is_empty() { 1 } else { 2 }];
+    let (vault_signer, payer_signer) = signers.split_at(1);
     let existing = vault.lamports();
     if existing == 0 {
         let mut data = [0u8; 52];
@@ -135,25 +203,20 @@ pub fn create_vault_account(
         data[20..52].copy_from_slice(program_id.as_ref());
         let accounts = [InstructionAccount::writable_signer(payer.address()), InstructionAccount::writable_signer(vault.address())];
         let ix = InstructionView { program_id: &system, data: &data, accounts: &accounts };
-        return invoke_signed(&ix, &[payer, vault], &signer);
+        return invoke_signed(&ix, &[payer, vault], signers);
     }
     if existing < rent_lamports {
-        let mut data = [0u8; 12];
-        data[0] = 2;
-        data[4..12].copy_from_slice(&(rent_lamports - existing).to_le_bytes());
-        let accounts = [InstructionAccount::writable_signer(payer.address()), InstructionAccount::writable(vault.address())];
-        let ix = InstructionView { program_id: &system, data: &data, accounts: &accounts };
-        invoke(&ix, &[payer, vault])?;
+        transfer_sol(payer, vault, rent_lamports - existing, payer_signer)?;
     }
     let mut data = [0u8; 12];
     data[0] = 8; // Allocate
     data[4..12].copy_from_slice(&(space as u64).to_le_bytes());
     let accounts = [InstructionAccount::writable_signer(vault.address())];
     let ix = InstructionView { program_id: &system, data: &data, accounts: &accounts };
-    invoke_signed(&ix, &[vault], &signer)?;
+    invoke_signed(&ix, &[vault], vault_signer)?;
     let mut data = [0u8; 36];
     data[0] = 1; // Assign
     data[4..36].copy_from_slice(program_id.as_ref());
     let ix = InstructionView { program_id: &system, data: &data, accounts: &accounts };
-    invoke_signed(&ix, &[vault], &signer)
+    invoke_signed(&ix, &[vault], vault_signer)
 }

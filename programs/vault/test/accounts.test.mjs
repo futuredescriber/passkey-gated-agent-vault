@@ -242,7 +242,7 @@ test('account validation: sweep, sweep_sol, wrap_sol', async () => {
 test('instruction data: unknown tags, empty data and trailing bytes are refused', async () => {
   const w = await world();
   const ix = I.applyChange({ programId: PROGRAM_ID, vault: w.ctx.vault, id: 1n });
-  for (const data of [new Uint8Array(0), Uint8Array.of(21), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 5)]) {
+  for (const data of [new Uint8Array(0), Uint8Array.of(26), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 5)]) {
     const r = await w.env.send([{ ...ix, data }]);
     assert.equal(r.code, V.ERROR_CODE.InvalidInstruction, `${V.hexEncode(data)}: ${r.err}`);
   }

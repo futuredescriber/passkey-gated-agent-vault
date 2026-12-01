@@ -8,6 +8,11 @@
 //! the sleeves' token accounts, one per instruction, to the exit
 //! destination. An account that cannot be transferred (frozen, paused, a
 //! hook mint someone sent) only fails its own sweep and never blocks others.
+//!
+//! In a vault made by `open`, the recovery key is the backup wallet. Its
+//! exit pays only itself before the creator is confirmed, and only the
+//! creator after, and no passkey can cancel it (a passkey can still start
+//! its own exit at once, which replaces it).
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -60,7 +65,9 @@ pub fn exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
 /// `start_recovery_exit` (recovery key): an exit to an enrolled destination
 /// that takes effect after the recovery delay unless a passkey cancels it.
 /// While an exit is in effect, the same call schedules a switch of its
-/// destination to another enrolled one, on the same terms.
+/// destination to another enrolled one, on the same terms. In a vault made
+/// by `open` there is only one destination it may name: the backup wallet
+/// before the creator is confirmed, and the creator wallet after.
 ///
 /// Accounts: recovery key (signer), vault (writable).
 /// Data: destination wallet (32).
@@ -76,10 +83,17 @@ pub fn start_recovery_exit(program_id: &Address, accounts: &mut [AccountView], d
     let now = now()?;
     v.refresh_exit(now);
     require!(v.has_recovery == 1 && key(recovery) == v.recovery, VaultError::WrongSigner);
+    if v.opened == 1 {
+        // Confirming the creator clears this exit, so it does not have to
+        // wait for a passkey that could cancel it.
+        let only = if v.creator_confirmed == 1 { v.creator_wallet } else { v.recovery };
+        require!(destination == only, VaultError::RecoveryDestination);
+    } else {
+        // Not before a passkey has activated: none could cancel the exit.
+        require!(v.passkey_count >= 1, VaultError::RecoveryState);
+    }
     require!(v.recovery_exit_at.get() == 0, VaultError::RecoveryState);
     require!(v.exiting == 0 || v.exit_destination != destination, VaultError::RecoveryState);
-    // Not before a passkey has activated: none could cancel the exit.
-    require!(v.passkey_count >= 1, VaultError::RecoveryState);
     require!(v.is_destination(&destination), VaultError::DestinationNotEnrolled);
     let at = now.checked_add(v.recovery_delay.get()).ok_or(VaultError::Overflow)?;
     v.recovery_exit_at.set(at);
@@ -92,6 +106,7 @@ pub fn start_recovery_exit(program_id: &Address, accounts: &mut [AccountView], d
 /// `cancel_recovery_exit` (passkey), before the recovery exit (or switch)
 /// takes effect, by a passkey enrolled before it was started (so a
 /// passkey added through a dishonest page cannot cancel the owner's exit).
+/// Not for a vault made by `open`.
 ///
 /// Accounts: vault (writable), instructions sysvar.
 /// Data: signer (u8) | expires_at (i64) | clientDataJSON.
@@ -106,6 +121,7 @@ pub fn cancel_recovery_exit(program_id: &Address, accounts: &mut [AccountView], 
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
     v.refresh_exit(now);
+    require!(v.opened == 0, VaultError::VaultOpened);
     let at = v.recovery_exit_at.get();
     require!(at != 0, VaultError::RecoveryState);
     let mut payload = [0u8; 40];

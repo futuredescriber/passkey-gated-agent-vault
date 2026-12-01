@@ -71,4 +71,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: cargo test --release --locked
+      - name: The build fails without the helper's address
+        run: |
+          if env -u AGENT_VAULT_HELPER cargo test --release --locked --no-run 2> build.log; then
+            echo "built without AGENT_VAULT_HELPER" >&2
+            exit 1
+          fi
+          grep "set AGENT_VAULT_HELPER" build.log
+      # The public TEST helper key. A build with it must never be deployed.
+      - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo test --release --locked

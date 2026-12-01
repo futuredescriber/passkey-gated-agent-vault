@@ -4,7 +4,7 @@
 
 import { base58Encode, readI64, readU64 } from './bytes.js';
 
-export const VAULT_LEN = 7028;
+export const VAULT_LEN = 7062;
 export const VAULT_TAG = 'vault/v1';
 export const MAX_PASSKEYS = 4;
 export const MAX_DESTINATIONS = 4;
@@ -21,16 +21,32 @@ export const MAX_APPROVE_BY_SECS = 30 * 60;
 export const MAX_PASSKEY_MESSAGE_TTL_SECS = 15 * 60;
 export const WINDOW_BUCKETS = 25;
 
+// Opening a vault from its first transfer, in lamports (`limits.rs`).
+/** The smallest first transfer that opens a vault. */
+export const X = 60_000_000n;
+/** The most the helper can be refunded for opening one vault. */
+export const HELPER_REFUND_CAP = 500_000n;
+/** Paid to the helper for every vault, on top of its refund. */
+export const CYCLES_CONTRIBUTION = 1_000_000n;
+/** Bounds of the agent's starting fee money. */
+export const MIN_AGENT_FEE = 1_000_000n;
+export const AGENT_FEE_CAP = 10_000_000n;
+// Not in the program: the default agent fee, and the smallest hello transfer.
+export const DEFAULT_AGENT_FEE = 5_000_000n;
+export const MIN_HELLO = 700_000n;
+
 export const TAG = {
   createVault: 0, recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5,
   executeMove: 6, withdraw: 7, exit: 8, startRecoveryExit: 9, cancelRecoveryExit: 10, sweep: 11,
   sweepSol: 12, lockDown: 13, startChange: 14, cancelChange: 15, applyChange: 16, wrapSol: 17,
-  activate: 18, recoveryLockDown: 19, recoveryCancelChange: 20,
+  activate: 18, recoveryLockDown: 19, recoveryCancelChange: 20, open: 21, refund: 22, sweepIn: 23,
+  confirmCreator: 24, rejectCreator: 25,
 };
 
 /** Kinds of passkey message (`message.rs`). */
 export const MESSAGE = {
   approve: 2, withdraw: 3, exit: 4, cancelRecoveryExit: 5, lockDown: 6, startChange: 7, cancelChange: 8, activate: 9, switchExit: 10,
+  confirmCreator: 11, rejectCreator: 12,
 };
 
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
@@ -52,6 +68,8 @@ export const ERRORS = {
   35: 'DestinationNotEnrolled', 36: 'ChangeNotFound', 37: 'ChangeNotReady', 38: 'CeilingExceeded',
   39: 'WouldStrand', 40: 'NotExiting', 41: 'Overflow', 42: 'RecoveryState', 43: 'AccountInUse',
   44: 'NoPosition', 45: 'NotSynced', 46: 'PasskeyTooNew', 47: 'Inactive', 48: 'ChangeStale',
+  49: 'DepositTooSmall', 50: 'HelperRefundTooLarge', 51: 'BadCreator', 52: 'VaultOpened', 53: 'VaultNotOpened',
+  54: 'CreatorConfirmed', 55: 'RecoveryDestination', 56: 'WrongSetupAccount',
 };
 export const ERROR_CODE = Object.fromEntries(Object.entries(ERRORS).map(([k, v]) => [v, Number(k)]));
 
@@ -62,7 +80,7 @@ export const OFFSETS = {
     proposer: 241, executor: 273, recovery: 305, settingsDelay: 337, recoveryDelay: 345, executionWindow: 353,
     actionCounter: 361, proposalSeq: 369, exitDestination: 377, recoveryExitAt: 409, recoveryExitDestination: 417,
     recoveryExitSeq: 449, passkeys: 457, destinations: 1141, sleeves: 1269, pending: 5697, proposal: 6413,
-    swap: 6531, reserveWindows: 6612,
+    swap: 6531, reserveWindows: 6612, opened: 7028, creatorWallet: 7029, creatorConfirmed: 7061,
   },
   passkey: { pubkey: 0, rpIdHash: 33, originLen: 65, origin: 66, proven: 162, enrolledSeq: 163 },
   sleeve: {
@@ -167,6 +185,10 @@ export function decodeVault(data) {
     recoveryExitSeq: readU64(d, V.recoveryExitSeq),
     reserveWindows: RESERVE_ORDER.map((mint, i) => ({ mint, ...decodeWindow(d, V.reserveWindows + i * SIZES.window) })),
     creator: key(d, V.creator),
+    opened: d[V.opened] === 1,
+    // Who the helper says sent the first transfer. Never trust it before it is confirmed.
+    creatorWallet: d[V.opened] === 1 ? key(d, V.creatorWallet) : null,
+    creatorConfirmed: d[V.creatorConfirmed] === 1,
     network: d.slice(V.network, V.network + 32),
     proposer: key(d, V.proposer),
     executor: key(d, V.executor),

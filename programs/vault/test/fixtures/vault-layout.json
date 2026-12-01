@@ -64,6 +64,8 @@
     "bump": 8,
     "configHash": 145,
     "creator": 177,
+    "creatorConfirmed": 7061,
+    "creatorWallet": 7029,
     "destinationCount": 12,
     "destinations": 1141,
     "executionWindow": 353,
@@ -73,6 +75,7 @@
     "hasRecovery": 14,
     "lockedDown": 9,
     "network": 209,
+    "opened": 7028,
     "passkeyCount": 11,
     "passkeys": 457,
     "pending": 5697,
@@ -93,6 +96,6 @@
     "unproven": 17,
     "unprovenCount": 16
   },
-  "vaultLen": 7028,
+  "vaultLen": 7062,
   "windowLen": 208
 }

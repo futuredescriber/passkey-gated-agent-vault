@@ -19,6 +19,11 @@
 //! transaction small whatever the configuration and the browser data. The
 //! same instruction also proves a passkey enrolled later by a settings
 //! change (it then counts toward the way-out rule).
+//!
+//! `create_vault` cannot make a vault at a setup's address (`ix/open.rs`):
+//! the configuration at the start of a setup says where it ends, and the
+//! bytes after it are refused. A vault made by `open` refuses `activate`:
+//! its passkey is enrolled only by deciding about the creator.
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -27,10 +32,11 @@ use crate::cpi::{create_vault_account, SYSTEM_PROGRAM};
 use crate::error::VaultError;
 use crate::message::KIND_ACTIVATE;
 use crate::passkey::verify_by;
-use crate::state::{load_vault, Vault, VAULT_LEN, VAULT_TAG};
+use crate::state::{load_vault, Passkey, Vault, VAULT_LEN, VAULT_TAG};
 use crate::{pda, require};
 use pinocchio::{
     cpi::Seed,
+    error::ProgramError,
     sysvars::{rent::Rent, Sysvar},
     AccountView, Address, ProgramResult,
 };
@@ -54,13 +60,12 @@ pub fn create_vault(program_id: &Address, accounts: &mut [AccountView], data: &[
     let config_hash = hashv(&[config]).to_bytes();
     let (vault_key, bump) = pda::find_vault_address(program_id, &config_hash);
     require!(key(vault_acc) == vault_key, VaultError::WrongVaultAccount);
-    require!(vault_acc.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)), VaultError::AccountInUse);
-    require!(vault_acc.is_data_empty(), VaultError::AccountInUse);
+    require_not_created(vault_acc)?;
 
     let bump_bytes = [bump];
     let seeds = [Seed::from(b"vault"), Seed::from(&config_hash), Seed::from(&bump_bytes)];
     let rent = Rent::get()?.try_minimum_balance(VAULT_LEN)?;
-    create_vault_account(payer, vault_acc, program_id, VAULT_LEN, rent, &seeds)?;
+    create_vault_account(payer, &[], vault_acc, program_id, VAULT_LEN, rent, &seeds)?;
 
     let mut data = vault_acc.try_borrow_mut()?;
     let v = Vault::from_bytes_mut(&mut data)?;
@@ -71,7 +76,41 @@ pub fn create_vault(program_id: &Address, accounts: &mut [AccountView], data: &[
     apply_starting_config(program_id, &vault_key, v, config)
 }
 
-/// `activate` (passkey).
+/// Checks that nothing has been created at a vault's address. Lamports may
+/// already be there.
+pub fn require_not_created(vault_acc: &AccountView) -> ProgramResult {
+    require!(vault_acc.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)), VaultError::AccountInUse);
+    require!(vault_acc.is_data_empty(), VaultError::AccountInUse);
+    Ok(())
+}
+
+/// Reads the data `activate`, `confirm_creator` and `reject_creator` all
+/// take: expiry, passkey (its form checked, not its signature) and
+/// clientDataJSON.
+pub fn read_activation(data: &[u8]) -> Result<(i64, Passkey, &[u8]), ProgramError> {
+    let mut r = Reader::new(data);
+    let expires_at = r.i64()?;
+    let passkey = read_passkey(&mut r, false)?;
+    check_passkey(&passkey)?;
+    Ok((expires_at, passkey, r.rest()))
+}
+
+/// Enrols `passkey`, whose signature the caller has checked, if it is a
+/// starting passkey the configuration names (its page address and bytes)
+/// that has not been enrolled yet. Returns whether it was.
+pub fn enrol_starting_passkey(v: &mut Vault, mut passkey: Passkey) -> Result<bool, ProgramError> {
+    let hash = slot_commitment(&hashv(&[passkey.origin()]).to_bytes(), &hashv(&[&passkey.wire()]).to_bytes());
+    let n = v.unproven_count as usize;
+    let Some(i) = v.unproven[..n].iter().position(|h| h == &hash) else { return Ok(false) };
+    v.unproven.copy_within(i + 1..n, i);
+    v.unproven[n - 1] = [0; 32];
+    v.unproven_count -= 1;
+    passkey.proven = 1; // a starting passkey: enrolled_seq 0
+    add_passkey(v, passkey)?;
+    Ok(true)
+}
+
+/// `activate` (passkey). Not for a vault made by `open`.
 ///
 /// Accounts: vault (writable), instructions sysvar.
 /// Data: expires_at (i64) | passkey (wire bytes, `PASSKEY_WIRE_LEN`) |
@@ -80,27 +119,17 @@ pub fn activate(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let [vault_acc, instructions] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
     };
-    let mut r = Reader::new(data);
-    let expires_at = r.i64()?;
-    let mut passkey = read_passkey(&mut r, false)?;
-    let client_data = r.rest();
-    check_passkey(&passkey)?;
+    let (expires_at, passkey, client_data) = read_activation(data)?;
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
     v.refresh_exit(now);
+    require!(v.opened == 0, VaultError::VaultOpened);
     let payload = v.config_hash;
     verify_by(program_id, &vault_key, &mut v, instructions, now, KIND_ACTIVATE, &passkey, expires_at, client_data, &payload)?;
 
-    // A starting passkey named in the configuration (its page address and bytes) ...
-    let hash = slot_commitment(&hashv(&[passkey.origin()]).to_bytes(), &hashv(&[&passkey.wire()]).to_bytes());
-    let n = v.unproven_count as usize;
-    if let Some(i) = v.unproven[..n].iter().position(|h| h == &hash) {
-        v.unproven.copy_within(i + 1..n, i);
-        v.unproven[n - 1] = [0; 32];
-        v.unproven_count -= 1;
-        passkey.proven = 1; // a starting passkey: enrolled_seq 0
-        add_passkey(&mut v, passkey)?;
+    // A starting passkey named in the configuration ...
+    if enrol_starting_passkey(&mut v, passkey)? {
         if v.unproven_count == 0 {
             check_way_out(&v)?;
             v.active = 1;

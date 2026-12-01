@@ -241,8 +241,11 @@ pub struct Vault {
     pub unproven_count: u8,
     pub unproven: [[u8; 32]; MAX_PASSKEYS],
     /// SHA-256 of the starting configuration; activations sign it.
+    /// For a vault made by `open`: SHA-256 of its setup, which the creator
+    /// decision signs.
     pub config_hash: [u8; 32],
-    /// Who paid for the account (informational).
+    /// Who paid for the account (informational). For a vault made by `open`,
+    /// its deposit address. Not the creator wallet, which is `creator_wallet`.
     pub creator: Key,
     /// Genesis hash of the network the owner created the vault for.
     pub network: [u8; 32],
@@ -274,6 +277,15 @@ pub struct Vault {
     /// `limits::RESERVES`): the reserve's hard ceiling holds over any 24
     /// hours whatever the sleeves' caps were at the time.
     pub reserve_windows: [Window; RESERVE_COUNT],
+    /// 1 if `open` made this vault; 0 if `create_vault` did. Its settings are
+    /// fixed and its recovery exit is restricted (`ix/open.rs`).
+    pub opened: u8,
+    /// Opened vaults: who the helper says sent the first transfer. Never
+    /// paid, and not a destination, until `creator_confirmed`.
+    pub creator_wallet: Key,
+    /// 1 once the passkey has confirmed `creator_wallet`. A rejection leaves
+    /// this 0 and is an exit to the backup wallet.
+    pub creator_confirmed: u8,
 }
 
 pub const VAULT_LEN: usize = size_of::<Vault>();

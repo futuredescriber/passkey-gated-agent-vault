@@ -13,7 +13,11 @@ local_dir="$here/../.local/validator"
 port="${VAULT_RPC_PORT:-48899}"
 mkdir -p "$local_dir"
 command -v solana-test-validator > /dev/null || { echo "solana-test-validator not on PATH" >&2; exit 2; }
-[ -f "$prog/target/deploy/vault.so" ] || (cd "$prog" && cargo build-sbf)
+# These tests sign as the public TEST helper, so the program is built for its
+# address (rebuilt if it was last built for another). Never deploy this build.
+export AGENT_VAULT_HELPER="$(node "$prog/test/test-helper.mjs")"
+echo "building the program for the public TEST helper key: never deploy this build" >&2
+(cd "$prog" && cargo build-sbf)
 
 # Test keys, made here and kept in the git-ignored .local directory.
 for k in deployer mint-authority; do

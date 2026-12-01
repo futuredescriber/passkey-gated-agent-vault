@@ -6,6 +6,7 @@
 //! conservative placeholders for the owner to set before the program is
 //! locked.
 
+use crate::Key;
 use solana_address::{address, Address};
 
 // ---- sizes of the fixed lists inside a vault account ----
@@ -41,6 +42,28 @@ pub const MAX_SETTINGS_DELAY_SECS: i64 = 30 * 24 * 3600;
 /// Bounds for the delay of an exit started by the recovery key.
 pub const MIN_RECOVERY_DELAY_SECS: i64 = 72 * 3600;
 pub const MAX_RECOVERY_DELAY_SECS: i64 = 90 * 24 * 3600;
+
+// ---- opening a vault from its first transfer (`ix/open.rs`), in lamports ----
+
+/// The helper: the only key that can open a vault. Set at build time, with no
+/// default: a build without it fails. A build with the public TEST helper key
+/// (`test/test-helper.mjs`) must never be deployed.
+pub const HELPER: Key = *Address::from_str_const(env!(
+    "AGENT_VAULT_HELPER",
+    "set AGENT_VAULT_HELPER to the helper's address (README.md, \"Build and test\")"
+))
+.as_array();
+
+/// The smallest balance of the deposit address that opens a vault.
+pub const X: u64 = 60_000_000;
+/// The most the helper is refunded for opening one vault.
+pub const HELPER_REFUND_CAP: u64 = 500_000;
+/// Paid to the helper for every vault, on top of its refund.
+pub const CYCLES_CONTRIBUTION: u64 = 1_000_000;
+/// Bounds of the agent's starting fee money. Below the minimum a new agent
+/// account would not be rent exempt, so the vault could never open.
+pub const MIN_AGENT_FEE: u64 = 1_000_000;
+pub const AGENT_FEE_CAP: u64 = 10_000_000;
 
 // ---- caps ----
 

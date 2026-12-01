@@ -47,6 +47,11 @@ export const payloads = {
   },
   /** The starting configuration's hash (`decodeVault(...).configHash`). */
   activate: (vault) => vault.configHash,
+  /** `MESSAGE.confirmCreator` or `MESSAGE.rejectCreator`: the setup's hash (`setupHash`) and the reported creator. */
+  creator: ({ setupHash, creator }) => {
+    if (setupHash.length !== 32) throw new Error('the setup hash must be 32 bytes');
+    return concat(setupHash, addressBytes(creator));
+  },
 };
 
 /** Change data is zero-padded to CHANGE_DATA_LEN bytes. */

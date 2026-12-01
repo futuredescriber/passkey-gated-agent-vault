@@ -6,6 +6,9 @@
 //! passkey can cancel any pending change. Lock down cancels them all and
 //! refuses new ones for good, leaving withdraw and exit working.
 //!
+//! The settings of a vault made by `open` are fixed: it refuses `start_change`
+//! and `apply_change` whatever the change, and whatever its state.
+//!
 //! Change data (`CHANGE_DATA_LEN` bytes, zero-padded):
 //!
 //! | kind | data |
@@ -146,6 +149,7 @@ pub fn start_change(program_id: &Address, accounts: &mut [AccountView], data: &[
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
     v.refresh_exit(now);
+    require!(v.opened == 0, VaultError::VaultOpened);
     require!(v.locked_down == 0, VaultError::LockedDown);
     require!(v.active == 1, VaultError::Inactive);
     require!(v.exiting == 0, VaultError::Exiting);
@@ -224,6 +228,7 @@ pub fn apply_change(program_id: &Address, accounts: &mut [AccountView], data: &[
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
     v.refresh_exit(now);
+    require!(v.opened == 0, VaultError::VaultOpened);
     require!(v.locked_down == 0, VaultError::LockedDown);
     require!(v.active == 1, VaultError::Inactive);
     require!(v.exiting == 0, VaultError::Exiting);

@@ -5,10 +5,11 @@
 // the program's `src/ix/*.rs`.
 
 import {
-  INSTRUCTIONS_SYSVAR, SYSTEM_PROGRAM, TOKEN_PROGRAM, WSOL_MINT, associatedTokenAddress, sleeveAddress, vaultAddress,
+  ATA_PROGRAM, INSTRUCTIONS_SYSVAR, SYSTEM_PROGRAM, TOKEN_PROGRAM, WSOL_MINT, associatedTokenAddress, intakeAddress,
+  setupVaultAddress, sleeveAddress, vaultAddress,
 } from './addresses.js';
 import { addressBytes, concat, equalBytes, i64, readI64, readU64, sha256, toAddress, u16, u64, u8, utf8 } from './bytes.js';
-import { CHANGE, PROPOSAL_KIND, TAG } from './layout.js';
+import { AGENT_FEE_CAP, CHANGE, HELPER_REFUND_CAP, MIN_AGENT_FEE, PROPOSAL_KIND, TAG } from './layout.js';
 import { padChange } from './message.js';
 
 const ro = (address) => ({ address, signer: false, writable: false });
@@ -136,6 +137,117 @@ export function createVault({ programId, payer, config }) {
 /** `activate`: a further starting passkey (or one enrolled later) signs the configuration hash. */
 export const activate = ({ programId, vault, passkey, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.activate), i64(approval.expiresAt), passkeyWire(passkey), approval.clientDataJSON);
+
+// ---- opening a vault from its first transfer ----
+
+const SALT_LEN = 32;
+/** The agent fee (u64) and the salt, after the configuration. */
+const SETUP_TAIL_LEN = 8 + SALT_LEN;
+/** Where the recovery key starts in a configuration, and so in a setup. */
+const RECOVERY_OFFSET = 96;
+
+/** Throws unless the program would accept this setup's shape (program: `ix/open.rs`). */
+function checkSetup({ config, agentFee, salt }) {
+  const c = decodeConfig(config);
+  const [sleeve] = c.sleeves;
+  const rule = (ok, message) => {
+    if (!ok) throw new Error(`bad setup: ${message}`);
+  };
+  rule(c.passkeys.length === 1, 'it needs exactly one passkey');
+  rule(c.destinations.length === 1, 'it needs exactly one destination');
+  rule(c.recovery !== null && c.recovery === c.destinations[0], 'the destination and the recovery key must both be the backup wallet');
+  rule(c.singleDestinationOk, 'the single destination must be accepted');
+  rule(c.sleeves.length === 1, 'it needs exactly one sleeve');
+  rule(sleeve.reserveMint === WSOL_MINT, 'the sleeve\'s reserve must be wrapped SOL');
+  rule(sleeve.strict, 'the sleeve must be strict');
+  rule(c.proposer === c.executor && c.proposer !== SYSTEM_PROGRAM, 'the proposer and the executor must both be the agent key');
+  rule(c.proposer !== c.recovery, 'the agent key cannot also be the backup wallet');
+  rule(agentFee >= MIN_AGENT_FEE && agentFee <= AGENT_FEE_CAP, `the agent fee must be ${MIN_AGENT_FEE} to ${AGENT_FEE_CAP} lamports`);
+  rule(salt.length === SALT_LEN && salt.some((b) => b !== 0), 'the salt must be 32 bytes and not all zeros');
+  return c;
+}
+
+/**
+ * Encodes a setup: config (from `encodeConfig`) | agent fee (u64) | salt (32).
+ * Throws on a shape the program refuses (`check: false` skips this, for
+ * tests of the program's own refusal).
+ */
+export function encodeSetup({ config, agentFee, salt }, { check = true } = {}) {
+  if (!(config instanceof Uint8Array)) throw new Error('encodeSetup needs the encoded configuration (encodeConfig)');
+  if (check) checkSetup({ config, agentFee: BigInt(agentFee), salt });
+  return concat(config, u64(agentFee), salt);
+}
+
+/** Splits setup bytes into { config, agentFee, salt } (see `decodeConfig`). Throws on a wrong shape. */
+export function decodeSetup(bytes) {
+  const end = bytes.length - SETUP_TAIL_LEN;
+  if (end < 0) throw new Error('setup too short');
+  const setup = { config: bytes.slice(0, end), agentFee: readU64(bytes, end), salt: bytes.slice(end + 8) };
+  checkSetup(setup);
+  return setup;
+}
+
+/**
+ * `open` (helper): opens the vault of a setup whose deposit address holds at
+ * least `X`. `creator` is who sent the first transfer; it is paid nothing
+ * until the passkey confirms it.
+ */
+export function open({ programId, helper, creator, helperRefund, setup }, { check = true } = {}) {
+  const { proposer: agent, recovery: backup } = decodeConfig(setup.subarray(0, setup.length - SETUP_TAIL_LEN));
+  const [vault] = setupVaultAddress(programId, setup);
+  const [intake] = intakeAddress(programId, setup);
+  const [sleeve] = sleeveAddress(programId, vault, 0);
+  if (check) {
+    decodeSetup(setup);
+    if (helper === agent || helper === backup) throw new Error('the helper cannot be the agent or the backup wallet');
+    if (helperRefund < 0n || helperRefund > HELPER_REFUND_CAP) throw new Error(`the helper's refund must be 0 to ${HELPER_REFUND_CAP} lamports`);
+    if ([SYSTEM_PROGRAM, intake, vault, sleeve, backup, agent, helper].includes(creator)) throw new Error(`${creator} cannot be the creator`);
+  }
+  return ix(
+    programId,
+    [
+      signer(helper, true), rw(vault), rw(intake), ro(sleeve), rw(associatedTokenAddress(sleeve, WSOL_MINT)), ro(WSOL_MINT),
+      rw(agent), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM),
+    ],
+    u8(TAG.open), addressBytes(creator), u64(helperRefund), setup,
+  );
+}
+
+/**
+ * `refund` (backup wallet): returns everything at the deposit address of a
+ * setup that was never opened. Only the backup key is read from the setup,
+ * so money sent to a setup that can never open comes back too.
+ */
+export function refund({ programId, setup }) {
+  const backup = toAddress(setup.slice(RECOVERY_OFFSET, RECOVERY_OFFSET + 32));
+  return ix(
+    programId,
+    [signer(backup, true), rw(intakeAddress(programId, setup)[0]), ro(setupVaultAddress(programId, setup)[0]), ro(SYSTEM_PROGRAM)],
+    u8(TAG.refund), setup,
+  );
+}
+
+/** `sweep_in` (anyone): wraps everything at an opened vault's deposit address into the vault. */
+export function sweepIn({ programId, setup }) {
+  const [vault] = setupVaultAddress(programId, setup);
+  const [sleeve] = sleeveAddress(programId, vault, 0);
+  return ix(
+    programId,
+    [
+      rw(vault), rw(intakeAddress(programId, setup)[0]), ro(sleeve), rw(associatedTokenAddress(sleeve, WSOL_MINT)),
+      ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM),
+    ],
+    u8(TAG.sweepIn),
+  );
+}
+
+const creatorDecision = (tag) => ({ programId, vault, passkey, approval }) =>
+  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(tag), i64(approval.expiresAt), passkeyWire(passkey), approval.clientDataJSON);
+
+/** The setup's passkey confirms the creator wallet (payload: `payloads.creator`): the vault becomes active. */
+export const confirmCreator = creatorDecision(TAG.confirmCreator);
+/** The setup's passkey rejects the creator wallet, for good: an exit to the backup wallet starts at once. */
+export const rejectCreator = creatorDecision(TAG.rejectCreator);
 
 // ---- proposals ----
 
