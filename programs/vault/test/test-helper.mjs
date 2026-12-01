@@ -1,8 +1,10 @@
 // The TEST helper key. It is PUBLIC: anyone can sign as the helper of a
 // program built with its address, so such a build must never be deployed.
-// It exists only for local tests. `node test-helper.mjs` prints its address:
+// It exists only for local tests. `node test-helper.mjs` prints its address.
+// Set it only for the one command that needs it, never for the whole shell:
+// a later plain build would then put it in the file to deploy.
 //
-//   export AGENT_VAULT_HELPER="$(node test/test-helper.mjs)"   # tests only
+//   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo test --release
 //
 // Needs nothing installed, so `cargo test` can use it before `npm ci`.
 

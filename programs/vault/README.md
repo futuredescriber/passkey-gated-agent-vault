@@ -49,19 +49,20 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    export PATH="$HOME/.local/share/solana/install/active_release/bin:$HOME/.cargo/bin:$PATH"
    ```
 
-2. Set the helper's address for every build and every host test. Without
-   it, or with an invalid address, the build fails; nothing fills it in for
-   you. For tests, use the public TEST helper key:
-
-   ```bash
-   cd programs/vault
-   export AGENT_VAULT_HELPER="$(node test/test-helper.mjs)"   # tests only
-   ```
+2. Every build and every host test needs the helper's address in
+   `AGENT_VAULT_HELPER`. Without it, or with an invalid address, the build
+   fails; nothing fills it in for you. The tests use the public TEST helper
+   key, and each command below that needs it sets it for that command only.
 
    **Never deploy a build made with the test key.** Its private key is
-   public, so anyone could open vaults with it and name any creator. To
-   deploy, set your own helper's address and run `cargo build-sbf`. Cargo
-   rebuilds when the address changes.
+   public, so anyone could open vaults with it and name any creator. **Never
+   export the test key** (and run `unset AGENT_VAULT_HELPER` if you have): a
+   later `cargo build-sbf` in that shell would put it in the file to deploy.
+   To deploy, set your own helper's address and run `cargo build-sbf`. Cargo
+   rebuilds when the address changes. Searching a build for the whole
+   32-byte address proves nothing: the compiler stores it in 4-byte pieces,
+   so it never appears whole. `test/build.test.mjs` shows how to look for it.
+   Run the steps below from `programs/vault`.
 
 3. Build the program for the tests, and the test-only attacker program:
 
@@ -74,13 +75,16 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    `target/test-build/deploy/` (`vault.so` and a throwaway program keypair),
    which every test and measurement reads. Only a plain `cargo build-sbf`,
    which needs your own helper's address in `AGENT_VAULT_HELPER`, writes the
-   file to deploy, `target/deploy/vault.so`. `test/build.test.mjs` checks
-   that a test build leaves that file unchanged, byte for byte.
+   file to deploy (normally `target/deploy/vault.so`). `build.sh` ignores
+   settings that could redirect its output. It refuses to run if a plain
+   build would use the same folder, including through links, and it fails if
+   a file that a plain build writes has changed. `test/build.test.mjs` checks
+   this in a scratch copy of the program.
 
 4. Host unit tests:
 
    ```bash
-   cargo test --release
+   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo test --release
    ```
 
 5. Instruction-level tests in LiteSVM (real secp256r1 precompile, real
@@ -123,7 +127,8 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    case is retried once with fresh state; if the baseline fails again the
    case is INCONCLUSIVE, never a pass.
 
-   The long property tests: `VAULT_LONG_TESTS=1 cargo test --release`.
+   The long property tests:
+   `AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" VAULT_LONG_TESTS=1 cargo test --release`.
 
 9. Measurements (compute units and bytes of every instruction):
 
