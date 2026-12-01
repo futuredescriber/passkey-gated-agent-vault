@@ -216,7 +216,8 @@ export function open({ programId, helper, creator, helperRefund, setup }, { chec
 /**
  * `refund` (backup wallet): returns everything at the deposit address of a
  * setup that was never opened. Only the backup key is read from the setup,
- * so money sent to a setup that can never open comes back too.
+ * so it also works for setup bytes `open` would refuse, but not always for a
+ * bare configuration (see `intakeAddress`).
  */
 export function refund({ programId, setup }) {
   const backup = toAddress(setup.slice(RECOVERY_OFFSET, RECOVERY_OFFSET + 32));

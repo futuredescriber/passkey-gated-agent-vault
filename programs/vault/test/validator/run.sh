@@ -13,11 +13,9 @@ local_dir="$here/../.local/validator"
 port="${VAULT_RPC_PORT:-48899}"
 mkdir -p "$local_dir"
 command -v solana-test-validator > /dev/null || { echo "solana-test-validator not on PATH" >&2; exit 2; }
-# These tests sign as the public TEST helper, so the program is built for its
-# address (rebuilt if it was last built for another). Never deploy this build.
-export AGENT_VAULT_HELPER="$(node "$prog/test/test-helper.mjs")"
-echo "building the program for the public TEST helper key: never deploy this build" >&2
-(cd "$prog" && cargo build-sbf)
+# These tests sign as the public TEST helper, so they use the test build.
+"$prog/test/build.sh"
+build="$prog/target/test-build/deploy"
 
 # Test keys, made here and kept in the git-ignored .local directory.
 for k in deployer mint-authority; do
@@ -37,8 +35,8 @@ for _ in $(seq 1 60); do solana -u "$url" cluster-version > /dev/null 2>&1 && br
 
 solana -u "$url" airdrop 100 "$local_dir/deployer.json" > /dev/null
 solana -u "$url" program deploy --keypair "$local_dir/deployer.json" \
-  --program-id "$prog/target/deploy/vault-keypair.json" "$prog/target/deploy/vault.so" > /dev/null
-program_id=$(solana-keygen pubkey "$prog/target/deploy/vault-keypair.json")
+  --program-id "$build/vault-keypair.json" "$build/vault.so" > /dev/null
+program_id=$(solana-keygen pubkey "$build/vault-keypair.json")
 
 VAULT_RPC="$url" VAULT_PROGRAM_ID="$program_id" VAULT_LOCAL="$local_dir" \
   node --test --test-concurrency=1 "$here/validator.test.mjs"

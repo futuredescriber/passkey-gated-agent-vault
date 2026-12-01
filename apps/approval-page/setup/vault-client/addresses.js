@@ -72,7 +72,12 @@ export function setupHash(setup) {
 /** Where a setup's vault will be opened. Not the address to send money to: that is `intakeAddress`. */
 export const setupVaultAddress = (programId, setup) => findProgramAddress(['vault', setupHash(setup)], programId);
 
-/** A setup's deposit address: the first transfer and every later deposit go here. */
+/**
+ * A setup's deposit address: the first transfer and every later deposit go
+ * here. First run `decodeSetup` on these exact bytes. `refund` cannot be
+ * relied on for an address made from a bare configuration: anyone could use
+ * `create_vault` to make a vault for it, and the money would be stuck.
+ */
 export const intakeAddress = (programId, setup) => findProgramAddress(['intake', setupHash(setup)], programId);
 
 export function sleeveAddress(programId, vault, index) {

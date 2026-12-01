@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { DAY, Env, PROGRAM_ID, V, act, approvedSwap, createNonce, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer, capsData } from './harness.mjs';
+import { DAY, Env, PROGRAM_ID, PROGRAM_SO, V, act, approvedSwap, createNonce, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer, capsData } from './harness.mjs';
 
 const I = V.instructions;
 const rows = [];
@@ -105,7 +105,7 @@ add('sweep_in', await env.ok([I.sweepIn({ programId: PROGRAM_ID, setup: opened.s
 add('confirm_creator', await env.ok(act.confirmCreator(opened)), 'precompile + confirm_creator');
 add('reject_creator', await env.ok(act.rejectCreator(await openedVault(env))), 'precompile + reject_creator');
 
-const so = fs.statSync(path.resolve(import.meta.dirname, '../target/deploy/vault.so')).size;
+const so = fs.statSync(PROGRAM_SO).size;
 const out = { date: new Date().toISOString(), programBytes: so, vaultAccountBytes: V.VAULT_LEN, rows };
 fs.mkdirSync(path.join(import.meta.dirname, 'results'), { recursive: true });
 fs.writeFileSync(path.join(import.meta.dirname, 'results/measurements.json'), JSON.stringify(out, null, 1) + '\n');

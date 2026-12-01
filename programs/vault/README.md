@@ -60,16 +60,22 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
 
    **Never deploy a build made with the test key.** Its private key is
    public, so anyone could open vaults with it and name any creator. To
-   deploy, set your own helper's address and build again. Cargo rebuilds
-   when the address changes.
+   deploy, set your own helper's address and run `cargo build-sbf`. Cargo
+   rebuilds when the address changes.
 
-3. Build the program (creates a throwaway program keypair in
-   `target/deploy/`) and the test-only attacker program:
+3. Build the program for the tests, and the test-only attacker program:
 
    ```bash
-   cargo build-sbf
+   test/build.sh
    (cd test/evil && cargo build-sbf)
    ```
+
+   `build.sh` always uses the public TEST helper key. It writes only to
+   `target/test-build/deploy/` (`vault.so` and a throwaway program keypair),
+   which every test and measurement reads. Only a plain `cargo build-sbf`,
+   which needs your own helper's address in `AGENT_VAULT_HELPER`, writes the
+   file to deploy, `target/deploy/vault.so`. `test/build.test.mjs` checks
+   that a test build leaves that file unchanged, byte for byte.
 
 4. Host unit tests:
 
@@ -185,7 +191,12 @@ three. The validator suite sends exactly that.
 
 Before the vault opens, **`refund`** (the backup wallet, tag 22) returns
 everything at the deposit address. It reads only the backup key from the
-setup, so a setup that could never open can be refunded too. The program
+setup, so it also works for setup bytes that `open` would refuse. **It does
+not cover an address made from a bare configuration**, without the agent fee
+and the salt: anyone could use `create_vault` to make a vault at the matching
+vault address. `refund` would then refuse, `sweep_in` would never work, and
+the money would be stuck. Always run `decodeSetup` on the exact bytes you
+hash before you show or use a deposit address. The program
 cannot see history: it would open a refunded address that received X again.
 Refusing that is the helper's job.
 

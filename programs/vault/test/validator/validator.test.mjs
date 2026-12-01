@@ -133,7 +133,7 @@ test('[P7] the client reads whether the program is final; it is not until the up
   // Nobody can change it now.
   const r = await (async () => {
     try {
-      execFileSync('solana', ['-u', RPC, 'program', 'deploy', '--keypair', deployer, '--program-id', PROGRAM, path.resolve(import.meta.dirname, '../../target/deploy/vault.so')], { stdio: 'pipe' });
+      execFileSync('solana', ['-u', RPC, 'program', 'deploy', '--keypair', deployer, '--program-id', PROGRAM, H.PROGRAM_SO], { stdio: 'pipe' });
       return 'deployed';
     } catch (e) {
       return String(e.stderr);

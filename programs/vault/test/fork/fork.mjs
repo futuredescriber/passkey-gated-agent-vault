@@ -34,7 +34,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8' }).trim();
 
 // Program id: the build's keypair. Set before the harness loads.
-process.env.VAULT_PROGRAM_ID = sh('solana-keygen', ['pubkey', path.join(prog, 'target/deploy/vault-keypair.json')]);
+process.env.VAULT_PROGRAM_ID = sh('solana-keygen', ['pubkey', path.join(prog, 'target/test-build/deploy/vault-keypair.json')]);
 const H = await import('../harness.mjs');
 const { RpcEnv, keyFile, rpcCall } = await import('../rpc-env.mjs');
 const kit = await import('@solana/kit');
@@ -173,7 +173,7 @@ async function startFork(name, c, r) {
   const slot = mainRpc('getSlot', [{ commitment: 'confirmed' }]);
   const args = ['--reset', '--quiet', '--ledger', path.join(runDir, 'ledger'), '--rpc-port', String(PORT), '--faucet-port', String(PORT + 1),
     '--gossip-port', String(PORT + 2), '--dynamic-port-range', `${PORT + 3}-${PORT + 50}`, '--url', MAINNET, '--warp-slot', String(slot),
-    ...inactive.flatMap((f) => ['--deactivate-feature', f]), '--bpf-program', PROGRAM_ID, path.join(prog, 'target/deploy/vault.so')];
+    ...inactive.flatMap((f) => ['--deactivate-feature', f]), '--bpf-program', PROGRAM_ID, H.PROGRAM_SO];
   for (const k of clone) args.push('--clone', k);
   for (const k of cloneProgram) args.push('--clone-upgradeable-program', k);
   crafted.forEach((j, i) => {

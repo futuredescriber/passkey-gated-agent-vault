@@ -20,12 +20,10 @@ export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$app/.local/ms-play
 mkdir -p "$local_dir"
 
 command -v solana-test-validator > /dev/null || { echo "solana-test-validator not on PATH (see programs/vault/README.md)" >&2; exit 2; }
-# Local tests only: a missing program is built for the public TEST helper key.
-# Never deploy that build.
-[ -f "$prog/target/deploy/vault.so" ] || {
-  echo "building the program for the public TEST helper key: never deploy this build" >&2
-  (cd "$prog" && AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo build-sbf)
-}
+# Local tests only: the build for the public TEST helper key, which is never
+# the deployable file.
+program_so="$prog/target/test-build/deploy/vault.so"
+"$prog/test/build.sh"
 [ -d "$prog/test/node_modules" ] || (cd "$prog/test" && npm ci)
 [ -d "$app/node_modules/playwright" ] || (cd "$app" && npm ci)
 ls "$PLAYWRIGHT_BROWSERS_PATH"/chromium_headless_shell-* > /dev/null 2>&1 || (cd "$app" && npx playwright install --only-shell chromium)
@@ -42,7 +40,7 @@ program_id=$(cd "$app" && node --input-type=module -e "import('./site/config.js'
 # authority, so the page's lock check can be seen before and after it is made final.
 solana-test-validator --reset --quiet --ledger "$local_dir/ledger" --rpc-port "$port" \
   --faucet-port $((port + 1)) --gossip-port $((port + 2)) --dynamic-port-range $((port + 3))-$((port + 50)) \
-  --upgradeable-program "$program_id" "$prog/target/deploy/vault.so" "$local_dir/deployer.json" \
+  --upgradeable-program "$program_id" "$program_so" "$local_dir/deployer.json" \
   --account EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v "$local_dir/usdc.json" > "$local_dir/validator.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2> /dev/null || true' EXIT
