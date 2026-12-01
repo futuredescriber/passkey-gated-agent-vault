@@ -131,8 +131,16 @@ export function programLine(p) {
 
 // ---------------------------------------------------------------- the fee key
 
-/** The fee key: from the link, or pasted. It pays fees and grants nothing. */
-export function renderFee(box, rpc, wallet, update) {
+/** No page may use an opened vault's refund key, even to pay fees. */
+export const isRefundKey = (key, v) => Boolean(key && v?.opened && key.address === v.recovery);
+export const REFUND_KEY_IN_LINK = "The fee key in this link is this vault's refund key, so this page will not use it. Anyone who has seen this link can close the vault. Do not share or open it again.";
+
+/**
+ * The fee key: from the link, or pasted. It pays fees and grants nothing.
+ * `v` is the vault that the screen is about, if there is one.
+ */
+export function renderFee(box, rpc, wallet, update, v) {
+  if (isRefundKey(wallet.key, v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
   const grants = 'It pays the network fee only; it cannot approve or move anything.';
   async function showKey(from) {
     const [acc] = await N.getAccounts(rpc, [wallet.key.address]);
@@ -146,8 +154,13 @@ export function renderFee(box, rpc, wallet, update) {
   const msg = el('p', { id: 'fee-msg' });
   use.addEventListener('click', async () => {
     try {
-      wallet.key = await N.importFeeKey(N.parseFeeKey(input.value));
+      const key = await N.importFeeKey(N.parseFeeKey(input.value));
       input.value = '';
+      if (isRefundKey(key, v)) {
+        msg.textContent = "That is this vault's refund key, so this page will not use it. Never paste it on any page. Use another key to pay the fees.";
+        return;
+      }
+      wallet.key = key;
       await showKey('pasted, kept only in this page until you close it');
     } catch {
       msg.textContent = 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.';
@@ -155,6 +168,7 @@ export function renderFee(box, rpc, wallet, update) {
   });
   box.replaceChildren(
     el('label', { for: 'fee-key' }, 'This link carries no fee key. Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
+    ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),
   );
   update();
@@ -287,10 +301,11 @@ export async function runAction({ rpc, feeKey }, spec) {
 
   setState('loading');
   state = await spec.load();
+  if (isRefundKey(wallet.key, state.v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
   show('action', ...(spec.alsoShow ?? []));
   if (spec.choose) spec.choose(state, render, update);
   render();
-  renderFee($('fee'), rpc, wallet, update);
+  renderFee($('fee'), rpc, wallet, update, state.v);
   $('confirm').addEventListener('input', update);
   // Re-read while the screen is open (every minute, and whenever it comes back into view), so a
   // change on Solana, such as another tab's approval, shows before the tap rather than after it.

@@ -219,11 +219,16 @@ export async function newDevice() {
   return device;
 }
 
+/** Copies the first device's passkeys to the second one, as a synced passkey would be. */
+export async function copyPasskeys(from, to) {
+  const { credentials } = await from.cdp.send('WebAuthn.getCredentials', { authenticatorId: from.authenticatorId });
+  for (const credential of credentials) await to.cdp.send('WebAuthn.addCredential', { authenticatorId: to.authenticatorId, credential });
+}
+
 /** A second tab of the same device, with the same passkey copied into its authenticator. */
 export async function secondTab(device) {
   const tab = await addTab(device);
-  const { credentials } = await device.cdp.send('WebAuthn.getCredentials', { authenticatorId: device.authenticatorId });
-  for (const c of credentials) await tab.cdp.send('WebAuthn.addCredential', { authenticatorId: tab.authenticatorId, credential: c });
+  await copyPasskeys(device, tab);
   return tab;
 }
 
@@ -240,8 +245,8 @@ export const textOf = (page, sel) => page.locator(sel).innerText();
 export async function open(page, url) {
   await page.goto('about:blank'); // the same URL again would only change the fragment, not load the page
   await page.goto(url);
-  return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'done', 'no-change', 'framed', 'inactive', 'failed', 'wrong-network', 'waiting', 'active', 'changed',
-    'endpoint', 'check-waiting', 'check-changing', 'check-opened', 'check-confirmed', 'check-stop']);
+  return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'done', 'no-change', 'framed', 'inactive', 'failed', 'wrong-network', 'waiting', 'active', 'changed', 'closed',
+    'endpoint', 'check-waiting', 'check-changing', 'check-opened', 'check-confirmed', 'check-closed', 'check-stop']);
 }
 
 /** Enrols a passkey on the page at `port` and returns the parsed enrolment code. */
@@ -276,7 +281,7 @@ export async function confirmAndGo(page, word) {
   // fields is not sent; the page asks to sign again (see the report).
   for (let i = 0; i < 10; i++) {
     await page.click('#go');
-    const s = await waitState(page, ['done', 'not-done', 'unknown', 'error', 'failed', 'not-enrolled', 'already-approved', 'expired', 'no-proposal', 'retry', 'changed', 'too-new']);
+    const s = await waitState(page, ['done', 'not-done', 'unknown', 'error', 'failed', 'not-enrolled', 'already-approved', 'expired', 'no-proposal', 'retry', 'changed', 'closed', 'too-new']);
     await noRequestBeforePrompt(page);
     if (s !== 'retry') return s;
     retries.count++;

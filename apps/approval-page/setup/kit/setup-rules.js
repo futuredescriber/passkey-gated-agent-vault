@@ -38,11 +38,25 @@ export function signingAddress(address, name) {
   return address;
 }
 
+/** The older version made this setup, with a backup wallet. Never take this to mean that nothing was sent to it. */
+export class OlderSetup extends Error {}
+const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again';
+
+/** Only those setups have exactly one destination. The agent fee and the salt follow the configuration. */
+function isOlder(bytes) {
+  try {
+    return I.decodeConfig(bytes.subarray(0, bytes.length - 8 - 32)).destinations.length === 1;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Checks these exact bytes against every rule the program has, then works out
  * their addresses. Throws, saying why, if the vault could never open.
  */
 export function readSetup({ programId, helper, bytes }) {
+  if (isOlder(bytes)) throw new OlderSetup(OLDER); // first, so that nothing else hides it
   V.addressBytes(programId);
   signingAddress(helper, 'the helper');
   const { config: encoded, agentFee } = I.decodeSetup(bytes); // the setup's shape, as the program checks it
@@ -58,20 +72,20 @@ export function readSetup({ programId, helper, bytes }) {
   rule(!sleeve.tokens.some((t) => t === V.WSOL_MINT || t === V.SYSTEM_PROGRAM), 'SOL cannot be listed as a token to trade');
   rule(new Set(sleeve.tokens).size === sleeve.tokens.length, 'a token is listed twice');
   signingAddress(config.proposer, 'the agent key');
-  signingAddress(config.recovery, 'the backup wallet');
-  rule(config.proposer !== helper && config.recovery !== helper, 'the helper cannot also be the agent or the backup wallet');
+  signingAddress(config.recovery, 'the refund key');
+  rule(config.proposer !== helper && config.recovery !== helper, 'the helper cannot also be the agent or the refund key');
 
   const [vault, vaultBump] = V.setupVaultAddress(programId, bytes);
   const [deposit] = V.intakeAddress(programId, bytes);
   const [sleeveAddress, sleeveBump] = V.sleeveAddress(programId, vault, 0);
   return {
     programId, helper, bytes, config, agentFee, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
-    network: V.toAddress(config.network), agent: config.proposer, backup: config.recovery,
+    network: V.toAddress(config.network), agent: config.proposer, refundKey: config.recovery,
   };
 }
 
 /** Addresses that can never be the creator (program: `open`). */
-export const forbiddenCreators = (s) => [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, s.backup, s.agent, s.helper];
+export const forbiddenCreators = (s) => [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, s.refundKey, s.agent, s.helper];
 
 /** Lamports as an exact amount of SOL. */
 export function sol(lamports) {

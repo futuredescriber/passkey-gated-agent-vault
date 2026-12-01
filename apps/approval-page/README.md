@@ -3,18 +3,18 @@
 Two static pages for the vault program (`programs/vault/`). They have no
 server, no framework, no build step and no third-party code. The vault
 program enforces its own rules for every action, whatever the pages say. It
-cannot check who sent the first transfer, or the backup test. The kit checks
-the first sender too, but only the setup page checks the backup test.
+cannot check who sent the first transfer. The kit and the setup page both do.
 
 - **The approval page** (`site/`, served at `<origin>/`) is what an owner uses
   day to day. It approves a trade or a move between sleeves, withdraws, exits
   (and switches an exit's destination), locks down, starts or cancels a
   settings change, cancels a recovery exit, and shows a read-only overview.
+  Opened vaults have no settings changes, recovery exits or exit switches.
   This is the page meant to be published once and locked.
 - **The setup page** (`setup/`, served at `<origin>/setup/`) creates
-  passkeys. Once a first transfer has opened a vault, it checks it, lets the
-  passkey confirm or reject the wallet that sent first, and tests the backup
-  wallet. It also still has the older flow for `create_vault` vaults (below).
+  passkeys. Once a first transfer has opened a vault, it checks it and shows
+  the wallet that sent first, and one passkey tap turns the vault on. It
+  also still has the older flow for `create_vault` vaults (below).
   Opened vaults never use that flow, and nothing in the new one links to it.
 
 Both pages must be served on the **same origin**: a passkey is bound to its
@@ -35,8 +35,8 @@ authenticator against a local validator. See `REAL_DEVICE_CHECKLIST.md`.
   names), `vault-client/` (an unchanged copy of `packages/vault-client/src`).
 - `setup/`: `index.html`, `setup.js` (start, enrolment and the older flow),
   `setup-core.js` (links, enrolment codes, and the older flow's configuration
-  and status), `opened.js` (the screens for opened vaults), `hello.js` (the
-  backup test), `recover-key.js` (the public key behind a passkey signature),
+  and status), `opened.js` (the screens for opened vaults),
+  `recover-key.js` (the public key behind a passkey signature),
   `kit/` (below), plus identical copies of the shared files above.
 - `setup/kit/`: exact copies of the kit's `first-sender.js`, `history.js`,
   `check.js`, `reads.js` and `setup-rules.js`, so the page and the kit apply
@@ -129,8 +129,8 @@ Setup page (`<origin>/setup/#…`):
 | `do=` | parameters |
 |---|---|
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
-| `confirm` | `setup` (the setup's bytes, base64url), `from` (a slot), `rpc` and `fee` optional: checks an opened vault, and the passkey confirms or rejects who sent first |
-| `check` | the same parameters: checks the vault again and tests the backup wallet, with no passkey. It does not use `fee` |
+| `confirm` | `setup` (the setup's bytes, base64url), `from` (a slot), `rpc` and `fee` optional: checks an opened vault, and one passkey tap confirms the wallet that sent first and turns it on |
+| `check` | the same parameters: checks the vault again, with no passkey. It sends nothing and does not use `fee`, but passes it on in its links |
 | `setup` | (older flow) `rpc`, `cfg` (the starting configuration, base64url), `fee` optional, `more` (every starting passkey's 162-byte details, base64url; shown only where they match the configuration's hashes) |
 
 `fee` is a throwaway Solana key (64 bytes, base58) holding a few cents. It
@@ -140,6 +140,12 @@ link can at most spend its balance. Without `fee`, the page asks the owner to
 paste a key. The approval page's start screen lets the owner type their own
 endpoint and vault address, to see the vault, exit or lock down when the
 desk is gone.
+
+**Never use a vault's refund key as a fee key.** No page needs its private
+key, and no page connects to a wallet. If it is pasted or is in a link, the
+page refuses it before it signs or sends anything. A key in a link has
+already left the computer it was on: anyone who has seen that link can close
+the vault. The approval page reads the vault first, to know its refund key.
 
 `agent-vault links` (see `packages/kit/README.md`) makes the `confirm` and
 `check` links. They hold no endpoint, program or helper, and the page refuses
@@ -163,60 +169,67 @@ Both links first check:
 - that the endpoint is on the page's network and the vault exists;
 - everything in the kit's `checkVault`: the whole account against the setup,
   the first sender, the creator, the helper that signed the opening, and any
-  exit. It reads finalized data. Transfers after the opening change nothing.
+  exit. A vault that is not on can have none of these: an exit, a lock down or
+  a recovery exit. It reads finalized data. Transfers after the opening change nothing.
 
 | Result | What the page does |
 |---|---|
-| waiting or stop | shows every reason in full, and nothing to confirm or reject |
-| opened | `confirm` asks for a decision. `check` only shows the vault |
-| confirmed | `check` offers the backup test, unless an exit is in effect |
+| waiting or stop | shows every reason in full. The vault cannot be turned on |
+| opened | `confirm` asks "Is this the wallet you sent from?". `check` only shows the vault, and links to `confirm` |
+| confirmed | says that the vault is on, and how to see its refund key |
+| confirmed and closed | says that it is closed for good, and where its money goes |
 
-**Deciding.** The page shows the whole creator and backup addresses, the
-limits, and other senders, which warn but never block. Any pending recovery
-exit, with its destination and deadline, comes before the two choices.
-Confirming cancels it. Rejecting pays the backup wallet, so **do not reject
-if its key may be stolen**. Once an exit's deadline passes, the creator can
-no longer be confirmed. The passkey button needs a choice, the typed word, a
-fee key, and checks read within the last 90 seconds. The page reads
-everything again each minute, and after the signature before it sends
+If the newest (confirmed) account differs from the finalized one, the page
+says only that a change is not final yet.
+
+A setup from the older backup-wallet version is refused before anything is
+sent. The page shows the kit's whole warning: the owner may have sent money
+to it, and must not send again.
+
+**Turning on the vault.** The page shows the whole address of the wallet that
+sent first, the limits, and other senders, which warn but never block. Once
+the vault is on, that wallet (the source wallet) is the only place it can
+send money, apart from trades the owner approves, which can still lose
+money. This can never change. Losing access to the wallet can mean losing
+the money.
+
+If it is not the wallet the owner sent from, the page says: **"If this is not
+the wallet you sent from, stop. Do not turn on the vault or send more. The
+money already sent cannot be recovered."** It offers no way to reject it or
+take the money out, because there is none.
+
+One tap of **"Turn on your vault"** signs once (message kind 11). The passkey
+already exists, because the setup holds its hash. That one signature adds it
+to the vault and confirms the wallet. The button needs the typed words
+"TURN ON", a fee key, and checks read within the last 90 seconds. The page
+reads everything again each minute, and after the signature before it sends
 anything. It also compares the newest (confirmed) account with the finalized
-one. If anything changed, it stops. Then it reads the vault again and gives
-one of its three results: done, not done or unknown.
+one. If anything changed, it stops, so a refresh can never change which
+wallet is signed. Then it reads the vault again and gives one of its three
+results: done, not done or unknown.
 
 The setup holds only a hash of the passkey, and a browser gives no public key
 when it signs. The page recovers the two keys that the signature allows, and
 uses only the one whose hash is in the setup. The program checks it again.
 
-**The backup test ("hello").** The page picks a random amount from 0.001 up
-to just under 0.002 SOL (`MIN_HELLO` and twice that). It shows it with the
-whole saved backup address. The owner sends exactly that, once, from the
-backup wallet to the deposit address **they saved from the kit**. So a hello
-sent to a false address never turns the page green.
+**The refund key.** For an opened vault, the pages show only its public
+address. It can close this vault at once and send everything to the source
+wallet. It can do nothing else. It does not work until the vault is on. After
+turning on the vault, run `agent-vault refund-key` on your computer (once it
+is final, in about a minute), and keep the key off the agent's computer. If
+the source wallet is not yours, never use the key.
 
-- Before it picks the amount, the page reads the address's finalized balance
-  and transactions, and the newest slot. Nothing up to then counts. The
-  newest slot may not be final, so it only leaves more out. The device's
-  clock is never used.
-- Only a finalized, successful, ordinary System transfer of that exact amount
-  counts. The first from the saved backup wallet is green. The first from any
-  other wallet means stop, and do not add money. Later copies change nothing.
-- Every new transaction must be in a known order, with no gap in the
-  balances. `sweep_in` can run in between. If anything is missing or
-  unclear, the page keeps waiting. It checks the vault again before it starts
-  and before it turns green, and stops if that changed.
-- The amount is only in the page's memory and on its screen. It is never in
-  the URL, storage, a log or a request. A reload starts a new test.
-
-Green shows that this backup wallet can send. It does not show that the kit
-or the computer is honest. Someone who sees the transfer before it lands (its
-wallet app's RPC, for example) can put a copy before it. A copy from another
-wallet gives a stop. A copy from a false saved backup wallet can give a
-**false green**, so compare the whole backup address on the page with your own
-wallet.
-
-A hello is not recorded on Solana, so no page knows about an earlier one.
-Before every exit to an opened vault's backup wallet, the pages say that
-this page has not seen it pass a test. They never block the exit.
+**Closing.** The passkey (with an exit), the refund key or the source wallet
+can close a vault that is on. The source wallet has no tool for it yet. It
+takes effect at once, cannot be undone, and pays only the source wallet.
+Before an exit, a withdrawal or a sweep, the pages say to stop if that is not
+the owner's wallet: nothing should be taken out. Once a vault is closed, they
+show the whole source address and offer no passkey action. Anyone can run
+the steps that move what is left, and they can pay only that address. The
+owner's command for that is `agent-vault close`, which needs the refund key.
+The overview's "Send everything" button moves what the vault itself holds. It
+needs only a fee key, but unlike `close`, it leaves SOL that is still at the
+deposit address.
 
 **What `from` can and cannot do.** `from` comes from the link, so it is not
 trusted. It only makes the page require that the endpoint keeps history back
@@ -318,15 +331,16 @@ sale of tokens that have gone up can lose more than the limit for one trade.
 This is also true for opened vaults.
 
 For an opened vault, settings can never change. A dishonest setup page can
-show a false creator and get the owner to confirm the wrong wallet, or to
-reject the right one, which pays the backup wallet. It can also show a false
-backup address, or turn green without a test.
+show a false creator and get the owner to confirm the wrong wallet. The
+vault could then pay only that wallet. A dishonest page can also say that a
+vault is on, or not closed, when that is false, or ask for the refund key.
+**Never give that key to any page.**
 
 A network endpoint that lies can make an honest page show unsigned values
 wrongly. It cannot change what the program accepts: a lie about a signed value
 (a minimum, a withdrawal's decimals, the current caps in a change, whether an
 exit is in effect) makes the action fail on-chain. But a lying endpoint can
-invent an opened vault's history or a hello. The creator is signed, so the
+invent an opened vault's history. The creator is signed, so the
 owner comparing it with their own wallet is the check that remains.
 
 ## Tests

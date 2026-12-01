@@ -228,7 +228,7 @@ test('the constants, tags, message kinds and errors match the program\'s source'
     assert.equal(BigInt(m[1].replaceAll('_', '')), value, name);
     assert.equal(V[name], value, name);
   }
-  // Used only off-chain (the kit's default, the page's hello check).
+  // Not in the program (the kit's default, and a small deposit for the program's tests).
   assert.equal(V.DEFAULT_AGENT_FEE, 5_000_000n);
   assert.equal(V.MIN_HELLO, 1_000_000n);
 

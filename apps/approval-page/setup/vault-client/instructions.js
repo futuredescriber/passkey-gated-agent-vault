@@ -39,7 +39,8 @@ export const passkeySlot = (p) => ({ originHash: sha256(utf8(p.origin)), wireHas
  * Encodes a starting configuration (program: `config.rs`).
  * passkeys: [{ pubkey (33 bytes), rpIdHash (32 bytes), origin (string) }], each
  *   written as `passkeySlot`; each joins when it signs `activate`.
- * singleDestinationOk: required (true) when there is only one destination.
+ * destinations: none for a setup (`encodeSetup`); at least one for `createVault`.
+ * singleDestinationOk: required (true) unless there are two or more destinations.
  * sleeves: [{ reserveMint, perTradeCap, dayCap, strict, tokens: [mint] }]
  * Throws, as the program refuses, without a recovery key unless the
  * passkeys are on at least two different page addresses (`check: false`
@@ -143,8 +144,6 @@ export const activate = ({ programId, vault, passkey, approval }) =>
 const SALT_LEN = 32;
 /** The agent fee (u64) and the salt, after the configuration. */
 const SETUP_TAIL_LEN = 8 + SALT_LEN;
-/** Where the recovery key starts in a configuration, and so in a setup. */
-const RECOVERY_OFFSET = 96;
 
 /** Throws unless the program would accept this setup's shape (program: `ix/open.rs`). */
 function checkSetup({ config, agentFee, salt }) {
@@ -154,14 +153,14 @@ function checkSetup({ config, agentFee, salt }) {
     if (!ok) throw new Error(`bad setup: ${message}`);
   };
   rule(c.passkeys.length === 1, 'it needs exactly one passkey');
-  rule(c.destinations.length === 1, 'it needs exactly one destination');
-  rule(c.recovery !== null && c.recovery === c.destinations[0], 'the destination and the recovery key must both be the backup wallet');
+  rule(c.destinations.length === 0, 'it must have no destination: the confirmed creator becomes the only one');
+  rule(c.recovery !== null, 'it needs a refund key (the recovery key)');
   rule(c.singleDestinationOk, 'the single destination must be accepted');
   rule(c.sleeves.length === 1, 'it needs exactly one sleeve');
   rule(sleeve.reserveMint === WSOL_MINT, 'the sleeve\'s reserve must be wrapped SOL');
   rule(sleeve.strict, 'the sleeve must be strict');
   rule(c.proposer === c.executor && c.proposer !== SYSTEM_PROGRAM, 'the proposer and the executor must both be the agent key');
-  rule(c.proposer !== c.recovery, 'the agent key cannot also be the backup wallet');
+  rule(c.proposer !== c.recovery, 'the agent key cannot also be the refund key');
   rule(agentFee >= MIN_AGENT_FEE && agentFee <= AGENT_FEE_CAP, `the agent fee must be ${MIN_AGENT_FEE} to ${AGENT_FEE_CAP} lamports`);
   rule(salt.length === SALT_LEN && salt.some((b) => b !== 0), 'the salt must be 32 bytes and not all zeros');
   return c;
@@ -193,15 +192,15 @@ export function decodeSetup(bytes) {
  * until the passkey confirms it.
  */
 export function open({ programId, helper, creator, helperRefund, setup }, { check = true } = {}) {
-  const { proposer: agent, recovery: backup } = decodeConfig(setup.subarray(0, setup.length - SETUP_TAIL_LEN));
+  const { proposer: agent, recovery: refundKey } = decodeConfig(setup.subarray(0, setup.length - SETUP_TAIL_LEN));
   const [vault] = setupVaultAddress(programId, setup);
   const [intake] = intakeAddress(programId, setup);
   const [sleeve] = sleeveAddress(programId, vault, 0);
   if (check) {
     decodeSetup(setup);
-    if (helper === agent || helper === backup) throw new Error('the helper cannot be the agent or the backup wallet');
+    if (helper === agent || helper === refundKey) throw new Error('the helper cannot be the agent or the refund key');
     if (helperRefund < 0n || helperRefund > HELPER_REFUND_CAP) throw new Error(`the helper's refund must be 0 to ${HELPER_REFUND_CAP} lamports`);
-    if ([SYSTEM_PROGRAM, intake, vault, sleeve, backup, agent, helper].includes(creator)) throw new Error(`${creator} cannot be the creator`);
+    if ([SYSTEM_PROGRAM, intake, vault, sleeve, refundKey, agent, helper].includes(creator)) throw new Error(`${creator} cannot be the creator`);
   }
   return ix(
     programId,
@@ -210,21 +209,6 @@ export function open({ programId, helper, creator, helperRefund, setup }, { chec
       rw(agent), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM),
     ],
     u8(TAG.open), addressBytes(creator), u64(helperRefund), setup,
-  );
-}
-
-/**
- * `refund` (backup wallet): returns everything at the deposit address of a
- * setup that was never opened. Only the backup key is read from the setup,
- * so it also works for setup bytes `open` would refuse, but not always for a
- * bare configuration (see `intakeAddress`).
- */
-export function refund({ programId, setup }) {
-  const backup = toAddress(setup.slice(RECOVERY_OFFSET, RECOVERY_OFFSET + 32));
-  return ix(
-    programId,
-    [signer(backup, true), rw(intakeAddress(programId, setup)[0]), ro(setupVaultAddress(programId, setup)[0]), ro(SYSTEM_PROGRAM)],
-    u8(TAG.refund), setup,
   );
 }
 
@@ -242,13 +226,16 @@ export function sweepIn({ programId, setup }) {
   );
 }
 
-const creatorDecision = (tag) => ({ programId, vault, passkey, approval }) =>
-  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(tag), i64(approval.expiresAt), passkeyWire(passkey), approval.clientDataJSON);
-
 /** The setup's passkey confirms the creator wallet (payload: `payloads.creator`): the vault becomes active. */
-export const confirmCreator = creatorDecision(TAG.confirmCreator);
-/** The setup's passkey rejects the creator wallet, for good: an exit to the backup wallet starts at once. */
-export const rejectCreator = creatorDecision(TAG.rejectCreator);
+export const confirmCreator = ({ programId, vault, passkey, approval }) =>
+  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.confirmCreator), i64(approval.expiresAt), passkeyWire(passkey), approval.clientDataJSON);
+
+/**
+ * `close_to_source` (`authority`: the confirmed creator or the refund key):
+ * starts an exit to the creator at once, for good. The vault must be confirmed.
+ */
+export const closeToSource = ({ programId, authority, vault }) =>
+  ix(programId, [signer(authority), rw(vault)], u8(TAG.closeToSource));
 
 // ---- proposals ----
 
@@ -351,6 +338,21 @@ export const recoveryCancelChange = ({ programId, recovery, vault, id }) =>
 
 /** Token `SyncNative`: put it before `begin_swap` for a wrapped-SOL sleeve account (the program refuses unsynced ones). */
 export const syncNative = (account) => ({ programAddress: TOKEN_PROGRAM, accounts: [rw(account)], data: u8(17) });
+
+/**
+ * Associated-token program, instruction 1 (`CreateIdempotent`): makes
+ * `owner`'s associated token account for `mint`, with `payer` paying its
+ * rent. It changes nothing if that account already exists. `tokenProgram`
+ * is the one that owns the mint, so it has no default.
+ */
+export function createTokenAccountIdempotent({ payer, owner, mint, tokenProgram }) {
+  if (!tokenProgram) throw new Error('createTokenAccountIdempotent needs the mint\'s token program');
+  return ix(
+    ATA_PROGRAM,
+    [signer(payer, true), rw(associatedTokenAddress(owner, mint, tokenProgram)), ro(owner), ro(mint), ro(SYSTEM_PROGRAM), ro(tokenProgram)],
+    u8(1),
+  );
+}
 
 /** Change data encoders (program: `settings.rs`). */
 export const changeData = {

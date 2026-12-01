@@ -135,7 +135,23 @@ test('only page files are shipped; the approval page holds no setup code', () =>
   }
   assert.ok(!siteFiles(PAGES.site).some((f) => f.startsWith('kit/')));
   const app = siteFiles(PAGES.site).filter((f) => !f.startsWith('vault-client/')).map((f) => read(PAGES.site, f)).join('\n');
-  assert.doesNotMatch(app, /credentials\.create|createVault\(|enrolmentCode|activate\(|confirmCreator\(|rejectCreator\(/);
+  assert.doesNotMatch(app, /credentials\.create|createVault\(|enrolmentCode|activate\(|confirmCreator\(/);
+});
+
+test('pages never ask for the refund key: only known fields, no wallet connection, and nothing that signs with it', () => {
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-rpc', 'manual-vault', 'to-'], setup: ['check-', 'confirm', 'endpoint-rpc', 'fee-key'] };
+  for (const [page, dir] of Object.entries(PAGES)) {
+    const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.endsWith('.css'));
+    const code = own.map((f) => read(dir, f)).join('\n');
+    const html = [...code.matchAll(/<(?:input|textarea|select)\b[^>]*\bid="([^"]+)"/g)];
+    const made = [...code.matchAll(/el\('(?:input|textarea|select)', \{[^}]*\bid: ['`]([a-z-]+)/g)];
+    assert.equal(html.length + made.length, [...code.matchAll(/<(?:input|textarea|select)\b|el\('(?:input|textarea|select)'/g)].length, 'every field has an id');
+    assert.deepEqual([...html, ...made].map((m) => m[1]).sort(), fields[page], page);
+    assert.doesNotMatch(code, /contenteditable|type: 'file'|type="file"|prompt\(/i, page);
+    assert.doesNotMatch(code, /window\.solana|phantom|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
+    assert.doesNotMatch(code, /closeToSource\(|refundKeyFile|refund-keys/, page);
+    assert.ok(!own.some((f) => /kit\/(keys|close|store)\.js/.test(f)), page);
+  }
 });
 
 test('the Content-Security-Policy: no inline script, no eval, nothing but the RPC endpoint', () => {

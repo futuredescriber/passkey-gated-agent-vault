@@ -1,5 +1,5 @@
-// The setup page: enrol a passkey on this page address, and check and decide
-// about a vault that its first transfer opened (opened.js). Served at
+// The setup page: enrol a passkey on this page address, and check and turn on
+// a vault that its first transfer opened (opened.js). Served at
 // <origin>/setup/, on the same origin as the approval page, because a passkey
 // is bound to its origin.
 //

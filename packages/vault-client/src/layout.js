@@ -31,7 +31,7 @@ export const CYCLES_CONTRIBUTION = 1_000_000n;
 /** Bounds of the agent's starting fee money. */
 export const MIN_AGENT_FEE = 1_000_000n;
 export const AGENT_FEE_CAP = 10_000_000n;
-// Not in the program: the default agent fee, and the smallest hello transfer.
+// Not in the program: the default agent fee, and a small deposit for the program's tests.
 export const DEFAULT_AGENT_FEE = 5_000_000n;
 export const MIN_HELLO = 1_000_000n;
 

@@ -1,32 +1,39 @@
 // End to end, vaults opened by a first transfer: nothing about a setup before
-// its vault is open, then checking it on the setup page, confirming or
-// rejecting who sent first, and testing the backup wallet. The kit, program,
-// validator and transactions are real, and the passkey is the browser's
-// virtual one. The test signs each opening itself with the public TEST helper
-// key (demo.test.mjs uses the real helper). Names with "[simulated ...]" say
-// what a proxy or the test faked. Run through run.sh.
+// its vault is open, then checking it on the setup page, turning it on with
+// the wallet that sent first, and closing it. The kit, program, validator and
+// transactions are real, and the passkey is the browser's virtual one. The
+// test signs each opening itself with the public TEST helper key
+// (demo.test.mjs uses the real helper). Names with "[simulated ...]" say what
+// a proxy or the test faked. Run through run.sh.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { readKeyFile } from '../../../../packages/kit/src/keys.js';
 import { LocalNetwork, transfer, until } from '../../../../packages/helper-script/test/local-network.mjs';
+import { OLDER, olderSetup } from '../../../../packages/kit/test/sample.mjs';
 import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
 import {
   ORIGIN_A, ORIGIN_B, PORT_A, PROGRAM_ID, PROXY, RPC, S, V,
-  confirmAndGo, enrol, env, feeKey, hostOf, link, newDevice, noRequestBeforePrompt, open, setup, shot, signCounts, sleep, tamper, teardown, textOf, trusted, waitState,
+  confirmAndGo, copyPasskeys, createVault, enrol, env, feeKey, hostOf, link, newDevice, noRequestBeforePrompt, open, probe, retries, setup, shot, signCounts, sleep, tamper, teardown, textOf, trusted, waitState,
 } from './env.mjs';
 
 const I = V.instructions;
 const { X } = V;
-let net, helper, A, code, fee;
+let net, helper, A, twin, passkey, code, fee;
 const devices = [];
 const vaults = {};
+/** What the owner types before the button turns on. */
+const WORD = 'TURN ON';
+const WRONG_WALLET = 'If this is not the wallet you sent from, stop. Do not turn on the vault or send more. The money already sent cannot be recovered.';
+const REFUND_KEY = 'It can close this vault at once and send everything to the source wallet. It can do nothing else.';
+const NOT_YOURS = /If that is not the wallet you sent from, stop\. Take nothing out/;
 
 // ---------------------------------------------------------------- the chain's side
 
 const pay = (from, to, amount = X) => net.send([transfer(from.address, to, amount)], from);
-const startExit = (o, destination = o.backup.address) =>
-  net.send([I.startRecoveryExit({ programId: PROGRAM_ID, recovery: o.backup.address, vault: o.s.vault, destination })], o.backup);
+/** Closes a vault with its refund key or its source wallet. */
+const close = (o, key) => net.send([I.closeToSource({ programId: PROGRAM_ID, authority: key.address, vault: o.s.vault })], net.payer, [key]);
 /** Opens a vault as the helper, naming any creator. The program cannot tell whether that is true. */
 const openAs = (o, creator) =>
   net.send([I.open({ programId: PROGRAM_ID, helper: helper.address, creator, helperRefund: 5_000n, setup: o.s.bytes }, { check: false })], helper);
@@ -63,9 +70,12 @@ test.before(async () => {
   helper = readKeyFile(net.helperFile);
   fee = await feeKey(2);
   A = await ownerDevice();
-  code = S.enrolmentCode(await enrol(A, PORT_A));
+  passkey = await enrol(A, PORT_A);
+  code = S.enrolmentCode(passkey);
+  twin = await ownerDevice(); // the same owner's other device, with the same passkey
+  await copyPasskeys(A, twin);
   const make = {
-    // Other SOL, a sweep and another token arrive after the opening, and the backup wallet starts its exit.
+    // Other SOL, a sweep and another token arrive after the opening.
     main: {
       after: async (o) => {
         await pay(net.payer, o.s.deposit, X);
@@ -73,7 +83,6 @@ test.before(async () => {
         await pay(net.payer, o.s.deposit, 2_000_000n);
         const mint = await env.createMint({ decimals: 6 });
         await env.mintTo(mint, await env.ata(o.s.deposit, mint), 5_000_000n);
-        await startExit(o);
       },
     },
     sniped: {
@@ -86,13 +95,6 @@ test.before(async () => {
       creator: (o) => o.sniper.address,
     },
     lied: { creator: (o) => (o.liar = net.key('liar').address) },
-    refunded: {
-      send: async (o) => {
-        await pay(o.wallet, o.s.deposit);
-        await net.send([I.refund({ programId: PROGRAM_ID, setup: o.s.bytes })], o.backup);
-        await pay(o.wallet, o.s.deposit);
-      },
-    },
     sameSlot: {
       send: async (o) => {
         o.other = await net.wallet('other');
@@ -102,9 +104,9 @@ test.before(async () => {
         o.sameSlot = (await slotOf(signatures[0])) === (await slotOf(signatures[1]));
       },
     },
-    open: {}, changes: {}, changesLater: {}, lost: {}, stale: {}, switched: {},
-    heldSlow: {}, heldTimeout: {}, heldReject: {}, notSent: {}, cancelled: {},
-    earlyConfirm: { after: startExit }, earlyReject: {}, exitByMouse: {}, exitByKeyboard: {}, offered: { after: startExit },
+    open: {}, changes: {}, changesLater: {}, changesHeld: {}, lost: {}, stale: {},
+    heldSlow: {}, heldTimeout: {}, notSent: {}, cancelled: {}, earlyTurnOn: {},
+    closedByPasskey: {}, closedByRefundKey: {}, closedBySource: {},
   };
   await Promise.all(Object.entries(make).map(async ([name, options]) => (vaults[name] = await openedVault(options))));
   await net.finalized(await pay(net.payer, net.key('last').address, X));
@@ -134,7 +136,7 @@ const secretsOf = (o) => {
   const [slot] = o.s.config.passkeys;
   return {
     S: o.s.bytes, 'the configuration': config, 'the salt': salt, 'the setup hash': V.setupHash(o.s.bytes), 'the end of S': o.s.bytes.slice(-40),
-    ...depositOf(o), 'the backup address': V.addressBytes(o.backup.address), 'the agent key': V.addressBytes(o.agent), 'the vault address': V.addressBytes(o.s.vault),
+    ...depositOf(o), 'the refund key\'s address': V.addressBytes(o.s.refundKey), 'the agent key': V.addressBytes(o.agent), 'the vault address': V.addressBytes(o.s.vault),
     'the passkey slot': slot.wireHash, 'the page address hash': slot.originHash,
   };
 };
@@ -182,23 +184,22 @@ async function noDeposit(d, o) {
   assertAbsent([d.page.url(), await stateOf(d), ...d.shown].join('\n'), depositOf(o), 'the page');
 }
 
-/** No way to decide is on the screen. */
-async function cannotDecide(page) {
+/** No way to turn on the vault is on the screen. */
+async function cannotTurnOn(page) {
   assert.equal(await page.locator('#go').isEnabled() && await page.locator('#go').isVisible(), false);
-  assert.equal(await page.locator('#decide-confirm:visible, #decide-reject:visible').count(), 0);
+  assert.equal(await page.locator('#check-next:visible').count(), 0);
 }
 const reasons = async (page) => (await page.locator('#check-reasons li').allInnerTexts()).join('\n');
-/** Opens a link that must not offer a decision, and returns why. */
+/** Opens a link that must not offer to turn on the vault, and returns why. */
 async function refused(url, states, page = A.page) {
   const state = await open(page, url);
   assert.ok([states].flat().includes(state), `${state}: ${await textOf(page, 'main')}`);
-  await cannotDecide(page);
+  await cannotTurnOn(page);
   return ['check-waiting', 'check-stop'].includes(state) ? reasons(page) : textOf(page, '#error-text');
 }
-async function choose(page, decision, word) {
-  await page.check(`#decide-${decision}`);
-  if (word) await page.fill('#confirm', word);
-}
+/** Everything on the screen that can be tapped or typed in. */
+const controls = (page) => page.locator('main').locator('button:visible, a:visible, input:visible, textarea:visible, select:visible')
+  .evaluateAll((list) => list.map((x) => x.id || x.textContent.trim()));
 
 // ---------------------------------------------------------------- before opening
 
@@ -238,10 +239,10 @@ test('before the vault opens, no request, link, storage or page content holds an
   const { 'the vault address': _, ...rest } = secretsOf(o);
   assertAbsent([await d.page.locator('main').innerHTML(), ...d.sent.map((r) => r.replace(/#\S*/, '')), ...d.shown].join('\n'), rest, 'a link opened too early');
 
-  // Once it is open, the search does find the backup address on the page.
+  // Once it is open, the search does find the refund key's address on the page.
   await net.finalized(await openAs(o, o.wallet.address));
   assert.equal(await open(d.page, await kitLink(o, 'confirm')), 'ready');
-  assert.throws(() => assertAbsent(d.shown.join('\n'), { 'the backup address': V.addressBytes(o.backup.address) }, 'the page'));
+  assert.throws(() => assertAbsent(d.shown.join('\n'), { 'the refund key\'s address': V.addressBytes(o.s.refundKey) }, 'the page'));
 });
 
 test('[simulated: the vault is not final, or another program owns it] the endpoint never gets the deposit address', async () => {
@@ -301,6 +302,11 @@ test('links: the page address must be the passkey\'s, and nothing else in a link
   for (const bad of [V.base64urlEncode(bytes.slice(0, -1)), V.base64urlEncode(I.decodeSetup(bytes).config), changed(120)]) {
     assert.match(await refused(withParams(good, { setup: bad }), 'bad-link'), /setup cannot be used|setup/);
   }
+  // One from the older version. The owner may have sent money to it, so none of the kit's warning is cut off.
+  const older = await refused(withParams(good, { setup: V.base64urlEncode(olderSetup(bytes)) }), 'bad-link');
+  assert.ok(older.includes(OLDER), older);
+  assert.match(older, /Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again/);
+  assert.deepEqual(await controls(A.page), []);
   assert.match(await refused(good.replace(ORIGIN_A, ORIGIN_B), 'bad-link'), /another page address/);
   assert.match(await refused(withParams(good, { setup: changed(0) }), 'wrong-network'), /another network/);
   assert.equal(sent(), before, 'none of these contacted the endpoint');
@@ -332,11 +338,9 @@ test('a helper that names someone other than the first sender is caught', async 
   const o = vaults.lied;
   assert.equal((await net.vault(o.s)).creatorWallet, o.liar);
   const why = await refused(await earlyLink(o), 'check-stop');
-  assert.ok(why.includes(`creator saved in the vault is not the first sender, ${o.wallet.address}.`), why);
-});
-
-test('a refunded address that was opened anyway is caught', async () => {
-  assert.match(await refused(await earlyLink(vaults.refunded), 'check-stop'), /oney was taken out of this deposit address.*Never use this setup again/);
+  assert.ok(why.includes(`creator saved in the vault is not the first sender, ${o.wallet.address}. Do not send more or turn on the vault. There is no refund.`), why);
+  assert.ok(why.includes('take nothing out'), why);
+  assert.deepEqual(await controls(A.page), ['check-reload'], 'there is nothing else to do');
 });
 
 test('[simulated: the page trusts another helper] a vault opened by a different helper is refused', async () => {
@@ -356,7 +360,7 @@ async function earlyLink(o) {
   return `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'confirm', setup: o.text, from: '0', rpc: RPC, fee: fee.b58 })}`;
 }
 
-test('[simulated: faulty endpoints] anything unknown, unreadable, changed or from another network keeps the buttons off', async () => {
+test('[simulated: faulty endpoints] anything unknown, unreadable, changed or from another network keeps the button off', async () => {
   const o = vaults.open;
   const url = await kitLink(o, 'confirm', { rpc: PROXY });
   const answer = (method, change) => async (m, p, forward) => (m === method ? change(await forward(), p) : forward());
@@ -390,6 +394,15 @@ test('[simulated: faulty endpoints] anything unknown, unreadable, changed or fro
       };
       assert.match(await refused(url, 'check-stop'), /does not match this setup/, `byte ${at}`);
     }
+    // Nothing else can be true of a vault that is not on: no exit, no lock down, no recovery exit.
+    for (const at of [AT.exiting, AT.lockedDown, AT.recoveryExitAt, AT.creatorConfirmed]) {
+      tamper.account = (address, data) => {
+        if (address !== o.s.vault) return null;
+        data[at] = 1;
+        return data;
+      };
+      assert.match(await refused(url, 'check-stop'), /does not match this setup/, `byte ${at} set`);
+    }
   } finally {
     Object.assign(tamper, { call: null, account: null });
   }
@@ -413,76 +426,121 @@ test('[simulated: the endpoint gives no block positions] two first transfers in 
   }
 });
 
-test('[simulated: the network\'s clock] a recovery exit whose deadline has passed is in effect, so there is nothing to decide', async () => {
-  const o = vaults.offered;
-  const { recoveryExitAt } = await net.vault(o.s);
-  const url = await kitLink(o, 'confirm', { rpc: PROXY });
-  const at = (time) => {
-    tamper.account = (address, data) => {
-      if (address !== 'SysvarC1ock11111111111111111111111111111111') return null;
-      data.set(V.i64(time), 32);
-      return data;
-    };
-  };
-  try {
-    at(recoveryExitAt);
-    const why = await refused(url, 'check-stop');
-    assert.ok(why.includes(`exit to ${o.backup.address} is in effect, so the creator can no longer be confirmed.`), why);
-    assert.match((await A.page.locator('#check-exits li').allInnerTexts()).join(), new RegExp(`in effect.*${o.backup.address}`));
-    assert.match(await textOf(A.page, '#check'), /has not seen the backup wallet/);
-    at(recoveryExitAt - 60n);
-    assert.equal(await open(A.page, url), 'ready');
-  } finally {
-    tamper.account = null;
-  }
-});
-
 test('another passkey is refused, and nothing is sent', async () => {
   const stranger = await newDevice();
   devices.push(stranger);
   await enrol(stranger, PORT_A);
-  for (const [decision, word] of [['confirm', 'CONFIRM'], ['reject', 'REJECT']]) {
-    assert.equal(await open(stranger.page, await kitLink(vaults.open, 'confirm')), 'ready');
-    await choose(stranger.page, decision);
-    assert.equal(await confirmAndGo(stranger.page, word), 'not-enrolled');
-    assert.match(await textOf(stranger.page, '#error-text'), /Nothing was sent/);
-    assert.equal(await stranger.page.evaluate(() => document.body.dataset.tx), undefined);
-  }
+  assert.equal(await open(stranger.page, await kitLink(vaults.open, 'confirm')), 'ready');
+  assert.equal(await confirmAndGo(stranger.page, WORD), 'not-enrolled');
+  assert.match(await textOf(stranger.page, '#error-text'), /Nothing was sent/);
+  assert.equal(await stranger.page.evaluate(() => document.body.dataset.tx), undefined);
   assert.equal((await net.vault(vaults.open.s)).passkeys.length, 0);
+});
+
+test('[simulated: only the part of the endpoint\'s answer that the check needs] the kit\'s long reasons are never cut short, on the check or after a tap', async () => {
+  const o = vaults.open;
+  const { page } = A;
+  const url = await kitLink(o, 'confirm', { rpc: PROXY });
+  const small = 1_500_000n;
+  const only = await pay(net.payer, o.s.deposit, small);
+  await net.finalized(only);
+  // In the kit's own reads, the vault is not open, and this one small transfer is all the deposit address ever got.
+  const notOpen = async (method, params, forward) => {
+    const r = await forward();
+    if (method === 'getSignaturesForAddress') return r.filter((e) => e.signature === only);
+    if (method === 'getTransaction' && r) {
+      const at = r.transaction.message.accountKeys.indexOf(o.s.deposit);
+      r.meta.preBalances[at] = 0;
+      r.meta.postBalances[at] = Number(small);
+    }
+    if (method === 'getMultipleAccounts' && params[0][1] === o.s.deposit) {
+      r.value[0] = null;
+      r.value[1].lamports = Number(small);
+    }
+    return r;
+  };
+  const start = 'The deposit address holds 0.0015 SOL, but no single ordinary transfer';
+  const end = 'Do not send more or turn on the vault. There is no refund.';
+  try {
+    tamper.call = notOpen;
+    const shown = await refused(url, 'check-waiting');
+    assert.ok(shown.length > 300 && shown.startsWith(start) && shown.endsWith(end), shown);
+    tamper.call = null;
+    await readyToTap(o, { rpc: PROXY });
+    tamper.call = notOpen;
+    await page.click('#go');
+    assert.equal(await waitState(page, ['failed', 'done', 'changed', 'unknown', 'error']), 'failed');
+    const words = await textOf(page, '#error-text');
+    assert.ok(words.startsWith(`Not everything could be checked, so nothing was sent. ${start}`) && words.endsWith(`${end} Open the link again.`), words);
+  } finally {
+    tamper.call = null;
+  }
+  assert.equal((await net.vault(o.s)).creatorConfirmed, false);
 });
 
 // ---------------------------------------------------------------- changes while the page is open
 
-/** The page shows this vault, with "This is my wallet" chosen, and the button is on. */
-async function readyToTap(o, options) {
-  assert.equal(await open(A.page, await kitLink(o, 'confirm', options)), 'ready');
-  assert.equal(await A.page.locator('#go').isDisabled(), true);
-  await choose(A.page, 'confirm', 'CONFIRM');
-  assert.equal(await A.page.locator('#go').isEnabled(), true);
+/** The page asks about this vault's wallet, the word is typed, and the button is on. */
+async function readyToTap(o, options, { page } = A) {
+  assert.equal(await open(page, await kitLink(o, 'confirm', options)), 'ready', await textOf(page, 'main'));
+  assert.equal(await page.locator('#go').isDisabled(), true);
+  await page.fill('#confirm', WORD);
+  assert.equal(await page.locator('#go').isEnabled(), true);
+}
+/** Turns on a vault. */
+async function turnOn(o, device = A) {
+  await readyToTap(o, {}, device);
+  assert.equal(await confirmAndGo(device.page, null), 'done', await textOf(device.page, 'main'));
 }
 
 test('a vault that changes while the page is open is refused, before the tap and after it', async () => {
   const { page } = A;
   await readyToTap(vaults.changes);
-  await startExit(vaults.changes);
+  await turnOn(vaults.changes, twin);
   const before = await signCounts(A);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   assert.equal(await waitState(page, ['changed', 'failed', 'error']), 'changed');
-  await cannotDecide(page);
+  await cannotTurnOn(page);
   assert.deepEqual(await signCounts(A), before, 'no passkey prompt');
 
   await readyToTap(vaults.changesLater);
-  await startExit(vaults.changesLater);
+  await turnOn(vaults.changesLater, twin);
+  const { actionCounter } = await net.vault(vaults.changesLater.s);
   await page.click('#go');
   assert.equal(await waitState(page, ['changed', 'done', 'unknown', 'failed', 'error', 'not-done']), 'changed');
   assert.ok(await noRequestBeforePrompt(page) > 0, 'the passkey prompt came first');
   assert.match(await textOf(page, '#error-text'), /changed/);
   assert.match(await textOf(page, '#error-text'), /Nothing was sent/);
   assert.equal(await page.evaluate(() => document.body.dataset.tx), undefined);
-  for (const o of [vaults.changes, vaults.changesLater]) {
-    const v = await net.vault(o.s);
-    assert.deepEqual([v.creatorConfirmed, v.passkeys.length], [false, 0]);
+  assert.equal((await net.vault(vaults.changesLater.s)).actionCounter, actionCounter);
+});
+
+test('[simulated: another wallet in the endpoint\'s answers, from the refresh or from the tap] nobody turns on a vault for a wallet they were not shown', async () => {
+  const o = vaults.notSent;
+  const { page } = A;
+  const other = net.key('another wallet').address;
+  const lie = (address, data) => {
+    if (address !== o.s.vault) return null;
+    data.set(V.addressBytes(other), V.OFFSETS.vault.creatorWallet);
+    return data;
+  };
+  try {
+    for (const how of ['refresh', 'tap']) {
+      await readyToTap(o, { rpc: PROXY });
+      tamper.account = lie;
+      if (how === 'tap') await page.click('#go');
+      else await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      assert.equal(await waitState(page, ['changed', 'failed', 'done', 'unknown', 'not-done', 'error']), 'changed', how);
+      assert.match(await textOf(page, '#error-text'), /Nothing was sent/);
+      await cannotTurnOn(page);
+      assert.ok(!(await textOf(page, 'main')).includes(WORD));
+      assert.equal(await page.evaluate(() => document.body.dataset.tx), undefined);
+      tamper.account = null;
+    }
+  } finally {
+    tamper.account = null;
   }
+  assert.equal((await net.vault(o.s)).creatorConfirmed, false);
 });
 
 test('[simulated: the endpoint stops answering, then the device\'s clock moves on] the button turns off when what was read is old', async () => {
@@ -496,10 +554,9 @@ test('[simulated: the endpoint stops answering, then the device\'s clock moves o
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await isOn(false);
     assert.match(await textOf(page, '#status'), /button stays off until a re-check succeeds/);
-    for (const [decision, word] of [['reject', 'REJECT'], ['confirm', 'CONFIRM']]) {
-      await choose(page, decision, word);
-      assert.equal(await page.locator('#go').isDisabled(), true, `choosing ${decision} does not turn it back on`);
-    }
+    await page.fill('#confirm', '');
+    await page.fill('#confirm', WORD);
+    assert.equal(await page.locator('#go').isDisabled(), true, 'typing the word again does not turn it back on');
   } finally {
     tamper.call = null;
   }
@@ -521,116 +578,75 @@ test('[simulated: the endpoint stops answering, then the device\'s clock moves o
   }
 });
 
-// ---------------------------------------------------------------- deciding
+// ---------------------------------------------------------------- turning on
 
-test('confirm: the whole creator and backup addresses, the limits and a pending exit are shown, and confirming cancels it', async () => {
+test('turn on shows the full source wallet: its whole address, the limits and the question, and one tap enrols the passkey and confirms it', async () => {
   const o = vaults.main;
   const { page } = A;
-  const before = await net.vault(o.s);
-  assert.notEqual(before.recoveryExitAt, 0n);
   A.shown.length = 0;
   assert.equal(await open(page, await kitLink(o, 'confirm')), 'ready', await textOf(page, 'main'));
   // SOL, a sweep and another token arrived after the opening. That changes nothing.
   assert.ok((await net.account(o.s.deposit)).lamports > 0n);
-  assert.equal(await textOf(page, '#banner'), 'IS THIS YOUR WALLET?');
-  assert.ok((await textOf(page, '#sentence')).includes(o.wallet.address));
-  assert.equal(await page.locator('#step2').isHidden(), true);
-  assert.equal(await page.locator('#go').isDisabled(), true, 'nothing is chosen');
-  const warnings = (await page.locator('#decide-warnings li').allInnerTexts()).join('\n');
-  const top = async (selector) => (await page.locator(selector).boundingBox()).y;
-  assert.ok((await top('#decide-warnings')) < (await top('#decide-confirm')), 'the exit comes before the choices');
-  assert.ok((await top('#config li:last-child')) < (await top('#decide-warnings')), 'so do the backup address and every limit');
-  assert.ok(warnings.includes(`recovery exit to the backup wallet ${o.backup.address} takes effect at ${new Date(Number(before.recoveryExitAt) * 1000).toISOString()}. If the creator is right, confirm it before then, which cancels the exit`), warnings);
-  assert.ok(warnings.includes("If the backup wallet's key may be stolen, do not reject the creator: that pays the backup wallet too"), warnings);
+  assert.equal(await textOf(page, '#banner'), '⚠ TURN ON YOUR VAULT');
+  assert.equal(await textOf(page, '#sentence'), `Is this the wallet you sent from? ${o.wallet.address}`);
+  assert.ok((await textOf(page, '#consequence')).includes(WRONG_WALLET));
+  assert.equal(await textOf(page, '#go'), 'Turn on your vault');
   const lines = (await page.locator('#config li').allInnerTexts()).join('\n');
-  for (const want of [`Backup wallet: ${o.backup.address}`, /one trade can spend: 0\.01 SOL/, /24 hours: 0\.05 SOL/, /within: 2 minutes/, /none\. This vault can never trade/, `Agent key: ${o.agent}`, /3 days/]) {
+  for (const want of [`Refund key (public address): ${o.s.refundKey}. ${REFUND_KEY}`, /only place.*lose access.*lose the money/, /pproved trades can .*lose money/,
+    /one trade can spend: 0\.01 SOL/, /24 hours: 0\.05 SOL/, /within: 2 minutes/, /none\. This vault can never trade/, `Agent key: ${o.agent}`]) {
     assert.ok(typeof want === 'string' ? lines.includes(want) : want.test(lines), `${want}\n${lines}`);
   }
   assert.match(await textOf(page, '#facts'), /vault program/);
-  await shot(page, 'confirm-undecided');
+  assert.doesNotMatch(await textOf(page, 'main'), /backup|reject|days|cancel/i);
+  // The button needs the word, and the wallet, the limits and the warning come before it.
+  assert.equal(await page.locator('#go').isDisabled(), true);
+  await page.fill('#confirm', 'CONFIRM');
+  assert.equal(await page.locator('#go').isDisabled(), true);
+  await page.fill('#confirm', '');
+  const top = async (selector) => (await page.locator(selector).boundingBox()).y;
+  const order = [await top('#sentence'), await top('#consequence'), await top('#config li:last-child'), await top('#go')];
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  await shot(page, 'turn-on');
 
-  await choose(page, 'reject', 'REJECT');
-  assert.equal(await page.locator('#go').isEnabled(), true);
-  await choose(page, 'confirm');
-  assert.equal(await page.inputValue('#confirm'), '', 'changing the choice clears the typed word');
-  assert.equal(await textOf(page, '#banner'), '⚠ CONFIRM YOUR WALLET');
-  assert.ok((await textOf(page, '#sentence')).startsWith('This is my wallet: ') && (await textOf(page, '#sentence')).includes(o.wallet.address));
-  assert.match(await textOf(page, '#consequence'), /cancels.*recovery exit/);
-  await shot(page, 'confirm');
-  assert.equal(await confirmAndGo(page, 'CONFIRM'), 'done', await textOf(page, 'main'));
-  assert.match(await textOf(page, '#status'), /^Done — confirmed on Solana .*Do not add money yet/);
+  const before = await net.vault(o.s);
+  assert.deepEqual([before.passkeys.length, before.creatorConfirmed, before.destinations], [0, false, []]);
+  const signedAgain = retries.count;
+  assert.equal(await confirmAndGo(page, WORD), 'done', await textOf(page, 'main'));
+  const prompts = (await probe(page)).webauthn.map((w) => w.m);
+  assert.deepEqual(prompts, Array(1 + retries.count - signedAgain).fill('get'), 'one prompt for one tap, and no new passkey is made');
   const after = await net.vault(o.s);
   assert.deepEqual(
-    [after.creatorConfirmed, after.active, after.recoveryExitAt, after.exiting, after.destinations],
-    [true, true, 0n, false, [o.backup.address, o.wallet.address]],
+    [after.passkeys.length, after.creatorConfirmed, after.active, after.exiting, after.creatorWallet, after.destinations],
+    [1, true, true, false, o.wallet.address, [o.wallet.address]],
   );
+  assert.deepEqual(after.passkeys[0].pubkey, passkey.pubkey);
+  const status = await textOf(page, '#status');
+  assert.ok(/^Done — confirmed on Solana .*your vault is on/.test(status) && status.includes(o.wallet.address), status);
+  assert.match(status, /run "agent-vault refund-key" on your computer.*Keep (it|the key) off the agent's computer/);
+  assert.doesNotMatch(status, /backup|\bsafe\b|secure/i);
   await noDeposit(A, o);
-  await shot(page, 'confirm-done');
+  await shot(page, 'turn-on-done');
 });
 
-test('reject: someone else sent first. The other sender is a warning, not a block, and rejecting starts an exit to the backup', async () => {
+test('wrong wallet means stop: the page shows who really sent first, says to stop, and offers no reject, exit or refund', async () => {
   const o = vaults.sniped;
   const { page } = A;
   A.shown.length = 0;
-  assert.equal(await open(page, await kitLink(o, 'confirm')), 'ready', await textOf(page, 'main'));
-  assert.ok((await textOf(page, '#sentence')).includes(o.sniper.address));
-  const warnings = await textOf(page, '#decide-warnings');
-  assert.ok(/WARNING: .*also sent/.test(warnings) && warnings.includes(o.wallet.address), warnings);
-  await choose(page, 'confirm', 'CONFIRM');
-  assert.equal(await page.locator('#go').isEnabled(), true, 'it only warns');
-  await choose(page, 'reject');
-  assert.equal(await textOf(page, '#banner'), '⚠ REJECT THIS WALLET');
-  assert.ok((await textOf(page, '#sentence')).startsWith('This is not my wallet: '));
-  const consequence = await textOf(page, '#consequence');
-  assert.ok(/exit to your backup wallet/.test(consequence) && consequence.includes(o.backup.address) && /cannot be undone/.test(consequence), consequence);
-  const rejecting = await textOf(page, '#warnings');
-  assert.match(rejecting, /If the backup wallet's key may be stolen, do not reject/);
-  assert.ok(rejecting.includes(`this page has not seen the backup wallet (${o.backup.address}) pass a test`), rejecting);
-  await shot(page, 'reject');
-  assert.equal(await confirmAndGo(page, 'REJECT'), 'done', await textOf(page, 'main'));
-  assert.match(await textOf(page, '#status'), /^Done — confirmed on Solana .*exit to your backup wallet/);
-  const v = await net.vault(o.s);
-  assert.deepEqual([v.creatorConfirmed, v.exiting, v.exitDestination, v.destinations], [false, true, o.backup.address, [o.backup.address]]);
-  await noDeposit(A, o);
-
-  // The link to the approval page leads to sending the money on, with the same warning.
-  await Promise.all([page.waitForEvent('load'), page.click('#after a')]);
-  assert.equal(await waitState(page, ['ready', 'error', 'failed']), 'ready');
-  assert.ok((await textOf(page, '#overview')).includes(`this page has not seen the backup wallet (${o.backup.address}) pass a test`));
-  assert.match(await textOf(page, '#ov-status'), /INACTIVE for good/);
-  const overview = await textOf(page, '#overview');
-  assert.match(overview, /the wallet that sent first can no longer be confirmed/);
-  assert.doesNotMatch(overview, /Confirming.*cancels it|until you confirm/);
-  assert.equal(await page.locator('#sweep').isEnabled(), true, 'it never blocks an exit');
-  const url = withParams(`${ORIGIN_A}/setup/`, { do: 'check', setup: o.text, from: '0', rpc: RPC });
-  await net.finalized(await pay(net.payer, net.key('later').address));
-  assert.match(await refused(url, 'check-stop'), new RegExp(`exit to ${o.backup.address} is in effect`));
-  await noDeposit(A, o);
-});
-
-test('[simulated: slow endpoint answers] the choice cannot change once the passkey button is tapped', async () => {
-  const o = vaults.switched;
-  const { page } = A;
-  assert.equal(await open(page, await kitLink(o, 'confirm', { rpc: PROXY })), 'ready');
-  await choose(page, 'reject');
-  await choose(page, 'confirm', 'CONFIRM');
-  let tried = null;
-  tamper.call = async (method, params, forward) => {
-    if (method === 'sendTransaction') {
-      await page.evaluate(() => document.getElementById('decide-reject').click());
-      tried = await page.evaluate(() => [document.getElementById('decide-confirm').checked, document.getElementById('banner').textContent]);
-    }
-    return forward();
-  };
-  try {
-    await page.click('#go');
-    assert.equal(await waitState(page, ['done', 'not-done', 'unknown', 'failed', 'changed', 'retry']), 'done', await textOf(page, '#status'));
-  } finally {
-    tamper.call = null;
+  const url = await kitLink(o, 'confirm');
+  for (const [action, state, allowed] of [['confirm', 'ready', ['confirm', 'go']], ['check', 'check-opened', ['check-next', 'check-reload']]]) {
+    assert.equal(await open(page, withParams(url, { do: action })), state, await textOf(page, 'main'));
+    const words = await textOf(page, 'main');
+    assert.ok(words.includes('Is this the wallet you sent from?') && words.includes(o.sniper.address), words);
+    assert.ok(words.includes(WRONG_WALLET), words);
+    // The other sender is a warning. It blocks nothing.
+    assert.ok(/WARNING: [^\n]*also sent/.test(words) && words.includes(o.wallet.address), words);
+    assert.doesNotMatch(words, /reject|backup|take (it|the money) back|agent-vault close/i);
+    assert.deepEqual(await controls(page), allowed);
   }
-  assert.deepEqual(tried, [true, '⚠ CONFIRM YOUR WALLET']);
-  assert.match(await textOf(page, '#status'), /you confirmed/);
-  assert.equal((await net.vault(o.s)).creatorConfirmed, true);
+  await noDeposit(A, o);
+  await shot(page, 'wrong-wallet');
+  const v = await net.vault(o.s);
+  assert.deepEqual([v.creatorConfirmed, v.exiting, v.passkeys.length], [false, false, 0]);
 });
 
 // ---------------------------------------------------------------- a refresh from before the tap
@@ -644,7 +660,6 @@ const screenOf = (page) => page.evaluate(() => ({
   after: document.getElementById('after').textContent,
   error: document.getElementById('error-text').textContent,
   button: document.getElementById('go').disabled,
-  choices: [...document.querySelectorAll('#choose input')].map((x) => [x.id, x.checked, x.disabled]),
 }));
 /**
  * Starts a refresh, and holds one of its calls. `release()` lets that call go
@@ -698,12 +713,11 @@ async function cancelOnce(page) {
   });
 }
 
-for (const [name, decision, how] of [['heldSlow', 'confirm', 'slow answer'], ['heldTimeout', 'confirm', 'timeout'], ['heldReject', 'reject', 'slow answer']]) {
-  test(`[simulated: one call of a refresh is held] ${decision}: a refresh from before the tap (${how}) never changes "Done"`, async () => {
+for (const [name, how] of [['heldSlow', 'slow answer'], ['heldTimeout', 'timeout']]) {
+  test(`[simulated: one call of a refresh is held] a refresh from before the tap (${how}) never changes "Done"`, async () => {
     const o = vaults[name];
     const { page } = A;
-    assert.equal(await open(page, await kitLink(o, 'confirm', { rpc: PROXY })), 'ready');
-    await choose(page, decision, decision.toUpperCase());
+    await readyToTap(o, { rpc: PROXY });
     try {
       const held = await heldRefresh(page);
       assert.equal(await page.locator('#go').isEnabled(), true);
@@ -716,15 +730,14 @@ for (const [name, decision, how] of [['heldSlow', 'confirm', 'slow answer'], ['h
       tamper.call = null;
     }
     const v = await net.vault(o.s);
-    assert.deepEqual([v.creatorConfirmed, v.exiting], decision === 'confirm' ? [true, false] : [false, true], 'it really landed');
+    assert.deepEqual([v.creatorConfirmed, v.creatorWallet], [true, o.wallet.address], 'it really landed');
   });
 }
 
 for (const how of ['slow answer', 'timeout']) {
   test(`[simulated: one call of a refresh is held, and the transaction never reaches Solana] a refresh from before the tap (${how}) never changes "Unknown" or its warning`, async () => {
     const { page } = A;
-    assert.equal(await open(page, await kitLink(vaults.notSent, 'confirm', { rpc: PROXY })), 'ready');
-    await choose(page, 'confirm', 'CONFIRM');
+    await readyToTap(vaults.notSent, { rpc: PROXY });
     try {
       const held = await heldRefresh(page, (method, forward) => {
         if (method === 'sendTransaction') throw new Error('cut');
@@ -736,12 +749,6 @@ for (const how of ['slow answer', 'timeout']) {
       assert.match(before.status, /^Unknown — could not confirm\..*do not sign again before then/);
       assert.deepEqual(after, before);
       assert.equal(await page.locator('#check-again').isEnabled(), true);
-      // The choice stays locked while the result is unknown.
-      await tapWithMouse(page, 'decide-reject');
-      await page.focus('#decide-confirm');
-      await page.keyboard.press('ArrowDown');
-      assert.deepEqual(await screenOf(page), before);
-      assert.deepEqual(before.choices, [['decide-confirm', true, true], ['decide-reject', false, true]]);
     } finally {
       tamper.call = null;
     }
@@ -775,7 +782,7 @@ async function heldThenCancelled(page) {
   return held;
 }
 
-test('[simulated: one call of a refresh is held, and the prompt is cancelled] an old refresh that then fails changes nothing and starts no retry, the choice unlocks, and a new refresh works', async () => {
+test('[simulated: one call of a refresh is held, and the prompt is cancelled] an old refresh that then fails changes nothing and starts no retry, and a new refresh works', async () => {
   const { page } = A;
   await readyToTap(vaults.cancelled, { rpc: PROXY });
   try {
@@ -787,9 +794,6 @@ test('[simulated: one call of a refresh is held, and the prompt is cancelled] an
     await sleep(12_000); // a retry would come after 10 seconds
     assert.equal(held.calls.length, calls, 'no retry was started');
 
-    await choose(page, 'reject', 'REJECT');
-    assert.equal(await textOf(page, '#banner'), '⚠ REJECT THIS WALLET');
-    await choose(page, 'confirm', 'CONFIRM');
     await focus(page);
     await page.waitForFunction(() => document.getElementById('status').textContent === '');
     assert.equal(await page.locator('#go').isEnabled(), true);
@@ -800,10 +804,11 @@ test('[simulated: one call of a refresh is held, and the prompt is cancelled] an
 
 test('[simulated: one call of a refresh is held, and the prompt is cancelled] an old refresh that then finds a change does not stop the page, and a new one does', async () => {
   const { page } = A;
-  await readyToTap(vaults.cancelled, { rpc: PROXY });
+  await readyToTap(vaults.changesHeld, {}, twin); // first, because the held call only waits for 15 seconds
+  await readyToTap(vaults.changesHeld, { rpc: PROXY });
   try {
     const held = await heldThenCancelled(page);
-    await startExit(vaults.cancelled);
+    assert.equal(await confirmAndGo(twin.page, null), 'done', await textOf(twin.page, 'main'));
     const { before, after } = await endOld(page, held, 'slow answer');
     assert.deepEqual(after, before);
     await focus(page);
@@ -813,7 +818,7 @@ test('[simulated: one call of a refresh is held, and the prompt is cancelled] an
   }
 });
 
-test('[simulated: a held call, and a size limit that is too small] after "tap again", the choice unlocks, old refreshes stay ignored, and new ones work', async () => {
+test('[simulated: a held call, and a size limit that is too small] after "tap again", the button turns on again, old refreshes stay ignored, and new ones work', async () => {
   const { page } = A;
   await page.route('**/setup/chain.js', async (route) => {
     const response = await route.fetch();
@@ -830,8 +835,7 @@ test('[simulated: a held call, and a size limit that is too small] after "tap ag
     assert.match(before.status, /Nothing was sent\. Tap again/);
     assert.deepEqual(after, before);
     assert.ok(!held.calls.some(([m]) => m === 'sendTransaction'));
-    await choose(page, 'reject', 'REJECT');
-    assert.equal(await textOf(page, '#banner'), '⚠ REJECT THIS WALLET');
+    assert.equal(await page.locator('#go').isEnabled(), true);
     await focus(page);
     await page.waitForFunction(() => document.getElementById('status').textContent === '');
     assert.equal(await page.locator('#go').isEnabled(), true);
@@ -841,7 +845,7 @@ test('[simulated: a held call, and a size limit that is too small] after "tap ag
   }
 });
 
-// ---------------------------------------------------------------- the check, before a decision is final
+// ---------------------------------------------------------------- the check, before a change is final
 
 /** The page's finalized reads of this vault stay as they were first seen, so nothing newer is final for the page. */
 function holdFinal(o) {
@@ -857,58 +861,62 @@ function holdFinal(o) {
     return V.decodeVault(new Uint8Array(Buffer.from(vault.data[0], 'base64')));
   };
 }
-/** The page says only that something is not final. It claims no decision either way, and offers nothing. */
+/** The page says only that something is not final. It never says whether the vault is on or closed, and offers nothing. */
 async function onlyCautious(page) {
   const words = await textOf(page, '#check');
   assert.match(words, /has changed on Solana, but is not final yet/);
-  assert.doesNotMatch(words, /have not decided|Everything on Solana matches|confirm it before then|passkey confirmed|Decide with your passkey/);
-  assert.equal(await page.locator('#check-next, #hello, #check [data-result="ok"]').count(), 0);
+  assert.doesNotMatch(words, /not on yet|Everything on Solana matches|vault is on[.,]|passkey confirmed|is closed for good|Is this the wallet|agent-vault/);
+  assert.equal(await page.locator('#check-next, #check [data-result="ok"]').count(), 0);
   for (const href of await page.locator('#check a').evaluateAll((list) => list.map((a) => a.href))) assert.doesNotMatch(href, /do=confirm/);
-  await cannotDecide(page);
+  await cannotTurnOn(page);
 }
 
-for (const [name, decision] of [['earlyConfirm', 'confirm'], ['earlyReject', 'reject']]) {
-  test(`[simulated: the endpoint's finalized answers are held back] the check right after ${decision} says a change is not final, never that nothing was decided`, async () => {
-    const o = vaults[name];
-    const { page } = A;
-    const url = await kitLink(o, 'confirm', { rpc: PROXY });
-    const checkUrl = withParams(url, { do: 'check' });
-    const finalized = holdFinal(o);
-    try {
-      assert.equal(await open(page, url), 'ready');
-      await choose(page, decision);
-      assert.equal(await confirmAndGo(page, decision.toUpperCase()), 'done', await textOf(page, 'main'));
-      const landed = await page.evaluate(() => document.body.dataset.tx);
-      const newest = await net.vault(o.s);
-      assert.deepEqual([newest.creatorConfirmed, newest.exiting], decision === 'confirm' ? [true, false] : [false, true], 'the decision landed');
+test('[simulated: the endpoint\'s finalized answers are held back] until a change is final, the check says so, never that the vault is not on yet or still on', async () => {
+  const o = vaults.earlyTurnOn;
+  const { page } = A;
+  const url = await kitLink(o, 'confirm', { rpc: PROXY });
+  const checkUrl = withParams(url, { do: 'check' });
+  const notFinal = ['check-changing', 'check-opened', 'check-confirmed', 'check-closed', 'check-waiting', 'check-stop', 'failed', 'error'];
+  try {
+    let finalized = holdFinal(o);
+    assert.equal(await open(page, url), 'ready');
+    assert.equal(await confirmAndGo(page, WORD), 'done', await textOf(page, 'main'));
+    let landed = await page.evaluate(() => document.body.dataset.tx);
+    assert.equal((await net.vault(o.s)).creatorConfirmed, true, 'it landed');
+    await Promise.all([page.waitForEvent('load'), page.click('#after a')]); // "Next: check the vault"
+    assert.equal(await waitState(page, notFinal), 'check-changing');
+    const then = finalized();
+    assert.deepEqual([then.creatorConfirmed, then.passkeys.length, then.exiting], [false, 0, false], 'for the page, it was not final');
+    await onlyCautious(page);
+    await noDeposit(A, o);
 
-      if (decision === 'confirm') {
-        await Promise.all([page.waitForEvent('load'), page.click('#after a')]); // "Next: check the vault..."
-        assert.equal(await waitState(page, ['check-changing', 'check-opened', 'check-confirmed', 'check-waiting', 'check-stop', 'failed', 'error']), 'check-changing');
-      } else {
-        assert.equal(await open(page, checkUrl), 'check-changing');
-      }
-      const then = finalized();
-      assert.deepEqual([then.creatorConfirmed, then.passkeys.length, then.exiting], [false, 0, false], 'for the page, it was not final');
+    // Opening the link again is refused too. A transaction was sent, so it must not say otherwise.
+    const why = await refused(url, 'changed');
+    assert.match(why, /has changed on Solana, but is not final yet.*Do not decide again/);
+    assert.doesNotMatch(why, /Nothing was sent/);
+
+    tamper.call = null;
+    await net.finalized(landed);
+    assert.equal(await open(page, checkUrl), 'check-confirmed');
+
+    // The same for closing it.
+    finalized = holdFinal(o);
+    assert.equal(await open(page, checkUrl), 'check-confirmed');
+    landed = await close(o, readKeyFile(o.refundKeyFile));
+    for (const link of [checkUrl, url]) {
+      assert.equal(await open(page, link), 'check-changing');
+      assert.equal(finalized().exiting, false);
       await onlyCautious(page);
-      await noDeposit(A, o);
-
-      // Opening the decision link again is refused too. A decision was sent, so it must not say otherwise.
-      const why = await refused(url, 'changed');
-      assert.match(why, /has changed on Solana, but is not final yet.*Do not decide again/);
-      assert.doesNotMatch(why, /Nothing was sent/);
-
-      tamper.call = null;
-      await net.finalized(landed);
-      assert.equal(await open(page, checkUrl), decision === 'confirm' ? 'check-confirmed' : 'check-stop');
-      assert.equal(await page.locator('#hello-start:enabled').count(), decision === 'confirm' ? 1 : 0);
-    } finally {
-      tamper.call = null;
     }
-  });
-}
+    tamper.call = null;
+    await net.finalized(landed);
+    assert.equal(await open(page, checkUrl), 'check-closed');
+  } finally {
+    tamper.call = null;
+  }
+});
 
-test('[simulated: the newest account is wrong or unreadable] the check never says that nothing was decided, and offers no decision', async () => {
+test('[simulated: the newest account is wrong or unreadable] the check never says that the vault is not on yet, and does not offer to turn it on', async () => {
   const o = vaults.notSent;
   const { page } = A;
   const url = withParams(await kitLink(o, 'confirm', { rpc: PROXY }), { do: 'check' });
@@ -933,8 +941,8 @@ test('[simulated: the newest account is wrong or unreadable] the check never say
       tamper.call = newest(change);
       assert.equal(await open(page, url), state);
       assert.match(await textOf(page, '#error-text'), why);
-      assert.doesNotMatch(await textOf(page, 'main'), /have not decided|Decide with your passkey/);
-      assert.equal(await page.locator('#check-next:visible, #hello').count(), 0);
+      assert.doesNotMatch(await textOf(page, 'main'), /not on yet|Is this the wallet/);
+      assert.equal(await page.locator('#check-next:visible').count(), 0);
     }
   } finally {
     tamper.call = null;
@@ -954,42 +962,54 @@ async function tapWithMouse(page, id) {
   }
 }
 
-for (const [name, how] of [['exitByMouse', 'mouse'], ['exitByKeyboard', 'keyboard']]) {
-  test(`[simulated: the reply to the send is held] exit: after the send, the ${how} cannot change the destination, and the result is for the one that was signed`, async () => {
-    const o = vaults[name];
-    const { page } = A;
-    await readyToTap(o);
-    assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, 'main')); // the word is already typed
+/** A `create_vault` vault with two destinations and a recovery key, so its exit screen has a choice. */
+async function olderVault() {
+  const recovery = await env.keypair();
+  return { recovery, ...(await createVault(A, { passkeys: [passkey], recovery: recovery.address })) };
+}
+/** Opens its exit screen, through the proxy, with the second destination chosen. */
+async function exitScreen(o) {
+  const { page } = A;
+  assert.equal(await open(page, link(PORT_A, { do: 'exit', rpc: PROXY, vault: o.vault, fee: fee.b58 })), 'ready');
+  const ids = Object.fromEntries(await page.locator('#choose input').evaluateAll((list) => list.map((x) => [x.value, x.id])));
+  const [signedId, otherId] = [ids[o.destination2.address], ids[o.destination.address]];
+  assert.ok(signedId && otherId, JSON.stringify(ids));
+  await page.check(`#${signedId}`);
+  await page.fill('#confirm', 'EXIT');
+  return { signedId, otherId };
+}
+async function tryToChange(page, how, { signedId, otherId }) {
+  if (how === 'mouse') return tapWithMouse(page, otherId);
+  await page.focus(`#${signedId}`);
+  for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'Space']) {
+    await page.keyboard.press(key);
+    if (await page.locator(`#${otherId}`).isChecked()) break; // a change that another key could undo
+  }
+  await page.focus(`#${otherId}`);
+  await page.keyboard.press('Space');
+}
+const chosen = (page) => page.locator('#choose input').evaluateAll((list) => list.filter((x) => x.checked).map((x) => x.id));
 
-    assert.equal(await open(page, link(PORT_A, { do: 'exit', rpc: PROXY, vault: o.s.vault, fee: fee.b58 })), 'ready');
-    const ids = await page.locator('#choose input').evaluateAll((list) => list.map((x) => [x.value, x.id]));
-    const { [o.wallet.address]: signedId, [o.backup.address]: otherId } = Object.fromEntries(ids);
-    assert.ok(signedId && otherId, JSON.stringify(ids));
+for (const how of ['mouse', 'keyboard']) {
+  test(`[simulated: the reply to the send is held] exit: after the send, the ${how} cannot change the destination, and the result is for the one that was signed`, async () => {
+    const o = await olderVault();
+    const { page } = A;
+    const ids = await exitScreen(o);
 
     // A cancelled prompt unlocks the choice. Both destinations can be chosen again.
-    await page.check(`#${otherId}`);
-    await page.fill('#confirm', 'EXIT');
+    await page.check(`#${ids.otherId}`);
     await cancelOnce(page);
     await page.click('#go');
     await page.waitForFunction(() => /^You cancelled/.test(document.getElementById('status').textContent));
-    await page.check(`#${signedId}`);
-    assert.ok((await textOf(page, '#sentence')).includes(o.wallet.address));
+    await page.check(`#${ids.signedId}`);
+    assert.ok((await textOf(page, '#sentence')).includes(o.destination2.address));
 
     let tried = false;
     tamper.call = async (method, params, forward) => {
       const result = await forward();
       if (method === 'sendTransaction') {
         // Solana has it, and the page has not read the result yet.
-        if (how === 'mouse') await tapWithMouse(page, otherId);
-        else {
-          await page.focus(`#${signedId}`);
-          for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'Space']) {
-            await page.keyboard.press(key);
-            if (await page.locator(`#${otherId}`).isChecked()) break; // a change that another key could undo
-          }
-          await page.focus(`#${otherId}`);
-          await page.keyboard.press('Space');
-        }
+        await tryToChange(page, how, ids);
         tried = true;
       }
       return result;
@@ -998,20 +1018,83 @@ for (const [name, how] of [['exitByMouse', 'mouse'], ['exitByKeyboard', 'keyboar
       assert.equal(await page.locator('#go').isEnabled(), true);
       await page.click('#go');
       const state = await waitState(page, ['done', 'not-done', 'unknown', 'failed', 'changed', 'retry']);
-      assert.equal((await net.vault(o.s)).exitDestination, o.wallet.address, 'Solana has the signed destination');
+      assert.equal(env.vault(o.vault).exitDestination, o.destination2.address, 'Solana has the signed destination');
       assert.equal(state, 'done', await textOf(page, '#status'));
     } finally {
       tamper.call = null;
     }
     assert.ok(tried);
-    assert.ok((await textOf(page, '#status')).includes(`an exit is in effect, to wallet ${o.wallet.address}`));
-    assert.ok((await textOf(page, '#sentence')).includes(o.wallet.address));
+    assert.ok((await textOf(page, '#status')).includes(`an exit is in effect, to wallet ${o.destination2.address}`));
+    assert.ok((await textOf(page, '#sentence')).includes(o.destination2.address));
     // It stays locked once it is done.
-    await tapWithMouse(page, otherId);
-    assert.deepEqual(await page.locator('#choose input').evaluateAll((list) => list.filter((x) => x.checked).map((x) => x.id)), [signedId]);
+    await tapWithMouse(page, ids.otherId);
+    assert.deepEqual(await chosen(page), [ids.signedId]);
     assert.equal(await page.locator('#choose input:enabled').count(), 0);
   });
 }
+
+test('[simulated: a size limit that is too small, then a transaction that never reaches Solana] exit: "tap again" unlocks the choice, and while the result is unknown it stays locked', async () => {
+  const o = await olderVault();
+  const { page } = A;
+  await page.route('**/chain.js', async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    assert.ok(body.includes('export const MAX_TX_BYTES = 1232;'));
+    await route.fulfill({ response, body: body.replace('export const MAX_TX_BYTES = 1232;', 'export const MAX_TX_BYTES = 100;') });
+  });
+  try {
+    const ids = await exitScreen(o);
+    await page.click('#go');
+    assert.equal(await waitState(page, ['retry', 'done', 'not-done', 'unknown', 'failed', 'changed']), 'retry');
+    await page.check(`#${ids.otherId}`);
+    assert.ok((await textOf(page, '#sentence')).includes(o.destination.address));
+  } finally {
+    await page.unroute('**/chain.js');
+  }
+  const ids = await exitScreen(o);
+  tamper.call = async (method, params, forward) => {
+    if (method === 'sendTransaction') throw new Error('cut');
+    return forward();
+  };
+  try {
+    await page.click('#go');
+    assert.equal(await waitState(page, ['done', 'not-done', 'unknown', 'failed', 'changed', 'retry']), 'unknown');
+    for (const how of ['mouse', 'keyboard']) await tryToChange(page, how, ids);
+    assert.deepEqual(await chosen(page), [ids.signedId]);
+    assert.equal(await page.locator('#choose input:enabled').count(), 0);
+    assert.match(await textOf(page, '#status'), /^Unknown/);
+  } finally {
+    tamper.call = null;
+  }
+  assert.equal(env.vault(o.vault).exiting, false);
+});
+
+test('older vaults keep their recovery screens: create_vault vaults still show the recovery key\'s powers and delay, and a passkey can cancel its exit', async () => {
+  const o = await olderVault();
+  const { page } = A;
+  const at = (params) => link(PORT_A, { rpc: RPC, vault: o.vault, fee: fee.b58, ...params });
+  await env.ok([I.startRecoveryExit({ programId: PROGRAM_ID, recovery: o.recovery.address, vault: o.vault, destination: o.destination.address })], [o.recovery]);
+  assert.equal(await open(page, at({ do: 'overview' })), 'ready');
+  assert.match(await textOf(page, '#ov-status'), new RegExp(`WARNING: the recovery key started an exit to wallet ${o.destination.address}, taking effect at .*A passkey enrolled before it started can cancel it`));
+  const overview = await textOf(page, '#overview');
+  assert.ok(overview.includes(`Recovery key: ${o.recovery.address}. It can start an exit to an enrolled destination that takes effect 3 days later unless a passkey cancels it; it can lock the vault down`), overview);
+  assert.match(overview, /Settings changes wait 24 hours; a recovery-key exit waits 3 days/);
+  assert.match(overview, /Pending settings changes\s+No settings changes are pending/);
+  assert.doesNotMatch(overview, /refund key|source wallet|agent-vault/i);
+
+  assert.equal(await open(page, at({ do: 'cancelrecovery' })), 'ready');
+  assert.match(await textOf(page, '#sentence'), /^Cancel what the recovery key started/);
+  assert.equal(await confirmAndGo(page, 'CANCEL'), 'done', await textOf(page, '#status'));
+  assert.deepEqual([env.vault(o.vault).recoveryExitAt, env.vault(o.vault).exiting], [0n, false]);
+
+  // Its other screens are the older ones too, even once it exits with two destinations.
+  assert.equal(await open(page, at({ do: 'exit', to: o.destination.address })), 'ready');
+  assert.doesNotMatch(await textOf(page, 'main'), NOT_YOURS);
+  assert.equal(await confirmAndGo(page, 'EXIT'), 'done');
+  assert.doesNotMatch(await textOf(page, 'main'), /closed for good|agent-vault/);
+  assert.equal(await open(page, at({ do: 'exit' })), 'ready', 'the exit can still be switched');
+  assert.match(await textOf(page, '#banner'), /EXIT: CHANGE DESTINATION/);
+});
 
 // ---------------------------------------------------------------- a lost reply
 
@@ -1019,7 +1102,6 @@ test('[simulated: the reply is lost and the endpoint goes down] the result is "u
   const o = vaults.lost;
   const { page } = A;
   assert.equal(await open(page, await kitLink(o, 'confirm', { rpc: PROXY })), 'ready');
-  await choose(page, 'confirm');
   let lost = false;
   tamper.call = async (method, params, forward) => {
     if (method === 'sendTransaction') {
@@ -1030,7 +1112,7 @@ test('[simulated: the reply is lost and the endpoint goes down] the result is "u
     return forward();
   };
   try {
-    assert.equal(await confirmAndGo(page, 'CONFIRM'), 'unknown');
+    assert.equal(await confirmAndGo(page, WORD), 'unknown');
     const status = await textOf(page, '#status');
     assert.match(status, /^Unknown — could not confirm\./);
     assert.doesNotMatch(status, /Done|Not done/);
@@ -1046,253 +1128,172 @@ test('[simulated: the reply is lost and the endpoint goes down] the result is "u
   await noDeposit(A, o);
 });
 
-// ---------------------------------------------------------------- the backup test
+// ---------------------------------------------------------------- once it is on
 
-const helloIs = (page, kinds, timeout = 90_000) =>
-  page.waitForFunction((want) => want.includes(document.getElementById('hello')?.dataset.hello), kinds, { timeout }).then(() => page.locator('#hello').getAttribute('data-hello'));
-/** The exact lamports of the amount on the screen. */
-async function shownAmount(page) {
-  const [, whole, fraction] = /^(\d+)\.(\d{1,9}) SOL$/.exec(await textOf(page, '#hello-amount'));
-  return BigInt(whole) * 1_000_000_000n + BigInt(fraction.padEnd(9, '0'));
-}
-/** Opens the check link of the confirmed vault, and starts a test. */
-async function startTest(d = A, url = null) {
-  url ??= await kitLink(vaults.main, 'check', { feeSecret: null });
-  assert.equal(await open(d.page, url), 'check-confirmed', await textOf(d.page, 'main'));
-  await d.page.click('#hello-start');
-  assert.equal(await helloIs(d.page, ['waiting', 'stopped', 'failed']), 'waiting', await textOf(d.page, '#hello'));
-  return shownAmount(d.page);
-}
-
-test('check: it needs no passkey, and offers the backup test only for a confirmed vault', async () => {
+test('check: it needs no passkey, leads to turning on the vault, and once it is on says what to do about the refund key', async () => {
   const { page } = A;
-  const confirmLink = await kitLink(vaults.open, 'confirm');
-  assert.equal(await open(page, withParams(confirmLink, { do: 'check' })), 'check-opened');
-  assert.ok((await textOf(page, '#check')).includes(vaults.open.wallet.address) && (await textOf(page, '#check')).includes(vaults.open.backup.address));
-  assert.equal(await page.locator('#hello').count(), 0);
-  await cannotDecide(page);
-  await noDeposit(A, vaults.open);
-  // It leads to the decision. A confirmed vault leads to the check instead.
+  const o = vaults.open;
+  assert.equal(await open(page, withParams(await kitLink(o, 'confirm'), { do: 'check' })), 'check-opened');
+  const words = await textOf(page, '#check');
+  assert.ok(words.includes(o.wallet.address) && words.includes(o.s.refundKey), words);
+  assert.match(words, /The vault is not on yet/);
+  assert.ok(words.includes(`${REFUND_KEY} It does not work until the vault is on.`), words);
+  assert.doesNotMatch(words, /backup|recovery|days/i);
+  await noDeposit(A, o);
   await Promise.all([page.waitForEvent('load'), page.click('#check-next')]);
   assert.equal(await waitState(page, ['ready', 'error', 'failed']), 'ready');
 
-  await net.finalized(await pay(net.payer, net.key('later').address)); // the confirmation is final
+  await net.finalized(await pay(net.payer, net.key('later').address)); // turning it on is final
   const before = await signCounts(A);
-  const url = await kitLink(vaults.main, 'check');
+  const main = vaults.main;
+  const url = await kitLink(main, 'check');
   for (const action of ['check', 'confirm']) {
     assert.equal(await open(page, withParams(url, { do: action })), 'check-confirmed');
-    await cannotDecide(page);
-    assert.equal(await page.locator('#hello-start:enabled').count(), action === 'check' ? 1 : 0);
+    assert.deepEqual(await controls(page), ['check-reload'], 'it only reads');
+    const on = await textOf(page, '#check');
+    assert.ok(on.includes(main.wallet.address) && on.includes(`${main.s.refundKey}. ${REFUND_KEY}`), on);
+    assert.match(on, /run "agent-vault refund-key" on your computer.*Keep (it|the key) off the agent's computer/);
+    assert.match(on, NOT_YOURS);
+    assert.doesNotMatch(on, /backup|recovery|days|agent-vault close|\bsafe\b|secure|audited/i);
   }
   assert.deepEqual(await signCounts(A), before);
   // The kit's links now lead here, and no link leads to the older setup flow.
   for (const href of await page.locator('a').evaluateAll((list) => list.map((a) => a.href))) assert.doesNotMatch(href, /do=setup|cfg=/);
+  await noDeposit(A, main);
+  await shot(page, 'check-on');
 });
 
-test('hello: green only for the saved backup, at the real address; a copy that comes later changes nothing', async () => {
-  const o = vaults.main;
+const atVault = (o, params) => link(PORT_A, { rpc: RPC, vault: o.s.vault, fee: fee.b58, ...params });
+const CHANGE = { do: 'change', kind: V.CHANGE.addDestination, data: V.base64urlEncode(new Uint8Array(32).fill(7)) };
+
+test('the approval page: before a vault is on it takes no action, and afterwards it has no recovery, changes or delays', async () => {
   const { page } = A;
-  A.sent.length = 0;
-  A.shown.length = 0;
-  const copier = await net.wallet('copier');
-  const amount = await startTest();
-  assert.ok(amount >= V.MIN_HELLO && amount < 2n * V.MIN_HELLO, String(amount));
-  const words = await textOf(page, '#hello');
-  assert.ok(words.includes(o.backup.address), words);
-  assert.match(words, /deposit address you saved from your kit/);
-  assert.match(words, /Send SOL only\. Any other token sent to that address gets stuck\./);
-  assert.equal(await page.locator('#check-reload').isVisible(), false, 'nothing here reloads the page by mistake during a test');
-  assert.ok(await page.locator('#check p.warn', { hasText: 'the vault program is not locked' }).isVisible());
-  await noDeposit(A, o);
-  await shot(page, 'hello-waiting');
-
-  // Sent to a false address, it never turns green. Nor does the wrong amount.
-  await pay(o.backup, net.key('false address').address, amount);
-  await net.finalized(await pay(o.backup, o.s.deposit, amount - 1n));
-  await sleep(12_000);
-  assert.equal(await page.locator('#hello').getAttribute('data-hello'), 'waiting');
-
-  await pay(o.backup, o.s.deposit, amount);
-  await net.send([I.sweepIn({ programId: PROGRAM_ID, setup: o.s.bytes })], net.payer); // someone sweeps it in between
-  await pay(copier, o.s.deposit, amount); // and a copy lands before the page has seen either
-  assert.equal(await helloIs(page, ['passed', 'stopped', 'failed']), 'passed', await textOf(page, '#hello'));
-  const passed = await textOf(page, '#hello-result');
-  assert.match(passed, /can send/);
-  assert.match(passed, /does not show that your kit or your computer is honest/);
-  assert.doesNotMatch(passed, /\bsafe\b|secure|audited/i);
-  await net.finalized(await pay(copier, o.s.deposit, amount));
-  await sleep(12_000);
-  assert.equal(await page.locator('#hello').getAttribute('data-hello'), 'passed', 'another copy changes nothing');
-  await noDeposit(A, o);
-  await shot(page, 'hello-passed');
-
-  // The amount was only ever on the screen.
-  const sol = `${amount / 1_000_000_000n}.${String(amount % 1_000_000_000n).padStart(9, '0').replace(/0+$/, '')}`;
-  for (const text of [...A.sent, page.url()]) assert.ok(!text.includes(String(amount)) && !text.includes(sol), text.slice(0, 200));
-  const stored = JSON.stringify(await A.context.storageState({ indexedDB: true })) + await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, history.state]));
-  assert.ok(!stored.includes(String(amount)) && !stored.includes(sol));
-});
-
-test('hello: another wallet first means stop, and the real one coming later does not change that', async () => {
-  const o = vaults.main;
-  const { page } = A;
-  const other = await net.wallet('wrong wallet');
-  const amount = await startTest();
-  await pay(other, o.s.deposit, amount);
-  await sleep(1_000);
-  await pay(o.backup, o.s.deposit, amount);
-  assert.equal(await helloIs(page, ['passed', 'stopped', 'failed']), 'stopped');
-  const words = await textOf(page, '#hello-result');
-  assert.match(words, /Do not add money/);
-  assert.ok(words.includes(other.address), 'the whole address');
-  await sleep(12_000);
-  assert.equal(await page.locator('#hello').getAttribute('data-hello'), 'stopped');
-  await noDeposit(A, o);
-  await shot(page, 'hello-stopped');
-});
-
-test('hello: a reload starts a new test with a new amount, and the old amount no longer counts', async () => {
-  const o = vaults.main;
-  const { page } = A;
-  const first = await startTest();
-  const url = page.url();
-  await page.reload();
-  assert.equal(await waitState(page, ['check-confirmed', 'check-waiting', 'check-stop', 'failed']), 'check-confirmed');
-  assert.equal(page.url(), url);
-  assert.equal(await page.locator('#hello-amount').count(), 0, 'the old amount is gone');
-  await page.click('#hello-start');
-  assert.equal(await helloIs(page, ['waiting', 'stopped', 'failed']), 'waiting');
-  const second = await shownAmount(page);
-  assert.notEqual(second, first);
-  await net.finalized(await pay(o.backup, o.s.deposit, first));
-  await sleep(12_000);
-  assert.equal(await page.locator('#hello').getAttribute('data-hello'), 'waiting');
-  await pay(o.backup, o.s.deposit, second);
-  assert.equal(await helloIs(page, ['passed', 'stopped', 'failed']), 'passed');
-});
-
-test('[simulated: the random number] hello: the same amount sent before the test began never counts, even if it was not final yet', async () => {
-  const o = vaults.main;
-  const d = await ownerDevice();
-  await d.context.addInitScript(() => {
-    const real = crypto.getRandomValues.bind(crypto);
-    crypto.getRandomValues = (a) => (a.length === 8 ? a.fill(0).fill(57, 0, 2) : real(a));
-  });
-  const amount = V.MIN_HELLO + 57n + 57n * 256n;
-  const url = await kitLink(vaults.main, 'check', { feeSecret: null });
-  const other = await net.wallet('earlier wallet');
-  await net.finalized(await pay(o.backup, o.s.deposit, amount));
-  assert.equal(await open(d.page, url), 'check-confirmed');
-  const recent = await pay(other, o.s.deposit, amount); // confirmed, and not final
-  await d.page.click('#hello-start');
-  assert.equal(await helloIs(d.page, ['waiting', 'stopped', 'failed']), 'waiting');
-  assert.equal(await shownAmount(d.page), amount);
-  await net.finalized(recent);
-  await sleep(12_000);
-  assert.equal(await d.page.locator('#hello').getAttribute('data-hello'), 'waiting', 'neither one counts');
-  await pay(o.backup, o.s.deposit, amount);
-  assert.equal(await helloIs(d.page, ['passed', 'stopped', 'failed']), 'passed');
-});
-
-test('[simulated: the endpoint fails] hello: it waits while it cannot be sure, and stops if the vault has changed', async () => {
-  const o = vaults.main;
-  const { page } = A;
-  const url = await kitLink(o, 'check', { rpc: PROXY, feeSecret: null });
-  const amount = await startTest(A, url);
-  let hide = true;
-  tamper.call = async (method, params, forward) => {
-    if (hide && method === 'getTransaction') throw new Error('cut');
-    return forward();
-  };
-  try {
-    await net.finalized(await pay(o.backup, o.s.deposit, amount));
-    await page.waitForFunction(() => /could not check/i.test(document.getElementById('hello-result').textContent), undefined, { timeout: 60_000 });
-    assert.equal(await page.locator('#hello').getAttribute('data-hello'), 'waiting');
-    hide = false;
-    assert.equal(await helloIs(page, ['passed', 'stopped', 'failed']), 'passed');
-  } finally {
-    tamper.call = null;
+  const off = vaults.open;
+  assert.equal(await open(page, atVault(off, { do: 'overview' })), 'ready');
+  assert.match(await textOf(page, '#ov-status'), /INACTIVE: it is not on yet/);
+  assert.ok((await textOf(page, '#overview')).includes(`${REFUND_KEY} It does not work until the vault is on.`));
+  for (const params of [{ do: 'exit' }, { do: 'lockdown' }, { do: 'approve', seq: 1 }, { do: 'withdraw', mint: V.WSOL_MINT, amount: 1, to: off.wallet.address }, { do: 'cancelrecovery' }, CHANGE]) {
+    assert.equal(await open(page, atVault(off, params)), 'inactive', params.do);
+    assert.match(await textOf(page, '#error-text'), /not on yet/);
+    assert.deepEqual(await controls(page), []);
   }
 
-  // The kit's reasons can be long, and their ends say what to do. They are never cut short.
-  assert.equal(await open(page, url), 'check-confirmed');
-  const small = 1_500_000n;
-  const only = await pay(net.payer, o.s.deposit, small);
-  await net.finalized(only);
-  // To the endpoint, the vault is not open, and this one small transfer is all the deposit address ever got.
-  tamper.call = async (method, params, forward) => {
-    const r = await forward();
-    if (method === 'getSignaturesForAddress') return r.filter((e) => e.signature === only);
-    if (method === 'getTransaction' && r) {
-      const at = r.transaction.message.accountKeys.indexOf(o.s.deposit);
-      r.meta.preBalances[at] = 0;
-      r.meta.postBalances[at] = Number(small);
-    }
-    if (method === 'getMultipleAccounts' && params[0][1] === o.s.deposit) {
-      r.value[0] = null;
-      r.value[1].lamports = Number(small);
-    }
-    return r;
-  };
-  try {
-    await page.click('#hello-start');
-    assert.equal(await helloIs(page, ['waiting', 'stopped', 'failed']), 'failed');
-    const words = await textOf(page, '#hello-result');
-    assert.ok(words.length > 300, words);
-    assert.ok(words.startsWith('The test could not start. The deposit address holds 0.0015 SOL') && words.endsWith('the backup wallet can take the money back with "refund". Try again.'), words);
-  } finally {
-    tamper.call = null;
-  }
-
-  // The backup wallet starts an exit to the creator after the page's check. The test must not start from the old check.
-  assert.equal(await open(page, url), 'check-confirmed');
-  await net.finalized(await startExit(o, o.wallet.address));
-  await page.click('#hello-start');
-  assert.equal(await waitState(page, ['changed']), 'changed');
-  assert.equal(await page.locator('#hello-amount').count(), 0);
-  // Opened again, it shows the exit, with its destination and deadline.
-  assert.equal(await open(page, url), 'check-confirmed');
-  const { recoveryExitAt } = await net.vault(o.s);
-  const exits = (await page.locator('#check-exits li').allInnerTexts()).join('\n');
-  assert.ok(exits.includes(o.wallet.address) && exits.includes(new Date(Number(recoveryExitAt) * 1000).toISOString().slice(11, 16)), exits);
-  await noDeposit(A, o);
-});
-
-// ---------------------------------------------------------------- the approval page, for opened vaults
-
-test('the approval page warns before an exit to the backup wallet, never blocks it, and says what is true of opened vaults', async () => {
-  const o = vaults.main;
-  const { page } = A;
-  const at = (params) => link(PORT_A, { rpc: RPC, vault: o.s.vault, fee: fee.b58, ...params });
-  const untested = `this page has not seen the backup wallet (${o.backup.address}) pass a test`;
-
-  assert.equal(await open(page, at({ do: 'overview' })), 'ready');
+  const on = vaults.main;
+  assert.equal(await open(page, atVault(on, { do: 'overview' })), 'ready');
   const overview = await textOf(page, '#overview');
-  assert.match(overview, /No passkey can cancel it/);
-  assert.doesNotMatch(overview, /A passkey (enrolled before it started )?can cancel|unless a passkey cancels it/);
-  assert.equal(await open(page, at({ do: 'cancelrecovery' })), 'error');
-  assert.match(await textOf(page, '#error-text'), /no passkey can cancel/i);
-  assert.equal(await open(page, at({ do: 'change', kind: V.CHANGE.addDestination, data: V.base64urlEncode(V.addressBytes(net.payer.address)) })), 'error');
+  assert.ok(overview.includes(`Refund key (public address): ${on.s.refundKey}. ${REFUND_KEY}`), overview);
+  assert.ok(overview.includes(`Source wallet: ${on.wallet.address}.`), overview);
+  assert.match(overview, /Settings can never change; approved proposals must be carried out within 2 minutes/);
+  assert.doesNotMatch(overview, /backup|recovery|delay|cancel|pending settings|days|Destination 1/i);
+  assert.equal(await open(page, atVault(on, { do: 'cancelrecovery' })), 'error');
+  assert.match(await textOf(page, '#error-text'), /cannot have a recovery exit/);
+  assert.equal(await open(page, atVault(on, CHANGE)), 'error');
   assert.match(await textOf(page, '#error-text'), /settings can never change/);
-  assert.equal(await open(page, at({ do: 'overview', vault: vaults.open.s.vault })), 'ready');
-  assert.match(await textOf(page, '#ov-status'), /waiting for you to decide about the wallet that sent first/);
+  const elsewhere = atVault(on, { do: 'exit', to: net.payer.address });
+  assert.equal(await open(page, elsewhere), 'error');
+  // An exit or withdrawal can pay only the source wallet, so each says to stop if that is not the owner's.
+  for (const params of [{ do: 'exit' }, { do: 'exit', to: on.wallet.address }, { do: 'withdraw', mint: V.WSOL_MINT, amount: 1, to: on.wallet.address }]) {
+    assert.equal(await open(page, atVault(on, params)), 'ready');
+    assert.ok((await textOf(page, '#sentence')).includes(on.wallet.address));
+    assert.match(await textOf(page, '#warnings'), NOT_YOURS);
+    assert.doesNotMatch(await textOf(page, 'main'), /backup|recovery|settings change/i);
+  }
+  await noDeposit(A, on);
+});
 
-  assert.equal(await open(page, at({ do: 'exit', to: o.wallet.address })), 'ready');
-  assert.ok(!(await textOf(page, 'main')).includes(untested));
-  assert.equal(await open(page, at({ do: 'exit' })), 'ready');
-  await page.check('#to-0');
-  assert.ok((await textOf(page, '#warnings')).includes(untested), await textOf(page, '#warnings'));
-  await page.check('#to-1');
-  assert.equal(await page.locator('#warnings').isHidden(), true, 'only for the backup wallet');
-  assert.equal(await open(page, at({ do: 'exit', to: o.backup.address })), 'ready');
-  assert.ok((await textOf(page, '#warnings')).includes(untested));
+test('closed strict vault is clear: closed by its passkey, refund key or source wallet, it shows the full source address, and offers no trading, delay or way to cancel', async () => {
+  const { page } = A;
+  const { closedByPasskey, closedByRefundKey, closedBySource } = vaults;
+  for (const o of [closedByPasskey, closedByRefundKey, closedBySource]) await turnOn(o);
+  const clear = (words, o) => {
+    assert.ok(/closed for good/i.test(words) && words.includes(o.wallet.address), words);
+    assert.match(words, /Anyone can run the steps that move what is left/);
+    assert.match(words, /"agent-vault close".*needs the refund key/);
+    assert.match(words, NOT_YOURS);
+    assert.doesNotMatch(words, /backup|recovery|delay|days|later|cancel|reject|refund-key/i);
+  };
+
+  assert.equal(await open(page, atVault(closedByPasskey, { do: 'exit' })), 'ready');
   assert.equal(await confirmAndGo(page, 'EXIT'), 'done', await textOf(page, '#status'));
-  assert.ok((await textOf(page, '#after')).includes(untested), 'and again before everything is sent');
-  assert.equal((await net.vault(o.s)).exitDestination, o.backup.address);
-  await page.click('#sweep');
-  assert.equal(await waitState(page, ['swept']), 'swept');
-  assert.equal(await page.locator('#sweep-results li[data-result="failed"]').count(), 0);
-  await noDeposit(A, o);
+  clear(await textOf(page, '#status'), closedByPasskey);
+  assert.match(await textOf(page, '#after'), NOT_YOURS, 'again next to the button');
+  // The screen is open and ready to approve an exit when the refund key closes the vault.
+  assert.equal(await open(page, atVault(closedByRefundKey, { do: 'lockdown' })), 'ready');
+  await page.fill('#confirm', 'LOCK');
+  await close(closedByRefundKey, readKeyFile(closedByRefundKey.refundKeyFile));
+  await page.click('#go');
+  assert.equal(await waitState(page, ['closed', 'done', 'not-done', 'unknown', 'failed', 'changed', 'error']), 'closed');
+  assert.equal(await page.evaluate(() => document.body.dataset.tx), undefined, 'nothing was sent');
+  await net.finalized(await close(closedBySource, closedBySource.wallet));
+
+  for (const o of [closedByPasskey, closedByRefundKey, closedBySource]) {
+    const v = await net.vault(o.s);
+    assert.deepEqual([v.exiting, v.exitDestination, v.recoveryExitAt], [true, o.wallet.address, 0n]);
+    const setupLink = `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'check', setup: o.text, from: '0', rpc: RPC })}`;
+    for (const action of ['check', 'confirm']) {
+      assert.equal(await open(page, withParams(setupLink, { do: action })), 'check-closed', await textOf(page, 'main'));
+      clear(await textOf(page, '#check'), o);
+      await cannotTurnOn(page);
+      for (const href of await page.locator('#check a').evaluateAll((list) => list.map((a) => a.href))) assert.match(href, /do=overview/);
+    }
+    await noDeposit(A, o);
+    for (const params of [{ do: 'approve', seq: 1 }, { do: 'withdraw', mint: V.WSOL_MINT, amount: 1, to: o.wallet.address }, { do: 'exit' }, { do: 'lockdown' }, { do: 'cancelrecovery' }, { do: 'cancel', id: 1 }, CHANGE]) {
+      assert.equal(await open(page, atVault(o, params)), 'closed', params.do);
+      clear(await textOf(page, '#error-text'), o);
+      assert.deepEqual(await controls(page), [], 'there is nothing to approve');
+    }
+    assert.equal(await open(page, atVault(o, { do: 'overview' })), 'ready');
+    clear(await textOf(page, '#overview'), o);
+    assert.deepEqual(await controls(page), ['sweep']);
+    await page.click('#sweep');
+    assert.equal(await waitState(page, ['swept']), 'swept');
+    assert.equal(await page.locator('#sweep-results li[data-result="failed"]').count(), 0);
+  }
+  await shot(page, 'closed');
+});
+
+test('pages never ask for the refund key: it is never shown, stored or sent, and is refused as the fee key', async () => {
+  const d = await ownerDevice();
+  const { page } = d;
+  const off = vaults.open;
+  const on = vaults.main;
+  await net.finalized(await pay(net.payer, net.key('even later').address)); // turning it on is final
+  const keyOf = (o) => Uint8Array.from(JSON.parse(fs.readFileSync(o.refundKeyFile, 'utf8')));
+  const secretsIn = (o) => ({ 'the refund key': keyOf(o), "the refund key's seed": keyOf(o).slice(0, 32) });
+  const absent = async (o) => assertAbsent([page.url(), await stateOf(d), ...d.sent, ...d.shown].join('\n'), secretsIn(o), 'the page');
+
+  for (const [o, url] of [
+    [off, await kitLink(off, 'confirm', { feeSecret: null })], [on, await kitLink(on, 'check', { feeSecret: null })],
+    [on, atVault(on, { do: 'overview', fee: null })], [on, atVault(on, { do: 'exit', fee: null })],
+  ]) {
+    assert.ok(['ready', 'check-confirmed'].includes(await open(page, url)));
+    assert.ok((await textOf(page, 'main')).includes(o.s.refundKey) || url.includes('do=exit'), 'its public address can be shown');
+    for (const id of await controls(page)) assert.doesNotMatch(id, /refund|wallet|connect/i);
+    await absent(o);
+  }
+  // The only field that takes a key is the fee key's, and it refuses this one.
+  for (const [o, url, word] of [[off, await kitLink(off, 'confirm', { feeSecret: null }), WORD], [on, atVault(on, { do: 'exit', fee: null }), 'EXIT']]) {
+    assert.equal(await open(page, url), 'ready');
+    assert.match(await textOf(page, '#fee'), /Never paste your refund key/);
+    await page.fill('#confirm', word);
+    for (const text of [V.base58Encode(keyOf(o)), JSON.stringify([...keyOf(o)])]) {
+      d.shown.length = 0;
+      await page.fill('#fee-key', text);
+      await page.click('#fee-use');
+      await page.waitForFunction(() => /is this vault's refund key/.test(document.getElementById('fee-msg').textContent));
+      assert.equal(await page.inputValue('#fee-key'), '');
+      assert.equal(await page.locator('#go').isDisabled(), true);
+      await absent(o);
+    }
+  }
+  // A link with it is refused too, and the setup page sends nothing.
+  d.sent.length = 0;
+  const refundB58 = V.base58Encode(keyOf(off));
+  assert.match(await refused(await kitLink(off, 'confirm', { feeSecret: refundB58 }), 'bad-link', page), /refund key/);
+  assert.equal(d.sent.filter((r) => r.startsWith(RPC)).length, 0);
+  assert.equal(await open(page, atVault(on, { do: 'exit', fee: V.base58Encode(keyOf(on)) })), 'bad-link');
+  assert.match(await textOf(page, '#error-text'), /refund key/);
+  for (const o of [off, on]) assertAbsent([await page.locator('main').innerHTML(), ...d.sent.map((r) => r.replace(/#\S*/, '')), JSON.stringify(await d.context.storageState({ indexedDB: true }))].join('\n'), secretsIn(o), 'the page');
 });
 
 test('every request went to the page or an endpoint; no connection policy violations or page errors', () => {

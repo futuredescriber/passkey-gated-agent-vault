@@ -237,21 +237,27 @@ export function networkParts(network) {
   return NETWORKS[b58] ? [`${b58} (`, label(NETWORKS[b58]), ')'] : [`${b58} (not a network this page knows)`];
 }
 
-/**
- * Shown before every exit to an opened vault's backup wallet. A backup test is
- * not recorded on Solana, so no page can know about one from an earlier visit.
- */
-export const backupNotTested = (backup) =>
-  `WARNING: this page has not seen the backup wallet (${backup}) pass a test. Money sent to a wallet you cannot use is lost. Make sure that you can use it.`;
+/** Shown with the question about the wallet that sent first. There is nothing else the owner can do. */
+export const WRONG_WALLET = 'If this is not the wallet you sent from, stop. Do not turn on the vault or send more. The money already sent cannot be recovered.';
+
+/** Once an opened vault is on: everything it pays goes to its source wallet, even if that is not the owner's. */
+export const NOT_YOURS = 'If that is not the wallet you sent from, stop. Take nothing out, and do not send more: everything the vault pays goes to that wallet.';
+
+export const SOURCE_LIMITS = 'Once the vault is on, this wallet is the only place it can send money, apart from trades you approve. This can never change. If you lose access to this wallet, you can lose the money. Approved trades can also lose money.';
+
+/** What the owner does next, once an opened vault is on. */
+export const SEE_REFUND_KEY = 'To see your refund key, run "agent-vault refund-key" on your computer. Keep the key off the agent\'s computer, and never paste it on any page.';
+
+/** For an opened vault that its passkey, refund key or source wallet has closed. */
+export const vaultClosed = (wallet) =>
+  `This vault is closed for good. Everything left in it can go only to its source wallet: ${wallet}. Anyone can run the steps that move what is left, and they can pay only that address. Your command for that is "agent-vault close", which needs the refund key. ${NOT_YOURS}`;
 
 /** Everything the recovery key can do, said wherever it is mentioned. */
 export const recoveryPowers = (recoveryDelay) =>
   `it can start an exit to an enrolled destination that takes effect ${recoveryDelay === undefined ? "after the vault's recovery delay" : `${duration(recoveryDelay)} later`} unless a passkey cancels it; it can lock the vault down at once and for good; and it can cancel pending settings changes, except one that replaces or removes the recovery key`;
 
-/** The same, in a vault opened by its first transfer (the backup wallet holds the key). */
+export const REFUND_KEY = 'It can close this vault at once and send everything to the source wallet. It can do nothing else.';
+
+/** The same, for a vault opened by its first transfer. Its `recovery` is the refund key. */
 export const openedRecoveryPowers = (v) =>
-  (v.creatorConfirmed
-    ? `it can start an exit to the wallet you confirmed (${v.creatorWallet}), which takes effect ${duration(v.recoveryDelay)} later. No passkey can cancel it, but your passkey can start its own exit at once. It can also lock the vault down, at once and for good`
-    : v.exiting
-      ? 'the vault is already exiting to this wallet, and the wallet that sent first can no longer be confirmed'
-      : `until you confirm the wallet that sent first, it can start an exit to itself, which takes effect ${duration(v.recoveryDelay)} later. Confirming cancels it`);
+  `${REFUND_KEY}${!v.creatorConfirmed ? ' It does not work until the vault is on.' : v.exiting ? ' This vault is already closed.' : ''}`;

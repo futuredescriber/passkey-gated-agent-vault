@@ -36,7 +36,7 @@ test('demo: from a new passkey to an approved practice swap', { timeout: 600_000
   step('2. The kit makes the setup, and shows the deposit address. It lists one token to trade.');
   const token = await env.createMint({ decimals: 6 });
   const owner = await net.owner({ token, passkeyCode });
-  const { s, wallet, backup } = owner;
+  const { s, wallet } = owner;
 
   step('3. Send the first transfer, and the helper opens the vault for whoever sent it.');
   await pay(wallet, s.deposit, V.X);
@@ -44,7 +44,7 @@ test('demo: from a new passkey to an approved practice swap', { timeout: 600_000
   assert.equal((await net.status(owner, 'opened', { helper })).creator, wallet.address);
   await net.openedOnce(s, wallet.address);
 
-  step('4. Open the kit\'s link on the page, type an endpoint, and confirm the wallet with the passkey.');
+  step('4. Open the kit\'s link on the page, type an endpoint, and turn on the vault with the passkey.');
   const links = await net.kit(owner.home, ['links']);
   assert.equal(await open(page, links.confirm), 'endpoint');
   await page.fill('#endpoint-rpc', RPC);
@@ -55,18 +55,13 @@ test('demo: from a new passkey to an approved practice swap', { timeout: 600_000
   await page.fill('#fee-key', fee.b58);
   await page.click('#fee-use');
   await page.waitForFunction((a) => document.getElementById('fee').textContent.includes(a), fee.address);
-  await page.check('#decide-confirm');
-  assert.equal(await confirmAndGo(page, 'CONFIRM'), 'done', await textOf(page, 'main'));
+  assert.equal(await confirmAndGo(page, 'TURN ON'), 'done', await textOf(page, 'main'));
 
-  step('5. Open the kit\'s new link. The page checks the vault again and tests the backup wallet.');
+  step('5. Open the kit\'s new link. The page checks the vault again, and says it is on.');
   const { deposit } = await net.status(owner, 'confirmed');
   const check = new URL((await net.kit(owner.home, ['links'])).check);
   assert.equal(await open(page, `${check}&${new URLSearchParams({ rpc: RPC })}`), 'check-confirmed');
-  await page.click('#hello-start');
-  await page.waitForSelector('#hello[data-hello="waiting"]');
-  const [, whole, fraction] = /^(\d+)\.(\d{1,9}) SOL$/.exec(await textOf(page, '#hello-amount'));
-  await pay(backup, deposit, BigInt(whole + fraction.padEnd(9, '0')));
-  await page.waitForSelector('#hello[data-hello="passed"]', { timeout: 120_000 });
+  assert.ok((await textOf(page, '#check')).includes(wallet.address));
 
   step('6. Add more, and move it into the vault.');
   await pay(wallet, deposit, 20_000_000n);

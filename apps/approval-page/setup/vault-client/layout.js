@@ -31,7 +31,7 @@ export const CYCLES_CONTRIBUTION = 1_000_000n;
 /** Bounds of the agent's starting fee money. */
 export const MIN_AGENT_FEE = 1_000_000n;
 export const AGENT_FEE_CAP = 10_000_000n;
-// Not in the program: the default agent fee, and the smallest hello transfer.
+// Not in the program: the default agent fee, and a small deposit for the program's tests.
 export const DEFAULT_AGENT_FEE = 5_000_000n;
 export const MIN_HELLO = 1_000_000n;
 
@@ -39,14 +39,14 @@ export const TAG = {
   createVault: 0, recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5,
   executeMove: 6, withdraw: 7, exit: 8, startRecoveryExit: 9, cancelRecoveryExit: 10, sweep: 11,
   sweepSol: 12, lockDown: 13, startChange: 14, cancelChange: 15, applyChange: 16, wrapSol: 17,
-  activate: 18, recoveryLockDown: 19, recoveryCancelChange: 20, open: 21, refund: 22, sweepIn: 23,
-  confirmCreator: 24, rejectCreator: 25,
+  activate: 18, recoveryLockDown: 19, recoveryCancelChange: 20, open: 21, sweepIn: 23,
+  confirmCreator: 24, closeToSource: 26, // never reuse 22 or 25: they were `refund` and `reject_creator`
 };
 
 /** Kinds of passkey message (`message.rs`). */
 export const MESSAGE = {
   approve: 2, withdraw: 3, exit: 4, cancelRecoveryExit: 5, lockDown: 6, startChange: 7, cancelChange: 8, activate: 9, switchExit: 10,
-  confirmCreator: 11, rejectCreator: 12,
+  confirmCreator: 11, // never reuse 12: it rejected the creator
 };
 
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
@@ -69,7 +69,7 @@ export const ERRORS = {
   39: 'WouldStrand', 40: 'NotExiting', 41: 'Overflow', 42: 'RecoveryState', 43: 'AccountInUse',
   44: 'NoPosition', 45: 'NotSynced', 46: 'PasskeyTooNew', 47: 'Inactive', 48: 'ChangeStale',
   49: 'DepositTooSmall', 50: 'HelperRefundTooLarge', 51: 'BadCreator', 52: 'VaultOpened', 53: 'VaultNotOpened',
-  54: 'CreatorConfirmed', 55: 'RecoveryDestination', 56: 'WrongSetupAccount',
+  54: 'CreatorConfirmed', 56: 'WrongSetupAccount',
   57: 'CreatorNotConfirmed',
 };
 export const ERROR_CODE = Object.fromEntries(Object.entries(ERRORS).map(([k, v]) => [v, Number(k)]));

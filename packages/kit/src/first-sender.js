@@ -184,29 +184,6 @@ export function firstSender({ depositAddress, transactions, minimum } = {}) {
 }
 
 /**
- * For the setup page's backup test, not part of the first-sender rule. Every
- * successful transaction in a complete stretch of the address's history, in
- * order: its signature, slot and, if it is an ordinary transfer, its sender
- * and amount (`sent`). `balanceBefore` and `balanceAfter` (bigints) are the
- * address's balances at both ends. Returns null if anything is malformed,
- * missing or cannot be put in order.
- */
-export function transfersBetween({ depositAddress, transactions, balanceBefore, balanceAfter } = {}) {
-  try {
-    const sorted = inOrder(readAll(transactions, depositAddress));
-    let balance = balanceBefore;
-    for (const r of sorted) {
-      need(r.before === balance);
-      balance = r.after;
-    }
-    need(typeof balance === 'bigint' && balance === balanceAfter);
-    return sorted.map((r) => ({ signature: r.tx.signature, slot: r.tx.slot, ...ordinaryTransfer(r, depositAddress) }));
-  } catch {
-    return null;
-  }
-}
-
-/**
  * For an opened vault: finds the one successful top-level `open` of exactly
  * this program, vault, deposit address and setup (its bytes in lowercase
  * hex). Returns its signature, slot, helper and the creator it named (hex),

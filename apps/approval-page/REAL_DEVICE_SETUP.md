@@ -77,7 +77,7 @@ endpoint cannot mislead both. The page's endpoint must accept requests from a
 browser. Both must keep the history since the setup was made. Public devnet
 endpoints have not been tested with these checks. They limit how often you
 can ask, and may have deleted old history: the checks then say that not
-everything could be checked, and the buttons stay off.
+everything could be checked, and the button stays off.
 
 Type the page's endpoint on the page. It is then part of that page's link, so
 do not share that link if the endpoint holds an API key.
@@ -85,14 +85,13 @@ do not share that link if the endpoint holds an API key.
 ## 5. Keys and test SOL from the devnet faucet
 
 Use throwaway keys and test wallets only:
-- the owner's test wallet, which sends the first 0.06 SOL;
-- a **different** test wallet as the backup, with enough for the backup test
-  (about 0.003 SOL) and network fees;
+- the owner's test wallet, which sends the first 0.06 SOL. The vault can only
+  ever pay this wallet, so keep its key;
 - a fee key for the page, with a few cents of devnet SOL. It only pays network
-  fees. Paste it when the page asks;
+  fees. Paste it when the page asks. **Never paste the refund key;**
 - the helper's key. Run the helper as `packages/helper-script/README.md` says.
 
-## 6. Make the vault, and decide
+## 6. Make the vault, and turn it on
 
 The kit commands are in `packages/kit/README.md`. The kit needs the program
 id, helper and network from steps 1 and 2.
@@ -101,23 +100,23 @@ id, helper and network from steps 1 and 2.
    https://<origin>` prints the passkey page. Open it on the phone, make the
    passkey, and copy the enrolment code.
 2. `agent-vault setup` with that code and `--token` for the test token. Check
-   the backup wallet, the limits and the tokens, and keep both copies of the
-   setup. Save the deposit address it shows: only the kit ever shows it.
+   the limits and the tokens, and keep both copies of the setup. Save the
+   deposit address it shows: only the kit ever shows it. Run this on your own
+   computer, not the agent's: it also saves the refund key.
 3. Send 0.06 test SOL **once** from the owner's test wallet to that address.
    **Send SOL only: any other token gets stuck.** Wait for `agent-vault
    status` to say `OPENED`. Not seeing a transfer proves nothing, so do not
    send again.
 4. `agent-vault links` now prints the `confirm` link. Open it on the phone,
    at the same page address, and type the page's endpoint. Compare **every
-   character** of the wallet that sent first and of the backup wallet, and
-   read the limits and warnings. Then choose, type the word and use the
-   passkey. **Do not reject if the backup wallet's key may be stolen:**
-   rejecting pays that wallet.
-5. Wait for `agent-vault status` to say `CONFIRMED`. Then open the `check`
-   link from `agent-vault links`, and start the backup test. Send exactly the
-   amount shown, once, from the backup wallet to the deposit address you
-   saved. The page never shows that address. Keep the page open until it
-   turns green. If it says to stop, do not add money.
+   character** of the wallet that sent first with the test wallet you sent
+   from, and read the limits and warnings. If it is a different wallet,
+   stop: do not turn on the vault or send more. Otherwise, type the words
+   and tap "Turn on your vault".
+5. Wait for `agent-vault status` to say `CONFIRMED`. Open the `check` link
+   from `agent-vault links`, which must say that the vault is on. Then run
+   `agent-vault refund-key` on your computer, and keep the key off the
+   agent's computer. Never open or paste it on a page or on the phone.
 6. Record a swap with the agent key, and build its approval link with
    `node tools/links.mjs action --origin https://<origin> --rpc … --do approve
    --vault … --seq … --fee-file fee.json`. Use the vault address from the page.
