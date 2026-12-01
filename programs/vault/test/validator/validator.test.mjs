@@ -55,6 +55,68 @@ test('[validator] create, propose, approve with a passkey, swap, withdraw, exit 
   assert.equal(env.balance(V.associatedTokenAddress(ctx.destination.address, V.USDC_MINT)), 90_000_000n);
 });
 
+test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit and a withdrawal; a pre-funded setup is rejected', async () => {
+  const I = V.instructions;
+  const rent = { vault: env.rent(V.VAULT_LEN), token: env.rent(165) };
+  const deposit = (ctx, amount, to = ctx.intake) => env.ok([H.systemTransfer(ctx.creator.address, to, amount)], [ctx.creator]);
+  const openWithNonce = async (ctx) => {
+    const nonce = await H.createNonce(env, ctx.helper);
+    await sleep(2000); // a nonce cannot be advanced in the block that made it
+    const helperBefore = env.lamports(ctx.helper.address);
+    const r = await H.sendOpen(ctx, { nonce, helperRefund: V.HELPER_REFUND_CAP });
+    assert.equal(r.err, null, `${r.err}\n${r.logs.join('\n')}`);
+    assert.equal(env.lamports(ctx.helper.address) - helperBefore, V.HELPER_REFUND_CAP + V.CYCLES_CONTRIBUTION - 5_000n);
+    assert.equal(env.lamports(ctx.agent.address), ctx.agentFee);
+    assert.equal(env.account(ctx.intake), null);
+    return r;
+  };
+
+  const tokens = [];
+  for (let i = 0; i < V.MAX_TOKENS_PER_SLEEVE; i++) tokens.push((await env.keypair(0)).address);
+  const ctx = await H.newSetup(env, { tokens });
+  await deposit(ctx, V.X);
+  const r = await openWithNonce(ctx);
+  const rest = V.X - rent.vault - rent.token - ctx.agentFee - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION;
+  assert.equal(env.balance(ctx.wsol), rest);
+  console.log(`  open on the validator (8 tokens, durable nonce): ${r.bytes} bytes, ${r.cu} CU; vault rent ${rent.vault}, ${rest} left to wrap`);
+  assert.equal((await env.send([I.refund({ programId: PROGRAM, setup: ctx.setup })], [ctx.backup])).code, H.E.AccountInUse);
+  await env.ok([I.startRecoveryExit({ programId: PROGRAM, recovery: ctx.backup.address, vault: ctx.vault, destination: ctx.backup.address })], [ctx.backup]);
+  await env.ok(act.confirmCreator(ctx));
+  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.backup.address, ctx.creator.address]);
+  assert.equal(env.vault(ctx.vault).recoveryExitAt, 0n);
+  // Not MIN_HELLO: this validator's rent is higher, so it would refuse to
+  // leave that little at the empty deposit address.
+  const later = 2_000_000n;
+  await deposit(ctx, later);
+  await env.ok([I.sweepIn({ programId: PROGRAM, setup: ctx.setup })]);
+  assert.equal(env.balance(ctx.wsol), rest + later);
+  const paid = await env.ata(ctx.creator.address, V.WSOL_MINT);
+  await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 1_000n, destination: ctx.creator.address }));
+  assert.equal(env.balance(paid), 1_000n);
+
+  // SOL already at every address, then a rejection: everything wrapped goes to the backup.
+  const pre = 5_000_000n;
+  const rejected = await H.newSetup(env);
+  for (const to of [rejected.vault, rejected.wsol, rejected.sleeve]) await deposit(rejected, pre, to);
+  await deposit(rejected, V.X);
+  await openWithNonce(rejected);
+  const spent = rent.vault - pre + rejected.agentFee + V.HELPER_REFUND_CAP + V.CYCLES_CONTRIBUTION;
+  assert.equal(env.lamports(rejected.wsol), pre + V.X - spent, 'the token account\'s rent was already there');
+  await env.ok(act.rejectCreator(rejected));
+  const before = env.lamports(rejected.backup.address);
+  const all = env.lamports(rejected.wsol);
+  await env.ok([I.sweep({ programId: PROGRAM, vault: rejected.vault, sleeveIndex: 0, account: rejected.wsol, mint: V.WSOL_MINT, destination: rejected.backup.address })]);
+  assert.equal(env.lamports(rejected.backup.address) - before, all);
+
+  // Refunded before it ever opens.
+  const refunded = await H.newSetup(env);
+  await deposit(refunded, V.X - 1n);
+  assert.equal((await H.sendOpen(refunded)).code, H.E.DepositTooSmall);
+  const start = env.lamports(refunded.backup.address);
+  await env.ok([I.refund({ programId: PROGRAM, setup: refunded.setup })], [refunded.backup]);
+  assert.equal(env.lamports(refunded.backup.address) - start, V.X - 1n);
+});
+
 test('[P7] the client reads whether the program is final; it is not until the upgrade authority is removed', async () => {
   const programData = V.programDataAddress(PROGRAM);
   const accounts = () => ({ programId: PROGRAM, programAccount: { address: PROGRAM, ...env.account(PROGRAM) }, programDataAccount: { address: programData, ...env.account(programData) } });

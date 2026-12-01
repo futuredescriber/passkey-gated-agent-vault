@@ -1,108 +1,108 @@
 {
- "date": "2026-11-30T15:52:55.083Z",
- "programBytes": 92312,
- "vaultAccountBytes": 7028,
+ "date": "2026-12-01T03:48:10.377Z",
+ "programBytes": 108456,
+ "vaultAccountBytes": 7062,
  "rows": [
   {
    "instruction": "create_vault (2 passkeys, 3 sleeves, 1 destination; unsigned)",
    "bytes": 706,
-   "cu": 15340,
+   "cu": 18357,
    "note": "create only"
   },
   {
    "instruction": "activate (first starting passkey)",
    "bytes": 761,
-   "cu": 5715,
+   "cu": 5778,
    "note": "precompile + activate"
   },
   {
    "instruction": "activate (last starting passkey: the vault becomes active)",
    "bytes": 762,
-   "cu": 5625,
+   "cu": 5688,
    "note": "precompile + activate"
   },
   {
    "instruction": "record_proposal",
    "bytes": 395,
-   "cu": 2331,
+   "cu": 2332,
    "note": ""
   },
   {
    "instruction": "cancel_proposal",
    "bytes": 302,
-   "cu": 1915,
+   "cu": 1918,
    "note": ""
   },
   {
    "instruction": "approve",
    "bytes": 600,
-   "cu": 3262,
+   "cu": 3261,
    "note": "precompile + approve"
   },
   {
    "instruction": "begin_swap + one token transfer + finish_swap (buy)",
    "bytes": 524,
-   "cu": 22975,
+   "cu": 16978,
    "note": "the stand-in route is one SPL transfer (~4,600 CU)"
   },
   {
    "instruction": "approve + begin + route + finish in one transaction",
    "bytes": 892,
-   "cu": 26142,
+   "cu": 20144,
    "note": ""
   },
   {
    "instruction": "begin_swap + one token transfer + finish_swap (sell)",
    "bytes": 524,
-   "cu": 22883,
+   "cu": 16886,
    "note": ""
   },
   {
    "instruction": "execute_move",
    "bytes": 403,
-   "cu": 14527,
+   "cu": 10026,
    "note": ""
   },
   {
    "instruction": "withdraw",
    "bytes": 805,
-   "cu": 11139,
+   "cu": 9640,
    "note": "precompile + withdraw"
   },
   {
    "instruction": "start_change (delayed: add destination)",
    "bytes": 763,
-   "cu": 3394,
+   "cu": 3395,
    "note": ""
   },
   {
    "instruction": "cancel_change",
    "bytes": 608,
-   "cu": 3284,
+   "cu": 3287,
    "note": ""
   },
   {
    "instruction": "start_change (immediate: lower caps)",
    "bytes": 763,
-   "cu": 3641,
+   "cu": 3644,
    "note": ""
   },
   {
    "instruction": "apply_change (add passkey)",
    "bytes": 213,
-   "cu": 3163,
+   "cu": 3165,
    "note": ""
   },
   {
    "instruction": "wrap_sol",
    "bytes": 338,
-   "cu": 9062,
+   "cu": 9060,
    "note": ""
   },
   {
    "instruction": "recovery_cancel_change",
    "bytes": 310,
-   "cu": 1951,
+   "cu": 1949,
    "note": ""
   },
   {
@@ -114,25 +114,25 @@
   {
    "instruction": "cancel_recovery_exit",
    "bytes": 600,
-   "cu": 3140,
+   "cu": 3198,
    "note": ""
   },
   {
    "instruction": "lock_down",
    "bytes": 600,
-   "cu": 3128,
+   "cu": 3127,
    "note": ""
   },
   {
    "instruction": "recovery_lock_down",
    "bytes": 302,
-   "cu": 1939,
+   "cu": 1938,
    "note": ""
   },
   {
    "instruction": "exit",
    "bytes": 632,
-   "cu": 3262,
+   "cu": 3264,
    "note": ""
   },
   {
@@ -150,8 +150,62 @@
   {
    "instruction": "sweep_sol",
    "bytes": 305,
-   "cu": 4782,
+   "cu": 4784,
    "note": ""
+  },
+  {
+   "instruction": "open (1 listed token, recent blockhash)",
+   "bytes": 885,
+   "cu": 50135,
+   "note": "highest of 25 setups; no compute-budget instruction"
+  },
+  {
+   "instruction": "open (1 listed token, durable nonce)",
+   "bytes": 959,
+   "cu": 54794,
+   "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
+  },
+  {
+   "instruction": "open (8 listed tokens, recent blockhash)",
+   "bytes": 1109,
+   "cu": 53933,
+   "note": "highest of 25 setups; no compute-budget instruction"
+  },
+  {
+   "instruction": "open (8 listed tokens, durable nonce)",
+   "bytes": 1183,
+   "cu": 57083,
+   "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
+  },
+  {
+   "instruction": "open (8 listed tokens, durable nonce, compute-unit price)",
+   "bytes": 1227,
+   "cu": 55733,
+   "note": "the price is optional; adding a compute-unit limit too would not fit"
+  },
+  {
+   "instruction": "refund (no listed tokens)",
+   "bytes": 711,
+   "cu": 6340,
+   "note": ""
+  },
+  {
+   "instruction": "sweep_in",
+   "bytes": 370,
+   "cu": 9139,
+   "note": ""
+  },
+  {
+   "instruction": "confirm_creator",
+   "bytes": 761,
+   "cu": 5958,
+   "note": "precompile + confirm_creator"
+  },
+  {
+   "instruction": "reject_creator",
+   "bytes": 761,
+   "cu": 5823,
+   "note": "precompile + reject_creator"
   }
  ]
 }

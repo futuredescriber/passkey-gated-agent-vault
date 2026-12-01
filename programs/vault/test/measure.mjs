@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { DAY, Env, PROGRAM_ID, V, act, approvedSwap, fundSleeve, propose, setupVault, sleeveOf, swapIxs, systemTransfer, capsData } from './harness.mjs';
+import { DAY, Env, PROGRAM_ID, V, act, approvedSwap, createNonce, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer, capsData } from './harness.mjs';
 
 const I = V.instructions;
 const rows = [];
@@ -67,6 +67,43 @@ const wsol = V.associatedTokenAddress(sleeveOf(ctx, 1), V.WSOL_MINT);
 add('sweep (wrapped SOL, unwrap by close)', await env.ok([I.sweep({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 1, account: wsol, mint: V.WSOL_MINT, destination: ctx.destination.address })]));
 await env.ok([systemTransfer(env.payer.address, sleeveOf(ctx, 2), 1_000_000_000n)]);
 add('sweep_sol', await env.ok([I.sweepSol({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 2, destination: ctx.destination.address })]));
+
+// Opening a vault: the helper signs and pays, and controls the nonce. The
+// compute units depend on how many bumps each derived address needs, so each
+// row is the highest of OPENS random setups.
+const OPENS = 25;
+const CU_PRICE = { programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [], data: V.concat(V.u8(3), V.u64(1_000n)) };
+const measureOpen = async (tokenCount, { durable, before = [] }) => {
+  let highest = null;
+  for (let i = 0; i < OPENS; i++) {
+    const tokens = [];
+    for (let t = 0; t < tokenCount; t++) tokens.push((await env.keypair(0)).address);
+    const setup = await newSetup(env, { tokens });
+    await env.ok([systemTransfer(env.payer.address, setup.intake, V.X)]);
+    const nonce = durable ? await createNonce(env, setup.helper) : null;
+    const r = await env.ok([...before, openIx(setup)], [], { feePayer: setup.helper, nonce });
+    if (r.bytes > I.MAX_TRANSACTION_BYTES) throw new Error(`open: ${r.bytes} bytes do not fit in a transaction`);
+    if (!highest || r.cu > highest.cu) highest = r;
+  }
+  return highest;
+};
+const openNote = `highest of ${OPENS} setups; no compute-budget instruction`;
+for (const n of [1, V.MAX_TOKENS_PER_SLEEVE]) {
+  const label = `open (${n} listed token${n === 1 ? '' : 's'}`;
+  add(`${label}, recent blockhash)`, await measureOpen(n, { durable: false }), openNote);
+  add(`${label}, durable nonce)`, await measureOpen(n, { durable: true }), `${openNote}; advance nonce + open`);
+}
+add(`open (${V.MAX_TOKENS_PER_SLEEVE} listed tokens, durable nonce, compute-unit price)`,
+  await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; adding a compute-unit limit too would not fit');
+
+const refundable = await newSetup(env);
+await env.ok([systemTransfer(env.payer.address, refundable.intake, V.X)]);
+add('refund (no listed tokens)', await env.ok([I.refund({ programId: PROGRAM_ID, setup: refundable.setup })], [refundable.backup]));
+const opened = await openedVault(env);
+await env.ok([systemTransfer(env.payer.address, opened.intake, V.X)]);
+add('sweep_in', await env.ok([I.sweepIn({ programId: PROGRAM_ID, setup: opened.setup })]));
+add('confirm_creator', await env.ok(act.confirmCreator(opened)), 'precompile + confirm_creator');
+add('reject_creator', await env.ok(act.rejectCreator(await openedVault(env))), 'precompile + reject_creator');
 
 const so = fs.statSync(path.resolve(import.meta.dirname, '../target/deploy/vault.so')).size;
 const out = { date: new Date().toISOString(), programBytes: so, vaultAccountBytes: V.VAULT_LEN, rows };
