@@ -1,6 +1,7 @@
-# Agent vault
+# Passkey-gated agent vault
 
-A placeholder name for a Solana vault that AI trading agents can plug into.
+A Solana vault that plugs into any AI agent's trading flow. The name is a
+working name: the passkey gates access to the vault and is not stored in it.
 Pre-release, unaudited, for test networks only. **Do not use it with real
 money.**
 

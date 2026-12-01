@@ -1,7 +1,7 @@
 # Working in this repository
 
-This repository is pre-release and private. "Agent vault" is a placeholder
-name. It is meant to become public, so everything committed here, including
+This repository is pre-release and private. "Passkey-gated agent vault" is a
+working name; commands and settings still say "agent-vault". It is meant to become public, so everything committed here, including
 commit messages, author names and emails, and old revisions, must be safe to
 publish.
 
