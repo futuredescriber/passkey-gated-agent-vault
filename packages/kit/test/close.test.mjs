@@ -671,6 +671,79 @@ test('every read counts: the last list is newer than the read of its empty accou
   await stopsThenFinishes(chain, { sent: [], still: () => assert.equal(chain.lamports(chain.wsol), rent(165) + 5n), swept: [chain.wsol] });
 });
 
+/**
+ * A closed vault where an empty account appears just before the last check's
+ * first list (calls 1 and 2 were the main list). `listed` runs then, and
+ * `reread` just before the empty accounts are read again.
+ */
+function emptyAtTheEnd({ tokenProgram, listed = () => {}, reread = () => {} } = {}) {
+  const chain = chainWith({ closed: true });
+  const at = ata(setup.sleeve, JUNK, tokenProgram);
+  chain.override = (m, p, next) => {
+    if (m === 'getTokenAccountsByOwner' && chain.count(m) === 3) {
+      chain.token(JUNK, 0n, { tokenProgram });
+      listed(chain);
+    }
+    if (m === 'getMultipleAccounts' && p[0].join() === at) reread(chain, at);
+    return next();
+  };
+  return { chain, at };
+}
+/** The account is in `left`, with its tokens. Run again, they move. */
+async function leavesThenMoves({ chain, at }) {
+  const r = await close(chain);
+  assert.equal(chain.tokens(at), 9n);
+  assert.deepEqual([r.closed, r.swept, r.left.map((x) => x.account)], [true, [], [at]]);
+  assert.match(r.left[0].reason, /may have arrived while this was running/);
+  chain.override = chain.older = null;
+  const again = await close(chain);
+  assert.deepEqual([again.closed, again.swept, again.left], [true, [at], []]);
+}
+
+test('the last account read counts tokens: the second list is older than the first, and does not show them', async () => {
+  let old;
+  const c = emptyAtTheEnd({
+    tokenProgram: T22,
+    listed: (chain) => {
+      old = chain.snapshot();
+      chain.slot += 2;
+      chain.token(JUNK, 9n, { tokenProgram: T22 });
+    },
+  });
+  c.chain.older = (m, p) => (m === 'getTokenAccountsByOwner' && p[1].programId === T22 ? old : undefined);
+  await leavesThenMoves(c);
+});
+
+test('the last account read counts tokens: they arrive after the lists, and no node is behind', async () => {
+  await leavesThenMoves(emptyAtTheEnd({ reread: (chain) => chain.token(JUNK, 9n) }));
+});
+
+for (const [name, change] of [
+  ['gone', (chain, at) => chain.accounts.delete(at)],
+  ['now only a system account', (chain, at) => chain.accounts.set(at, { owner: V.SYSTEM_PROGRAM, lamports: EMPTY_RENT, data: new Uint8Array(0) })],
+]) {
+  test(`the last account read: an account that was listed, and is ${name}, does not stop the run`, async () => {
+    const { chain } = emptyAtTheEnd({ reread: change });
+    const r = await close(chain);
+    assert.deepEqual([r.closed, r.swept, r.left], [true, [], []]);
+  });
+}
+
+for (const [name, change] of [
+  ['of another program', (chain, at) => (chain.accounts.get(at).owner = address('another program'))],
+  ['of another owner', (chain, at) => chain.accounts.get(at).data.set(V.addressBytes(KEYS.sniper), 32)],
+]) {
+  test(`the last account read: an account that is now ${name} stops the run`, async () => {
+    for (const sends of [false, true]) {
+      const { chain } = emptyAtTheEnd({ reread: change });
+      if (sends) chain.give(setup.sleeve, 2_000_000n);
+      const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
+      assert.match(e.message, /not a token account of this owner/);
+      assert.deepEqual([e instanceof UnclearResult, chain.sent], [sends, sends ? ['sweepSol'] : []]);
+    }
+  });
+}
+
 test('the slot of a transaction\'s status is not counted: it is processed, and far ahead of every finalized read', async () => {
   const chain = full();
   chain.override = async (m, p, next) => {

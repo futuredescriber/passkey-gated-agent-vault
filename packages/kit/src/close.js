@@ -241,6 +241,9 @@ export async function closeVault({ rpc: ask, setup: s, key }, { agreed, notes = 
    * if every transaction worked. No read here is older than anything this run
    * has read, including the vault read that showed its exit. The one
    * exception is the second token list, which can be older than the first.
+   * Accounts that either list shows as empty are read again after both, so
+   * an old list cannot hide their tokens. It can only miss an account that
+   * is too new for it, which this run has not seen either.
    * The order matters: once the vault is closed, SOL can move from the
    * deposit address or the sleeve into wrapped SOL, but never back. So those
    * are read first, then the token accounts at that slot or later.
@@ -258,10 +261,11 @@ export async function closeVault({ rpc: ask, setup: s, key }, { agreed, notes = 
       if (amount > 0n) still(address);
       else empty.push(address);
     }
-    // An empty account can hold extra SOL, such as wrapped SOL that its balance does not show yet.
+    // By now, an empty account can hold tokens, or extra SOL, such as wrapped SOL that its balance does not show yet.
     for (let i = 0; i < empty.length; i += 100) {
       const batch = empty.slice(i, i + 100);
       for (const [j, account] of (await read(batch, atLeast())).entries()) {
+        if (!notCreated(account) && readTokenAccount(account, s.sleeve).amount > 0n) still(batch[j]);
         if (account !== null && (await aboveRent(account)) > 0n) still(batch[j]);
       }
     }
