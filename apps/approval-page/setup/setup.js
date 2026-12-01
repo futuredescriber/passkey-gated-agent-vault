@@ -1,13 +1,18 @@
-// The setup page: enrol a passkey on this page address, create a vault's
-// draft (unsigned), activate this page's starting passkey, and see whether
-// the vault is ready for a deposit. Served at <origin>/setup/, on the same
-// origin as the approval page, because a passkey is bound to its origin.
+// The setup page: enrol a passkey on this page address, and check and decide
+// about a vault that its first transfer opened (opened.js). Served at
+// <origin>/setup/, on the same origin as the approval page, because a passkey
+// is bound to its origin.
+//
+// The older `setup` links are also here, for vaults made with `create_vault`:
+// create a draft (unsigned), activate this page's starting passkey, and see
+// whether the vault is ready for a deposit. Opened vaults never use them.
 
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
 import { PROGRAM_ID } from './config.js';
+import { openedVault, readLinkSetup } from './opened.js';
 import { $, Stop, checkNetwork, el, fail, li, loadVault, outsideBox, programLine, renderFee, runAction, setState, show, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
@@ -301,6 +306,25 @@ function draft({ link, rpc, feeKey, vault, details, program, now }) {
 
 // ---------------------------------------------------------------- start
 
+/** A link without an endpoint: the owner types one, and the page reloads with it. */
+function askEndpoint() {
+  $('endpoint-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const rpc = $('endpoint-rpc').value.trim();
+    try {
+      T.checkRpc(rpc);
+    } catch (err) {
+      $('endpoint-msg').textContent = `That cannot be used: ${err.message}.`;
+      return;
+    }
+    const params = new URLSearchParams(location.hash.slice(1));
+    params.set('rpc', rpc);
+    location.hash = params.toString();
+  });
+  show('endpoint');
+  setState('endpoint');
+}
+
 function allowOnly(rpc) {
   const meta = document.createElement('meta');
   meta.httpEquiv = 'Content-Security-Policy';
@@ -327,6 +351,8 @@ async function main() {
     return setState('ready');
   }
   if (link.action === 'enrol') return showEnrol();
+  const opened = link.setup ? readLinkSetup(link) : null; // before anything is sent anywhere
+  if (!link.rpc) return askEndpoint();
   allowOnly(link.rpc);
   $('loading').textContent = `Loading from ${T.clean(T.rpcOrigin(link.rpc), 120)}…`;
   const rpc = N.makeRpc(link.rpc);
@@ -334,7 +360,7 @@ async function main() {
     const feeKey = link.fee ? await N.importFeeKey(link.fee).catch(() => {
       throw new Stop('The fee key in this link is not usable. Ask for a new link, or open it without the fee key and paste one.');
     }) : null;
-    await setup({ link, rpc, feeKey });
+    await (opened ? openedVault({ link, rpc, feeKey }, opened) : setup({ link, rpc, feeKey }));
   } catch (e) {
     fail(e, link.rpc);
   } finally {

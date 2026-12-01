@@ -1,7 +1,8 @@
 // A fresh local network for the end-to-end test: its own validator on free
 // ports, the real program (the test build), throwaway keys, a software
 // passkey, the real kit command, real helper processes, and a proxy that can
-// change or cut off what a helper or kit sees. Everything it makes is in one
+// change or cut off what a helper or kit sees. The pages' tests use it with
+// the validator that they start (`attach`). Everything it makes is in one
 // temporary folder, which is removed at the end. It never connects to devnet
 // or mainnet.
 
@@ -15,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import { createKeyFile, readKeyFile } from '../../kit/src/keys.js';
-import { createRpc, getAccounts } from '../../kit/src/rpc.js';
+import { createRpc, getAccounts, isLoopback } from '../../kit/src/rpc.js';
 import { parseRecord, readSetup } from '../../kit/src/setup.js';
 import { buildTransaction, getBlockhash, sendBytes } from '../../kit/src/transaction.js';
 import { TEST_HELPER_ADDRESS, TEST_HELPER_KEY } from '../../../programs/vault/test/test-helper.mjs';
@@ -56,12 +57,23 @@ export class LocalNetwork {
   #children = new Set();
   #servers = new Set();
 
-  static async start() {
+  static start() {
+    return LocalNetwork.#make((n) => n.#start());
+  }
+  /** Uses a validator that is already running on this computer, with this program. `stop` leaves it running. */
+  static attach({ url, program }) {
+    assert.ok(isLoopback(url), 'a local validator');
+    return LocalNetwork.#make(async (n) => {
+      Object.assign(n, { url, program, rpc: createRpc(url), payer: n.key('payer') });
+      await n.#ready();
+    });
+  }
+  static async #make(begin) {
     const n = new LocalNetwork();
     n.dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-e2e-')));
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => n.stop().finally(() => process.exit(1)));
     try {
-      await n.#start();
+      await begin(n);
     } catch (e) {
       await n.stop();
       throw e;
@@ -93,6 +105,11 @@ export class LocalNetwork {
       assert.ok(validator.exitCode === null, 'the validator stopped');
       return this.rpc('getSlot', [{ commitment: 'finalized' }]).then((slot) => slot > 0).catch(() => false);
     });
+    await this.#ready();
+  }
+
+  /** What every network needs once its validator answers. */
+  async #ready() {
     this.network = await this.rpc('getGenesisHash');
     // The public TEST helper key, which the test build accepts.
     this.helperFile = path.join(this.dir, 'helper.json');
@@ -213,12 +230,16 @@ export class LocalNetwork {
     return JSON.parse(child.output);
   }
 
-  /** A new owner: a passkey, a funded wallet and backup wallet, and a setup made by the kit. */
-  async owner({ token } = {}) {
+  /**
+   * A new owner: a passkey, a funded wallet and backup wallet, and a setup
+   * made by the kit. `passkeyCode` is a code from a page, used instead of a
+   * new software passkey.
+   */
+  async owner({ token, passkeyCode } = {}) {
     const home = this.folder('home');
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const passkey = { privateKey, pubkey: V.compressP256(new Uint8Array(publicKey.export({ format: 'der', type: 'spki' }))), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
-    const code = `vault-passkey:${V.base64urlEncode(V.concat(passkey.pubkey, passkey.rpIdHash, V.utf8(passkey.origin)))}`;
+    const code = passkeyCode ?? `vault-passkey:${V.base64urlEncode(V.concat(passkey.pubkey, passkey.rpIdHash, V.utf8(passkey.origin)))}`;
     const [wallet, backup] = [await this.wallet('wallet'), await this.wallet('backup')];
     const agent = (await this.kit(home, ['agent-key'])).publicKey;
     const setupArgs = () => [

@@ -38,7 +38,9 @@ program_id=$(cd "$app" && node --input-type=module -e "import('./site/config.js'
 
 # The program is loaded upgradeable, with the test deployer as its upgrade
 # authority, so the page's lock check can be seen before and after it is made final.
-solana-test-validator --reset --quiet --ledger "$local_dir/ledger" --rpc-port "$port" \
+# It must keep its whole history, because the checks of an opened vault read it.
+solana-test-validator --reset --quiet --ledger "$local_dir/ledger" --limit-ledger-size 50000000 \
+  --bind-address 127.0.0.1 --rpc-port "$port" \
   --faucet-port $((port + 1)) --gossip-port $((port + 2)) --dynamic-port-range $((port + 3))-$((port + 50)) \
   --upgradeable-program "$program_id" "$program_so" "$local_dir/deployer.json" \
   --account EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v "$local_dir/usdc.json" > "$local_dir/validator.log" 2>&1 &

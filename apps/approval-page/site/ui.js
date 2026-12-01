@@ -24,6 +24,9 @@ export class Stop extends Error {
   }
 }
 
+/** Something could not be read. While a screen is open, it tries again. */
+export class NotChecked extends Error {}
+
 // ---------------------------------------------------------------- DOM (text only, never HTML strings)
 
 export function el(tag, attrs = {}, ...children) {
@@ -57,26 +60,29 @@ export function showWhere() {
   $('where').textContent = `This page: ${location.origin}, version ${VERSION}. Vault program: ${PROGRAM_ID}.`;
 }
 
-/** What went wrong with the network endpoint, in words, with what the owner can do. */
+/** What went wrong in a call to the network endpoint, in words. */
+export const endpointProblem = (e, where = 'The network endpoint') => ({
+  timeout: `${where} did not answer within ${N.RPC_TIMEOUT_MS / 1000} seconds.`,
+  unreachable: `${where} could not be reached (offline, refused, or it does not allow this page).`,
+  status: `${where} answered with HTTP status ${e.code}.`,
+  'too-large': `${where} sent an answer far larger than any real one. Stopped reading it.`,
+  malformed: `${where} sent an answer this page cannot read.`,
+  error: `${where} returned an error${e.code === null ? '' : ` (code ${e.code})`}.`,
+}[e.kind] ?? `${where} failed.`);
+
+/** The same, with what the owner can do. */
 export function failureText(e, rpc) {
   const where = rpc ? `The network endpoint ${clean(rpcOrigin(rpc), 120)}` : 'The network endpoint';
   const advice = ' Check the link, or open this page without a link (its start screen) and type another endpoint.';
   if (e instanceof N.RpcError) {
-    const what = {
-      timeout: `${where} did not answer within ${N.RPC_TIMEOUT_MS / 1000} seconds.`,
-      unreachable: `${where} could not be reached (offline, refused, or it does not allow this page).`,
-      status: `${where} answered with HTTP status ${e.code}.`,
-      'too-large': `${where} sent an answer far larger than any real one. Stopped reading it.`,
-      malformed: `${where} sent an answer this page cannot read.`,
-      error: `${where} returned an error${e.code === null ? '' : ` (code ${e.code})`}.`,
-    }[e.kind] ?? `${where} failed.`;
-    return { message: what + advice, said: e.said };
+    return { message: endpointProblem(e, where) + advice, said: e.said };
   }
   return { message: `Something went wrong in this page (${clean(e?.name ?? 'error', 40)}). Reload it and try again.`, said: null };
 }
 
 export function fail(e, rpc) {
   if (e instanceof Stop) return stop(e.message, e.state, e.said);
+  if (e instanceof NotChecked) return stop(e.message, 'failed');
   const { message, said } = failureText(e, rpc);
   stop(message, 'failed', said);
 }
@@ -106,7 +112,7 @@ export async function loadVault(rpc, address) {
     throw new Stop(`This network endpoint serves a different network (genesis hash ${genesis}) from the one this vault was created for (${V.toAddress(v.network)}). Use an endpoint of the vault's network.`, 'wrong-network');
   }
   const now = Number(V.readI64(clock.data, 32));
-  return { address, v: refreshExit(v, now), genesis, program: N.programState(PROGRAM_ID, prog, progData), now };
+  return { address, data: acc.data, v: refreshExit(v, now), genesis, program: N.programState(PROGRAM_ID, prog, progData), now };
 }
 
 /** Stops unless the endpoint serves the one network this page's program id is pinned to. */
@@ -170,7 +176,8 @@ const VALIDITY_SECS = 600;
  *   describe(state, payload)      the words, from the payload only
  *   signed(state)                 other signed values to list
  *   facts(state, d)               context read from Solana (not signed)
- *   passkeys(state)               enrolled passkeys, in the order the program indexes them
+ *   passkeys(state, signed)       passkeys that may have signed, in the order the program indexes them
+ *                                 (`signed` is the passkey's { signature, message })
  *   kind(state)                   the message kind (default: describe(...).kind)
  *   build(state, approval, fee)   -> { pre, ix }
  *   after(rpc, state, fee)        what happened, in words
@@ -310,7 +317,7 @@ export async function runAction({ rpc, feeKey }, spec) {
     const signature = V.derToRawLowS(new Uint8Array(cred.response.signature));
     const message = V.concat(authData, V.sha256(clientDataJSON));
     // Which enrolled passkey signed: checked here, so a wrong passkey is reported in words and nothing is sent.
-    const keys = spec.passkeys(fresh);
+    const keys = spec.passkeys(fresh, { signature, message });
     let signer = -1;
     for (let i = 0; i < keys.length && signer < 0; i++) {
       const k = keys[i];

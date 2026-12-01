@@ -11,8 +11,10 @@ messenger.
   settings change, cancels a recovery exit, and shows a read-only overview.
   This is the page meant to be published once and locked.
 - **The setup page** (`setup/`, served at `<origin>/setup/`) creates
-  passkeys, writes a new vault's draft, and lets each starting passkey
-  activate it on its own page. It ends with "Before you deposit".
+  passkeys. Once a first transfer has opened a vault, it checks it, lets the
+  passkey confirm or reject the wallet that sent first, and tests the backup
+  wallet. It also still has the older flow for `create_vault` vaults (below).
+  Opened vaults never use that flow, and nothing in the new one links to it.
 
 Both pages must be served on the **same origin**: a passkey is bound to its
 page address (scheme, host and port), and the passkey a setup page creates
@@ -30,8 +32,15 @@ authenticator against a local validator. See `REAL_DEVICE_CHECKLIST.md`.
   timeouts and size limits, transactions, the fee key, the local passkey
   signature check), `config.js` (program id, version, token and network
   names), `vault-client/` (an unchanged copy of `packages/vault-client/src`).
-- `setup/`: `index.html`, `setup.js`, `setup-core.js` (configuration, enrolment
-  codes, activation status), plus identical copies of the shared files above.
+- `setup/`: `index.html`, `setup.js` (start, enrolment and the older flow),
+  `setup-core.js` (links, enrolment codes, and the older flow's configuration
+  and status), `opened.js` (the screens for opened vaults), `hello.js` (the
+  backup test), `recover-key.js` (the public key behind a passkey signature),
+  `kit/` (below), plus identical copies of the shared files above.
+- `setup/kit/`: exact copies of the kit's `first-sender.js`, `history.js`,
+  `check.js`, `reads.js` and `setup-rules.js`, so the page and the kit apply
+  the same checks. Only `client.js` there is the page's own: it says where
+  the page's vault client is. Change the kit's files, never the copies.
 - `site.PAGE_HASHES`, `setup.PAGE_HASHES`: SHA-256 of every shipped file of each page.
 - `scripts/page.mjs`: writes and checks the hash lists and the copies.
 - `tools/links.mjs` (setup and approval links from enrolment codes and a
@@ -39,14 +48,19 @@ authenticator against a local validator. See `REAL_DEVICE_CHECKLIST.md`.
   the copies and hash lists): for real-device tests, see `REAL_DEVICE_SETUP.md`.
 - `test/unit/` (Node only) and `test/e2e/` (real browser, local validator).
 
+`config.js` also fixes the helper (`HELPER`) that must have signed a vault's
+opening. The placeholder is the System Program, which can never sign. The
+tests serve it replaced by the public TEST helper key, and `tools/pin.mjs`
+refuses to pin that key.
+
 `config.js` holds a test placeholder program id and pins it to one network
 (`PINNED_GENESIS`): passkey messages are built only for an endpoint of that
 network, and nothing in a link can add or change it. The placeholder pins a
 genesis hash no network has, so this build refuses every real endpoint; the
-end-to-end tests serve that one line replaced by their local validator's
-genesis hash (and check every other served byte against the repository). A
-published page carries the real program id and its network; changing either
-changes the hashes, as it should.
+end-to-end tests serve that line replaced by their local validator's
+genesis hash (and, apart from it and `HELPER`, check every served byte
+against the repository). A published page carries the real program id, its
+network and its helper. Changing any of them changes the hashes, as it should.
 
 ## Serve them locally
 
@@ -114,7 +128,9 @@ Setup page (`<origin>/setup/#…`):
 | `do=` | parameters |
 |---|---|
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
-| `setup` | `rpc`, `cfg` (the starting configuration, base64url), `fee` optional, `more` (every starting passkey's 162-byte details, base64url; shown only where they match the configuration's hashes) |
+| `confirm` | `setup` (the setup's bytes, base64url), `from` (a slot), `rpc` and `fee` optional: checks an opened vault, and the passkey confirms or rejects who sent first |
+| `check` | the same parameters: checks the vault again and tests the backup wallet, with no passkey. It does not use `fee` |
+| `setup` | (older flow) `rpc`, `cfg` (the starting configuration, base64url), `fee` optional, `more` (every starting passkey's 162-byte details, base64url; shown only where they match the configuration's hashes) |
 
 `fee` is a throwaway Solana key (64 bytes, base58) holding a few cents. It
 only pays fees (and, when needed, the rent of a token account or of a new
@@ -124,7 +140,92 @@ paste a key. The approval page's start screen lets the owner type their own
 endpoint and vault address, to see the vault, exit or lock down when the
 desk is gone.
 
-## The setup procedure
+`agent-vault links` (see `packages/kit/README.md`) makes the `confirm` and
+`check` links. They hold no endpoint, program or helper, and the page refuses
+a link with `program` or `helper`. Without `rpc`, the owner types an endpoint
+(as on the approval page, it then goes into the fragment). It should differ
+from the kit's, so that one endpoint cannot mislead both.
+
+## Opened vaults
+
+**Before a vault opens, the page has no setup, so it knows no address. At no
+time does it show, copy or link to a deposit address.** Only the kit shows
+it. If someone opens a link too early, the page sends its endpoint only the
+vault's address. Once the vault is open, the page works out the deposit
+address itself, and sends it to the endpoint to read its history.
+
+Both links first check:
+
+- before any request, every rule for the setup's exact bytes, its network,
+  and that its passkey belongs to this page address;
+- that the endpoint is on the page's network and the vault exists;
+- everything in the kit's `checkVault`: the whole account against the setup,
+  the first sender, the creator, the helper that signed the opening, and any
+  exit. It reads finalized data. Transfers after the opening change nothing.
+
+| Result | What the page does |
+|---|---|
+| waiting or stop | shows every reason in full, and nothing to confirm or reject |
+| opened | `confirm` asks for a decision. `check` only shows the vault |
+| confirmed | `check` offers the backup test, unless an exit is in effect |
+
+**Deciding.** The page shows the whole creator and backup addresses, the
+limits, and other senders, which warn but never block. Any pending recovery
+exit, with its destination and deadline, comes before the two choices.
+Confirming cancels it. Rejecting pays the backup wallet, so **do not reject
+if its key may be stolen**. Once an exit's deadline passes, the creator can
+no longer be confirmed. The passkey button needs a choice, the typed word, a
+fee key, and checks read within the last 90 seconds. The page reads
+everything again each minute, and after the signature before it sends
+anything. It also compares the newest (confirmed) account with the finalized
+one. If anything changed, it stops. Then it reads the vault again and gives
+one of its three results: done, not done or unknown.
+
+The setup holds only a hash of the passkey, and a browser gives no public key
+when it signs. The page recovers the two keys that the signature allows, and
+uses only the one whose hash is in the setup. The program checks it again.
+
+**The backup test ("hello").** The page picks a random amount from 0.001 up
+to just under 0.002 SOL (`MIN_HELLO` and twice that). It shows it with the
+whole saved backup address. The owner sends exactly that, once, from the
+backup wallet to the deposit address **they saved from the kit**. So a hello
+sent to a false address never turns the page green.
+
+- Before it picks the amount, the page reads the address's finalized balance
+  and transactions, and the newest slot. Nothing up to then counts. The
+  newest slot may not be final, so it only leaves more out. The device's
+  clock is never used.
+- Only a finalized, successful, ordinary System transfer of that exact amount
+  counts. The first from the saved backup wallet is green. The first from any
+  other wallet means stop, and do not add money. Later copies change nothing.
+- Every new transaction must be in a known order, with no gap in the
+  balances. `sweep_in` can run in between. If anything is missing or
+  unclear, the page keeps waiting. It checks the vault again before it starts
+  and before it turns green, and stops if that changed.
+- The amount is only in the page's memory and on its screen. It is never in
+  the URL, storage, a log or a request. A reload starts a new test.
+
+Green shows that this backup wallet can send. It does not show that the kit
+or the computer is honest. Someone who sees the transfer before it lands (its
+wallet app's RPC, for example) can put a copy before it. A copy from another
+wallet gives a stop. A copy from a false saved backup wallet can give a
+**false green**, so compare the whole backup address on the page with your own
+wallet.
+
+A hello is not recorded on Solana, so no page knows about an earlier one.
+Before every exit to an opened vault's backup wallet, the pages say that
+this page has not seen it pass a test. They never block the exit.
+
+**What `from` can and cannot do.** `from` comes from the link, so it is not
+trusted. It only makes the page require that the endpoint keeps history back
+to that slot. It never leaves out a transaction. A dishonest kit could give a
+slot that is too late. With an endpoint that has deleted the earlier history,
+that could hide an earlier sender. The page has no slot of its own to check
+this with. **So compare every character of the creator with your wallet.**
+
+## The older setup procedure (`create_vault` vaults only)
+
+Never use it for an opened vault.
 
 1. On each device that will hold a passkey, open `<that device's page
    address>/setup/#do=enrol`, create the passkey, and send its enrolment code
@@ -189,7 +290,7 @@ before the passkey button works, so an owner expecting a trade cannot
 approve one of them by habit.
 
 On a page that is not honest (the design's wording, corrected for the program
-as built):
+as built, for `create_vault` vaults):
 
 > **What a dishonest approval page can do.** It can get the owner to sign one
 > action other than the one shown. If that action is a swap, the cost is one
@@ -206,24 +307,33 @@ as built):
 > draft another, put its own key in a passkey slot, or add an extra slot.
 > Each other device's page shows the configuration it activates, so a wrong
 > destination, recovery key or cap is visible there, but a planted passkey is
-> visible only as a public key the owner must recognise. See "The setup
-> procedure".
+> visible only as a public key the owner must recognise. See "The older
+> setup procedure".
+
+For an opened vault, settings can never change. A dishonest setup page can
+show a false creator and get the owner to confirm the wrong wallet, or to
+reject the right one, which pays the backup wallet. It can also show a false
+backup address, or turn green without a test.
 
 A network endpoint that lies can make an honest page show unsigned values
 wrongly. It cannot change what the program accepts: a lie about a signed value
 (a minimum, a withdrawal's decimals, the current caps in a change, whether an
-exit is in effect) makes the action fail on-chain.
+exit is in effect) makes the action fail on-chain. But a lying endpoint can
+invent an opened vault's history or a hello. The creator is signed, so the
+owner comparing it with their own wallet is the check that remains.
 
 ## Tests
 
 ```bash
 cd apps/approval-page
-npm test                 # unit tests: Node only, about a second
-test/e2e/run.sh          # end to end: about four minutes
-test/e2e/run.sh test/e2e/review.test.mjs   # one file
+npm test                 # unit tests: Node only, a few seconds
+test/e2e/run.sh          # end to end: about 13 minutes
+test/e2e/run.sh test/e2e/open.test.mjs     # one file: opened vaults
+test/e2e/run.sh test/e2e/demo.test.mjs     # the local demo: setup to a practice swap
 ```
 
-`run.sh` needs the Solana CLI (see `programs/vault/README.md`) and installs
+`run.sh` needs the Solana tools and Rust on `PATH` (see
+`programs/vault/README.md`) and installs
 Playwright and its headless Chromium inside this directory (git-ignored). It
 starts its own `solana-test-validator` with the program at the page's program
 id, serves both pages on `http://localhost:47811` and `:47812`, launches a
@@ -231,6 +341,14 @@ fresh headless browser with its own temporary profile, the DevTools virtual
 authenticator and a non-UTC time zone, and never touches a browser already
 running on the machine. Every passkey tap in the tests also checks that no
 request starts between the tap and the WebAuthn call. `E2E_SCREENSHOTS=<dir>`
-and `REVIEW_SHOTS=<dir>` save phone-width screenshots. CI runs the unit
-tests only; installing the Solana toolchain and building the program there
+and `REVIEW_SHOTS=<dir>` save phone-width screenshots.
+
+`open.test.mjs` uses the real kit, and opens vaults itself with the public
+TEST helper key so that it can also be a dishonest helper. `demo.test.mjs`
+is the first part of `agent-vault demo`, and uses the real helper script. It executes the approved swap with the practice
+route of the vault's tests: the agent pays the tokens itself, so no exchange
+is involved. Names with `[simulated ...]` say what is faked. Real phones,
+real wallet apps, devnet and public endpoints are not tested.
+
+CI runs the unit tests only; installing the Solana toolchain and building the program there
 would take several minutes.

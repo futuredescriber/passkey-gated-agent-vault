@@ -6,8 +6,8 @@ money.**
 
 - Nothing exists on-chain until the owner sends the first transfer. A helper
   reads who sent it and opens the vault. The owner's kit checks the vault
-  without trusting the helper, and the owner's passkey confirms or rejects
-  that wallet. The pages for that decision are still being built.
+  without trusting the helper. The setup page checks it again, and there the
+  owner's passkey confirms or rejects that wallet.
 - Every trade needs a passkey approval from the owner. The program checks it.
 - An agent can propose trades and execute approved ones. It cannot approve or
   withdraw.

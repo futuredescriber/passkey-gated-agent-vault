@@ -70,9 +70,14 @@ back to a test key.
   made at. They never hold your RPC URL, program or helper: the page has its
   own program and helper, and asks for an RPC URL. Use a different RPC there,
   so one RPC cannot mislead both.
-- **`demo`** runs the helper's end-to-end test (see
-  `packages/helper-script/README.md`) on a new local network with throwaway
-  keys. It never connects to devnet or mainnet.
+- **`demo`** runs two tests, each on a new local network with throwaway keys.
+  It never connects to devnet or mainnet. The first (about 2 minutes) uses
+  the real pages with a virtual passkey, from a new passkey to an approved
+  practice swap (see `apps/approval-page/README.md`). The second (about 20
+  minutes) is the helper's end-to-end test of attacks, failures and crashes
+  (see `packages/helper-script/README.md`). It needs the Solana tools and
+  Rust. The first time, it installs the page's test packages and downloads
+  its own headless browser.
 
 **Send SOL only. Any other token sent to the deposit address gets stuck.**
 

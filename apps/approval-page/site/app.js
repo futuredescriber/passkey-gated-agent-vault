@@ -20,7 +20,13 @@ const symbolParts = (mint) => (TOKENS[mint] ? [T.label(TOKENS[mint].symbol)] : [
 const amountOf = (units, decimals, mint) => [`${T.formatAmount(units, decimals)} `, ...symbolParts(mint)];
 const reserveAmt = (units, mint) => (TOKENS[mint] ? amountOf(units, TOKENS[mint].decimals, mint) : [`${T.formatAmount(units, 0)} base units`]);
 
+/** A warning before an exit to an opened vault's backup wallet. */
+const backupWarning = (v, to) => (v.opened && to === v.recovery ? [T.backupNotTested(to)] : []);
+const recoveryPowers = (v) => (v.opened ? T.openedRecoveryPowers(v) : T.recoveryPowers(v.recoveryDelay));
+
 function inactiveText(v) {
+  if (v.opened && v.exiting) return 'INACTIVE for good: you did not confirm the wallet that sent first. Send nothing more.';
+  if (v.opened) return 'INACTIVE: waiting for you to decide about the wallet that sent first, on the setup page (your kit has the link). Send nothing until then.';
   const first = v.passkeys.length + 1;
   const last = v.passkeys.length + v.unproven.length;
   return `INACTIVE: waiting for passkey ${first === last ? first : `${first} to ${last}`} to activate on ${first === last ? 'its' : 'their'} own page. Do not deposit until it is active.`;
@@ -32,9 +38,11 @@ function flagLines(v, now) {
   if (v.lockedDown) out.push(['This vault is LOCKED DOWN: only withdraw and exit work.']);
   if (v.exiting) out.push([`This vault is EXITING to wallet ${v.exitDestination}.`]);
   if (v.recoveryExitAt !== 0n) {
-    out.push([v.exiting
-      ? `WARNING: the recovery key is switching the exit to wallet ${v.recoveryExitDestination} at ${T.utcTime(v.recoveryExitAt, now)}. A passkey can cancel it, or switch the exit itself.`
-      : `WARNING: the recovery key started an exit to wallet ${v.recoveryExitDestination}, taking effect at ${T.utcTime(v.recoveryExitAt, now)}. A passkey enrolled before it started can cancel it.`]);
+    out.push([v.opened
+      ? `WARNING: the backup wallet started ${v.exiting ? 'a switch of the exit' : 'an exit'} to wallet ${v.recoveryExitDestination}, taking effect at ${T.utcTime(v.recoveryExitAt, now)}. ${v.creatorConfirmed ? 'No passkey can cancel it, but your passkey can start or switch an exit at once.' : 'Confirming the wallet that sent first cancels it.'}`
+      : v.exiting
+        ? `WARNING: the recovery key is switching the exit to wallet ${v.recoveryExitDestination} at ${T.utcTime(v.recoveryExitAt, now)}. A passkey can cancel it, or switch the exit itself.`
+        : `WARNING: the recovery key started an exit to wallet ${v.recoveryExitDestination}, taking effect at ${T.utcTime(v.recoveryExitAt, now)}. A passkey enrolled before it started can cancel it.`]);
   }
   return out;
 }
@@ -212,7 +220,7 @@ const SCREENS = {
       payload: (s) => payloadOf(s, to ?? choices[0]),
       describe: (s, payload) => {
         const d = C.describeExit(V.exitKind(s.v), payload);
-        return to ? d : { ...d, sentence: ['Choose a destination below.'] };
+        return to ? { ...d, warnings: [...d.warnings, ...backupWarning(s.v, to)] } : { ...d, sentence: ['Choose a destination below.'] };
       },
       signed: (s) => signedFacts(s),
       facts: commonFacts,
@@ -251,6 +259,7 @@ const SCREENS = {
       verb: 'Start this settings change with passkey',
       load: async () => {
         const s = await loadVault(rpc, link.vault);
+        if (s.v.opened) throw new Stop('This vault\'s settings can never change.');
         refuseIfStopped(s.v, 'changing settings');
         try {
           C.describeStartChange(payload, ctxOf(s));
@@ -299,6 +308,7 @@ const SCREENS = {
       verb: 'Cancel the recovery exit with passkey',
       load: async () => {
         const s = await loadVault(rpc, link.vault);
+        if (s.v.opened) throw new Stop('In this vault, no passkey can cancel the backup wallet\'s exit. After you have confirmed your wallet, your passkey can start its own exit at once.');
         if (s.v.recoveryExitAt === 0n) throw new Stop('No recovery-key exit is pending on this vault.', 'done');
         if (!s.v.passkeys.some((k) => k.origin === location.origin && k.enrolledSeq < s.v.recoveryExitSeq)) {
           throw new Stop('No passkey of this vault on this page address was active before this recovery exit started, so the program will not let one cancel it. Use a passkey that was, or lock the vault down.');
@@ -405,8 +415,8 @@ const SCREENS = {
       el('h2', {}, 'Keys and settings'),
       list([
         [`Proposer: ${v.proposer}`], [`Executor: ${v.executor}`],
-        [v.recovery ? `Recovery key: ${v.recovery}. ${T.recoveryPowers(v.recoveryDelay).replace(/^it/, 'It')}.` : 'Recovery key: none'],
-        [`Settings changes wait ${T.duration(v.settingsDelay)}; a recovery-key exit waits ${T.duration(v.recoveryDelay)}; approved proposals must be carried out within ${T.duration(v.executionWindow)}.`],
+        [v.recovery ? `Recovery key: ${v.recovery}. ${recoveryPowers(v).replace(/^\w/, (c) => c.toUpperCase())}.` : 'Recovery key: none'],
+        [`${v.opened ? 'Settings can never change' : `Settings changes wait ${T.duration(v.settingsDelay)}`}; a recovery-key exit waits ${T.duration(v.recoveryDelay)}; approved proposals must be carried out within ${T.duration(v.executionWindow)}.`],
         ...v.passkeys.map((k, i) => [`Passkey ${i + 1}: ${V.hexEncode(k.pubkey)} on page address ${T.originText(k.origin)}${k.proven ? '' : ' (not yet proven: it has never signed; it does not count toward the way out)'}`]),
         ...v.unproven.map((h, i) => [`Passkey ${v.passkeys.length + i + 1}: waiting to activate on its own page (hash ${V.hexEncode(h)})`]),
         ...v.destinations.map((d, i) => [`Destination ${i + 1}: wallet ${d}`]),
@@ -455,7 +465,7 @@ function capsFacts(s, link) {
 function sweepBox(rpc, s, getFee, known) {
   const out = el('ul', { id: 'sweep-results' });
   const btn = el('button', { id: 'sweep', type: 'button' }, 'Send everything to the exit destination');
-  const box = el('div', {}, el('p', {}, `Destination: wallet ${s.v.exitDestination}. One transaction per account, so an account that cannot move (for example frozen by its issuer) does not stop the others. Each is paid by the fee key.`), btn, out);
+  const box = el('div', {}, el('p', {}, `Destination: wallet ${s.v.exitDestination}. One transaction per account, so an account that cannot move (for example frozen by its issuer) does not stop the others. Each is paid by the fee key.`), ...backupWarning(s.v, s.v.exitDestination).map((w) => el('p', { class: 'warn' }, w)), btn, out);
   btn.addEventListener('click', async () => {
     const fee = getFee();
     if (!fee) {

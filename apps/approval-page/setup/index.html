@@ -84,6 +84,19 @@
 </section>
 
 <section id="deposit" hidden></section>
+
+<section id="endpoint" hidden>
+  <h2>Choose a network endpoint</h2>
+  <p>This page reads Solana through a network endpoint (an RPC URL). Type one that is different from the one your kit uses, so that one endpoint cannot mislead both.</p>
+  <form id="endpoint-form">
+    <label for="endpoint-rpc">Network endpoint (https)</label>
+    <input id="endpoint-rpc" required autocomplete="off" autocapitalize="none" spellcheck="false">
+    <button id="endpoint-go" type="submit">Use this endpoint</button>
+  </form>
+  <p id="endpoint-msg" role="status"></p>
+</section>
+
+<section id="check" hidden></section>
 <p id="where" class="small"></p>
 </main>
 </body>

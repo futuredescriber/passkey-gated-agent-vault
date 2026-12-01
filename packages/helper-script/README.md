@@ -95,7 +95,7 @@ npm test            # a simulated chain, the API, and the real command
 npm run test:e2e    # a real local validator
 ```
 
-`test:e2e` (or `agent-vault demo`) needs the Solana tools from
+`test:e2e` (also the second part of `agent-vault demo`) needs the Solana tools from
 `programs/vault/README.md`. It builds the program for the tests (never the
 deployable file), starts its own validator on free local ports, and removes
 everything when it ends. It takes about 20 minutes. CI does not run it. It uses the

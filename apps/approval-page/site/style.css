@@ -23,6 +23,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -115,4 +116,6 @@ summary { min-height: 48px; padding: .75rem 0; font-weight: 600; cursor: pointer
 .result { font-size: 1.2rem; font-weight: 700; padding: .75rem 1rem; border: 4px solid var(--line); background: var(--box); }
 .result[data-result="mine"] { border-color: var(--ok); color: var(--ok); }
 .result[data-result="none"] { border: 8px double var(--danger); color: var(--danger); background: var(--danger-bg); }
+.result[data-result="ok"] { border-color: var(--ok); color: var(--ok); }
+.result[data-result="stop"] { border: 8px double var(--danger); color: var(--danger); background: var(--danger-bg); }
 button.copy { min-height: 48px; margin: .5rem 0; }

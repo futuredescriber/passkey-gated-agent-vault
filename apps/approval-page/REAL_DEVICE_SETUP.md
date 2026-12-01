@@ -3,7 +3,11 @@
 What is needed before `REAL_DEVICE_CHECKLIST.md` can be run. Everything here
 is on a public **test** network (devnet) with throwaway keys and test tokens:
 no real funds, no mainnet. Nothing in this repository deploys or hosts
-anything by itself; each step below is run by the owner.
+anything by itself. None of these steps has been run yet.
+
+**Hosting the pages needs the project owner's approval first.** So does any
+change to a computer's network or hosting settings. Do not start step 3
+without it.
 
 ## 1. Deploy the program to devnet under a new program id
 
@@ -30,37 +34,32 @@ and run `solana program set-upgrade-authority -u devnet <id> --final`.
 ```bash
 cd apps/approval-page
 node tools/pin.mjs --program-id "$(solana-keygen pubkey /tmp/devnet-vault-program.json)" \
-  --genesis EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG    # devnet's genesis hash
+  --genesis EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG \
+  --helper "$AGENT_VAULT_HELPER"    # devnet's genesis hash, and the helper the program was built with
 ```
 
-This edits `site/config.js` (the program id and its one network), copies the
-shared files and the client into `setup/`, and regenerates both hash lists.
-Record the printed hashes with the test results. Do not commit this pin: the
-end-to-end tests run with the placeholder.
+This edits `site/config.js` (the program id, its one network and the helper),
+makes the copies in `setup/` again, and writes both hash lists. It refuses
+the public TEST helper key. With the wrong helper, the page refuses every
+vault. Record the printed hashes with the test results. Never commit this
+pin: the end-to-end tests run with the placeholders.
 
-`config.js` names only mainnet USDC and wrapped SOL. For a devnet test, use a
-wrapped-SOL reserve, or create a test mint (`spl-token create-token -u devnet
---decimals 6`) and add it to `TOKENS` before step 2's regeneration. Note that
-the program accepts only USDC (mainnet mint) or wrapped SOL as a sleeve's
-reserve, so on devnet every sleeve's reserve must be wrapped SOL; a test mint
-can be a traded token.
+An opened vault's reserve is always wrapped SOL. To test a trade, create a
+test token (`spl-token create-token -u devnet --decimals 6`) and list it when
+you make the setup. The page shows it as an unlisted token unless you add it
+to `TOKENS` before this step.
 
-## 3. Serve both pages over HTTPS on two page addresses
+## 3. Serve both pages over HTTPS (needs the project owner's approval)
 
-Each passkey is bound to one page address (origin). Use **two** origins the
-phones can reach, so the two-passkey setup and checklist item 13 can run:
+Each passkey works only at the page address (scheme, host and port) where it
+was made. An opened vault has one passkey, so **one** address is enough. If it
+changes, or you lose it, that passkey cannot be used any more.
 
-- **Two static-hosting sites** (two subdomains of a host you control, or two
-  projects on a static host): upload `site/` as the site root and `setup/` as
-  `/setup/` to each, unchanged.
-- **A private tailnet HTTPS address on two ports**: serve the two copies on two
-  local ports and expose each with the tailnet's HTTPS serve feature on its
-  own port (`https://<machine>.<tailnet>:8443` and `:9443`). Each port is a
-  different origin. Only devices on the tailnet can reach them.
-
-Either way: no build step, no rewriting by the host, and where possible the
-headers in the README (`frame-ancestors 'none'`, `Cross-Origin-Opener-Policy:
-same-origin`, `X-Content-Type-Options: nosniff`). Then check each served copy:
+The owner chooses where to host the pages. Serve `site/` at `/` and `setup/`
+at `/setup/` of one HTTPS address, unchanged: no build step and no rewriting.
+Where possible, send the headers in the README (`frame-ancestors 'none'`,
+`Cross-Origin-Opener-Policy: same-origin`, `X-Content-Type-Options: nosniff`).
+Then check each served copy:
 
 ```bash
 mkdir -p /tmp/served/site /tmp/served/setup
@@ -69,43 +68,59 @@ for f in $(awk '{print $NF}' setup.PAGE_HASHES); do curl -s --create-dirs -o "/t
 node scripts/page.mjs verify /tmp/served/site site && node scripts/page.mjs verify /tmp/served/setup setup
 ```
 
-Do this for both origins. A page whose files do not match must not be used
-for the "which passkey does this device hold?" check.
+Do not use a page whose files do not match.
 
-## 4. Choose a network endpoint that accepts browser requests
+## 4. Choose two network endpoints
 
-The public devnet endpoint `https://api.devnet.solana.com` answers browser
-requests (rate-limited). A provider endpoint works too, with a key restricted
-to the two page origins; that key belongs to the owner and is not part of
-this repository. Use the same endpoint in every link.
+Use one for the kit and a **different** one for the page, so that one
+endpoint cannot mislead both. The page's endpoint must accept requests from a
+browser. Both must keep the history since the setup was made. Public devnet
+endpoints have not been tested with these checks. They limit how often you
+can ask, and may have deleted old history: the checks then say that not
+everything could be checked, and the buttons stay off.
 
-## 5. Keys and funds from the devnet faucet
+Type the page's endpoint on the page. It is then part of that page's link, so
+do not share that link if the endpoint holds an API key.
 
-Throwaway keys, each with a little devnet SOL from `solana airdrop -u devnet`:
-- a fee key for the links (`--fee-file`), about 0.1 SOL (it also pays the vault's rent at creation);
-- the proposer and the executor (the desk's side, used with the test harness);
-- optionally a recovery key;
-- two destination wallets.
+## 5. Keys and test SOL from the devnet faucet
 
-## 6. Enrol on each phone, build the setup link
+Use throwaway keys and test wallets only:
+- the owner's test wallet, which sends the first 0.06 SOL;
+- a **different** test wallet as the backup, with enough for the backup test
+  (about 0.003 SOL) and network fees;
+- a fee key for the page, with a few cents of devnet SOL. It only pays network
+  fees. Paste it when the page asks;
+- the helper's key. Run the helper as `packages/helper-script/README.md` says.
 
-1. On phone 1, open `https://<origin 1>/setup/#do=enrol`, create the passkey,
-   copy the enrolment code. On phone 2, the same on `<origin 2>`.
-2. Write a configuration file (see the comment at the top of
-   `tools/links.mjs`) with the proposer, executor, recovery key, delays, both
-   destinations and wrapped-SOL sleeves, then:
+## 6. Make the vault, and decide
 
-   ```bash
-   node tools/links.mjs setup --rpc https://api.devnet.solana.com --config cfg.json \
-     --fee-file fee.json 'vault-passkey:…' 'vault-passkey:…'
-   ```
+The kit commands are in `packages/kit/README.md`. The kit needs the program
+id, helper and network from steps 1 and 2.
 
-   It prints the vault address, the configuration hash and one setup link per
-   origin. Send each phone the link for its own origin.
-3. On each phone: open its link, create the draft (the first one only), tap
-   "Which passkey does this device hold?", type ACTIVATE, activate.
-4. Proposals: record them with the vault test harness against devnet (the
-   desk's side); build approval links with `node tools/links.mjs action
-   --origin https://<origin 1> --rpc … --do approve --vault … --seq … --fee-file fee.json`.
+1. `agent-vault agent-key` where the agent runs. `agent-vault links --page
+   https://<origin>` prints the passkey page. Open it on the phone, make the
+   passkey, and copy the enrolment code.
+2. `agent-vault setup` with that code and `--token` for the test token. Check
+   the backup wallet, the limits and the tokens, and keep both copies of the
+   setup. Save the deposit address it shows: only the kit ever shows it.
+3. Send 0.06 test SOL **once** from the owner's test wallet to that address.
+   **Send SOL only: any other token gets stuck.** Wait for `agent-vault
+   status` to say `OPENED`. Not seeing a transfer proves nothing, so do not
+   send again.
+4. `agent-vault links` now prints the `confirm` link. Open it on the phone,
+   at the same page address, and type the page's endpoint. Compare **every
+   character** of the wallet that sent first and of the backup wallet, and
+   read the limits and warnings. Then choose, type the word and use the
+   passkey. **Do not reject if the backup wallet's key may be stolen:**
+   rejecting pays that wallet.
+5. Wait for `agent-vault status` to say `CONFIRMED`. Then open the `check`
+   link from `agent-vault links`, and start the backup test. Send exactly the
+   amount shown, once, from the backup wallet to the deposit address you
+   saved. The page never shows that address. Keep the page open until it
+   turns green. If it says to stop, do not add money.
+6. Record a swap with the agent key, and build its approval link with
+   `node tools/links.mjs action --origin https://<origin> --rpc … --do approve
+   --vault … --seq … --fee-file fee.json`. Use the vault address from the page.
 
-Then run `REAL_DEVICE_CHECKLIST.md`.
+Steps 1 to 6 also run on a local network, with the browser's virtual passkey:
+`agent-vault demo`. Then run `REAL_DEVICE_CHECKLIST.md`.

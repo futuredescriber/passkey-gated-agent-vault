@@ -168,6 +168,10 @@ test('no URL outside the page except the connect-src placeholders; no storage, c
   }
 });
 
+test('hidden things stay hidden: the display rules for buttons and choices would otherwise show them', () => {
+  for (const dir of Object.values(PAGES)) assert.match(read(dir, 'style.css'), /^\[hidden\] \{ display: none !important; \}$/m);
+});
+
 test('a malformed hash list is reported, not a crash', () => {
   const saved = fs.readFileSync(hashFile('setup'), 'utf8');
   try {

@@ -429,10 +429,22 @@ async function links(options) {
 }
 
 function demo(options) {
-  const test = path.resolve(import.meta.dirname, '../../helper-script/test/e2e.test.mjs');
-  if (!options.json) console.log('Running the whole flow on a new local network. It uses throwaway keys only, and never connects to devnet or mainnet. This takes about 20 minutes.\n');
-  const { status: code, error } = spawnSync(process.execPath, ['--test', '--test-reporter=spec', test], { stdio: options.json ? 'ignore' : 'inherit' });
-  if (error || code !== 0) throw new Error('the local demo failed. It needs the Solana tools: see packages/helper-script/README.md');
+  const root = path.resolve(import.meta.dirname, '../../..');
+  const page = path.join(root, 'apps/approval-page/test/e2e');
+  const tools = ['.local/share/solana/install/active_release/bin', '.cargo/bin'].map((d) => path.join(os.homedir(), d));
+  const run = (command, args) => {
+    const { status: code, error } = spawnSync(command, args, {
+      stdio: options.json ? 'ignore' : 'inherit', env: { ...process.env, PATH: [...tools, process.env.PATH].join(path.delimiter) },
+    });
+    if (error || code !== 0) throw new Error('the local demo failed. It needs the Solana tools, Rust and a browser: see packages/kit/README.md');
+  };
+  if (!options.json) {
+    console.log('Two parts, each on its own new local network. They use throwaway keys only, and never connect to devnet or mainnet. The first time, the first part downloads its test browser.\n');
+    console.log('Part 1: from a new passkey to an approved practice swap, through the real pages. This takes about 2 minutes.\n');
+  }
+  run('bash', [path.join(page, 'run.sh'), '--test-reporter=spec', path.join(page, 'demo.test.mjs')]);
+  if (!options.json) console.log('\nPart 2: attacks, failures and crashes. This takes about 20 minutes.\n');
+  run(process.execPath, ['--test', '--test-reporter=spec', path.join(root, 'packages/helper-script/test/e2e.test.mjs')]);
   return { passed: true, text: () => '\nThe local demo passed. It tested nothing on devnet or mainnet.' };
 }
 

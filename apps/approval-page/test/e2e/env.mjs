@@ -11,6 +11,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import * as H from '../../../../programs/vault/test/harness.mjs';
 import { RpcEnv, keyFile, sleep } from '../../../../programs/vault/test/rpc-env.mjs';
+import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
 import * as C from '../../site/core.js';
 import * as S from '../../setup/setup-core.js';
 import * as T from '../../site/text.js';
@@ -61,18 +62,23 @@ export function servePage(port) {
 }
 
 /**
- * A file as served: exactly the repository's bytes, except that config.js
- * pins the program to this run's local validator (its genesis hash changes
- * on every reset). The page has no other way to accept a network: nothing
- * in a link can.
+ * A file as served: exactly the repository's bytes, except for two values in
+ * config.js. One pins the program to this run's local validator (its genesis
+ * hash changes on every reset). The other is the helper: the public TEST
+ * helper key, which the program under test was built with. The page has no
+ * other way to accept a network or a helper: nothing in a link can.
+ * `trusted.helper` can name another helper for a test.
  */
 export const PIN_LINE = "export const PINNED_GENESIS = '11111111111111111111111111111111';";
+export const HELPER_LINE = "export const HELPER = '11111111111111111111111111111111';";
+export const trusted = { helper: TEST_HELPER_ADDRESS };
 export function served(file) {
   const bytes = fs.readFileSync(file);
   if (path.basename(file) !== 'config.js') return bytes;
   const s = bytes.toString('utf8');
   assert.equal(s.split(PIN_LINE).length, 2, 'config.js pins the placeholder genesis');
-  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`));
+  assert.equal(s.split(HELPER_LINE).length, 2, 'config.js has the placeholder helper');
+  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`).replace(HELPER_LINE, `export const HELPER = '${trusted.helper}';`));
 }
 let localGenesis = null;
 
@@ -87,8 +93,10 @@ export function serveFrame(port, src) {
 /**
  * A JSON-RPC proxy in front of the validator. `tamper.account(address, data)`
  * may return changed account data (Uint8Array) for any account the page reads.
+ * `tamper.call(method, params, forward)` may return any result. It can call
+ * `forward()` for the real one. If it throws, the connection is cut.
  */
-export const tamper = { account: null };
+export const tamper = { account: null, call: null };
 export function serveProxy(port) {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'POST' };
   return listen(http.createServer(async (req, res) => {
@@ -99,7 +107,15 @@ export function serveProxy(port) {
     let body = '';
     for await (const chunk of req) body += chunk;
     const call = JSON.parse(body);
-    const answer = await (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).json();
+    const forward = async () => (await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).json();
+    let answer;
+    if (tamper.call) {
+      try {
+        answer = { jsonrpc: '2.0', id: call.id, result: await tamper.call(call.method, call.params, async () => (await forward()).result) };
+      } catch {
+        return req.socket.destroy();
+      }
+    } else answer = await forward();
     const rewrite = (address, acc) => {
       if (!acc || !tamper.account) return acc;
       const data = tamper.account(address, Uint8Array.from(Buffer.from(acc.data[0], 'base64')));
@@ -223,7 +239,8 @@ export const textOf = (page, sel) => page.locator(sel).innerText();
 export async function open(page, url) {
   await page.goto('about:blank'); // the same URL again would only change the fragment, not load the page
   await page.goto(url);
-  return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'done', 'no-change', 'framed', 'inactive', 'failed', 'wrong-network', 'waiting', 'active', 'changed']);
+  return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'done', 'no-change', 'framed', 'inactive', 'failed', 'wrong-network', 'waiting', 'active', 'changed',
+    'endpoint', 'check-waiting', 'check-opened', 'check-confirmed', 'check-stop']);
 }
 
 /** Enrols a passkey on the page at `port` and returns the parsed enrolment code. */

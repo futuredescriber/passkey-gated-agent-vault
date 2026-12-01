@@ -1,7 +1,8 @@
 // The whole flow on a fresh local validator: the real program, the real kit
 // command, real helper processes and real transactions. Passkeys are
 // software ones. Names starting with "[simulated ...]" say what a proxy
-// faked. Run it with `npm run test:e2e`, or `agent-vault demo`.
+// faked. Run it with `npm run test:e2e`. It is also the second part of
+// `agent-vault demo`.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

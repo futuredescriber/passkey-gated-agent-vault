@@ -237,6 +237,19 @@ export function networkParts(network) {
   return NETWORKS[b58] ? [`${b58} (`, label(NETWORKS[b58]), ')'] : [`${b58} (not a network this page knows)`];
 }
 
+/**
+ * Shown before every exit to an opened vault's backup wallet. A backup test is
+ * not recorded on Solana, so no page can know about one from an earlier visit.
+ */
+export const backupNotTested = (backup) =>
+  `WARNING: this page has not seen the backup wallet (${backup}) pass a test. Money sent to a wallet you cannot use is lost. Make sure that you can use it.`;
+
 /** Everything the recovery key can do, said wherever it is mentioned. */
 export const recoveryPowers = (recoveryDelay) =>
   `it can start an exit to an enrolled destination that takes effect ${recoveryDelay === undefined ? "after the vault's recovery delay" : `${duration(recoveryDelay)} later`} unless a passkey cancels it; it can lock the vault down at once and for good; and it can cancel pending settings changes, except one that replaces or removes the recovery key`;
+
+/** The same, in a vault opened by its first transfer (the backup wallet holds the key). */
+export const openedRecoveryPowers = (v) =>
+  (v.creatorConfirmed
+    ? `it can start an exit to the wallet you confirmed (${v.creatorWallet}), which takes effect ${duration(v.recoveryDelay)} later. No passkey can cancel it, but your passkey can start its own exit at once. It can also lock the vault down, at once and for good`
+    : `until you confirm the wallet that sent first, it can start an exit to itself, which takes effect ${duration(v.recoveryDelay)} later. Confirming cancels it`);
