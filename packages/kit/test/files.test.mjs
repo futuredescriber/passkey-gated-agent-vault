@@ -1,0 +1,178 @@
+// Keys, private files and transactions.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as V from '../../vault-client/src/index.js';
+import { createKeyFile, readKeyFile } from '../src/keys.js';
+import { privateDir, readPrivate, writeAtomic, writeBoth, writeNew } from '../src/store.js';
+import { buildTransaction, sendAndFinalize } from '../src/transaction.js';
+import { mode, tempDir } from './temp.mjs';
+
+test('an agent key: 0600 in a 0700 folder, readable by standard tools, never overwritten', () => {
+  const file = path.join(tempDir(), 'new', 'agent.json');
+  const address = createKeyFile(file);
+  assert.equal(mode(file), 0o600);
+  assert.equal(mode(path.dirname(file)), 0o700);
+  const bytes = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(bytes.length, 64);
+  assert.equal(V.toAddress(Uint8Array.from(bytes.slice(32))), address);
+  assert.throws(() => createKeyFile(file), /already exists/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), bytes);
+
+  const key = readKeyFile(file);
+  assert.equal(key.address, address);
+  const message = V.utf8('hello');
+  const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), V.addressBytes(address)]);
+  const signature = key.sign(message);
+  assert.ok(crypto.verify(null, message, { key: spki, format: 'der', type: 'spki' }, signature));
+  assert.ok(!JSON.stringify(key).includes(String(bytes[0])) && Object.keys(key).join() === 'address,sign', 'the key object shows only the address');
+});
+
+test('a bad key file is refused without quoting any of it', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'k.json');
+  const secret = [7, 7, 7];
+  const good = JSON.parse((createKeyFile(path.join(dir, 'ok.json')), fs.readFileSync(path.join(dir, 'ok.json'), 'utf8')));
+  const contents = [
+    '[7,7,7', 'secret-seed-text', JSON.stringify(secret), JSON.stringify(good.slice(0, 63)), JSON.stringify([...good.slice(0, 63), 256]),
+    JSON.stringify([...good.slice(0, 63), (good[63] + 1) % 256]), JSON.stringify(good.map(String)), '{}', 'null', `${' '.repeat(100_000)}`,
+  ];
+  for (const text of contents) {
+    fs.writeFileSync(file, text, { mode: 0o600 });
+    assert.throws(() => readKeyFile(file), (e) => {
+      assert.doesNotMatch(e.message + (e.cause ?? '') + e.stack, /7,7|secret-seed/);
+      return /not a valid key file/.test(e.message);
+    });
+    fs.rmSync(file);
+  }
+  fs.writeFileSync(file, JSON.stringify(good), { mode: 0o644 });
+  fs.chmodSync(file, 0o644);
+  assert.throws(() => readKeyFile(file), /only you/);
+  fs.rmSync(file);
+  fs.symlinkSync(path.join(dir, 'ok.json'), file);
+  assert.throws(() => readKeyFile(file), /link/);
+  assert.throws(() => readKeyFile(path.join(dir, 'none.json')), /cannot be read/);
+});
+
+test('private folders: others must not have access', () => {
+  const dir = tempDir();
+  assert.equal(privateDir(path.join(dir, 'a', 'b')), path.join(dir, 'a', 'b'));
+  assert.equal(mode(path.join(dir, 'a')), 0o700);
+  fs.chmodSync(path.join(dir, 'a'), 0o755);
+  assert.throws(() => privateDir(path.join(dir, 'a')), /0700/);
+  assert.throws(() => createKeyFile(path.join(dir, 'a', 'k.json')), /0700/);
+  fs.writeFileSync(path.join(dir, 'file'), '');
+  assert.throws(() => privateDir(path.join(dir, 'file')));
+});
+
+test('new files never replace anything, not even a link to nothing', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'a');
+  writeNew(file, 'one');
+  assert.equal(mode(file), 0o600);
+  assert.throws(() => writeNew(file, 'two'), /already exists/);
+  assert.equal(readPrivate(file), 'one');
+  fs.symlinkSync(path.join(dir, 'nowhere'), path.join(dir, 'link'));
+  assert.throws(() => writeNew(path.join(dir, 'link'), 'x'), /already exists/);
+  assert.ok(!fs.existsSync(path.join(dir, 'nowhere')));
+});
+
+test('an atomic write replaces the whole file, and leftovers of an interrupted one do no harm', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'state.json');
+  writeAtomic(file, 'one');
+  fs.writeFileSync(`${file}.tmp`, 'half a wri');
+  fs.chmodSync(`${file}.tmp`, 0o644);
+  writeAtomic(file, 'two');
+  assert.equal(readPrivate(file), 'two');
+  assert.equal(mode(file), 0o600);
+  assert.deepEqual(fs.readdirSync(dir), ['state.json']);
+  // If it fails, the old file stays.
+  fs.mkdirSync(`${file}.tmp`);
+  assert.throws(() => writeAtomic(file, 'three'));
+  assert.equal(readPrivate(file), 'two');
+});
+
+test('a setup is written twice, in two folders, or not at all', () => {
+  const a = tempDir(), b = tempDir();
+  const one = path.join(a, 'x.json'), two = path.join(b, 'x.json');
+  writeBoth(one, two, 'text');
+  for (const f of [one, two]) {
+    assert.equal(readPrivate(f), 'text');
+    assert.equal(mode(f), 0o600);
+  }
+  // Never overwritten, and nothing half-written stays behind.
+  const c = path.join(a, 'y.json');
+  assert.throws(() => writeBoth(c, two, 'other'), /already exists/);
+  assert.ok(!fs.existsSync(c));
+  assert.throws(() => writeBoth(one, path.join(b, 'y.json'), 'other'), /already exists/);
+  assert.ok(!fs.existsSync(path.join(b, 'y.json')));
+  assert.equal(readPrivate(two), 'text');
+  assert.throws(() => writeBoth(c, path.join(b, 'none', 'y.json'), 'x'), /folder/);
+  assert.ok(!fs.existsSync(c));
+  // The second copy must be in another folder, however the path is written.
+  assert.throws(() => writeBoth(c, path.join(a, 'z.json'), 'x'), /another folder/);
+  fs.symlinkSync(a, path.join(b, 'same'));
+  assert.throws(() => writeBoth(c, path.join(b, 'same', 'z.json'), 'x'), /another folder/);
+  assert.deepEqual(fs.readdirSync(a), ['x.json']);
+});
+
+test('a transaction: accounts in the right order, signed, and never too large', () => {
+  const dir = tempDir();
+  const keys = ['payer', 'second'].map((n) => (createKeyFile(path.join(dir, n)), readKeyFile(path.join(dir, n))));
+  const [payer, second] = keys;
+  const other = V.toAddress(V.sha256(V.utf8('other')));
+  const program = V.toAddress(V.sha256(V.utf8('program')));
+  const blockhash = V.toAddress(V.sha256(V.utf8('hash')));
+  const instruction = {
+    programAddress: program, data: Uint8Array.of(9, 8, 7),
+    accounts: [
+      { address: other, signer: false, writable: false }, { address: second.address, signer: true, writable: false },
+      { address: payer.address, signer: false, writable: false }, { address: other, signer: false, writable: true },
+    ],
+  };
+  const { bytes, signature } = buildTransaction({ payer, signers: [second], instructions: [instruction], blockhash });
+  assert.equal(bytes[0], 2);
+  const message = bytes.subarray(1 + 128);
+  assert.deepEqual([...message.subarray(0, 4)], [2, 1, 1, 4], 'two signers, one of them read-only, and one read-only other account');
+  const at = (i) => V.toAddress(message.slice(4 + 32 * i, 36 + 32 * i));
+  assert.deepEqual([at(0), at(1), at(2), at(3)], [payer.address, second.address, other, program]);
+  assert.deepEqual([...message.subarray(4 + 128)], [...V.addressBytes(blockhash), 1, 3, 4, 2, 1, 0, 2, 3, 9, 8, 7]);
+  assert.equal(signature, V.base58Encode(bytes.slice(1, 65)));
+  keys.forEach((k, i) => {
+    const spki = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), V.addressBytes(k.address)]);
+    assert.ok(crypto.verify(null, message, { key: spki, format: 'der', type: 'spki' }, bytes.subarray(1 + 64 * i, 65 + 64 * i)));
+  });
+  const build = (over) => buildTransaction({ payer, signers: [second], instructions: [instruction], blockhash, ...over });
+  assert.throws(() => build({ signers: [] }), /signature/);
+  assert.throws(() => build({ instructions: [{ ...instruction, data: new Uint8Array(1200) }] }), /too large/);
+});
+
+test('waiting for a transaction: finalized, failed, and expired are told apart', async () => {
+  const run = async ({ statuses, heights = [10], sendError }) => {
+    const calls = [];
+    const rpc = async (method) => {
+      calls.push(method);
+      if (method === 'sendTransaction') {
+        if (sendError) throw new Error(sendError);
+        return 'sig';
+      }
+      if (method === 'getBlockHeight') return heights.length > 1 ? heights.shift() : heights[0];
+      const status = statuses.length > 1 ? statuses.shift() : statuses[0];
+      return { value: [status] };
+    };
+    const result = await sendAndFinalize(rpc, { bytes: Uint8Array.of(1), signature: 'sig', lastValidBlockHeight: 100 }, { pollMs: 1 });
+    return { result, calls };
+  };
+  const status = (confirmationStatus, err = null) => ({ confirmationStatus, err });
+  assert.deepEqual((await run({ statuses: [null, status('confirmed'), status('finalized')] })).result, { state: 'finalized' });
+  assert.deepEqual((await run({ statuses: [status('processed', { x: 1 }), status('finalized', { x: 1 })] })).result, { state: 'failed' });
+  assert.deepEqual((await run({ statuses: [null], heights: [99, 100, 101] })).result, { state: 'expired' });
+  // It landed just before it expired.
+  assert.deepEqual((await run({ statuses: [null, status('finalized')], heights: [99, 101] })).result, { state: 'finalized' });
+  const refused = await run({ statuses: [null], heights: [99, 101], sendError: 'simulation failed' });
+  assert.deepEqual(refused.result, { state: 'expired', error: 'simulation failed' });
+});

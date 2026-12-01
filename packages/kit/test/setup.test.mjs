@@ -1,0 +1,291 @@
+// Building and checking a setup, and the checks made before a deposit
+// address is shown. Every limit is compared with the program's own source.
+// programs/vault/test/kit.test.mjs compares the rules with the program itself.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as V from '../../vault-client/src/index.js';
+import * as Page from '../../../apps/approval-page/setup/setup-core.js';
+import { DEFAULTS, LIMITS, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText } from '../src/setup.js';
+import { requireTestNetwork, DEVNET } from '../src/rpc.js';
+import { FakeRpc, SYSTEM, account, address } from './fake-rpc.mjs';
+import { CODE, KEYS, PASSKEY } from './sample.mjs';
+
+const I = V.instructions;
+const PROGRAM = address('program');
+const { agent: AGENT, backup: BACKUP, helper: HELPER } = KEYS;
+const NETWORK = address('a local network');
+
+const input = { network: NETWORK, agent: AGENT, backup: BACKUP, helper: HELPER, passkeyCode: CODE };
+
+// ---------------------------------------------------------------- limits and defaults
+
+test('every limit is the one in the program source', () => {
+  const source = fs.readFileSync(path.resolve(import.meta.dirname, '../../../programs/vault/src/limits.rs'), 'utf8');
+  const value = (name) => {
+    const m = new RegExp(`pub const ${name}: \\w+ = ([0-9_ *]+);`).exec(source);
+    assert.ok(m, name);
+    return m[1].split('*').reduce((n, f) => n * BigInt(f.replaceAll('_', '').trim()), 1n);
+  };
+  for (const name of ['MIN_SETTINGS_DELAY_SECS', 'MAX_SETTINGS_DELAY_SECS', 'MIN_RECOVERY_DELAY_SECS', 'MAX_RECOVERY_DELAY_SECS', 'MIN_EXECUTION_WINDOW_SECS', 'MAX_EXECUTION_WINDOW_SECS']) {
+    assert.equal(LIMITS[name], value(name), name);
+  }
+  for (const name of ['X', 'HELPER_REFUND_CAP', 'CYCLES_CONTRIBUTION', 'MIN_AGENT_FEE', 'AGENT_FEE_CAP']) assert.equal(V[name], value(name), name);
+  for (const name of ['MAX_TOKENS_PER_SLEEVE', 'MAX_ORIGIN_LEN']) assert.equal(BigInt(V[name]), value(name), name);
+  const wsol = /mint: WSOL_MINT, max_per_trade: ([0-9_]+), max_day_total: ([0-9_]+)/.exec(source);
+  assert.deepEqual([LIMITS.MAX_PER_TRADE, LIMITS.MAX_DAY], wsol.slice(1).map((n) => BigInt(n.replaceAll('_', ''))));
+});
+
+test('a setup from the defaults: exact values, a fresh salt each time, and nothing silent', () => {
+  const bytes = buildSetup(input);
+  const s = readSetup({ programId: PROGRAM, helper: HELPER, bytes });
+  assert.deepEqual([s.config.proposer, s.config.executor, s.config.recovery], [AGENT, AGENT, BACKUP]);
+  assert.deepEqual(s.config.destinations, [BACKUP]);
+  assert.equal(s.agentFee, V.DEFAULT_AGENT_FEE);
+  assert.equal(V.toAddress(s.config.network), NETWORK);
+  assert.deepEqual(s.config.sleeves, [{ reserveMint: V.WSOL_MINT, perTradeCap: DEFAULTS.perTradeCap, dayCap: DEFAULTS.dayCap, strict: true, tokens: [] }]);
+  assert.ok(I.slotMatches(s.config.passkeys[0], PASSKEY));
+  assert.equal(s.deposit, V.intakeAddress(PROGRAM, bytes)[0]);
+  assert.equal(s.vault, V.setupVaultAddress(PROGRAM, bytes)[0]);
+  assert.notEqual(readSetup({ programId: PROGRAM, helper: HELPER, bytes: buildSetup(input) }).deposit, s.deposit);
+  // Everything that decides who controls the vault must be given.
+  for (const name of Object.keys(input)) assert.throws(() => buildSetup({ ...input, [name]: undefined }), undefined, name);
+  for (const name of ['programId', 'helper', 'bytes']) assert.throws(() => readSetup({ programId: PROGRAM, helper: HELPER, bytes, [name]: undefined }), undefined, name);
+});
+
+test('each rule the program enforces is checked on the exact bytes', () => {
+  const tokens = Array.from({ length: 9 }, (_, i) => address(`token ${i}`));
+  const base = I.decodeSetup(buildSetup(input));
+  const config = (change = {}, sleeve = {}) => {
+    const c = I.decodeConfig(base.config);
+    const full = { ...c, passkeys: [PASSKEY], ...change };
+    full.sleeves = change.sleeves ?? [{ ...c.sleeves[0], ...sleeve }];
+    return I.encodeConfig(full, { check: false });
+  };
+  const bytes = (encoded, over = {}) => I.encodeSetup({ ...base, config: encoded, ...over }, { check: false });
+  const check = (b) => readSetup({ programId: PROGRAM, helper: HELPER, bytes: b });
+  const L = LIMITS;
+  const good = {
+    'smallest delays': config({ settingsDelay: L.MIN_SETTINGS_DELAY_SECS, recoveryDelay: L.MIN_RECOVERY_DELAY_SECS, executionWindow: L.MIN_EXECUTION_WINDOW_SECS }),
+    'largest delays': config({ settingsDelay: L.MAX_SETTINGS_DELAY_SECS, recoveryDelay: L.MAX_RECOVERY_DELAY_SECS, executionWindow: L.MAX_EXECUTION_WINDOW_SECS }),
+    'largest caps': config({}, { perTradeCap: L.MAX_PER_TRADE, dayCap: L.MAX_DAY }),
+    'equal caps': config({}, { perTradeCap: 5n, dayCap: 5n }),
+    'eight tokens': config({}, { tokens: tokens.slice(0, 8) }),
+    'no tokens': config({}, { tokens: [] }),
+  };
+  for (const [name, c] of Object.entries(good)) assert.doesNotThrow(() => check(bytes(c)), name);
+  const bad = {
+    'settings delay too short': [config({ settingsDelay: L.MIN_SETTINGS_DELAY_SECS - 1n }), /settings delay/],
+    'settings delay too long': [config({ settingsDelay: L.MAX_SETTINGS_DELAY_SECS + 1n }), /settings delay/],
+    'recovery delay too short': [config({ recoveryDelay: L.MIN_RECOVERY_DELAY_SECS - 1n }), /recovery delay/],
+    'recovery delay too long': [config({ recoveryDelay: L.MAX_RECOVERY_DELAY_SECS + 1n }), /recovery delay/],
+    'execution window too short': [config({ executionWindow: L.MIN_EXECUTION_WINDOW_SECS - 1n }), /execution window/],
+    'execution window too long': [config({ executionWindow: L.MAX_EXECUTION_WINDOW_SECS + 1n }), /execution window/],
+    'negative delay': [config({ settingsDelay: -1n }), /settings delay/],
+    'per-trade cap over the ceiling': [config({}, { perTradeCap: L.MAX_PER_TRADE + 1n, dayCap: L.MAX_DAY }), /per-trade cap/],
+    'per-trade cap over the 24-hour cap': [config({}, { perTradeCap: 6n, dayCap: 5n }), /per-trade cap/],
+    '24-hour cap over the ceiling': [config({}, { dayCap: L.MAX_DAY + 1n }), /24-hour cap/],
+    'nine tokens': [config({}, { tokens }), /tokens/],
+    'a repeated token': [config({}, { tokens: [tokens[0], tokens[0]] }), /twice/],
+    'wrapped SOL as a token': [config({}, { tokens: [V.WSOL_MINT] }), /token/],
+    'a zero token': [config({}, { tokens: [SYSTEM] }), /token/],
+    'another reserve': [config({}, { reserveMint: V.USDC_MINT }), /wrapped SOL/],
+    'not strict': [config({}, { strict: false }), /strict/],
+    'two sleeves': [config({ sleeves: [0, 1].map(() => ({ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true })) }), /one sleeve/],
+    'no recovery key': [config({ recovery: null }), /backup/],
+    'the recovery key is not the destination': [config({ destinations: [AGENT] }), /backup/],
+    'two destinations': [config({ destinations: [BACKUP, AGENT] }), /one destination/],
+    'the single destination was not accepted': [config({ singleDestinationOk: false }), /accepted/],
+    'two passkeys': [config({ passkeys: [PASSKEY, { ...PASSKEY, origin: 'https://b.example' }] }), /one passkey/],
+    'two agent keys': [config({ executor: address('x') }), /agent/],
+    'the agent is the backup': [config({ proposer: BACKUP, executor: BACKUP }), /agent/],
+    'the agent is the helper': [config({ proposer: HELPER, executor: HELPER }), /helper/],
+    'the backup is the helper': [config({ recovery: HELPER, destinations: [HELPER] }), /helper/],
+    // Neither is a program rule, but such a key could never sign.
+    'the agent address cannot sign': [config({ proposer: V.vaultAddress(PROGRAM, new Uint8Array(1))[0], executor: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] }), /cannot sign/],
+    'the backup address cannot sign': [config({ recovery: V.vaultAddress(PROGRAM, new Uint8Array(1))[0], destinations: [V.vaultAddress(PROGRAM, new Uint8Array(1))[0]] }), /cannot sign/],
+  };
+  for (const [name, [c, message]] of Object.entries(bad)) assert.throws(() => check(bytes(c)), message, name);
+  assert.throws(() => check(bytes(base.config, { agentFee: V.MIN_AGENT_FEE - 1n })), /agent fee/);
+  assert.throws(() => check(bytes(base.config, { agentFee: V.AGENT_FEE_CAP + 1n })), /agent fee/);
+  assert.throws(() => check(bytes(base.config, { salt: new Uint8Array(32) })), /salt/);
+  // A bare configuration gets no address: money sent to it can be trapped.
+  assert.throws(() => check(base.config));
+  assert.throws(() => check(V.concat(base.config, new Uint8Array(39).fill(1))));
+  const good2 = buildSetup(input);
+  assert.throws(() => check(V.concat(good2, Uint8Array.of(0))));
+  // Flags that are neither 0 nor 1 decode as false, so they are refused too.
+  const accepted = 4 * 32 + 3 * 8;
+  const flag = good2.slice();
+  assert.equal(flag[accepted], 1);
+  flag[accepted] = 2;
+  assert.throws(() => check(flag), /accepted/);
+});
+
+// ---------------------------------------------------------------- passkey codes
+
+test('passkey codes: the same answers as the page, or stricter', () => {
+  assert.equal(CODE, Page.enrolmentCode(PASSKEY));
+  for (const origin of ['https://vault.example', 'https://a-b.c1.example:8443', 'http://localhost', 'http://localhost:47811']) {
+    const p = { ...PASSKEY, origin, rpIdHash: V.rpIdHash(new URL(origin).hostname) };
+    const code = Page.enrolmentCode(p);
+    assert.deepEqual(parsePasskeyCode(code), Page.parseEnrolmentCode(code));
+    assert.deepEqual(parsePasskeyCode(`  ${code}\n`), p);
+  }
+  const origins = [
+    '', 'https://', 'http://vault.example', 'https://Vault.example', 'https://vault.example/', 'https://vault.example:443', 'http://localhost:80',
+    'https://vault.example:0', 'https://vault.example:08', 'https://vault.example:65536', 'https://vault.example:', 'https://127.0.0.1', 'https://a..b',
+    'https://.a', 'https://a.', 'https://-a', 'https://a-', 'https://user@vault.example', 'https://vault.example?x', 'http://localhost.example',
+    'http://localhostx', 'https://vàult.example', `https://${'a'.repeat(90)}.com`, 'https://vault.example\n', 'https://vault.example\0',
+  ];
+  for (const origin of origins) {
+    const code = Page.enrolmentCode({ ...PASSKEY, origin });
+    assert.throws(() => Page.parseEnrolmentCode(code), undefined, `page: ${origin}`);
+    assert.throws(() => parsePasskeyCode(code), undefined, `kit: ${origin}`);
+  }
+  const raw = V.base64urlDecode(CODE.slice('vault-passkey:'.length));
+  const broken = (change) => {
+    const b = raw.slice();
+    change(b);
+    return `vault-passkey:${V.base64urlEncode(b)}`;
+  };
+  for (const code of ['', 'vault-passkey:', 'passkey:AAAA', CODE.slice(14), `${CODE.slice(0, -4)}!!!!`, broken((b) => (b[0] = 4)), `vault-passkey:${V.base64urlEncode(raw.slice(0, 65))}`]) {
+    assert.throws(() => Page.parseEnrolmentCode(code), undefined, `page: ${code}`);
+    assert.throws(() => parsePasskeyCode(code), undefined, `kit: ${code}`);
+  }
+  // Stricter than the page, which leaves these to later checks.
+  assert.throws(() => parsePasskeyCode(broken((b) => (b[40] ^= 1))), /another page/, 'the relying party is another site');
+  assert.throws(() => parsePasskeyCode(`vault-passkey:${V.base64urlEncode(V.concat(Uint8Array.of(2), new Uint8Array(32).fill(0xff), raw.slice(33)))}`), /public key/);
+  for (const bad of [`${CODE}=`, CODE.replace('vault-passkey:', 'vault-passkey: '), 'vault-passkey:A', undefined, 7]) assert.throws(() => parsePasskeyCode(bad));
+  // A different last character that decodes to the same bytes is refused, so each passkey has one code.
+  const tail = Page.enrolmentCode({ ...PASSKEY, origin: 'https://abc.example' });
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const same = [...alphabet].map((c) => tail.slice(0, -1) + c).filter((c) => c !== tail && V.hexEncode(V.base64urlDecode(c.slice(14))) === V.hexEncode(V.base64urlDecode(tail.slice(14))));
+  for (const c of same) assert.throws(() => parsePasskeyCode(c));
+});
+
+// ---------------------------------------------------------------- what the owner sees
+
+test('every fixed setting is shown, with a plain warning when no token can be traded', () => {
+  const tokens = [address('token a'), address('token b')];
+  const describe = (over) => describeSetup(readSetup({ programId: PROGRAM, helper: HELPER, bytes: buildSetup({ ...input, ...over }) }), parsePasskeyCode(CODE)).join('\n');
+  const text = describe({ tokens, perTradeCap: 1_234_567n, dayCap: 1_000_000_000n, agentFee: 1_000_001n });
+  for (const part of [
+    NETWORK, PROGRAM, HELPER, AGENT, BACKUP, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
+    '0.001234567 SOL', '1 SOL', '0.001000001 SOL', '3 days', '2 minutes', 'can never be changed',
+  ]) assert.ok(text.includes(part), part);
+  assert.doesNotMatch(text, /NEVER TRADE/);
+  assert.match(describe({}), /NEVER TRADE/);
+});
+
+// ---------------------------------------------------------------- before a deposit address is shown
+
+const RENT = (size) => BigInt((size + 128) * 6960);
+function ready(over = {}) {
+  const bytes = over.bytes ?? buildSetup(input);
+  const s = readSetup({ programId: PROGRAM, helper: HELPER, bytes });
+  const data = V.programDataAddress(PROGRAM);
+  const programData = V.concat(Uint8Array.of(3, 0, 0, 0), V.u64(5), Uint8Array.of(1), V.addressBytes(AGENT));
+  const fake = new FakeRpc({
+    depositAddress: s.deposit, genesis: NETWORK,
+    accounts: {
+      [PROGRAM]: account(V.BPF_UPGRADEABLE_LOADER, V.concat(Uint8Array.of(2, 0, 0, 0), V.addressBytes(data)), 1, true),
+      [data]: account(V.BPF_UPGRADEABLE_LOADER, programData, 1),
+    },
+    ...over.fake,
+  });
+  return { fake, s, check: () => checkBeforeDeposit(fake.rpc, s) };
+}
+
+test('before a deposit: the live costs, what is left to wrap, and the slot history starts at', async () => {
+  const { fake, check } = ready();
+  fake.slot = 777;
+  const r = await check();
+  assert.deepEqual(r, {
+    slot: 777, vaultRent: RENT(V.VAULT_LEN), tokenRent: RENT(165), upgradeAuthority: AGENT,
+    left: V.X - RENT(V.VAULT_LEN) - RENT(165) - V.DEFAULT_AGENT_FEE - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION,
+  });
+  for (const [m, p] of fake.calls.filter(([x]) => x === 'getMultipleAccounts' || x === 'getMinimumBalanceForRentExemption')) assert.equal(p.at(-1).commitment, 'finalized', m);
+});
+
+test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
+  // At this rent, the README of the program gives the limit: 6,418,320.
+  const fee = (agentFee) => ready({ bytes: buildSetup({ ...input, agentFee }) }).check();
+  assert.equal((await fee(6_418_319n)).left, 1n);
+  await assert.rejects(fee(6_418_320n), /nothing/);
+  const { fake, check } = ready();
+  fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 5_000_001 : 1);
+  await assert.rejects(check(), /agent/);
+  for (const bad of [null, 0.5, '1', 2 ** 53]) {
+    const r = ready();
+    r.fake.getMinimumBalanceForRentExemption = () => bad;
+    await assert.rejects(r.check(), undefined, String(bad));
+  }
+});
+
+test('before a deposit: the wrong network, a missing program, or a used address means no address', async () => {
+  const wrong = ready();
+  wrong.fake.genesis = DEVNET;
+  await assert.rejects(wrong.check(), /another network/);
+
+  const data = V.programDataAddress(PROGRAM);
+  for (const change of [
+    (a) => delete a[PROGRAM], (a) => (a[PROGRAM] = { ...a[PROGRAM], executable: false }), (a) => delete a[data],
+    (a) => (a[PROGRAM] = { ...a[PROGRAM], owner: SYSTEM }), (a) => (a[data] = account(V.BPF_UPGRADEABLE_LOADER, new Uint8Array(10))),
+  ]) {
+    const r = ready();
+    change(r.fake.accounts);
+    await assert.rejects(r.check(), /program/);
+  }
+  for (const which of ['vault', 'deposit']) {
+    const used = ready();
+    used.fake.accounts[used.s[which]] = account(SYSTEM, undefined, 1);
+    await assert.rejects(used.check(), /already been used/, which);
+    // Emptied again, so only its history shows it.
+    const emptied = ready();
+    emptied.fake.getSignaturesForAddress = (a) => (a === emptied.s[which] ? [{ signature: 'x' }] : []);
+    await assert.rejects(emptied.check(), /already been used/, which);
+  }
+  // Whatever cannot be read, there is no address.
+  for (const method of ['getGenesisHash', 'getMultipleAccounts', 'getMinimumBalanceForRentExemption', 'getSignaturesForAddress', 'getFirstAvailableBlock']) {
+    for (const answer of [() => Promise.reject(new Error('down')), async () => null]) {
+      const r = ready({ fake: { override: (m, p, next) => (m === method ? answer() : next()) } });
+      await assert.rejects(r.check(), undefined, method);
+    }
+  }
+  const pruned = ready();
+  pruned.fake.getFirstAvailableBlock = () => pruned.fake.slot + 1;
+  await assert.rejects(pruned.check(), /history/);
+});
+
+test('only devnet and local networks, and "local" means an RPC on this computer', () => {
+  assert.equal(requireTestNetwork(DEVNET, ['https://rpc.example']), 'devnet');
+  for (const url of ['http://127.0.0.1:8899', 'http://localhost:1', 'http://[::1]:1']) assert.equal(requireTestNetwork(NETWORK, [url]), 'local');
+  const refused = ['mainnet-beta', 'testnet'].map((n) => ({ 'mainnet-beta': '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', testnet: '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY' })[n]);
+  for (const n of refused) assert.throws(() => requireTestNetwork(n, ['http://127.0.0.1:1']), /never/);
+  for (const urls of [[], ['https://rpc.example'], ['http://127.0.0.1:1', 'https://rpc.example'], ['http://127.0.0.1.example.com'], ['file:///x'], ['nonsense']]) {
+    assert.throws(() => requireTestNetwork(NETWORK, urls), undefined, urls.join());
+  }
+  assert.throws(() => requireTestNetwork('devnet', ['http://127.0.0.1:1']));
+});
+
+// ---------------------------------------------------------------- the saved file
+
+test('a saved setup reads back exactly, and anything else is refused', () => {
+  const bytes = buildSetup(input);
+  const saved = { network: NETWORK, programId: PROGRAM, helper: HELPER, historyFrom: 12, bytes, passkeyCode: CODE };
+  const text = recordText(saved);
+  assert.deepEqual(parseRecord(text), saved);
+  assert.ok(!text.includes(readSetup({ programId: PROGRAM, helper: HELPER, bytes }).deposit), 'addresses are always worked out again');
+  const json = JSON.parse(text);
+  const bad = {
+    'another format': { format: 'x' }, 'another network': { network: DEVNET }, 'no helper': { helper: undefined }, 'the helper is the agent': { helper: AGENT },
+    'a bad slot': { historyFrom: -1 }, 'a text slot': { historyFrom: '1' }, 'a bare configuration': { setup: V.base64urlEncode(I.decodeSetup(bytes).config) },
+    'another passkey': { passkeyCode: Page.enrolmentCode({ ...PASSKEY, origin: 'http://localhost', rpIdHash: V.rpIdHash('localhost') }) },
+    'a bad program': { programId: 'x' }, 'padded setup': { setup: `${json.setup}=` }, 'an extra field': { extra: 1 },
+  };
+  for (const [name, change] of Object.entries(bad)) assert.throws(() => parseRecord(JSON.stringify({ ...json, ...change })), undefined, name);
+  for (const t of ['', '{', 'null', '[]', '7']) assert.throws(() => parseRecord(t), /not a saved setup/);
+});

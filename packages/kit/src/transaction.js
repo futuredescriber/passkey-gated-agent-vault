@@ -1,0 +1,77 @@
+// Building, signing and following transactions. The kit and the helper both use this.
+
+import * as V from '../../vault-client/src/index.js';
+import { FINALIZED, isCount, plain } from './rpc.js';
+
+const compact = (n) => (n < 0x80 ? Uint8Array.of(n) : Uint8Array.of((n & 0x7f) | 0x80, n >> 7));
+
+/**
+ * A signed legacy transaction. `payer` and `signers` are `{ address, sign }`,
+ * and `instructions` come from the vault client. Returns its bytes and its
+ * signature (base58). Throws if a signature is missing or it is too large.
+ */
+export function buildTransaction({ payer, signers = [], instructions, blockhash }) {
+  const keys = new Map([[payer.address, { signer: true, writable: true }]]);
+  const add = (address, signer, writable) => {
+    const k = keys.get(address);
+    keys.set(address, { signer: signer || !!k?.signer, writable: writable || !!k?.writable });
+  };
+  for (const ix of instructions) for (const a of ix.accounts) add(a.address, a.signer, a.writable);
+  for (const ix of instructions) add(ix.programAddress, false, false);
+  const group = (signer, writable) => [...keys].filter(([, k]) => k.signer === signer && k.writable === writable).map(([a]) => a);
+  const [signWrite, signRead, write, read] = [group(true, true), group(true, false), group(false, true), group(false, false)];
+  const accounts = [...signWrite, ...signRead, ...write, ...read];
+  const message = V.concat(
+    Uint8Array.of(signWrite.length + signRead.length, signRead.length, read.length),
+    compact(accounts.length), ...accounts.map(V.addressBytes), V.addressBytes(blockhash), compact(instructions.length),
+    ...instructions.flatMap((ix) => [
+      Uint8Array.of(accounts.indexOf(ix.programAddress)),
+      compact(ix.accounts.length), Uint8Array.from(ix.accounts, (a) => accounts.indexOf(a.address)), compact(ix.data.length), ix.data,
+    ]),
+  );
+  const signatures = [...signWrite, ...signRead].map((address) => {
+    const key = [payer, ...signers].find((s) => s.address === address);
+    if (!key) throw new Error(`the signature of ${address} is missing`);
+    return key.sign(message);
+  });
+  const bytes = V.concat(compact(signatures.length), ...signatures, message);
+  if (bytes.length > V.instructions.MAX_TRANSACTION_BYTES) throw new Error(`the transaction is too large (${bytes.length} bytes)`);
+  return { bytes, signature: V.base58Encode(signatures[0]) };
+}
+
+/** A recent blockhash, and the last block height at which it can be used. */
+export async function getBlockhash(rpc) {
+  const { value } = await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]);
+  V.addressBytes(value.blockhash);
+  if (!isCount(value.lastValidBlockHeight)) throw new Error('the RPC gave no usable blockhash');
+  return { blockhash: value.blockhash, lastValidBlockHeight: value.lastValidBlockHeight };
+}
+
+export const sendBytes = (rpc, bytes) =>
+  rpc('sendTransaction', [Buffer.from(bytes).toString('base64'), { encoding: 'base64', preflightCommitment: 'confirmed', maxRetries: 0 }]);
+
+/**
+ * Sends the same bytes again and again until the transaction is finalized or
+ * can no longer land. Returns `{ state: 'finalized' | 'failed' | 'expired' }`,
+ * with the last sending error if it expired. "failed" means it landed, and
+ * changed nothing.
+ */
+export async function sendAndFinalize(rpc, { bytes, signature, lastValidBlockHeight }, { pollMs = 1000 } = {}) {
+  let error;
+  for (;;) {
+    // The height first. If it is past the end and the status is still missing, the transaction can never land.
+    const height = await rpc('getBlockHeight', [FINALIZED]);
+    const { value: [status] } = await rpc('getSignatureStatuses', [[signature], { searchTransactionHistory: true }]);
+    if (status?.confirmationStatus === 'finalized') return { state: status.err === null ? 'finalized' : 'failed' };
+    if (!isCount(height)) throw new Error('the RPC gave no block height');
+    if (!status && height > lastValidBlockHeight) return { state: 'expired', ...(error ? { error } : {}) };
+    if (!status) {
+      try {
+        await sendBytes(rpc, bytes);
+      } catch (e) {
+        error = plain(e.message);
+      }
+    }
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}
