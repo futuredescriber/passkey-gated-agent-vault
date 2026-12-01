@@ -121,6 +121,8 @@ pub enum VaultError {
     RecoveryDestination = 55,
     /// The deposit address or the agent account is not the setup's.
     WrongSetupAccount = 56,
+    /// An opened vault cannot be locked down until its creator is confirmed.
+    CreatorNotConfirmed = 57,
 }
 
 impl From<VaultError> for ProgramError {

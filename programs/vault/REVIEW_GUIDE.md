@@ -50,6 +50,7 @@ always take the money back.
 | No passkey can cancel the recovery exit. A passkey's own exit replaces it at once | `exit.rs::cancel_recovery_exit`, `exit` |
 | `refund` works only before opening, only for the setup's backup, which must sign, and fails if there is nothing to send | `refund` |
 | `sweep_in` can only move the deposit address's SOL into its own vault's sleeve 0, and never inside a swap | `sweep_in`, `swap.rs::require_finish_next` |
+| The vault cannot be locked down until the creator is confirmed, by the recovery key or a passkey. Only `lock` sets `locked_down`, so this covers both instructions and every state, including after a rejection. `decide` still refuses to confirm a locked-down vault, as a backstop | `settings.rs::lock`, `decide` |
 | Settings never change: every `start_change` and `apply_change` is refused, whatever the vault's state | `settings.rs` |
 | `create_vault` cannot make a vault at a setup's address. A setup starts with a whole configuration, and the parser refuses the 40 bytes after it | `config.rs::apply_starting_config` (`finish`) |
 
@@ -72,13 +73,18 @@ the runtime refuses such a change before a call that leaves the account out.
 
 **Known limits, please consider them:**
 
-- A thief with the backup key **before** confirmation can lock the vault
-  down, which blocks confirming for good, then start the recovery exit to
-  the backup wallet, which they control. Rejecting also pays that wallet, so
-  the owner cannot stop this. At this stage the vault holds only the first
-  transfer and whatever was sent after it. After confirmation, the thief can
-  only send a delayed exit to the creator, lock the vault down, or make a
-  signature in flight fail by taking its counter number.
+- A thief with only the backup key **before** confirmation can start the
+  recovery exit to the backup wallet, which they control. Starting it uses
+  one counter number, so it can make one signature already in flight fail.
+  It cannot be started again while it is pending, so the owner can sign
+  again. Confirming clears it, and the thief cannot block that with a lock
+  down or any other power of that key. The owner must confirm before the
+  recovery delay ends (at least 72 hours), and must not reject: both the
+  exit in effect and a rejection pay the stolen wallet. If the creator is
+  wrong as well, confirming is not safe either. Before opening, the thief
+  can take the whole deposit with `refund`. After confirmation, they can
+  only start a delayed exit to the creator, lock the vault down, or make
+  signatures in flight fail in the same way.
 - Once an exit is in effect, whether by rejection, the passkey or the backup
   wallet, the creator cannot be confirmed.
 - The program cannot tell that an address was refunded. If X arrives again,
@@ -248,7 +254,7 @@ deployment that reuses a program id across networks, reopens the replay.
 | Pending thing | Passkey (any enrolled) | Recovery key | Proposer | Anyone |
 |---|---|---|---|---|
 | Settings change | yes (`cancel_change`) | yes, except a change that replaces or removes the recovery key itself (`recovery_cancel_change`) | no | no |
-| All settings changes and the proposal (lock down, for good) | yes (`lock_down`) | yes (`recovery_lock_down`) | no | no |
+| All settings changes and the proposal (lock down, for good; an opened vault refuses both until its creator is confirmed) | yes (`lock_down`) | yes (`recovery_lock_down`) | no | no |
 | Recovery exit (cannot start before a passkey has activated) | cancel: only a passkey enrolled before it started (starting passkeys count as enrolled from the start, `cancel_recovery_exit`); end: any passkey by calling `exit`, which replaces it with an immediate exit to an owner destination | no | no | no |
 | Recovery switch of an exit in effect (`start_recovery_exit` while exiting) | cancel: as for a recovery exit; end: a passkey's own switch (`exit`) | no | no | no |
 | Proposal | via lock down, and `exit` clears it | via lock down | yes (`cancel_proposal`) | it expires |
@@ -392,8 +398,9 @@ instruction: it stays well below the default 200,000-unit limit.
 | 8 listed tokens, durable nonce | 1,183 |
 | 8 listed tokens, durable nonce, compute-unit price | 1,227 |
 
-Every case used fewer than 60,000 compute units. The exact number changes
-with how many bumps each derived address needs.
+The highest use seen in any run so far was 60,233 compute units, against
+the default limit of 200,000. That is an observation, not a proven maximum:
+it changes with how many bumps each derived address needs.
 
 Eight tokens with a durable nonce have room for a compute-unit price, but
 not for a compute-unit limit as well (1,235 bytes).

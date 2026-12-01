@@ -30,8 +30,16 @@ const recoveryExit = (ctx, destination, by = ctx.backup) =>
   ctx.env.send([I.startRecoveryExit({ programId: PROGRAM_ID, recovery: by.address, vault: ctx.vault, destination })], [by]);
 const sweepWsol = (ctx, destination) =>
   ctx.env.send([I.sweep({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, account: ctx.wsol, mint: V.WSOL_MINT, destination })]);
-const recoveryLockDown = (ctx) =>
-  ctx.env.ok([I.recoveryLockDown({ programId: PROGRAM_ID, recovery: ctx.backup.address, vault: ctx.vault })], [ctx.backup]);
+const recoveryLockDownIx = (ctx, by = ctx.backup) => I.recoveryLockDown({ programId: PROGRAM_ID, recovery: by.address, vault: ctx.vault });
+const recoveryLockDown = (ctx) => ctx.env.ok([recoveryLockDownIx(ctx)], [ctx.backup]);
+/** Writes bytes straight into the vault account, for states no instruction can reach. */
+const plant = (ctx, ...edits) => {
+  const data = Uint8Array.from(ctx.env.account(ctx.vault).data);
+  for (const [offset, bytes] of edits) data.set(bytes, offset);
+  ctx.env.setAccount(ctx.vault, { data, owner: PROGRAM_ID });
+};
+/** An unconfirmed vault cannot be locked down, so tests of the rules behind that check write the flag themselves. */
+const plantLockDown = (ctx) => plant(ctx, [V.OFFSETS.vault.lockedDown, [1]]);
 /** What opening costs the deposit address, apart from the agent's fee. */
 const fixedCosts = (env, helperRefund = REFUND) => env.rent(V.VAULT_LEN) + env.rent(TOKEN_LEN) + helperRefund + CONTRIBUTION;
 
@@ -678,10 +686,10 @@ test('a captured decision is worthless once the vault\'s counter moves on', asyn
   }
 });
 
-test('after a lock down confirm_creator is refused, but reject_creator still starts the exit to the backup', async () => {
+test('if an unconfirmed vault were locked down, confirm_creator would be refused and reject_creator would still exit to the backup', async () => {
   const env = await Env.create();
   const ctx = await openedVault(env);
-  await recoveryLockDown(ctx);
+  plantLockDown(ctx);
   await env.fails(act.confirmCreator(ctx), [], 'LockedDown');
   await env.ok(act.rejectCreator(ctx));
   const v = env.vault(ctx.vault);
@@ -882,15 +890,163 @@ test('a lock down after confirmation keeps the same exits: withdraw, the passkey
   await env.ok(act.exit(ctx, { destination: ctx.creator.address }));
 });
 
-test('a lock down before confirmation does not change where the recovery exit can go', async () => {
+test('if an unconfirmed vault were locked down, the recovery exit could still go only to the backup', async () => {
   const env = await Env.create();
   const ctx = await openedVault(env);
-  await recoveryLockDown(ctx);
+  plantLockDown(ctx);
   failed(await recoveryExit(ctx, ctx.creator.address), 'RecoveryDestination');
   assert.equal((await recoveryExit(ctx, ctx.backup.address)).err, null);
   env.advance(3 * DAY);
   for (const decide of [act.confirmCreator, act.rejectCreator]) await env.fails(decide(ctx), [], 'Exiting');
   assert.equal((await sweepWsol(ctx, ctx.backup.address)).err, null);
+});
+
+// ---------------------------------------------------------------- lock down before confirmation
+
+test('a stolen backup key cannot use a lock down to block confirmation and then take the deposit', async () => {
+  const env = await Env.create();
+  const ctx = await openedVault(env);
+  const held = env.balance(ctx.wsol);
+  const started = env.now();
+  // The thief holds only the backup key. The lock down is refused ...
+  await env.fails([recoveryLockDownIx(ctx)], [ctx.backup], 'CreatorNotConfirmed');
+  // ... the delayed exit to the backup is not ...
+  assert.equal((await recoveryExit(ctx, ctx.backup.address)).err, null);
+  assert.equal(env.vault(ctx.vault).recoveryExitAt, BigInt(started + 3 * DAY));
+  // ... and a lock down is still refused, up to the last second of the delay.
+  for (const time of [started, started + 3 * DAY - 1]) {
+    env.setTime(time);
+    await env.fails([recoveryLockDownIx(ctx)], [ctx.backup], 'CreatorNotConfirmed');
+  }
+  // The owner confirms in that second, which clears the exit.
+  await env.ok(act.confirmCreator(ctx));
+  const v = env.vault(ctx.vault);
+  assert.deepEqual([v.creatorConfirmed, v.lockedDown, v.exiting, v.recoveryExitAt], [true, false, false, 0n]);
+
+  // When the delay is over, and long after, that exit pays nobody. Now a lock
+  // down is allowed, and it does not bring the exit back.
+  const backupBefore = env.lamports(ctx.backup.address);
+  await env.ata(ctx.backup.address, V.WSOL_MINT);
+  for (const time of [started + 3 * DAY, started + 90 * DAY]) {
+    env.setTime(time);
+    failed(await sweepWsol(ctx, ctx.backup.address), 'NotExiting');
+    await env.fails([I.sweepSol({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, destination: ctx.backup.address })], [], 'NotExiting');
+    failed(await recoveryExit(ctx, ctx.backup.address), 'RecoveryDestination');
+    if (!env.vault(ctx.vault).lockedDown) await recoveryLockDown(ctx);
+  }
+  assert.equal(env.lamports(ctx.backup.address), backupBefore);
+  assert.equal(env.balance(V.associatedTokenAddress(ctx.backup.address, V.WSOL_MINT)), 0n);
+  assert.equal(env.balance(ctx.wsol), held);
+  // The owner can still take everything to the creator.
+  await env.ok(act.exit(ctx, { destination: ctx.creator.address }));
+  failed(await sweepWsol(ctx, ctx.backup.address), 'DestinationNotEnrolled');
+  assert.equal((await sweepWsol(ctx, ctx.creator.address)).err, null);
+});
+
+test('an unconfirmed vault cannot be locked down in any state: new, with an exit pending or in effect, or rejected', async () => {
+  const env = await Env.create();
+  const unlocked = (ctx) => assert.deepEqual([env.vault(ctx.vault).lockedDown, env.vault(ctx.vault).creatorConfirmed], [false, false]);
+  const pending = await openedVault(env);
+  const due = await openedVault(env);
+  assert.equal((await recoveryExit(due, due.backup.address)).err, null);
+  env.advance(3 * DAY); // in effect for `due`, though no transaction has recorded it
+  assert.equal((await recoveryExit(pending, pending.backup.address)).err, null);
+  const recorded = await openedVault(env);
+  plant(recorded, [V.OFFSETS.vault.exiting, [1]], [V.OFFSETS.vault.exitDestination, V.addressBytes(recorded.backup.address)]);
+  const fresh = await openedVault(env);
+  for (const ctx of [fresh, pending, due, recorded]) {
+    await env.fails([recoveryLockDownIx(ctx)], [ctx.backup], 'CreatorNotConfirmed');
+    // No passkey is enrolled, so no passkey index can sign a plain lock down.
+    for (const signerIndex of [0, 1, 3, 255]) {
+      await env.fails(act.lockDown(ctx, { passkey: ctx.passkeys[0], assertion: { signerIndex } }), [], 'WrongPasskey');
+    }
+    for (const by of [ctx.creator, ctx.agent, ctx.helper]) await env.fails([recoveryLockDownIx(ctx, by)], [by], 'WrongSigner');
+    unlocked(ctx);
+  }
+
+  // A rejection enrols the passkey without confirming, so here the plain lock down has a valid signer.
+  const rejected = await openedVault(env);
+  await env.ok(act.rejectCreator(rejected));
+  assert.equal(env.vault(rejected.vault).passkeys.length, 1);
+  await env.fails(act.lockDown(rejected), [], 'CreatorNotConfirmed');
+  await env.fails([recoveryLockDownIx(rejected)], [rejected.backup], 'CreatorNotConfirmed');
+  unlocked(rejected);
+  assert.equal((await sweepWsol(rejected, rejected.backup.address)).err, null, 'the exit still works');
+
+  // The same inside one transaction. Confirming first does allow it.
+  const joined = await openedVault(env);
+  await env.fails([...act.rejectCreator(joined), recoveryLockDownIx(joined)], [joined.backup], 'CreatorNotConfirmed');
+  await env.fails([recoveryLockDownIx(joined), ...act.confirmCreator(joined)], [joined.backup], 'CreatorNotConfirmed');
+  unlocked(joined);
+  await env.ok([...act.confirmCreator(joined), recoveryLockDownIx(joined)], [joined.backup]);
+  assert.deepEqual([env.vault(joined.vault).lockedDown, env.vault(joined.vault).creatorConfirmed], [true, true]);
+});
+
+test('no passkey can be enrolled early, and even one that somehow was could not lock down an unconfirmed vault', async () => {
+  const env = await Env.create();
+  const ctx = await openedVault(env);
+  const early = newPasskey();
+  const wire = I.passkeyWire({ pubkey: early.pubkey, rpIdHash: early.rpIdHash, origin: early.origin });
+  // Every instruction that can enrol a passkey, other than the decision itself.
+  await env.fails(act.activate(ctx, 0), [], 'VaultOpened');
+  await env.fails(act.activate({ ...ctx, passkeys: [early] }, 0), [], 'VaultOpened');
+  await env.fails(act.startChange(ctx, { kind: V.CHANGE.addPasskey, data: wire }), [], 'VaultOpened');
+  await env.fails([I.applyChange({ programId: PROGRAM_ID, vault: ctx.vault, id: 1n })], [], 'VaultOpened');
+  for (const decide of [act.confirmCreator, act.rejectCreator]) await env.fails(decide(ctx, { passkey: early }), [], 'WrongPasskey');
+  assert.equal(env.vault(ctx.vault).passkeys.length, 0);
+  // Written straight into the account, it has a valid signature and is still refused.
+  plant(ctx, [V.OFFSETS.vault.passkeyCount, [1]], [V.OFFSETS.vault.passkeys, wire]);
+  assert.deepEqual(env.vault(ctx.vault).passkeys[0].pubkey, early.pubkey);
+  await env.fails(act.lockDown({ ...ctx, passkeys: [early] }), [], 'CreatorNotConfirmed');
+  assert.equal(env.vault(ctx.vault).lockedDown, false);
+});
+
+test('before confirmation the recovery key has no other power: it can spoil one signature, not block confirming', async () => {
+  const env = await Env.create();
+  const ctx = await openedVault(env);
+  const held = env.balance(ctx.wsol);
+  const cancelChange = (id) => I.recoveryCancelChange({ programId: PROGRAM_ID, recovery: ctx.backup.address, vault: ctx.vault, id });
+  const signed = act.confirmCreator(ctx);
+  // Refused calls do not use up a counter number, so they cannot spoil the owner's signature.
+  for (const id of [0n, 1n]) await env.fails([cancelChange(id)], [ctx.backup], 'ChangeNotFound');
+  await env.fails([recoveryLockDownIx(ctx)], [ctx.backup], 'CreatorNotConfirmed');
+  failed(await recoveryExit(ctx, ctx.creator.address), 'RecoveryDestination');
+  await env.fails([refundIx(ctx)], [ctx.backup], 'AccountInUse');
+  assert.equal(env.vault(ctx.vault).actionCounter, 0n);
+  // Starting its exit does, but only once: no other can start while it is pending.
+  assert.equal((await recoveryExit(ctx, ctx.backup.address)).err, null);
+  await env.fails(signed, [], 'ClientDataRejected');
+  const again = act.confirmCreator(ctx);
+  for (let i = 0; i < 3; i++) failed(await recoveryExit(ctx, ctx.backup.address), 'RecoveryState');
+  assert.equal(env.vault(ctx.vault).actionCounter, 1n);
+  await env.ok(again);
+  assert.deepEqual([env.vault(ctx.vault).creatorConfirmed, env.vault(ctx.vault).recoveryExitAt, env.balance(ctx.wsol)], [true, 0n, held]);
+});
+
+test('after confirmation both lock downs work; create_vault vaults can still be locked down before and after activation', async () => {
+  const env = await Env.create();
+  for (const lock of [(ctx) => env.ok(act.lockDown(ctx)), recoveryLockDown]) {
+    const ctx = await openedVault(env);
+    await env.ok(act.confirmCreator(ctx));
+    await lock(ctx);
+    assert.equal(env.vault(ctx.vault).lockedDown, true);
+    await env.fails([recoveryLockDownIx(ctx)], [ctx.backup], 'LockedDown');
+  }
+  const old = async (opts) => {
+    const ctx = await setupVault(env, opts);
+    return { ...ctx, backup: ctx.recovery };
+  };
+  const draft = await old({ noCreate: true });
+  await env.ok([draft.create]);
+  await recoveryLockDown(draft);
+  const partly = await old({ noActivate: true });
+  await env.ok(act.lockDown(partly));
+  const active = await old({});
+  await recoveryLockDown(active);
+  for (const ctx of [draft, partly, active]) {
+    const v = env.vault(ctx.vault);
+    assert.deepEqual([v.lockedDown, v.opened, v.creatorConfirmed], [true, false, false]);
+  }
 });
 
 // ---------------------------------------------------------------- settings

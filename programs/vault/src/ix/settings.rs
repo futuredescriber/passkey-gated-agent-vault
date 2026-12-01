@@ -7,7 +7,8 @@
 //! refuses new ones for good, leaving withdraw and exit working.
 //!
 //! The settings of a vault made by `open` are fixed: it refuses `start_change`
-//! and `apply_change` whatever the change, and whatever its state.
+//! and `apply_change` whatever the change, and whatever its state. It cannot
+//! be locked down until its creator is confirmed (see `lock`).
 //!
 //! Change data (`CHANGE_DATA_LEN` bytes, zero-padded):
 //!
@@ -241,7 +242,8 @@ pub fn apply_change(program_id: &Address, accounts: &mut [AccountView], data: &[
 
 /// `lock_down` (passkey): cancels every pending change and the pending
 /// proposal, and refuses new changes, proposals, approvals, swaps and moves
-/// for good. Withdraw and exit keep working.
+/// for good. Withdraw and exit keep working. Refused on an opened vault
+/// until its creator is confirmed.
 ///
 /// Accounts: vault (writable), instructions sysvar.
 /// Data: signer (u8) | expires_at (i64) | clientDataJSON. Signed payload: empty.
@@ -257,14 +259,20 @@ pub fn lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     v.refresh_exit(now);
     require!(v.locked_down == 0, VaultError::LockedDown);
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_LOCK_DOWN, &approval(header, r.rest()), &[])?;
-    lock(&mut v);
-    Ok(())
+    lock(&mut v)
 }
 
-fn lock(v: &mut Vault) {
+/// Locks the vault down; nothing else sets `locked_down`. Refused on an
+/// opened vault whose creator is not confirmed: a lock down would block
+/// confirming for good, so a thief of the backup wallet's key could lock it
+/// and then wait for its own recovery exit. This also covers a rejected
+/// vault, which is already exiting and has nothing left to lock.
+fn lock(v: &mut Vault) -> ProgramResult {
+    require!(v.opened == 0 || v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
     v.locked_down = 1;
     v.pending = [EMPTY_CHANGE; crate::limits::MAX_PENDING_CHANGES];
     v.proposal.state = PROPOSAL_NONE;
+    Ok(())
 }
 
 /// Checks that `recovery` is the vault's recovery key and signed.
@@ -277,7 +285,8 @@ fn require_recovery(v: &Vault, recovery: &AccountView) -> ProgramResult {
 /// `recovery_lock_down` (recovery key): the same as `lock_down`. It only
 /// removes powers; but a thief of the recovery key can lock down for good,
 /// which also cancels a pending replacement of the key: the owner's answer
-/// is then an exit.
+/// is then an exit. Refused on an opened vault until its creator is
+/// confirmed, so a thief cannot use it to block confirming.
 ///
 /// Accounts: recovery key (signer), vault (writable). Data: none.
 pub fn recovery_lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
@@ -289,8 +298,7 @@ pub fn recovery_lock_down(program_id: &Address, accounts: &mut [AccountView], da
     v.refresh_exit(now()?);
     require_recovery(&v, recovery)?;
     require!(v.locked_down == 0, VaultError::LockedDown);
-    lock(&mut v);
-    Ok(())
+    lock(&mut v)
 }
 
 /// `recovery_cancel_change` (recovery key): cancels a pending settings change.

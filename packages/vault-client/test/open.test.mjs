@@ -196,7 +196,7 @@ test('the constants, tags, message kinds and errors match the program\'s source'
   }
   // Used only off-chain (the kit's default, the page's hello check).
   assert.equal(V.DEFAULT_AGENT_FEE, 5_000_000n);
-  assert.equal(V.MIN_HELLO, 700_000n);
+  assert.equal(V.MIN_HELLO, 1_000_000n);
 
   const tags = { open: 21, refund: 22, sweepIn: 23, confirmCreator: 24, rejectCreator: 25 };
   for (const [name, n] of Object.entries(tags)) {

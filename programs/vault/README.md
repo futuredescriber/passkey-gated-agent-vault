@@ -156,9 +156,14 @@ differs between networks, so check it before choosing amounts:
   lamports, and X always leaves something to wrap.
 - At 6,960 (`solana-test-validator`), they need 52,081,680. If exactly X is
   sent and the helper takes its full refund, the agent fee must be below
-  6,418,320, or `open` fails until more SOL arrives. A transfer that leaves
-  the empty deposit address below 890,880 lamports also fails there, and that
-  includes the client's `MIN_HELLO` (700,000).
+  6,418,320, or `open` fails until more SOL arrives.
+
+After opening, the deposit address is empty. The network refuses a transfer
+that would leave it with less than the minimum for an account with no data:
+329,600 lamports on devnet and 650,240 on mainnet when this was written
+(networks can change these, so check again), and 890,880 on
+`solana-test-validator`. The client's `MIN_HELLO` (1,000,000) is above all
+three. The validator suite sends exactly that.
 
 1. **`open`** (helper, tag 21). The deposit address pays the vault's rent,
    the token account's rent, the agent fee, and the helper's refund plus the
@@ -171,7 +176,8 @@ differs between networks, so check it before choosing amounts:
    clears any pending recovery exit. **`reject_creator`** (tag 25, kind 12)
    enrols the passkey and starts an exit to the backup wallet at once, for
    good. Both sign `payloads.creator({ setupHash, creator })`. Neither works
-   once an exit is in effect, and only rejecting works after a lock down.
+   once an exit is in effect. The vault cannot be locked down, by the
+   passkey or the backup wallet, until the creator is confirmed.
    `activate` does not work on an opened vault.
 3. **`sweep_in`** (anyone, tag 23) wraps everything at the deposit address
    into sleeve 0, in every state. If sweeping an exit closed the token

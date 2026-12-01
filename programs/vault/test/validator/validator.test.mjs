@@ -84,12 +84,14 @@ test('[validator] a first transfer, open with a durable nonce, confirm, a later 
   await env.ok(act.confirmCreator(ctx));
   assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.backup.address, ctx.creator.address]);
   assert.equal(env.vault(ctx.vault).recoveryExitAt, 0n);
-  // Not MIN_HELLO: this validator's rent is higher, so it would refuse to
-  // leave that little at the empty deposit address.
-  const later = 2_000_000n;
-  await deposit(ctx, later);
+  // Exactly MIN_HELLO, to the empty deposit address: it must be at least this
+  // validator's minimum for an empty account, the highest one known.
+  assert.equal(env.account(ctx.intake), null);
+  await deposit(ctx, V.MIN_HELLO);
+  assert.equal(env.lamports(ctx.intake), V.MIN_HELLO);
   await env.ok([I.sweepIn({ programId: PROGRAM, setup: ctx.setup })]);
-  assert.equal(env.balance(ctx.wsol), rest + later);
+  assert.equal(env.balance(ctx.wsol), rest + V.MIN_HELLO);
+  assert.equal(env.account(ctx.intake), null);
   const paid = await env.ata(ctx.creator.address, V.WSOL_MINT);
   await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 1_000n, destination: ctx.creator.address }));
   assert.equal(env.balance(paid), 1_000n);

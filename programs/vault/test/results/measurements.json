@@ -1,12 +1,12 @@
 {
- "date": "2026-12-01T03:48:10.377Z",
- "programBytes": 108456,
+ "date": "2026-12-01T03:57:07.532Z",
+ "programBytes": 108544,
  "vaultAccountBytes": 7062,
  "rows": [
   {
    "instruction": "create_vault (2 passkeys, 3 sleeves, 1 destination; unsigned)",
    "bytes": 706,
-   "cu": 18357,
+   "cu": 15357,
    "note": "create only"
   },
   {
@@ -42,31 +42,31 @@
   {
    "instruction": "begin_swap + one token transfer + finish_swap (buy)",
    "bytes": 524,
-   "cu": 16978,
+   "cu": 19978,
    "note": "the stand-in route is one SPL transfer (~4,600 CU)"
   },
   {
    "instruction": "approve + begin + route + finish in one transaction",
    "bytes": 892,
-   "cu": 20144,
+   "cu": 23144,
    "note": ""
   },
   {
    "instruction": "begin_swap + one token transfer + finish_swap (sell)",
    "bytes": 524,
-   "cu": 16886,
+   "cu": 19886,
    "note": ""
   },
   {
    "instruction": "execute_move",
    "bytes": 403,
-   "cu": 10026,
+   "cu": 11526,
    "note": ""
   },
   {
    "instruction": "withdraw",
    "bytes": 805,
-   "cu": 9640,
+   "cu": 11140,
    "note": "precompile + withdraw"
   },
   {
@@ -96,7 +96,7 @@
   {
    "instruction": "wrap_sol",
    "bytes": 338,
-   "cu": 9060,
+   "cu": 7560,
    "note": ""
   },
   {
@@ -120,13 +120,13 @@
   {
    "instruction": "lock_down",
    "bytes": 600,
-   "cu": 3127,
+   "cu": 3130,
    "note": ""
   },
   {
    "instruction": "recovery_lock_down",
    "bytes": 302,
-   "cu": 1938,
+   "cu": 1941,
    "note": ""
   },
   {
@@ -138,7 +138,7 @@
   {
    "instruction": "sweep (token account, transfer + close)",
    "bytes": 405,
-   "cu": 7955,
+   "cu": 9455,
    "note": ""
   },
   {
@@ -156,37 +156,37 @@
   {
    "instruction": "open (1 listed token, recent blockhash)",
    "bytes": 885,
-   "cu": 50135,
+   "cu": 48635,
    "note": "highest of 25 setups; no compute-budget instruction"
   },
   {
    "instruction": "open (1 listed token, durable nonce)",
    "bytes": 959,
-   "cu": 54794,
+   "cu": 50285,
    "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
   },
   {
    "instruction": "open (8 listed tokens, recent blockhash)",
    "bytes": 1109,
-   "cu": 53933,
+   "cu": 52433,
    "note": "highest of 25 setups; no compute-budget instruction"
   },
   {
    "instruction": "open (8 listed tokens, durable nonce)",
    "bytes": 1183,
-   "cu": 57083,
+   "cu": 49583,
    "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
   },
   {
    "instruction": "open (8 listed tokens, durable nonce, compute-unit price)",
    "bytes": 1227,
-   "cu": 55733,
+   "cu": 60233,
    "note": "the price is optional; adding a compute-unit limit too would not fit"
   },
   {
    "instruction": "refund (no listed tokens)",
    "bytes": 711,
-   "cu": 6340,
+   "cu": 7840,
    "note": ""
   },
   {

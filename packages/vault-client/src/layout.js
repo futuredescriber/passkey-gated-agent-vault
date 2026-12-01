@@ -33,7 +33,7 @@ export const MIN_AGENT_FEE = 1_000_000n;
 export const AGENT_FEE_CAP = 10_000_000n;
 // Not in the program: the default agent fee, and the smallest hello transfer.
 export const DEFAULT_AGENT_FEE = 5_000_000n;
-export const MIN_HELLO = 700_000n;
+export const MIN_HELLO = 1_000_000n;
 
 export const TAG = {
   createVault: 0, recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5,
@@ -70,6 +70,7 @@ export const ERRORS = {
   44: 'NoPosition', 45: 'NotSynced', 46: 'PasskeyTooNew', 47: 'Inactive', 48: 'ChangeStale',
   49: 'DepositTooSmall', 50: 'HelperRefundTooLarge', 51: 'BadCreator', 52: 'VaultOpened', 53: 'VaultNotOpened',
   54: 'CreatorConfirmed', 55: 'RecoveryDestination', 56: 'WrongSetupAccount',
+  57: 'CreatorNotConfirmed',
 };
 export const ERROR_CODE = Object.fromEntries(Object.entries(ERRORS).map(([k, v]) => [v, Number(k)]));
 

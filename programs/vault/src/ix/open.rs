@@ -254,7 +254,8 @@ fn decide<'a>(
     require!(v.opened == 1, VaultError::VaultNotOpened);
     require!(v.creator_confirmed == 0, VaultError::CreatorConfirmed);
     require!(v.exiting == 0, VaultError::Exiting);
-    // Rejecting still works after a lock down: it can only pay the backup.
+    // An unconfirmed vault cannot be locked down (`settings.rs::lock`), so this
+    // is a backstop. Rejecting would still work: it can only pay the backup.
     require!(kind == KIND_REJECT_CREATOR || v.locked_down == 0, VaultError::LockedDown);
     let mut payload = [0u8; 64];
     payload[..32].copy_from_slice(&v.config_hash);
@@ -283,7 +284,7 @@ pub fn confirm_creator(program_id: &Address, accounts: &mut [AccountView], data:
 
 /// `reject_creator` (the setup's passkey): starts an exit to the backup
 /// wallet at once. For good: the creator can never become a destination.
-/// Also works after a lock down.
+/// A lock down does not block it.
 ///
 /// Accounts and data: as for `activate`. Signed payload: the setup's hash
 /// (32) | the creator wallet (32), as kind 12.
