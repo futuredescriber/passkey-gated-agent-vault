@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import * as V from '../../vault-client/src/index.js';
 import { checkVault, vaultProblem } from '../src/check.js';
 import { buildSetup, readSetup } from '../src/setup.js';
-import { FakeRpc, SYSTEM, account, address, signature } from './fake-rpc.mjs';
-import { CODE, KEYS, PASSKEY } from './sample.mjs';
+import { FakeRpc, account, address, signature } from './fake-rpc.mjs';
+import { CODE, KEYS, fixture } from './sample.mjs';
 
 const { vault: AT, sleeve: SLEEVE_AT, passkey: PASSKEY_AT } = V.OFFSETS;
 const NETWORK = address('a local network');
@@ -19,42 +19,7 @@ const s = readSetup({ programId: PROGRAM, helper, bytes });
 const X = V.X;
 const NOW = 1_800_000_000;
 
-/** The vault account as the program writes it (programs/vault/test/kit.test.mjs checks the real one too). */
-function vaultData({ creator = owner, confirmed = false, rejected = false, change = () => {} } = {}) {
-  const d = new Uint8Array(V.VAULT_LEN);
-  const [sleeve] = s.config.sleeves;
-  const slot = s.config.passkeys[0];
-  const put = (at, ...parts) => d.set(V.concat(...parts), at);
-  put(0, V.utf8(V.VAULT_TAG), V.u8(V.setupVaultAddress(PROGRAM, bytes)[1]));
-  put(AT.exiting, V.u8(rejected ? 1 : 0), V.u8(confirmed || rejected ? 1 : 0), V.u8(confirmed ? 2 : 1), V.u8(1), V.u8(1), V.u8(confirmed ? 1 : 0), V.u8(confirmed || rejected ? 0 : 1));
-  if (!confirmed && !rejected) put(AT.unproven, V.sha256(slot.originHash, slot.wireHash));
-  put(AT.configHash, V.sha256(bytes), V.addressBytes(s.deposit), V.addressBytes(NETWORK), ...[agent, agent, backup].map(V.addressBytes),
-    V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
-  if (confirmed || rejected) put(AT.passkeys, V.instructions.passkeyWire(PASSKEY), V.u8(1));
-  put(AT.destinations, V.addressBytes(backup), ...(confirmed ? [V.addressBytes(creator)] : []));
-  if (rejected) put(AT.exitDestination, V.addressBytes(backup));
-  put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
-  put(AT.sleeves + SLEEVE_AT.strict, V.u8(1), V.u8(1), V.u8(V.sleeveAddress(PROGRAM, s.vault, 0)[1]), V.addressBytes(sleeve.tokens[0]));
-  put(AT.opened, V.u8(1), V.addressBytes(creator), V.u8(confirmed ? 1 : 0));
-  change(d);
-  return d;
-}
-
-const ix = (from, amount) => ({ program: SYSTEM, accounts: [from, s.deposit], data: V.hexEncode(V.concat(V.u8(2), new Uint8Array(3), V.u64(amount))) });
-const transfer = (from, slot, before, amount) => ({
-  signature: signature(`${from} ${slot}`), slot, index: 0, version: 'legacy', succeeded: true, signers: [from], accounts: [from, s.deposit, SYSTEM],
-  instructions: [ix(from, amount)], innerInstructions: [], balanceBefore: String(before), balanceAfter: String(before + amount),
-});
-function opening(slot, held, { by = helper, creator = owner } = {}) {
-  const open = V.instructions.open({ programId: PROGRAM, helper: by, creator, helperRefund: 5_000n, setup: bytes }, { check: false });
-  const accounts = open.accounts.map((a) => a.address);
-  return {
-    signature: signature(`open ${slot}`), slot, index: 0, version: 'legacy', succeeded: true, signers: [by], accounts: [...accounts, PROGRAM],
-    instructions: [{ program: PROGRAM, accounts, data: V.hexEncode(open.data) }],
-    innerInstructions: [{ outer: 0, program: SYSTEM, accounts: [s.deposit, accounts[4]], data: ix(owner, held).data }],
-    balanceBefore: String(held), balanceAfter: '0',
-  };
-}
+const { vaultData, ix, transfer, opening } = fixture(s);
 const first = transfer(owner, 100, 0n, X);
 
 /** Checks a vault with this account data (none: not opened) and this history. */
@@ -113,7 +78,7 @@ test('stop: the wrong creator, helper or history', async () => {
   await stop({ data: vaultData(), expectedHelper: other }, /another helper/);
   await stop({ data: vaultData(), transactions: [transfer(owner, 100, 0n, X - 1n), opening(105, X - 1n)] }, /no transfer/);
   const refund = {
-    ...first, signature: signature('refund'), slot: 101, signers: [backup], accounts: [backup, s.deposit, PROGRAM, SYSTEM],
+    ...first, signature: signature('refund'), slot: 101, signers: [backup], accounts: [backup, s.deposit, PROGRAM, V.SYSTEM_PROGRAM],
     instructions: [{ program: PROGRAM, accounts: [backup, s.deposit], data: '16' }],
     innerInstructions: [{ outer: 0, ...ix(owner, X), accounts: [s.deposit, backup] }], balanceBefore: String(X), balanceAfter: '0',
   };
