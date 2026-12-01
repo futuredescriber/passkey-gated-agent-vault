@@ -11,7 +11,7 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Vault program and client | Built. An AI review found no critical or important problems; some smaller findings are still to be fixed |
 | Kit and script helper | Built. An AI review found three important problems, which were fixed and checked again; some smaller findings are still to be fixed |
 | Passkey pages | Built. An AI review found three important problems, which were fixed and checked again; some smaller findings are still to be fixed |
-| Internet Computer helper | Not started |
+| Internet Computer helper | Built locally (`canisters/helper`). An independent AI review found 3 critical, 3 important and 3 minor problems (plus 2 regressions during the first fix round), all fixed and re-reviewed clean. Not deployed on the IC |
 | Review of everything together, then a devnet test | Not started |
 
 These were separate AI reviews of each part, not a human security audit.
@@ -30,6 +30,9 @@ later commit can change them, so run the tests again before relying on them.
 
 | Tests | Result | Commit |
 |---|---|---|
+| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 9 of 9 | `2a25929` |
+| Internet Computer helper pure host tests (all 117 shared first-sender cases forward & reversed, fixed client vector, byte-for-byte `open` tx comparison with JS, RPC security checks & Candid interface check) | 5 of 5 | `2a25929` |
+| Kit first-sender and history tests against the updated shared cases | 243 of 243 | `2a25929` |
 | Full demo: part 1 uses the real pages and a virtual passkey, from a new passkey to an approved practice swap. Part 2 is the helper's end-to-end tests | Part 1: 1 of 1. Part 2: 22 of 22 | `d31cdf6` |
 | Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 91 of 91 | `7832bb0` |
 | Page unit tests | 181 of 181 | `7832bb0` |
@@ -64,7 +67,10 @@ end-to-end tests.**
 - Whether ordinary wallet apps will send SOL to a deposit address
 - The complete local test suites on Linux or Node 20 (local runs used Node 26)
 - The demo's first-time browser download
-- An Internet Computer helper, which does not exist yet
+- The Internet Computer helper deployed on a live IC subnet, real IC HTTPS
+  outcalls / subnet consensus, the IC SOL RPC canister, and real cycle spending
+  (PocketIC tests ran with real local threshold Ed25519 signing and mocked HTTP
+  outcalls)
 - Real exchange routes since the new setup code was added
 
 ## Known limits
@@ -180,12 +186,9 @@ At least:
 
 ## What is next
 
-What comes first is not decided:
-
-- build and test the Internet Computer helper locally
-- review the whole project, fix what must be fixed before devnet, then run the
-  devnet test with throwaway keys and free test SOL
-- prepare the code and docs for a possible public release
+- review the whole project together, fix what must be fixed before devnet, then
+  run the devnet test with throwaway keys and free test SOL
+- prepare the code and docs for the first public release (after devnet)
 
 Publishing the code, hosting pages, creating an Internet Computer app and
 spending money each need the project owner's approval.
