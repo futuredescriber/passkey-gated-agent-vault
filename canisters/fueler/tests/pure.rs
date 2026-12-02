@@ -226,6 +226,10 @@ fn destination_on_curve_accepted_and_built_ins_refused() {
         "BPFLoaderUpgradeab1e11111111111111111111111",
         "LoaderV411111111111111111111111111111111111",
         "Vote111111111111111111111111111111111111111",
+        "Stake11111111111111111111111111111111111111",
+        "Config1111111111111111111111111111111111111",
+        "Feature111111111111111111111111111111111111",
+        "NativeLoader1111111111111111111111111111111",
         "Sysvar1111111111111111111111111111111111111",
         "SysvarC1ock11111111111111111111111111111111",
         "SysvarEpochRewards1111111111111111111111111",
@@ -239,15 +243,23 @@ fn destination_on_curve_accepted_and_built_ins_refused() {
         "SysvarS1otHistory11111111111111111111111111",
         "SysvarStakeHistory1111111111111111111111111",
     ];
-    let mut on_curve = 0;
     for s in built_ins {
         let a = decode(s);
-        if curve25519_dalek::edwards::CompressedEdwardsY(a).decompress().is_some() {
-            on_curve += 1;
-        }
+        assert_eq!(bs58::encode(a).into_string(), s, "{s} decodes to its own 32-byte id");
         assert!(!valid_destination(a), "{s} is refused");
     }
-    assert!(on_curve > 0, "the list matters: some built-ins are on the curve");
+    // The list matters: these are on the curve, so only the list refuses them.
+    for s in [
+        "SysvarRent111111111111111111111111111111111",
+        "SysvarC1ock11111111111111111111111111111111",
+        "Stake11111111111111111111111111111111111111",
+        "Config1111111111111111111111111111111111111",
+        "Feature111111111111111111111111111111111111",
+        "NativeLoader1111111111111111111111111111111",
+    ] {
+        let on_curve = curve25519_dalek::edwards::CompressedEdwardsY(decode(s)).decompress().is_some();
+        assert!(on_curve, "{s} is on the curve");
+    }
 
     // An off-curve sysvar is refused by the curve check (sysvars off the
     // curve, such as the last-restart-slot sysvar, have no list entry).
