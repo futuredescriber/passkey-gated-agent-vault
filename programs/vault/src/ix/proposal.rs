@@ -27,10 +27,10 @@ pub fn slot_free(v: &Vault, now: i64) -> bool {
 
 /// `record_proposal` (proposer).
 ///
-/// Accounts: proposer (signer), vault (writable), input mint, output mint
-/// (for a move, the same mint again).
-/// Data: kind (u8: 1 swap, 2 move) | sleeve (u8) | to_sleeve (u8) | amount
-/// (u64) | min_out (u64) | approve_by (i64).
+/// Accounts: proposer (signer), vault (writable), input mint, output mint.
+/// Data: kind (u8: 1 swap; never reuse 2, a move, which was removed) | sleeve
+/// (u8) | to_sleeve (u8, equal to sleeve) | amount (u64) | min_out (u64) |
+/// approve_by (i64).
 ///
 /// A swap must have the sleeve's reserve on one side; a buy (reserve in) may
 /// not exceed the per-trade cap; a strict sleeve trades only its listed
@@ -43,7 +43,6 @@ pub fn record_proposal(program_id: &Address, accounts: &mut [AccountView], data:
     require_signer(proposer)?;
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    v.refresh_exit(now);
     require!(v.locked_down == 0, VaultError::LockedDown);
     require!(v.active == 1, VaultError::Inactive);
     require!(v.exiting == 0, VaultError::Exiting);
@@ -84,12 +83,6 @@ pub fn record_proposal(program_id: &Address, accounts: &mut [AccountView], data:
                 position::check_sell(s, &in_mint, amount)?;
             }
         }
-        KIND_MOVE => {
-            require!(to_sleeve != sleeve, VaultError::InvalidInstruction);
-            require!(min_out == 0, VaultError::InvalidInstruction);
-            require!(in_mint == out_mint, VaultError::WrongMint);
-            require!(listed(&v.sleeves[to_sleeve as usize], &in_mint), VaultError::TokenNotListed);
-        }
         _ => return Err(VaultError::InvalidInstruction.into()),
     }
 
@@ -121,7 +114,6 @@ pub fn cancel_proposal(program_id: &Address, accounts: &mut [AccountView], data:
     require!(data.is_empty(), VaultError::InvalidInstruction);
     require_signer(proposer)?;
     let mut v = load_vault(program_id, vault_acc)?;
-    v.refresh_exit(now()?);
     require!(key(proposer) == v.proposer, VaultError::WrongSigner);
     require!(v.proposal.state != PROPOSAL_NONE, VaultError::WrongProposalState);
     v.proposal.state = PROPOSAL_NONE;
@@ -140,7 +132,6 @@ pub fn approve(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    v.refresh_exit(now);
     require!(v.locked_down == 0, VaultError::LockedDown);
     require!(v.active == 1, VaultError::Inactive);
     require!(v.exiting == 0, VaultError::Exiting);

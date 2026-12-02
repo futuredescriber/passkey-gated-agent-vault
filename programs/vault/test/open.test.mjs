@@ -1,6 +1,6 @@
 // Opening a vault from its first transfer: `open`, `sweep_in`,
-// `confirm_creator`, `close_to_source`, and the rules an opened vault adds to
-// the older instructions. Tag: [RF2] is a review-focus item (SOL sent to the
+// `confirm_creator`, `close_to_source`, the rules an opened vault adds to
+// the other instructions, and the removed instructions and message kinds. Tag: [RF2] is a review-focus item (SOL sent to the
 // vault's addresses before it opens).
 
 import test from 'node:test';
@@ -10,8 +10,9 @@ import { address } from '@solana/kit';
 import { Rent } from 'litesvm';
 import {
   DAY, E, Env, ORIGIN, PROGRAM_ID, T0, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newPasskey, newSetup, openIx, openedVault, propose,
-  sendOpen, setupVault, swapIxs, systemTransfer,
+  sendOpen, swapIxs, systemTransfer,
 } from './harness.mjs';
+import { ADD_DESTINATION, ADD_PASSKEY, OLD, REMOVED_KINDS, REMOVED_PROPOSAL_KIND, REMOVED_TAGS, changeData, everyRemoved } from './removed.mjs';
 
 const I = V.instructions;
 const FEE = 5_000n; // the network fee of a one-signature transaction
@@ -28,21 +29,16 @@ const setLamports = (env, address, amount) => env.setAccount(address, { data: ne
 const failed = (r, code) => assert.equal(r.code, E[code], `expected ${code}, got ${r.err}\n${r.logs.slice(-6).join('\n')}`);
 const replaceAccount = (ix, i, address) => ({ ...ix, accounts: ix.accounts.map((a, j) => (j === i ? { ...a, address } : a)) });
 const sweepInIx = (ctx) => I.sweepIn({ programId: PROGRAM_ID, setup: ctx.setup });
+/** The removed `start_recovery_exit` (tag 9). */
 const recoveryExit = (ctx, destination, by = ctx.refundKey) =>
-  ctx.env.send([I.startRecoveryExit({ programId: PROGRAM_ID, recovery: by.address, vault: ctx.vault, destination })], [by]);
+  ctx.env.send([OLD.startRecoveryExit({ recovery: by.address, vault: ctx.vault, destination })], [by]);
 const sweepWsol = (ctx, destination) =>
   ctx.env.send([I.sweep({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, account: ctx.wsol, mint: V.WSOL_MINT, destination })]);
-const recoveryLockDownIx = (ctx, by = ctx.refundKey) => I.recoveryLockDown({ programId: PROGRAM_ID, recovery: by.address, vault: ctx.vault });
+/** The removed `recovery_lock_down` (tag 19). */
+const recoveryLockDownIx = (ctx, by = ctx.refundKey) => OLD.recoveryLockDown({ recovery: by.address, vault: ctx.vault });
 const closeIx = (ctx, by) => I.closeToSource({ programId: PROGRAM_ID, authority: by.address, vault: ctx.vault });
 /** The removed `refund` (tag 22): `by` took everything at the deposit address. */
-const oldRefundIx = (ctx, by = ctx.refundKey) => ({
-  programAddress: PROGRAM_ID,
-  accounts: [
-    { address: by.address, signer: true, writable: true }, { address: ctx.intake, signer: false, writable: true },
-    { address: ctx.vault, signer: false, writable: false }, { address: V.SYSTEM_PROGRAM, signer: false, writable: false },
-  ],
-  data: V.concat(V.u8(22), ctx.setup),
-});
+const oldRefundIx = (ctx, by = ctx.refundKey) => OLD.refund(ctx, by);
 const withTag = ([pre, ix], tag) => [pre, { ...ix, data: V.concat(V.u8(tag), ix.data.slice(1)) }];
 /** The removed `reject_creator` (tag 25), signed as its own message kind 12. */
 const oldRejectIxs = (ctx) => withTag(act.confirmCreator(ctx, { kind: 12 }), 25);
@@ -437,84 +433,6 @@ test('the agent fee\'s minimum and cap both open', async () => {
   }
 });
 
-// ---------------------------------------------------------------- create_vault
-
-test('create_vault cannot create a vault at a setup\'s address, and its own vaults refuse the new instructions', async () => {
-  const env = await Env.create();
-  const ctx = await newSetup(env);
-  await send(ctx, ctx.intake, V.X);
-  // The setup as the configuration: it has no destination. With one, the 40 bytes after it are refused.
-  const raw = I.createVault({ programId: PROGRAM_ID, payer: env.payer.address, config: ctx.setup });
-  assert.equal(raw.accounts[1].address, ctx.vault);
-  await env.fails([raw], [], 'WouldStrand');
-  const paying = await newSetup(env, { settings: { destinations: [ctx.creator.address] } });
-  const rawPaying = I.createVault({ programId: PROGRAM_ID, payer: env.payer.address, config: paying.setup });
-  assert.equal(rawPaying.accounts[1].address, paying.vault);
-  await env.fails([rawPaying], [], 'InvalidInstruction');
-  assert.deepEqual([env.account(ctx.vault), env.account(paying.vault)], [null, null]);
-  // Only the configuration part, with a destination: a vault at another address.
-  const create = I.createVault({ programId: PROGRAM_ID, payer: env.payer.address, config: paying.encoded });
-  assert.notEqual(create.accounts[1].address, ctx.vault);
-  await env.fails([replaceAccount(create, 1, ctx.vault)], [], 'WrongVaultAccount');
-  await env.ok([create]);
-  assert.equal(env.account(ctx.vault), null);
-
-  // That vault was not opened: it has no creator to confirm, and cannot take the setup's deposit.
-  const old = { ...paying, vault: create.accounts[1].address };
-  assert.deepEqual([env.vault(old.vault).opened, env.vault(old.vault).creatorWallet], [false, null]);
-  for (const creator of [ctx.creator.address, V.SYSTEM_PROGRAM]) await env.fails(act.confirmCreator(old, { creator }), [], 'VaultNotOpened');
-  const [oldSleeve] = V.sleeveAddress(PROGRAM_ID, old.vault, 0);
-  const oldWsol = await env.ata(oldSleeve, V.WSOL_MINT);
-  const sweep = sweepInIx(ctx);
-  const onOld = [old.vault, ctx.intake, oldSleeve, oldWsol].reduce((x, address, i) => replaceAccount(x, i, address), sweep);
-  await env.fails([onOld], [], 'VaultNotOpened');
-  assert.equal((await sendOpen(ctx)).err, null);
-  await env.fails([onOld], [], 'VaultNotOpened');
-});
-
-test('create_vault, activate and settings changes still work as before on its own vaults', async () => {
-  const env = await Env.create();
-  const ctx = await setupVault(env);
-  const v = env.vault(ctx.vault);
-  assert.deepEqual([v.opened, v.creatorWallet, v.creatorConfirmed, v.active], [false, null, false, true]);
-  const wallet = (await env.keypair(0)).address;
-  await env.ok(act.startChange(ctx, { kind: V.CHANGE.addDestination, data: I.changeData.key(wallet) }));
-  env.advance(DAY);
-  await env.ok([I.applyChange({ programId: PROGRAM_ID, vault: ctx.vault, id: env.vault(ctx.vault).pending[0].id })]);
-  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.destination.address, wallet]);
-});
-
-test('create_vault still needs a destination', async () => {
-  const env = await Env.create();
-  for (const singleDestinationOk of [true, false]) {
-    const none = await setupVault(env, { destinations: [], singleDestinationOk, expectError: 'WouldStrand' });
-    assert.equal(env.account(none.vault), null);
-  }
-  const unaccepted = await setupVault(env, { singleDestinationOk: false, expectError: 'BadConfig' });
-  assert.equal(env.account(unaccepted.vault), null);
-
-  // Its recovery key still has every power it had: a delayed exit ...
-  const ctx = await setupVault(env);
-  const held = await fundSleeve(ctx, 0, V.USDC_MINT, 500n);
-  const paid = await env.ata(ctx.destination.address, V.USDC_MINT);
-  const sweep = I.sweep({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, account: held, mint: V.USDC_MINT, destination: ctx.destination.address });
-  const start = () => recoveryExit(ctx, ctx.destination.address, ctx.recovery);
-  assert.equal((await start()).err, null);
-  assert.equal(env.vault(ctx.vault).recoveryExitAt, BigInt(env.now() + 3 * DAY));
-  // ... which a passkey can cancel, and a lock down ...
-  await env.ok(act.cancelRecoveryExit(ctx));
-  assert.equal(env.vault(ctx.vault).recoveryExitAt, 0n);
-  await env.ok([recoveryLockDownIx(ctx, ctx.recovery)], [ctx.recovery]);
-  assert.equal(env.vault(ctx.vault).lockedDown, true);
-  // ... and an exit nobody cancels takes effect after its delay.
-  assert.equal((await start()).err, null);
-  env.advance(3 * DAY - 1);
-  await env.fails([sweep], [], 'NotExiting');
-  env.advance(1);
-  await env.ok([sweep]);
-  assert.deepEqual([env.balance(paid), env.account(held), env.vault(ctx.vault).exitDestination], [500n, null, ctx.destination.address]);
-});
-
 // ---------------------------------------------------------------- sweep_in
 
 test('sweep_in wraps the whole deposit balance: before confirmation, after it, and during an exit', async () => {
@@ -644,9 +562,9 @@ test('confirm_creator needs the setup\'s passkey, over this setup, this creator,
     await env.fails(decide(ctx, { creator }), [], 'ClientDataRejected');
   }
   await env.fails(decide(ctx, { setupHash: V.sha256(ctx.encoded) }), [], 'ClientDataRejected');
-  // Kind 12 rejected the creator; its number must not be used again.
-  for (const wrong of [12, V.MESSAGE.activate, V.MESSAGE.exit]) await env.fails(decide(ctx, { kind: wrong }), [], 'ClientDataRejected');
-  await env.fails(decide(ctx, { payload: V.setupHash(ctx.setup), kind: V.MESSAGE.activate }), [], 'ClientDataRejected');
+  // Kinds 12 (reject the creator) and 9 (activate) were removed; their numbers must not be used again.
+  for (const wrong of [12, 9, V.MESSAGE.exit]) await env.fails(decide(ctx, { kind: wrong }), [], 'ClientDataRejected');
+  await env.fails(decide(ctx, { payload: V.setupHash(ctx.setup), kind: 9 }), [], 'ClientDataRejected');
   // Another passkey on the same page, and the right one on another page.
   await env.fails(decide(ctx, { passkey: newPasskey() }), [], 'WrongPasskey');
   const moved = { ...ctx.passkeys[0], origin: 'http://localhost:5173', rpId: 'localhost', rpIdHash: V.rpIdHash('localhost') };
@@ -672,12 +590,12 @@ test('a confirmation cannot be sent as another instruction, and no other passkey
   await env.fails(withTag(act.confirmCreator(ctx), 25), [], 'InvalidInstruction');
   await env.fails(oldRejectIxs(ctx), [], 'InvalidInstruction');
   await env.fails(withTag(oldRejectIxs(ctx), V.TAG.confirmCreator), [], 'ClientDataRejected');
-  await env.fails(withTag(act.confirmCreator(ctx), V.TAG.activate), [], 'VaultOpened');
-  // A signature over the plain setup hash, sent as `activate`, cannot enrol the passkey without confirming.
-  await env.fails(act.activate(ctx, 0), [], 'VaultOpened');
+  await env.fails(withTag(act.confirmCreator(ctx), 18), [], 'InvalidInstruction');
+  // A signature over the plain setup hash, sent as the removed `activate` (18), cannot enrol the passkey without confirming.
+  await env.fails(OLD.activate(ctx), [], 'InvalidInstruction');
   assert.deepEqual(stateOf(ctx), before);
   await env.ok(act.confirmCreator(ctx));
-  await env.fails(act.activate(ctx, 0), [], 'VaultOpened');
+  await env.fails(OLD.activate(ctx), [], 'InvalidInstruction');
 });
 
 test('a captured confirmation is worthless if the vault\'s counter is not the one signed', async () => {
@@ -702,14 +620,14 @@ test('if an unconfirmed vault were locked down or exiting, nothing could confirm
     await env.fails(act.confirmCreator(ctx), [], code);
     for (const by of [ctx.creator, ctx.refundKey]) {
       await env.fails([closeIx(ctx, by)], [by], 'CreatorNotConfirmed');
-      failed(await recoveryExit(ctx, by.address), 'VaultOpened');
+      failed(await recoveryExit(ctx, by.address), 'InvalidInstruction');
       failed(await sweepWsol(ctx, by.address), ctx === exiting ? 'DestinationNotEnrolled' : 'NotExiting');
     }
     assert.deepEqual(stateOf(ctx), before);
   }
 });
 
-test('even a due recovery exit written into an unconfirmed vault never takes effect, and confirming clears it', async () => {
+test('even a due recovery exit written into an unconfirmed vault never takes effect: nothing reads it', async () => {
   const env = await Env.create();
   for (const role of ['refundKey', 'creator']) {
     const ctx = await openedVault(env);
@@ -720,7 +638,7 @@ test('even a due recovery exit written into an unconfirmed vault never takes eff
     assert.deepEqual(stateOf(ctx), before, role);
     await env.ok(act.confirmCreator(ctx));
     const v = env.vault(ctx.vault);
-    assert.deepEqual([v.exiting, v.recoveryExitAt, v.creatorConfirmed, v.destinations], [false, 0n, true, [ctx.creator.address]], role);
+    assert.deepEqual([v.exiting, v.recoveryExitAt, v.creatorConfirmed, v.destinations], [false, BigInt(T0 - 1), true, [ctx.creator.address]], role);
     env.advance(90 * DAY);
     for (const to of [ctx.refundKey, ctx.creator]) failed(await sweepWsol(ctx, to.address), 'NotExiting');
     env.setTime(T0);
@@ -816,24 +734,22 @@ test('before confirmation nothing can leave', async () => {
     else await env.ok(ixs, signers);
     assert.deepEqual(stateOf(ctx), before, `tags ${ixs.map((ix) => ix.data[0])}`);
   };
-  const createAtVault = (by) => replaceAccount(I.createVault({ programId: PROGRAM_ID, payer: by.address, config: ctx.encoded }), 1, ctx.vault);
+  const createAtVault = (by, config) => OLD.createVault({ payer: by.address, vault: ctx.vault, config });
 
   // Also after every delay a configuration can have.
   for (const wait of [0, 3 * DAY, 90 * DAY]) {
     env.advance(wait);
     for (const by of keys) {
       const isAgent = by === ctx.agent;
-      await attempt([createAtVault(by)], [by], 'WrongVaultAccount');
-      await attempt([I.createVault({ programId: PROGRAM_ID, payer: by.address, config: ctx.setup })], [by], 'AccountInUse');
+      // The removed instructions (0, 9, 19, 20 and 22 here) are refused before anything is read.
+      for (const config of [ctx.encoded, ctx.setup]) await attempt([createAtVault(by, config)], [by], 'InvalidInstruction');
       await attempt([openIx(ctx, { helper: by })], [by], 'WrongSigner');
       await attempt([propose(ctx, { ...swap, amount: 1n, proposer: by.address })], [by], 'Inactive');
       await attempt([I.cancelProposal({ ...base, proposer: by.address })], [by], isAgent ? 'WrongProposalState' : 'WrongSigner');
       await attempt(swapIxs(ctx, { ...swap, executor: by, deliver: 0n }), [by], isAgent ? 'WrongProposalState' : 'WrongSigner');
-      for (const to of keys) await attempt([I.startRecoveryExit({ ...base, recovery: by.address, destination: to.address })], [by], 'VaultOpened');
-      await attempt([recoveryLockDownIx(ctx, by)], [by], 'VaultOpened');
-      for (const id of [0n, 1n]) {
-        await attempt([I.recoveryCancelChange({ ...base, recovery: by.address, id })], [by], by === ctx.refundKey ? 'ChangeNotFound' : 'WrongSigner');
-      }
+      for (const to of keys) await attempt([OLD.startRecoveryExit({ recovery: by.address, vault: ctx.vault, destination: to.address })], [by], 'InvalidInstruction');
+      await attempt([recoveryLockDownIx(ctx, by)], [by], 'InvalidInstruction');
+      for (const id of [0n, 1n]) await attempt([OLD.recoveryCancelChange({ recovery: by.address, vault: ctx.vault, id })], [by], 'InvalidInstruction');
       await attempt([closeIx(ctx, by)], [by], 'CreatorNotConfirmed');
       await attempt([oldRefundIx(ctx, by)], [by], 'InvalidInstruction');
       // Wallets as the destination of what the passkey signs or anyone can send.
@@ -847,21 +763,21 @@ test('before confirmation nothing can leave', async () => {
     }
     // The rest of what needs no signature.
     await attempt([I.finishSwap({ ...base, sleeveIndex: 0, ...swap })], [], 'SwapSequence');
-    await attempt([I.executeMove({ ...base, fromSleeve: 0, toSleeve: 0, mint: V.WSOL_MINT })], [], 'WrongProposalState');
-    for (const id of [0n, 1n]) await attempt([I.applyChange({ ...base, id })], [], 'VaultOpened');
+    await attempt([OLD.executeMove({ vault: ctx.vault, fromSleeve: 0, toSleeve: 0, mint: V.WSOL_MINT })], [], 'InvalidInstruction');
+    for (const id of [0n, 1n]) await attempt([OLD.applyChange({ vault: ctx.vault, id })], [], 'InvalidInstruction');
     await attempt([I.wrapSol({ ...base, sleeveIndex: 0 })], [], null); // nothing at the sleeve address: nothing happens
     // The rest of what the passkey can sign, except the confirmation itself.
     await attempt(act.approve(ctx), [], 'Inactive');
-    await attempt(act.cancelRecoveryExit(ctx), [], 'VaultOpened');
+    await attempt(OLD.cancelRecoveryExit(ctx), [], 'InvalidInstruction');
     await attempt(act.lockDown(ctx), [], 'WrongPasskey');
-    await attempt(act.startChange(ctx, { kind: V.CHANGE.addDestination, data: I.changeData.key(ctx.refundKey.address) }), [], 'VaultOpened');
-    await attempt(act.cancelChange(ctx, { id: 1n }), [], 'ChangeNotFound');
-    await attempt(act.activate(ctx, 0), [], 'VaultOpened');
+    await attempt(OLD.startChange(ctx, { kind: ADD_DESTINATION, data: V.addressBytes(ctx.refundKey.address) }), [], 'InvalidInstruction');
+    await attempt(OLD.cancelChange(ctx, { id: 1n }), [], 'InvalidInstruction');
+    await attempt(OLD.activate(ctx), [], 'InvalidInstruction');
     await attempt(act.confirmCreator(ctx, { creator: ctx.refundKey.address }), [], 'ClientDataRejected');
     await attempt(oldRejectIxs(ctx), [], 'InvalidInstruction');
   }
-  // Every instruction was tried, with both removed numbers, except the one that may move SOL.
-  const all = [...Object.values(V.TAG), 22, 25].filter((tag) => tag !== V.TAG.sweepIn);
+  // Every instruction was tried, with every removed number, except the one that may move SOL.
+  const all = [...Object.values(V.TAG), ...REMOVED_TAGS].filter((tag) => tag !== V.TAG.sweepIn);
   assert.deepEqual([...tried].sort((a, b) => a - b), all.sort((a, b) => a - b));
 
   // `sweep_in` moves exactly the deposit address's SOL, and only into the vault.
@@ -894,15 +810,15 @@ test('the refund key has no other power', async () => {
   const stranger = await env.keypair();
   const base = { programId: PROGRAM_ID, vault: ctx.vault };
   const swap = { inputMint: V.WSOL_MINT, outputMint: token };
-  const start = (destination) => I.startRecoveryExit({ ...base, recovery: refundKey.address, destination });
+  const start = (destination) => OLD.startRecoveryExit({ recovery: refundKey.address, vault: ctx.vault, destination });
   await env.ata(refundKey.address, V.WSOL_MINT);
   const powerless = async (proposeCode, swapCode = 'WrongSigner') => {
     const before = stateOf(ctx, stranger);
     for (const wait of [0, 3 * DAY, 90 * DAY]) {
       env.advance(wait);
-      for (const to of [ctx.creator, refundKey, ctx.agent, stranger]) await env.fails([start(to.address)], [refundKey], 'VaultOpened');
-      await env.fails([recoveryLockDownIx(ctx)], [refundKey], 'VaultOpened');
-      for (const id of [0n, 1n]) await env.fails([I.recoveryCancelChange({ ...base, recovery: refundKey.address, id })], [refundKey], 'ChangeNotFound');
+      for (const to of [ctx.creator, refundKey, ctx.agent, stranger]) await env.fails([start(to.address)], [refundKey], 'InvalidInstruction');
+      await env.fails([recoveryLockDownIx(ctx)], [refundKey], 'InvalidInstruction');
+      for (const id of [0n, 1n]) await env.fails([OLD.recoveryCancelChange({ recovery: refundKey.address, vault: ctx.vault, id })], [refundKey], 'InvalidInstruction');
       await env.fails([propose(ctx, { ...swap, amount: 1n, proposer: refundKey.address })], [refundKey], proposeCode);
       await env.fails([I.cancelProposal({ ...base, proposer: refundKey.address })], [refundKey], 'WrongSigner');
       await env.fails(swapIxs(ctx, { ...swap, executor: refundKey, deliver: 0n }), [refundKey], swapCode);
@@ -920,8 +836,8 @@ test('the refund key has no other power', async () => {
   await powerless('Inactive');
   // In one transaction with the confirmation, in either order, its calls cancel both.
   for (const ix of [start(refundKey.address), start(ctx.creator.address), recoveryLockDownIx(ctx)]) {
-    await env.fails([ix, ...act.confirmCreator(ctx)], [refundKey], 'VaultOpened');
-    await env.fails([...act.confirmCreator(ctx), ix], [refundKey], 'VaultOpened');
+    await env.fails([ix, ...act.confirmCreator(ctx)], [refundKey], 'InvalidInstruction');
+    await env.fails([...act.confirmCreator(ctx), ix], [refundKey], 'InvalidInstruction');
     assert.equal(env.vault(ctx.vault).creatorConfirmed, false);
   }
   // None of it blocked the confirmation.
@@ -1013,15 +929,6 @@ test('close_to_source refuses everything else', async () => {
   const ctx = await openedVault(env);
   for (const by of everyone(ctx)) await refuses(ctx, [closeIx(ctx, by)], [by], 'CreatorNotConfirmed');
 
-  // `stateOf` looks up an opened vault's addresses, which a `create_vault` vault lacks.
-  const made = await setupVault(env);
-  const old = { ...ctx, vault: made.vault };
-  for (const by of [made.recovery, made.destination, made.proposer, made.executor, env.payer, stranger]) {
-    const before = [stateOf(old).vault, env.lamports(old.vault)];
-    await env.fails([closeIx(old, by)], [by], 'VaultNotOpened');
-    assert.deepEqual([stateOf(old).vault, env.lamports(old.vault)], before);
-  }
-
   await env.ok(act.confirmCreator(ctx));
   const other = await openedVault(env);
   await env.ok(act.confirmCreator(other));
@@ -1112,8 +1019,8 @@ test('a stolen refund key cannot block confirmation, and can only ever pay the s
   // The thief holds only the refund key. Nothing it can do before confirmation works, however long it waits.
   for (const time of [started, started + 3 * DAY, started + 90 * DAY]) {
     env.setTime(time);
-    await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'VaultOpened');
-    failed(await recoveryExit(ctx, ctx.refundKey.address), 'VaultOpened');
+    await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'InvalidInstruction');
+    failed(await recoveryExit(ctx, ctx.refundKey.address), 'InvalidInstruction');
     await env.fails([closeIx(ctx, ctx.refundKey)], [ctx.refundKey], 'CreatorNotConfirmed');
     failed(await sweepWsol(ctx, ctx.refundKey.address), 'NotExiting');
   }
@@ -1124,10 +1031,10 @@ test('a stolen refund key cannot block confirmation, and can only ever pay the s
   // Afterwards it can close the vault at once, but only to the source wallet.
   const thief = env.lamports(ctx.refundKey.address);
   await env.ata(ctx.refundKey.address, V.WSOL_MINT);
-  await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'VaultOpened');
-  failed(await recoveryExit(ctx, ctx.refundKey.address), 'VaultOpened');
+  await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'InvalidInstruction');
+  failed(await recoveryExit(ctx, ctx.refundKey.address), 'InvalidInstruction');
   await env.ok([closeIx(ctx, ctx.refundKey)], [ctx.refundKey]);
-  failed(await recoveryExit(ctx, ctx.refundKey.address), 'VaultOpened');
+  failed(await recoveryExit(ctx, ctx.refundKey.address), 'InvalidInstruction');
   failed(await sweepWsol(ctx, ctx.refundKey.address), 'DestinationNotEnrolled');
   const before = env.lamports(ctx.creator.address);
   assert.equal((await sweepWsol(ctx, ctx.creator.address)).err, null);
@@ -1149,7 +1056,7 @@ test('an unconfirmed vault cannot be locked down in any state, and confirming an
     for (const signerIndex of [0, 1, 3, 255]) {
       await env.fails(act.lockDown(ctx, { passkey: ctx.passkeys[0], assertion: { signerIndex } }), [], 'WrongPasskey');
     }
-    for (const by of [ctx.refundKey, ctx.creator, ctx.agent, ctx.helper]) await env.fails([recoveryLockDownIx(ctx, by)], [by], 'VaultOpened');
+    for (const by of [ctx.refundKey, ctx.creator, ctx.agent, ctx.helper]) await env.fails([recoveryLockDownIx(ctx, by)], [by], 'InvalidInstruction');
     unlocked(ctx);
   }
 
@@ -1166,11 +1073,11 @@ test('no passkey can be enrolled early, and even one that somehow was could not 
   const ctx = await openedVault(env);
   const early = newPasskey();
   const wire = I.passkeyWire({ pubkey: early.pubkey, rpIdHash: early.rpIdHash, origin: early.origin });
-  // Every instruction that can enrol a passkey, other than the confirmation itself.
-  await env.fails(act.activate(ctx, 0), [], 'VaultOpened');
-  await env.fails(act.activate({ ...ctx, passkeys: [early] }, 0), [], 'VaultOpened');
-  await env.fails(act.startChange(ctx, { kind: V.CHANGE.addPasskey, data: wire }), [], 'VaultOpened');
-  await env.fails([I.applyChange({ programId: PROGRAM_ID, vault: ctx.vault, id: 1n })], [], 'VaultOpened');
+  // Every instruction that could enrol a passkey, other than the confirmation itself (all removed: 18, 14 and 16).
+  await env.fails(OLD.activate(ctx), [], 'InvalidInstruction');
+  await env.fails(OLD.activate({ ...ctx, passkeys: [early] }), [], 'InvalidInstruction');
+  await env.fails(OLD.startChange(ctx, { kind: ADD_PASSKEY, data: wire }), [], 'InvalidInstruction');
+  await env.fails([OLD.applyChange({ vault: ctx.vault, id: 1n })], [], 'InvalidInstruction');
   await env.fails(act.confirmCreator(ctx, { passkey: early }), [], 'WrongPasskey');
   assert.equal(env.vault(ctx.vault).passkeys.length, 0);
   // Written straight into the account, it has a valid signature and is still refused.
@@ -1187,33 +1094,19 @@ test('no passkey can be enrolled early, and even one that somehow was could not 
   assert.equal(env.vault(ctx.vault).lockedDown, false);
 });
 
-test('after confirmation only the passkey can lock down; withdraw and exit still work; create_vault vaults keep both lock downs', async () => {
+test('after confirmation only the passkey can lock down; withdraw and exit still work', async () => {
   const env = await Env.create();
   const ctx = await openedVault(env);
   await env.ok(act.confirmCreator(ctx));
-  await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'VaultOpened');
+  await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'InvalidInstruction');
   await env.ok(act.lockDown(ctx));
   assert.equal(env.vault(ctx.vault).lockedDown, true);
-  await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'VaultOpened');
+  await env.fails([recoveryLockDownIx(ctx)], [ctx.refundKey], 'InvalidInstruction');
   const paid = await env.ata(ctx.creator.address, V.WSOL_MINT);
   await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 1n, destination: ctx.creator.address }));
   assert.equal(env.balance(paid), 1n);
   await env.ok(act.exit(ctx, { destination: ctx.creator.address }));
   assert.equal((await sweepWsol(ctx, ctx.creator.address)).err, null);
-
-  const recoveryLockDown = (c) => env.ok([recoveryLockDownIx(c, c.recovery)], [c.recovery]);
-  const draft = await setupVault(env, { noCreate: true });
-  await env.ok([draft.create]);
-  await recoveryLockDown(draft);
-  const partly = await setupVault(env, { noActivate: true });
-  await env.ok(act.lockDown(partly));
-  const active = await setupVault(env);
-  await recoveryLockDown(active);
-  for (const c of [draft, partly, active]) {
-    const v = env.vault(c.vault);
-    assert.deepEqual([v.lockedDown, v.opened, v.creatorConfirmed], [true, false, false]);
-    await env.fails([recoveryLockDownIx(c, c.recovery)], [c.recovery], 'LockedDown');
-  }
 });
 
 // ---------------------------------------------------------------- settings
@@ -1222,32 +1115,32 @@ test('an opened vault refuses every settings change, delayed or immediate, in ev
   const env = await Env.create();
   const ctx = await openedVault(env, { tokens: [await env.createMint()] });
   const wallet = (await env.keypair(0)).address;
-  const passkey = I.changeData.passkey(newPasskey('http://localhost:5173'));
+  // start_change (14) and apply_change (16) were removed, with every kind of change.
+  const passkey = I.passkeyWire(newPasskey('http://localhost:5173'));
   const caps = { sleeve: 0, reserveMint: V.WSOL_MINT, currentPerTradeCap: 100_000_000n, currentDayCap: 500_000_000n };
-  const C = V.CHANGE;
+  const D = changeData;
   const changes = [
-    [C.addPasskey, passkey], [C.removePasskey, passkey], [C.setProposer, I.changeData.key(wallet)], [C.setExecutor, I.changeData.key(wallet)],
-    [C.setRecovery, I.changeData.key(wallet)], [C.addDestination, I.changeData.key(wallet)],
-    [C.removeDestination, I.changeData.key(ctx.creator.address)], [C.addSleeve, I.changeData.sleeve({ ...caps, perTradeCap: 1n, dayCap: 1n, strict: false })],
-    [C.setCaps, I.changeData.caps({ ...caps, perTradeCap: 1n, dayCap: 1n })], [C.setCaps, I.changeData.caps({ ...caps, perTradeCap: 2n, dayCap: 600_000_000n })],
-    [C.addToken, I.changeData.token({ sleeve: 0, mint: V.USDC_MINT })], [C.forgetPosition, I.changeData.forgetPosition({ sleeve: 0, mint: V.USDC_MINT })],
+    [1, passkey], [2, passkey], [3, D.key(wallet)], [4, D.key(wallet)], [5, D.key(wallet)], [6, D.key(wallet)], [7, D.key(ctx.creator.address)],
+    [8, D.sleeve({ ...caps, perTradeCap: 1n, dayCap: 1n, strict: false })], [9, D.caps({ ...caps, perTradeCap: 1n, dayCap: 1n })],
+    [9, D.caps({ ...caps, perTradeCap: 2n, dayCap: 600_000_000n })], [10, D.token({ sleeve: 0, mint: V.USDC_MINT })],
+    [11, D.token({ sleeve: 0, mint: V.USDC_MINT })],
   ];
-  assert.deepEqual([...new Set(changes.map(([kind]) => kind))].sort((a, b) => a - b), Object.values(C));
   const refused = async () => {
     const before = Uint8Array.from(env.account(ctx.vault).data);
-    for (const [kind, data] of changes) await env.fails(act.startChange(ctx, { kind, data }), [], 'VaultOpened');
-    for (const id of [0n, 1n]) await env.fails([I.applyChange({ programId: PROGRAM_ID, vault: ctx.vault, id })], [], 'VaultOpened');
+    for (const [kind, data] of changes) await env.fails(OLD.startChange(ctx, { kind, data }), [], 'InvalidInstruction');
+    for (const id of [0n, 1n]) await env.fails([OLD.applyChange({ vault: ctx.vault, id })], [], 'InvalidInstruction');
     assert.deepEqual(Uint8Array.from(env.account(ctx.vault).data), before);
   };
   await refused();
   await env.ok(act.confirmCreator(ctx));
   await refused();
-  // Even a change that somehow got into the list is never applied.
+  // Even a change that somehow got into the list is never applied: nothing reads it.
   const data = Uint8Array.from(env.account(ctx.vault).data);
   const planted = data.slice();
-  planted.set(V.concat(V.u64(9n), V.i64(1n), V.u8(C.addDestination), V.addressBytes(wallet)), V.OFFSETS.vault.pending);
+  planted.set(V.concat(V.u64(9n), V.i64(1n), V.u8(ADD_DESTINATION), V.addressBytes(wallet)), V.OFFSETS.vault.pending);
   env.setAccount(ctx.vault, { data: planted, owner: PROGRAM_ID });
-  await env.fails([I.applyChange({ programId: PROGRAM_ID, vault: ctx.vault, id: 9n })], [], 'VaultOpened');
+  await env.fails([OLD.applyChange({ vault: ctx.vault, id: 9n })], [], 'InvalidInstruction');
+  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.creator.address]);
   env.setAccount(ctx.vault, { data, owner: PROGRAM_ID });
   await env.ok(act.lockDown(ctx));
   await refused();
@@ -1272,12 +1165,6 @@ test('open limits what the associated-token program can charge the deposit addre
 
 test('opened-vault state matrix: confirm and sweep_in across states', async () => {
   const env = await Env.create();
-  const old = await setupVault(env);
-  // create_vault vaults refuse confirm_creator and sweep_in.
-  await env.fails(act.confirmCreator(old, { creator: old.destination.address }), [], 'VaultNotOpened');
-  const probe = await newSetup(env);
-  await env.fails([replaceAccount(sweepInIx(probe), 0, old.vault)], [], 'VaultNotOpened');
-
   // After confirmation, confirm cannot run again; sweep_in still works.
   const confirmed = await openedVault(env);
   await env.ok(act.confirmCreator(confirmed));
@@ -1293,4 +1180,102 @@ test('opened-vault state matrix: confirm and sweep_in across states', async () =
   await send(confirmed, confirmed.intake, 3_000_000n);
   await env.ok([sweepInIx(confirmed)]);
   assert.equal(env.balance(confirmed.wsol), wsolBefore + 5_000_000n);
+});
+
+// ---------------------------------------------------------------- removed instructions and message kinds
+
+test('removed instructions are refused', async () => {
+  const env = await Env.create();
+  const token = await env.createMint();
+  const opened = await openedVault(env, { tokens: [token] });
+  const confirmed = await confirmedVault(env, { tokens: [token] });
+  for (const ctx of [opened, confirmed]) {
+    const name = ctx === opened ? 'opened' : 'confirmed';
+    await send(ctx, ctx.intake, 3_000_000n); // something any of them could have moved
+    const before = stateOf(ctx);
+    for (const [label, ixs, signers] of everyRemoved(ctx)) {
+      const old = ixs.at(-1);
+      // The tag byte alone, with and without the old accounts ...
+      await env.fails([{ ...old, data: old.data.slice(0, 1) }], signers, 'InvalidInstruction');
+      await env.fails([{ ...old, accounts: [], data: old.data.slice(0, 1) }], [], 'InvalidInstruction');
+      // ... and the old instruction's full data and accounts, after its passkey signature where it had one.
+      await env.fails(ixs, signers, 'InvalidInstruction');
+      assert.deepEqual(stateOf(ctx), before, `${name}: ${label}`);
+    }
+    // Every removed number was tried.
+    assert.deepEqual([...new Set(everyRemoved(ctx).map(([, ixs]) => ixs.at(-1).data[0]))], REMOVED_TAGS);
+  }
+});
+
+test('removed passkey messages can\'t be used', async () => {
+  const env = await Env.create();
+  const token = await env.createMint();
+  const opened = await openedVault(env, { tokens: [token] });
+  const ctx = await confirmedVault(env, { tokens: [token] });
+  await env.ata(ctx.agent.address, V.WSOL_MINT);
+  await env.ata(ctx.creator.address, V.WSOL_MINT);
+  await env.ok([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000n })], [ctx.agent]);
+  const destination = ctx.creator.address;
+  // Every remaining instruction that takes a passkey, each with its own payload, signed as each removed kind.
+  const signed = (kind) => [
+    ['approve', ctx, act.approve(ctx, { kind })],
+    ['withdraw', ctx, act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 1n, destination, kind })],
+    ['exit', ctx, act.exit(ctx, { destination, kind })],
+    ['lock_down', ctx, act.lockDown(ctx, { kind })],
+    ['confirm_creator', opened, act.confirmCreator(opened, { kind })],
+  ];
+  const counters = () => [opened, ctx].map((c) => env.vault(c.vault).actionCounter);
+  const before = [stateOf(opened), stateOf(ctx)];
+  const counted = counters();
+  for (const kind of REMOVED_KINDS) {
+    for (const [name, on, ixs] of signed(kind)) {
+      const r = await env.send(ixs);
+      assert.notEqual(r.err, null, `${name} signed as kind ${kind}`);
+      failed(r, 'ClientDataRejected');
+    }
+  }
+  assert.deepEqual(counters(), counted);
+  assert.deepEqual([stateOf(opened), stateOf(ctx)], before);
+  // Each still works with its own kind.
+  await env.ok(act.approve(ctx));
+  await env.ok(act.confirmCreator(opened));
+});
+
+test('a move can\'t be proposed', async () => {
+  const env = await Env.create();
+  const ctx = await confirmedVault(env);
+  // record_proposal's data: tag 1 | kind | sleeve | to_sleeve | amount | min_out | approve_by. A move named
+  // the same mint twice and had no minimum.
+  const move = (toSleeve, minOut = 0n) => ({
+    programAddress: PROGRAM_ID,
+    accounts: [
+      { address: ctx.agent.address, signer: true, writable: false }, { address: ctx.vault, signer: false, writable: true },
+      { address: V.WSOL_MINT, signer: false, writable: false }, { address: V.WSOL_MINT, signer: false, writable: false },
+    ],
+    data: V.concat(V.u8(1), V.u8(REMOVED_PROPOSAL_KIND), V.u8(0), V.u8(toSleeve), V.u64(1_000n), V.u64(minOut), V.i64(BigInt(env.now() + 600))),
+  });
+  const before = stateOf(ctx);
+  for (const toSleeve of [0, 1]) {
+    for (const minOut of [0n, 1n]) await env.fails([move(toSleeve, minOut)], [ctx.agent], 'InvalidInstruction');
+  }
+  assert.deepEqual(stateOf(ctx), before);
+  assert.equal(env.vault(ctx.vault).proposalSeq, 0n);
+});
+
+test('the exit can still be switched', async () => {
+  const env = await Env.create();
+  const ctx = await confirmedVault(env);
+  const destination = ctx.creator.address;
+  await env.ok(act.exit(ctx, { destination, kind: V.MESSAGE.exit }));
+  const v = env.vault(ctx.vault);
+  assert.deepEqual([v.exiting, v.exitDestination], [true, destination]);
+  // Kind 4 starts an exit: while exiting it is refused, whatever it names as the exit in effect.
+  for (const current of [null, destination]) {
+    await env.fails(act.exit(ctx, { destination, kind: V.MESSAGE.exit, current }), [], 'ClientDataRejected');
+  }
+  const counter = env.vault(ctx.vault).actionCounter;
+  // Kind 10 switches it, to the creator, its only destination.
+  await env.ok(act.exit(ctx, { destination, kind: V.MESSAGE.switchExit }));
+  assert.deepEqual([env.vault(ctx.vault).exitDestination, env.vault(ctx.vault).actionCounter], [destination, counter + 1n]);
+  await env.fails(act.exit(ctx, { destination: ctx.refundKey.address, kind: V.MESSAGE.switchExit }), [], 'DestinationNotEnrolled');
 });

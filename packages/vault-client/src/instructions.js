@@ -6,11 +6,10 @@
 
 import {
   ATA_PROGRAM, INSTRUCTIONS_SYSVAR, SYSTEM_PROGRAM, TOKEN_PROGRAM, WSOL_MINT, associatedTokenAddress, intakeAddress,
-  setupVaultAddress, sleeveAddress, vaultAddress,
+  setupVaultAddress, sleeveAddress,
 } from './addresses.js';
 import { addressBytes, concat, equalBytes, i64, readI64, readU64, sha256, toAddress, u16, u64, u8, utf8 } from './bytes.js';
-import { AGENT_FEE_CAP, CHANGE, HELPER_REFUND_CAP, MIN_AGENT_FEE, PROPOSAL_KIND, TAG } from './layout.js';
-import { padChange } from './message.js';
+import { AGENT_FEE_CAP, HELPER_REFUND_CAP, MIN_AGENT_FEE, TAG } from './layout.js';
 
 const ro = (address) => ({ address, signer: false, writable: false });
 const rw = (address) => ({ address, signer: false, writable: true });
@@ -21,7 +20,7 @@ const ix = (programId, accounts, ...data) => ({ programAddress: programId, accou
 /** `signer index | expires_at` then (after the instruction's fields) the clientDataJSON. */
 const approvalHead = (a) => concat(u8(a.signer), i64(a.expiresAt));
 
-// ---- creation ----
+// ---- configurations and passkeys ----
 
 /** A passkey's wire bytes: public key (33) | rpIdHash (32) | origin length | origin padded to 96. */
 export function passkeyWire({ pubkey, rpIdHash, origin }) {
@@ -38,9 +37,9 @@ export const passkeySlot = (p) => ({ originHash: sha256(utf8(p.origin)), wireHas
 /**
  * Encodes a starting configuration (program: `config.rs`).
  * passkeys: [{ pubkey (33 bytes), rpIdHash (32 bytes), origin (string) }], each
- *   written as `passkeySlot`; each joins when it signs `activate`.
- * destinations: none for a setup (`encodeSetup`); at least one for `createVault`.
- * singleDestinationOk: required (true) unless there are two or more destinations.
+ *   written as `passkeySlot`; a setup has one, which joins when it confirms the creator.
+ * destinations: none (`encodeSetup`): the confirmed creator becomes the only one.
+ * singleDestinationOk: required (true).
  * sleeves: [{ reserveMint, perTradeCap, dayCap, strict, tokens: [mint] }]
  * Throws, as the program refuses, without a recovery key unless the
  * passkeys are on at least two different page addresses (`check: false`
@@ -75,7 +74,7 @@ export function encodeConfig(c, { check = true } = {}) {
 /**
  * Decodes configuration bytes (the inverse of `encodeConfig`, as far as the
  * bytes go: passkeys come back as slots of hashes). Throws on malformed or
- * trailing bytes. Show the result to the owner before activating or depositing.
+ * trailing bytes. Show the result to the owner before confirming or depositing.
  */
 export function decodeConfig(bytes) {
   let o = 0;
@@ -111,33 +110,6 @@ export const configMatchesVault = (bytes, vault) => equalBytes(sha256(bytes), va
 
 /** Solana's transaction size limit. */
 export const MAX_TRANSACTION_BYTES = 1232;
-const shortVec = (n) => (n < 0x80 ? 1 : n < 0x4000 ? 2 : 3);
-
-/** Bytes of the creation transaction (version 0, the payer as fee payer and only signer). */
-export function creationTransactionBytes(createIx) {
-  const n = createIx.data.length;
-  return 1 + 64 + 1 + 3 + 1 + 4 * 32 + 32 + 1 + (1 + 1 + 3 + shortVec(n) + n) + 1;
-}
-
-/**
- * `create_vault`: writes the configuration, unsigned. The vault does nothing
- * until its starting passkeys sign `activate`. Throws if the transaction
- * would exceed 1,232 bytes (many sleeves with listed tokens): create with
- * less and add the rest by settings changes.
- */
-export function createVault({ programId, payer, config }) {
-  const [vault] = vaultAddress(programId, config);
-  const built = ix(programId, [signer(payer, true), rw(vault), ro(SYSTEM_PROGRAM)], u8(TAG.createVault), config);
-  const bytes = creationTransactionBytes(built);
-  if (bytes > MAX_TRANSACTION_BYTES) {
-    throw new Error(`the creation transaction would be ${bytes} bytes (limit ${MAX_TRANSACTION_BYTES}): start with fewer sleeves, tokens or destinations and add them by settings changes`);
-  }
-  return built;
-}
-
-/** `activate`: a further starting passkey (or one enrolled later) signs the configuration hash. */
-export const activate = ({ programId, vault, passkey, approval }) =>
-  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.activate), i64(approval.expiresAt), passkeyWire(passkey), approval.clientDataJSON);
 
 // ---- opening a vault from its first transfer ----
 
@@ -239,13 +211,12 @@ export const closeToSource = ({ programId, authority, vault }) =>
 
 // ---- proposals ----
 
-export function recordProposal({ programId, proposer, vault, kind, sleeve, toSleeve, inputMint, outputMint, amount, minOut, approveBy }) {
-  const to = kind === PROPOSAL_KIND.move ? toSleeve : sleeve;
-  const out = kind === PROPOSAL_KIND.move ? inputMint : outputMint;
+/** `kind` is `PROPOSAL_KIND.swap`; the signed `to_sleeve` byte is the sleeve itself. */
+export function recordProposal({ programId, proposer, vault, kind, sleeve, inputMint, outputMint, amount, minOut, approveBy }) {
   return ix(
     programId,
-    [signer(proposer), rw(vault), ro(inputMint), ro(out)],
-    u8(TAG.recordProposal), u8(kind), u8(sleeve), u8(to), u64(amount), u64(minOut ?? 0), i64(approveBy),
+    [signer(proposer), rw(vault), ro(inputMint), ro(outputMint)],
+    u8(TAG.recordProposal), u8(kind), u8(sleeve), u8(sleeve), u64(amount), u64(minOut ?? 0), i64(approveBy),
   );
 }
 
@@ -255,7 +226,7 @@ export const cancelProposal = ({ programId, proposer, vault }) =>
 export const approve = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.approve), approvalHead(approval), approval.clientDataJSON);
 
-// ---- swaps and moves ----
+// ---- swaps ----
 
 export function sleeveAccounts({ programId, vault, sleeveIndex, inputMint, outputMint, inputTokenProgram = TOKEN_PROGRAM, outputTokenProgram = TOKEN_PROGRAM }) {
   const [sleeve] = sleeveAddress(programId, vault, sleeveIndex);
@@ -283,19 +254,6 @@ export function finishSwap(a) {
   return ix(a.programId, [rw(a.vault), ro(input), ro(output)], u8(TAG.finishSwap));
 }
 
-export function executeMove({ programId, vault, fromSleeve, toSleeve, mint, tokenProgram = TOKEN_PROGRAM }) {
-  const [from] = sleeveAddress(programId, vault, fromSleeve);
-  const [to] = sleeveAddress(programId, vault, toSleeve);
-  return ix(
-    programId,
-    [
-      rw(vault), ro(from), ro(to), rw(associatedTokenAddress(from, mint, tokenProgram)),
-      rw(associatedTokenAddress(to, mint, tokenProgram)), ro(mint), ro(tokenProgram),
-    ],
-    u8(TAG.executeMove),
-  );
-}
-
 // ---- passkey-only actions ----
 
 export function withdraw({ programId, vault, mint, tokenProgram = TOKEN_PROGRAM, destination, amount, approval }) {
@@ -313,28 +271,8 @@ export function withdraw({ programId, vault, mint, tokenProgram = TOKEN_PROGRAM,
 export const exit = ({ programId, vault, destination, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.exit), approvalHead(approval), addressBytes(destination), approval.clientDataJSON);
 
-export const startRecoveryExit = ({ programId, recovery, vault, destination }) =>
-  ix(programId, [signer(recovery), rw(vault)], u8(TAG.startRecoveryExit), addressBytes(destination));
-
-export const cancelRecoveryExit = ({ programId, vault, approval }) =>
-  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.cancelRecoveryExit), approvalHead(approval), approval.clientDataJSON);
-
 export const lockDown = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.lockDown), approvalHead(approval), approval.clientDataJSON);
-
-export const startChange = ({ programId, vault, kind, data, approval }) =>
-  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.startChange), approvalHead(approval), u8(kind), padChange(data), approval.clientDataJSON);
-
-export const cancelChange = ({ programId, vault, id, approval }) =>
-  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.cancelChange), approvalHead(approval), u64(id), approval.clientDataJSON);
-
-export const applyChange = ({ programId, vault, id }) => ix(programId, [rw(vault)], u8(TAG.applyChange), u64(id));
-
-/** The recovery key's powers besides `startRecoveryExit`: lock down, and cancel a pending change. */
-export const recoveryLockDown = ({ programId, recovery, vault }) =>
-  ix(programId, [signer(recovery), rw(vault)], u8(TAG.recoveryLockDown));
-export const recoveryCancelChange = ({ programId, recovery, vault, id }) =>
-  ix(programId, [signer(recovery), rw(vault)], u8(TAG.recoveryCancelChange), u64(id));
 
 /** Token `SyncNative`: put it before `begin_swap` for a wrapped-SOL sleeve account (the program refuses unsynced ones). */
 export const syncNative = (account) => ({ programAddress: TOKEN_PROGRAM, accounts: [rw(account)], data: u8(17) });
@@ -353,27 +291,6 @@ export function createTokenAccountIdempotent({ payer, owner, mint, tokenProgram 
     u8(1),
   );
 }
-
-/** Change data encoders (program: `settings.rs`). */
-export const changeData = {
-  passkey: (p) => passkeyWire(p),
-  forgetPosition: ({ sleeve, mint }) => concat(u8(sleeve), addressBytes(mint)),
-  key: (address) => (address ? addressBytes(address) : new Uint8Array(32)),
-  sleeve: ({ reserveMint, perTradeCap, dayCap, strict }) => concat(addressBytes(reserveMint), u64(perTradeCap), u64(dayCap), u8(strict ? 1 : 0)),
-  /** The sleeve's reserve mint is signed too (the program checks it), so the caps' unit is part of what the owner signs. */
-  /**
-   * The sleeve's reserve and its current caps are signed with the new ones;
-   * the program refuses if the current caps differ, so "lower: at once" or
-   * "higher: after the delay" follows from what is signed.
-   */
-  caps: ({ sleeve, reserveMint, currentPerTradeCap, currentDayCap, perTradeCap, dayCap }) => {
-    if (!reserveMint) throw new Error('changeData.caps needs the sleeve\'s reserveMint');
-    if (currentPerTradeCap === undefined || currentDayCap === undefined) throw new Error('changeData.caps needs the current caps');
-    return concat(u8(sleeve), addressBytes(reserveMint), u64(currentPerTradeCap), u64(currentDayCap), u64(perTradeCap), u64(dayCap));
-  },
-  token: ({ sleeve, mint }) => concat(u8(sleeve), addressBytes(mint)),
-};
-export { CHANGE };
 
 // ---- exit and housekeeping (anyone) ----
 

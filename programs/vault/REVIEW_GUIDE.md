@@ -385,13 +385,12 @@ that nothing else lets a sleeve's holdings leave through a swap beyond this.
 
 ## Transaction sizes and page addresses
 
-Every transaction must fit 1,232 bytes. Creation carries no page address and
-no signature: only sleeves, listed tokens, destinations and passkey hashes
-count, and `instructions.createVault` throws a clear error instead of
-building an oversize transaction (`test/origin-limits.mjs` prints the
-table). An activation carries one passkey (a fixed 162 bytes) and its
-browser data, so it fits for every allowed page address (up to 96
-characters), Chrome's random extra field included.
+Every transaction must fit 1,232 bytes. `open` carries no page address and
+no signature: only listed tokens and the passkey's hashes count. The
+confirmation carries one passkey (a fixed 162 bytes) and its browser data,
+so it fits for every allowed page address (up to 96 characters), Chrome's
+random extra field included (`test/rereview-size.mjs` and
+`test/review-size.mjs` print the sizes).
 
 `open`, sent by the helper as the only signer and fee payer, measured by
 `test/measure.mjs` (the highest of 25 setups). The durable-nonce rows include

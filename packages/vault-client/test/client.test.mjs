@@ -132,29 +132,31 @@ test('challenges need the endpoint\'s genesis hash, and it must match the vault\
   assert.equal(V.actionChallenge({ ...base, genesisHash: V.base58Encode(network) }).length, 32);
 });
 
-test('cancelChange payload binds the change: id, kind and data', () => {
-  const p = V.payloads.cancelChange({ id: 7n, kind: 3, data: new Uint8Array(32).fill(1) });
-  assert.equal(p.length, 8 + 1 + V.CHANGE_DATA_LEN);
-  assert.throws(() => V.payloads.cancelChange({ id: 7n }));
-});
-
-test('createVault refuses a configuration whose creation transaction would exceed 1,232 bytes', () => {
-  const key = (n) => V.base58Encode(new Uint8Array(32).fill(n));
-  const passkey = { pubkey: new Uint8Array(33).fill(2), rpIdHash: new Uint8Array(32), origin: 'https://' + 'a'.repeat(77) + '.example.io' };
-  const config = (tokens) => V.instructions.encodeConfig({
-    network: new Uint8Array(32), proposer: key(1), executor: key(2), recovery: key(3), settingsDelay: 86_400, recoveryDelay: 259_200,
-    executionWindow: 120, singleDestinationOk: true, passkeys: [passkey, passkey, passkey, passkey], destinations: [key(4), key(5), key(7), key(8)],
-    sleeves: Array.from({ length: 4 }, () => ({ reserveMint: V.USDC_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: Array.from({ length: tokens }, (_, i) => key(20 + i)) })),
+test('removed instruction numbers, message kinds and proposal kinds are gone, and nothing reuses them', () => {
+  const removedTags = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 22, 25];
+  const tags = Object.values(V.TAG);
+  assert.deepEqual(tags.filter((t) => removedTags.includes(t)), []);
+  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 21, 23, 24, 26]);
+  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 11]);
+  assert.deepEqual(V.PROPOSAL_KIND, { swap: 1 });
+  for (const name of ['createVault', 'activate', 'executeMove', 'startRecoveryExit', 'cancelRecoveryExit', 'startChange', 'cancelChange',
+    'applyChange', 'recoveryLockDown', 'recoveryCancelChange', 'changeData', 'CHANGE', 'creationTransactionBytes']) {
+    assert.equal(V.instructions[name], undefined, name);
+  }
+  for (const name of ['CHANGE', 'padChange', 'vaultAddress', 'capsChangeIsImmediate']) assert.equal(V[name], undefined, name);
+  for (const name of ['cancelRecoveryExit', 'startChange', 'cancelChange', 'activate']) assert.equal(V.payloads[name], undefined, name);
+  // A proposal's signed `to_sleeve` byte is its sleeve.
+  const p = V.instructions.recordProposal({
+    programId: V.TOKEN_PROGRAM, proposer: V.USDC_MINT, vault: V.WSOL_MINT, kind: V.PROPOSAL_KIND.swap, sleeve: 3,
+    inputMint: V.WSOL_MINT, outputMint: V.USDC_MINT, amount: 5n, minOut: 1n, approveBy: 7,
   });
-  const args = { programId: V.TOKEN_PROGRAM, payer: key(6), vaultId: 1n };
-  assert.ok(V.instructions.createVault({ ...args, config: config(0) }));
-  assert.throws(() => V.instructions.createVault({ ...args, config: config(8) }), /would be \d+ bytes \(limit 1232\)/);
+  assert.deepEqual(p.data.subarray(0, 4), Uint8Array.of(1, 1, 3, 3));
+  assert.deepEqual(p.accounts.map((x) => x.address), [V.USDC_MINT, V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT]);
 });
 
-test('withdraw payload needs decimals; set-caps data needs the reserve; exit kind follows the vault', () => {
+test('withdraw payload needs decimals; exit kind follows the vault', () => {
   assert.throws(() => V.payloads.withdraw({ mint: V.USDC_MINT, amount: 1n, destination: V.USDC_MINT }), /decimals/);
   assert.equal(V.payloads.withdraw({ mint: V.USDC_MINT, amount: 1n, decimals: 6, destination: V.USDC_MINT }).length, 73);
-  assert.throws(() => V.instructions.changeData.caps({ sleeve: 0, perTradeCap: 1n, dayCap: 1n }), /reserveMint/);
   assert.equal(V.exitKind({ exiting: false }), V.MESSAGE.exit);
   assert.equal(V.exitKind({ exiting: true }), V.MESSAGE.switchExit);
 });

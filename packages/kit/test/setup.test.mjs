@@ -15,6 +15,8 @@ import { CODE, KEYS, OLDER, PASSKEY, olderSetup } from './sample.mjs';
 
 const I = V.instructions;
 const PROGRAM = address('program');
+/** A program address: no key can sign for it. */
+const OFF_CURVE = V.findProgramAddress(['off curve'], PROGRAM)[0];
 const { agent: AGENT, refundKey: REFUND, helper: HELPER } = KEYS;
 const NETWORK = address('a local network');
 
@@ -104,8 +106,8 @@ test('each rule the program enforces is checked on the exact bytes', () => {
     'the agent is the helper': [config({ proposer: HELPER, executor: HELPER }), /helper/],
     'the refund key is the helper': [config({ recovery: HELPER }), /helper/],
     // Neither is a program rule, but such a key could never sign.
-    'the agent address cannot sign': [config({ proposer: V.vaultAddress(PROGRAM, new Uint8Array(1))[0], executor: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] }), /cannot sign/],
-    'the refund key cannot sign': [config({ recovery: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] }), /the refund key cannot sign/],
+    'the agent address cannot sign': [config({ proposer: OFF_CURVE, executor: OFF_CURVE }), /cannot sign/],
+    'the refund key cannot sign': [config({ recovery: OFF_CURVE }), /the refund key cannot sign/],
   };
   for (const [name, [c, message]] of Object.entries(bad)) assert.throws(() => check(bytes(c)), message, name);
   assert.throws(() => check(bytes(base.config, { agentFee: V.MIN_AGENT_FEE - 1n })), /agent fee/);

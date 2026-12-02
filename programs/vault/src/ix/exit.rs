@@ -1,25 +1,19 @@
 //! Exit: the owner's way out without the proposer, the executor or the desk.
 //!
-//! A passkey starts an exit at once; the recovery key starts one that takes
-//! effect after the vault's recovery delay, which a passkey enrolled before
-//! it can cancel until then (during an exit, the recovery key schedules a
-//! switch of the destination the same way). Once an exit is in effect it is permanent: swaps, moves,
-//! proposals and settings changes are refused, and anyone can sweep each of
+//! Once its creator is confirmed, a vault's passkey can exit, and the
+//! creator's own key or the refund key can call `close_to_source`. Each takes
+//! effect at once and pays only the creator. Once an exit is in effect it is
+//! permanent: swaps and proposals are refused, and anyone can sweep each of
 //! the sleeves' token accounts, one per instruction, to the exit
 //! destination. An account that cannot be transferred (frozen, paused, a
 //! hook mint someone sent) only fails its own sweep and never blocks others.
-//!
-//! A vault made by `open` has no recovery exit. Once its creator is
-//! confirmed, its passkey can exit, and the creator's own key or the refund
-//! key can call `close_to_source`. Each takes effect at once and pays only
-//! the creator.
 
 use crate::bytes::Reader;
 use crate::common::*;
 use crate::cpi::{close_account, sleeve_transfer_sol, transfer_checked, SYSTEM_PROGRAM};
 use crate::error::VaultError;
 use crate::limits::WSOL_MINT;
-use crate::message::{KIND_CANCEL_RECOVERY_EXIT, KIND_EXIT, KIND_SWITCH_EXIT};
+use crate::message::{KIND_EXIT, KIND_SWITCH_EXIT};
 use crate::passkey;
 use crate::state::*;
 use crate::token::{check_destination_account, read_mint_base, read_token_account, TOKEN_PROGRAM};
@@ -30,8 +24,8 @@ use pinocchio::{
 };
 
 /// `exit` (passkey): the exit takes effect at once. While exiting, a passkey
-/// can call it again to switch to another enrolled destination (if the first
-/// one's key or account is lost).
+/// can call it again to switch to another enrolled destination. (The
+/// confirmed creator is the only one, so the switch can only name it again.)
 ///
 /// Accounts: vault (writable), instructions sysvar.
 /// Data: signer (u8) | expires_at (i64) | destination wallet (32) | clientDataJSON.
@@ -48,7 +42,6 @@ pub fn exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    v.refresh_exit(now);
     require!(v.is_destination(&destination), VaultError::DestinationNotEnrolled);
     // Starting an exit and switching one are signed as different kinds, and
     // both name the exit destination in effect (zeros: none), so what the
@@ -59,70 +52,6 @@ pub fn exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     payload[32..].copy_from_slice(&current);
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, kind, &approval(header, r.rest()), &payload)?;
     v.begin_exit(destination);
-    Ok(())
-}
-
-/// `start_recovery_exit` (recovery key): an exit to an enrolled destination
-/// that takes effect after the recovery delay unless a passkey cancels it.
-/// While an exit is in effect, the same call schedules a switch of its
-/// destination to another enrolled one, on the same terms. Not for a vault
-/// made by `open`.
-///
-/// Accounts: recovery key (signer), vault (writable).
-/// Data: destination wallet (32).
-pub fn start_recovery_exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let [recovery, vault_acc] = accounts else {
-        return Err(VaultError::WrongAccountCount.into());
-    };
-    require_signer(recovery)?;
-    let mut r = Reader::new(data);
-    let destination = r.array::<32>()?;
-    r.finish()?;
-    let mut v = load_vault(program_id, vault_acc)?;
-    let now = now()?;
-    v.refresh_exit(now);
-    require!(v.opened == 0, VaultError::VaultOpened);
-    require!(v.has_recovery == 1 && key(recovery) == v.recovery, VaultError::WrongSigner);
-    // Not before a passkey has activated: none could cancel the exit.
-    require!(v.passkey_count >= 1, VaultError::RecoveryState);
-    require!(v.recovery_exit_at.get() == 0, VaultError::RecoveryState);
-    require!(v.exiting == 0 || v.exit_destination != destination, VaultError::RecoveryState);
-    require!(v.is_destination(&destination), VaultError::DestinationNotEnrolled);
-    let at = now.checked_add(v.recovery_delay.get()).ok_or(VaultError::Overflow)?;
-    v.recovery_exit_at.set(at);
-    v.recovery_exit_destination = destination;
-    // Takes a number from the action counter: passkeys enrolled before it may cancel.
-    v.recovery_exit_seq = v.take_seq()?;
-    Ok(())
-}
-
-/// `cancel_recovery_exit` (passkey), before the recovery exit (or switch)
-/// takes effect, by a passkey enrolled before it was started (so a
-/// passkey added through a dishonest page cannot cancel the owner's exit).
-/// Not for a vault made by `open`.
-///
-/// Accounts: vault (writable), instructions sysvar.
-/// Data: signer (u8) | expires_at (i64) | clientDataJSON.
-/// Signed payload: recovery exit time (i64) | its destination wallet (32).
-pub fn cancel_recovery_exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let [vault_acc, instructions] = accounts else {
-        return Err(VaultError::WrongAccountCount.into());
-    };
-    let mut r = Reader::new(data);
-    let header = read_approval_header(&mut r)?;
-    let vault_key = key(vault_acc);
-    let mut v = load_vault(program_id, vault_acc)?;
-    let now = now()?;
-    v.refresh_exit(now);
-    require!(v.opened == 0, VaultError::VaultOpened);
-    let at = v.recovery_exit_at.get();
-    require!(at != 0, VaultError::RecoveryState);
-    let mut payload = [0u8; 40];
-    payload[..8].copy_from_slice(&at.to_le_bytes());
-    payload[8..].copy_from_slice(&v.recovery_exit_destination);
-    let i = passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_CANCEL_RECOVERY_EXIT, &approval(header, r.rest()), &payload)?;
-    require!(v.passkeys[i].enrolled_seq.get() < v.recovery_exit_seq.get(), VaultError::PasskeyTooNew);
-    v.clear_recovery_exit();
     Ok(())
 }
 
@@ -142,7 +71,6 @@ pub fn close_to_source(program_id: &Address, accounts: &mut [AccountView], data:
     require_writable(vault_acc)?;
     require!(data.is_empty(), VaultError::InvalidInstruction);
     let mut v = load_vault(program_id, vault_acc)?;
-    v.refresh_exit(now()?);
     require!(v.opened == 1, VaultError::VaultNotOpened);
     require!(v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
     require!(v.exiting == 0, VaultError::Exiting);
@@ -175,7 +103,6 @@ pub fn sweep(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     require_writable(wallet)?;
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
-    v.refresh_exit(now()?);
     require!(v.exiting == 1, VaultError::NotExiting);
     let seeds = sleeve_authority(program_id, &vault_key, &v, index, sleeve)?;
     require!(key(wallet) == v.exit_destination, VaultError::DestinationNotEnrolled);
@@ -222,8 +149,7 @@ pub fn sweep_sol(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     require_key(system, &SYSTEM_PROGRAM)?;
     let vault_key = key(vault_acc);
     let seeds = {
-        let mut v = load_vault(program_id, vault_acc)?;
-        v.refresh_exit(now()?);
+        let v = load_vault(program_id, vault_acc)?;
         require!(v.exiting == 1, VaultError::NotExiting);
         require!(key(wallet) == v.exit_destination, VaultError::DestinationNotEnrolled);
         sleeve_authority(program_id, &vault_key, &v, index, sleeve)?

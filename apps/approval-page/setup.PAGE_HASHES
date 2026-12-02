@@ -14,10 +14,10 @@ e6aec255 f8f86751 65be0dba 02180ff8 57bc8c2e a6fa74f8 289619f4 d7344b93  setup.j
 a4094e45 6f4eb726 7fab3c29 11b273a3 be7439bb ff0787e9 b3f5a003 ff900487  style.css
 a55da546 400f6625 eafa0fe2 074e4af7 bb559eb8 58e5918d ee7ef80d 5eda16ed  text.js
 21d497af dd0c01bb c503c62f 1da9686d 1fc1b06f 4991b004 5bcd8a1a 99db9bf6  ui.js
-89549e82 0c08a2e5 586e8b79 a67a8080 cf0b2bf3 a6911b8b 4276ffd9 19554ce6  vault-client/addresses.js
+0dcdf110 52d98c8b a8300c5f 8842c2ba c20f75fa 5db3488d 950515bf 78cdabd4  vault-client/addresses.js
 325f6bd1 0127216f 3d13093d 4d424e88 3e450b81 dcdb11a8 838d4bc4 a91e53dd  vault-client/bytes.js
-60c7e6ce c5c4b603 561c5a00 36f9ae02 36692528 7c99bcea 5d44d3f8 d2129d8a  vault-client/index.js
-83e7f389 9b59d4fa 8a8b8905 747f36db 5ee86ed6 5571746c f04c81a2 dda5f819  vault-client/instructions.js
-dc6af639 15193ee6 68133c53 b60305e3 835e5761 ffddaabf 6a8b6b5b 3d1c80f8  vault-client/layout.js
-30af6995 34f54555 ec5d6211 957c8659 fa0f20aa 99d099e9 d6a949a4 fbd971c3  vault-client/message.js
+139de96e e9cdd3d9 de07139c 46033699 458059c2 b46b7867 f4f2ae1d 00500ea7  vault-client/index.js
+86706c69 0624e7d7 db3462d4 525420ca 47df4276 b281640d 1d4d5b39 556ad5b2  vault-client/instructions.js
+0950ddb6 d245467f a9360782 75d55025 4a01d11f 02b6337d 248d3a0f 84edef2d  vault-client/layout.js
+80ecdfa2 3e5f9c6d 19491add 6b6c3ba2 bfc2e9db b22dcdf8 ae3cbe74 a15ec9ef  vault-client/message.js
 949a1857 0f884ed9 26f5ab28 00bf761c ff8b109f 88766ea0 1ab8fd95 4548e7fe  vault-client/webauthn.js

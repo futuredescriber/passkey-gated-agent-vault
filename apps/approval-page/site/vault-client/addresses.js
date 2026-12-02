@@ -57,12 +57,6 @@ export function findProgramAddress(seeds, programId) {
   throw new Error('no program address');
 }
 
-/** A vault's address follows from its starting configuration (encoded bytes) alone. */
-export function vaultAddress(programId, config) {
-  if (!(config instanceof Uint8Array)) throw new Error('vaultAddress(programId, config): config is the encoded configuration');
-  return findProgramAddress(['vault', sha256(config)], programId);
-}
-
 /** SHA-256 of a setup's bytes (`encodeSetup`). */
 export function setupHash(setup) {
   if (!(setup instanceof Uint8Array)) throw new Error('setupHash needs the encoded setup bytes');

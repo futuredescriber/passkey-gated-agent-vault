@@ -1,8 +1,8 @@
 //! Re-review property test of position accounting (scratch copy only).
 //! Model: one sleeve, 3 mints. Real per-mint ATA balance tracked separately.
 //! Ops: buy (record_buy with adversarial units/cost), sell (check_sell then
-//! remove, as finish_swap does), move/withdraw (remove), sweep (remove of the
-//! whole balance), deposit (balance only), forget, cap change.
+//! remove, as finish_swap does), withdraw (remove), sweep (remove of the
+//! whole balance), deposit (balance only), cap change.
 use super::rng::Rng;
 use crate::position::*;
 use crate::state::*;
@@ -55,7 +55,7 @@ fn rereview_position_invariants() {
                         bal[k] -= units as u128;
                     }
                 }
-                4 => { // move out / withdraw of any amount up to balance
+                4 | 6 => { // withdraw of any amount up to balance
                     let units = (amt(&mut r) as u128).min(bal[k]) as u64;
                     remove(&mut s, &m, units).expect("remove never fails");
                     bal[k] -= units as u128;
@@ -64,7 +64,6 @@ fn rereview_position_invariants() {
                     let units = amt(&mut r);
                     if bal[k] + units as u128 <= u64::MAX as u128 { bal[k] += units as u128; }
                 }
-                6 => { let _ = forget(&mut s, &m); }
                 _ => { // exit sweep of the whole account
                     let units = bal[k] as u64;
                     remove(&mut s, &m, units).expect("remove never fails");

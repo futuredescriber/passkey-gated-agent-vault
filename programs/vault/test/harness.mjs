@@ -422,76 +422,6 @@ export function describe(res, bytes) {
 
 // ---------------------------------------------------------------- vault setup
 
-/**
- * Creates a vault and returns a context object with its addresses, keys and
- * passkeys. Defaults: two passkeys on two page addresses, a recovery key,
- * treasury (USDC reserve), sleeve 1 (open, SOL reserve), sleeve 2 (strict,
- * USDC reserve).
- */
-export async function setupVault(env, opts = {}) {
-  const proposer = opts.proposer ?? (await env.keypair());
-  const executor = opts.executor ?? (await env.keypair());
-  const recovery = opts.recovery === undefined ? await env.keypair() : opts.recovery;
-  const destination = opts.destination ?? (await env.keypair(0));
-  const passkeys = opts.passkeys ?? [newPasskey(ORIGIN, RP_ID), newPasskey(ORIGIN_2, RP_ID_2)];
-  const creator = opts.creator ?? env.payer;
-  const config = configFor({ ...opts, proposer, executor, recovery, destination, passkeys });
-  return createAndActivate(env, opts, { proposer, executor, recovery, destination, passkeys, creator, config });
-}
-
-/** The starting configuration `setupVault` uses, from explicit keys (so a caller can know the vault address first). */
-export function configFor(opts) {
-  const { proposer, executor, recovery, destination, passkeys } = opts;
-  return {
-    network: opts.network ?? NETWORK,
-    proposer: proposer.address,
-    executor: executor.address,
-    recovery: recovery ? recovery.address : null,
-    settingsDelay: opts.settingsDelay ?? DAY,
-    recoveryDelay: opts.recoveryDelay ?? 3 * DAY,
-    executionWindow: opts.executionWindow ?? 120,
-    passkeys: passkeys.map(passkeyEntry),
-    destinations: opts.destinations ?? [destination.address],
-    singleDestinationOk: opts.singleDestinationOk ?? true,
-    sleeves: opts.sleeves ?? [
-      { reserveMint: V.USDC_MINT, perTradeCap: 50_000_000n, dayCap: 100_000_000n, strict: false },
-      { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: false },
-      { reserveMint: V.USDC_MINT, perTradeCap: 20_000_000n, dayCap: 100_000_000n, strict: true, tokens: opts.strictTokens ?? [] },
-    ],
-  };
-}
-
-async function createAndActivate(env, opts, { proposer, executor, recovery, destination, passkeys, creator, config }) {
-  const encoded = V.instructions.encodeConfig(config, { check: false }); // the program's own checks are under test
-  const [vault] = V.vaultAddress(PROGRAM_ID, encoded);
-  const ctx = { env, vault, proposer, executor, recovery, destination, passkeys, config, encoded, creator };
-  const create = I.createVault({ programId: PROGRAM_ID, payer: creator.address, config: encoded });
-  ctx.create = create;
-  if (opts.noCreate) return ctx;
-  const r = await env.send([create], creator === env.payer ? [] : [creator], { feePayer: creator });
-  if (opts.expectError && r.err) {
-    assert.equal(r.code, E[opts.expectError], `create: expected ${opts.expectError}, got ${r.err}\n${r.logs.slice(-5).join('\n')}`);
-    return ctx;
-  }
-  assert.equal(r.err, null, `create failed: ${r.err}\n${r.logs.join('\n')}`);
-  ctx.createResult = r;
-  // Each starting passkey activates on its own page: all of them, or only the
-  // first with `noActivate` (the vault then stays inactive).
-  const count = opts.noActivate ? 1 : passkeys.length;
-  for (let i = 0; i < count; i++) {
-    const a = await env.send(act.activate(ctx, i));
-    if (opts.expectError && a.err) {
-      assert.equal(a.code, E[opts.expectError], `activate ${i}: expected ${opts.expectError}, got ${a.err}\n${a.logs.slice(-5).join('\n')}`);
-      return ctx;
-    }
-    assert.equal(a.err, null, `activate ${i} failed: ${a.err}\n${a.logs.join('\n')}`);
-    if (i === 0) ctx.firstActivateResult = a;
-    ctx.activateResult = a;
-  }
-  if (opts.expectError) assert.fail(`expected ${opts.expectError}, but creation and activation succeeded`);
-  return ctx;
-}
-
 // ---------------------------------------------------------------- opening a vault
 
 /** The TEST helper's signer (`test-helper.mjs`): the program under test must be built with its address. */
@@ -503,8 +433,8 @@ export async function testHelper() {
 
 /**
  * A setup and its addresses, not opened and not funded. The context also has
- * the names `setupVault` uses (proposer, executor, recovery, destination), so
- * the `act` shorthands work on it. `settings` overrides the configuration's
+ * the role names (proposer, executor, recovery, destination) the `act`
+ * shorthands use. `settings` overrides the configuration's
  * fields; `agentFee` and `salt` the setup's own.
  */
 export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, refundKey } = {}) {
@@ -588,12 +518,6 @@ export function passkeyAction(ctx, { kind, payload, build, passkey = 0, expiresI
   return [a.precompile, ix];
 }
 
-/** Set-caps change data with the sleeve's current caps read from the vault. */
-export function capsData(ctx, { sleeve, perTradeCap, dayCap }) {
-  const s = ctx.env.vault(ctx.vault).sleeves[sleeve];
-  return I.changeData.caps({ sleeve, reserveMint: s.reserveMint, currentPerTradeCap: s.perTradeCap, currentDayCap: s.dayCap, perTradeCap, dayCap });
-}
-
 /** A mint's decimals as read from its account (a page reads them from the mint too; the program checks them). */
 export const mintDecimals = (env, mint) => Uint8Array.from(env.account(mint).data)[44];
 
@@ -607,29 +531,18 @@ export const act = {
     passkeyAction(ctx, { kind: kind ?? V.exitKind(ctx.env.vault(ctx.vault)), payload: V.payloads.exit({ destination, current: current !== undefined ? current : ctx.env.vault(ctx.vault).exitDestination }), build: (approval) => I.exit({ programId: PROGRAM_ID, vault: ctx.vault, destination, approval }), ...o }),
   lockDown: (ctx, o = {}) =>
     passkeyAction(ctx, { kind: V.MESSAGE.lockDown, payload: new Uint8Array(0), build: (approval) => I.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval }), ...o }),
-  startChange: (ctx, { kind, data, ...o }) =>
-    passkeyAction(ctx, { kind: V.MESSAGE.startChange, payload: V.payloads.startChange({ kind, data }), build: (approval) => I.startChange({ programId: PROGRAM_ID, vault: ctx.vault, kind, data, approval }), ...o }),
-  cancelChange: (ctx, { id, ...o }) =>
-    passkeyAction(ctx, { kind: V.MESSAGE.cancelChange, payload: V.payloads.cancelChange(ctx.env.vault(ctx.vault).pending.find((c) => c.id === BigInt(id)) ?? { id, kind: 0, data: new Uint8Array(0) }), build: (approval) => I.cancelChange({ programId: PROGRAM_ID, vault: ctx.vault, id, approval }), ...o }),
-  /** Passkey `i` (an entry of ctx.passkeys) signs `activate`. */
-  activate: (ctx, i, o = {}) => {
-    const pk = ctx.passkeys[i];
-    return passkeyAction(ctx, { kind: V.MESSAGE.activate, payload: ctx.env.vault(ctx.vault).configHash, passkey: pk, build: (approval) => I.activate({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(pk), approval }), ...o });
-  },
   /** The setup's passkey confirms the creator the vault stores (`creator` and `setupHash` override what is signed). */
   confirmCreator: (ctx, { creator, setupHash, passkey = ctx.passkeys[0], ...o } = {}) => {
     const v = ctx.env.vault(ctx.vault);
     const payload = V.payloads.creator({ setupHash: setupHash ?? v.configHash, creator: creator ?? v.creatorWallet });
     return passkeyAction(ctx, { kind: V.MESSAGE.confirmCreator, payload, passkey, build: (approval) => I.confirmCreator({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(passkey), approval }), ...o });
   },
-  cancelRecoveryExit: (ctx, o = {}) =>
-    passkeyAction(ctx, { kind: V.MESSAGE.cancelRecoveryExit, payload: V.payloads.cancelRecoveryExit(ctx.env.vault(ctx.vault)), build: (approval) => I.cancelRecoveryExit({ programId: PROGRAM_ID, vault: ctx.vault, approval }), ...o }),
 };
 
 /** Records a proposal with the proposer key. */
 export function propose(ctx, fields) {
   const p = {
-    programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 0, toSleeve: 0,
+    programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 0,
     approveBy: ctx.env.now() + 600, minOut: 1n, ...fields,
   };
   return I.recordProposal(p);

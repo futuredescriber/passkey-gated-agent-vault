@@ -21,15 +21,14 @@
 
 use crate::bytes::Reader;
 use crate::common::*;
-use crate::config::{add_destination, apply_starting_config, check_way_out};
+use crate::config::{add_destination, add_passkey, apply_starting_config, check_passkey, check_way_out, read_passkey, slot_commitment};
 use crate::cpi::{create_vault_account, create_wsol_account, intake_transfer_sol, sync_native, IntakeSeeds, SYSTEM_PROGRAM};
 use crate::error::VaultError;
-use crate::ix::create::{enrol_starting_passkey, read_activation, require_not_created};
 use crate::limits::*;
 use crate::message::KIND_CONFIRM_CREATOR;
 use crate::passkey::verify_by;
 use crate::pda::ATA_PROGRAM;
-use crate::state::{load_vault, Vault, VAULT_LEN, VAULT_TAG};
+use crate::state::{load_vault, Passkey, Vault, VAULT_LEN, VAULT_TAG};
 use crate::token::{read_sleeve_account, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use crate::{pda, require, Key};
 use pinocchio::{
@@ -86,6 +85,39 @@ fn check_wsol_account(account: &AccountView, sleeve: &Key) -> ProgramResult {
     let t = read_sleeve_account(account, sleeve, WSOL_MINT.as_array(), &TOKEN_PROGRAM)?;
     require!(t.is_native, VaultError::WrongTokenAccount);
     Ok(())
+}
+
+/// Checks that nothing has been created at a vault's address. Lamports may
+/// already be there.
+pub fn require_not_created(vault_acc: &AccountView) -> ProgramResult {
+    require!(vault_acc.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)), VaultError::AccountInUse);
+    require!(vault_acc.is_data_empty(), VaultError::AccountInUse);
+    Ok(())
+}
+
+/// Reads the data `confirm_creator` takes: expiry,
+/// passkey (its form checked, not its signature) and clientDataJSON.
+pub fn read_activation(data: &[u8]) -> Result<(i64, Passkey, &[u8]), ProgramError> {
+    let mut r = Reader::new(data);
+    let expires_at = r.i64()?;
+    let passkey = read_passkey(&mut r, false)?;
+    check_passkey(&passkey)?;
+    Ok((expires_at, passkey, r.rest()))
+}
+
+/// Enrols `passkey`, whose signature the caller has checked, if it is a
+/// starting passkey the configuration names (its page address and bytes)
+/// that has not been enrolled yet. Returns whether it was.
+pub fn enrol_starting_passkey(v: &mut Vault, mut passkey: Passkey) -> Result<bool, ProgramError> {
+    let hash = slot_commitment(&hashv(&[passkey.origin()]).to_bytes(), &hashv(&[&passkey.wire()]).to_bytes());
+    let n = v.unproven_count as usize;
+    let Some(i) = v.unproven[..n].iter().position(|h| h == &hash) else { return Ok(false) };
+    v.unproven.copy_within(i + 1..n, i);
+    v.unproven[n - 1] = [0; 32];
+    v.unproven_count -= 1;
+    passkey.proven = 1; // a starting passkey: enrolled_seq 0
+    add_passkey(v, passkey)?;
+    Ok(true)
 }
 
 /// `open` (helper): creates a setup's vault, paid for by its deposit address.
@@ -145,7 +177,7 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         v.bump = vault_bump;
         v.creator = key(intake);
         v.config_hash = setup_hash;
-        apply_starting_config(program_id, &vault_key, v, config, true)?;
+        apply_starting_config(program_id, &vault_key, v, config)?;
         check_setup_shape(v)?;
         require!(key(agent) == v.proposer, VaultError::WrongSetupAccount);
         sleeve_authority(program_id, &vault_key, v, 0, sleeve)?;
@@ -215,8 +247,10 @@ pub fn sweep_in(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
 /// for this creator, and enrols it. The creator becomes the only destination
 /// and the vault becomes active.
 ///
-/// Accounts and data: as for `activate`. Signed payload: the setup's hash
-/// (32) | the creator wallet (32), as kind 11.
+/// Accounts: vault (writable), instructions sysvar.
+/// Data: expires_at (i64) | passkey (wire bytes, `PASSKEY_WIRE_LEN`) |
+/// clientDataJSON. Signed payload: the setup's hash (32) | the creator wallet
+/// (32), as kind 11.
 pub fn confirm_creator(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [vault_acc, instructions] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
@@ -225,7 +259,6 @@ pub fn confirm_creator(program_id: &Address, accounts: &mut [AccountView], data:
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    v.refresh_exit(now);
     require!(v.opened == 1, VaultError::VaultNotOpened);
     require!(v.creator_confirmed == 0, VaultError::CreatorConfirmed);
     // Backstops: an unconfirmed vault can neither exit nor be locked down

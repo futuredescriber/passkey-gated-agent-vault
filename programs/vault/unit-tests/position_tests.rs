@@ -31,7 +31,7 @@ fn unbought_tokens_cannot_be_sold() {
 }
 
 #[test]
-fn slots_fill_free_and_can_be_forgotten() {
+fn slots_fill_and_free() {
     let mut s = sleeve(100);
     for m in 0..8u8 {
         record_buy(&mut s, &[m + 2; 32], 10, 5).unwrap();
@@ -40,9 +40,6 @@ fn slots_fill_free_and_can_be_forgotten() {
     assert_eq!(record_buy(&mut s, &[50; 32], 1, 1), Err(VaultError::ListFull));
     remove(&mut s, &[2; 32], 10).unwrap(); // sold or withdrawn: the slot frees itself
     assert!(has_room(&s, &[50; 32]));
-    forget(&mut s, &[3; 32]).unwrap(); // a frozen token, forgotten by the owner
-    assert_eq!(check_sell(&s, &[3; 32], 1), Err(VaultError::NoPosition));
-    assert_eq!(forget(&mut s, &[3; 32]), Err(VaultError::NoPosition));
 }
 
 #[test]

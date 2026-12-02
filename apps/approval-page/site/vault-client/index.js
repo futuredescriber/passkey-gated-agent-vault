@@ -68,12 +68,6 @@ export function actionChallenge({ programId, vaultAddress, vault, kind, expiresA
 
 /** The kind to sign for `exit`: starting one, or switching an exit already in effect. */
 export const exitKind = (vault) => (vault.exiting ? MESSAGE.switchExit : MESSAGE.exit);
-/** Is a set-caps change immediate? From its signed bytes alone: both new caps at most the current ones. */
-export function capsChangeIsImmediate(data) {
-  const d = data instanceof Uint8Array ? data : Uint8Array.from(data);
-  const r = (o) => new DataView(d.buffer, d.byteOffset).getBigUint64(o, true);
-  return r(49) <= r(33) && r(57) <= r(41);
-}
 
 /**
  * Whether the vault program can still be changed, failing closed. Pass the

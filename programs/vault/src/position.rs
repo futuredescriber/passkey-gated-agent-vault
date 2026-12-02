@@ -3,19 +3,17 @@
 //! Caps count the reserve a buy spends. Without positions a sell would be
 //! limited only by what the sleeve holds, so one sell approved through a
 //! dishonest page with a worthless minimum could take a holding that was
-//! never bought under the caps (deposited, or moved in), or a position built
+//! never bought under the caps (deposited), or a position built
 //! up over many capped buys.
 //!
 //! So each sleeve records, per token, the units it bought and still holds
 //! (`held`) and what those units cost in its reserve (`cost`). A sell may
 //! only sell held units; their share of the cost, rounded up, may not exceed
 //! the per-trade cap, and is counted in the sleeve's rolling 24-hour sell
-//! window (`ix/swap.rs`). Every disposal (sell, withdraw, move out, exit
-//! sweep) retires units and their share of the cost rounded down, so the
-//! cost per unit left never falls. A position that reaches zero units frees
-//! its slot; a passkey can also forget a position (its tokens then leave the
-//! sleeve only by move, withdraw or exit). A token the sleeve did not buy
-//! cannot be sold from it.
+//! window (`ix/swap.rs`). Every disposal (sell, withdraw, exit sweep)
+//! retires units and their share of the cost rounded down, so the cost per
+//! unit left never falls. A position that reaches zero units frees its slot.
+//! A token the sleeve did not buy cannot be sold from it.
 
 use crate::error::VaultError;
 use crate::state::{LeU64, Position, Sleeve};
@@ -69,7 +67,7 @@ pub fn record_buy(s: &mut Sleeve, mint: &Key, units: u64, cost: u64) -> Result<(
     Ok(())
 }
 
-/// Retires up to `units` of `mint` (sold, withdrawn, moved out or swept)
+/// Retires up to `units` of `mint` (sold, withdrawn or swept)
 /// and their share of the cost, rounded down. Nothing to retire is not an
 /// error (the units may not have been bought).
 pub fn remove(s: &mut Sleeve, mint: &Key, units: u64) -> Result<(), VaultError> {
@@ -84,13 +82,5 @@ pub fn remove(s: &mut Sleeve, mint: &Key, units: u64) -> Result<(), VaultError> 
         p.held.set(held);
         p.cost.set(p.cost.get() - retired); // retired <= cost
     }
-    Ok(())
-}
-
-/// Frees a position's slot (a passkey's choice: those tokens can no longer
-/// be sold from this sleeve).
-pub fn forget(s: &mut Sleeve, mint: &Key) -> Result<(), VaultError> {
-    let i = find(s, mint).ok_or(VaultError::NoPosition)?;
-    s.positions[i] = Position::default();
     Ok(())
 }

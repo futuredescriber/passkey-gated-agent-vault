@@ -25,16 +25,11 @@ pub const KIND_APPROVE: u8 = 2;
 pub const KIND_WITHDRAW: u8 = 3;
 /// payload: destination wallet (32) | zeros (32: no exit in effect). Starts an exit.
 pub const KIND_EXIT: u8 = 4;
-/// payload: recovery exit time (i64) | its destination wallet (32).
-pub const KIND_CANCEL_RECOVERY_EXIT: u8 = 5;
+// Never reuse kind 5, which cancelled a recovery exit and was removed.
 /// payload: empty.
 pub const KIND_LOCK_DOWN: u8 = 6;
-/// payload: change kind (1) | change data (`CHANGE_DATA_LEN`).
-pub const KIND_START_CHANGE: u8 = 7;
-/// payload: change id (u64) | its kind (1) | its data (`CHANGE_DATA_LEN`).
-pub const KIND_CANCEL_CHANGE: u8 = 8;
-/// payload: the starting configuration's SHA-256 (32).
-pub const KIND_ACTIVATE: u8 = 9;
+// Never reuse kinds 7, 8 and 9, which started and cancelled settings changes
+// and activated a vault made by `create_vault`, and were removed.
 /// payload: the new destination wallet (32) | the current one (32). Switches an exit in effect.
 pub const KIND_SWITCH_EXIT: u8 = 10;
 /// payload: the setup's SHA-256 (32) | the creator wallet (32). Confirms the creator.

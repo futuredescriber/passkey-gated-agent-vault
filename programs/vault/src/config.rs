@@ -1,9 +1,9 @@
-//! The rules a vault's configuration must keep, at creation and after every
-//! settings change, and the parser for the starting configuration.
+//! The rules a vault's configuration must keep, and the parser for the
+//! starting configuration.
 //!
-//! Starting configuration. `create_vault` writes it unsigned, and each
-//! starting passkey later signs its SHA-256 in `activate`. `open` reads it
-//! from the start of a setup (`ix/open.rs`); it then has no destinations:
+//! Starting configuration. `open` reads it from the start of a setup
+//! (`ix/open.rs`). It lists no destination: the confirmed creator becomes the
+//! only one.
 //!
 //! ```text
 //! network (32) | proposer (32) | executor (32) | recovery key (32, zeros = none)
@@ -108,21 +108,14 @@ pub fn add_destination(v: &mut Vault, wallet: Key) -> Result<(), ProgramError> {
     Ok(())
 }
 
-/// Checks a sleeve's caps against the hard ceilings of its reserve asset.
-/// `replacing` is the index of the sleeve whose caps these are, if it exists.
-pub fn check_caps(
-    v: &Vault,
-    reserve_mint: &Key,
-    per_trade: u64,
-    day_cap: u64,
-    replacing: Option<usize>,
-) -> Result<(), ProgramError> {
+/// Checks a new sleeve's caps against the hard ceilings of its reserve asset.
+pub fn check_caps(v: &Vault, reserve_mint: &Key, per_trade: u64, day_cap: u64) -> Result<(), ProgramError> {
     let r = reserve(&Address::new_from_array(*reserve_mint)).ok_or(VaultError::BadConfig)?;
     require!(per_trade <= day_cap, VaultError::BadConfig);
     require!(per_trade <= r.max_per_trade, VaultError::CeilingExceeded);
     let mut total = day_cap;
-    for (i, s) in v.sleeves().iter().enumerate() {
-        if Some(i) != replacing && &s.reserve_mint == reserve_mint {
+    for s in v.sleeves() {
+        if &s.reserve_mint == reserve_mint {
             total = total.checked_add(s.day_cap.get()).ok_or(VaultError::Overflow)?;
         }
     }
@@ -142,7 +135,7 @@ pub fn add_sleeve(
     let n = v.sleeve_count as usize;
     require!(n < MAX_SLEEVES, VaultError::ListFull);
     require!(strict <= 1, VaultError::BadConfig);
-    check_caps(v, &reserve_mint, per_trade, day_cap, None)?;
+    check_caps(v, &reserve_mint, per_trade, day_cap)?;
     let (_, bump) = pda::find_sleeve_address(program_id, vault_key, n as u8);
     let s = &mut v.sleeves[n];
     s.reserve_mint = reserve_mint;
@@ -195,17 +188,10 @@ fn check_range(value: i64, min: i64, max: i64) -> Result<(), ProgramError> {
 }
 
 /// Parses the starting configuration into a freshly created (zeroed) vault
-/// and checks every rule it can before the passkeys activate. With
-/// `source_only` (`open`) it must list no destination, because the confirmed
-/// creator becomes the only one, and must accept having a single destination.
-/// Otherwise (`create_vault`) it needs at least one destination.
-pub fn apply_starting_config(
-    program_id: &Address,
-    vault_key: &Key,
-    v: &mut Vault,
-    config: &[u8],
-    source_only: bool,
-) -> Result<(), ProgramError> {
+/// and checks every rule it can before the passkey confirms the creator. It
+/// must list no destination, because the confirmed creator becomes the only
+/// one, and must accept having a single destination.
+pub fn apply_starting_config(program_id: &Address, vault_key: &Key, v: &mut Vault, config: &[u8]) -> Result<(), ProgramError> {
     let mut r = Reader::new(config);
     v.network = r.array()?;
     v.proposer = r.array()?;
@@ -241,12 +227,7 @@ pub fn apply_starting_config(
     for _ in 0..r.u8()? {
         add_destination(v, r.array()?)?;
     }
-    if source_only {
-        require!(v.destination_count == 0 && single_destination_accepted == 1, VaultError::BadConfig);
-    } else {
-        require!(v.destination_count >= 1, VaultError::WouldStrand);
-        require!(v.destination_count >= 2 || single_destination_accepted == 1, VaultError::BadConfig);
-    }
+    require!(v.destination_count == 0 && single_destination_accepted == 1, VaultError::BadConfig);
     for i in 0..r.u8()? {
         let reserve_mint = r.array()?;
         let (per_trade, day_cap, strict) = (r.u64()?, r.u64()?, r.u8()?);
@@ -257,18 +238,18 @@ pub fn apply_starting_config(
     }
     r.finish()?;
     require!(v.sleeve_count >= 1, VaultError::BadConfig);
-    // The way-out rule, as far as it can be known before activation: a
+    // The way-out rule, as far as it can be known before confirmation: a
     // recovery key, or passkeys on two different page addresses (each slot's
     // address is committed, see `slot_commitment`). It is checked again, on
-    // the proven passkeys, when the last one activates.
+    // the proven passkey, when the creator is confirmed.
     require!(two_pages || v.has_recovery == 1, VaultError::WouldStrand);
     Ok(())
 }
 
 /// What a starting passkey slot stores: SHA-256(SHA-256(page address) |
-/// SHA-256(wire bytes)). `activate` recomputes it from the passkey it is
-/// given, so a slot activates only with a passkey on the page address the
-/// configuration named for it.
+/// SHA-256(wire bytes)). `confirm_creator` recomputes it from the passkey it
+/// is given, so a slot is enrolled only with a passkey on the page address
+/// the configuration named for it.
 pub fn slot_commitment(origin_hash: &[u8; 32], wire_hash: &[u8; 32]) -> [u8; 32] {
     hashv(&[origin_hash, wire_hash]).to_bytes()
 }

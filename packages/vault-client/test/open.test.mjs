@@ -103,7 +103,7 @@ test('the fixed vector: setup hash, vault and deposit addresses, and the kind 11
   assert.deepEqual(payload, V.concat(VECTOR.setupHash, fill(0x33)));
   const message = { network: fill(1), programId: PROGRAM, vault: VECTOR.vault, kind: 11, actionCounter: 0n, expiresAt: 1_800_000_300n, payload };
   assert.deepEqual(V.challenge(message), VECTOR.challenge);
-  assert.notDeepEqual(V.challenge({ ...message, kind: V.MESSAGE.activate }), VECTOR.challenge);
+  assert.notDeepEqual(V.challenge({ ...message, kind: 9 }), VECTOR.challenge); // 9 was `activate`'s kind, removed
   assert.throws(() => V.payloads.creator({ setupHash: new Uint8Array(31), creator: CREATOR }), /32 bytes/);
   assert.throws(() => V.setupHash('not bytes'), /setup bytes/);
 });
@@ -198,10 +198,9 @@ test('sweep_in and confirm_creator: accounts and data in the published order', (
 
   const approval = { expiresAt: 1_800_000_300n, clientDataJSON: V.utf8('{}') };
   const args = { programId: PROGRAM, vault: VECTOR.vault, passkey: PASSKEY, approval };
-  const activate = I.activate(args);
   const confirm = I.confirmCreator(args);
-  assert.deepEqual(confirm.accounts, activate.accounts);
-  assert.deepEqual(confirm.data, V.concat(V.u8(24), activate.data.subarray(1)));
+  assert.deepEqual(confirm.accounts, [a(VECTOR.vault, 'w'), a(V.INSTRUCTIONS_SYSVAR)]);
+  assert.deepEqual(confirm.data, V.concat(V.u8(24), V.i64(approval.expiresAt), I.passkeyWire(PASSKEY), approval.clientDataJSON));
 });
 
 test('decodeVault reads the creator fields; a vault that was not opened has no creator wallet', () => {

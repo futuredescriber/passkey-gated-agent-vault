@@ -114,7 +114,7 @@ test('a bad setup is refused before any network call', async () => {
     'a destination': encode(config({ destinations: [owner] })), 'two destinations': encode(config({ destinations: [owner, sniper] })),
     'no refund key': encode(config({ recovery: null })), 'the agent as refund key': encode(config({ recovery: agent })),
     'the helper as refund key': encode(config({ recovery: key.address })),
-    'a refund key that cannot sign': encode(config({ recovery: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] })),
+    'a refund key that cannot sign': encode(config({ recovery: V.findProgramAddress(['off curve'], PROGRAM)[0] })), // a program address: no key signs for it
     // A slot of zeros matches no passkey, so nobody could ever turn that vault on.
     ...Object.fromEntries([['an origin hash of zeros', 0], ['a passkey hash of zeros', 32]].map(([name, at]) => {
       const zero = Uint8Array.from(s.bytes);

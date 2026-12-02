@@ -35,27 +35,20 @@ export const AGENT_FEE_CAP = 10_000_000n;
 export const DEFAULT_AGENT_FEE = 5_000_000n;
 export const MIN_HELLO = 1_000_000n;
 
+// Never reuse 0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 22 or 25: they were removed
+// (`create_vault`, `execute_move`, the recovery-key actions, settings changes,
+// `activate`, `refund` and `reject_creator`).
 export const TAG = {
-  createVault: 0, recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5,
-  executeMove: 6, withdraw: 7, exit: 8, startRecoveryExit: 9, cancelRecoveryExit: 10, sweep: 11,
-  sweepSol: 12, lockDown: 13, startChange: 14, cancelChange: 15, applyChange: 16, wrapSol: 17,
-  activate: 18, recoveryLockDown: 19, recoveryCancelChange: 20, open: 21, sweepIn: 23,
-  confirmCreator: 24, closeToSource: 26, // never reuse 22 or 25: they were `refund` and `reject_creator`
+  recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
+  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26,
 };
 
-/** Kinds of passkey message (`message.rs`). */
-export const MESSAGE = {
-  approve: 2, withdraw: 3, exit: 4, cancelRecoveryExit: 5, lockDown: 6, startChange: 7, cancelChange: 8, activate: 9, switchExit: 10,
-  confirmCreator: 11, // never reuse 12: it rejected the creator
-};
+/** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9 or 12: they were removed. */
+export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, confirmCreator: 11 };
 
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
-export const PROPOSAL_KIND = { swap: 1, move: 2 };
-
-export const CHANGE = {
-  addPasskey: 1, removePasskey: 2, setProposer: 3, setExecutor: 4, setRecovery: 5, addDestination: 6,
-  removeDestination: 7, addSleeve: 8, setCaps: 9, addToken: 10, forgetPosition: 11,
-};
+/** Never reuse kind 2: it was a move between sleeves, which was removed. */
+export const PROPOSAL_KIND = { swap: 1 };
 
 export const ERRORS = {
   1: 'InvalidInstruction', 2: 'WrongAccountCount', 3: 'NotTopLevel', 4: 'WrongVaultAccount', 5: 'NotWritable',

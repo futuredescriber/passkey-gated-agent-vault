@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { vaultProblem } from '../../../packages/kit/src/check.js';
 import { readSetup } from '../../../packages/kit/src/setup.js';
 import * as H from './harness.mjs';
+import { OLD, changeData } from './removed.mjs';
 
 const { E, PROGRAM_ID, V } = H;
 const I = V.instructions;
@@ -122,8 +123,8 @@ test('[kit] an empty token list: the vault opens, but every trade is refused for
   await env.ok(H.act.confirmCreator(ctx));
   const token = await env.createMint();
   await env.fails([H.propose(ctx, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1n })], [ctx.proposer], 'TokenNotListed');
-  const data = I.changeData.token({ sleeve: 0, mint: token });
-  await env.fails(H.act.startChange(ctx, { kind: V.CHANGE.addToken, data }), [], 'VaultOpened');
+  // No token can be added: settings changes (start_change, 14, kind 10 add token) were removed.
+  await env.fails(OLD.startChange(ctx, { kind: 10, data: changeData.token({ sleeve: 0, mint: token }) }), [], 'InvalidInstruction');
 });
 
 test('[kit] the byte-for-byte check accepts every real state of an opened vault, and only its own setup', async () => {

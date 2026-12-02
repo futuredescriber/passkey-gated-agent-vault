@@ -78,7 +78,6 @@ pub fn begin_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    v.refresh_exit(now);
     require!(v.locked_down == 0, VaultError::LockedDown);
     require!(v.exiting == 0, VaultError::Exiting);
     require!(key(executor) == v.executor, VaultError::WrongSigner);

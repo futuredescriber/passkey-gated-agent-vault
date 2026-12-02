@@ -3,7 +3,7 @@
 //! Everything the program knows about a vault lives in one account at the
 //! address derived from `["vault", config_hash]`: its passkeys,
 //! destinations, roles, delays, sleeves (with their caps and rolling
-//! windows), pending settings changes, the one pending proposal, and the
+//! windows), the one pending proposal, and the
 //! state of a swap while it runs. Sleeves own their token accounts through
 //! data-less program addresses derived from `["sleeve", vault, index]`.
 //!
@@ -63,9 +63,8 @@ pub struct Passkey {
     /// 1 once this passkey has produced a valid signature for this vault.
     /// Only proven passkeys count toward `config::check_way_out`.
     pub proven: u8,
-    /// The vault's action counter when this passkey was enrolled by a change
-    /// (0 for a starting passkey). A recovery exit can be cancelled only by a
-    /// passkey enrolled before the exit started (`recovery_exit_seq`).
+    /// 0: the only passkey is the starting one. (It ordered passkeys enrolled
+    /// by a settings change against recovery exits, both removed.)
     pub enrolled_seq: LeU64,
 }
 
@@ -131,7 +130,7 @@ pub const PROPOSAL_PENDING: u8 = 1;
 pub const PROPOSAL_APPROVED: u8 = 2;
 
 pub const KIND_SWAP: u8 = 1;
-pub const KIND_MOVE: u8 = 2;
+// Never reuse proposal kind 2 (a move between sleeves), which was removed.
 
 /// The one proposal a vault can hold. Every field except `state` and
 /// `approved_at` is part of what the owner's passkey signs.
@@ -141,7 +140,8 @@ pub struct Proposal {
     pub state: u8,
     pub kind: u8,
     pub sleeve: u8,
-    /// Destination sleeve of a move; equal to `sleeve` for a swap.
+    /// Equal to `sleeve` (it named the destination sleeve of a move, which
+    /// was removed). Signed, so it stays.
     pub to_sleeve: u8,
     /// Decimals of each mint, read from the mint accounts when recorded.
     pub input_decimals: u8,
@@ -149,11 +149,10 @@ pub struct Proposal {
     /// Unique per vault: the vault's proposal counter when recorded.
     pub seq: LeU64,
     pub input_mint: Key,
-    /// Equal to `input_mint` for a move.
     pub output_mint: Key,
-    /// Exact input of a swap, or the amount of a move.
+    /// Exact input of the swap.
     pub amount: LeU64,
-    /// Smallest output the sleeve must receive; 0 for a move.
+    /// Smallest output the sleeve must receive.
     pub min_out: LeU64,
     pub recorded_at: LeI64,
     pub approve_by: LeI64,
@@ -180,21 +179,8 @@ impl Proposal {
     }
 }
 
-/// Settings change kinds. Payload layouts are in `settings.rs`.
-pub const CHANGE_ADD_PASSKEY: u8 = 1;
-pub const CHANGE_REMOVE_PASSKEY: u8 = 2;
-pub const CHANGE_SET_PROPOSER: u8 = 3;
-pub const CHANGE_SET_EXECUTOR: u8 = 4;
-pub const CHANGE_SET_RECOVERY: u8 = 5;
-pub const CHANGE_ADD_DESTINATION: u8 = 6;
-pub const CHANGE_REMOVE_DESTINATION: u8 = 7;
-pub const CHANGE_ADD_SLEEVE: u8 = 8;
-pub const CHANGE_SET_CAPS: u8 = 9;
-pub const CHANGE_ADD_TOKEN: u8 = 10;
-
-pub const CHANGE_FORGET_POSITION: u8 = 11;
-
-/// Large enough for the largest payload (a passkey).
+/// Settings changes were removed; nothing reads or writes these slots. They
+/// stay only to keep the account layout until it shrinks.
 pub const CHANGE_DATA_LEN: usize = PASSKEY_WIRE_LEN;
 
 #[repr(C)]
@@ -223,29 +209,25 @@ pub struct SwapState {
 pub struct Vault {
     pub tag: [u8; 8],
     pub bump: u8,
-    /// 1 after lock down: no settings changes, proposals, approvals or swaps. Permanent.
+    /// 1 after lock down: no proposals, approvals or swaps. Permanent.
     pub locked_down: u8,
-    /// 1 once an exit is in effect: sweeps allowed, swaps and moves refused. Permanent.
+    /// 1 once an exit is in effect: sweeps allowed, swaps refused. Permanent.
     pub exiting: u8,
     pub passkey_count: u8,
     pub destination_count: u8,
     pub sleeve_count: u8,
     /// 1 if `recovery` holds a recovery key.
     pub has_recovery: u8,
-    /// 1 once every starting passkey has signed (see `ix/create.rs`). An
-    /// inactive vault refuses proposals and settings changes; withdraw and
-    /// exit work.
+    /// 1 once the passkey has confirmed the creator (`ix/open.rs`). An
+    /// inactive vault refuses proposals.
     pub active: u8,
-    /// Starting passkeys that have not activated yet, as committed in the
-    /// configuration (`config::slot_commitment`).
+    /// The starting passkey until the confirmation enrols it, as committed in
+    /// the configuration (`config::slot_commitment`).
     pub unproven_count: u8,
     pub unproven: [[u8; 32]; MAX_PASSKEYS],
-    /// SHA-256 of the starting configuration; activations sign it.
-    /// For a vault made by `open`: SHA-256 of its setup, which the
-    /// confirmation signs.
+    /// SHA-256 of the vault's setup, which the confirmation signs.
     pub config_hash: [u8; 32],
-    /// Who paid for the account (informational). For a vault made by `open`,
-    /// its deposit address. Not the creator wallet, which is `creator_wallet`.
+    /// Who paid for the account (informational): its deposit address. Not the creator wallet, which is `creator_wallet`.
     pub creator: Key,
     /// Genesis hash of the network the owner created the vault for.
     pub network: [u8; 32],
@@ -263,10 +245,10 @@ pub struct Vault {
     pub proposal_seq: LeU64,
     /// Where sweeps send funds once exiting.
     pub exit_destination: Key,
-    /// 0, or the time a recovery-key exit takes effect.
+    /// Recovery exits were removed: nothing reads or writes these three
+    /// fields. They stay only to keep the account layout until it shrinks.
     pub recovery_exit_at: LeI64,
     pub recovery_exit_destination: Key,
-    /// The action counter when the pending recovery exit was started.
     pub recovery_exit_seq: LeU64,
     pub passkeys: [Passkey; MAX_PASSKEYS],
     /// Owner wallets. Tokens go to each wallet's associated token account.
@@ -279,7 +261,7 @@ pub struct Vault {
     /// `limits::RESERVES`): the reserve's hard ceiling holds over any 24
     /// hours whatever the sleeves' caps were at the time.
     pub reserve_windows: [Window; RESERVE_COUNT],
-    /// 1 if `open` made this vault; 0 if `create_vault` did. Its settings are
+    /// 1: `open` made this vault (the only way left to make one). Its settings are
     /// fixed, and only its confirmed creator can be paid (`ix/open.rs`).
     pub opened: u8,
     /// Opened vaults: who the helper says sent the first transfer. Never
@@ -322,42 +304,10 @@ impl Vault {
         self.destinations().iter().any(|d| d == wallet)
     }
 
-    /// An exit started by the recovery key takes effect once its delay has
-    /// passed. Every instruction calls this first, so all of them see the
-    /// same state.
-    /// A recovery exit (or, while exiting, a recovery switch of the exit
-    /// destination) takes effect once its time has come.
-    pub fn refresh_exit(&mut self, now: i64) {
-        let at = self.recovery_exit_at.get();
-        if at != 0 && now >= at {
-            // The destination must still be enrolled when the exit takes effect.
-            if self.is_destination(&self.recovery_exit_destination) {
-                self.begin_exit(self.recovery_exit_destination);
-            } else {
-                self.clear_recovery_exit();
-            }
-        }
-    }
-
-    /// Takes the next number from the action counter (enrolment and recovery
-    /// exits are ordered by it; it also ends any passkey message in flight).
-    pub fn take_seq(&mut self) -> Result<LeU64, ProgramError> {
-        let n = self.action_counter;
-        self.action_counter.set(n.get().checked_add(1).ok_or(VaultError::Overflow)?);
-        Ok(n)
-    }
-
-    pub fn clear_recovery_exit(&mut self) {
-        self.recovery_exit_at.set(0);
-        self.recovery_exit_destination = [0; 32];
-        self.recovery_exit_seq.set(0);
-    }
-
     /// Puts the vault into its exiting state for good.
     pub fn begin_exit(&mut self, destination: Key) {
         self.exiting = 1;
         self.exit_destination = destination;
-        self.clear_recovery_exit();
         self.proposal.state = PROPOSAL_NONE;
     }
 }

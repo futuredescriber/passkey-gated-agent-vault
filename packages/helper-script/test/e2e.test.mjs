@@ -12,6 +12,12 @@ import { readKeyFile } from '../../kit/src/keys.js';
 import { LocalNetwork, assignToSystem, sleep, transfer, until } from './local-network.mjs';
 
 const I = V.instructions;
+/** A fixed copy of the removed `start_recovery_exit` (tag 9): recovery key (signer), vault (writable) | destination (32). */
+const startRecoveryExit = (recovery, vault, destination) => ({
+  programAddress: net.program,
+  accounts: [{ address: recovery, signer: true, writable: false }, { address: vault, signer: false, writable: true }],
+  data: V.concat(V.u8(9), V.addressBytes(destination)),
+});
 const { X } = V;
 let net;
 test.before(async () => {
@@ -193,14 +199,14 @@ test('a transfer of X after opening, and its sweep, do not turn the check into "
   assert.deepEqual([r.creator, r.otherSenders], [owner.wallet.address, []]);
 });
 
-test('a recovery exit is refused, before and after the creator is confirmed', async () => {
+test('the removed recovery exit is refused, before and after the creator is confirmed', async () => {
   const helper = await net.startHelper();
   const { owner, checked } = await openedOwner(helper);
   const { s, wallet } = owner;
   const refundKey = readKeyFile(owner.refundKeyFile);
   const refused = async () => {
     for (const destination of [wallet.address, refundKey.address]) {
-      await net.fails([I.startRecoveryExit({ programId: net.program, recovery: refundKey.address, vault: s.vault, destination })], net.payer, 'VaultOpened', [refundKey]);
+      await net.fails([startRecoveryExit(refundKey.address, s.vault, destination)], net.payer, 'InvalidInstruction', [refundKey]);
     }
     const v = await net.vault(s);
     assert.deepEqual([v.exiting, v.recoveryExitAt], [false, 0n]);
