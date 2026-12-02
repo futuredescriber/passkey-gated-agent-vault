@@ -15,6 +15,7 @@ import * as V from '../../vault-client/src/index.js';
 import { checkVault } from '../src/check.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
+import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
 import { createKeyFile, newKey, parseKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, isLoopback, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
 import {
@@ -44,6 +45,8 @@ const USAGE = `Usage: agent-vault <command> [options]
   sweep-stray move tokens sent to a confirmed vault's deposit address or its own address to
               its source wallet. Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE]
+  sweep-in    wrap later SOL deposits at the deposit address into a confirmed running vault
+                [--setup FILE] --rpc URL [--key-file FILE]   (FILE: a fee key, or uses agent.json)
   demo        run the whole flow on a local network
 
 Every other command takes --json. Files are kept in ~/.config/agent-vault/devnet,
@@ -533,6 +536,23 @@ async function strays(options) {
   };
 }
 
+async function sweepIn(options) {
+  const { s, rpc } = loadSetup(options); // only for devnet or a local network
+  await readRunningVault(rpc, s); // refuse unconfirmed/closed/wrong vaults before reading any key
+  const keyPath = options['key-file'] ?? path.join(HOME, 'agent.json');
+  if (!options['key-file'] && !fs.existsSync(keyPath)) {
+    throw new Error('--key-file is missing. Pass a funded fee key (mode 0600), or run this where agent.json is saved');
+  }
+  const key = readKeyFile(keyPath);
+  const result = await sweepInVault({ rpc, setup: s, key });
+  return {
+    ...result,
+    text: () => (result.swept
+      ? `SWEPT IN: moved ${sol(BigInt(result.amount))} from ${result.deposit} into the vault's wrapped-SOL account (${result.wsol}).\nTransaction: ${result.signature}`
+      : `NOTHING TO MOVE: the deposit address ${result.deposit} holds 0 SOL.`),
+  };
+}
+
 async function links(options) {
   const anySetup = options.setup || (fs.existsSync(path.join(HOME, 'setups')) && fs.readdirSync(path.join(HOME, 'setups')).length > 0);
   let origin = options.page;
@@ -598,6 +618,7 @@ const COMMANDS = {
   'refund-key': [refundKey, ['setup', 'rpc']],
   close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
   'sweep-stray': [strays, ['setup', 'rpc', 'key-file'], ['confirm-sweep']],
+  'sweep-in': [sweepIn, ['setup', 'rpc', 'key-file']],
   demo: [demo, []],
 };
 

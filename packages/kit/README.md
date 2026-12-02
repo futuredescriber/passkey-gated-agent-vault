@@ -115,6 +115,12 @@ back to a test key.
   that cannot be closed has its tokens moved without closing it, and an empty
   one is only noted. Some tokens can never move, such as ones with a transfer
   hook or that cannot be transferred at all.
+- **`sweep-in`** wraps later SOL deposits sitting at the deposit address into a
+  confirmed, running vault's wrapped-SOL account (using `sweep_in`). It refuses
+  unconfirmed, closed, or mismatched vaults (closed vaults use `close`), refuses
+  the vault's refund key as fee payer, and uses `--key-file FILE` (0600) or
+  `agent.json` to pay the 5,000-lamport network fee. It does not read
+  transaction history, so flooded history cannot block it.
 - **`demo`** runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
   the real pages with a virtual passkey, from a new passkey to an approved

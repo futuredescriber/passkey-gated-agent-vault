@@ -10,11 +10,13 @@ type LimitsConfig = record {
   max_transactions : nat32;
   retry_parked_secs : nat64;
   cycles_floor : nat;
+  priority_fee_micro_lamports : nat64;
 };
 
 type InitArgs = record {
   network : text;
   rpc_urls : vec text;
+  min_agree : opt nat32;
   history_from : nat64;
   key_name : text;
   limits : opt LimitsConfig;
