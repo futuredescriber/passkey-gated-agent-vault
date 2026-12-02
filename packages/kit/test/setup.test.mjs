@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import * as Page from '../../../apps/approval-page/setup/setup-core.js';
-import { DEFAULTS, LIMITS, OlderSetup, SOURCE_WALLET, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText } from '../src/setup.js';
+import { DEFAULTS, LIMITS, OlderSetup, SOURCE_WALLET, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, WAIT } from '../src/setup.js';
 import { requireTestNetwork, DEVNET } from '../src/rpc.js';
 import { FakeRpc, SYSTEM, account, address } from './fake-rpc.mjs';
 import { CODE, KEYS, OLDER, PASSKEY, olderSetup } from './sample.mjs';
@@ -122,6 +122,12 @@ test('each rule the program enforces is checked on the exact bytes', () => {
   assert.equal(flag[accepted], 1);
   flag[accepted] = 2;
   assert.throws(() => check(flag), /accepted/);
+  // A passkey slot of zeros matches no passkey, so nobody could ever turn the vault on.
+  for (const [name, at] of [['origin', accepted + 2], ['passkey', accepted + 2 + 32]]) {
+    const zero = good2.slice();
+    zero.fill(0, at, at + 32);
+    assert.throws(() => check(zero), /all zeros/, name);
+  }
 });
 
 test('old setups stop clearly', () => {
@@ -232,10 +238,12 @@ test('before a deposit: refused when the fixed costs leave nothing at X, to the 
   // At this rent, the README of the program gives the limit: 6,418,320.
   const fee = (agentFee) => ready({ bytes: buildSetup({ ...input, agentFee }) }).check();
   assert.equal((await fee(6_418_319n)).left, 1n);
-  await assert.rejects(fee(6_418_320n), /nothing/);
+  // Someone may already have sent to it, so waiting comes before any new setup.
+  const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
+  await assert.rejects(fee(6_418_320n), waitFirst(/nothing/));
   const { fake, check } = ready();
   fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 5_000_001 : 1);
-  await assert.rejects(check(), /agent/);
+  await assert.rejects(check(), waitFirst(/agent/));
   for (const bad of [null, 0.5, '1', 2 ** 53]) {
     const r = ready();
     r.fake.getMinimumBalanceForRentExemption = () => bad;

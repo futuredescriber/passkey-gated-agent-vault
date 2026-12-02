@@ -277,7 +277,10 @@ test('opened vaults: the words about closing and the source wallet name the whol
   const closed = T.vaultClosed(WALLET);
   assert.ok(closed.startsWith('This vault is closed for good.') && closed.includes(WALLET), closed);
   assert.match(closed, /Anyone can run the steps .* only .* "agent-vault close", .* needs the refund key/);
-  assert.ok(closed.endsWith(T.NOT_YOURS), 'it never sends money on to a wallet that is not the owner\'s');
+  // The warning comes before the command, so nothing suggests closing to a wallet that is not the owner's.
+  assert.ok(closed.includes(T.NOT_YOURS) && closed.indexOf(T.NOT_YOURS) < closed.indexOf('agent-vault close'), closed);
+  assert.match(T.SEE_REFUND_KEY, /If the source wallet is not yours, never use the key\./);
+  assert.ok(T.SEE_REFUND_KEY.indexOf('never use the key') > T.SEE_REFUND_KEY.indexOf('agent-vault refund-key'));
   for (const words of [closed, T.SOURCE_LIMITS, T.REFUND_KEY, T.WRONG_WALLET, T.NOT_YOURS]) {
     assert.doesNotMatch(words, /backup|delay|later|cancel|\bsafe\b|secure|audited|unbreakable/i);
   }

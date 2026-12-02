@@ -260,7 +260,7 @@ deployment that reuses a program id across networks, reopens the replay.
 | Recovery exit (`create_vault` only: cannot start before a passkey activates) | cancel (`cancel_recovery_exit`, only passkey enrolled before it started) or replace (`exit`) | no | no | no |
 | Recovery switch of an exit in effect (`create_vault` only: `start_recovery_exit` while exiting) | cancel or replace (`exit`) | no | no | no |
 | Proposal | via lock down, and `exit` clears it | via lock down | yes (`cancel_proposal`) | it expires |
-| Exit in effect | no (a passkey may switch it to another enrolled destination at once) | no (it may schedule a delayed switch, above) | no | no |
+| Exit in effect | no (a passkey may switch it to another enrolled destination at once) | no (`create_vault` only: it may schedule a delayed switch, above) | no | no |
 | Lock down in effect | no | no | no | no |
 
 `exit` also clears the proposal and any pending recovery exit

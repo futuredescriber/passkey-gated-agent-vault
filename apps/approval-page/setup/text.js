@@ -246,11 +246,11 @@ export const NOT_YOURS = 'If that is not the wallet you sent from, stop. Take no
 export const SOURCE_LIMITS = 'Once the vault is on, this wallet is the only place it can send money, apart from trades you approve. This can never change. If you lose access to this wallet, you can lose the money. Approved trades can also lose money.';
 
 /** What the owner does next, once an opened vault is on. */
-export const SEE_REFUND_KEY = 'To see your refund key, run "agent-vault refund-key" on your computer. Keep the key off the agent\'s computer, and never paste it on any page.';
+export const SEE_REFUND_KEY = 'To see your refund key, run "agent-vault refund-key" on your computer. Keep the key off the agent\'s computer, and never paste it on any page. If the source wallet is not yours, never use the key.';
 
 /** For an opened vault that its passkey, refund key or source wallet has closed. */
 export const vaultClosed = (wallet) =>
-  `This vault is closed for good. Everything left in it can go only to its source wallet: ${wallet}. Anyone can run the steps that move what is left, and they can pay only that address. Your command for that is "agent-vault close", which needs the refund key. ${NOT_YOURS}`;
+  `This vault is closed for good. Everything left in it can go only to its source wallet: ${wallet}. ${NOT_YOURS} Anyone can run the steps that move what is left, and they can pay only that address. If it is your wallet, your command for that is "agent-vault close", which needs the refund key.`;
 
 /** Everything the recovery key can do, said wherever it is mentioned. */
 export const recoveryPowers = (recoveryDelay) =>

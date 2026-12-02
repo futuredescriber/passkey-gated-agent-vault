@@ -71,6 +71,9 @@ export function readSetup({ programId, helper, bytes }) {
   rule(sleeve.tokens.length <= V.MAX_TOKENS_PER_SLEEVE, `at most ${V.MAX_TOKENS_PER_SLEEVE} tokens can be listed`);
   rule(!sleeve.tokens.some((t) => t === V.WSOL_MINT || t === V.SYSTEM_PROGRAM), 'SOL cannot be listed as a token to trade');
   rule(new Set(sleeve.tokens).size === sleeve.tokens.length, 'a token is listed twice');
+  // Not a program rule, but such a slot matches no passkey, so the vault could never be turned on.
+  const zeros = (b) => b.every((x) => x === 0);
+  rule(!config.passkeys.some((p) => zeros(p.originHash) || zeros(p.wireHash)), 'the passkey\'s hashes are all zeros, so no passkey could ever turn the vault on');
   signingAddress(config.proposer, 'the agent key');
   signingAddress(config.recovery, 'the refund key');
   rule(config.proposer !== helper && config.recovery !== helper, 'the helper cannot also be the agent or the refund key');

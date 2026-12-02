@@ -106,6 +106,9 @@ end-to-end tests.**
 - Hostile traffic that floods a deposit address (see "Known limits")
 - Moving to this version from the older backup-wallet version (there is
   nothing deployed to move)
+- The program's mainnet-fork tests (`test/fork`) and `npm run measure` did
+  not run on the final code. The transaction sizes in the review guide were
+  measured at `ed59f96`
 
 ## Known limits
 
@@ -125,9 +128,10 @@ version is refused everywhere, with a warning: if anything might have been
 sent to it, do not send again or move the file. Helper state saved by the
 older version is not moved to this one, and a script helper will not start
 with it. Anyone who kept local test state should check their old setups, then
-start with a new state file. No migration code is planned. Never upgrade a
-program in place while it still has backup-wallet vaults, and never upgrade
-an older helper canister in place to this version.
+start with a new state file. No migration code is planned. Deploy this
+version as a new program and a new helper canister. Upgrading a program that
+still holds backup-wallet vaults, or an older helper canister, to this
+version is not supported.
 
 **Missing tools.** The program supports these, but no tool outside the tests
 does them yet:
@@ -163,7 +167,8 @@ does them yet:
   now, so one bad sale can lose more than the limit for one trade.
 - **The older `create_vault` path is used.** Its settings changes make a known
   theft possible. It must never hold real money.
-- **Any other token is sent to the deposit address.** It gets stuck.
+- **Any other token is sent to the deposit address, or any token to the
+  vault's own address.** It gets stuck.
 - **The refund key is stolen after the vault is on.** The thief can close the
   vault and stop trading for good, and spend the key's SOL. The money still
   goes only to the source wallet.
@@ -238,8 +243,10 @@ At least:
 - a way to check that the deployed program matches this code
 - a tool that moves later deposits into a running vault
 - removing or disabling the older `create_vault` path
-- when the kit makes the folder for refund keys, it must also write the
-  folder that holds it to disk (it does not yet)
+- an fsync of the parent folder after the kit creates the `refund-keys`
+  folder. The kit does not do this yet, so a crash just after setup could
+  lose the new folder's entry on some file systems (the key file and its own
+  folder are synced)
 - a tiny, owner-only trial while updates are still possible, then locking the
   program, helper and pages, with each lock checked in public
 

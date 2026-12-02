@@ -174,7 +174,7 @@ async function follow({ statuses, heights = [10], nodes = [1_000], seen = [1_000
   const rpc = async (method, params) => {
     calls.push([method, params]);
     if (method === 'sendTransaction') {
-      if (sendError) throw new Error(sendError);
+      if (sendError) throw new Error(Array.isArray(sendError) ? take(sendError) : sendError);
       return 'sig';
     }
     if (method === 'getEpochInfo') return change(method, { absoluteSlot: take(nodes), blockHeight: take(heights) });
@@ -193,6 +193,16 @@ test('waiting for a transaction: finalized, failed, and expired are told apart',
   assert.deepEqual((await follow({ statuses: [null, status('finalized')], heights: [99, 101] })).result, { state: 'finalized' });
   const refused = await follow({ statuses: [null], heights: [99, 101], sendError: 'simulation failed' });
   assert.deepEqual(refused.result, { state: 'expired', error: 'simulation failed' });
+  // Resent near its end, a transaction can be refused only because its blockhash is too old for that node.
+  // The first simulation error says why it really failed, so that one is kept.
+  const program = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1';
+  const old = 'Transaction simulation failed: Blockhash not found';
+  for (const errors of [[program, old], ['fetch failed', program, old, 'fetch failed']]) {
+    const resent = await follow({ statuses: [null], heights: [99, 99, 99, 99, 101], sendError: errors });
+    assert.deepEqual([resent.result, resent.count('sendTransaction')], [{ state: 'expired', error: program }, 4], errors.join());
+  }
+  // Without one, the last error is given.
+  assert.deepEqual((await follow({ statuses: [null], heights: [99, 99, 101], sendError: ['fetch failed', 'timed out'] })).result, { state: 'expired', error: 'timed out' });
   // The finalized height and its slot come first, from one answer.
   assert.deepEqual(refused.calls.slice(0, 2), [
     ['getEpochInfo', [{ commitment: 'finalized' }]], ['getSignatureStatuses', [['sig'], { searchTransactionHistory: true }]],

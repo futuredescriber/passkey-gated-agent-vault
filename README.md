@@ -18,7 +18,9 @@ Pre-release and unaudited. So far it has been tested only on local networks.
   reads who sent it and opens the vault. The owner's kit checks the vault
   without trusting the helper. The setup page checks it again, and there one
   tap of the owner's passkey turns the vault on and confirms that wallet.
-- That wallet (the source wallet) is then the only wallet the vault can pay.
+- That wallet (the source wallet) is then the only wallet that withdrawals
+  and closing can pay. (At opening, the agent's fee money and the helper's
+  costs also leave, and so do the inputs of approved trades.)
   There is no backup wallet and no refund: money sent before the vault is on
   can get stuck. A refund key, made by the kit, can only close a vault that
   is on, which pays the source wallet.

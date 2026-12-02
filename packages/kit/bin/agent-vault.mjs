@@ -370,6 +370,8 @@ async function status(options) {
   } else if (r.state === 'confirmed') {
     r.instructions = ['Is the creator your own wallet, the one you sent from? If not, do not send more. There is no refund.'];
     if (!active) Object.assign(r, { deposit: s.deposit, instructions: [...r.instructions, SOL_ONLY] });
+    // Closed: the warning comes first, because closing pays the creator whoever it is.
+    else r.instructions.push('If the creator is not your own wallet, stop, and never run "agent-vault close". If it is, "agent-vault close" moves what is left to it.');
   }
   const meaning = {
     waiting: 'WAITING: not open yet, or not everything could be checked.',

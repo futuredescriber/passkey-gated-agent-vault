@@ -1304,8 +1304,19 @@ test('stuck deposits are described honestly', async () => {
       assert.equal(r.code, 0, r.out);
       assert.match(r.out, /If not, do not send more\. There is no refund\./);
       assert.ok(r.out.includes(KEYS.sniper) && r.out.includes(deposit) !== closed);
-      assert.doesNotMatch(r.out, never);
-      assert.doesNotMatch(r.out, /withdraw|\bclose\b/i);
+      if (!closed) {
+        assert.doesNotMatch(r.out, never);
+        assert.doesNotMatch(r.out, /withdraw|\bclose\b/i);
+        continue;
+      }
+      // Closed: the way to finish is "agent-vault close", but only after the warning to stop if the wallet is not yours.
+      const out = r.out.replaceAll('\\"', '"');
+      const stop = out.indexOf('If the creator is not your own wallet, stop, and never run "agent-vault close".');
+      const finish = out.indexOf('If it is, "agent-vault close" moves what is left to it.');
+      assert.ok(stop > out.indexOf('If not, do not send more.') && finish > stop, r.out);
+      assert.equal(out.split('agent-vault close').length - 1, 2, 'close is named only in those two sentences');
+      assert.doesNotMatch(out.replaceAll('agent-vault close', ''), never);
+      assert.doesNotMatch(out, /withdraw/i);
     }
   }
   // The confirmed creator is not who sent first, a sender that cannot be the creator, and too little.

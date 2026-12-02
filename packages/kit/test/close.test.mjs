@@ -242,7 +242,8 @@ test('if a read fails after something was sent, close stops, says what finished,
     chain.accounts = now;
     return r;
   };
-  await assert.rejects(close(chain), (e) => e instanceof UnclearResult && /does not show/.test(e.message));
+  await assert.rejects(close(chain), (e) => e instanceof UnclearResult && /^it is not clear how this ended, so it stopped\. The closing transaction is final, but this RPC does not show the vault as closed/.test(e.message)
+    && !/may have gone through/.test(e.message)); // it cannot say both
   assert.deepEqual(chain.sent, ['closeToSource']);
 });
 
@@ -265,6 +266,8 @@ test('an exit that was sent, while the vault looks open, is unclear: never "not 
     const e = await close(chain).then(() => assert.fail(), (x) => x);
     assert.ok(e instanceof UnclearResult, e.stack);
     assert.match(e.message, lands ? /its transaction failed/ : /its transaction did not go through.*Exiting/);
+    assert.match(e.message, /^it is not clear how this ended, so it stopped\. This RPC does not show the vault as closed, but its answer can be old\. The closing transaction: /);
+    assert.doesNotMatch(e.message, /may have gone through|is final/);
     assert.match(e.message, /Run "agent-vault close" again/);
     assert.deepEqual([e.swept, e.left, chain.sent, chain.tried.map((t) => t.steps)], [[], [], [], [['closeToSource']]]);
   }
@@ -733,13 +736,15 @@ for (const [name, change] of [
   ['of another program', (chain, at) => (chain.accounts.get(at).owner = address('another program'))],
   ['of another owner', (chain, at) => chain.accounts.get(at).data.set(V.addressBytes(KEYS.sniper), 32)],
 ]) {
-  test(`the last account read: an account that is now ${name} stops the run`, async () => {
+  test(`the last account read: an account that is now ${name} is left, never success, and the run keeps its results`, async () => {
     for (const sends of [false, true]) {
-      const { chain } = emptyAtTheEnd({ reread: change });
+      const c = emptyAtTheEnd({ reread: change });
+      const { chain } = c;
       if (sends) chain.give(setup.sleeve, 2_000_000n);
-      const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
-      assert.match(e.message, /not a token account of this owner/);
-      assert.deepEqual([e instanceof UnclearResult, chain.sent], [sends, sends ? ['sweepSol'] : []]);
+      const r = await close(chain);
+      assert.deepEqual([r.closed, r.swept, chain.sent], [true, sends ? [setup.sleeve] : [], sends ? ['sweepSol'] : []]);
+      assert.deepEqual(r.left.map((x) => x.account), [c.at]);
+      assert.match(r.left[0].reason, /^it changed while this was running\. Run "agent-vault close" again$/);
     }
   });
 }

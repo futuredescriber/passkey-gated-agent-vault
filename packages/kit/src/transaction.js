@@ -58,11 +58,13 @@ export const sendBytes = (rpc, bytes) =>
  * 300 slots, so a node that is still behind is not keeping up.
  */
 const MAX_BEHIND = 120;
+const SIMULATION = /simulation failed/i;
 
 /**
  * Sends the same bytes again and again until the transaction is finalized or
  * can no longer land. Returns `{ state: 'finalized' | 'failed' | 'expired' }`,
- * with the last sending error if it expired. "failed" means it landed, and
+ * with a sending error if it expired: the first simulation error, or else
+ * the last error. "failed" means it landed, and
  * changed nothing but its fee.
  *
  * One URL can be many nodes, some behind others. So "expired" needs two
@@ -94,7 +96,8 @@ export async function sendAndFinalize(rpc, { bytes, signature, lastValidBlockHei
       try {
         await sendBytes(rpc, bytes);
       } catch (e) {
-        error = plain(e.message);
+        // Keep the first refusal from a simulation: a later one can be only that the blockhash is too old.
+        if (!SIMULATION.test(error ?? '')) error = plain(e.message);
       }
     }
     await new Promise((r) => setTimeout(r, pollMs));

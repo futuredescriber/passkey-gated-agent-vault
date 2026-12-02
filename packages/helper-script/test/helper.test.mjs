@@ -115,6 +115,12 @@ test('a bad setup is refused before any network call', async () => {
     'no refund key': encode(config({ recovery: null })), 'the agent as refund key': encode(config({ recovery: agent })),
     'the helper as refund key': encode(config({ recovery: key.address })),
     'a refund key that cannot sign': encode(config({ recovery: V.vaultAddress(PROGRAM, new Uint8Array(1))[0] })),
+    // A slot of zeros matches no passkey, so nobody could ever turn that vault on.
+    ...Object.fromEntries([['an origin hash of zeros', 0], ['a passkey hash of zeros', 32]].map(([name, at]) => {
+      const zero = Uint8Array.from(s.bytes);
+      zero.fill(0, 4 * 32 + 3 * 8 + 2 + at, 4 * 32 + 3 * 8 + 2 + at + 32);
+      return [name, V.base64urlEncode(zero)];
+    })),
   };
   for (const [name, value] of Object.entries(bad)) await assert.rejects(helper.open(value), BadRequest, name);
   const older = V.base64urlEncode(olderSetup(s.bytes));

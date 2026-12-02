@@ -95,8 +95,8 @@ back to a test key.
   setup. The key can only close the vault. It cannot choose where the money
   goes. Keep it off the agent's computer: software that controls your
   terminal can see what it shows, and the key stays in the terminal's
-  scrollback. The vault can only ever pay the wallet shown. If that is not
-  your own wallet, never use the key.
+  scrollback. Closing can only pay the wallet shown. If that is not your
+  own wallet, never use the key.
 - **`close`** is only for a confirmed vault. See "Closing a vault" below.
 - **`demo`** runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
@@ -107,7 +107,9 @@ back to a test key.
   Rust. The first time, it installs the page's test packages and downloads
   its own headless browser.
 
-**Send SOL only. Any other token sent to the deposit address gets stuck.**
+**Send SOL only. Any other token sent to the deposit address gets stuck, and
+so does any token sent to the vault's own address.** No sweep and no `close`
+moves it.
 
 ## Closing a vault
 
@@ -127,9 +129,9 @@ Neither `close` nor `refund-key` reads transaction history, so flooding an
 address's transaction history cannot block them. Too many token accounts,
 or bad ones, can still stop `close` from finishing (see "Known limits").
 
-**Use a separate refund key for each vault,** as `setup` does. Anyone who
-steals a shared key can close every confirmed vault that uses it, and anyone
-can see that those vaults share it. The key only works once the vault is
+**Give each vault its own refund key,** as `setup` does. A key used by
+several vaults links them in public, and whoever steals it can close all of
+them once they are confirmed. The key only works once the vault is
 confirmed, and can then only close it.
 
 ```bash
@@ -148,9 +150,9 @@ node $kit close [--setup FILE] [--key-file FILE]
   0.002 SOL each). The rent goes into accounts that end up with the source
   wallet, so it does not come back to the refund key. Before each step,
   `close` checks that the key can pay for it, at today's rent, and still
-  keep the minimum that Solana requires (or exactly nothing). Add only a
-  little SOL, and only when it is needed: anyone with the key can spend it,
-  and `close` does not return what is left.
+  keep the minimum that Solana requires (or exactly nothing). Keep only a
+  small amount of SOL on the key, added when it is needed: whoever holds the
+  key can spend that SOL, and `close` leaves any balance on it.
 - Dust sent to the deposit address after a run can cost the key about
   0.002 SOL on the next one, to create the wrapped-SOL account again. That
   rent reaches the source wallet when the account is swept.

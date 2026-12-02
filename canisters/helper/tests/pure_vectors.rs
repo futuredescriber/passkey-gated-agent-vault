@@ -450,6 +450,11 @@ fn old_setups_and_bad_refund_keys_are_refused_as_the_kit_refuses_them() {
     let mut not_accepted = good.clone();
     not_accepted[4 * 32 + 3 * 8] = 0;
     let older = with_destinations(&[sample.refund_key]);
+    let with_zero_hash = |at: usize| {
+        let mut s = good.clone();
+        s[at..at + 32].fill(0);
+        s
+    };
     let cases = [
         ("strict", good.clone(), None),
         ("another refund key", with_key(&third), None),
@@ -461,6 +466,8 @@ fn old_setups_and_bad_refund_keys_are_refused_as_the_kit_refuses_them() {
         ("the agent as refund key", with_key(&sample.agent), Some("refund key")),
         ("the helper as refund key", with_key(&sample.helper), Some("refund key")),
         ("the single destination was not accepted", not_accepted, Some("single destination")),
+        ("an origin hash of zeros", with_zero_hash(AT_DEST_COUNT - 64), Some("must not be zero")),
+        ("a passkey hash of zeros", with_zero_hash(AT_DEST_COUNT - 32), Some("must not be zero")),
     ];
     let js = node(
         r#"

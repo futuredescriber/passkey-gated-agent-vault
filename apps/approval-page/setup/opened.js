@@ -22,7 +22,7 @@ const I = V.instructions;
 const MAX_AGE_MS = 90_000;
 const QUESTION = 'Is this the wallet you sent from?';
 const CHANGED = 'The vault is changing on Solana, or has changed since this page read it. Nothing was sent. Wait a minute, then open the link again and read everything.';
-const CHANGING = 'This vault has changed on Solana, but is not final yet. The change may be your decision, or an exit. Do not decide again, and send nothing. Wait a minute, then open the link again.';
+const CHANGING = 'This vault has changed on Solana, but is not final yet. The change may be turning the vault on, or closing it. Do not tap again, and send nothing. Wait a minute, then open the link again.';
 
 /** A reason from the checks, as a whole sentence. It is never shortened. */
 const asSentence = (t) => `${t[0].toUpperCase()}${t.slice(1)}${t.endsWith('.') ? '' : '.'}`;
@@ -186,7 +186,7 @@ function turnOn({ rpc, feeKey }, s, check, result) {
 
 const MEANING = {
   waiting: ['wait', 'Not everything could be checked. Send nothing, and do not turn on the vault. Try again in a minute.'],
-  changing: ['wait', 'This vault has changed on Solana, but is not final yet. The change may be your decision, or an exit. Do not decide again, and send nothing. Wait a minute, then check everything again.'],
+  changing: ['wait', 'This vault has changed on Solana, but is not final yet. The change may be turning the vault on, or closing it. Do not tap again, and send nothing. Wait a minute, then check everything again.'],
   opened: ['wait', 'Everything on Solana matches your setup. The vault is not on yet.'],
   confirmed: ['ok', 'Everything on Solana matches your setup. The vault is on, and your passkey confirmed this wallet.'],
   closed: ['wait', 'Everything on Solana matches your setup, but this vault is closed. Send nothing more.'],

@@ -642,6 +642,12 @@ test('wrong wallet means stop: the page shows who really sent first, says to sto
     assert.ok(/WARNING: [^\n]*also sent/.test(words) && words.includes(o.wallet.address), words);
     assert.doesNotMatch(words, /reject|backup|take (it|the money) back|agent-vault close/i);
     assert.deepEqual(await controls(page), allowed);
+    if (action === 'confirm') {
+      // The settings, then the other senders, then the button.
+      const top = async (selector) => (await page.locator(selector).boundingBox()).y;
+      const [config, warnings, go] = [await top('#config'), await top('#sender-warnings'), await top('#go')];
+      assert.ok(config < warnings && warnings < go, `${config} ${warnings} ${go}`);
+    }
   }
   await noDeposit(A, o);
   await shot(page, 'wrong-wallet');
@@ -885,6 +891,9 @@ test('[simulated: the endpoint\'s finalized answers are held back] until a chang
     assert.equal((await net.vault(o.s)).creatorConfirmed, true, 'it landed');
     await Promise.all([page.waitForEvent('load'), page.click('#after a')]); // "Next: check the vault"
     assert.equal(await waitState(page, notFinal), 'check-changing');
+    const changing = await textOf(page, 'main');
+    assert.match(changing, /The change may be turning the vault on, or closing it\. Do not tap again, and send nothing\./);
+    assert.doesNotMatch(changing, /decide|decision/i);
     const then = finalized();
     assert.deepEqual([then.creatorConfirmed, then.passkeys.length, then.exiting], [false, 0, false], 'for the page, it was not final');
     await onlyCautious(page);
@@ -892,7 +901,8 @@ test('[simulated: the endpoint\'s finalized answers are held back] until a chang
 
     // Opening the link again is refused too. A transaction was sent, so it must not say otherwise.
     const why = await refused(url, 'changed');
-    assert.match(why, /has changed on Solana, but is not final yet.*Do not decide again/);
+    assert.match(why, /has changed on Solana, but is not final yet\. The change may be turning the vault on, or closing it\. Do not tap again, and send nothing\./);
+    assert.doesNotMatch(why, /decide|decision/i);
     assert.doesNotMatch(why, /Nothing was sent/);
 
     tamper.call = null;

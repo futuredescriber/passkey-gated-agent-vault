@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
 import { FINALIZED, checkNetwork, getAccounts, getRent, isCount } from './rpc.js';
-import { readSetup, rule, signingAddress, sol } from './setup-rules.js';
+import { WAIT, readSetup, rule, signingAddress, sol } from './setup-rules.js';
 
 export * from './setup-rules.js';
 
@@ -184,9 +184,9 @@ export async function checkBeforeDeposit(rpc, s) {
   const [vaultRent, tokenRent, emptyRent] = [await getRent(rpc, V.VAULT_LEN), await getRent(rpc, 165), await getRent(rpc, 0)];
   const left = V.X - vaultRent - tokenRent - s.agentFee - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION;
   if (left <= 0n) {
-    throw new Error(`at today's rent, the fixed costs leave nothing of the first ${sol(V.X)}, so the vault could not open. Make a new setup with less money for the agent's fees`);
+    throw new Error(`${WAIT} At today's rent, the fixed costs leave nothing of the first ${sol(V.X)}, so the vault could not open. Only if nothing was sent: make a new setup with less money for the agent's fees`);
   }
-  if (s.agentFee < emptyRent) throw new Error("at today's rent, the agent's fee money is too little to create its account. Make a new setup with more");
+  if (s.agentFee < emptyRent) throw new Error(`${WAIT} At today's rent, the agent's fee money is too little to create its account. Only if nothing was sent: make a new setup with more`);
 
   const earliest = await rpc('getFirstAvailableBlock');
   if (!isCount(earliest) || earliest > slot) throw new Error('this RPC does not keep the history that the checks need');

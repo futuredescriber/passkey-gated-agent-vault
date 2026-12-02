@@ -19,11 +19,12 @@ checks that approval itself.**
 
 A vault does not exist until its owner sends SOL to its address. No wallet
 connection is needed. Once the vault opens, its settings cannot change.
-**The wallet that sent first (the source wallet) is the only wallet the vault
-can ever pay**, and only after the owner's passkey confirms it. There is no
-backup wallet and no refund. The trading strategy stays outside this project,
-which is designed to plug into any trader. **No adapter for a specific trader
-exists yet.**
+**The wallet that sent first (the source wallet) is the only wallet that
+withdrawals and closing can pay**, and only after the owner's passkey confirms
+it. (At opening, the agent's fee money and the helper's costs also leave,
+and so do the inputs of approved trades.) There is no backup wallet and no
+refund. The trading strategy stays outside this project, which is designed to
+plug into any trader. **No adapter for a specific trader exists yet.**
 
 **Not everything the program supports has a tool yet.** No tool outside the
 tests can close a vault with the source wallet, move later deposits into a
@@ -45,7 +46,7 @@ tests do these with test code. The sections below say where this matters.
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the full source address, and one passkey tap turns the vault on. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet |
 | **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Refund key** | A key that the kit makes for each vault. Once the vault is on, it can close it at once, which pays the source wallet | Do anything before the vault is on, choose where money goes, approve, trade or lock down |
-| **Source wallet** | The wallet that sent first. Once the passkey confirms it, it is the only wallet the vault can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
+| **Source wallet** | The wallet that sent first. Once the passkey confirms it, it is the only wallet that withdrawals and closing can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
 
 The kit and setup page use exact copies of the same checking code.
 `packages/vault-client` builds instructions and reads vault accounts.
@@ -150,16 +151,18 @@ again.** Anyone can then send its tokens to the source wallet (a "sweep").
 limits do not apply to withdrawals or closing.
 
 **The refund key** only works once the vault is on, and can then only close
-it. Use a separate one for each vault: anyone who steals a shared key can
-close every confirmed vault that uses it, and anyone can see that those
-vaults share it. It is also a small Solana wallet that pays the closing fees.
-Add only a little SOL, and only when it is needed: anyone with the key can
-spend it, and `close` does not return what is left.
+it. Give each vault its own key. A key used by several vaults links them in
+public, and whoever steals it can close all of them once they are confirmed.
+It is also a small Solana wallet that pays the closing fees. Keep only a
+small amount of SOL on it, added when it is needed: whoever holds the key can
+spend that SOL, and `close` leaves any balance on the key.
 
 **The source wallet can close a confirmed vault too, but no tool for that is
 built yet.** Only code such as the client library can do it.
 
-**Send SOL only.** Any other token sent to the deposit address gets stuck.
+**Send SOL only.** Any other token sent to the deposit address gets stuck,
+and so does any token sent to the vault's own address: no sweep and no
+`close` moves it.
 
 **Later deposits use the same address, but do not enter the vault by
 themselves.** After opening, anyone can use `sweep_in` to move SOL from there
@@ -170,8 +173,8 @@ deposits except as a test.
 
 ### Where money can get stuck or be lost
 
-These are accepted for test networks. The owner chose this design knowing
-that deposits can get stuck.
+These are accepted for test networks. This design accepts that deposits can
+get stuck.
 
 | If this happens | Result |
 |---|---|
@@ -246,9 +249,9 @@ never hold real money.**
 
 An earlier version of opened vaults had a backup wallet. That version was
 never deployed. The kit, pages and helpers refuse its setups with a warning
-not to send again. Never upgrade a program in place while it still has
-backup-wallet vaults, and never upgrade an older helper canister in place to
-this version.
+not to send again. This version must be deployed as a new program and a new
+helper canister: upgrading a program that still holds backup-wallet vaults,
+or an older helper canister, to this version is not supported.
 
 ---
 
