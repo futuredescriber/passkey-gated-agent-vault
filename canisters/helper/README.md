@@ -113,6 +113,11 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
      cargo test --test pure_vectors --locked --features test-keys
    ```
 
+   `--test pure_rpc` (same environment and flags) covers the JSON-RPC logic
+   in `src/rpc_pure.rs` without network: answer parsing and RPC error
+   sanitizing, the quorum rules with disagreeing providers, signature-page
+   checks, the dust short-circuit and first-sender aggregation.
+
 3. Build the release canister Wasm and print its byte size and SHA-256 module
    hash (local test builds pass `--features test-keys`; default release builds
    refuse the public TEST recipient at compile time):

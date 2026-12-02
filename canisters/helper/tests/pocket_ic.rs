@@ -242,6 +242,8 @@ struct MockProviderState {
     balances: BTreeMap<String, u64>,
     fail_all: bool,
     fail_send: bool,
+    /// When set, `sendTransaction` answers with this JSON-RPC `error` object.
+    send_error: Option<Value>,
     sent_txs: Vec<Vec<u8>>,
     http_calls: usize,
     method_calls: BTreeMap<String, usize>,
@@ -376,6 +378,18 @@ impl MockProviderState {
                 let raw = BASE64.decode(b64).unwrap();
                 let sig = bs58::encode(&raw[1..65]).into_string();
                 self.sent_txs.push(raw);
+                if let Some(err) = &self.send_error {
+                    return CanisterHttpResponse::CanisterHttpReply(CanisterHttpReply {
+                        status: 200,
+                        headers: vec![],
+                        body: serde_json::to_vec(&json!({
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "error": err,
+                        }))
+                        .unwrap(),
+                    });
+                }
                 json!(sig)
             }
             "getBalance" => {
@@ -1109,6 +1123,63 @@ fn daily_signing_cap_and_live_rent_check_prevent_cycles_drain() {
     let blocked = call_poke_open(&pic, canister, &cluster, s1_bytes);
     assert_eq!(blocked.state, "busy");
     assert!(blocked.reason.as_deref().unwrap_or("").contains("daily opening limit"));
+}
+
+#[test]
+fn preflight_error_56_is_forwarded_sanitized_into_the_parked_reason() {
+    let pic = new_pic();
+    let cluster = new_cluster();
+    let mut limits = LimitsConfig::default();
+    limits.max_transactions = 1;
+    let canister = install_helper(&pic, Some(limits), 20_000_000_000_000);
+    let helper_pk = init_and_get_helper_pk(&pic, canister, &cluster);
+    let creator_str = encode_address(&[0x33; 32]);
+
+    let s_bytes = make_setup(0x91);
+    let s = parse_setup(&s_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    seed_normal_deposit(&cluster, &s, &creator_str, "SigErrxxx1111111111111111111111111111111111111111111111111111111111111111111111111111111");
+    // Every RPC refuses the transaction in preflight with vault error 56 (0x38). The
+    // message also carries a URL with an API key and control characters, and `data`
+    // carries logs: none of those may reach what the canister exposes.
+    {
+        let mut g = cluster.lock().unwrap();
+        for p in g.values_mut() {
+            p.send_error = Some(json!({
+                "code": -32002,
+                "message": "Transaction simulation failed: Error processing Instruction 0: custom program error: 0x38\n\u{1b}see https://rpc-a.example/v2/LEAKKEY0001?api-key=LEAKKEY0002",
+                "data": { "logs": ["Program log: LEAKLOG0003"] },
+            }));
+        }
+    }
+    let r = call_poke_open(&pic, canister, &cluster, s_bytes);
+    assert_eq!(r.state, "queued", "{r:?}");
+    pic.advance_time(Duration::from_secs(3));
+    pump_http(&pic, &cluster, 80);
+    assert_eq!(query_status(&pic, canister, &s.deposit_str()).state, "sent");
+    assert_eq!(cluster.lock().unwrap()[RPC_A].sent_txs.len(), 1);
+
+    // Expire the transaction: with max_transactions == 1 the item parks.
+    {
+        let mut g = cluster.lock().unwrap();
+        for p in g.values_mut() {
+            p.block_height = 416;
+            p.slot = 416;
+        }
+    }
+    pic.advance_time(Duration::from_secs(5));
+    pump_http(&pic, &cluster, 60);
+    let st = query_status(&pic, canister, &s.deposit_str());
+    assert_eq!(st.state, "parked");
+    let reason = st.reason.expect("parked reason");
+    assert!(
+        reason.contains("sendTransaction: RPC returned an error (-32002): Transaction simulation failed: Error processing Instruction 0: custom program error: 0x38"),
+        "{reason}"
+    );
+    assert!(reason.contains("refused its accounts (error 56)"), "{reason}");
+    assert!(reason.contains("AGENT_VAULT_CYCLES_RECIPIENT"), "{reason}");
+    for leaked in ["rpc-a.example", "https", "api-key", "LEAKKEY0001", "LEAKKEY0002", "LEAKLOG0003", "\u{1b}", "\n"] {
+        assert!(!reason.contains(leaked), "{leaked:?} leaked in {reason:?}");
+    }
 }
 
 #[test]

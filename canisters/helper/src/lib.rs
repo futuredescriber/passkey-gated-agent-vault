@@ -20,6 +20,7 @@ pub mod constants;
 pub mod first_sender;
 pub mod ic;
 pub mod rpc;
+pub mod rpc_pure;
 pub mod setup;
 pub mod state;
 pub mod tx;
