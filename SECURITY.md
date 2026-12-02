@@ -1,0 +1,49 @@
+# Security
+
+This is a pre-release, unaudited prototype. It has been tested only on local
+networks and in simulators. Nothing is deployed on a public network. **Do
+not use it with real money**, and do not build a deployment that holds real
+money from it.
+
+## Reporting a problem
+
+Please report a vulnerability privately through GitHub's private
+vulnerability reporting: on this repository's **Security** tab, choose
+**Report a vulnerability**. Do not open a public issue, pull request or
+discussion for it.
+
+A useful report says which part and which commit it concerns, what an
+attacker needs (keys, accounts, a dishonest page, helper or RPC), the steps
+or a transaction that shows it, and what it costs the owner. A failing test
+is welcome. Reports are read by the project owner. There is no bug bounty,
+and no response time is promised.
+
+## Scope
+
+In scope, at the latest commit of the default branch:
+
+- `programs/vault`: the Solana program, including its build-time checks
+- `packages/vault-client`, `packages/kit` and `packages/helper-script`
+- `canisters/helper` and the prototype `canisters/fueler`
+- `apps/approval-page`: the approval and setup pages
+- `test-vectors`, and the leak gate in `scripts/` and `.githooks/`
+
+Out of scope:
+
+- Problems that need a build made with the public TEST helper key or TEST
+  cycles recipient. Those builds are for tests only
+- Limits already listed under "Known limits" in
+  [docs/STATUS.md](docs/STATUS.md) and in
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), unless the report shows a
+  worse consequence than the one listed
+- Bugs in Solana, the Internet Computer, browsers, passkey providers, RPC
+  providers or other dependencies themselves. Please report those to their
+  maintainers
+- Copies or deployments of this code that someone else runs
+
+## What has and has not been checked
+
+The code has had AI-assisted reviews directed by the owner. It has not had
+an independent human security audit, and nothing is formally verified.
+[docs/STATUS.md](docs/STATUS.md) lists what was tested, on which commit, and
+what was not tested.
