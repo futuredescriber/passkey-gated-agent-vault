@@ -446,6 +446,13 @@ impl Env {
         self.pic.cycle_balance(id)
     }
 
+    /// Makes the mock SOL RPC canister's `method` answer with an error.
+    fn set_failing(&self, method: &str, on: bool) {
+        self.pic
+            .update_call(self.sol_rpc, Principal::anonymous(), "set_failing", encode_args((method.to_string(), on)).unwrap())
+            .unwrap();
+    }
+
     fn fates(&self, fates: Vec<TxFate>) {
         self.update(self.sol_rpc, "push_tx_fates", fates);
     }
@@ -1037,6 +1044,7 @@ fn cycles_ledger_no_answer_for_a_day_keeps_the_lot_reserved() {
     env.ledger_steps(vec![LedgerStep::TrapBefore; 400]);
     assert!(matches!(env.ledger_buy(user(1), lot, &wallet(7), price), BuyResult::Pending { .. }));
     assert!(env.checks().is_empty());
+    let xrc_calls = env.stats(env.xrc).xrc_calls;
     env.advance(600);
     assert_eq!(env.checks(), vec![lot], "past the 5-minute reservation, flagged");
     env.advance(25 * 3_600);
@@ -1059,6 +1067,8 @@ fn cycles_ledger_no_answer_for_a_day_keeps_the_lot_reserved() {
     refused(&r, "reserved");
     assert_eq!(refunded, price);
     assert_eq!(env.current_lot().unwrap().lot.id, lot);
+    // The rate is refreshed only for an open lot, not a reserved or held one.
+    assert_eq!(env.stats(env.xrc).xrc_calls, xrc_calls, "no rate requests while reserved or held");
 }
 
 #[test]
@@ -1373,6 +1383,8 @@ fn a_prefunded_nonce_address_means_no_lot_ever_opens() {
     env.pic
         .update_call(env.sol_rpc, Principal::anonymous(), "prefund", encode_args((env.nonce_address(), 1u64)).unwrap())
         .unwrap();
+    let reads = |e: &Env| e.stats(e.sol_rpc).rpc.iter().filter(|c| c.method == "getAccountInfo").count();
+    let reads_before = reads(&env);
     for _ in 0..20 {
         env.poll();
         env.run_timer();
@@ -1393,6 +1405,10 @@ fn a_prefunded_nonce_address_means_no_lot_ever_opens() {
     let st = env.stats(env.sol_rpc);
     assert_eq!(st.sent.len(), 1);
     assert_eq!(st.sent[0].transaction, create.transaction, "only the one create was ever sent");
+    // The blocked address is read once per idle poll (40 polls), not on
+    // every tick (80 ticks).
+    let made = reads(&env) - reads_before;
+    assert!((20..=41).contains(&made), "{made} reads of the blocked nonce address");
 }
 
 #[test]
@@ -1642,6 +1658,47 @@ fn no_new_lot_opens_while_a_payout_waits_and_its_sol_is_never_sold_again() {
     assert_eq!((env.transfers()[0].to.clone(), env.transfers()[0].lamports), (dest, lamports));
     env.poll();
     assert_eq!(env.current_lot().expect("a new lot").lot.lamports, 2 * SOL);
+}
+
+/// The mock's cost of one `getAccountInfo` call.
+const COST_ACCOUNT_INFO: u128 = 2_100_000_000;
+
+/// Payout steps that keep failing below the cycles floor run only once per
+/// idle poll, so they can't spend the cycles reserve one tick at a time.
+#[test]
+fn a_failing_payout_below_the_cycles_floor_reads_only_at_the_idle_poll() {
+    let env = Env::new(fast_limits());
+    assert_eq!((env.limits.tick_secs, env.limits.idle_poll_secs), (60, 600));
+    let (lot, dest, lamports) = env.sell(RESERVE + 6 * SOL / 5, 7);
+    // The nonce read fails from now on, and the Fueler is below its floor.
+    env.set_failing("getAccountInfo", true);
+    let high = Limits { cycles_floor: 1_000 * T, cycles_reserve: 1_000 * T, ..fast_limits() };
+    env.upgrade(Some(env.settings(high))).unwrap();
+    for _ in 0..12 {
+        env.pic.tick();
+    }
+    assert!(env.health().below_cycles_floor);
+    let reads = |e: &Env| e.stats(e.sol_rpc).rpc.iter().filter(|c| c.method == "getAccountInfo").count();
+    let (reads_before, cycles_before) = (reads(&env), env.cycles(env.fueler));
+    assert!(reads_before >= 1, "the payout was tried once after the upgrade");
+
+    // An hour of ticks every minute: one read per idle poll, not per tick.
+    env.advance(3_600);
+    let made = reads(&env) - reads_before;
+    assert!((5..=7).contains(&made), "{made} nonce reads in an hour, one per idle poll");
+    let spent = cycles_before - env.cycles(env.fueler);
+    assert!(spent < (made as u128 + 3) * COST_ACCOUNT_INFO, "spent {spent} cycles for {made} reads");
+    let h = env.health();
+    assert!(h.last_error.as_deref().is_some_and(|e| e.contains("getAccountInfo")), "{:?}", h.last_error);
+    assert!(env.sale(lot).payout.attempts.is_empty(), "nothing signed");
+    assert!(env.transfers().is_empty());
+
+    // Once the read works and the floor is met, the payout finishes.
+    env.set_failing("getAccountInfo", false);
+    env.upgrade(Some(env.settings(fast_limits()))).unwrap();
+    assert!(matches!(env.finish_payout(lot), PayoutStatus::Paid { .. }));
+    assert_eq!(env.transfers().len(), 1);
+    assert_eq!((env.transfers()[0].to.clone(), env.transfers()[0].lamports), (dest, lamports));
 }
 
 /// Rounds the first payout tick takes, from the timer firing to the send.

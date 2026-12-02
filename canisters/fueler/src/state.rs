@@ -2,6 +2,7 @@
 //! buying. Everything here survives upgrades; nothing here makes a call.
 
 use crate::address::valid_destination;
+use crate::outside::Withdrawal;
 use crate::price::{floor_cycles, price_cycles};
 use crate::rate::{usable_fair_cycles_per_sol, ExchangeRate};
 use candid::{CandidType, Principal};
@@ -233,6 +234,51 @@ pub enum LedgerOutcome {
     /// withdrawn and then refunded, so it isn't proof of payment), `TooOld`
     /// or `CreatedInFuture`.
     Stuck(String),
+}
+
+/// What a `withdraw_from` answer does to a reserved lot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LedgerDecision {
+    /// Sold, paid in this ledger block.
+    Sell(candid::Nat),
+    /// Held (`Stuck`), with the reason.
+    Hold(String),
+    /// Released (open again, or expired), with the ledger's refusal.
+    Release(String),
+    /// Unknown: the lot stays reserved and the timer sends the same request
+    /// again.
+    Retry(String),
+}
+
+/// Decides what attempt `attempt` (1 for the first request, more for a
+/// retry) of a `withdraw_from` request does to its reserved lot.
+///
+/// - `Ok`: sold.
+/// - `Duplicate`: held. It can only come on a retry, where it isn't proof
+///   of payment: the first request may have been withdrawn and then
+///   refunded after a failed deposit. A person checks the ledger's blocks
+///   after `duplicate_of`.
+/// - `TooOld` or `CreatedInFuture`: released on a first attempt; held on a
+///   retry, since the ledger then didn't check the earlier request.
+/// - Any other ledger error: released (the ledger checks duplicates first,
+///   so an earlier identical request didn't withdraw either).
+/// - Never sent: released on a first attempt, since nothing was sent
+///   before; unknown on a retry, since the earlier request may have
+///   withdrawn.
+/// - No answer: unknown.
+pub fn ledger_decision(w: Withdrawal, attempt: u32) -> LedgerDecision {
+    match w {
+        Withdrawal::Paid(block) => LedgerDecision::Sell(block),
+        Withdrawal::Duplicate(block) => LedgerDecision::Hold(format!(
+            "attempt {attempt} got Duplicate (duplicate_of {block}); check the Cycles Ledger's blocks after it for a refund. The lot is held"
+        )),
+        Withdrawal::OutsideWindow(e) if attempt > 1 => {
+            LedgerDecision::Hold(format!("attempt {attempt} got {e}; check the Cycles Ledger. The lot is held"))
+        }
+        Withdrawal::NotSent(e) if attempt > 1 => LedgerDecision::Retry(e),
+        Withdrawal::Refused(e) | Withdrawal::OutsideWindow(e) | Withdrawal::NotSent(e) => LedgerDecision::Release(e),
+        Withdrawal::Unknown(e) => LedgerDecision::Retry(e),
+    }
 }
 
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -485,7 +531,10 @@ impl State {
     }
 
     /// Applies upgrade settings. The key name can't change, because the tip
-    /// jar's address comes from it.
+    /// jar's address comes from it. `payout_attempts` can't drop below the
+    /// failed attempts of any payout not yet paid, nor to exactly that many
+    /// for a waiting payout with no attempt out (it could then never be
+    /// signed again, nor held).
     pub fn apply_upgrade(&mut self, settings: Option<Settings>) -> Result<(), String> {
         if self.version == CONSUMED_STATE_VERSION {
             return Err("the saved state was already restored by an earlier upgrade: an upgrade must run pre_upgrade (never use skip_pre_upgrade)".into());
@@ -497,6 +546,22 @@ impl State {
             let config = s.into_config()?;
             if config.key_name != self.config.key_name {
                 return Err("key_name can't change: the tip jar's address comes from it".into());
+            }
+            let max = config.limits.payout_attempts as usize;
+            for lot in self.lots.values() {
+                let LotState::Sold(sale) = &lot.state else { continue };
+                let p = &sale.payout;
+                if matches!(p.status, PayoutStatus::Paid { .. }) {
+                    continue;
+                }
+                let failed = p.attempts.iter().filter(|a| matches!(a.result, AttemptResult::Failed { .. })).count();
+                let stalled = p.status == PayoutStatus::Waiting && p.pending().is_none() && failed >= max;
+                if failed > max || stalled {
+                    return Err(format!(
+                        "payout_attempts {max} is too low: lot {}'s payout has {failed} failed attempts and isn't paid",
+                        lot.id
+                    ));
+                }
             }
             self.config = config;
         }
@@ -782,8 +847,14 @@ impl State {
     /// after the last read, less a second so a timer firing a few
     /// nanoseconds early doesn't skip a whole interval.
     pub fn idle_poll_due(&self, now: u64) -> bool {
+        self.idle_wait_passed(self.balance_checked_at, now)
+    }
+
+    /// Whether an idle poll's wait has passed since `last` (0 for never),
+    /// with the same second of slack.
+    pub fn idle_wait_passed(&self, last: u64, now: u64) -> bool {
         let wait = self.limits().idle_poll_secs.saturating_mul(NS_PER_SEC).saturating_sub(NS_PER_SEC);
-        self.balance_checked_at == 0 || now.saturating_sub(self.balance_checked_at) >= wait
+        last == 0 || now.saturating_sub(last) >= wait
     }
 }
 

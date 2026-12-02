@@ -12,9 +12,9 @@ use agent_vault_fueler_canister::rate::{
     fair_cycles_per_sol, usable_fair_cycles_per_sol, Asset, AssetClass, ExchangeRate, ExchangeRateMetadata,
     RateProblem, XRC_DECIMALS,
 };
-use agent_vault_fueler_canister::outside::{base64, parse_nonce_account, AccountData, AccountEncoding, AccountInfo};
+use agent_vault_fueler_canister::outside::{base64, parse_nonce_account, AccountData, AccountEncoding, AccountInfo, Withdrawal};
 use agent_vault_fueler_canister::state::{
-    share_plan, AttemptResult, Limits, Lot, LotState, Payment, Payout, PayoutStatus, Recipient, Sale, Settings, SigStatus,
+    ledger_decision, share_plan, AttemptResult, LedgerDecision, Limits, Lot, LotState, Payment, Payout, PayoutStatus, Recipient, Sale, Settings, SigStatus,
     SignedTx, SolanaCluster, State, MAX_DISCOUNT_BPS_CAP, MAX_SENDS_PER_ATTEMPT, NS_PER_SEC, SHARE_CALL_MARGIN,
 };
 use candid::Principal;
@@ -656,6 +656,38 @@ fn settings_need_room_for_every_payout_fee_and_a_share_interval() {
     assert!(!ok(Limits { share_interval_secs: 0, ..Limits::default() }));
 }
 
+// ------------------------------------------------------- Cycles Ledger answers
+
+#[test]
+fn a_ledger_answer_decides_the_lot_by_its_attempt() {
+    use LedgerDecision::*;
+    let n = |b: u64| candid::Nat::from(b);
+    // A first attempt.
+    assert_eq!(ledger_decision(Withdrawal::Paid(n(9)), 1), Sell(n(9)));
+    assert!(matches!(ledger_decision(Withdrawal::Duplicate(n(4)), 1), Hold(w) if w.contains("attempt 1 got Duplicate (duplicate_of 4)")));
+    assert_eq!(ledger_decision(Withdrawal::OutsideWindow("TooOld".into()), 1), Release("TooOld".into()));
+    assert_eq!(ledger_decision(Withdrawal::Refused("InsufficientFunds".into()), 1), Release("InsufficientFunds".into()));
+    assert_eq!(ledger_decision(Withdrawal::NotSent("not sent: x".into()), 1), Release("not sent: x".into()));
+    assert_eq!(ledger_decision(Withdrawal::Unknown("trap".into()), 1), Retry("trap".into()));
+    // A retry: an earlier identical request may already have withdrawn.
+    for attempt in [2, 3, 50] {
+        assert_eq!(ledger_decision(Withdrawal::Paid(n(9)), attempt), Sell(n(9)));
+        assert!(
+            matches!(ledger_decision(Withdrawal::Duplicate(n(4)), attempt), Hold(w) if w.contains(&format!("attempt {attempt} got Duplicate (duplicate_of 4)"))),
+            "attempt {attempt}"
+        );
+        assert!(
+            matches!(ledger_decision(Withdrawal::OutsideWindow("TooOld".into()), attempt), Hold(w) if w.contains(&format!("attempt {attempt} got TooOld"))),
+            "attempt {attempt}"
+        );
+        assert_eq!(ledger_decision(Withdrawal::Refused("InsufficientFunds".into()), attempt), Release("InsufficientFunds".into()));
+        // Never sent this time says nothing about the earlier request: the
+        // reservation stays and the same request goes again.
+        assert_eq!(ledger_decision(Withdrawal::NotSent("not sent: x".into()), attempt), Retry("not sent: x".into()), "attempt {attempt}");
+        assert_eq!(ledger_decision(Withdrawal::Unknown("trap".into()), attempt), Retry("trap".into()));
+    }
+}
+
 fn tx(sig: &str) -> SignedTx {
     SignedTx { signature: sig.into(), transaction: vec![1, 2, 3], signed_at: 0, sends: 0 }
 }
@@ -730,6 +762,39 @@ fn payouts_sign_only_after_a_known_failure_and_hold_after_the_last_attempt() {
     }
     assert!(!st.count_payout_send(7, "s1"));
     assert!(matches!(&st.sale(7).unwrap().payout.status, PayoutStatus::Held(w) if w.contains("never moved")));
+}
+
+#[test]
+fn an_upgrade_never_lowers_payout_attempts_below_a_payouts_failures() {
+    let attempts = |n: u32| Some(settings_with(Limits { payout_attempts: n, ..Limits::default() }));
+    let mut st = sold_state();
+    st.save_payout_attempt(7, "v1".into(), tx("s1"));
+    st.record_payout_status(7, "s1", fin(false));
+    st.save_payout_attempt(7, "v2".into(), tx("s2"));
+    st.record_payout_status(7, "s2", fin(false));
+    // Two failed, none out: it needs a third attempt.
+    for n in [1, 2] {
+        let err = st.apply_upgrade(attempts(n)).expect_err("refused");
+        assert!(err.contains("payout_attempts") && err.contains("2 failed"), "{err}");
+        assert_eq!(st.limits().payout_attempts, 3, "unchanged");
+    }
+    // With the third attempt out, it ends either way: 2 is enough, 1 isn't.
+    st.save_payout_attempt(7, "v3".into(), tx("s3"));
+    assert!(st.apply_upgrade(attempts(1)).is_err());
+    st.apply_upgrade(attempts(2)).unwrap();
+    assert_eq!(st.limits().payout_attempts, 2);
+    st.record_payout_status(7, "s3", fin(false));
+    assert!(matches!(&st.sale(7).unwrap().payout.status, PayoutStatus::Held(_)));
+    // Held, not paid: still never lower than its failures.
+    assert!(st.apply_upgrade(attempts(2)).is_err());
+    st.apply_upgrade(attempts(3)).unwrap();
+    // A paid payout doesn't count.
+    let mut st = sold_state();
+    st.save_payout_attempt(7, "v1".into(), tx("s1"));
+    st.record_payout_status(7, "s1", fin(false));
+    st.save_payout_attempt(7, "v2".into(), tx("s2"));
+    st.record_payout_status(7, "s2", fin(true));
+    st.apply_upgrade(attempts(1)).unwrap();
 }
 
 fn nonce_info(version: u32, state: u32, authority: [u8; 32], owner: &str, len: usize) -> AccountInfo {

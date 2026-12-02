@@ -10,13 +10,13 @@ pub const RECENT_BLOCKHASHES_SYSVAR: &str = "SysvarRecentB1ockHashes111111111111
 /// The rent sysvar, which `InitializeNonceAccount` reads.
 pub const RENT_SYSVAR: &str = "SysvarRent111111111111111111111111111111111";
 
-/// Built-in addresses a payout can never go to: the System, Token, Token-2022,
-/// associated token, Compute Budget, BPF loader and Vote programs, the
-/// sysvars (with the sysvar owner id), and the reserved Stake, Config,
-/// Feature and native loader ids (the runtime keeps those read-only, so a
-/// transfer to them always fails and would only burn payout attempts). Built-ins that are off the curve,
-/// such as the last-restart-slot sysvar, are refused by the curve check and
-/// need no entry.
+/// Built-in addresses a payout can never go to: the System, Token,
+/// Token-2022, associated token, Compute Budget, BPF loader and Vote
+/// programs, the sysvars (with the sysvar owner id), and the reserved Stake,
+/// Config, Feature and native loader ids (the runtime keeps those read-only,
+/// so a transfer to them always fails and would only burn payout attempts).
+/// Built-ins that are off the curve, such as the last-restart-slot sysvar,
+/// are refused by the curve check and need no entry.
 pub const BUILT_IN_ADDRESSES: [&str; 26] = [
     "11111111111111111111111111111111",
     "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",

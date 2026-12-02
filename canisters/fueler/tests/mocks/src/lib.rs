@@ -16,7 +16,7 @@ use ic_cdk::{query, trap, update};
 use ic_cdk_management_canister::{deposit_cycles, raw_rand, DepositCyclesArgs};
 use serde::Deserialize;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 // ------------------------------------------------------------- SOL RPC types
 
@@ -391,6 +391,8 @@ struct Mock {
     /// The next call of a method waits this many rounds before acting, and
     /// this many after acting, before it replies.
     holds: BTreeMap<String, (u32, u32)>,
+    /// SOL RPC methods that answer with an error (after taking their cost).
+    failing: BTreeSet<String>,
     rate: Option<RateSetting>,
     accounts: BTreeMap<Principal, u128>,
     allowances: BTreeMap<(Principal, Principal), u128>,
@@ -460,6 +462,13 @@ fn push_tx_fates(fates: Vec<TxFate>) {
 #[update]
 fn hold_next(method: String, before: u32, after: u32) {
     with(|m| m.holds.insert(method, (before, after)));
+}
+
+/// Makes every call of `method` answer with an error (`on`), after taking
+/// its cost, or answer normally again.
+#[update]
+fn set_failing(method: String, on: bool) {
+    with(|m| if on { m.failing.insert(method) } else { m.failing.remove(&method) });
 }
 
 fn take_hold(method: &str) -> (u32, u32) {
@@ -866,6 +875,9 @@ fn charge(method: &str, cost: u128, request: String) -> Result<(), RpcError> {
         }));
     }
     msg_cycles_accept(cost);
+    if with(|m| m.failing.contains(method)) {
+        return Err(RpcError::ValidationError(format!("mock SOL RPC: {method} is set to fail")));
+    }
     Ok(())
 }
 

@@ -101,6 +101,9 @@ built-in program or sysvar address.
    before `withdraw_from` is called.
    - `Ok`: sold.
    - A definite error: the reservation is released.
+   - A request the Fueler couldn't send (for example, too few cycles for
+     the call): released on the first attempt. On a retry it counts as no
+     answer, since the earlier identical request may have withdrawn.
    - No answer (for example, a lost reply): the buyer gets `Pending`, the
      lot stays reserved, and the identical request is sent again on later
      ticks, within the ledger's 24-hour window.
@@ -131,7 +134,11 @@ Every `tick_secs` (default 60 s), in this order:
 
 1. Expires open lots, and resends saved Cycles Ledger requests.
 2. **Payouts**, one at a time, oldest sale first. They continue below the
-   cycles floor, since the sale has happened.
+   cycles floor, since the sale has happened. A step runs every tick while
+   the last one worked and the Fueler is above its cycles floor; after a
+   step that failed, or below the floor, the next one waits `idle_poll_secs`,
+   so payout work that keeps failing or never finishes can't spend the
+   reserve one tick at a time.
    - It reads the nonce account's value (finalized, 2 of 3 providers).
    - With no attempt pending, it signs an `AdvanceNonceAccount` +
      `Transfer` from that value, **saves the signed bytes, then sends them**.
@@ -159,7 +166,9 @@ Every `tick_secs` (default 60 s), in this order:
      minimum (890,880). The signed setup is saved before it is sent, and
      only those bytes are sent again for 5 minutes. After that its
      blockhash has expired, so a new one is signed at the next idle poll
-     unless it landed. No lot opens before the nonce account exists;
+     unless it landed. A read of the nonce account that fails, or finds
+     the address blocked, is tried again only at the next idle poll. No lot
+     opens before the nonce account exists;
    - refreshes the rate of an open lot, or opens a new lot.
 4. **Shares cycles**, every `share_interval_secs` (default an hour). The
    balance above `cycles_reserve` (less 1B for the calls' costs) goes to
@@ -201,8 +210,8 @@ Every `tick_secs` (default 60 s), in this order:
   delivered by an upgrade.
   - SOL RPC providers that lag can make the nonce look moved while the
     attempt's status isn't found yet, even with a history search. The
-    payout is then held as not found. That is safe (nothing is signed
-    again), but it blocks new lots until resolved.
+    payout is then held as not found. Nothing is signed again for it, but
+    it blocks new lots until resolved.
 - **Held lots:**
   - A Cycles Ledger reservation is held (`Stuck`, listed in
     `needs_checking`) when:
@@ -244,7 +253,19 @@ Fix these before real money:
   already holds lamports), outside the two messages this prototype signs.
   Until then the Fueler never opens a lot without its nonce account, so it
   only stops selling: the SOL stays in the tip jar, and `last_error` says
-  the address isn't a nonce account. Tested in PocketIC.
+  the address isn't a nonce account. While blocked, the address is read
+  once per idle poll, so it costs cycles only at that rate. Tested in
+  PocketIC.
+- **One buyer can block new lots until an upgrade.** A destination that is
+  a curve point but can't take SOL makes every payout attempt fail, so the
+  payout is held and no new lot opens until an upgrade resolves it. It
+  costs that buyer one lot's price.
+- **A callee that never replies blocks stopping**, and so upgrades:
+  stopping waits for every outstanding call.
+- **A lot can be kept reserved briefly for free.** Anyone can call
+  `buy_with_cycles_ledger` from new principals that have no allowance.
+  Each call reserves the lot until the ledger refuses it, and the
+  per-caller limit doesn't apply across principals.
 - **Rent and fees are hard-coded.** The nonce account's rent (1,447,680
   lamports), the tip jar's rent minimum (890,880) and the signature fee
   (5,000) are constants in `src/state.rs`, pinned by a test against
@@ -316,14 +337,13 @@ IC unpacks on install, and `…wasm.sha256`, the module hash a chunked install
 needs. The PocketIC tests install it both ways.
 
 Measured on 2026-12-02 with `scripts/build.sh`, on the canister code of
-`c51027c` (the commit that recorded it changed only documents and one test
-comment):
+the final-review fix commit that follows `829aa2b`:
 
 | | |
 |---|---|
-| Release wasm | 2,197,902 bytes |
-| SHA-256 | `a032c516 f63c867b e1824812 d53dcf62 80fa5711 08976e9b 5ea6cd12 16b5df7e` |
-| Gzipped (`gzip -9 -n`) | 442,535 bytes |
+| Release wasm | 2,203,709 bytes |
+| SHA-256 | `04441330 c3e3e1f9 9c8b5e20 2533d732 d16ca4b4 b4bd9168 e1c14d47 cf9a6a0a` |
+| Gzipped (`gzip -9 -n`) | 443,453 bytes |
 
 The hash changes with any change to the code or its dependencies.
 

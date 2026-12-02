@@ -47,6 +47,13 @@ struct Runtime {
     ledger_calls: BTreeSet<u64>,
     limiter: CallLimiter,
     ticking: bool,
+    /// When the last payout step started, and whether it failed. After a
+    /// failure, or below the cycles floor, the next step waits an idle poll.
+    payout_step_at: u64,
+    payout_step_failed: bool,
+    /// When the nonce setup's account read last failed (0: it didn't), so
+    /// a failing read, or a blocked address, is read once per idle poll.
+    setup_read_failed_at: u64,
 }
 
 thread_local! {
@@ -140,8 +147,13 @@ async fn tick() {
     write(|s| s.expire_lots(now));
     // Saved work first: it continues below the cycles floor.
     retry_ledger_requests(now);
-    if let Err(e) = advance_payout().await {
-        note_error(&e);
+    if payout_step_due(now) {
+        runtime(|r| r.payout_step_at = now);
+        let result = advance_payout().await;
+        runtime(|r| r.payout_step_failed = result.is_err());
+        if let Err(e) = result {
+            note_error(&e);
+        }
     }
     if !below_floor(0) {
         if let Err(e) = new_work(now).await {
@@ -151,6 +163,18 @@ async fn tick() {
     share_cycles().await;
 }
 
+/// Whether a payout step may run now. A payout waits for one; at tick speed
+/// while the last step worked and the canister is above its cycles floor,
+/// otherwise once per idle poll, so payout work that keeps failing (or never
+/// finishes) can't spend the reserve one tick at a time.
+fn payout_step_due(now: u64) -> bool {
+    if read(|s| s.next_payout().is_none()) {
+        return false;
+    }
+    let (at, failed) = runtime(|r| (r.payout_step_at, r.payout_step_failed));
+    (!failed && !below_floor(0)) || read(|s| s.idle_wait_passed(at, now))
+}
+
 /// New outside calls, made only above the cycles floor: the keys, the nonce
 /// account's setup, then lots.
 async fn new_work(now: u64) -> Result<(), String> {
@@ -158,7 +182,11 @@ async fn new_work(now: u64) -> Result<(), String> {
     if read(|s| s.nonce_setup != NonceSetup::Ready) {
         return advance_setup(now).await;
     }
-    if read(|s| s.current_lot_id().is_some()) {
+    if let Some(id) = read(|s| s.current_lot_id()) {
+        // Only an open lot needs the rate; a reserved or held one doesn't.
+        if read(|s| s.lots[&id].state != LotState::Open) {
+            return Ok(());
+        }
         let refresh = read(|s| s.limits().rate_refresh_secs.saturating_mul(NS_PER_SEC));
         if time().saturating_sub(read(|s| s.rate_fetched_at)) >= refresh {
             return refresh_rate().await;
@@ -284,7 +312,15 @@ async fn advance_setup(now: u64) -> Result<(), String> {
     if read(|s| s.nonce_setup == NonceSetup::Waiting && !s.idle_poll_due(now)) {
         return Ok(());
     }
-    if c.nonce_value(floor).await?.is_some() {
+    // After a failed read, or one that found the address blocked, look
+    // again only at the idle poll.
+    let failed_at = runtime(|r| r.setup_read_failed_at);
+    if failed_at != 0 && !read(|s| s.idle_wait_passed(failed_at, now)) {
+        return Ok(());
+    }
+    let found = c.nonce_value(floor).await.inspect_err(|_| runtime(|r| r.setup_read_failed_at = now))?;
+    runtime(|r| r.setup_read_failed_at = 0);
+    if found.is_some() {
         write(|s| s.nonce_setup = NonceSetup::Ready);
         return Ok(());
     }
@@ -437,18 +473,8 @@ impl Drop for LedgerCallGuard {
 }
 
 /// Saves the answer to attempt `attempt` of a `withdraw_from` request, if
-/// the lot is still reserved for that same request.
-///
-/// - `Ok`: sold.
-/// - `Duplicate`: held (`Stuck`). It can only come on a retry, where it
-///   isn't proof of payment: the first request may have been withdrawn and
-///   then refunded after a failed deposit. A person checks the ledger's
-///   blocks after `duplicate_of`.
-/// - `TooOld` or `CreatedInFuture`: released on a first attempt; held on a
-///   retry, since the ledger then didn't check the earlier request.
-/// - Any other ledger error: released (the ledger checks duplicates first,
-///   so an earlier identical request didn't withdraw either).
-/// - No answer: unknown, retried by the timer.
+/// the lot is still reserved for that same request. `ledger_decision`
+/// decides what the answer does.
 fn settle(lot_id: u64, created_at_time: u64, attempt: u32, w: Withdrawal) -> BuyResult {
     let now = time();
     write(|s| {
@@ -461,8 +487,8 @@ fn settle(lot_id: u64, created_at_time: u64, attempt: u32, w: Withdrawal) -> Buy
         if r.created_at_time != created_at_time {
             return BuyResult::Refused("the lot is reserved for another request".into());
         }
-        match w {
-            Withdrawal::Paid(block) => {
+        match ledger_decision(w, attempt) {
+            LedgerDecision::Sell(block) => {
                 let sale = Sale {
                     buyer: r.buyer,
                     destination: r.destination.clone(),
@@ -480,23 +506,15 @@ fn settle(lot_id: u64, created_at_time: u64, attempt: u32, w: Withdrawal) -> Buy
                 lot.state = LotState::Sold(sale);
                 result
             }
-            Withdrawal::Duplicate(block) => {
-                let why = format!(
-                    "attempt {attempt} got Duplicate (duplicate_of {block}); check the Cycles Ledger's blocks after it for a refund. The lot is held"
-                );
+            LedgerDecision::Hold(why) => {
                 r.outcome = LedgerOutcome::Stuck(why.clone());
                 BuyResult::Pending { lot_id, cycles: r.cycles, reason: why }
             }
-            Withdrawal::OutsideWindow(e) if attempt > 1 => {
-                let why = format!("attempt {attempt} got {e}; check the Cycles Ledger. The lot is held");
-                r.outcome = LedgerOutcome::Stuck(why.clone());
-                BuyResult::Pending { lot_id, cycles: r.cycles, reason: why }
-            }
-            Withdrawal::Refused(e) | Withdrawal::OutsideWindow(e) => {
+            LedgerDecision::Release(e) => {
                 lot.state = if now >= lot.expires_at { LotState::Expired } else { LotState::Open };
                 BuyResult::Refused(format!("the Cycles Ledger refused: {e}"))
             }
-            Withdrawal::Unknown(e) => {
+            LedgerDecision::Retry(e) => {
                 let result = BuyResult::Pending { lot_id, cycles: r.cycles, reason: e.clone() };
                 if !matches!(r.outcome, LedgerOutcome::Stuck(_)) {
                     r.outcome = LedgerOutcome::Unknown(e);

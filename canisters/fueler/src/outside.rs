@@ -631,6 +631,10 @@ pub enum Withdrawal {
     /// Definitely not withdrawn by this request, and (as the ledger checks
     /// duplicates first) not by an earlier identical one either.
     Refused(String),
+    /// Never sent (`InsufficientLiquidCycleBalance` or `CallPerformFailed`):
+    /// this request did nothing, but that says nothing about an earlier
+    /// identical one.
+    NotSent(String),
     /// Can't tell: send the same request again.
     Unknown(String),
 }
@@ -653,9 +657,9 @@ pub fn classify(reply: Result<Result<Nat, WithdrawFromError>, String>) -> Withdr
 pub async fn withdraw_from(ledger: Principal, args: &WithdrawFromArgs) -> Withdrawal {
     let reply = match Call::unbounded_wait(ledger, "withdraw_from").with_arg(args).await {
         Ok(r) => r.candid::<Result<Nat, WithdrawFromError>>().map_err(|e| format!("withdraw_from reply: {e:?}")),
-        // Not sent at all: nothing can have happened.
-        Err(CallFailed::InsufficientLiquidCycleBalance(e)) => return Withdrawal::Refused(format!("not sent: {e:?}")),
-        Err(CallFailed::CallPerformFailed(e)) => return Withdrawal::Refused(format!("not sent: {e:?}")),
+        // Not sent at all: this request can't have done anything.
+        Err(CallFailed::InsufficientLiquidCycleBalance(e)) => return Withdrawal::NotSent(format!("not sent: {e:?}")),
+        Err(CallFailed::CallPerformFailed(e)) => return Withdrawal::NotSent(format!("not sent: {e:?}")),
         Err(e) => Err(format!("withdraw_from failed: {e:?}")),
     };
     classify(reply)
