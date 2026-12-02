@@ -1344,11 +1344,83 @@ test('stuck deposits are described honestly', async () => {
   }
 });
 
+test('sweep-in wraps later SOL deposits into a confirmed running vault and refuses invalid states', async () => {
+  const v = await strictVault();
+  const { s, command } = v;
+  const feeKeyPath = path.join(tempDir(), 'fee.json');
+  const feeAddr = createKeyFile(feeKeyPath);
+
+  // Refused on unconfirmed, closed, and missing vaults BEFORE reading any key file.
+  for (const [label, prep, pattern] of [
+    ['unconfirmed', () => v.chain({ confirmed: false }), /not confirmed/],
+    ['closed', () => v.chain({ closed: true }), /closed.*agent-vault close/],
+    ['not open', () => v.chain().accounts.delete(s.vault), /not open/],
+  ]) {
+    prep();
+    const r = await command('sweep-in', ['--key-file', '/nonexistent', '--json']);
+    assert.equal(r.code, 1, label);
+    assert.match(r.json().error, pattern, label);
+  }
+
+  // Confirmed running vault with 0 SOL at deposit: returns swept=false and sends nothing.
+  const emptyChain = v.chain();
+  emptyChain.give(feeAddr, 1_000_000_000n);
+  emptyChain.token(V.WSOL_MINT, 10_000_000n);
+  const emptyJson = await command('sweep-in', ['--key-file', feeKeyPath, '--json']);
+  assert.equal(emptyJson.code, 0, emptyJson.out + emptyJson.err);
+  assert.deepEqual(emptyJson.json(), {
+    vault: s.vault,
+    deposit: s.deposit,
+    wsol: emptyChain.wsol,
+    destination: owner,
+    swept: false,
+    amount: '0',
+    signature: null,
+  });
+  assert.equal(emptyChain.count('sendTransaction'), 0);
+
+  // Confirmed running vault with later SOL deposit: sweeps into wSOL ATA.
+  const chain = v.chain();
+  chain.give(feeAddr, 1_000_000_000n);
+  chain.token(V.WSOL_MINT, 10_000_000n);
+  chain.give(s.deposit, 30_000_000n);
+  const r = await command('sweep-in', ['--key-file', feeKeyPath, '--json']);
+  assert.equal(r.code, 0, r.out + r.err);
+  const out = r.json();
+  assert.equal(out.swept, true);
+  assert.equal(out.amount, '30000000');
+  assert.equal(out.deposit, s.deposit);
+  assert.equal(out.wsol, chain.wsol);
+  assert.ok(typeof out.signature === 'string' && out.signature.length > 20);
+  assert.deepEqual(chain.sent, ['sweepIn']);
+  assert.equal(chain.lamports(s.deposit), 0n);
+  assert.equal(chain.tokens(chain.wsol), 40_000_000n);
+
+  // Text mode output and agent.json default fallback.
+  const agentKeyAddr = createKeyFile(path.join(v.env.AGENT_VAULT_HOME, 'agent.json'));
+  chain.give(agentKeyAddr, 1_000_000_000n);
+  chain.give(s.deposit, 5_000_000n);
+  const text = await command('sweep-in', []);
+  assert.equal(text.code, 0, text.out + text.err);
+  assert.match(text.out, /SWEPT IN: moved 0\.005 SOL/);
+  assert.equal(chain.tokens(chain.wsol), 45_000_000n);
+
+  // Refuses the vault's refund key as fee payer.
+  const refundCopy = path.join(tempDir(), 'refund-copy.json');
+  fs.copyFileSync(v.keyFile, refundCopy);
+  fs.chmodSync(refundCopy, 0o600);
+  chain.give(s.deposit, 1_000_000n);
+  const badKey = await command('sweep-in', ['--key-file', refundCopy, '--json']);
+  assert.equal(badKey.code, 1);
+  assert.match(badKey.json().error, /refund key/);
+  assert.equal(chain.lamports(s.deposit), 1_000_000n);
+});
+
 test('every command takes --json, and errors never quote a key', async () => {
   const env = home();
   const none = await run([], { env });
   assert.equal(none.code, 1);
-  for (const command of ['setup', 'status', 'links', 'refund-key', 'close', 'nonsense']) {
+  for (const command of ['setup', 'status', 'links', 'refund-key', 'close', 'sweep-in', 'nonsense']) {
     const r = await run([command, '--json'], { env });
     assert.equal(r.code, 1);
     assert.ok(r.json().error, command);
