@@ -170,11 +170,12 @@ pub fn parse_setup(
     if bytes.is_empty() || bytes.len() > MAX_SETUP_BYTES {
         return Err("setup is empty or too large".to_string());
     }
-    if !is_on_curve(helper) {
-        return Err("helper key cannot sign".to_string());
-    }
+    // Before the curve check: the recipient need not be a key, so this would otherwise never be reached.
     if *helper == COMPILED_CYCLES_RECIPIENT {
         return Err("the cycles recipient cannot be the helper".to_string());
+    }
+    if !is_on_curve(helper) {
+        return Err("helper key cannot sign".to_string());
     }
     if bytes.len() < SETUP_TAIL_LEN + 1 {
         return Err("setup is too short".to_string());

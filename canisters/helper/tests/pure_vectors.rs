@@ -896,9 +896,9 @@ fn the_cycles_recipient_is_fixed_at_build_time_and_can_never_be_the_creator_or_t
     assert!(ix.accounts[10].writable && !ix.accounts[10].signer);
     assert_eq!((OPEN_FEE, CYCLES_CONTRIBUTION), (10_000, 3_000_000));
     assert_eq!(ix.data[33..41], 10_000u64.to_le_bytes());
-    // A helper key equal to the recipient is refused (only possible if the recipient were a key).
+    // A helper key equal to the recipient is refused for that reason, whether or not the recipient could sign.
     let e = parse_setup(&sample.setup, &COMPILED_PROGRAM_ID, &COMPILED_CYCLES_RECIPIENT).unwrap_err();
-    assert!(e.contains("cannot sign") || e.contains("cycles recipient cannot be the helper"), "{e}");
+    assert_eq!(e, "the cycles recipient cannot be the helper");
 
     // Error 56 when the vault never opened: the reason names the recipient. Other errors do not.
     let wrong = park_reason(5, Some("Transaction simulation failed: Error processing Instruction 0: custom program error: 0x38"));

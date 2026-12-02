@@ -31,8 +31,8 @@ use crate::rpc::{
 };
 use crate::setup::parse_setup;
 use crate::state::{
-    HealthReport, InitArgs, ItemState, PersistedState, RuntimeState, SavedTx, StatusResponse,
-    VaultItem, NS_PER_SEC, park_reason,
+    park_reason, HealthReport, InitArgs, ItemState, PersistedState, RuntimeState, SavedTx,
+    StatusResponse, VaultItem, NS_PER_SEC,
 };
 use crate::tx::OpenMessage;
 use ic_cdk::api::{canister_cycle_balance, time};
