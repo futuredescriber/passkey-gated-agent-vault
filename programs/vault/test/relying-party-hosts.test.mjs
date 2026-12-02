@@ -1,8 +1,5 @@
-// The fix-round-2 re-review's attacks, ported (fix round 3). Tags: [R2-n].
-// Each test states the behaviour now: R2-2 (recovery exit before any
-// activation), R2-5 (c) (way-out rule at creation) and R2-7 (IP literal and
-// empty-label hosts) were changed by the program; the rest are documented
-// limits of the design (REVIEW_GUIDE.md, setup procedure and N-notes).
+// Relying-party edge cases for page addresses: IP literals, empty labels,
+// punycode, localhost, upper case, trailing dots and parent domains.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +7,7 @@ import { Env, act, newPasskey, openedVault } from './harness.mjs';
 
 // ---------------------------------------------------------------- on opened vaults
 
-test('[R2-7] relying-party edge cases: IP-literal and empty-label page addresses are refused (browsers refuse them as rpIds); punycode host and localhost hash as browsers do (opened vault)', async () => {
+test('relying-party edge cases: IP-literal and empty-label page addresses are refused (browsers refuse them as rpIds); punycode host and localhost hash as browsers do (opened vault)', async () => {
   // A vault made by `open` enrols its passkey when the creator is confirmed.
   const env = await Env.create();
   for (const [origin, rp, ok] of [

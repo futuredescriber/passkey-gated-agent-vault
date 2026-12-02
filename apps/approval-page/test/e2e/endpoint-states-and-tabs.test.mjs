@@ -1,11 +1,9 @@
-// The second re-review's tests (new states of the approval page, attacks
-// with a lying endpoint), ported from the reviewer's scratch copy, on a vault
-// that is on (opened by a first transfer and confirmed by the owner's
-// passkey). The reviewer's versions logged what the page did; these assert
-// what it must do after fix round 3 (NEW-1..NEW-4 and the minors). The ones
-// about the older setup flow, settings changes and recovery exits went with
-// the older vault type. RR_SHOTS=<dir> saves 390x844 and 360x640
-// screenshots. Run through run.sh.
+// The approval page's states and a lying endpoint: lock state, wrong network,
+// a dead endpoint, the endpoint text box, sendTransaction lies, a counter
+// moved by another tab, and a request, storage and CSP audit, on a vault that
+// is on (opened by a first transfer and confirmed by the owner's passkey).
+// Each test asserts what the page must do. STATES_SHOTS=<dir> saves 390x844
+// and 360x640 screenshots. Run through run.sh.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +17,7 @@ import {
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
-const SHOTS = process.env.RR_SHOTS;
+const SHOTS = process.env.STATES_SHOTS;
 const LIAR_PORT = 47816;
 const LIAR = `http://127.0.0.1:${LIAR_PORT}`;
 const PDATA = V.programDataAddress(PROGRAM_ID);
@@ -109,7 +107,7 @@ test.after(async () => {
 // ---------------------------------------------------------------- approval page: new states
 let V2;
 const swap = (amount) => ({ inputMint: WSOL, outputMint: token, amount, minOut: 141_200_000n, approveBy: env.now() + 900 });
-test('[RR approval] lock state three ways; a lying "final"; unknown', async () => {
+test('lock state three ways; a lying "final"; unknown', async () => {
   V2 = await confirmedVault(pkA, { tokens: [token] });
   const pr = await propose(V2, swap(25_000_000n));
   V2.seq = pr.seq;
@@ -134,7 +132,7 @@ test('[RR approval] lock state three ways; a lying "final"; unknown', async () =
   liar.account = null;
 });
 
-test('[RR approval] wrong network; vault absent on the wrong network; dead endpoint; endpoint text box (bidi, zero-width, look-alike, very long)', async () => {
+test('wrong network; vault absent on the wrong network; dead endpoint; endpoint text box (bidi, zero-width, look-alike, very long)', async () => {
   const p = A.page;
   liar.hook = async (call) => (call.method === 'getGenesisHash' ? { jsonrpc: '2.0', id: call.id, result: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' } : null);
   assert.equal(await open(p, link(PORT_A, { do: 'overview', rpc: LIAR, vault: V2.vault })), 'wrong-network');
@@ -142,7 +140,7 @@ test('[RR approval] wrong network; vault absent on the wrong network; dead endpo
   await shots(p, 'A04-wrong-network-stop');
   // The same wrong network, but the vault does not exist there.
   liar.account = (addr) => (addr === V2.vault ? null : undefined);
-  assert.equal(await open(p, link(PORT_A, { do: 'overview', rpc: LIAR, vault: V2.vault })), 'wrong-network', 'NEW-11: the network is checked first');
+  assert.equal(await open(p, link(PORT_A, { do: 'overview', rpc: LIAR, vault: V2.vault })), 'wrong-network', 'the network is checked first');
   await shots(p, 'A05-wrong-network-vault-absent');
   liar.account = null;
   liar.hook = null;
@@ -159,7 +157,7 @@ test('[RR approval] wrong network; vault absent on the wrong network; dead endpo
   liar.hook = null;
 });
 
-test('[RR approval] sendTransaction lies: endpoint text in the page\'s voice via TooLarge; "refused, nothing happened" while it landed; the retry tap', async () => {
+test('sendTransaction lies: endpoint text in the page\'s voice via TooLarge; "refused, nothing happened" while it landed; the retry tap', async () => {
   const p = A.page;
   const ap = link(PORT_A, { do: 'approve', rpc: LIAR, vault: V2.vault, seq: V2.seq, fee: fee.b58 });
   // 1) TooLarge with free text, then the retry.
@@ -169,7 +167,7 @@ test('[RR approval] sendTransaction lies: endpoint text in the page\'s voice via
   assert.equal(await open(p, ap), 'ready');
   const before = await signCounts(A);
   await p.click('#go');
-  // NEW-1: the endpoint's words never reach the page's own lines; nothing invites a second signature.
+  // the endpoint's words never reach the page's own lines; nothing invites a second signature.
   assert.equal(await waitState(p, ['retry', 'unknown', 'not-done', 'done', 'failed', 'error']), 'unknown');
   const st1 = await textOf(p, '#status');
   assert.match(st1, /^Unknown — could not confirm\. The network endpoint reports that an error this page does not recognise, but Solana does not show this action yet\./);
@@ -195,7 +193,7 @@ test('[RR approval] sendTransaction lies: endpoint text in the page\'s voice via
   };
   assert.equal(await open(p, link(PORT_A, { do: 'approve', rpc: LIAR, vault: V2.vault, seq: pr2.seq, fee: fee.b58 })), 'ready');
   await p.click('#go');
-  // NEW-2: the endpoint landed it and said "refused"; the page reads Solana and says done.
+  // the endpoint landed it and said "refused"; the page reads Solana and says done.
   assert.equal(await waitState(p, ['retry', 'unknown', 'not-done', 'done', 'failed', 'error']), 'done');
   assert.match(await textOf(p, '#status'), /^Done — confirmed on Solana \(read through the network endpoint\): proposal number \d+ is approved\./);
   assert.match(await textOf(p, '#after'), /The network endpoint said .*Transaction simulation failed/s);
@@ -204,7 +202,7 @@ test('[RR approval] sendTransaction lies: endpoint text in the page\'s voice via
   liar.hook = null;
 });
 
-test('[RR approval] counter moved by another tab: re-prepared and said; then approves', async () => {
+test('counter moved by another tab: re-prepared and said; then approves', async () => {
   await env.ok([V.instructions.cancelProposal({ programId: PROGRAM_ID, proposer: V2.proposer.address, vault: V2.vault })], [V2.proposer]).catch(() => {});
   const pr = await propose(V2, swap(2_000_000n));
   const p = A.page;
@@ -222,7 +220,7 @@ test('[RR approval] counter moved by another tab: re-prepared and said; then app
   assert.equal(await confirmAndGo(p, null), 'done', await textOf(p, '#status'));
 });
 
-test('[RR audit] requests, storage, CSP, page errors; gesture on every tap', async () => {
+test('requests, storage, CSP, page errors; gesture on every tap', async () => {
   const allowed = new Set([ORIGIN_A, ORIGIN_B, new URL(RPC).origin, LIAR, 'https://127.0.0.1:1']);
   for (const d of devices) {
     for (const u of d.requests) if (!u.startsWith('about:')) assert.ok(allowed.has(new URL(u).origin), `unexpected request to ${u.slice(0, 80)}`);

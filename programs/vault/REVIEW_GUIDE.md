@@ -1,13 +1,15 @@
 # Review guide
 
-This program is meant to be locked (made immutable) once reviewed. It is
+This program is meant to be locked (its upgrade authority removed) once
+reviewed. It is
 small on purpose: about 2,000 lines of Rust without comments or blank lines,
 one account type, no framework macros, and every account an instruction
 takes is checked in the instruction's own handler. Please try to break it.
 Two separate AI reviews have been through the older code once, and some
 problems were fixed. They are not a human security audit. Their attack tests
-are in `test/review.test.mjs` and
-`test/codex.test.mjs`.
+are in `test/origins-positions-stranded-sol.test.mjs`,
+`test/wsol-sync-and-destinations.test.mjs` and
+`test/route-program-attacks.test.mjs`.
 
 Start with `src/lib.rs` (dispatch and the top-level-only rule), then
 `src/state.rs` (the vault account), `src/passkey.rs` and `src/webauthn.rs`
@@ -132,7 +134,7 @@ and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 1. **Destinations.** Tokens leave a vault only in two ways: to a destination the owner's passkey enrolled, or as the input of a swap the owner's passkey approved. A new destination takes effect only after the vault's delay.
    - This version: the only destination is the creator, added by `confirm_creator`. No destination can be added later, so the delay never applies.
    - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination) and `ix/stray.rs::sweep_stray` (from the deposit address or vault address, to the confirmed creator's associated account). `config.rs::add_destination` is called only by `confirm_creator`, and by `apply_starting_config`, which then refuses any destination.
-   - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `open.test.mjs` "confirmation adds only the source wallet", "before confirmation nothing can leave"; `attack.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination); `stray.test.mjs` (sleeve accounts, other vaults' accounts, every wrong destination, before confirmation).
+   - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `open.test.mjs` "confirmation adds only the source wallet", "before confirmation nothing can leave"; `route-program-attacks.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination); `stray.test.mjs` (sleeve accounts, other vaults' accounts, every wrong destination, before confirmation).
 
 2. **Approval.** Every swap was approved by an enrolled passkey, for that exact proposal, on that passkey's enrolled page address. The first passkeys are the ones the starting configuration names (by hashes of page address and key), each enrolled only by its own signature over the configuration's hash (`activate`); any later passkey takes effect only after the delay. Which keys the configuration names is whatever the setup page wrote: the owner checks that (setup procedure below), the program cannot.
    - This version: the setup names one passkey. `confirm_creator` enrols it only with its own signature over the setup's hash and the creator (message kind 11). No passkey can be added later. What the owner must check is under "What confirmation proves" below.
@@ -141,7 +143,7 @@ and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 
 3. **Swap bounds.** A swap takes exactly the approved input and returns at least the approved minimum to the same sleeve, or the whole transaction is cancelled.
    - Enforced: `ix/swap.rs::begin_swap` (transfers exactly `amount`; checks the sleeve's associated accounts have no delegate and no close authority; requires `finish_swap` next) and `finish_swap` (input fell by exactly `amount`, output rose by at least `min_out`).
-   - Attacked: `swap.test.mjs` "[P3]…" (exact input, one unit short, extra deposit into the input, output elsewhere), `attack.test.mjs` "[C1]…".
+   - Attacked: `swap.test.mjs` "[P3]…" (exact input, one unit short, extra deposit into the input, output elsewhere), `route-program-attacks.test.mjs` "[C1]…".
 
 4. **No reuse.** An approval is tied to one program, one vault and one action. It cannot be replayed, moved, or used after its window closes. It is tied to one network only through the deployment contract: each network has its own program id, pinned in the client (see "Network binding" below); the program itself cannot tell networks apart.
    - Enforced: `message.rs::challenge` (domain, network label, program id, vault, kind, action counter, expiry, payload); `passkey.rs::verify` spends the counter; `check_expiry`; `ix/proposal.rs` approve-by at most 30 minutes; `ix/swap.rs` the execution window.
@@ -150,11 +152,11 @@ and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 5. **Caps.** For each sleeve, the reserve asset spent on buys is capped per trade and per rolling 24 hours. Sells are limited to what the sleeve holds. Caps are in units of the sleeve's reserve asset.
    - This version: one sleeve, and its caps never change after opening.
    - Enforced: `ix/swap.rs::begin_swap` (per-trade cap; `window.rs::Window::try_spend`, 25 hourly buckets, so no 24-hour period ever exceeds the cap); `config.rs::check_caps` with `limits.rs::RESERVES` (ceilings per reserve) when the vault opens. The reserve's ceiling also bounds actual spending in any 24 hours (`Vault::reserve_windows`, checked in `begin_swap`). **Stricter than the promise** (design flaw found in the build, see below): `position.rs` lets a sleeve sell only units it bought and still holds (at most 8 positions); one sell may take at most the per-trade cap's worth of what those units cost, and sells count (at purchase cost) in a separate rolling 24-hour sell window of the day cap's size. The bound is in purchase cost, not current value: a token that rose 10× loses 10 caps of value in one bad sell.
-   - Attacked: `swap.test.mjs` "[P5][INV5][I3][M2]…" (midnight), "[P5] sells are limited…", "all 8 listed tokens can be held at once"; `flaw.test.mjs`; `settings.test.mjs` "[BOTH]…"; `create.test.mjs` "[BC-Q2]…" (ceilings); `unit-tests/window_tests.rs` and `position_tests.rs` (property tests, and `a_full_sleeve_writes_nothing_past_its_last_position`), `rereview_positions.rs` (`a_ninth_position_is_refused`).
+   - Attacked: `swap.test.mjs` "[P5][INV5][I3][M2]…" (midnight), "[P5] sells are limited…", "all 8 listed tokens can be held at once"; `sell-cost-cap.test.mjs`; `settings.test.mjs` "[BOTH]…"; `create.test.mjs` "[BC-Q2]…" (ceilings); `unit-tests/window_tests.rs` and `position_tests.rs` (property tests, and `a_full_sleeve_writes_nothing_past_its_last_position`), `position_properties.rs` (`a_ninth_position_is_refused`).
 
 6. **Exit.** From the first activation on, with a working passkey and page, or the recovery key, the owner can start an exit without the proposer, the executor or the desk, and every token account that can be transferred with a plain checked transfer is sent to an enrolled destination.
    - This version: the promise begins when the passkey confirms the creator. From then on the passkey can `exit`, and the creator or the refund key can call `close_to_source`; each takes effect at once and pays only the creator. Funds sent before confirmation cannot be moved by anyone until it happens, and if it never does, they stay for good. If the source wallet is lost, sweeps still succeed but pay a wallet the owner cannot spend from.
-   - Narrowed wording (fix round 1): tokens whose transfer needs extra accounts (Token-2022 transfer hooks) are refused on entry and cannot be swept; such an account, like a frozen or paused one, fails only its own sweep and never blocks the rest.
+   - Narrowed wording: tokens whose transfer needs extra accounts (Token-2022 transfer hooks) are refused on entry and cannot be swept; such an account, like a frozen or paused one, fails only its own sweep and never blocks the rest.
    - Enforced: `ix/exit.rs` (`exit`, `close_to_source`, `sweep`, `sweep_sol`), `state.rs::Vault::begin_exit`, `config.rs::check_way_out` (checked at confirmation: a proven passkey, a destination and a refund key).
    - Attacked: `exit.test.mjs` (desk gone; frozen, paused and hook-mint accounts fail alone; raised transfer fee; stray accounts; SOL); `open.test.mjs` "close_to_source works for both keys", "close_to_source refuses everything else", "the exit can still be switched"; `settings.test.mjs` "[BC-Q1][DP]…".
 
@@ -245,9 +247,9 @@ that nothing else lets a sleeve's holdings leave through a swap beyond this.
 ## Bug classes to check deliberately
 
 - **State a consequence depends on.** Starting an exit signs "no exit in
-  effect"; switching one signs the current and the new destination. The
-  build report lists the remaining consequences a page reads from unsigned
-  state.
+  effect"; switching one signs the current and the new destination. Any
+  other consequence a page shows from unsigned state is only as honest as
+  the page and its RPC.
 - **Amounts in signed messages.** Every amount a passkey signs comes with
   its unit signed too: proposals carry both mints and their decimals;
   withdraw carries the mint and its decimals (checked against the mint).
@@ -259,8 +261,7 @@ that nothing else lets a sleeve's holdings leave through a swap beyond this.
   instruction directly before them. Check that every passkey instruction
   calls `passkey::verify` (or `verify_by` for `confirm_creator`, which
   enrols the passkey it checks) before changing anything, and that every passkey message
-  binds its kind and the action counter (`message.rs`; the build report has
-  the table).
+  binds its kind and the action counter (`message.rs`).
 - **Owner and derivation checks.** `state.rs::load_vault` checks writable,
   owner, length, tag and the address re-derived from stored seeds. Sleeve
   authorities are re-derived (`common.rs::sleeve_authority`). Token accounts:
@@ -320,8 +321,8 @@ no page address and no signature: the passkey is in it only as two hashes,
 so its size changes only with the number of listed tokens, and with a
 durable nonce. The confirmation carries one passkey (a fixed 162 bytes) and
 its browser data, so it fits for every allowed page address (up to 96
-characters), Chrome's random extra field included (`test/rereview-size.mjs`
-and `test/review-size.mjs` print the sizes).
+characters), Chrome's random extra field included (`test/size-by-origin-and-tokens.mjs`
+and `test/size-by-origin.mjs` print the sizes).
 
 `open`, sent by the helper as the only signer and fee payer, measured by
 `test/measure.mjs` (each row is the highest of 25 setups). The
@@ -395,7 +396,7 @@ clients that already break the specification.
 | `crossOrigin: true`, any `topOrigin` | rejected on purpose | an approval made inside a frame on another site |
 | an origin with a trailing slash, `:443`, upper case, a path | cannot be enrolled | enrolment requires the browser's serialised form |
 
-Tested: `unit-tests/review_variants.rs` (this table),
+Tested: `unit-tests/client_data_variants.rs` (this table),
 `unit-tests/webauthn_tests.rs`, `unit-tests/webauthn_fuzz.rs`. Not yet seen:
 iOS Safari, Firefox and password-manager output on real devices. A client
 that rejects here cannot approve on that page; once the vault is on, the
@@ -417,8 +418,8 @@ Use the first. If an agent's provider refuses it as a possible security
 risk, use the second, which asks for the same work in the words of what it
 is: a pre-deployment correctness review of this project's own program.
 
-> You are reviewing a Solana program meant to become immutable and hold real
-> funds. It is in `programs/vault/` (Rust, Pinocchio, about 2,000 lines).
+> You are reviewing a Solana program meant to be locked (no upgrade authority)
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, about 2,000 lines).
 > Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/`.
 > Your goal is to find any way to move funds anywhere other than an enrolled
 > destination or the input of an approved swap; to approve or execute
@@ -435,8 +436,8 @@ is: a pre-deployment correctness review of this project's own program.
 > may write new ones (README.md says how to run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, about 2,000 lines), before we make it
-> immutable. `programs/vault/REVIEW_GUIDE.md` states seven guarantees it must
+> `programs/vault/` (Rust, Pinocchio, about 2,000 lines), before we lock it
+> (remove its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven guarantees it must
 > uphold (destinations, approval, swap bounds, no reuse, caps, exit,
 > locked). Read the guide, then all of `programs/vault/src/`. For each
 > guarantee, check that the code upholds it in every case: every instruction,

@@ -1,3 +1,4 @@
+// Prints opening and confirmation sizes by page origin and listed tokens.
 import { Env, act, newPasskey, openedVault } from './harness.mjs';
 const ipfs = 'https://bafybei' + 'q'.repeat(52) + '.ipfs.dweb.link';
 const long96 = 'https://' + 'a'.repeat(80) + '.example.io';
@@ -17,10 +18,10 @@ for (const [label, origin, tokens] of [
   try {
     ctx = await openedVault(env, { passkey: newPasskey(origin, new URL(origin).hostname), tokens: list });
   } catch (e) {
-    console.log(`RR-SIZE opened, ${label}: refused by the client: ${e.message}`);
+    console.log(`SIZE opened, ${label}: refused by the client: ${e.message}`);
     continue;
   }
   const o = ctx.openResult;
   const r = await env.send(act.confirmCreator(ctx, { assertion: { tail: ',"crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}' } }));
-  console.log(`RR-SIZE opened, ${label}: open ${o.bytes} bytes, ${o.cu} CU; confirmation (Chrome's extra field) ${r.bytes} bytes, ${r.err ? 'FAILED ' + r.err.slice(0, 60) : 'ok'}, ${r.cu} CU (limit 1232)`);
+  console.log(`SIZE opened, ${label}: open ${o.bytes} bytes, ${o.cu} CU; confirmation (Chrome's extra field) ${r.bytes} bytes, ${r.err ? 'FAILED ' + r.err.slice(0, 60) : 'ok'}, ${r.cu} CU (limit 1232)`);
 }

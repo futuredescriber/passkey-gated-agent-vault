@@ -119,7 +119,7 @@ test('RPC lies about a signed field (the minimum): the page shows the lie, the p
   assert.equal(v.proposal.minOut, 141_200_000n);
 });
 
-test('RPC lies about a token\'s decimals (signed since fix round 2): the page shows the lie, the program refuses the withdrawal', async () => {
+test('RPC lies about a token\'s decimals: the page shows the lie, the program refuses the withdrawal', async () => {
   const mint = await env.createMint({ decimals: 6 });
   await H.fundSleeve(S, 0, mint, 1_000_000n);
   tamper.account = (address, data) => {

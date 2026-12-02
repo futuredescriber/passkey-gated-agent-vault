@@ -1,6 +1,6 @@
 use crate::webauthn::{base64url_32, check_client_data};
 #[test]
-fn rereview_tails() {
+fn client_data_tails() {
     let ch = [7u8; 32];
     let b = String::from_utf8(base64url_32(&ch).to_vec()).unwrap();
     let o = "https://vault.example";

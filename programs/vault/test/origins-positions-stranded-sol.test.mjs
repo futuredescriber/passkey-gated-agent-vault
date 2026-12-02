@@ -1,6 +1,6 @@
-// The first review's attack tests (vault-build-review.md), ported. Each one
-// succeeded against the program as reviewed (see the fix-round report); here
-// each runs the same attack and asserts that it now fails. Tags: [R-*].
+// Attacks on page-address forms, on stranded SOL in wrapped-SOL accounts, on
+// position accounting and slots, and on the network label. Each runs the
+// attack and asserts that the program refuses it.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,7 +17,7 @@ const asEx = (ctx) => [[ctx.executor], { feePayer: ctx.executor }];
 // ---------------------------------------------------------------- on opened vaults
 // Wrapped SOL is the reserve, so the stranded-SOL attacks hit the output of a sell.
 
-test('[R-I1] page addresses must be in the form browsers produce; a passkey counts toward the way-out rule only once it has signed (opened vault)', async () => {
+test('page addresses must be in the form browsers produce; a passkey counts toward the way-out rule only once it has signed (opened vault)', async () => {
   // A vault made by `open` enrols its one passkey when the creator is confirmed: a page address no browser produces is refused there.
   const env = await Env.create();
   for (const fake of [ORIGIN + '/', 'https://VAULT.example', 'https://vault.example:443', 'https://vault.example/approve', 'https://user@vault.example', 'http://vault.example', 'http://localhost:80', 'https://vault.example:0443']) {
@@ -49,7 +49,7 @@ async function openSolMarket() {
 }
 const position = (m) => m.env.vault(m.ctx.vault).sleeves[0].positions.map((p) => [p.mint, p.units, p.cost]);
 
-test('[R-I2] SOL sent straight to a sleeve wSOL account cannot count as swap delivery (opened vault)', async () => {
+test('SOL sent straight to a sleeve wSOL account cannot count as swap delivery (opened vault)', async () => {
   const m = await openSolMarket();
   const { env, ctx } = m;
   const held = position(m);
@@ -63,7 +63,7 @@ test('[R-I2] SOL sent straight to a sleeve wSOL account cannot count as swap del
   assert.deepEqual(position(m), held, 'no unit was "sold"');
 });
 
-test('[R-I2b] a compromised executor cannot fill an honest buy with the vault\'s own stranded lamports (opened vault)', async () => {
+test('a compromised executor cannot fill an honest buy with the vault\'s own stranded lamports (opened vault)', async () => {
   // Here the honest trade is a sell, whose output is the sleeve's wrapped SOL.
   const m = await openSolMarket();
   const { env, ctx } = m;
@@ -82,7 +82,7 @@ test('[R-I2b] a compromised executor cannot fill an honest buy with the vault\'s
   assert.deepEqual(position(m), []);
 });
 
-test('[R-I3] old cheap units no longer dilute new ones: one sell takes at most the per-trade cap of what the units held cost (opened vault)', async () => {
+test('old cheap units no longer dilute new ones: one sell takes at most the per-trade cap of what the units held cost (opened vault)', async () => {
   const env = await Env.create();
   const meme = await env.createMint();
   // Caps: 0.1 SOL per trade, 0.2 SOL per 24 hours.
@@ -119,8 +119,8 @@ test('[R-I3] old cheap units no longer dilute new ones: one sell takes at most t
   await env.fails(swapIxs(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, deliver: 1n }), [ctx.executor], 'WindowCap', { feePayer: ctx.executor });
 });
 
-test('[R-I4] position slots free themselves on withdrawal, and a frozen one can be forgotten; then a ninth token can be bought (opened vault)', async () => {
-  // A vault made by `open` lists at most 8 tokens, so a ninth position never arises (rereview_positions.rs);
+test('position slots free themselves on withdrawal, and a frozen one can be forgotten; then a ninth token can be bought (opened vault)', async () => {
+  // A vault made by `open` lists at most 8 tokens, so a ninth position never arises (position_properties.rs);
   // withdrawals still retire positions, and a withdrawn token can be bought again into the freed slot.
   const env = await Env.create();
   const auth = await env.keypair();
@@ -160,7 +160,7 @@ test('[R-I4] position slots free themselves on withdrawal, and a frozen one can 
   await env.fails([propose(ctx, { inputMint: tokens[2], outputMint: V.WSOL_MINT, amount: 1n })], [ctx.proposer], 'NoPosition');
 });
 
-test('[R-M3] the network label is not checked on-chain (documented): a replayed creation only mirrors the owner\'s own actions; the client refuses a mismatched label (opened vault)', async () => {
+test('the network label is not checked on-chain (documented): a replayed creation only mirrors the owner\'s own actions; the client refuses a mismatched label (opened vault)', async () => {
   // The same setup opened on two networks: the same vault address, the same passkey and creator.
   const a = await Env.create();
   const b = await Env.create();

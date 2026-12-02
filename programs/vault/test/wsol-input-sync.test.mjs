@@ -1,5 +1,4 @@
-// The second cold review (`2026-11-30-vault-review-codex-2.md`), its findings
-// reproduced as tests (fix round 4). Tags: [CX2-n].
+// A wrapped-SOL input account must also be synced when a swap finishes.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +6,7 @@ import { Env, V, approvedSwap, confirmedVault, fundSleeve, swapIxs, systemTransf
 
 // ---------------------------------------------------------------- on opened vaults
 
-test('[CX2-2] a wrapped-SOL input account must also be synced at finish (opened vault)', async () => {
+test('a wrapped-SOL input account must also be synced at finish (opened vault)', async () => {
   const env = await Env.create();
   const meme = await env.createMint({ decimals: 5 });
   const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });

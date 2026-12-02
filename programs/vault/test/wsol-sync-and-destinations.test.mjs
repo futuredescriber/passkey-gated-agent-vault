@@ -1,5 +1,6 @@
-// Reproductions of the second review's findings (vault-review-codex.md),
-// written against the program as reviewed. Tags: [CX-n] finding n.
+// Wrapped SOL that arrives unsynchronised in a swap's output account, a
+// withdrawal to an associated account whose owner field changed, and switching
+// an exit's destination.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +10,7 @@ const syncNative = (account) => ({ programAddress: V.TOKEN_PROGRAM, accounts: [{
 
 // ---------------------------------------------------------------- on opened vaults
 
-test('[CX-1] a wSOL output account with unsynchronised SOL: a route that delivers nothing fills the swap (opened vault)', async () => {
+test('a wSOL output account with unsynchronised SOL: a route that delivers nothing fills the swap (opened vault)', async () => {
   // In a vault made by `open` wrapped SOL is the output of every sell.
   const env = await Env.create();
   const meme = await env.createMint();
@@ -27,7 +28,7 @@ test('[CX-1] a wSOL output account with unsynchronised SOL: a route that deliver
   assert.equal(r.code, V.ERROR_CODE.MinOutNotMet, r.err);
 });
 
-test('[CX-3] a withdrawal refuses the destination\'s associated account once its owner field is no longer the enrolled wallet (opened vault)', async () => {
+test('a withdrawal refuses the destination\'s associated account once its owner field is no longer the enrolled wallet (opened vault)', async () => {
   const env = await Env.create();
   const ctx = await confirmedVault(env);
   const d = await env.ata(ctx.creator.address, V.WSOL_MINT);
@@ -39,7 +40,7 @@ test('[CX-3] a withdrawal refuses the destination\'s associated account once its
   assert.equal(env.balance(d), 10n);
 });
 
-test('[CX-7] while exiting, a passkey can switch the exit to another enrolled destination (opened vault)', async () => {
+test('while exiting, a passkey can switch the exit to another enrolled destination (opened vault)', async () => {
   // A vault made by `open` has one destination, the creator: the switch (message kind 10) is still signed and accepted, and can only name the creator.
   const env = await Env.create();
   const ctx = await confirmedVault(env);

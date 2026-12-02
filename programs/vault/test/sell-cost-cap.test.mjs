@@ -1,14 +1,15 @@
-// Design flaw found while building (see the report): the design says a
-// dishonest page plus a compromised agent lose "one trade at the per-trade
-// cap", but caps count only the reserve spent on buys. A sell's input is
-// limited only by what the sleeve holds, so a sell with a worthless minimum
-// can take a whole holding that was never bought under the caps (deposited,
-// or moved in), or a position built up over many capped buys.
+// Sells are limited by what the sold units cost. Caps count only the reserve
+// spent on buys, and a sell's input is otherwise limited only by what the
+// sleeve holds, so without this rule a sell with a worthless minimum could take
+// a whole holding that was never bought under the caps (deposited, or moved
+// in), or a position built up over many capped buys. That would break the
+// design's bound for a dishonest page plus a compromised agent: one trade at
+// the per-trade cap.
 //
-// Fix (builder's check question 3): each sleeve keeps its positions, the
-// units of each token it bought and what they cost in reserve. A sell may
-// only sell bought units, and the cost of the units one sell takes may not
-// exceed the per-trade cap. Tokens that were not bought cannot be sold.
+// The rule: each sleeve keeps its positions, the units of each token it bought
+// and what they cost in reserve. A sell may only sell bought units, and the
+// cost of the units one sell takes may not exceed the per-trade cap. Tokens
+// that were not bought cannot be sold.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

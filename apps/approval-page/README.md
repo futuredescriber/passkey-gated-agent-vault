@@ -300,8 +300,8 @@ id, serves both pages on `http://localhost:47811` and `:47812`, launches a
 fresh headless browser with its own temporary profile, the DevTools virtual
 authenticator and a non-UTC time zone, and never touches a browser already
 running on the machine. Every passkey tap in the tests also checks that no
-request starts between the tap and the WebAuthn call. `E2E_SCREENSHOTS=<dir>`
-and `REVIEW_SHOTS=<dir>` save phone-width screenshots.
+request starts between the tap and the WebAuthn call. `E2E_SCREENSHOTS=<dir>`,
+`LINKS_SHOTS=<dir>` and `STATES_SHOTS=<dir>` save phone-width screenshots.
 
 `open.test.mjs` uses the real kit, and opens vaults itself with the public
 TEST helper key so that it can also be a dishonest helper. `demo.test.mjs`

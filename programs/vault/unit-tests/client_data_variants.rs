@@ -1,11 +1,11 @@
-//! Real-client clientDataJSON variations (from the first review) and what the
-//! program does with each. The accepted ones are what WebAuthn Level 3's
-//! fixed serialisation (section 5.8.1.1) allows; the refused ones break it.
-//! REVIEW_GUIDE.md lists the same table.
+//! Real-client clientDataJSON variations and what the program does with each.
+//! The accepted ones are what WebAuthn Level 3's fixed serialisation (section
+//! 5.8.1.1) allows; the refused ones break it. REVIEW_GUIDE.md lists the same
+//! table.
 use crate::webauthn::*;
 
 #[test]
-fn review_browser_variations() {
+fn browser_variations() {
     let ch = [7u8; 32];
     let c = String::from_utf8(base64url_32(&ch).to_vec()).unwrap();
     let o = "https://vault.example";
@@ -31,7 +31,7 @@ fn review_browser_variations() {
     ];
     for (expected, name, json) in &cases {
         let got = check_client_data(json.as_bytes(), &ch, o.as_bytes());
-        println!("REVIEW-VARIANT {got:>5}  {name}");
+        println!("VARIANT {got:>5}  {name}");
         assert_eq!(got, *expected, "{name}");
     }
 }

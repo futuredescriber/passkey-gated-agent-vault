@@ -7,6 +7,6 @@
   "main": "src/index.js",
   "exports": { ".": "./src/index.js" },
   "files": ["src/"],
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=20.11" },
   "scripts": { "test": "node --test test/*.test.mjs" }
 }

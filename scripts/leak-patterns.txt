@@ -61,9 +61,6 @@ eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 [allow-binary]
 # Exact repository paths of images, PDFs and archives that a person has
 # checked for hidden metadata. They are still scanned byte by byte.
-# The unmodified Liberation Sans font, gzip-compressed (no name or time in
-# the header): the raw font's hinting tables contain long letter runs.
-packages/trader/assets/fonts/LiberationSans-Regular.ttf.gz
 
 [allow]
 # Public Solana program ids, sysvars and mints. Exact base58 strings of 32-88
@@ -82,8 +79,7 @@ SysvarRent111111111111111111111111111111111
 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
 EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
 SysvarC1ock11111111111111111111111111111111
-# Public token mints used by the trader's default markets and tests: JUP,
-# cbBTC, BONK, JTO, Wormhole WETH, Wormhole WBTC
+# Public token mints: JUP, cbBTC, BONK, JTO, Wormhole WETH, Wormhole WBTC
 JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN
 cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij
 DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263

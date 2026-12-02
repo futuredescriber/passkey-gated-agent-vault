@@ -1,6 +1,7 @@
-// Findings of the approval-page build (approval-page-build-report.md §3),
-// each reproduced on the program before fix round 2 and asserted fixed here.
-// Tags: [AP-n] finding n.
+// What the approval page signs: a withdrawal signs the mint's decimals,
+// starting and switching an exit are different message kinds, a passkey's
+// relying party must be its page address's host, transactions fit in 1,232
+// bytes, and the exit message names the exit in effect.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +12,7 @@ const CHROME_TAIL = ',"crossOrigin":false,"other_keys_can_be_added_here":"do not
 // ---------------------------------------------------------------- on opened vaults
 // The creator is the only destination; its passkey is the setup's one.
 
-test('[AP-2] withdraw signs the mint\'s decimals: a page told other decimals by a lying endpoint signs bytes the program refuses (opened vault)', async () => {
+test('withdraw signs the mint\'s decimals: a page told other decimals by a lying endpoint signs bytes the program refuses (opened vault)', async () => {
   const env = await Env.create();
   const ctx = await confirmedVault(env);
   const meme = await env.createMint({ decimals: 5 });
@@ -27,7 +28,7 @@ test('[AP-2] withdraw signs the mint\'s decimals: a page told other decimals by 
   await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 10n }));
 });
 
-test('[AP-3] starting an exit and switching its destination are different message kinds (opened vault)', async () => {
+test('starting an exit and switching its destination are different message kinds (opened vault)', async () => {
   const env = await Env.create();
   const ctx = await confirmedVault(env);
   const a = ctx.creator.address;
@@ -39,7 +40,7 @@ test('[AP-3] starting an exit and switching its destination are different messag
   assert.equal(env.vault(ctx.vault).exitDestination, a);
 });
 
-test('[AP-6] a passkey\'s relying party must be its page address\'s host (localhost for localhost), at activation and enrolment (opened vault)', async () => {
+test('a passkey\'s relying party must be its page address\'s host (localhost for localhost), at activation and enrolment (opened vault)', async () => {
   // A vault made by `open` enrols its passkey when the creator is confirmed.
   const env = await Env.create();
   for (const [passkey, ok] of [
@@ -57,7 +58,7 @@ test('[AP-6] a passkey\'s relying party must be its page address\'s host (localh
   }
 });
 
-test('[AP-1] with creation unsigned and passkeys activating by signing a hash, no transaction outgrows 1,232 bytes, Chrome\'s extra field included (opened vault)', async () => {
+test('with creation unsigned and passkeys activating by signing a hash, no transaction outgrows 1,232 bytes, Chrome\'s extra field included (opened vault)', async () => {
   // Opening with 8 listed tokens and a durable nonce: open.test.mjs. The confirmation signed on the
   // longest page address, with Chrome's extra field, also fits.
   const env = await Env.create();
@@ -69,7 +70,7 @@ test('[AP-1] with creation unsigned and passkeys activating by signing a hash, n
   console.log(`  confirmation, 96-character origin with Chrome's field: ${r.bytes} B`);
 });
 
-test('[AP-I1] the exit message names the exit in effect: a page misled about it signs bytes the program refuses (opened vault)', async () => {
+test('the exit message names the exit in effect: a page misled about it signs bytes the program refuses (opened vault)', async () => {
   const env = await Env.create();
   const ctx = await confirmedVault(env);
   const [a, wrong] = [ctx.creator.address, ctx.refundKey.address];

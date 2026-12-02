@@ -3,9 +3,9 @@
 
 mod layout_tests;
 mod position_tests;
-mod review_variants;
-mod rereview_positions;
-mod rereview_tails;
+mod client_data_tails;
+mod client_data_variants;
+mod position_properties;
 mod rng;
 mod token_tests;
 mod webauthn_fuzz;

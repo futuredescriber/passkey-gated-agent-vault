@@ -31,7 +31,7 @@ test('[P5][BC-Q3] the sleeve reserve must be on one side of every swap; buys abo
   await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 100_000_001n })], [ctx.proposer], 'TradeCap');
   await env.ok([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 100_000_000n })], [ctx.proposer]);
   await env.ok([cancelIx(ctx)], [ctx.proposer]);
-  // A sell needs units the sleeve bought (see flaw.test.mjs).
+  // A sell needs units the sleeve bought (see sell-cost-cap.test.mjs).
   await env.fails([propose(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, amount: 10n ** 15n })], [ctx.proposer], 'NoPosition');
   // A swap's two sleeves must be the same one, which must exist.
   await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 1n, sleeve: 1, toSleeve: 1 })], [ctx.proposer], 'InvalidInstruction');

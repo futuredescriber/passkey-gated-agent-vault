@@ -1,7 +1,7 @@
-// The verification's attack tests (spikes/vault/attack/attack.test.mjs),
-// ported to this program, plus the attacker program placed at Jupiter's
-// address. Tags: [C1] [C2] [I1]..[I9] [M1]..[M8] verification findings,
-// [INV1]..[INV9] verification invariants.
+// Attacks by a program placed in a swap's route (an attacker program at
+// Jupiter's address), and checks of the flash path, WebAuthn parsing, expiry,
+// pre-funding, transfers and native SOL. Tags: [C1] [C2] [I1]..[I9] [M1]..[M8]
+// findings and [INV1]..[INV9] invariants, as named in REVIEW_GUIDE.md.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -122,7 +122,7 @@ test('[I1] ATTACK (b\'): a third party can no longer fill an approved proposal a
   assert.equal(m.env.balance(m.atkIn), 0n);
 });
 
-test('[INV3] the flash path leaves no allowance and checks the begin/finish pairing (spike test, ported) (opened vault)', async () => {
+test('[INV3] the flash path leaves no allowance and checks the begin/finish pairing (opened vault)', async () => {
   const m = await openMarket();
   await approvedSwap(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 100n, minOut: 10n });
   const [sync, b, d, f] = buyOf(m, { deliver: 10n });
@@ -136,7 +136,7 @@ test('[INV3] the flash path leaves no allowance and checks the begin/finish pair
   await m.env.fails([sync, b], ...opt);
 });
 
-test('[I4] WebAuthn (spike tests, ported): a cross-origin frame, nested keys, other layouts, single flags are refused (opened vault)', async () => {
+test('[I4] WebAuthn: a cross-origin frame, nested keys, other layouts, single flags are refused (opened vault)', async () => {
   const m = await openMarket();
   await m.env.ok([propose(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 1n })], [m.ctx.proposer]);
   await m.env.fails(act.approve(m.ctx, { assertion: { tail: ',"crossOrigin":true,"topOrigin":"https://evil.example"}' } }), [], 'ClientDataRejected');
@@ -162,19 +162,19 @@ test('[I4][INV7] classic introspection confusion: a verified signature in anothe
   await m.env.fails([preA, preB, appr], [], 'BadPrecompile');
 });
 
-test('[I2] no unbounded expiry (spike test, ported): an approve-by in the year 292 billion is refused (opened vault)', async () => {
+test('[I2] no unbounded expiry: an approve-by in the year 292 billion is refused (opened vault)', async () => {
   const m = await openMarket();
   await m.env.fails([propose(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 1n, approveBy: 2n ** 63n - 1n })], [m.ctx.proposer], 'ProposalExpired');
 });
 
-test('[M1] griefing by pre-funding (spike test, ported): proposals have no accounts of their own; a pre-funded vault address still works (opened vault)', async () => {
+test('[M1] griefing by pre-funding: proposals have no accounts of their own; a pre-funded vault address still works (opened vault)', async () => {
   // A pre-funded vault address still opens: open.test.mjs [RF2].
   const m = await openMarket();
   await m.env.ok([propose(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 1n })], [m.ctx.proposer]);
   assert.equal(m.env.vault(m.ctx.vault).proposal.state, V.PROPOSAL_STATE.pending);
 });
 
-test('[I7] transfers only to the destination\'s associated account (spike test, ported) (opened vault)', async () => {
+test('[I7] transfers only to the destination\'s associated account (opened vault)', async () => {
   const m = await openMarket();
   await m.env.ata(m.ctx.creator.address, V.WSOL_MINT);
   const [pre, wd] = act.withdraw(m.ctx, { mint: V.WSOL_MINT, amount: 50n });
@@ -182,7 +182,7 @@ test('[I7] transfers only to the destination\'s associated account (spike test, 
   await m.env.ok([pre, wd]);
 });
 
-test('[I3] withdraw is not capped, by design, but needs the passkey and goes only to an enrolled destination (spike test, ported) (opened vault)', async () => {
+test('[I3] withdraw is not capped, by design, but needs the passkey and goes only to an enrolled destination (opened vault)', async () => {
   const m = await openMarket();
   const paid = await m.env.ata(m.ctx.creator.address, V.WSOL_MINT);
   // The proposer cannot start a withdraw at all: there is no proposal kind for it.
@@ -194,7 +194,7 @@ test('[I3] withdraw is not capped, by design, but needs the passkey and goes onl
   assert.equal(m.env.balance(paid), m.held);
 });
 
-test('[C2] native SOL at a sleeve address is reachable (spike test, ported): wrap while open, sweep while exiting (opened vault)', async () => {
+test('[C2] native SOL at a sleeve address is reachable: wrap while open, sweep while exiting (opened vault)', async () => {
   const m = await openMarket();
   await m.env.ok([I.wrapSol({ programId: PROGRAM_ID, vault: m.ctx.vault, sleeveIndex: 0 })]);
   assert.equal(m.env.balance(m.vin), m.held + 50_000_000n);

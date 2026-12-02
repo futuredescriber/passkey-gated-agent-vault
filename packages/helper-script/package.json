@@ -5,7 +5,7 @@
   "description": "Opens vaults: finds who sent the first transfer to a deposit address. No dependencies.",
   "type": "module",
   "bin": { "agent-vault-helper": "bin/helper.mjs" },
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=20.11" },
   "scripts": {
     "test": "node --test test/helper.test.mjs test/server.test.mjs",
     "test:e2e": "node --test --test-reporter=spec test/e2e.test.mjs"

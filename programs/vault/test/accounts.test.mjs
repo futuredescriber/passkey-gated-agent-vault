@@ -80,7 +80,7 @@ async function check(w, name, { ixs, at = ixs.length - 1, signers = [], feePayer
   assert.ok(before);
 }
 
-// ---- The first review's list of checks present in code but not tested (fix round 2). ----
+// ---- Checks present in code that had no test of their own. ----
 
 test('account validation: open, sweep_in, confirm_creator and close_to_source', async () => {
   const w = await openedWorld();

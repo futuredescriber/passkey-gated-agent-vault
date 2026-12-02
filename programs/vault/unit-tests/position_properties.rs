@@ -1,4 +1,4 @@
-//! Re-review property test of position accounting (scratch copy only).
+//! Property test of position accounting.
 //! Model: one sleeve, 3 mints. Real per-mint ATA balance tracked separately.
 //! Ops: buy (record_buy with adversarial units/cost), sell (check_sell then
 //! remove, as finish_swap does), withdraw (remove), sweep (remove of the
@@ -21,10 +21,10 @@ fn amt(r: &mut Rng) -> u64 {
 }
 
 #[test]
-fn rereview_position_invariants() {
+fn position_invariants() {
     let mints = [[2u8; 32], [3u8; 32], [4u8; 32]];
     let (mut sells, mut big_sells, mut ops_total) = (0u64, 0u64, 0u64);
-    // 400 seeds x 300 operations normally; VAULT_LONG_TESTS=1 runs the reviewer's 4,000 (1.2 M operations).
+    // 400 seeds x 300 operations normally; VAULT_LONG_TESTS=1 runs 4,000 (1.2 M operations).
     let seeds = if std::env::var("VAULT_LONG_TESTS").is_ok() { 4000u64 } else { 400 };
     for seed in 1..=seeds {
         let mut r = Rng::new(seed * 7919);
@@ -90,7 +90,7 @@ fn rereview_position_invariants() {
 /// Rounding drift: many tiny disposals at the worst ratio. Cost per unit only
 /// rises (owner-unfavourable for sellability, never attacker-favourable).
 #[test]
-fn rereview_rounding_drift() {
+fn rounding_drift() {
     let mut s = sleeve(50_000_000);
     let m = [9u8; 32];
     record_buy(&mut s, &m, 3_000_000, 50_000_000).unwrap();

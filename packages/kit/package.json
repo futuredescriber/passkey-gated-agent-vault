@@ -5,6 +5,6 @@
   "description": "Builds a vault's setup, shows its deposit address, and checks the opened vault. No dependencies.",
   "type": "module",
   "bin": { "agent-vault": "bin/agent-vault.mjs" },
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=20.11" },
   "scripts": { "test": "node --test test/*.test.mjs" }
 }

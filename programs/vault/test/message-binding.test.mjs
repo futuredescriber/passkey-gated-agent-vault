@@ -1,7 +1,5 @@
-// The fix-round-1 re-review's tests (vault-fix1-rereview.md), ported. RR-1,
-// RR-3, RR-4 and RR-4b were observed on the program as re-reviewed and are
-// now asserted fixed; RR-2 is a documented limitation (setup procedure in
-// REVIEW_GUIDE.md); RR-5 and RR-6 are properties that held. Tags: [RR-n].
+// Message binding: a passkey signature for one message kind, payload or
+// counter is refused as any other, and the counter moves once per success.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +9,7 @@ const I = V.instructions;
 
 // ---------------------------------------------------------------- on opened vaults
 
-test('[RR-5] message binding: a signature for one kind/payload/counter is refused as any other; counter moves once per success only (opened vault)', async () => {
+test('message binding: a signature for one kind/payload/counter is refused as any other; counter moves once per success only (opened vault)', async () => {
   const env = await Env.create();
   const ctx = await confirmedVault(env);
   await env.ata(ctx.creator.address, V.WSOL_MINT);

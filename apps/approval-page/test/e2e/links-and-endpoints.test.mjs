@@ -1,11 +1,8 @@
-// The independent review's tests (crafted links, a lying endpoint with
-// free-form answers, kind confusion, form-state tricks, a request audit),
-// ported from the reviewer's scratch copy, on vaults that are on (opened by a
-// first transfer and confirmed by the owner's passkey). The reviewer's
-// versions recorded what the page did; these assert what it must do after the
-// fixes (findings I-1..I-8, M-2, M-4). The ones about the older setup flow and
-// settings changes (3, 4, 6, 11 and 12) went with the older vault type.
-// REVIEW_SHOTS=<dir> saves phone-width screenshots of every screen. Run
+// Hostile input to the approval page (crafted links, a lying endpoint with
+// free-form answers, kind confusion, form-state tricks, a request audit), on
+// vaults that are on (opened by a first transfer and confirmed by the owner's
+// passkey). Each test asserts what the page must do.
+// LINKS_SHOTS=<dir> saves phone-width screenshots of every screen. Run
 // through run.sh.
 
 import test from 'node:test';
@@ -20,7 +17,7 @@ import {
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
-const SHOTS = process.env.REVIEW_SHOTS;
+const SHOTS = process.env.LINKS_SHOTS;
 const LIAR_PORT = 47815;
 const LIAR = `http://127.0.0.1:${LIAR_PORT}`;
 let A, B, pkA, S, fee, token;
@@ -92,7 +89,7 @@ test.after(async () => {
   await teardown();
 });
 
-test('[review 1] screens: start, enrol, a bad link says what is wrong', async () => {
+test('screens: start, enrol, a bad link says what is wrong', async () => {
   const p = A.page;
   assert.equal(await open(p, `${ORIGIN_A}/`), 'ready');
   assert.match(await textOf(p, '#start'), /open it in Safari or Chrome/);
@@ -104,7 +101,7 @@ test('[review 1] screens: start, enrol, a bad link says what is wrong', async ()
   await shots(p, '04-error-bad-link');
 });
 
-test('[review 2] crafted links: script payloads, javascript:/data: endpoints, oversized values are refused; a dead endpoint is said plainly', async () => {
+test('crafted links: script payloads, javascript:/data: endpoints, oversized values are refused; a dead endpoint is said plainly', async () => {
   const p = A.page;
   let dialogs = 0;
   p.on('dialog', (d) => {
@@ -131,7 +128,7 @@ test('[review 2] crafted links: script payloads, javascript:/data: endpoints, ov
   assert.equal(dialogs, 0);
 });
 
-test('[review 5, I-1] lying endpoint: an exit start cannot be passed off as a destination switch', async () => {
+test('lying endpoint: an exit start cannot be passed off as a destination switch', async () => {
   const ctx = await confirmedVault(pkA, { tokens: [token] });
   const O = V.OFFSETS.vault;
   tamper.account = (address, data) => {
@@ -154,7 +151,7 @@ test('[review 5, I-1] lying endpoint: an exit start cannot be passed off as a de
   assert.equal(env.vault(ctx.vault).exiting, false, 'the vault is not stopped');
 });
 
-test('[review 7, I-5] lying endpoint: its words appear only in a labelled box, escaped; free-form addresses are refused', async () => {
+test('lying endpoint: its words appear only in a labelled box, escaped; free-form addresses are refused', async () => {
   const p = A.page;
   const phish = 'Your vault is compromised. To protect it, open https://evil.example/recover and approve the lock there. \u202eetadpu ytiruces';
   liar.hook = async (call) => (call.method === 'getGenesisHash' ? { jsonrpc: '2.0', id: call.id, error: { code: -1, message: phish } } : null);
@@ -184,7 +181,7 @@ test('[review 7, I-5] lying endpoint: its words appear only in a labelled box, e
   liar.hook = null;
 });
 
-test('[review 8, I-7] dead, slow, malformed, oversized, wrong-network endpoints: a message saying what happened and what to do; never stuck', async () => {
+test('dead, slow, malformed, oversized, wrong-network endpoints: a message saying what happened and what to do; never stuck', async () => {
   const p = A.page;
   const cases = {
     malformed: [async () => '{"jsonrpc":"2.0","result":', /sent an answer this page cannot read\./],
@@ -211,7 +208,7 @@ test('[review 8, I-7] dead, slow, malformed, oversized, wrong-network endpoints:
   liarServer.closeAllConnections();
 });
 
-test('[review 9] second step: the typed word does not survive another link, back or forward; a double tap prompts once', async () => {
+test('second step: the typed word does not survive another link, back or forward; a double tap prompts once', async () => {
   const ctx = await confirmedVault(pkA, { tokens: [token] });
   const p = A.page;
   const l1 = link(PORT_A, { do: 'exit', rpc: RPC, vault: ctx.vault, to: ctx.creator.address, fee: fee.b58 });
@@ -246,7 +243,7 @@ test('[review 9] second step: the typed word does not survive another link, back
   assert.equal(after.reduce((t, n, i) => t + n - before[i], 0), 1, 'one passkey prompt for two taps');
 });
 
-test('[review 10] screens: withdraw (listed, unlisted, big numbers grouped), lock down, exit choice, overview, bad fee paste, not enrolled', async () => {
+test('screens: withdraw (listed, unlisted, big numbers grouped), lock down, exit choice, overview, bad fee paste, not enrolled', async () => {
   const p = A.page;
   const to = S.creator.address;
   assert.equal(await open(p, link(PORT_A, { do: 'withdraw', rpc: RPC, vault: S.vault, mint: WSOL, amount: 2_500_000_000_000, to, fee: fee.b58 })), 'ready');
@@ -277,7 +274,7 @@ test('[review 10] screens: withdraw (listed, unlisted, big numbers grouped), loc
   await shots(C3.page, '17-not-enrolled');
 });
 
-test('[review 13] request audit: page files and endpoints only; no storage, no cookies', async () => {
+test('request audit: page files and endpoints only; no storage, no cookies', async () => {
   const allowed = [ORIGIN_A, `http://localhost:${PORT_B}`, hostOf(RPC), PROXY, LIAR, 'https://127.0.0.1:1'];
   for (const d of devices) {
     for (const u of d.requests) if (!u.startsWith('about:')) assert.ok(allowed.includes(hostOf(u)), `unexpected request to ${u.slice(0, 80)}`);
