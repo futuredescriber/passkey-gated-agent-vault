@@ -8,17 +8,17 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 
 | Part | State |
 |---|---|
-| Vault program and client | Built. An AI review found no critical or important problems. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which **has not been reviewed** |
-| Kit and script helper | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which **has not been reviewed** |
-| Passkey pages | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which **has not been reviewed** |
+| Vault program and client | Built. An AI review found no critical or important problems. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which the whole-branch AI review below covered |
+| Kit and script helper | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which the whole-branch AI review below covered |
+| Passkey pages | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which the whole-branch AI review below covered |
 | Internet Computer helper | Built locally (`canisters/helper`). An independent AI review found 3 critical, 3 important and 3 minor problems (plus 2 regressions during the first fix round), all fixed and re-reviewed clean. Not deployed on the IC |
-| Fixes planned before a devnet test | Done in `707fdec`. Tested, but not reviewed |
-| Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again. Smaller findings are still open |
-| Review of the whole strict version, then a devnet test | Not started |
+| Fixes planned before a devnet test | Done in `707fdec`, and covered by the whole-branch AI review |
+| Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
+| AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Two of them are under "Before a devnet test" below |
+| Devnet test | Not started |
 
-These were separate AI reviews of each part, not a human security audit.
-**Nobody independent has audited this code.** Nothing is locked, and nothing
-is formally verified.
+These were AI reviews, not a human security audit. **Nobody independent has
+audited this code.** Nothing is locked, and nothing is formally verified.
 
 The three page problems could show the wrong result, but the review found no
 way for them to lose money. A slow check could replace the result, the page
@@ -33,32 +33,43 @@ later commit can change them, so run the tests again before relying on them.
 
 | Tests | Result | Commit |
 |---|---|---|
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 88 of 88 on the second run. The first run passed 87 (see below) | `ee8b635` |
-| Page unit tests, and the check that the page's copies and hash lists are up to date | 178 of 178, and passed | `ee8b635` |
-| The helper's end-to-end tests on a local validator (part 2 of the demo), run alone | 24 of 24, in 29 minutes | `ee8b635` |
-| Kit, script helper and client unit tests | 369, 32 and 23 passed | `ee8b635` |
-| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 273 passed | `ee8b635` |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 88 of 88 on the second run. The first run passed 87 (see below) | `7ee825d` |
+| Page unit tests, and the check that the page's copies and hash lists are up to date | 178 of 178, and passed | `7ee825d` |
+| The helper's end-to-end tests of `agent-vault close` (a lost passkey, a vault closed by its source wallet, and someone else sending first), run alone | 3 of 3 | `7ee825d` |
+| Kit, script helper and client unit tests | 369, 32 and 23 passed | `7ee825d` |
+| Internet Computer helper host tests (all 120 shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 7 of 7 | `7ee825d` |
+| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 24 of 24, in 30 minutes | `7ee825d` |
+| The helper's end-to-end tests on a local validator, run alone (outside the demo) | 24 of 24, in 29 minutes | `ee8b635` |
+| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 273 passed. On `7ee825d`, only its test that reads the README files ran again, and passed | `ee8b635` |
 | The main flows on a local validator | 3 passed | `ee8b635` |
 | Rust unit tests | 35 passed | `ee8b635` |
 | Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `ee8b635` |
-| Internet Computer helper host tests (all 120 shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 7 of 7 | `ee8b635` |
-| Full demo in one command (`agent-vault demo`) | Second run: part 1, 1 of 1, and part 2, 24 of 24. The first run failed one test (see below) | `ee8b635` |
 
-All of these ran on the code of `ee8b635`. The commit that added these
-results changed only documents and one code comment, and that comment was
-already in place for every run. The LiteSVM tests also check some README
-files, and ran with the final documents in place, apart from this table.
+`7ee825d` changed the kit, the pages, the shared setup cases and documents,
+but not the program or the Internet Computer helper, so the program and
+canister suites were not run again. They last ran on `ee8b635`, whose
+program and canister code is the same. The commit that added these results
+changed only this file.
 
-Two tests failed once and passed when run again, with no file changed:
+Tests that failed once and passed when run again, with no file changed:
 
-- In the first browser run, `[RR approval] apply screen: not ready; a lying
-  clock says ready; the program refuses` (an older `create_vault` screen)
-  found its button turned off. The whole suite then passed 88 of 88.
-- In the first demo, the end-to-end test `[pending] while a transfer is not
-  final, …` timed out after 90 seconds waiting for the vault to open. It
-  passed in the helper's own full run, run alone, and in the second demo.
+- On `7ee825d`, in the first browser run, `links: the page address must be
+  the passkey's, …` failed. One of its cases changes one bit of the setup's
+  refund key and expects the page to refuse the link at once. The refund key
+  is new in every run, and about half the time the changed key is still a
+  valid key. Then the page reads the network and says that the vault is not
+  open, so the test fails. The test needs fixing. The second run passed 88
+  of 88.
+- On `ee8b635`, in the first browser run, `[RR approval] apply screen: not
+  ready; a lying clock says ready; the program refuses` (an older
+  `create_vault` screen) found its button turned off. The whole suite then
+  passed 88 of 88.
+- On `ee8b635`, in the first demo, the end-to-end test `[pending] while a
+  transfer is not final, …` timed out after 90 seconds waiting for the vault
+  to open. It passed in the helper's own full run, run alone, and in the
+  second demo.
 
-Neither cause has been found. Both may depend on timing.
+The causes of the last two have not been found. Both may depend on timing.
 
 On the local validator, one opening was final 16.0 to 16.6 seconds after the
 owner sent, and the kit saw the vault open after 33.5 to 34.2 seconds. The
@@ -204,8 +215,6 @@ does them yet:
 
 Still to do:
 
-- **Review:** an independent review of the whole strict version, from where
-  it left the earlier devnet branch.
 - **Final program file:** check which helper address it contains. Never deploy
   a build that uses the public test key. No file for devnet has been built yet.
 - **The deploy notice:** `solana program deploy` prints a notice about
@@ -264,8 +273,7 @@ At least:
 
 ## What is next
 
-- an independent review of the whole strict version, and fixes for what must
-  be fixed before devnet
+- the owner decides whether to merge the strict version
 - then, if the owner approves, the devnet test with throwaway keys and free
   test SOL
 - prepare the code and docs for the first public release (after devnet)
