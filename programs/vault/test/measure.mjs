@@ -42,7 +42,7 @@ for (const n of [1, V.MAX_TOKENS_PER_SLEEVE]) {
   add(`${label}, durable nonce)`, await measureOpen(n, { durable: true }), `${openNote}; advance nonce + open`);
 }
 add(`open (${V.MAX_TOKENS_PER_SLEEVE} listed tokens, durable nonce, compute-unit price)`,
-  await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; a compute-unit limit would fit too (8 more bytes)');
+  await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; a compute-unit limit as well would not fit (open.test.mjs)');
 
 const opened = await openedVault(env);
 await env.ok([systemTransfer(env.payer.address, opened.intake, V.X)]);
@@ -83,6 +83,29 @@ add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, au
   add(`sweep (wrapped SOL, unwrap by close)${O}`, await env.ok([I.sweep({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, account: c.wsol, mint: V.WSOL_MINT, destination: c.creator.address })]));
   await env.ok([systemTransfer(env.payer.address, c.sleeve, 1_000_000_000n)]);
   add(`sweep_sol${O}`, await env.ok([I.sweepSol({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, destination: c.creator.address })]));
+}
+
+// sweep_stray, on confirmed vaults, sent by a separate fee payer. From the
+// deposit address it finds that address's bump again, about 1,500 units for
+// each try, so each row is the highest of OPENS setups.
+{
+  const mint = await env.createMint();
+  const highest = {};
+  const keep = (name, r) => { if (!highest[name] || r.cu > highest[name].cu) highest[name] = r; };
+  for (let i = 0; i < OPENS; i++) {
+    const c = await confirmedVault(env);
+    await env.ata(c.creator.address, mint);
+    const stray = async (authority, m, amount) => {
+      const account = await env.ata(authority === 'deposit' ? c.intake : c.vault, m);
+      await env.mintTo(m, account, amount);
+      return env.ok([I.sweepStray({ programId: PROGRAM_ID, vault: c.vault, setup: c.setup, authority, account, mint: m, tokenProgram: V.TOKEN_PROGRAM, sourceWallet: c.creator.address, close: true })]);
+    };
+    for (const authority of ['deposit', 'vault']) {
+      keep(`sweep_stray (${authority === 'deposit' ? 'deposit address' : 'vault address'}, token account, transfer + close)`, await stray(authority, mint, 1_000n));
+    }
+    keep('sweep_stray (deposit address, wrapped SOL, unwrap by close)', await stray('deposit', V.WSOL_MINT, 1_000_000n));
+  }
+  for (const [name, r] of Object.entries(highest)) add(name, r, `highest of ${OPENS} setups`);
 }
 
 const so = fs.statSync(PROGRAM_SO).size;

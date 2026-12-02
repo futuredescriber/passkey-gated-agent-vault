@@ -54,12 +54,13 @@ vault except through `open`'s fixed and capped costs.
 | `CYCLES_CONTRIBUTION` goes only to `CYCLES_RECIPIENT`, fixed at build time (no default; the build fails if it is unset, invalid or the helper's address). `open`'s 11th account must be exactly it, and writable. It cannot be the agent or the refund key | `limits.rs::CYCLES_RECIPIENT`, `open`, `check_setup_shape` |
 | The agent gets exactly the setup's agent fee, within its range, at the setup's own agent address | `read_setup`, `open` |
 | The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the refund key, the agent, the helper or the cycles recipient | `open` |
-| Before confirmation the vault has no destination, so nothing can leave it: `withdraw` and `exit` need a destination, sweeps need an exit, and nothing can start one | `confirm_creator`, `exit.rs`, `transfer.rs` |
+| Before confirmation the vault has no destination, so nothing can leave it: `withdraw` and `exit` need a destination, sweeps need an exit, nothing can start one, and `sweep_stray` needs a confirmed creator | `confirm_creator`, `exit.rs`, `transfer.rs`, `stray.rs` |
 | Confirming adds the creator as the only destination. It is refused if an exit or a lock down is somehow in effect | `confirm_creator` |
 | The passkey is enrolled only by confirming the creator. The removed instructions and passkey message kinds are refused | `confirm_creator`, `lib.rs` (dispatch), `message.rs` |
 | `close_to_source` works only on a confirmed vault that is not exiting, only for the creator or the refund key, which must sign, and always exits to `creator_wallet` | `exit.rs::close_to_source` |
 | The refund key has no other power: no other instruction accepts it as a signer | `exit.rs::close_to_source` |
 | `sweep_in` can only move the deposit address's SOL into its own vault's sleeve 0, and never inside a swap | `sweep_in`, `swap.rs::require_finish_next` |
+| `sweep_stray` (tag 27, anyone) works only on a confirmed vault, also while it exits or is locked down. It moves the whole balance of one token account whose owner field is this vault's deposit address or its vault address, and only to the confirmed creator's associated token account for that mint and token program. Closing pays only the creator, and unwraps classic wrapped SOL. The token program must be the mint's owner. A sleeve's accounts, the vault's data and the deposit address's SOL are never touched | `stray.rs::sweep_stray`, `token.rs::check_destination_account` |
 | The vault cannot be locked down until the creator is confirmed. Only `lock` sets `locked_down`, so this covers every state. `confirm_creator` still refuses to confirm a locked-down vault, as a backstop | `settings.rs::lock`, `confirm_creator` |
 | Settings never change: the settings-change instructions were removed, and their numbers are refused as unknown | `lib.rs` |
 
@@ -94,6 +95,14 @@ account out.
 - `wrap_sol` can still move stray SOL at the sleeve address into the
   sleeve's own wrapped-SOL account before confirmation. Nothing leaves the
   vault.
+- Tokens sent to the deposit address or the vault's address stay there
+  until the creator is confirmed. Then `sweep_stray` pays them to the
+  creator. A token the token program will not move (a transfer hook,
+  non-transferable) stays where it is, and an account holding withheld
+  transfer fees cannot be closed (sweep it again without closing). As in
+  `sweep`, the creator's token account is checked only when tokens move: a
+  call that only closes an account, or unwraps wrapped SOL, accepts any
+  address in that slot and writes nothing there.
 - The program counts the deposit address's balance, not a single transfer,
   and cannot see history. The first-sender rule is the helper's job.
 - A setup that keeps the shape rules can still break another configuration
@@ -122,8 +131,8 @@ and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 
 1. **Destinations.** Tokens leave a vault only in two ways: to a destination the owner's passkey enrolled, or as the input of a swap the owner's passkey approved. A new destination takes effect only after the vault's delay.
    - This version: the only destination is the creator, added by `confirm_creator`. No destination can be added later, so the delay never applies.
-   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination) and `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination). `config.rs::add_destination` is called only by `confirm_creator`, and by `apply_starting_config`, which then refuses any destination.
-   - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `open.test.mjs` "confirmation adds only the source wallet", "before confirmation nothing can leave"; `attack.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination).
+   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination) and `ix/stray.rs::sweep_stray` (from the deposit address or vault address, to the confirmed creator's associated account). `config.rs::add_destination` is called only by `confirm_creator`, and by `apply_starting_config`, which then refuses any destination.
+   - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `open.test.mjs` "confirmation adds only the source wallet", "before confirmation nothing can leave"; `attack.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination); `stray.test.mjs` (sleeve accounts, other vaults' accounts, every wrong destination, before confirmation).
 
 2. **Approval.** Every swap was approved by an enrolled passkey, for that exact proposal, on that passkey's enrolled page address. The first passkeys are the ones the starting configuration names (by hashes of page address and key), each enrolled only by its own signature over the configuration's hash (`activate`); any later passkey takes effect only after the delay. Which keys the configuration names is whatever the setup page wrote: the owner checks that (setup procedure below), the program cannot.
    - This version: the setup names one passkey. `confirm_creator` enrols it only with its own signature over the setup's hash and the creator (message kind 11). No passkey can be added later. What the owner must check is under "What confirmation proves" below.
@@ -326,20 +335,27 @@ durable-nonce rows include the advance instruction, which comes first.
 | 1 listed token, durable nonce | 927 |
 | 8 listed tokens, recent blockhash | 1,077 |
 | 8 listed tokens, durable nonce | 1,151 |
-| 8 listed tokens, durable nonce, compute-unit price | 1,195 |
+| 8 listed tokens, durable nonce, compute-unit price | 1,228 |
 
-These sizes were the same before and after the vault account shrank to
-2,272 bytes. In six runs of `measure.mjs` on this version, the highest
-compute use of any `open` row was 78,041 units, against the default limit
-of 200,000. That is an observation, not a proven maximum: it changes with
-how many bumps each derived address needs, in steps of 1,500 units.
+The cycles recipient, `open`'s 11th account, added 33 bytes to every row.
+In six runs of `measure.mjs` on this version, the highest compute use of
+any `open` row was 79,672 units, against the default limit of 200,000. That
+is an observation, not a proven maximum: it changes with how many bumps
+each derived address needs, in steps of 1,500 units.
 `test/results/measurements.json` holds one run, and `docs/STATUS.md` has
 the before-and-after table.
 
-Eight tokens with a durable nonce have room for a compute-unit price and a
-compute-unit limit as well (1,203 bytes, measured once outside
-`measure.mjs`). `close_to_source` is 302 bytes and 1,824 compute units with a
-separate fee payer.
+Eight tokens with a durable nonce leave room for a compute-unit price
+(1,228 bytes) or a compute-unit limit (1,224 bytes), but not both (1,236
+bytes). `open.test.mjs` checks all three. `close_to_source` is 302 bytes and
+1,821 compute units with a separate fee payer.
+
+`sweep_stray`, with a separate fee payer, is 405 bytes from the deposit
+address and 373 from the vault's address (which is then the vault account
+too). From the deposit address the program finds that address's bump again,
+about 1,500 units for each try, so its compute use varies most: the highest
+seen in six runs of 25 setups each was 22,745 units (transfer and close),
+against the default limit of 200,000.
 
 | Confirmation (`confirm_creator`) | Bytes |
 |---|---|
@@ -389,7 +405,7 @@ refund key can still close it to the source wallet.
 
 - The approval page and the desk (proposer and executor software).
 - Real phone passkeys, Safari and Firefox output (only Chromium fixtures).
-- Transfer-hook tokens (refused on entry; they cannot be swept, see promise 6).
+- Transfer-hook tokens (refused on entry; they cannot be swept, see promise 6, or moved by `sweep_stray`).
 - Pools whose prices are kept fresh off-chain (could not run on a fork).
 - Fees, priority fees and transaction landing on mainnet.
 - Reproducible build verification before making the program final.

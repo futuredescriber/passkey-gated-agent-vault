@@ -1,33 +1,40 @@
 # Cycles and helper funding
 
-Last checked against primary sources: **2026-12-01**. **Pre-release design
-notes; nothing here is deployed, and no conversion code is built.** Prices,
+Last checked against primary sources: **2026-12-01**; the contribution and
+recipient were updated on 2026-12-02. **Pre-release design notes; nothing
+here is deployed, and no conversion code is built.** Prices,
 exchange rates, subnet parameters and pool liquidity change over time—check
 every number again before committing funds or locking a canister.
 
 ## Summary
 
-- Every opened vault currently pays `CYCLES_CONTRIBUTION` (`1,000,000` lamports
-  = `0.001` SOL, a devnet placeholder) plus a capped network-fee refund (up to
-  `500,000` lamports; the helper claims `5,000` lamports) to the helper's
-  Solana address.
-- **Important constraint before locking:** the helper canister can **only** sign
-  `open` transactions for its compiled vault program id. **A locked helper
-  canister cannot spend SOL contributions accumulated at its own Solana
-  address.** Before locking either the program or the canister, the project
-  must decide whether to send contributions to a separate recipient address
-  (such as an operator wallet or a separate upgradeable converter) instead of
-  the helper's signing address. The devnet build is unchanged until that is
-  decided.
+- Every opened vault pays `CYCLES_CONTRIBUTION` (`3,000,000` lamports =
+  `0.003` SOL, a placeholder until real costs are measured) to the **cycles
+  recipient**, `open`'s 11th account. That address is fixed when the program
+  is built (`AGENT_VAULT_CYCLES_RECIPIENT`, no default), and the build fails
+  if it is the helper's address. The helper gets only a network-fee refund
+  (capped at `500,000` lamports; both helpers claim `10,000`, two network
+  fees: their own and one more for a transaction that fails).
+- **Why a separate recipient:** the helper canister can **only** sign `open`
+  transactions for its compiled vault program id, so a locked helper could
+  never spend SOL sent to its own Solana address.
+- **The recipient is meant to be a separate canister's own Solana address.
+  That canister is not built, and the route that turns its SOL into cycles
+  is undecided** (the options below are not chosen). The local tests use a
+  public TEST recipient, a placeholder address with no known key: never
+  deploy a build made with it, not even on devnet.
+- Without the contributions, the helper's address pays for failed
+  transactions from its own SOL, so it needs a small balance to start
+  (about 0.01 SOL).
 - **No conversion code and no fee on trades** are built. Trades never invoke
   the helper, so taxing trades is unnecessary and would add on-chain complexity.
 
-## Measured local numbers (`canisters/helper`, 2026-12-01)
+## Measured local numbers (`canisters/helper`, 2026-12-02)
 
 | Measurement | Value | Notes |
 |---|---|---|
-| Release Wasm size (`wasm32-unknown-unknown`, `opt-level = "z"`, LTO) | `1,632,631` bytes (~1.56 MiB) | Measured from `canisters/helper/scripts/build.sh` on 2026-12-02, on the code of `98058e0` (2,272-byte vault accounts). It was 1,632,632 at `1e56f6f` |
-| Compiled module SHA-256 (placeholder `VauLtProgram1111...`, 8-char groups) | `4cc25d79 5c8b5b4d a8511bce 812b77ec 06d2c6aa 4d4ab931 ad60fe9a 49dfca89` | Changes whenever code or `AGENT_VAULT_PROGRAM_ID` changes |
+| Release Wasm size (`wasm32-unknown-unknown`, `opt-level = "z"`, LTO) | `1,635,605` bytes (~1.56 MiB) | Measured from `canisters/helper/scripts/build.sh` on 2026-12-02, on the files of the commit that recorded it (the fee recipient build). It was 1,632,631 at `98058e0` |
+| Compiled module SHA-256 (placeholder `VauLtProgram1111...`, public TEST recipient, 8-char groups) | `7c1e6fdb 207e0c7c 0ef59166 37691eaa 7bd258fa 8089cd5f b807cd6a 3b5f8e33` | Changes whenever code, `AGENT_VAULT_PROGRAM_ID` or `AGENT_VAULT_CYCLES_RECIPIENT` changes |
 | Default cycles floor (`LimitsConfig::default().cycles_floor`) | `2T` cycles | Enforced before every outcall and threshold signature while keeping `health()` / `status()` reachable |
 
 Real IC mainnet HTTPS outcall and SOL RPC cycle burns were **not** measured on
@@ -84,10 +91,10 @@ contribution_sol >= (opening_cycles_cost_usd + idle_share_usd) / (sol_usd * (1 -
 Using the rough range above (e.g., SOL ≈ $73, 1T cycles ≈ $1.35, 6%–10%
 conversion/fee overhead):
 - At **$0.04** per opening: break-even is roughly **0.0006 SOL** (`600,000`
-  lamports)—covered by the current `0.001` SOL (`1,000,000` lamports)
+  lamports)—covered by the current `0.003` SOL (`3,000,000` lamports)
   placeholder.
 - At **$0.15** per opening: break-even is roughly **0.0022 SOL** (`2,200,000`
-  lamports)—above the current `0.001` SOL placeholder.
+  lamports)—also below the current `0.003` SOL placeholder.
 
 Real devnet/mainnet openings and retries must be measured before choosing the
 final `CYCLES_CONTRIBUTION`.
@@ -102,9 +109,8 @@ accepts ICP.
 - Prepay cycles on both the helper canister and the static-page canister, set a
   long `freezing_threshold`, and allow anyone to top up cycles.
 - Keep zero swap or bridge code inside the helper canister.
-- If contributions are directed to an operator-controlled address (decided
-  before locking), convert accumulated SOL to ICP and top up cycles manually
-  when balances justify it.
+- Whoever controls the cycles recipient converts the SOL it collects to ICP
+  and tops up cycles manually when balances justify it.
 
 ### Option B: Automated `SOL -> ckSOL -> ICP -> cycles` (separate converter canister)
 External systems involved if ever automated:
@@ -114,8 +120,8 @@ External systems involved if ever automated:
      the deposit address's full balance; smaller balances sit unswept until
      enough accumulates.
    - Leaves rent-exempt lamports (`~890,880` lamports) on the deposit address
-     (which counts toward subsequent balances). At `0.001` SOL per vault,
-     roughly 20 openings must accumulate per batch.
+     (which counts toward subsequent balances). At `0.003` SOL per vault,
+     roughly 7 openings must accumulate per batch.
    - NNS governance can change minter fees or minimums.
 2. **ckSOL/ICP liquidity venue (e.g., ICPSwap or another DEX):**
    - As of 2026-12-01, ckSOL/ICP on-chain liquidity is very thin (tens of
@@ -135,9 +141,10 @@ External systems involved if ever automated:
 
 ## Must be tested and decided before locking
 
-1. **Contribution recipient:** Decide before locking whether
-   `CYCLES_CONTRIBUTION` is sent to a separate address (operator or converter),
-   because a locked helper cannot spend SOL sent to its own address.
+1. **Contribution recipient:** `CYCLES_CONTRIBUTION` now goes to a separate,
+   build-time recipient, not to the helper. Before locking, build the
+   recipient's canister, choose the route that turns its SOL into cycles, and
+   build the program with that canister's address.
 2. **Measured cycle burn:** Measure real cycle costs on the IC for normal
    openings, retries, disagreeing providers and spam bursts, then size
    `CYCLES_CONTRIBUTION`, `cycles_floor` and reserves accordingly.

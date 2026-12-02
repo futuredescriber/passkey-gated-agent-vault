@@ -22,8 +22,9 @@ connection is needed. Each vault has one passkey, one trading sleeve and one
 payout wallet. Once the vault opens, its settings cannot change.
 **The wallet that sent first (the source wallet) is the only wallet that
 withdrawals and closing can pay**, and only after the owner's passkey confirms
-it. (At opening, the agent's fee money and the helper's costs also leave,
-and so do the inputs of approved trades.) There is no backup wallet and no
+it. (At opening, the agent's fee money, the helper's network-fee refund and
+a contribution towards running costs also leave, and so do the inputs of
+approved trades.) There is no backup wallet and no
 refund. The trading strategy stays outside this project, which is designed to
 plug into any trader. **No adapter for a specific trader exists yet.**
 
@@ -41,9 +42,9 @@ tests do these with test code. The sections below say where this matters.
 | Part | What it does | What it cannot do |
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
-| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, and `close` uses it to close a confirmed vault | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
+| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, `close` uses it to close a confirmed vault, and `sweep-stray` uses it to pay the fees of moving tokens sent to the vault's addresses | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Helper (script)** (`packages/helper-script`) | A local script that finds who sent first and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
-| **Helper (IC canister)** (`canisters/helper`) | A Rust Internet Computer canister that runs the same shared first-sender rule across multiple HTTPS RPCs and signs only tag-21 `open` transactions for its compiled program id with threshold Ed25519. Tested locally in PocketIC only; not deployed | Sign any instruction other than `open` for its compiled program, spend SOL contributions once locked, or run without cycles above its floor |
+| **Helper (IC canister)** (`canisters/helper`) | A Rust Internet Computer canister that runs the same shared first-sender rule across multiple HTTPS RPCs and signs only tag-21 `open` transactions for its compiled program id with threshold Ed25519. Tested locally in PocketIC only; not deployed | Sign any instruction other than `open` for its compiled program, or run without cycles above its floor. It receives only its network-fee refund: the contribution goes to the cycles recipient |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the full source address, and one passkey tap turns the vault on. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet |
 | **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Refund key** | A key that the kit makes for each vault. Once the vault is on, it can close it at once, which pays the source wallet | Do anything before the vault is on, choose where money goes, approve, trade or lock down |
@@ -100,9 +101,11 @@ should use different Solana connections (RPCs).
    the minimum until the vault is on. Withdrawals only go back to this wallet.
    Use one you control and have backed up, not an exchange or a wallet the
    agent can access.** The transfer covers rent, the agent's starting
-   fee money, a capped refund to the helper and a fixed contribution to the
-   helper's running costs. The rest becomes the vault's first deposit, held as
-   wrapped SOL. The limits are in the
+   fee money, a capped refund of the helper's network fees and a fixed
+   contribution towards running costs (0.003 SOL, a placeholder). The
+   contribution goes to the cycles recipient, an address fixed when the
+   program is built, not to the helper. The rest becomes the vault's first
+   deposit, held as wrapped SOL. The limits are in the
    [program's README](../programs/vault/README.md).
 4. **The sender is saved as the creator, but cannot be paid yet.** Until the
    vault is on, nothing can leave it. The program cannot check who sent first.
@@ -163,9 +166,14 @@ spend that SOL, and `close` leaves any balance on the key.
 **The source wallet can close a confirmed vault too, but no tool for that is
 built yet.** Only code such as the client library can do it.
 
-**Send SOL only.** Any other token sent to the deposit address gets stuck,
-and so does any token sent to the vault's own address: no sweep and no
-`close` moves it.
+**Send SOL only.** Tokens sent to the deposit address, or to the vault's
+own address, stay there until the passkey confirms the source wallet. Then
+anyone can call `sweep_stray`, which moves them only to the source wallet,
+and `agent-vault sweep-stray` does this for each account, with the refund key
+paying the fees. Some may still stay: tokens with a transfer hook, or that
+cannot be transferred, never move, and an account holding withheld transfer
+fees can be emptied but not closed. If the vault is never confirmed, they
+stay for good.
 
 **Later deposits use the same address, but do not enter the vault by
 themselves.** After opening, anyone can use `sweep_in` to move SOL from there
@@ -189,6 +197,7 @@ get stuck.
 | The owner turns on the vault with the wrong wallet | That wallet can take everything, now and later |
 | The source wallet is lost after the vault is on | Withdrawals and closing can only pay a wallet the owner cannot use |
 | The source wallet's key is stolen after the vault is on | The thief can take everything |
+| Tokens other than SOL are sent to the deposit address or the vault's address | They stay there until the vault is on, and for good if it never is. Then `sweep_stray` moves them to the source wallet, apart from tokens the token program will not move |
 
 The program cannot block or cap a transfer to the deposit address. That is
 why setup says to send only the minimum until the vault is on.
@@ -261,6 +270,11 @@ An earlier version of opened vaults had a backup wallet. That version was
 never deployed. The kit, pages and helpers refuse its setups with a warning
 not to send again.
 
+Saved setups and helper state from before the cycles recipient are refused
+with a clear message, and are not moved. An Internet Computer helper whose
+saved state is from before the recipient must be reinstalled, not
+upgraded.
+
 ---
 
 ## 2. Where it is meant to go (not built)
@@ -277,11 +291,14 @@ not to send again.
   could be locked so nobody can change them. A change would then mean a new
   version, with people choosing whether to move their money. Until then, the
   developers stay in control.
-- **Running costs paid by new vaults.** Each new vault already pays the helper
-  a contribution in SOL, but the Internet Computer is paid in "cycles". There
-  is no automatic way to pay for them yet. The current helper address would
-  also leave a locked helper unable to spend the contributions it receives.
-  **Both must be settled before locking.**
+- **Running costs paid by new vaults.** Each new vault already pays a
+  contribution in SOL to the cycles recipient, an address fixed when the
+  program is built and kept apart from the helper's signing address, so that
+  a locked helper is not left holding SOL it cannot spend. The recipient is
+  meant to be a separate canister's own Solana address. **That canister is
+  not built, and the route that turns its SOL into cycles is undecided.**
+  The Internet Computer is paid in "cycles", and there is no automatic way
+  to pay for them yet. **Both must be settled before locking.**
 - **Adapters for other traders.** None exist yet.
 - **Formal proofs.** After the strict version works on devnet, use Lean to prove the payout and first-sender rules. Not started.
   Proofs could not show that RPC data is true, that the first sender is the

@@ -15,7 +15,8 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Fixes planned before a devnet test | Done in `707fdec`, and covered by the whole-branch AI review |
 | Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
 | AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Three of them are under "Before a devnet test" below |
-| Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. The whole-branch AI review (`1e56f6f` to `c434da0`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix now are fixed in the commit that added this sentence, whose scoped re-review is pending |
+| Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. The whole-branch AI review (`1e56f6f` to `c434da0`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix then were fixed in `ab8a386`, which a scoped re-review found clean |
+| Fee recipient and stray tokens: `open` pays the contribution (now 0.003 SOL) to a cycles recipient fixed when the program is built, not to the helper; `sweep_stray` (tag 27) and `agent-vault sweep-stray` move tokens sent to a vault's addresses to its source wallet | Built in `876c3e9` to `9902c22`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (an Internet Computer helper test accepted either of two messages, so the check that the recipient is not the helper was never reached) was fixed in `9902c22` and checked again. **The whole-branch AI review of this build is pending** |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -32,30 +33,24 @@ the old pages.
 These are the builders' own results, on local networks or in simulations. A
 later commit can change them, so run the tests again before relying on them.
 
-All of these ran on 2026-12-02 on the files of `c434da0`, which changed only
-documents and code comments after `98058e0`. The program built from it is byte
-for byte the same as `98058e0`'s (its SHA-256 was compared), and the Internet
-Computer helper's code is unchanged.
+All of these ran on 2026-12-02 on the files of the commit that added this
+sentence ("this commit" below), whose parent is `9902c22`. It changed documents,
+one code comment and the measuring and size tests. The program built from it
+is byte for byte the same as `9902c22`'s (its SHA-256 was compared).
 
 | Tests | Result | Commit |
 |---|---|---|
-| Rust unit tests | 38 passed | `c434da0` |
-| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 228 passed | `c434da0` |
-| The main flows on a local validator | 3 passed | `c434da0` |
-| Client, kit and script helper unit tests | 23, 370 and 32 passed | `c434da0` |
-| The helper's end-to-end tests on a local validator, run alone | 24 of 24, in 31 minutes | `c434da0` |
-| Page unit tests, and the check that the page's copies and hash lists are up to date | 172 of 172, and passed | `c434da0` |
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 71 of 71, on the first run | `c434da0` |
-| Internet Computer helper host tests (the shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 8 of 8 | `c434da0` |
-| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `c434da0` |
-| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 24 of 24, in 32 minutes | `c434da0` |
-| `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens. See "Measurements" below | `c434da0` |
-
-The commit with the whole-branch review's smaller fixes (the client now refuses
-a vault whose passkey, destination, sleeve or unproven count is above 1) ran
-these again on 2026-12-02: client 24, kit 370, page unit 172 and the page
-check, LiteSVM 228, and pages in headless Chromium 71 of 71, all passed. Its
-program is byte for byte the same as `c434da0`'s (SHA-256 compared).
+| Rust unit tests | 38 passed | this commit |
+| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program and `sweep_stray` with real SPL Token, Token-2022 and associated-token-account programs | 243 passed | this commit |
+| The main flows on a local validator | 3 passed | this commit |
+| Client, kit and script helper unit tests | 25, 383 and 35 passed | this commit |
+| The helper's end-to-end tests on a local validator, run alone (includes `sweep-stray`) | 25 of 25, in 42 minutes | this commit |
+| Page unit tests, and the check that the page's copies and hash lists are up to date | 172 of 172, and passed | this commit |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 72 of 72, on the first run | this commit |
+| Internet Computer helper host tests (the shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks, the Candid interface and the cycles recipient) | 9 of 9 | this commit |
+| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | this commit |
+| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 25 of 25, in 40 minutes | this commit |
+| `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens and a compute-unit price. See "Measurements" below | this commit |
 
 The tests for the older `create_vault` vaults were removed with them, and
 each removal is recorded with its replacement test, where one was needed.
@@ -67,14 +62,15 @@ The deploy notice listed under "Before a devnet test" was seen again on the
 local validator, and the PocketIC lines listed there were seen again in the
 PocketIC suite. The other warning seen was a
 note that `cargo-build-sbf` came with the Solana tools. The helper's Wasm is
-1,632,631 bytes with a placeholder program address ([Cycles](CYCLES.md) has
-its hash).
+1,635,605 bytes with a placeholder program address and the TEST recipient
+([Cycles](CYCLES.md) has its hash).
 
 The helper's end-to-end tests cover someone else sending first, a fake deposit
 address, the removed refund and rejection being refused, opening several
 vaults at once, restarting the helper after it crashes, and `agent-vault
 close` after a lost passkey and after the source wallet closed a vault (with
-test code, because there is no tool for that). Some RPC failures are
+test code, because there is no tool for that), and `agent-vault sweep-stray`
+on a real validator. Some RPC failures are
 simulated, and the test names say which. The practice swap does not use an
 exchange or a real price.
 
@@ -89,49 +85,57 @@ end-to-end tests.**
 Compute units (CU) change between runs in steps of 1,500. The cause is
 probably the number of tries each derived address needs (`measure.mjs`), which
 depends on each run's random keys.
-So the highest value of a few runs says little on its own. "Before" is the
-program at `1e56f6f` (7,062-byte vaults), measured with this version's
-opened-vault measuring script as of `8482374`, which changed only tests (five
-runs); "after" is this version (six runs). Each
-`open` row is already the highest of 25 setups per run. The last column is
-the change once the 1,500-unit steps are taken out: every run of each row
-gave the same remainder.
+So the highest value of a few runs says little on its own. "Before" is
+`ab8a386`, the base of the fee recipient and stray-token build: its program
+is byte for byte the same as `c434da0`'s, so its column is the six runs
+measured there. "After" is this version (six runs of `npm run measure`).
+Each `open` and `sweep_stray` row is already the highest of 25 setups per
+run. The last column is the change once the 1,500-unit steps are taken out:
+every run of each row gave the same remainder.
 
-| Instruction | Bytes | Highest CU before (5 runs) | Highest CU after (6 runs) | Change, apart from the 1,500-unit steps |
-|---|---|---|---|---|
-| open (1 listed token, recent blockhash) | 853 | 62,121 | 60,443 | -178 |
-| open (1 listed token, durable nonce) | 927 | 63,771 | 65,093 | -178 |
-| open (8 listed tokens, recent blockhash) | 1,077 | 53,940 | 53,741 | -199 |
-| open (8 listed tokens, durable nonce) | 1,151 | 55,590 | 56,891 | -199 |
-| open (8 listed tokens, durable nonce, compute-unit price) | 1,195 | 57,240 | 78,041 | -199 |
-| sweep_in | 370 | 12,140 | 16,637 | -3 |
-| confirm_creator | 761 | 5,939 | 5,894 | -45 (no steps seen) |
-| close_to_source | 302 | 1,956 | 1,824 | -132 (no steps seen) |
-| record_proposal | 395 | 2,351 | 2,323 | -28 (no steps seen) |
-| cancel_proposal | 302 | 1,918 | 1,795 | -123 (no steps seen) |
-| approve | 600 | 3,261 | 3,254 | -7 (no steps seen) |
-| sync + begin_swap + one token transfer + finish_swap (buy) | 529 | 29,210 | 38,196 | -14 |
-| approve + sync + begin + route + finish in one transaction | 897 | 32,376 | 41,355 | -21 |
-| sync + begin_swap + one token transfer + finish_swap (sell) | 529 | 29,116 | 38,101 | -15 |
-| withdraw (wrapped SOL) | 805 | 14,143 | 20,130 | -13 |
-| wrap_sol | 338 | 10,562 | 16,559 | -3 |
-| lock_down | 600 | 3,134 | 3,110 | -24 (no steps seen) |
-| exit | 632 | 3,264 | 3,243 | -21 (no steps seen) |
-| exit (switch) | 632 | 3,269 | 3,248 | -21 (no steps seen) |
-| sweep (token account, transfer + close) | 405 | 12,640 | 11,001 | -139 |
-| sweep (wrapped SOL, unwrap by close) | 405 | 5,075 | 4,936 | -139 (no steps seen) |
-| sweep_sol | 305 | 4,916 | 4,784 | -132 (no steps seen) |
+| Instruction | Bytes before | Bytes after | Highest CU before (6 runs) | Highest CU after (6 runs) | Change, apart from the 1,500-unit steps |
+|---|---|---|---|---|---|
+| open (1 listed token, recent blockhash) | 853 | 886 | 60,443 | 79,672 | +1,229 (see below) |
+| open (1 listed token, durable nonce) | 927 | 960 | 65,093 | 67,822 | +1,229 (see below) |
+| open (8 listed tokens, recent blockhash) | 1,077 | 1,110 | 53,741 | 65,470 | +1,229 (see below) |
+| open (8 listed tokens, durable nonce) | 1,151 | 1,184 | 56,891 | 61,120 | +1,229 (see below) |
+| open (8 listed tokens, durable nonce, compute-unit price) | 1,195 | 1,228 | 78,041 | 61,270 | +1,229 (see below) |
+| sweep_in | 370 | 370 | 16,637 | 18,136 | -1 |
+| confirm_creator | 761 | 761 | 5,894 | 5,896 | +2 (no steps seen) |
+| close_to_source | 302 | 302 | 1,824 | 1,821 | -3 (no steps seen) |
+| record_proposal | 395 | 395 | 2,323 | 2,325 | +2 (no steps seen) |
+| cancel_proposal | 302 | 302 | 1,795 | 1,797 | +2 (no steps seen) |
+| approve | 600 | 600 | 3,254 | 3,252 | -2 (no steps seen) |
+| sync + begin_swap + one token transfer + finish_swap (buy) | 529 | 529 | 38,196 | 56,206 | +10 |
+| approve + sync + begin + route + finish in one transaction | 897 | 897 | 41,355 | 59,363 | +8 |
+| sync + begin_swap + one token transfer + finish_swap (sell) | 529 | 529 | 38,101 | 56,111 | +10 |
+| withdraw (wrapped SOL) | 805 | 805 | 20,130 | 14,140 | +10 |
+| wrap_sol | 338 | 338 | 16,559 | 10,558 | -1 |
+| lock_down | 600 | 600 | 3,110 | 3,111 | +1 (no steps seen) |
+| exit | 632 | 632 | 3,243 | 3,242 | -1 (no steps seen) |
+| exit (switch) | 632 | 632 | 3,248 | 3,247 | -1 (no steps seen) |
+| sweep (token account, transfer + close) | 405 | 405 | 11,001 | 14,014 | +13 |
+| sweep (wrapped SOL, unwrap by close) | 405 | 405 | 4,936 | 4,940 | +4 (no steps seen) |
+| sweep_sol | 305 | 305 | 4,784 | 4,783 | -1 (no steps seen) |
+| sweep_stray (deposit address, token account, transfer + close) | none | 405 | none | 22,745 | new |
+| sweep_stray (vault address, token account, transfer + close) | none | 373 | none | 15,226 | new |
+| sweep_stray (deposit address, wrapped SOL, unwrap by close) | none | 405 | none | 19,875 | new |
 
-Every transaction is the same size as before. On the 10 rows with no steps,
-7–139 fewer compute units. On the others, the remainder after the 1,500-unit
-steps fell by 3–199. The highest values rose for
-some rows only because those runs had more steps: the highest `open` in any
-run was 78,041 units (8 tokens, durable nonce and a compute-unit price),
-against the default limit of 200,000. `test/results/measurements.json` holds
-the sixth run. The program file shrank from 107,848 to 77,752 bytes, and the
-vault account from 7,062 to 2,272 bytes. The removed instructions
-(`create_vault`, `activate`, settings changes, recovery exits and
-`execute_move`) have no "after".
+Every `open` row grew by 33 bytes, the cycles recipient's account. Its
+remainder moved by +1,229, which the remainder alone cannot tell apart from
+-271. `open` now makes one more System transfer, so a rise of about 1,229
+units is the likely reading. The other rows
+are the same size, and their remainders moved by 1–13 units. The highest
+`open` in any run was 79,672 units, against the default limit of 200,000.
+The largest `open` (8 tokens, a durable nonce and a compute-unit price) is
+1,228 bytes, 4 below the limit. A compute-unit limit alone would also fit
+(1,224 bytes), but not a price and a limit together (1,236 bytes), measured
+once outside `measure.mjs`; `open.test.mjs` checks all three against the
+limit. `sweep_stray` from the deposit address
+finds that address's bump again, so it varies most: 13,745 to 22,745 units
+for the highest of each run. `test/results/measurements.json` holds the
+sixth run. The program file grew from 77,752 to 82,072 bytes. The vault
+account is still 2,272 bytes.
 
 
 ## Not tested
@@ -162,6 +166,11 @@ vault account from 7,062 to 2,272 bytes. The removed instructions
   code)
 - The program's mainnet-fork tests (`test/fork`). They read public mainnet
   data and were not run on this version, so their result is inconclusive
+- `sweep_stray` with a deployed transfer-hook program. The tests use
+  Token-2022 mints that name a hook program: since `sweep_stray` passes no
+  extra accounts, Token-2022 refuses before any hook could run
+- `sweep-stray` against public RPCs, and the recipient's canister, which is
+  not built
 
 ## Known limits
 
@@ -186,6 +195,16 @@ For 2,272 bytes at mainnet's rate on 2026-12-01 it is
 **Script helper:** if two helpers start at the same moment and find an old lock
 file, both could start. A vault can still open only once, so this could waste
 a network fee.
+
+**The helper's SOL.** Each opening repays the helper only its network-fee
+refund (10,000 lamports, two fees). The contribution goes to the cycles
+recipient, so a failed transaction costs the helper its own SOL. Its address
+needs a small balance to start (about 0.01 SOL), and can slowly drain.
+
+**Older setups and helper state from before the cycles recipient** are
+refused with a clear message, and are not moved. An Internet Computer helper
+with state version 1 cannot be upgraded to this version: it must be
+reinstalled (nothing is deployed).
 
 **Older setups and helper state.** A setup from the older backup-wallet
 version is refused everywhere, with a warning: if anything might have been
@@ -227,6 +246,14 @@ does them yet:
 - If RPC nodes disagree about what is final, it stops with an unclear result
   instead of guessing. Running it again is always the next step.
 
+**`agent-vault sweep-stray`** also has its rules in the kit's README. It
+sends nothing before the source wallet is confirmed. The refund key pays the
+fees and the rent of the source wallet's new token accounts; the tokens go
+only to the source wallet. An account that cannot be closed (withheld
+transfer fees) is emptied but left open, and tokens with a transfer hook, or
+that cannot be transferred, stay. It keeps no progress file: run it again
+after any stop, and it lists what stayed.
+
 **Money could be at risk if:**
 
 - **The first transfer comes from an exchange, or a wallet the agent can
@@ -235,7 +262,10 @@ does them yet:
   be lost. Selling limits use what the tokens cost, not what they are worth
   now, so one bad sale can lose more than the limit for one trade.
 - **Any other token is sent to the deposit address, or any token to the
-  vault's own address.** It gets stuck.
+  vault's own address.** It stays there until the vault is on, and for good
+  if it never is. After that, `sweep_stray` moves it only to the source
+  wallet, but a token the token program will not move (one with a transfer
+  hook, or non-transferable) stays.
 - **The refund key is stolen after the vault is on.** The thief can close the
   vault and stop trading for good, and spend the key's SOL. The money still
   goes only to the source wallet.
@@ -271,8 +301,25 @@ does them yet:
 
 Still to do:
 
-- **Final program file:** check which helper address it contains. Never deploy
-  a build that uses the public test key. No file for devnet has been built yet.
+- **Final program file:** check which helper and cycles recipient addresses
+  it contains. Never deploy a build that uses the public test key or the
+  public TEST recipient. A devnet build uses a new throwaway recipient,
+  whose key is kept outside the repository. No file for devnet has been
+  built yet.
+- **A build-time guard against TEST keys:** today only `build.sh` (which
+  writes only the test build folder) and the docs keep the public TEST
+  helper key and TEST recipient out of a deployable build. Add a guard that
+  refuses both in any deployable build of the program and the Internet
+  Computer helper.
+- **Merging with the helper-hardening branch:** both change
+  `canisters/helper/src/constants.rs`. Whoever merges must decide whether
+  `OPEN_FEE` (now 10,000, the refund the helper asks for) and that branch's
+  `open_tx_fee()` (the fee it pays) still mean the same thing. Any
+  compute-budget instruction added to `open`'s transaction must keep the
+  cycles recipient as the 11th account of `open` itself.
+- **Internet Computer helper state:** a canister with state version 1 (from
+  before the cycles recipient) must be reinstalled, not upgraded. Nothing is
+  deployed.
 - **The deploy notice:** `solana program deploy` prints a notice about
   recovering a buffer keypair in the local validator tests, even though they
   pass. Find out why. Never save a recovery phrase in a log.
@@ -286,8 +333,10 @@ Still to do:
   behind, which hides a later program error. Only the message is affected:
   not when `close` stops or what it sends. Fix it before devnet.
 - **A full AI review of the final code** of the program, kit, pages and
-  helpers. The reviews so far each covered one change, not all of the older
-  code, and none has covered this smaller vault as a whole.
+  helpers. The reviews so far each covered one change or one branch, not all
+  of the older code. The smaller vault's whole-branch AI review is done; **the
+  whole-branch AI review of the fee recipient and stray-token build is
+  pending.**
 
 These read-only checks were made on devnet on 2026-12-01. Nothing was
 deployed or sent. Check them again before deploying:
@@ -313,7 +362,10 @@ At least:
 - an independent human security review of the code and the whole setup
 - a fix for setups that many transactions can block, before and after
   opening, tested with hostile traffic
-- a way to recover other tokens sent to the deposit address
+- `sweep-stray` run against real token mints on devnet (it is tested only
+  on local networks)
+- the cycles recipient's canister built, its route to cycles chosen, and the
+  program built with its address, before locking
 - recovery and moving to a new vault, practised with the helper and page offline
 - a way to check that the deployed program matches this code
 - a tool that moves later deposits into a running vault
@@ -334,8 +386,11 @@ At least:
 
 - Whether deposits from other wallets should be returned
 - Whether the formal proofs must be finished before locking
-- How vault creation will pay for the Internet Computer helper, and who
-  receives each contribution. **Decide before locking**
+- How vault creation will pay for the Internet Computer helper. Each
+  contribution now goes to a cycles recipient fixed in the build, meant to
+  be a separate canister's address. That canister is not built, and the
+  route that turns its SOL into cycles, and the final amount, are
+  undecided. **Decide before locking**
 - Whether proposals should be private
 - How larger approvals could be checked separately from the page. **Decide
   before larger amounts**, and decide before locking if the program must
@@ -344,9 +399,9 @@ At least:
 
 ## What is next
 
-- an independent AI review of this smaller vault as a whole
-- the owner decides whether to merge the strict version and this smaller
-  vault
+- the whole-branch AI review of the fee recipient and stray-token build
+- the owner decides whether to merge the strict version, the smaller vault
+  and this build
 - the full AI review of the final code, before devnet
 - then, if the owner approves, the devnet test with throwaway keys and free
   test SOL

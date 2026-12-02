@@ -37,6 +37,10 @@ pub const STRAY_VAULT: u8 = 1;
 /// Accounts: vault (writable), authority (the deposit address or the vault's
 /// address), token account (writable), mint, source wallet (writable), its
 /// associated token account for the mint (writable), token program.
+/// The source wallet's token account (the sixth account) is checked only
+/// when tokens move, as in `sweep`. A call that only closes an empty account,
+/// or unwraps wrapped SOL by closing it, never writes to it, so any address
+/// is accepted there; the close still pays only the source wallet.
 /// Data: authority (u8: 0 the deposit address, 1 the vault's address) |
 /// close (u8).
 pub fn sweep_stray(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {

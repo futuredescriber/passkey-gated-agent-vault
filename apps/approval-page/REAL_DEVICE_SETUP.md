@@ -108,9 +108,10 @@ id, helper and network from steps 1 and 2.
    deposit address it shows: only the kit ever shows it. Run this on your own
    computer, not the agent's: it also saves the refund key.
 3. Send 0.06 test SOL **once** from the owner's test wallet to that address.
-   **Send SOL only: any other token gets stuck.** Wait for `agent-vault
-   status` to say `OPENED`. Not seeing a transfer proves nothing, so do not
-   send again.
+   **Send SOL only.** Any other token stays at that address until the
+   vault is on, then needs `agent-vault sweep-stray`, and some tokens can
+   never move. Wait for `agent-vault status` to say `OPENED`. Not seeing a
+   transfer proves nothing, so do not send again.
 4. `agent-vault links` now prints the `confirm` link. Open it on the phone,
    at the same page address, and type the page's endpoint. Compare **every
    character** of the wallet that sent first with the test wallet you sent

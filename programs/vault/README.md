@@ -229,6 +229,21 @@ three. The validator suite sends exactly that.
    that is not already exiting, also after a lock down. It takes no
    destination, and nothing can cancel it. The sweeps then pay only the
    creator. This is the refund key's only power.
+5. **`sweep_stray`** (anyone, tag 27; data: authority u8, 0 the deposit
+   address or 1 the vault's address | close u8) moves tokens someone sent
+   to the deposit address or to the vault's own address. Once the creator
+   is confirmed, also while exiting or locked down, it moves the whole
+   balance of one token account owned by that address to the creator's
+   associated token account for the mint and token program (anyone can
+   create it first), and with close = 1 closes the account to the creator;
+   classic wrapped SOL is unwrapped straight to it. Before confirmation it
+   is refused, and the tokens stay where they are. A token the token
+   program will not move (a transfer hook, non-transferable) stays, and an
+   account holding withheld transfer fees cannot be closed: sweep it with
+   close = 0. An empty account with close = 0 is refused. The creator's
+   token account is checked only when tokens move. It never touches the
+   sleeve's accounts, the vault's data or the deposit address's SOL.
+   `agent-vault sweep-stray` (`packages/kit`) does this for every account.
 
 Tags 22 (`refund`) and 25 (`reject_creator`) and passkey message kind 12
 were removed, and are never used again. **Nothing can take money back from
@@ -245,8 +260,8 @@ address until `confirm_creator`, which then always fails. That vault can
 never be turned on, and its money is stuck. Only the kit's setup rules
 (`packages/kit`) prevent such a setup. This is an accepted limit.
 
-The builders are `open`, `sweepIn`, `confirmCreator` and `closeToSource` in
-the client's `instructions`. `open` fits in one transaction even with eight
+The builders are `open`, `sweepIn`, `confirmCreator`, `closeToSource` and
+`sweepStray` in the client's `instructions`. `open` fits in one transaction even with eight
 listed tokens (sizes in REVIEW_GUIDE.md).
 
 ## Using the program

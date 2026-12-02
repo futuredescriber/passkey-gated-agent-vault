@@ -492,6 +492,28 @@ test('open still fits: eight listed tokens and the recipient, with a recent bloc
   assert.equal(env.account(ctx.intake), null);
 });
 
+test('the largest open still fits with a compute-unit price, or a limit, but not with both', async () => {
+  const env = await Env.create();
+  const tokens = [];
+  for (let i = 0; i < V.MAX_TOKENS_PER_SLEEVE; i++) tokens.push((await env.keypair(0)).address);
+  const budget = (kind, value) => ({ programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [], data: kind === 2 ? V.concat(V.u8(2), V.u64(BigInt(value)).subarray(0, 4)) : V.concat(V.u8(3), V.u64(value)) });
+  const PRICE = budget(3, 1_000n);
+  const LIMIT = budget(2, 200_000);
+  const openWith = async (before) => {
+    const ctx = await newSetup(env, { tokens });
+    await send(ctx, ctx.intake, V.X);
+    const nonce = await createNonce(env, ctx.helper);
+    return env.send([...before, openIx(ctx)], [], { feePayer: ctx.helper, nonce });
+  };
+  for (const [label, before] of [['a price', [PRICE]], ['a limit', [LIMIT]]]) {
+    const r = await openWith(before);
+    assert.equal(r.err, null, `${label}: ${r.err}\n${r.logs.join('\n')}`);
+    assert.ok(r.bytes <= I.MAX_TRANSACTION_BYTES, `${label}: ${r.bytes} bytes`);
+  }
+  const both = await openWith([PRICE, LIMIT]);
+  assert.ok(both.bytes > I.MAX_TRANSACTION_BYTES, `a price and a limit: ${both.bytes} bytes`);
+});
+
 // ---------------------------------------------------------------- the cycles recipient
 
 test('the contribution goes only to the recipient', async () => {

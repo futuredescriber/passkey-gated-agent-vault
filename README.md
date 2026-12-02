@@ -19,8 +19,9 @@ Pre-release and unaudited. So far it has been tested only on local networks.
   without trusting the helper. The setup page checks it again, and there one
   tap of the owner's passkey turns the vault on and confirms that wallet.
 - That wallet (the source wallet) is then the only wallet that withdrawals
-  and closing can pay. (At opening, the agent's fee money and the helper's
-  costs also leave, and so do the inputs of approved trades.)
+  and closing can pay. (At opening, the agent's fee money, the helper's
+  network-fee refund and a contribution towards running costs also leave,
+  and so do the inputs of approved trades.)
   There is no backup wallet and no refund: money sent before the vault is on
   can get stuck. A refund key, made by the kit, can only close a vault that
   is on, which pays the source wallet.
@@ -45,4 +46,7 @@ Every build of the program needs `AGENT_VAULT_HELPER`, the address of the
 only key that can open vaults, and `AGENT_VAULT_CYCLES_RECIPIENT`, the address
 `open` pays each vault's contribution to, and fails without either. The tests
 use a public test key that anyone can sign with and a public TEST recipient.
-**Never deploy a build made with either, not even on devnet.**
+**Never deploy a build made with either, not even on devnet.** The
+recipient is meant to be a separate canister's address. That canister is
+not built, and how its SOL would become cycles is undecided
+([Cycles](docs/CYCLES.md)).
