@@ -38,7 +38,7 @@ export const MIN_HELLO = 1_000_000n;
 // `activate`, `refund` and `reject_creator`).
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
-  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26,
+  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27,
 };
 
 /** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9 or 12: they were removed. */

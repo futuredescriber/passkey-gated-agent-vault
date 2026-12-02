@@ -24,8 +24,8 @@ export const WINDOW_BUCKETS = 25;
 export const X = 60_000_000n;
 /** The most the helper can be refunded for opening one vault. */
 export const HELPER_REFUND_CAP = 500_000n;
-/** Paid to the helper for every vault, on top of its refund. */
-export const CYCLES_CONTRIBUTION = 1_000_000n;
+/** Paid to the cycles recipient fixed in the program's build, for every vault. The helper gets only its refund. */
+export const CYCLES_CONTRIBUTION = 3_000_000n;
 /** Bounds of the agent's starting fee money. */
 export const MIN_AGENT_FEE = 1_000_000n;
 export const AGENT_FEE_CAP = 10_000_000n;
@@ -38,7 +38,7 @@ export const MIN_HELLO = 1_000_000n;
 // `activate`, `refund` and `reject_creator`).
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
-  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26,
+  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27,
 };
 
 /** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9 or 12: they were removed. */

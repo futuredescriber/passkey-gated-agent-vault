@@ -117,11 +117,12 @@ pub enum VaultError {
     /// The creator wallet has already been confirmed.
     CreatorConfirmed = 54,
     // Never reuse 55 (RecoveryDestination), which was removed.
-    /// The deposit address or the agent account is not the setup's, or the
-    /// cycles recipient is not the one fixed in the build.
+    /// The deposit address, the vault address named as an authority, or the
+    /// agent account is not the setup's, or the cycles recipient is not the
+    /// one fixed in the build.
     WrongSetupAccount = 56,
-    /// An opened vault cannot be locked down, or closed to its creator, until
-    /// its creator is confirmed.
+    /// An opened vault cannot be locked down, closed to its creator, or have
+    /// stray tokens swept, until its creator is confirmed.
     CreatorNotConfirmed = 57,
 }
 

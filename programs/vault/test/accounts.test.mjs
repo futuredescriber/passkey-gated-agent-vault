@@ -266,10 +266,33 @@ test('account validation: sweep, sweep_sol, wrap_sol (opened vault)', async () =
   });
 });
 
+test('account validation: sweep_stray, from the deposit address and from the vault address', async () => {
+  const w = await openedWorld();
+  const { env, ctx, other } = w;
+  for (const owner of [other.intake, other.vault]) await env.mintTo(V.USDC_MINT, await env.ata(owner, V.USDC_MINT), 7n);
+  for (const [authority, owner] of [['deposit', ctx.intake], ['vault', ctx.vault]]) {
+    const account = await env.ata(owner, V.USDC_MINT);
+    await env.mintTo(V.USDC_MINT, account, 5n);
+    const ix = I.sweepStray({ programId: PROGRAM_ID, setup: ctx.setup, authority, account, mint: V.USDC_MINT, tokenProgram: V.TOKEN_PROGRAM, sourceWallet: ctx.creator.address });
+    await check(w, `sweep_stray (${authority})`, {
+      ixs: [ix], vaultIndex: 0,
+      specific: [
+        [1, { address: authority === 'deposit' ? other.intake : other.vault }, 'WrongSetupAccount', "another vault's address as the authority"],
+        [2, { address: V.associatedTokenAddress(sleeveOf(ctx, 0), V.USDC_MINT) }, 'WrongTokenAccount', "the sleeve's account"],
+        [2, { address: V.associatedTokenAddress(authority === 'deposit' ? other.intake : other.vault, V.USDC_MINT) }, 'WrongTokenAccount', "another vault's account"],
+        [3, { address: w.meme }, 'WrongTokenAccount', 'another mint'],
+        [4, { address: other.creator.address }, 'DestinationNotEnrolled', "another vault's source wallet"],
+        [5, { address: V.associatedTokenAddress(ctx.executor.address, V.WSOL_MINT) }, 'WrongTokenAccount', "the agent's token account"],
+        [6, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'the other token program'],
+      ],
+    });
+  }
+});
+
 test('instruction data: unknown tags, empty data and trailing bytes are refused (opened vault)', async () => {
   const w = await openedWorld();
   const ix = I.wrapSol({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0 });
-  for (const data of [new Uint8Array(0), Uint8Array.of(22), Uint8Array.of(25), Uint8Array.of(27), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 1), Uint8Array.of(ix.data[0], 1)]) {
+  for (const data of [new Uint8Array(0), Uint8Array.of(22), Uint8Array.of(25), Uint8Array.of(28), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 1), Uint8Array.of(ix.data[0], 1)]) {
     const r = await w.env.send([{ ...ix, data }]);
     assert.equal(r.code, V.ERROR_CODE.InvalidInstruction, `${V.hexEncode(data)}: ${r.err}`);
   }
@@ -351,6 +374,8 @@ test('old-size vaults are refused: a 7,062-byte account at the vault address, wi
   const [, begin] = swapIxs(ctx, { ...swap, deliver: 1n });
   const finish = I.finishSwap({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: w.meme });
   const exec = [[ctx.executor], { feePayer: ctx.executor }];
+  const strayWsol = await env.ata(ctx.intake, V.WSOL_MINT);
+  await env.mintTo(V.WSOL_MINT, strayWsol, 1_000n);
   const calls = {
     'record_proposal (1)': [[propose(ctx, { ...swap, amount: 1n })], [ctx.proposer]],
     'cancel_proposal (2)': [[I.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]],
@@ -366,6 +391,7 @@ test('old-size vaults are refused: a 7,062-byte account at the vault address, wi
     'sweep_in (23)': [[I.sweepIn({ programId: PROGRAM_ID, setup: ctx.setup })], []],
     'confirm_creator (24)': [act.confirmCreator(ctx), []],
     'close_to_source (26)': [[I.closeToSource({ programId: PROGRAM_ID, authority: ctx.creator.address, vault: ctx.vault })], [ctx.creator]],
+    'sweep_stray (27)': [[I.sweepStray({ programId: PROGRAM_ID, setup: ctx.setup, authority: 'deposit', account: strayWsol, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM, sourceWallet: ctx.creator.address })], []],
   };
   const good = Uint8Array.from(env.account(ctx.vault).data);
   const lamports = env.lamports(ctx.vault);

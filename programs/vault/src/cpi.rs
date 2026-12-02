@@ -9,7 +9,9 @@
 //!   sleeve address (signed by the sleeve), and every payment out of a
 //!   deposit address (signed by it);
 //! - token `TransferChecked`, `CloseAccount`, `SyncNative`, signed by a
-//!   sleeve address;
+//!   sleeve address; and `TransferChecked`, `CloseAccount` signed by a
+//!   deposit address or a vault address, only in `sweep_stray`
+//!   (`ix/stray.rs`), which pays only the confirmed source wallet;
 //! - associated token `CreateIdempotent`, only in `open`, for sleeve 0's
 //!   wrapped-SOL account, signed by the deposit address that pays its rent.
 //!
@@ -59,6 +61,17 @@ impl IntakeSeeds {
     }
 }
 
+/// Seeds of a vault address: `["vault", setup hash, [bump]]`.
+pub struct VaultSeeds {
+    pub setup_hash: Key,
+    pub bump: [u8; 1],
+}
+impl VaultSeeds {
+    pub fn seeds(&self) -> [Seed<'_>; 3] {
+        [Seed::from(b"vault"), Seed::from(&self.setup_hash), Seed::from(&self.bump)]
+    }
+}
+
 /// Token `TransferChecked` (12): `amount` of `mint` from `from` to `to`,
 /// signed by the sleeve that owns `from`.
 #[allow(clippy::too_many_arguments)]
@@ -72,6 +85,22 @@ pub fn transfer_checked(
     amount: u64,
     decimals: u8,
 ) -> ProgramResult {
+    transfer_checked_signed(token_program, from, mint, to, sleeve, &seeds.seeds(), amount, decimals)
+}
+
+/// Token `TransferChecked` (12): `amount` of `mint` from `from` to `to`,
+/// signed by `owner`, the program address that owns `from`, with `seeds`.
+#[allow(clippy::too_many_arguments)]
+pub fn transfer_checked_signed(
+    token_program: &AccountView,
+    from: &AccountView,
+    mint: &AccountView,
+    to: &AccountView,
+    owner: &AccountView,
+    seeds: &[Seed],
+    amount: u64,
+    decimals: u8,
+) -> ProgramResult {
     let mut data = [0u8; 10];
     data[0] = 12;
     data[1..9].copy_from_slice(&amount.to_le_bytes());
@@ -80,11 +109,10 @@ pub fn transfer_checked(
         InstructionAccount::writable(from.address()),
         InstructionAccount::readonly(mint.address()),
         InstructionAccount::writable(to.address()),
-        InstructionAccount::readonly_signer(sleeve.address()),
+        InstructionAccount::readonly_signer(owner.address()),
     ];
     let ix = InstructionView { program_id: program_address(token_program), data: &data, accounts: &accounts };
-    let s = seeds.seeds();
-    invoke_signed(&ix, &[from, mint, to, sleeve], &[Signer::from(&s)])
+    invoke_signed(&ix, &[from, mint, to, owner], &[Signer::from(seeds)])
 }
 
 /// Token `CloseAccount` (9): closes `account`, sending its lamports to
@@ -97,14 +125,26 @@ pub fn close_account(
     sleeve: &AccountView,
     seeds: &SleeveSeeds,
 ) -> ProgramResult {
+    close_account_signed(token_program, account, destination, sleeve, &seeds.seeds())
+}
+
+/// Token `CloseAccount` (9): closes `account`, sending its lamports to
+/// `destination`, signed by `owner`, the program address that owns it, with
+/// `seeds`. For wrapped SOL this unwraps.
+pub fn close_account_signed(
+    token_program: &AccountView,
+    account: &AccountView,
+    destination: &AccountView,
+    owner: &AccountView,
+    seeds: &[Seed],
+) -> ProgramResult {
     let accounts = [
         InstructionAccount::writable(account.address()),
         InstructionAccount::writable(destination.address()),
-        InstructionAccount::readonly_signer(sleeve.address()),
+        InstructionAccount::readonly_signer(owner.address()),
     ];
     let ix = InstructionView { program_id: program_address(token_program), data: &[9], accounts: &accounts };
-    let s = seeds.seeds();
-    invoke_signed(&ix, &[account, destination, sleeve], &[Signer::from(&s)])
+    invoke_signed(&ix, &[account, destination, owner], &[Signer::from(seeds)])
 }
 
 /// Token `SyncNative` (17): updates a wrapped-SOL account's balance to its lamports.

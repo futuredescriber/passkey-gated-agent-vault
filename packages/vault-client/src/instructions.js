@@ -310,6 +310,36 @@ export function sweep({ programId, vault, sleeveIndex, account, mint, tokenProgr
   );
 }
 
+/** Which address owns the token account `sweepStray` empties (its data byte). */
+export const STRAY_AUTHORITY = Object.freeze({ deposit: 0, vault: 1 });
+
+/**
+ * `sweep_stray` (anyone, once the creator is confirmed): moves the whole
+ * balance of one token account owned by the vault's deposit address
+ * (`authority: 'deposit'`) or by the vault's own address (`'vault'`) to the
+ * source wallet's associated token account for that mint and token program.
+ * `close` also closes the account, so its rent goes to the source wallet;
+ * wrapped SOL is unwrapped straight to it. Whoever calls it creates that
+ * associated token account first if needed. `tokenProgram` is the one that
+ * owns the mint, so it has no default.
+ */
+export function sweepStray({ programId, vault, setup, authority, account, mint, tokenProgram, sourceWallet, close = true }) {
+  if (!Object.hasOwn(STRAY_AUTHORITY, authority ?? '')) throw new Error("sweepStray's authority is 'deposit' or 'vault'");
+  if (!tokenProgram) throw new Error("sweepStray needs the mint's token program");
+  if (!setup) throw new Error('sweepStray needs the setup');
+  const [setupVault] = setupVaultAddress(programId, setup);
+  if (vault && vault !== setupVault) throw new Error('the vault is not the setup\'s');
+  const owner = authority === 'vault' ? setupVault : intakeAddress(programId, setup)[0];
+  return ix(
+    programId,
+    [
+      rw(setupVault), ro(owner), rw(account), ro(mint), rw(sourceWallet),
+      rw(associatedTokenAddress(sourceWallet, mint, tokenProgram)), ro(tokenProgram),
+    ],
+    u8(TAG.sweepStray), u8(STRAY_AUTHORITY[authority]), u8(close ? 1 : 0),
+  );
+}
+
 export function sweepSol({ programId, vault, sleeveIndex, destination }) {
   const [sleeve] = sleeveAddress(programId, vault, sleeveIndex);
   return ix(programId, [rw(vault), rw(sleeve), rw(destination), ro(SYSTEM_PROGRAM)], u8(TAG.sweepSol), u8(sleeveIndex));

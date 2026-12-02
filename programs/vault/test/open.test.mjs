@@ -862,6 +862,14 @@ test('before confirmation nothing can leave', async () => {
   const confirmation = act.confirmCreator(ctx, { expiresIn: 600 });
   const deposit = 3_000_000n;
   await send(ctx, ctx.intake, deposit);
+  // Wrapped SOL someone sent to the deposit address's and the vault's own token accounts.
+  const strays = {};
+  for (const [authority, owner] of [['deposit', ctx.intake], ['vault', ctx.vault]]) {
+    strays[authority] = await env.ata(owner, V.WSOL_MINT);
+    await env.mintTo(V.WSOL_MINT, strays[authority], 2_000_000n);
+  }
+  const strayState = () => Object.values(strays).map((a) => [env.lamports(a), env.balance(a)]);
+  const strayBefore = strayState();
   const before = stateOf(ctx);
   const tried = new Set();
   const attempt = async (ixs, signers, code) => {
@@ -896,6 +904,12 @@ test('before confirmation nothing can leave', async () => {
         await attempt([I.sweep({ ...base, sleeveIndex: 0, account: ctx.wsol, mint: V.WSOL_MINT, destination, close })], [], 'NotExiting');
       }
       await attempt([I.sweepSol({ ...base, sleeveIndex: 0, destination })], [], 'NotExiting');
+      for (const [authority, account] of Object.entries(strays)) {
+        for (const close of [true, false]) {
+          const ix = I.sweepStray({ ...base, setup: ctx.setup, authority, account, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM, sourceWallet: destination, close });
+          await attempt([ix], [], 'CreatorNotConfirmed');
+        }
+      }
     }
     // The rest of what needs no signature.
     await attempt([I.finishSwap({ ...base, sleeveIndex: 0, ...swap })], [], 'SwapSequence');
@@ -915,6 +929,7 @@ test('before confirmation nothing can leave', async () => {
   // Every instruction was tried, with every removed number, except the one that may move SOL.
   const all = [...Object.values(V.TAG), ...REMOVED_TAGS].filter((tag) => tag !== V.TAG.sweepIn);
   assert.deepEqual([...tried].sort((a, b) => a - b), all.sort((a, b) => a - b));
+  assert.deepEqual(strayState(), strayBefore, 'the stray tokens stay');
 
   // `sweep_in` moves exactly the deposit address's SOL, and only into the vault.
   await env.ok([sweepInIx(ctx)]);

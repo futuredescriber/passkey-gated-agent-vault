@@ -210,6 +210,32 @@ test('sweep_in and confirm_creator: accounts and data in the published order', (
   assert.deepEqual(confirm.data, V.concat(V.u8(24), V.i64(approval.expiresAt), I.passkeyWire(PASSKEY), approval.clientDataJSON));
 });
 
+test('sweep_stray: accounts and data in the published order, for either address, close and token program', () => {
+  const s = SETUP();
+  const mint = V.toAddress(fill(0x44));
+  const account = key(0x99);
+  const a = (address, flags = '') => ({ address, signer: flags.includes('s'), writable: flags.includes('w') });
+  for (const [authority, owner, byte] of [['deposit', VECTOR.intake, 0], ['vault', VECTOR.vault, 1]]) {
+    for (const tokenProgram of [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM]) {
+      for (const close of [true, false]) {
+        const ix = I.sweepStray({ programId: PROGRAM, vault: VECTOR.vault, setup: s, authority, account, mint, tokenProgram, sourceWallet: CREATOR, close });
+        assert.equal(ix.programAddress, PROGRAM);
+        assert.deepEqual(ix.accounts, [
+          a(VECTOR.vault, 'w'), a(owner), a(account, 'w'), a(mint), a(CREATOR, 'w'),
+          a(V.associatedTokenAddress(CREATOR, mint, tokenProgram), 'w'), a(tokenProgram),
+        ]);
+        assert.deepEqual(ix.data, Uint8Array.of(27, byte, close ? 1 : 0));
+      }
+    }
+  }
+  const base = { programId: PROGRAM, setup: s, authority: 'deposit', account, mint, tokenProgram: V.TOKEN_PROGRAM, sourceWallet: CREATOR };
+  assert.deepEqual(I.sweepStray(base).data, Uint8Array.of(27, 0, 1), 'closes by default');
+  for (const authority of [undefined, 'sleeve', 'toString', 0]) assert.throws(() => I.sweepStray({ ...base, authority }), /'deposit' or 'vault'/);
+  assert.throws(() => I.sweepStray({ ...base, tokenProgram: undefined }), /token program/);
+  assert.throws(() => I.sweepStray({ ...base, setup: undefined }), /needs the setup/);
+  assert.throws(() => I.sweepStray({ ...base, vault: key(0x12) }), /not the setup's/);
+});
+
 test('decodeVault reads the creator fields; a vault that was not opened has no creator wallet', () => {
   const d = new Uint8Array(V.VAULT_LEN);
   d.set(V.utf8(V.VAULT_TAG));
@@ -238,7 +264,7 @@ test('the constants, tags, message kinds and errors match the program\'s source'
   assert.equal(V.DEFAULT_AGENT_FEE, 5_000_000n);
   assert.equal(V.MIN_HELLO, 1_000_000n);
 
-  const tags = { open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26 };
+  const tags = { open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27 };
   for (const [name, n] of Object.entries(tags)) {
     const rust = name.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase();
     assert.equal(V.TAG[name], n);

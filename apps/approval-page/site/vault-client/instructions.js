@@ -161,9 +161,11 @@ export function decodeSetup(bytes) {
 /**
  * `open` (helper): opens the vault of a setup whose deposit address holds at
  * least `X`. `creator` is who sent the first transfer; it is paid nothing
- * until the passkey confirms it.
+ * until the passkey confirms it. `cyclesRecipient` must be the address fixed
+ * in the program's build: it is paid `CYCLES_CONTRIBUTION`.
  */
-export function open({ programId, helper, creator, helperRefund, setup }, { check = true } = {}) {
+export function open({ programId, helper, cyclesRecipient, creator, helperRefund, setup }, { check = true } = {}) {
+  if (!cyclesRecipient) throw new Error('open needs the cycles recipient fixed in the program');
   const { proposer: agent, recovery: refundKey } = decodeConfig(setup.subarray(0, setup.length - SETUP_TAIL_LEN));
   const [vault] = setupVaultAddress(programId, setup);
   const [intake] = intakeAddress(programId, setup);
@@ -171,14 +173,15 @@ export function open({ programId, helper, creator, helperRefund, setup }, { chec
   if (check) {
     decodeSetup(setup);
     if (helper === agent || helper === refundKey) throw new Error('the helper cannot be the agent or the refund key');
+    if ([helper, agent, refundKey].includes(cyclesRecipient)) throw new Error('the cycles recipient cannot be the helper, the agent or the refund key');
     if (helperRefund < 0n || helperRefund > HELPER_REFUND_CAP) throw new Error(`the helper's refund must be 0 to ${HELPER_REFUND_CAP} lamports`);
-    if ([SYSTEM_PROGRAM, intake, vault, sleeve, refundKey, agent, helper].includes(creator)) throw new Error(`${creator} cannot be the creator`);
+    if ([SYSTEM_PROGRAM, intake, vault, sleeve, refundKey, agent, helper, cyclesRecipient].includes(creator)) throw new Error(`${creator} cannot be the creator`);
   }
   return ix(
     programId,
     [
       signer(helper, true), rw(vault), rw(intake), ro(sleeve), rw(associatedTokenAddress(sleeve, WSOL_MINT)), ro(WSOL_MINT),
-      rw(agent), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM),
+      rw(agent), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM), rw(cyclesRecipient),
     ],
     u8(TAG.open), addressBytes(creator), u64(helperRefund), setup,
   );
@@ -304,6 +307,36 @@ export function sweep({ programId, vault, sleeveIndex, account, mint, tokenProgr
       rw(associatedTokenAddress(destination, mint, tokenProgram)), ro(tokenProgram),
     ],
     u8(TAG.sweep), u8(sleeveIndex), u8(close ? 1 : 0),
+  );
+}
+
+/** Which address owns the token account `sweepStray` empties (its data byte). */
+export const STRAY_AUTHORITY = Object.freeze({ deposit: 0, vault: 1 });
+
+/**
+ * `sweep_stray` (anyone, once the creator is confirmed): moves the whole
+ * balance of one token account owned by the vault's deposit address
+ * (`authority: 'deposit'`) or by the vault's own address (`'vault'`) to the
+ * source wallet's associated token account for that mint and token program.
+ * `close` also closes the account, so its rent goes to the source wallet;
+ * wrapped SOL is unwrapped straight to it. Whoever calls it creates that
+ * associated token account first if needed. `tokenProgram` is the one that
+ * owns the mint, so it has no default.
+ */
+export function sweepStray({ programId, vault, setup, authority, account, mint, tokenProgram, sourceWallet, close = true }) {
+  if (!Object.hasOwn(STRAY_AUTHORITY, authority ?? '')) throw new Error("sweepStray's authority is 'deposit' or 'vault'");
+  if (!tokenProgram) throw new Error("sweepStray needs the mint's token program");
+  if (!setup) throw new Error('sweepStray needs the setup');
+  const [setupVault] = setupVaultAddress(programId, setup);
+  if (vault && vault !== setupVault) throw new Error('the vault is not the setup\'s');
+  const owner = authority === 'vault' ? setupVault : intakeAddress(programId, setup)[0];
+  return ix(
+    programId,
+    [
+      rw(setupVault), ro(owner), rw(account), ro(mint), rw(sourceWallet),
+      rw(associatedTokenAddress(sourceWallet, mint, tokenProgram)), ro(tokenProgram),
+    ],
+    u8(TAG.sweepStray), u8(STRAY_AUTHORITY[authority]), u8(close ? 1 : 0),
   );
 }
 

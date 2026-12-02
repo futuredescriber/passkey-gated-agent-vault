@@ -37,6 +37,7 @@ pub mod ix {
     pub mod open;
     pub mod proposal;
     pub mod settings;
+    pub mod stray;
     pub mod swap;
     pub mod transfer;
 }
@@ -67,6 +68,7 @@ pub const TAG_OPEN: u8 = 21;
 pub const TAG_SWEEP_IN: u8 = 23;
 pub const TAG_CONFIRM_CREATOR: u8 = 24;
 pub const TAG_CLOSE_TO_SOURCE: u8 = 26;
+pub const TAG_SWEEP_STRAY: u8 = 27;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
@@ -107,6 +109,7 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
         TAG_SWEEP_IN => open::sweep_in(program_id, accounts, rest),
         TAG_CONFIRM_CREATOR => open::confirm_creator(program_id, accounts, rest),
         TAG_CLOSE_TO_SOURCE => exit::close_to_source(program_id, accounts, rest),
+        TAG_SWEEP_STRAY => stray::sweep_stray(program_id, accounts, rest),
         _ => Err(VaultError::InvalidInstruction.into()),
     }
 }
