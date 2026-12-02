@@ -11,7 +11,7 @@ test('the fuzzer finds no broken invariant, and reaches every instruction', { ti
   const steps = stepsFromEnv();
   const res = await runFuzz({ seed: seedFromEnv(), steps });
   console.log(summary(res));
-  assert.equal(res.steps, steps);
+  assert.ok(res.steps >= steps, `${res.steps} steps run, ${steps} asked`);
   // Short runs (FUZZ_STEPS) may not reach every instruction; full runs must.
   if (steps >= 5_000) assert.deepEqual(res.missing, [], 'every instruction must be both accepted and refused at least once');
 });

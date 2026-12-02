@@ -250,7 +250,7 @@ class World {
     this.ataCache = new Map();
     this.bytesCache = new Map();
     this.ver = 0;
-    this.stats = { tags: {}, variants: {}, vaults: { created: 0, opened: 0, confirmed: 0, lockedDown: 0, exiting: 0, closedToSource: 0, poisoned: 0 }, checks: 0 };
+    this.stats = { tags: {}, variants: {}, vaults: { created: 0, opened: 0, confirmed: 0, lockedDown: 0, exiting: 0, closedToSource: 0, poisoned: 0 }, refusals: {}, checks: 0 };
   }
 
   // Reads go straight to LiteSVM with each address's bytes encoded once: its
@@ -360,7 +360,7 @@ class World {
     vr.strays = []; // { kind: 0|1, owner, account, mint }
     vr.stage = 'setup';
     vr.opened = false;
-    vr.m = { approval: null, consumed: new Set(), lastPasskey: null };
+    vr.m = { approval: null, lastPasskey: null };
     await this.env.fund(vr.creator.address, 5_000_000_000n);
     await this.env.fund(vr.refundKey.address, 100_000_000n);
     // The creator's token accounts exist, so payouts can land (anyone could create them).
@@ -442,7 +442,7 @@ class World {
    * `kind` is 'vault' (an instruction of the program), or 'external' (money
    * arriving from outside, which may never take anything out of a vault).
    */
-  async step(vr, label, { ixs, signers = [], feePayer = this.env.payer, mustFail = null, kind = 'vault', open = null, swapOf = null, airdrop = null }) {
+  async step(vr, label, { ixs, signers = [], feePayer = this.env.payer, mustFail = null, refusers = REFUSERS, kind = 'vault', open = null, swapOf = null, airdrop = null }) {
     const before = this.snapshot();
     let r;
     if (airdrop) {
@@ -466,6 +466,14 @@ class World {
     this.trace.push(`#${this.trace.length} v${vr?.id ?? '-'} ${label} -> ${r.ok ? 'ok' : `refused by ${refusedBy(r, ixs)}`}`);
 
     if (mustFail && r.ok) fail('(c)', `${label} succeeded but must be refused: ${mustFail}`);
+    // A refusal only tests the rule if the vault (or the passkey precompile)
+    // refused it, not the runtime, a token program or a broken test transaction.
+    if (mustFail && !r.ok) {
+      const by = refusedBy(r, ixs);
+      const who = by.split(':')[0];
+      if (!refusers.includes(who)) fail('(c)', `${label} was refused by ${by}, not by the vault, so it does not test: ${mustFail}`);
+      this.stats.refusals[who] = (this.stats.refusals[who] ?? 0) + 1;
+    }
 
     // (e) lamports are conserved across every account the fuzzer knows, apart from the network fee.
     const keys = new Set([...before.lam.keys(), ...after.lam.keys()]);
@@ -501,6 +509,8 @@ class World {
   }
 }
 
+/** Programs whose refusal of a must-fail step counts as the rule holding. */
+const REFUSERS = ['vault', 'secp256r1'];
 const PROGRAM_NAMES = { [PROGRAM_ID]: 'vault', [TOKEN_PROGRAM]: 'token', [TOKEN_2022_PROGRAM]: 'token-2022', [ATA_PROGRAM]: 'ata', [SYSTEM_PROGRAM]: 'system', [SECP256R1_PROGRAM]: 'secp256r1' };
 /**
  * Which program refused a transaction, and with what. The innermost failing
@@ -778,7 +788,11 @@ const ACTIONS = {
       return w.r.chance(0.5) ? { kind: V.MESSAGE.approve, payload: p } : { kind: V.MESSAGE.withdraw, payload };
     };
     const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.approve, payload, tamper, build: (approval) => I.approve({ programId: PROGRAM_ID, vault: vr.vault, approval }), variant });
-    const res = await passkeyStep(w, vr, 'approve', variant, ixs);
+    // (c) approve's own rules, from the model, not from the program's answer.
+    const now = BigInt(w.now());
+    const mustFail = !v.active ? 'the vault is not active' : v.lockedDown ? 'locked down' : v.exiting ? 'exiting'
+      : v.proposal.state !== V.PROPOSAL_STATE.pending ? 'no pending proposal' : now > v.proposal.approveBy ? 'the approve-by time has passed' : null;
+    const res = await passkeyStep(w, vr, 'approve', variant, ixs, { mustFail });
     if (res?.r.ok) {
       const p = w.vaultOf(vr).proposal;
       vr.m.approval = { seq: p.seq, approvedAt: BigInt(w.now()), variant };
@@ -795,6 +809,11 @@ const ACTIONS = {
     const inputMint = p.inputMint, outputMint = p.outputMint;
     const known = (m) => m === WSOL_MINT || m === w.TOK;
     if (!known(inputMint) || !known(outputMint)) return ACTIONS.cancel(w, vr);
+    // A swap only tests the rules if the sleeve holds the input; otherwise the
+    // token program refuses it first. Wrap the sleeve's SOL, or drop the proposal.
+    const input0 = w.ata(vr.sleeve, inputMint);
+    const avail = inputMint === WSOL_MINT ? (w.raw(input0) ? w.lam(input0) - w.env.rent(165) : 0n) : w.tokenAmount(input0);
+    if (avail < p.amount) return inputMint === WSOL_MINT && w.lam(vr.sleeve) > 0n ? ACTIONS.wrapSol(w, vr) : ACTIONS.cancel(w, vr);
     const variant = r.weighted([['valid', 10], ['short delivery', 2], ['not the executor', 1], ['no finish', 1], ['with approval', 2]]);
     const executor = variant === 'not the executor' ? r.pick(w.adversaries) : vr.agent;
     // Preparation: the sleeve's output account exists, and the executor holds what it will deliver.
@@ -814,19 +833,26 @@ const ACTIONS = {
       approveIxs = passkeyIxs(w, vr, { kind: V.MESSAGE.approve, payload: p.signedBytes, build: (approval) => I.approve({ programId: PROGRAM_ID, vault: vr.vault, approval }), variant: 'valid' });
       approvedHere = true;
     }
-    // (c) a swap may succeed only with a live approval from a valid passkey, used once.
+    // (c) a swap may succeed only with a live approval from a valid passkey;
+    // a used approval is tested by the replay below.
     const now = BigInt(w.now());
     const a = vr.m.approval;
     const live = approvedHere
       ? !v.lockedDown && !v.exiting && now <= p.approveBy
-      : a && a.seq === p.seq && p.state === V.PROPOSAL_STATE.approved && !vr.m.consumed.has(p.seq) && now <= a.approvedAt + v.executionWindow;
+      : a && a.seq === p.seq && p.state === V.PROPOSAL_STATE.approved && now <= a.approvedAt + v.executionWindow;
     const mustFail = variant === 'not the executor' ? 'only the executor swaps' : variant === 'short delivery' ? 'below the approved minimum'
       : variant === 'no finish' ? 'begin_swap without finish_swap' : !live ? 'no live approval from a valid passkey' : null;
     const swapOf = { input: inputMint === WSOL_MINT ? 'lamports' : inputMint, output: outputMint === WSOL_MINT ? 'lamports' : outputMint, amount: p.amount, minOut: p.minOut };
     const res = await w.step(vr, `swap/${variant}/${inputMint === WSOL_MINT ? 'buy' : 'sell'}`, { ixs: [...approveIxs, ...sync, begin, ...route, ...finish], signers: [executor], mustFail, swapOf });
     if (res.r.ok) {
-      vr.m.consumed.add(p.seq);
       vr.m.approval = null;
+      // Replay: the same swap again (a slightly larger delivery, so the
+      // transaction differs) without a new approval must be refused by the vault.
+      if (r.chance(0.35) && finish.length) {
+        const again = deliver + 1n;
+        if (w.tokenAmount(executorOut) < again) await w.mintTo(outputMint, executorOut, again + 10_000_000n);
+        await w.step(vr, `swap/replay/${inputMint === WSOL_MINT ? 'buy' : 'sell'}`, { ixs: [...sync, begin, tokenTransfer(executorOut, output, executor.address, again), ...finish], signers: [executor], mustFail: 'the approval was used by the swap before', swapOf });
+      }
     }
   },
 
@@ -1021,7 +1047,7 @@ export function summary(res) {
   const tags = Object.entries(res.stats.tags).sort().map(([k, t]) => `${k} ${t.ok}/${t.tries}`).join(', ');
   return `seed ${res.seed}: ${res.steps} steps in ${res.seconds.toFixed(1)} s, ${res.stats.checks} vault checks, 0 violations\n` +
     `vaults: ${s(res.stats.vaults)}\ninstructions (ok/tries): ${tags}\n` +
-    (res.missing.length ? `not both accepted and refused at least once: ${res.missing.join(', ')}` : 'all 16 instructions were both accepted and refused');
+    (res.missing.length ? `not both accepted and refused at least once: ${res.missing.join(', ')}` : `all ${Object.keys(TAG).length} instructions were both accepted and refused`);
 }
 
 export function seedFromEnv() {

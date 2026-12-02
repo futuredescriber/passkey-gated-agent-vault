@@ -88,7 +88,7 @@ There are no admin calls.
   daily signing attempts (`max_openings_per_day`, charged right before each
   `sign_with_schnorr`) are capped; `cycles_floor` is enforced before every
   outcall and every threshold signature.
-- **Consensus-safe response transforms:** replicated HTTPS outcalls strip HTTP
+- **Response transforms for consensus:** replicated HTTPS outcalls strip HTTP
   headers and normalize fast-moving Solana fields conservatively in
   `transform_http_response` (stripping `context` on `getBalance` and
   `follow_transaction`'s `getMultipleAccounts`, flooring `slot`/`blockHeight`

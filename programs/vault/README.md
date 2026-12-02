@@ -124,8 +124,8 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    expired, too far ahead, from the wrong key, page or relying party,
    without user verification, for a stale or future counter or another
    network, with a tampered payload, replayed, or without its precompile
-   instruction. It also covers swaps that deliver too little or skip
-   `finish_swap`, opens by someone other than the helper, to another
+   instruction. It also covers swaps that deliver too little, skip
+   `finish_swap` or replay a finished swap without a new approval, opens by someone other than the helper, to another
    recipient or with too large a refund, a helper that names the wrong
    creator, and tokens and SOL sent to the vault's addresses. After every
    step it checks, for every vault:
@@ -137,8 +137,13 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
      (lamports and each token), apart from the approved input of an approved
      swap, which must return at least its minimum. No adversary gains anything;
    - (c) a swap or withdrawal succeeds only with a valid, unexpired passkey
-     approval, used once (the action counter moves by exactly one), and no
-     adversarial variant ever succeeds;
+     approval, used once (the action counter moves by exactly one, and a
+     finished swap replayed without a new approval is refused); `approve`
+     succeeds only while a proposal is pending and before its approve-by
+     time, on an active vault that is not locked down or exiting. No
+     adversarial variant ever succeeds, and each must-fail step has to be
+     refused by the vault or the passkey precompile, not by the runtime or
+     a token program, or the run fails;
    - (d) the settings `open` fixes, and the passkey and destination
      `confirm_creator` fixes, never change;
    - (e) lock down, exit and confirmation never go back; the vault account is
