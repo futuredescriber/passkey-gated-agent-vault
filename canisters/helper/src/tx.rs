@@ -1,12 +1,16 @@
 //! Builds Solana `open` instructions and legacy transactions.
 //!
 //! Security boundary: `OpenMessage` has a private `bytes` field and can ONLY be
-//! constructed for `COMPILED_PROGRAM_ID` with tag 21 (`open`). The canister's
-//! threshold Ed25519 signing helper accepts only `&OpenMessage`, so the
-//! canister can never sign any other instruction or any other program.
+//! constructed for `COMPILED_PROGRAM_ID` with tag 21 (`open`), optionally
+//! preceded by a capped `ComputeBudget::SetComputeUnitPrice` instruction. The
+//! canister's threshold Ed25519 signing helper accepts only `&OpenMessage`, so
+//! the canister can never sign any other instruction or any other program.
 
 use crate::constants::*;
 use crate::setup::ParsedSetup;
+
+/// ComputeBudget instruction tag for `SetComputeUnitPrice(u64)`.
+const COMPUTE_BUDGET_SET_UNIT_PRICE_TAG: u8 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountMeta {
@@ -23,10 +27,23 @@ pub struct Instruction {
 }
 
 /// An unsigned Solana legacy transaction message that is guaranteed to contain
-/// solely one `open` instruction targeting `COMPILED_PROGRAM_ID`.
+/// solely one `open` instruction targeting `COMPILED_PROGRAM_ID` (and, when
+/// `priority_fee_micro_lamports > 0`, one capped `SetComputeUnitPrice`
+/// instruction targeting `ComputeBudget111111111111111111111111111111`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenMessage {
     bytes: Vec<u8>,
+}
+
+fn build_compute_unit_price_instruction(micro_lamports: u64) -> Instruction {
+    let mut data = Vec::with_capacity(9);
+    data.push(COMPUTE_BUDGET_SET_UNIT_PRICE_TAG);
+    data.extend_from_slice(&micro_lamports.to_le_bytes());
+    Instruction {
+        program_id: compute_budget_program(),
+        accounts: Vec::new(),
+        data,
+    }
 }
 
 impl OpenMessage {
@@ -37,11 +54,33 @@ impl OpenMessage {
         helper_refund: u64,
         blockhash: [u8; 32],
     ) -> Result<Self, String> {
+        Self::build_with_priority_fee(setup, creator, helper_refund, blockhash, 0)
+    }
+
+    /// Builds a legacy transaction message containing `open` for `COMPILED_PROGRAM_ID`,
+    /// optionally preceded by a capped `ComputeBudget::SetComputeUnitPrice` instruction.
+    /// When `priority_fee_micro_lamports == 0`, output is byte-for-byte identical to the
+    /// 1-instruction `open` message.
+    pub fn build_with_priority_fee(
+        setup: &ParsedSetup,
+        creator: [u8; 32],
+        helper_refund: u64,
+        blockhash: [u8; 32],
+        priority_fee_micro_lamports: u64,
+    ) -> Result<Self, String> {
         if setup.program_id != COMPILED_PROGRAM_ID {
             return Err("setup program id does not match compiled program id".to_string());
         }
-        let ix = build_open_instruction(setup, creator, helper_refund)?;
-        let bytes = serialize_legacy_message(&setup.helper, &[ix], &blockhash)?;
+        if priority_fee_micro_lamports > MAX_PRIORITY_FEE_MICRO_LAMPORTS {
+            return Err("priority fee exceeds ceiling".to_string());
+        }
+        let open_ix = build_open_instruction(setup, creator, helper_refund)?;
+        let bytes = if priority_fee_micro_lamports == 0 {
+            serialize_legacy_message(&setup.helper, &[open_ix], &blockhash)?
+        } else {
+            let cb_ix = build_compute_unit_price_instruction(priority_fee_micro_lamports);
+            serialize_legacy_message(&setup.helper, &[cb_ix, open_ix], &blockhash)?
+        };
         let total_len = 1 + 64 + bytes.len();
         if total_len > MAX_TRANSACTION_BYTES {
             return Err(format!(

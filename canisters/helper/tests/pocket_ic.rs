@@ -29,6 +29,7 @@ use std::time::Duration;
 
 const RPC_A: &str = "https://rpc-a.example";
 const RPC_B: &str = "https://rpc-b.example";
+const RPC_C: &str = "https://rpc-c.example";
 
 fn load_wasm() -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -239,9 +240,11 @@ struct MockProviderState {
     txs: BTreeMap<String, Value>,
     blocks: BTreeMap<u64, Vec<String>>,
     balances: BTreeMap<String, u64>,
+    fail_all: bool,
     fail_send: bool,
     sent_txs: Vec<Vec<u8>>,
     http_calls: usize,
+    method_calls: BTreeMap<String, usize>,
 }
 
 impl MockProviderState {
@@ -287,6 +290,13 @@ impl MockProviderState {
         self.http_calls += 1;
         let req: Value = serde_json::from_slice(body).expect("valid JSON-RPC request");
         let method = req["method"].as_str().unwrap();
+        *self.method_calls.entry(method.to_string()).or_insert(0) += 1;
+        if self.fail_all {
+            return CanisterHttpResponse::CanisterHttpReject(CanisterHttpReject {
+                reject_code: 2,
+                message: "simulated RPC outage".to_string(),
+            });
+        }
         let params = req["params"].as_array().unwrap();
 
         let result = match method {
@@ -486,19 +496,36 @@ fn query_health(pic: &PocketIc, canister: Principal) -> HealthReport {
     decode_one(&bytes).unwrap()
 }
 
-fn install_helper(pic: &PocketIc, limits: Option<LimitsConfig>, cycles: u128) -> Principal {
+fn install_helper_with_rpcs(
+    pic: &PocketIc,
+    rpc_urls: Vec<String>,
+    min_agree: Option<u32>,
+    limits: Option<LimitsConfig>,
+    cycles: u128,
+) -> Principal {
     let app_subnet = pic.topology().get_app_subnets()[0];
     let canister = pic.create_canister_on_subnet(None, None, app_subnet);
     pic.add_cycles(canister, cycles);
     let init_args = InitArgs {
         network: DEVNET_GENESIS.to_string(),
-        rpc_urls: vec![RPC_A.to_string(), RPC_B.to_string()],
+        rpc_urls,
+        min_agree,
         history_from: 50,
         key_name: "test_key_1".to_string(),
         limits,
     };
     pic.install_canister(canister, load_wasm(), encode_one(init_args).unwrap(), None);
     canister
+}
+
+fn install_helper(pic: &PocketIc, limits: Option<LimitsConfig>, cycles: u128) -> Principal {
+    install_helper_with_rpcs(
+        pic,
+        vec![RPC_A.to_string(), RPC_B.to_string()],
+        None,
+        limits,
+        cycles,
+    )
 }
 
 /// Initializes the cached threshold Ed25519 helper pubkey by sending a tiny invalid probe
@@ -990,6 +1017,7 @@ fn cycles_floor_stops_new_work_until_topped_up() {
     let init_args = InitArgs {
         network: DEVNET_GENESIS.to_string(),
         rpc_urls: vec![RPC_A.to_string(), RPC_B.to_string()],
+        min_agree: None,
         history_from: 50,
         key_name: "test_key_1".to_string(),
         limits: Some(limits),
@@ -1078,4 +1106,252 @@ fn daily_signing_cap_and_live_rent_check_prevent_cycles_drain() {
     let blocked = call_poke_open(&pic, canister, &cluster, s1_bytes);
     assert_eq!(blocked.state, "busy");
     assert!(blocked.reason.as_deref().unwrap_or("").contains("daily opening limit"));
+}
+
+#[test]
+fn dust_flooded_address_below_x_short_circuits_without_fetching_history() {
+    let pic = new_pic();
+    let cluster = new_cluster();
+    let canister = install_helper(&pic, None, 20_000_000_000_000);
+    let helper_pk = init_and_get_helper_pk(&pic, canister, &cluster);
+
+    let setup_bytes = make_setup(0x91);
+    let parsed = parse_setup(&setup_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    let dep = parsed.deposit_str();
+    let sender = encode_address(&[0x33; 32]);
+    let dust_sig = "SigDustxx1111111111111111111111111111111111111111111111111111111111111111111111111111111";
+
+    // Deposit holds only 5,000 lamports (< X) despite having transaction history.
+    {
+        let mut g = cluster.lock().unwrap();
+        for p in g.values_mut() {
+            p.set_deposit(&dep, 5_000);
+            p.sig_pages.insert(
+                dep.clone(),
+                vec![vec![json!({
+                    "signature": dust_sig,
+                    "slot": 100,
+                    "err": null,
+                    "confirmationStatus": "finalized",
+                })]],
+            );
+            p.txs.insert(
+                dust_sig.to_string(),
+                rpc_tx_transfer(dust_sig, 100, Some(0), &sender, &dep, 5_000, 0, 5_000),
+            );
+        }
+    }
+
+    let r = call_poke_open(&pic, canister, &cluster, setup_bytes);
+    assert_eq!(r.state, "none");
+    assert!(r.reason.as_deref().unwrap_or("").contains("no single ordinary transfer"));
+
+    // Must short-circuit after getGenesisHash + getMultipleAccounts (zero history/rent outcalls).
+    let g = cluster.lock().unwrap();
+    for url in [RPC_A, RPC_B] {
+        let p = &g[url];
+        assert_eq!(p.method_calls.get("getGenesisHash").copied().unwrap_or(0), 1);
+        assert_eq!(p.method_calls.get("getMultipleAccounts").copied().unwrap_or(0), 1);
+        assert_eq!(p.method_calls.get("getSignaturesForAddress").copied().unwrap_or(0), 0);
+        assert_eq!(p.method_calls.get("getTransaction").copied().unwrap_or(0), 0);
+        assert_eq!(p.method_calls.get("getFirstAvailableBlock").copied().unwrap_or(0), 0);
+        assert_eq!(p.method_calls.get("getMinimumBalanceForRentExemption").copied().unwrap_or(0), 0);
+    }
+}
+
+#[test]
+fn fresh_poke_open_skips_duplicate_history_read_and_idle_timer_stays_silent() {
+    let pic = new_pic();
+    let cluster = new_cluster();
+    let canister = install_helper(&pic, None, 20_000_000_000_000);
+    let helper_pk = init_and_get_helper_pk(&pic, canister, &cluster);
+
+    let setup_bytes = make_setup(0x92);
+    let parsed = parse_setup(&setup_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    let creator_bytes = [0x33u8; 32];
+    let creator_str = encode_address(&creator_bytes);
+    let sig = "SigNoDupx1111111111111111111111111111111111111111111111111111111111111111111111111111111";
+    seed_normal_deposit(&cluster, &parsed, &creator_str, sig);
+
+    assert_eq!(call_poke_open(&pic, canister, &cluster, setup_bytes).state, "queued");
+    let sig_calls_after_poke: usize = cluster
+        .lock()
+        .unwrap()
+        .values()
+        .map(|p| p.method_calls.get("getSignaturesForAddress").copied().unwrap_or(0))
+        .sum();
+    let tx_calls_after_poke: usize = cluster
+        .lock()
+        .unwrap()
+        .values()
+        .map(|p| p.method_calls.get("getTransaction").copied().unwrap_or(0))
+        .sum();
+    assert_eq!(sig_calls_after_poke, 4); // 2 RPCs * (1 page + 1 empty terminating page)
+    assert_eq!(tx_calls_after_poke, 2); // 1 per RPC
+
+    // Worker fires on demand and signs without re-running getSignaturesForAddress / getTransaction!
+    pic.advance_time(Duration::from_secs(3));
+    pump_http(&pic, &cluster, 60);
+    assert_eq!(query_status(&pic, canister, &parsed.deposit_str()).state, "sent");
+
+    let sig_calls_after_send: usize = cluster
+        .lock()
+        .unwrap()
+        .values()
+        .map(|p| p.method_calls.get("getSignaturesForAddress").copied().unwrap_or(0))
+        .sum();
+    let tx_calls_after_send: usize = cluster
+        .lock()
+        .unwrap()
+        .values()
+        .map(|p| p.method_calls.get("getTransaction").copied().unwrap_or(0))
+        .sum();
+    assert_eq!(sig_calls_after_send, sig_calls_after_poke, "must not duplicate history read");
+    assert_eq!(tx_calls_after_send, tx_calls_after_poke, "must not duplicate getTransaction");
+
+    // Land the vault -> `done`.
+    let vault_bytes = build_opened_vault_bytes(&parsed, creator_bytes);
+    {
+        let mut g = cluster.lock().unwrap();
+        for p in g.values_mut() {
+            p.set_vault(&parsed.vault_str(), &vault_bytes);
+        }
+    }
+    pic.advance_time(Duration::from_secs(5));
+    pump_http(&pic, &cluster, 60);
+    assert_eq!(query_status(&pic, canister, &parsed.deposit_str()).state, "done");
+
+    // Once idle (no queued/sent items), advancing time by 120s must trigger zero HTTP calls
+    // and zero timer activity!
+    let calls_before_idle: usize = cluster.lock().unwrap().values().map(|p| p.http_calls).sum();
+    let cycles_before_idle = pic.cycle_balance(canister);
+    for _ in 0..12 {
+        pic.advance_time(Duration::from_secs(10));
+        pic.tick();
+        assert!(pic.get_canister_http().is_empty(), "idle canister must not issue HTTP calls");
+    }
+    let calls_after_idle: usize = cluster.lock().unwrap().values().map(|p| p.http_calls).sum();
+    assert_eq!(calls_after_idle, calls_before_idle);
+    // Idle cycle balance should not lose self-call timer fees (allow tiny memory/compute idle drift).
+    let cycles_after_idle = pic.cycle_balance(canister);
+    assert!(
+        cycles_before_idle.saturating_sub(cycles_after_idle) < 1_000_000_000,
+        "idle canister burned unexpected cycles: {} -> {}",
+        cycles_before_idle,
+        cycles_after_idle
+    );
+}
+
+#[test]
+fn k_of_n_quorum_tolerates_dead_or_disagreeing_rpc_and_fails_closed_without_quorum() {
+    let pic = new_pic();
+    let mut map = BTreeMap::new();
+    map.insert(RPC_A.to_string(), MockProviderState::new_devnet());
+    map.insert(RPC_B.to_string(), MockProviderState::new_devnet());
+    map.insert(RPC_C.to_string(), MockProviderState::new_devnet());
+    let cluster: MockCluster = Arc::new(Mutex::new(map));
+
+    let canister = install_helper_with_rpcs(
+        &pic,
+        vec![RPC_A.to_string(), RPC_B.to_string(), RPC_C.to_string()],
+        Some(2), // 2-of-3 quorum
+        None,
+        30_000_000_000_000,
+    );
+    let helper_pk = init_and_get_helper_pk(&pic, canister, &cluster);
+
+    // 1. RPC_A is completely dead (HTTP outage); RPC_B and RPC_C agree -> opens and completes!
+    let s1_bytes = make_setup(0x93);
+    let s1 = parse_setup(&s1_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    let creator_bytes = [0x33u8; 32];
+    let creator_str = encode_address(&creator_bytes);
+    let sig1 = "SigQuorax1111111111111111111111111111111111111111111111111111111111111111111111111111111";
+    seed_normal_deposit(&cluster, &s1, &creator_str, sig1);
+    cluster.lock().unwrap().get_mut(RPC_A).unwrap().fail_all = true;
+
+    let r1 = call_poke_open(&pic, canister, &cluster, s1_bytes);
+    assert_eq!(r1.state, "queued", "2-of-3 quorum must survive 1 dead RPC: {r1:?}");
+    pic.advance_time(Duration::from_secs(3));
+    pump_http(&pic, &cluster, 80);
+    assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "sent");
+
+    let v1 = build_opened_vault_bytes(&s1, creator_bytes);
+    {
+        let mut g = cluster.lock().unwrap();
+        g.get_mut(RPC_B).unwrap().set_vault(&s1.vault_str(), &v1);
+        g.get_mut(RPC_C).unwrap().set_vault(&s1.vault_str(), &v1);
+    }
+    pic.advance_time(Duration::from_secs(5));
+    pump_http(&pic, &cluster, 60);
+    assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "done");
+
+    // 2. RPC_A is dead AND RPC_B/RPC_C disagree -> must fail closed and store nothing!
+    let s2_bytes = make_setup(0x94);
+    let s2 = parse_setup(&s2_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    let dep2 = s2.deposit_str();
+    let creator_b = encode_address(&[0x33; 32]);
+    let creator_c = encode_address(&[0x44; 32]);
+    let sig_b = "SigQuorbx1111111111111111111111111111111111111111111111111111111111111111111111111111111";
+    let sig_c = "SigQuorcx1111111111111111111111111111111111111111111111111111111111111111111111111111111";
+    {
+        let mut g = cluster.lock().unwrap();
+        let pb = g.get_mut(RPC_B).unwrap();
+        pb.set_deposit(&dep2, X);
+        pb.sig_pages.insert(
+            dep2.clone(),
+            vec![vec![json!({"signature": sig_b, "slot": 100, "err": null, "confirmationStatus": "finalized"})]],
+        );
+        pb.txs.insert(sig_b.into(), rpc_tx_transfer(sig_b, 100, Some(0), &creator_b, &dep2, X, 0, X));
+
+        let pc = g.get_mut(RPC_C).unwrap();
+        pc.set_deposit(&dep2, X);
+        pc.sig_pages.insert(
+            dep2.clone(),
+            vec![vec![json!({"signature": sig_c, "slot": 100, "err": null, "confirmationStatus": "finalized"})]],
+        );
+        pc.txs.insert(sig_c.into(), rpc_tx_transfer(sig_c, 100, Some(0), &creator_c, &dep2, X, 0, X));
+    }
+    let r2 = call_poke_open(&pic, canister, &cluster, s2_bytes);
+    assert_eq!(r2.state, "none");
+    assert!(r2.reason.as_deref().unwrap_or("").contains("do not agree"));
+    assert_eq!(query_status(&pic, canister, &dep2).state, "none");
+}
+
+#[test]
+fn priority_fee_config_adds_bounded_compute_budget_instruction() {
+    let pic = new_pic();
+    let cluster = new_cluster();
+    let mut limits = LimitsConfig::default();
+    let rate = 50_000u64;
+    limits.priority_fee_micro_lamports = rate;
+    let canister = install_helper(&pic, Some(limits), 20_000_000_000_000);
+    let helper_pk = init_and_get_helper_pk(&pic, canister, &cluster);
+
+    let setup_bytes = make_setup(0x95);
+    let parsed = parse_setup(&setup_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    let creator_bytes = [0x33u8; 32];
+    let creator_str = encode_address(&creator_bytes);
+    let sig = "SigPrioxx1111111111111111111111111111111111111111111111111111111111111111111111111111111";
+    seed_normal_deposit(&cluster, &parsed, &creator_str, sig);
+
+    assert_eq!(call_poke_open(&pic, canister, &cluster, setup_bytes).state, "queued");
+    pic.advance_time(Duration::from_secs(3));
+    pump_http(&pic, &cluster, 80);
+    assert_eq!(query_status(&pic, canister, &parsed.deposit_str()).state, "sent");
+
+    let raw_tx = cluster.lock().unwrap()[RPC_A].sent_txs[0].clone();
+    let sig_bytes: [u8; 64] = raw_tx[1..65].try_into().unwrap();
+    let msg_bytes = &raw_tx[65..];
+    let expected = OpenMessage::build_with_priority_fee(
+        &parsed,
+        creator_bytes,
+        open_tx_fee(rate),
+        [0x55; 32],
+        rate,
+    )
+    .unwrap();
+    assert_eq!(msg_bytes, expected.as_bytes());
+    let vk = VerifyingKey::from_bytes(&helper_pk).unwrap();
+    vk.verify(msg_bytes, &Signature::from_bytes(&sig_bytes))
+        .expect("threshold Ed25519 signature must verify for priority-fee open tx");
 }

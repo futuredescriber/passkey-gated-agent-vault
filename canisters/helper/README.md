@@ -26,25 +26,35 @@ There are no admin calls.
   `AGENT_VAULT_PROGRAM_ID` (base58 32-byte address) and fails without it.
 - **Open-only signing:** threshold Ed25519 signing (`sign_with_schnorr`) accepts
   only an `OpenMessage` whose private bytes can be constructed solely as a
-  single-instruction tag-21 `open` transaction for the compiled program id. The
-  canister cannot sign any other instruction or target any other program.
-- **Multi-provider finalized agreement:** every configured HTTPS Solana RPC
-  provider must agree on finalized vault state and first-sender history. If
-  providers disagree, nothing is stored (`none`).
+  tag-21 `open` transaction for the compiled program id (optionally preceded by
+  one capped `ComputeBudget::SetComputeUnitPrice` instruction when
+  `priority_fee_micro_lamports > 0`). The canister cannot sign any other
+  instruction or target any other program.
+- **Multi-provider finalized quorum (`k`-of-`n`):** configurable `min_agree`
+  (defaults to all configured HTTPS Solana RPC providers; must be a strict
+  majority `> n/2` and `<= n`) must return identical finalized vault state and
+  first-sender history. If fewer than `min_agree` providers agree, nothing is
+  stored (`none`).
 - **Save before send:** signed transaction bytes and `lastValidBlockHeight` are
   saved into canister state before broadcasting (`sendTransaction`). Until
-  every provider reports finalized `blockHeight > lastValidBlockHeight` and the
-  vault still does not exist, only those exact signed bytes are re-sent.
-- **Upgrades:** `pre_upgrade` and `post_upgrade` persist full state in
-  stable memory and clear transient in-flight locks so `queued`, `sent`, `done`
-  and `parked` items resume without signing twice. State saved by the older
-  backup-wallet version cannot be read by this one: **never upgrade an older
-  canister in place to this version.** No migration code is planned. Setups
-  from that version are refused with the kit's warning.
+  quorum (`>= min_agree` providers) reports finalized
+  `blockHeight > lastValidBlockHeight + 31` and the vault still does not exist,
+  only those exact signed bytes are re-sent.
+- **Upgrades & on-demand timers:** `pre_upgrade` and `post_upgrade` persist full
+  state in stable memory and clear transient in-flight locks so `queued`,
+  `sent`, `done` and `parked` items resume without signing twice. Worker timers
+  are scheduled on demand as one-shot timers only while `queued` or `sent` items
+  are pending (zero idle wakeups). State saved by the older backup-wallet
+  version cannot be read by this one: **never upgrade an older canister in place
+  to this version.** No migration code is planned. Setups from that version are
+  refused with the kit's warning.
 - **Abuse & cycles protection:** bad inputs are rejected before RPC outcalls;
-  live rent (`getMinimumBalanceForRentExemption`) is verified before queuing;
-  calls per minute, per-address cooldown, concurrent checks, queue size (500)
-  and daily signing attempts (`max_openings_per_day`, charged right before each
+  deposit addresses with finalized balance `< X` short-circuit before fetching
+  any transaction history; freshly verified facts from `poke_open` are reused
+  for the initial opening attempt without a duplicate full history scan; live
+  rent (`getMinimumBalanceForRentExemption`) is verified before queuing; calls
+  per minute, per-address cooldown, concurrent checks, queue size (500) and
+  daily signing attempts (`max_openings_per_day`, charged right before each
   `sign_with_schnorr`) are capped; `cycles_floor` is enforced before every
   outcall and every threshold signature.
 - **Consensus-safe response transforms:** replicated HTTPS outcalls strip HTTP

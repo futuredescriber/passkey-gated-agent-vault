@@ -92,24 +92,86 @@ impl Drop for PubkeyGuard {
     }
 }
 
-fn start_timer(interval_secs: u64) {
-    let secs = interval_secs.max(1);
-    ic_cdk_timers::set_timer_interval(Duration::from_secs(secs), || async {
-        tick_queue();
+/// Maximum age of finalized facts verified in `poke_open` before `run_item_step`
+/// re-queries `read_agreed_facts` on the initial signing attempt.
+const FRESH_FACTS_TTL_NS: u64 = 60 * NS_PER_SEC;
+
+/// Schedules a single on-demand one-shot timer for the earliest due pending
+/// (`Queued` or `Sent`) item that is not currently in flight. When no items are
+/// pending (or all worker slots are occupied), clears any existing timer so the
+/// canister never wakes while idle.
+fn schedule_timer() {
+    let now = now_ns();
+    let cycles = canister_cycle_balance();
+    STATE.with(|s| {
+        let mut st = s.borrow_mut();
+        let Some(p) = st.persisted.as_ref() else {
+            if let Some((_, id)) = st.next_timer.take() {
+                ic_cdk_timers::clear_timer(id);
+            }
+            return;
+        };
+        let max_running = p.limits.max_running as usize;
+        if st.in_flight_items.len() >= max_running {
+            if let Some((_, id)) = st.next_timer.take() {
+                ic_cdk_timers::clear_timer(id);
+            }
+            return;
+        }
+        let earliest = p
+            .items
+            .iter()
+            .filter(|(addr, item)| {
+                matches!(item.state, ItemState::Queued | ItemState::Sent)
+                    && !st.in_flight_items.contains(*addr)
+            })
+            .map(|(_, item)| item.next_run_ns)
+            .min();
+        let Some(min_next_ns) = earliest else {
+            if let Some((_, id)) = st.next_timer.take() {
+                ic_cdk_timers::clear_timer(id);
+            }
+            return;
+        };
+        let target_ns = if cycles < p.limits.cycles_floor {
+            let backoff_secs = p
+                .limits
+                .retry_parked_secs
+                .max(p.limits.poll_interval_secs)
+                .max(1);
+            now.saturating_add(backoff_secs.saturating_mul(NS_PER_SEC))
+        } else {
+            min_next_ns.max(now)
+        };
+        if let Some((scheduled_at, _)) = st.next_timer {
+            if scheduled_at <= target_ns {
+                return;
+            }
+        }
+        if let Some((_, old_id)) = st.next_timer.take() {
+            ic_cdk_timers::clear_timer(old_id);
+        }
+        let delay = Duration::from_nanos(target_ns.saturating_sub(now));
+        let id = ic_cdk_timers::set_timer(delay, async {
+            STATE.with(|st_ref| {
+                st_ref.borrow_mut().next_timer = None;
+            });
+            tick_queue();
+        });
+        st.next_timer = Some((target_ns, id));
     });
 }
 
 #[init]
 fn init_canister(args: InitArgs) {
     let persisted = PersistedState::from_init(args).unwrap_or_else(|e| trap(&e));
-    let interval = persisted.limits.poll_interval_secs;
     STATE.with(|s| {
         *s.borrow_mut() = RuntimeState {
             persisted: Some(persisted),
             ..Default::default()
         };
     });
-    start_timer(interval);
+    // No items exist on fresh init; timers are scheduled on demand only when work arrives.
 }
 
 #[pre_upgrade]
@@ -125,15 +187,14 @@ fn post_upgrade_canister() {
     persisted
         .validate_after_upgrade()
         .unwrap_or_else(|e| trap(&e));
-    let interval = persisted.limits.poll_interval_secs;
     STATE.with(|s| {
         *s.borrow_mut() = RuntimeState {
             persisted: Some(persisted),
-            // Transient in-flight locks are cleared so queued/sent items resume cleanly.
+            // Transient in-flight locks and timers are cleared so queued/sent items resume cleanly.
             ..Default::default()
         };
     });
-    start_timer(interval);
+    schedule_timer();
 }
 
 /// Ensures the canister's Ed25519 helper public key is fetched and cached.
@@ -170,14 +231,17 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
     let now = now_ns();
 
     // 1. Check cycles floor before doing any work.
-    let (cycles_floor, network, rpcs, history_from) = with_persisted(|p| {
+    let (cycles_floor, network, rpcs, min_agree, history_from, priority_fee) = with_persisted(|p| {
         (
             p.limits.cycles_floor,
             p.network.clone(),
             p.rpc_urls.clone(),
+            p.min_agree as usize,
             p.history_from,
+            p.limits.priority_fee_micro_lamports,
         )
     });
+    let tx_fee = open_tx_fee(priority_fee);
     if canister_cycle_balance() < cycles_floor {
         return answer(
             String::new(),
@@ -221,7 +285,7 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
     let deposit = parsed.deposit_str();
 
     // 6. If already stored, optionally wake a parked item past cooldown (subject to daily cap).
-    let existing = with_persisted_mut(|p| {
+    let (existing, woke_item) = with_persisted_mut(|p| {
         let can_wake = p
             .items
             .get(&deposit)
@@ -229,7 +293,7 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
             .unwrap_or(false);
         if can_wake {
             if let Err(reason) = p.check_daily_opening_limit(now) {
-                return Some(answer(deposit.clone(), "busy", Some(reason)));
+                return (Some(answer(deposit.clone(), "busy", Some(reason))), false);
             }
         }
         if let Some(item) = p.items.get_mut(&deposit) {
@@ -242,17 +306,25 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
                 item.attempts = 0;
                 item.problems = 0;
                 item.reason = None;
-                item.next_run_ns = now;
+                // Force fresh history verification after waking from parked state.
+                item.facts_verified_at_ns = 0;
+                item.next_run_ns = now.saturating_add(NS_PER_SEC);
             }
-            Some(answer(
-                deposit.clone(),
-                item.state.as_str(),
-                item.reason.clone(),
-            ))
+            (
+                Some(answer(
+                    deposit.clone(),
+                    item.state.as_str(),
+                    item.reason.clone(),
+                )),
+                can_wake,
+            )
         } else {
-            None
+            (None, false)
         }
     });
+    if woke_item {
+        schedule_timer();
+    }
     if let Some(resp) = existing {
         return resp;
     }
@@ -281,8 +353,18 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
     }
     let _guard = CheckGuard(deposit.clone());
 
-    // 8. Query all configured RPC providers and require strict finalized agreement.
-    let facts = match read_agreed_facts(&rpcs, &parsed, &network, history_from, cycles_floor).await
+    // 8. Query configured RPC providers and require strict finalized quorum agreement.
+    let facts_started_ns = now_ns();
+    let facts = match read_agreed_facts(
+        &rpcs,
+        min_agree,
+        &parsed,
+        &network,
+        history_from,
+        tx_fee,
+        cycles_floor,
+    )
+    .await
     {
         Ok(f) => f,
         Err(reason) => return answer(deposit, "none", Some(reason)),
@@ -377,6 +459,7 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
                 }
                 let seq = p.next_seq;
                 p.next_seq = p.next_seq.saturating_add(1);
+                let queued_now = now_ns();
                 p.items.insert(
                     deposit.clone(),
                     VaultItem {
@@ -387,17 +470,19 @@ async fn poke_open(setup_bytes: Vec<u8>) -> StatusResponse {
                         attempts: 0,
                         tx: None,
                         reason: None,
-                        next_run_ns: now_ns(),
+                        next_run_ns: queued_now.saturating_add(NS_PER_SEC),
                         problems: 0,
                         last_send_error: None,
                         created_seq: seq,
+                        facts_verified_at_ns: facts_started_ns,
                     },
                 );
                 answer(deposit.clone(), "queued", None)
             });
 
-            // Kick the queue immediately so the first step starts on the next round.
-            tick_queue();
+            // Schedule the on-demand worker timer instead of spawning an outcall
+            // synchronously inside `poke_open`.
+            schedule_timer();
             resp
         }
         _ => answer(deposit, "none", Some("unexpected history state".to_string())),
@@ -423,7 +508,8 @@ fn transform_http_response(raw: TransformArgs) -> HttpRequestResult {
     transform_response(raw)
 }
 
-/// Schedules due queued/sent items up to `max_running`, stopping if below cycles floor.
+/// Schedules due queued/sent items up to `max_running`, stopping if below cycles floor,
+/// then schedules the next on-demand timer if any pending work remains.
 fn tick_queue() {
     let now = now_ns();
     let cycles = canister_cycle_balance();
@@ -463,45 +549,54 @@ fn tick_queue() {
             process_item(address).await;
         });
     }
+    schedule_timer();
 }
 
 async fn process_item(address: String) {
-    let _guard = ItemGuard(address.clone());
-    let step_result = run_item_step(&address).await;
-    let now = now_ns();
-    match step_result {
-        Ok(wait_secs) => {
-            with_persisted_mut(|p| {
-                if let Some(item) = p.items.get_mut(&address) {
-                    item.problems = 0;
-                    if wait_secs > 0 {
-                        item.next_run_ns = now.saturating_add(wait_secs.saturating_mul(NS_PER_SEC));
-                    }
-                }
-            });
-        }
-        Err(reason) => {
-            with_persisted_mut(|p| {
-                let max_problems = p.limits.max_problems;
-                let retry_parked = p.limits.retry_parked_secs;
-                if let Some(item) = p.items.get_mut(&address) {
-                    item.problems = item.problems.saturating_add(1);
-                    if item.problems >= max_problems {
-                        item.state = ItemState::Parked;
-                        item.reason = Some(reason);
+    {
+        let _guard = ItemGuard(address.clone());
+        let step_result = run_item_step(&address).await;
+        let now = now_ns();
+        match step_result {
+            Ok(wait_secs) => {
+                with_persisted_mut(|p| {
+                    if let Some(item) = p.items.get_mut(&address) {
                         item.problems = 0;
-                        item.next_run_ns =
-                            now.saturating_add(retry_parked.saturating_mul(NS_PER_SEC));
-                    } else {
-                        let exp = item.problems.min(6);
-                        let backoff_secs = (1u64 << exp).min(60);
-                        item.next_run_ns =
-                            now.saturating_add(backoff_secs.saturating_mul(NS_PER_SEC));
+                        if wait_secs > 0 {
+                            item.next_run_ns =
+                                now.saturating_add(wait_secs.saturating_mul(NS_PER_SEC));
+                        }
                     }
-                }
-            });
+                });
+            }
+            Err(reason) => {
+                with_persisted_mut(|p| {
+                    let max_problems = p.limits.max_problems;
+                    let retry_parked = p.limits.retry_parked_secs;
+                    if let Some(item) = p.items.get_mut(&address) {
+                        item.problems = item.problems.saturating_add(1);
+                        // Force fresh RPC verification on subsequent retries after any error.
+                        item.facts_verified_at_ns = 0;
+                        if item.problems >= max_problems {
+                            item.state = ItemState::Parked;
+                            item.reason = Some(reason);
+                            item.problems = 0;
+                            item.next_run_ns =
+                                now.saturating_add(retry_parked.saturating_mul(NS_PER_SEC));
+                        } else {
+                            let exp = item.problems.min(6);
+                            let backoff_secs = (1u64 << exp).min(60);
+                            item.next_run_ns =
+                                now.saturating_add(backoff_secs.saturating_mul(NS_PER_SEC));
+                        }
+                    }
+                });
+            }
         }
     }
+    // `_guard` has dropped and removed `address` from `in_flight_items`;
+    // schedule the next on-demand wakeup if any pending item remains.
+    schedule_timer();
 }
 
 fn mark_done(address: &str, vault: VaultFact) -> u64 {
@@ -514,6 +609,7 @@ fn mark_done(address: &str, vault: VaultFact) -> u64 {
                     item.state = ItemState::Parked;
                     item.reason = Some(problem);
                     item.problems = 0;
+                    item.facts_verified_at_ns = 0;
                     item.next_run_ns = now.saturating_add(retry_parked.saturating_mul(NS_PER_SEC));
                 }
                 retry_parked
@@ -525,6 +621,7 @@ fn mark_done(address: &str, vault: VaultFact) -> u64 {
                     item.tx = None;
                     item.reason = None;
                     item.problems = 0;
+                    item.facts_verified_at_ns = 0;
                     !was_done
                 } else {
                     false
@@ -554,6 +651,7 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
         Ok((
             item,
             p.rpc_urls.clone(),
+            p.min_agree as usize,
             p.network.clone(),
             p.history_from,
             p.key_name.clone(),
@@ -562,18 +660,21 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
         ))
     })?;
 
-    let (item, rpcs, network, history_from, key_name, limits, helper_opt) = snapshot;
+    let (item, rpcs, min_agree, network, history_from, key_name, limits, helper_opt) = snapshot;
     let helper_pk = match helper_opt {
         Some(pk) => pk,
         None => ensure_helper_pubkey().await?,
     };
     let parsed = parse_setup(&item.setup, &COMPILED_PROGRAM_ID, &helper_pk)?;
+    let priority_fee = limits.priority_fee_micro_lamports;
+    let tx_fee = open_tx_fee(priority_fee);
 
     if let Some(saved_tx) = item.tx {
-        // Follow an already-signed transaction. Never re-sign until every provider
-        // confirms finalized blockHeight > last_valid_block_height AND vault not created.
+        // Follow an already-signed transaction. Never re-sign until quorum confirms
+        // finalized blockHeight > last_valid_block_height + 31 AND vault not created.
         let follow = follow_transaction(
             &rpcs,
+            min_agree,
             &parsed,
             &network,
             saved_tx.last_valid_block_height,
@@ -583,8 +684,14 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
         if let Some(vf) = follow.vault {
             let wait = mark_done(address, vf);
             let helper_str = encode_address(&helper_pk);
-            if let Ok(bal) =
-                read_agreed_balance(&rpcs, &helper_str, &network, limits.cycles_floor).await
+            if let Ok(bal) = read_agreed_balance(
+                &rpcs,
+                min_agree,
+                &helper_str,
+                &network,
+                limits.cycles_floor,
+            )
+            .await
             {
                 with_persisted_mut(|p| p.sol_balance_lamports = Some(bal));
             }
@@ -602,7 +709,7 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
             return Ok(limits.resend_secs);
         }
 
-        // Expired across every provider and vault still does not exist.
+        // Expired across quorum and vault still does not exist.
         let next_attempts = item.attempts.saturating_add(1);
         let now = now_ns();
         if next_attempts >= limits.max_transactions {
@@ -617,6 +724,7 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
                     it.tx = None;
                     it.reason = Some(msg);
                     it.problems = 0;
+                    it.facts_verified_at_ns = 0;
                     it.next_run_ns =
                         now.saturating_add(limits.retry_parked_secs.saturating_mul(NS_PER_SEC));
                 }
@@ -628,60 +736,95 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
                 it.state = ItemState::Queued;
                 it.attempts = next_attempts;
                 it.tx = None;
+                it.facts_verified_at_ns = 0;
             }
         });
         return Ok(limits.poll_interval_secs);
     }
 
-    // No transaction in flight: re-verify finalized history across all providers first.
-    let facts =
-        read_agreed_facts(&rpcs, &parsed, &network, history_from, limits.cycles_floor).await?;
-    match facts {
-        ConsensusFact::Vault(vf) => {
-            let wait = mark_done(address, vf);
-            let helper_str = encode_address(&helper_pk);
-            if let Ok(bal) =
-                read_agreed_balance(&rpcs, &helper_str, &network, limits.cycles_floor).await
-            {
-                with_persisted_mut(|p| p.sol_balance_lamports = Some(bal));
+    // No transaction in flight. Skip the redundant `read_agreed_facts` only on the
+    // initial attempt when `poke_open` freshly verified agreed facts within TTL;
+    // retries, woken parked items, and stale entries always re-verify full history.
+    let now = now_ns();
+    let cached_fresh = item.attempts == 0
+        && item.problems == 0
+        && item.facts_verified_at_ns > 0
+        && now.saturating_sub(item.facts_verified_at_ns) <= FRESH_FACTS_TTL_NS;
+
+    if !cached_fresh {
+        let facts = read_agreed_facts(
+            &rpcs,
+            min_agree,
+            &parsed,
+            &network,
+            history_from,
+            tx_fee,
+            limits.cycles_floor,
+        )
+        .await?;
+        match facts {
+            ConsensusFact::Vault(vf) => {
+                let wait = mark_done(address, vf);
+                let helper_str = encode_address(&helper_pk);
+                if let Ok(bal) = read_agreed_balance(
+                    &rpcs,
+                    min_agree,
+                    &helper_str,
+                    &network,
+                    limits.cycles_floor,
+                )
+                .await
+                {
+                    with_persisted_mut(|p| p.sol_balance_lamports = Some(bal));
+                }
+                return Ok(wait);
             }
-            return Ok(wait);
-        }
-        ConsensusFact::NoVault {
-            kind: FactKind::Refunded,
-            ..
-        } => {
-            with_persisted_mut(|p| {
-                p.items.remove(address);
-            });
-            return Ok(0);
-        }
-        ConsensusFact::NoVault {
-            kind: FactKind::Found,
-            creator: Some(creator),
-            signature: Some(sig),
-            balance,
-            min_open_balance,
-            ..
-        } if creator == item.creator && sig == item.first_signature => {
-            if let Some(min_bal) = min_open_balance {
-                if balance < min_bal {
-                    return Err(
-                        "the deposit balance is not enough to cover rent, fees and an initial wrap"
-                            .to_string(),
-                    );
+            ConsensusFact::NoVault {
+                kind: FactKind::Refunded,
+                ..
+            } => {
+                with_persisted_mut(|p| {
+                    p.items.remove(address);
+                });
+                return Ok(0);
+            }
+            ConsensusFact::NoVault {
+                kind: FactKind::Found,
+                creator: Some(creator),
+                signature: Some(sig),
+                balance,
+                min_open_balance,
+                ..
+            } if creator == item.creator && sig == item.first_signature => {
+                if let Some(min_bal) = min_open_balance {
+                    if balance < min_bal {
+                        return Err(
+                            "the deposit balance is not enough to cover rent, fees and an initial wrap"
+                                .to_string(),
+                        );
+                    }
                 }
             }
-        }
-        _ => {
-            return Err("the history no longer shows the same first transfer".to_string());
+            _ => {
+                return Err("the history no longer shows the same first transfer".to_string());
+            }
         }
     }
 
-    let bh =
-        get_latest_blockhash_multi(&rpcs, &network, item.attempts, limits.cycles_floor).await?;
     let creator_bytes = decode_address(&item.creator)?;
-    let open_msg = OpenMessage::build(&parsed, creator_bytes, OPEN_FEE, bh.blockhash)?;
+    if parsed.forbidden_creators().contains(&creator_bytes) {
+        return Err("creator address is forbidden".to_string());
+    }
+    let bh = get_latest_blockhash_multi(
+        &rpcs,
+        min_agree,
+        &network,
+        item.attempts,
+        limits.cycles_floor,
+    )
+    .await?;
+    let open_msg =
+        OpenMessage::build_with_priority_fee(&parsed, creator_bytes, tx_fee, bh.blockhash, priority_fee)?;
 
     // Atomically check AND consume daily signing quota right before calling sign_with_schnorr,
     // so failed/retrying openings cannot bypass `max_openings_per_day`.
@@ -702,6 +845,7 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
         if let Some(it) = p.items.get_mut(address) {
             it.state = ItemState::Sent;
             it.tx = Some(saved);
+            it.facts_verified_at_ns = 0;
         }
     });
 

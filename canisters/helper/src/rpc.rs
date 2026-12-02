@@ -672,6 +672,7 @@ async fn read_facts_from_one(
     s: &ParsedSetup,
     expected_genesis: &str,
     history_from: u64,
+    tx_fee: u64,
     cycles_floor: u128,
 ) -> Result<ConsensusFact, String> {
     check_network(url, expected_genesis, cycles_floor).await?;
@@ -697,6 +698,20 @@ async fn read_facts_from_one(
     }
 
     let balance = deposit_acc.as_ref().map(|a| a.lamports).unwrap_or(0);
+    // Short-circuit before fetching signature/transaction history when balance < X:
+    // an address holding less than X cannot open a vault, so never burn up to 5,000
+    // getTransaction outcalls on dust-flooded or empty deposit addresses.
+    if balance < X {
+        return Ok(ConsensusFact::NoVault {
+            kind: FactKind::None,
+            creator: None,
+            signature: None,
+            slot: None,
+            balance,
+            min_open_balance: None,
+        });
+    }
+
     let entries = list_signatures(url, &deposit_str, slot, cycles_floor).await?;
 
     let mut txs = Vec::with_capacity(entries.len());
@@ -790,7 +805,7 @@ async fn read_facts_from_one(
             let fixed = vault_rent
                 .checked_add(token_rent)
                 .and_then(|v| v.checked_add(s.agent_fee))
-                .and_then(|v| v.checked_add(OPEN_FEE))
+                .and_then(|v| v.checked_add(tx_fee))
                 .and_then(|v| v.checked_add(CYCLES_CONTRIBUTION))
                 .and_then(|v| v.checked_add(1))
                 .ok_or_else(|| "rent calculation overflow".to_string())?;
@@ -806,140 +821,321 @@ async fn read_facts_from_one(
     }
 }
 
-/// Queries every configured RPC provider and requires exact agreement on finalized facts.
+/// Resolves a k-of-n quorum over per-provider results. Fails closed unless a
+/// unique value is returned identically by at least `min_agree` providers.
+pub fn resolve_quorum<T: PartialEq>(
+    results: Vec<Result<T, String>>,
+    min_agree: usize,
+) -> Result<T, String> {
+    if min_agree == 0 {
+        return Err("invalid RPC quorum".to_string());
+    }
+    let mut groups: Vec<(T, usize)> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for res in results {
+        match res {
+            Ok(val) => {
+                if let Some((_, count)) = groups.iter_mut().find(|(v, _)| *v == val) {
+                    *count += 1;
+                } else {
+                    groups.push((val, 1));
+                }
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    let distinct_ok = groups.len();
+    let mut winners: Vec<T> = groups
+        .into_iter()
+        .filter_map(|(v, c)| (c >= min_agree).then_some(v))
+        .collect();
+    if winners.len() == 1 {
+        return Ok(winners.remove(0));
+    }
+    if winners.len() > 1 || distinct_ok >= 2 {
+        return Err("the RPC sources do not agree".to_string());
+    }
+    if let Some(err) = errors.into_iter().next() {
+        return Err(err);
+    }
+    Err("not enough RPC providers for quorum".to_string())
+}
+
+/// Resolves a k-of-n quorum for `follow_transaction`:
+/// - `Some(vf)` wins if `>= min_agree` providers return identical `Some(vf)`.
+/// - `None` wins if `>= min_agree` providers confirm the vault does not exist,
+///   with `expired = true` ONLY when `>= min_agree` providers confirm BOTH
+///   non-existence AND `blockHeight > lastValidBlockHeight + 31`.
+pub fn resolve_follow_quorum(
+    results: Vec<Result<(Option<VaultFact>, bool), String>>,
+    min_agree: usize,
+) -> Result<FollowCheck, String> {
+    if min_agree == 0 {
+        return Err("invalid RPC quorum".to_string());
+    }
+    let mut vault_groups: Vec<(Option<VaultFact>, usize, usize)> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for res in results {
+        match res {
+            Ok((vault_opt, expired)) => {
+                if let Some((_, count, exp_count)) =
+                    vault_groups.iter_mut().find(|(v, _, _)| *v == vault_opt)
+                {
+                    *count += 1;
+                    if expired {
+                        *exp_count += 1;
+                    }
+                } else {
+                    vault_groups.push((vault_opt, 1, usize::from(expired)));
+                }
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    let distinct_ok = vault_groups.len();
+    let mut winners: Vec<(Option<VaultFact>, usize)> = vault_groups
+        .into_iter()
+        .filter_map(|(v, c, exp_c)| (c >= min_agree).then_some((v, exp_c)))
+        .collect();
+    if winners.len() == 1 {
+        let (vault_opt, exp_count) = winners.remove(0);
+        return match vault_opt {
+            Some(vf) => Ok(FollowCheck {
+                vault: Some(vf),
+                expired: false,
+            }),
+            None => Ok(FollowCheck {
+                vault: None,
+                expired: exp_count >= min_agree,
+            }),
+        };
+    }
+    if winners.len() > 1 || distinct_ok >= 2 {
+        return Err("the RPC sources do not agree".to_string());
+    }
+    if let Some(err) = errors.into_iter().next() {
+        return Err(err);
+    }
+    Err("not enough RPC providers for quorum".to_string())
+}
+
+/// Resolves a k-of-n quorum for `get_latest_blockhash_multi`:
+/// requires at least `min_agree` providers whose `last_valid_block_height` values
+/// all lie within `MAX_BLOCKHASH_SPREAD`, selecting from that agreeing cluster.
+pub fn resolve_blockhash_quorum(
+    results: Vec<Result<BlockhashInfo, String>>,
+    min_agree: usize,
+    attempt: u32,
+) -> Result<BlockhashInfo, String> {
+    if min_agree == 0 {
+        return Err("invalid RPC quorum".to_string());
+    }
+    let mut oks: Vec<(usize, BlockhashInfo)> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for (idx, res) in results.into_iter().enumerate() {
+        match res {
+            Ok(info) => oks.push((idx, info)),
+            Err(e) => errors.push(e),
+        }
+    }
+    if oks.len() < min_agree {
+        return Err(errors
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "not enough RPC providers for quorum".to_string()));
+    }
+    let mut by_height = oks;
+    by_height.sort_by_key(|(idx, info)| (info.last_valid_block_height, *idx));
+
+    let mut best: Option<(usize, usize, u64)> = None; // (start, end_inclusive, max_height)
+    let mut left = 0usize;
+    for right in 0..by_height.len() {
+        while by_height[right].1.last_valid_block_height
+            - by_height[left].1.last_valid_block_height
+            > MAX_BLOCKHASH_SPREAD
+        {
+            left += 1;
+        }
+        let len = right - left + 1;
+        if len >= min_agree {
+            let max_h = by_height[right].1.last_valid_block_height;
+            let replace = match best {
+                None => true,
+                Some((bs, be, bh)) => len > (be - bs + 1) || (len == (be - bs + 1) && max_h > bh),
+            };
+            if replace {
+                best = Some((left, right, max_h));
+            }
+        }
+    }
+    let Some((start, end, max_end)) = best else {
+        return Err("the RPC sources are too far apart".to_string());
+    };
+    let mut cluster: Vec<(usize, BlockhashInfo)> = by_height[start..=end].to_vec();
+    cluster.sort_by_key(|(idx, _)| *idx);
+    let (_, chosen) = &cluster[(attempt as usize) % cluster.len()];
+    Ok(BlockhashInfo {
+        blockhash: chosen.blockhash,
+        last_valid_block_height: max_end,
+    })
+}
+
+/// Queries configured RPC providers and requires `>= min_agree` identical finalized facts.
 pub async fn read_agreed_facts(
     rpcs: &[String],
+    min_agree: usize,
     s: &ParsedSetup,
     expected_genesis: &str,
     history_from: u64,
+    tx_fee: u64,
     cycles_floor: u128,
 ) -> Result<ConsensusFact, String> {
-    if rpcs.is_empty() {
+    if rpcs.is_empty() || min_agree == 0 || min_agree > rpcs.len() {
         return Err("no RPC providers configured".to_string());
     }
-    let mut first: Option<ConsensusFact> = None;
-    for url in rpcs {
-        let f = read_facts_from_one(url, s, expected_genesis, history_from, cycles_floor).await?;
-        match &first {
-            None => first = Some(f),
-            Some(prev) if prev == &f => {}
-            Some(_) => return Err("the RPC sources do not agree".to_string()),
+    let strict_majority = min_agree.saturating_mul(2) > rpcs.len();
+    let mut results: Vec<Result<ConsensusFact, String>> = Vec::with_capacity(rpcs.len());
+    for (idx, url) in rpcs.iter().enumerate() {
+        let f = read_facts_from_one(
+            url,
+            s,
+            expected_genesis,
+            history_from,
+            tx_fee,
+            cycles_floor,
+        )
+        .await;
+        results.push(f);
+        let remaining = rpcs.len() - idx - 1;
+        let max_count = max_equal_ok_count(&results);
+        if strict_majority && max_count >= min_agree {
+            break;
+        }
+        if max_count + remaining < min_agree {
+            break;
         }
     }
-    Ok(first.unwrap())
+    resolve_quorum(results, min_agree)
 }
 
-/// Checks finalized block height and vault account existence across all providers.
+fn max_equal_ok_count<T: PartialEq>(results: &[Result<T, String>]) -> usize {
+    let mut counts: Vec<(&T, usize)> = Vec::new();
+    for val in results.iter().filter_map(|r| r.as_ref().ok()) {
+        if let Some((_, c)) = counts.iter_mut().find(|(v, _)| *v == val) {
+            *c += 1;
+        } else {
+            counts.push((val, 1));
+        }
+    }
+    counts.into_iter().map(|(_, c)| c).max().unwrap_or(0)
+}
+
+/// Checks finalized block height and vault account existence across configured providers,
+/// requiring `>= min_agree` agreement.
 pub async fn follow_transaction(
     rpcs: &[String],
+    min_agree: usize,
     s: &ParsedSetup,
     expected_genesis: &str,
     last_valid_block_height: u64,
     cycles_floor: u128,
 ) -> Result<FollowCheck, String> {
+    if rpcs.is_empty() || min_agree == 0 || min_agree > rpcs.len() {
+        return Err("no RPC providers configured".to_string());
+    }
     let vault_str = s.vault_str();
-    let mut agreed_vault: Option<Option<VaultFact>> = None;
-    let mut all_expired = true;
+    let mut results: Vec<Result<(Option<VaultFact>, bool), String>> = Vec::with_capacity(rpcs.len());
 
     for url in rpcs {
-        check_network(url, expected_genesis, cycles_floor).await?;
-        let epoch = rpc_call(
-            url,
-            "getEpochInfo",
-            json!([{ "commitment": "finalized" }]),
-            MAX_SMALL_RESPONSE,
-            OutcallMode::Replicated,
-            TransformKind::EpochBucketed,
-            cycles_floor,
-        )
-        .await?;
-        let abs_slot = epoch
-            .get("absoluteSlot")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| "getEpochInfo: missing absoluteSlot".to_string())?;
-        let block_height = epoch
-            .get("blockHeight")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| "getEpochInfo: missing blockHeight".to_string())?;
+        let one = async {
+            check_network(url, expected_genesis, cycles_floor).await?;
+            let epoch = rpc_call(
+                url,
+                "getEpochInfo",
+                json!([{ "commitment": "finalized" }]),
+                MAX_SMALL_RESPONSE,
+                OutcallMode::Replicated,
+                TransformKind::EpochBucketed,
+                cycles_floor,
+            )
+            .await?;
+            let abs_slot = epoch
+                .get("absoluteSlot")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "getEpochInfo: missing absoluteSlot".to_string())?;
+            let block_height = epoch
+                .get("blockHeight")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "getEpochInfo: missing blockHeight".to_string())?;
 
-        let accounts =
-            get_accounts_values_only(url, &[&vault_str], abs_slot, cycles_floor).await?;
-        let vault_opt = if not_created(&accounts[0]) {
-            None
-        } else {
-            let acc = accounts[0].as_ref().unwrap();
-            Some(match check_vault_account(&acc.owner, &acc.data, s) {
-                Ok(creator) => VaultFact::Valid { creator },
-                Err(problem) => VaultFact::Invalid { problem },
-            })
-        };
-        match &agreed_vault {
-            None => agreed_vault = Some(vault_opt),
-            Some(prev) if prev == &vault_opt => {}
-            Some(_) => return Err("the RPC sources do not agree".to_string()),
+            let accounts =
+                get_accounts_values_only(url, &[&vault_str], abs_slot, cycles_floor).await?;
+            let vault_opt = if not_created(&accounts[0]) {
+                None
+            } else {
+                let acc = accounts[0].as_ref().unwrap();
+                Some(match check_vault_account(&acc.owner, &acc.data, s) {
+                    Ok(creator) => VaultFact::Valid { creator },
+                    Err(problem) => VaultFact::Invalid { problem },
+                })
+            };
+            // `EpochBucketed` floors both `absoluteSlot` and `blockHeight` by up to 31.
+            // Requiring `block_height > last_valid_block_height + 31` guarantees even
+            // the floored `abs_slot` passed to `minContextSlot` is strictly past expiry.
+            let expired = block_height > last_valid_block_height.saturating_add(31);
+            Ok((vault_opt, expired))
         }
-        // `EpochBucketed` floors both `absoluteSlot` and `blockHeight` by up to 31.
-        // Requiring `block_height > last_valid_block_height + 31` guarantees even
-        // the floored `abs_slot` passed to `minContextSlot` is strictly past expiry.
-        if block_height <= last_valid_block_height.saturating_add(31) {
-            all_expired = false;
-        }
+        .await;
+        results.push(one);
     }
 
-    Ok(FollowCheck {
-        vault: agreed_vault.flatten(),
-        expired: all_expired,
-    })
+    resolve_follow_quorum(results, min_agree)
 }
 
-/// Fetches latest blockhash from all providers (non-replicated for low latency),
-/// requires expiry spread <= 300 blocks, and selects the provider for `attempt`.
+/// Fetches latest blockhash from configured providers (non-replicated for low latency),
+/// requires `>= min_agree` providers within `MAX_BLOCKHASH_SPREAD`, and selects the provider for `attempt`.
 pub async fn get_latest_blockhash_multi(
     rpcs: &[String],
+    min_agree: usize,
     expected_genesis: &str,
     attempt: u32,
     cycles_floor: u128,
 ) -> Result<BlockhashInfo, String> {
-    if rpcs.is_empty() {
+    if rpcs.is_empty() || min_agree == 0 || min_agree > rpcs.len() {
         return Err("no RPC providers configured".to_string());
     }
-    let mut list = Vec::with_capacity(rpcs.len());
+    let mut results = Vec::with_capacity(rpcs.len());
     for url in rpcs {
-        check_network(url, expected_genesis, cycles_floor).await?;
-        let res = rpc_call(
-            url,
-            "getLatestBlockhash",
-            json!([{ "commitment": "confirmed" }]),
-            MAX_SMALL_RESPONSE,
-            OutcallMode::NonReplicated,
-            TransformKind::Raw,
-            cycles_floor,
-        )
-        .await?;
-        let bh_str = res
-            .pointer("/value/blockhash")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "getLatestBlockhash: missing blockhash".to_string())?;
-        let blockhash = decode_address(bh_str)?;
-        let last_valid = res
-            .pointer("/value/lastValidBlockHeight")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| "getLatestBlockhash: missing lastValidBlockHeight".to_string())?;
-        list.push(BlockhashInfo {
-            blockhash,
-            last_valid_block_height: last_valid,
-        });
+        let one = async {
+            check_network(url, expected_genesis, cycles_floor).await?;
+            let res = rpc_call(
+                url,
+                "getLatestBlockhash",
+                json!([{ "commitment": "confirmed" }]),
+                MAX_SMALL_RESPONSE,
+                OutcallMode::NonReplicated,
+                TransformKind::Raw,
+                cycles_floor,
+            )
+            .await?;
+            let bh_str = res
+                .pointer("/value/blockhash")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "getLatestBlockhash: missing blockhash".to_string())?;
+            let blockhash = decode_address(bh_str)?;
+            let last_valid = res
+                .pointer("/value/lastValidBlockHeight")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "getLatestBlockhash: missing lastValidBlockHeight".to_string())?;
+            Ok(BlockhashInfo {
+                blockhash,
+                last_valid_block_height: last_valid,
+            })
+        }
+        .await;
+        results.push(one);
     }
-    let max_end = list.iter().map(|b| b.last_valid_block_height).max().unwrap();
-    let min_end = list.iter().map(|b| b.last_valid_block_height).min().unwrap();
-    if max_end - min_end > MAX_BLOCKHASH_SPREAD {
-        return Err("the RPC sources are too far apart".to_string());
-    }
-    let chosen = &list[(attempt as usize) % list.len()];
-    Ok(BlockhashInfo {
-        blockhash: chosen.blockhash,
-        last_valid_block_height: max_end,
-    })
+    resolve_blockhash_quorum(results, min_agree, attempt)
 }
 
 /// Broadcasts exact signed transaction bytes to every configured provider.
@@ -979,35 +1175,46 @@ pub async fn send_signed_tx_all(
     }
 }
 
-/// Reads finalized SOL balance of `address` (requires agreement across all providers).
+/// Reads finalized SOL balance of `address` (requires `>= min_agree` identical answers).
 pub async fn read_agreed_balance(
     rpcs: &[String],
+    min_agree: usize,
     address: &str,
     expected_genesis: &str,
     cycles_floor: u128,
 ) -> Result<u64, String> {
-    let mut agreed: Option<u64> = None;
-    for url in rpcs {
-        check_network(url, expected_genesis, cycles_floor).await?;
-        let res = rpc_call(
-            url,
-            "getBalance",
-            json!([address, { "commitment": "finalized" }]),
-            MAX_SMALL_RESPONSE,
-            OutcallMode::Replicated,
-            TransformKind::BalanceValueOnly,
-            cycles_floor,
-        )
-        .await?;
-        let lamports = res
-            .get("value")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| "getBalance: missing value".to_string())?;
-        match agreed {
-            None => agreed = Some(lamports),
-            Some(prev) if prev == lamports => {}
-            Some(_) => return Err("the RPC sources do not agree".to_string()),
+    if rpcs.is_empty() || min_agree == 0 || min_agree > rpcs.len() {
+        return Err("no RPC providers configured".to_string());
+    }
+    let strict_majority = min_agree.saturating_mul(2) > rpcs.len();
+    let mut results: Vec<Result<u64, String>> = Vec::with_capacity(rpcs.len());
+    for (idx, url) in rpcs.iter().enumerate() {
+        let one = async {
+            check_network(url, expected_genesis, cycles_floor).await?;
+            let res = rpc_call(
+                url,
+                "getBalance",
+                json!([address, { "commitment": "finalized" }]),
+                MAX_SMALL_RESPONSE,
+                OutcallMode::Replicated,
+                TransformKind::BalanceValueOnly,
+                cycles_floor,
+            )
+            .await?;
+            res.get("value")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "getBalance: missing value".to_string())
+        }
+        .await;
+        results.push(one);
+        let remaining = rpcs.len() - idx - 1;
+        let max_count = max_equal_ok_count(&results);
+        if strict_majority && max_count >= min_agree {
+            break;
+        }
+        if max_count + remaining < min_agree {
+            break;
         }
     }
-    agreed.ok_or_else(|| "no RPC providers configured".to_string())
+    resolve_quorum(results, min_agree)
 }

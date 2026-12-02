@@ -751,7 +751,13 @@ fn candid_interface_matches_helper_did() {
     let did_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("helper.did");
     let committed = fs::read_to_string(&did_path).expect("read helper.did");
     // Verify both parse cleanly and export the exact same service methods (no hidden admin methods).
-    for expected in ["poke_open", "status", "health"] {
+    for expected in [
+        "poke_open",
+        "status",
+        "health",
+        "min_agree",
+        "priority_fee_micro_lamports",
+    ] {
         assert!(generated.contains(expected), "generated candid missing {expected}");
         assert!(committed.contains(expected), "helper.did missing {expected}");
     }
@@ -759,4 +765,211 @@ fn candid_interface_matches_helper_did() {
         !generated.contains("transform_http_response"),
         "hidden transform query must not appear in public candid interface"
     );
+}
+
+#[test]
+fn k_of_n_quorum_validation_and_resolution_fail_closed() {
+    use agent_vault_helper_canister::rpc::{
+        resolve_blockhash_quorum, resolve_follow_quorum, resolve_quorum, BlockhashInfo,
+        FollowCheck, VaultFact,
+    };
+    use agent_vault_helper_canister::state::{validate_quorum, InitArgs, LimitsConfig, PersistedState};
+
+    // Strict-majority quorum validation.
+    assert!(validate_quorum(1, 1).is_ok());
+    assert!(validate_quorum(0, 1).is_err());
+    assert!(validate_quorum(2, 1).is_err());
+    assert!(validate_quorum(2, 2).is_ok());
+    assert!(validate_quorum(1, 2).is_err()); // never allow 1-of-2
+    assert!(validate_quorum(2, 3).is_ok());
+    assert!(validate_quorum(3, 3).is_ok());
+    assert!(validate_quorum(1, 3).is_err());
+    assert!(validate_quorum(4, 3).is_err());
+    assert!(validate_quorum(3, 5).is_ok());
+    assert!(validate_quorum(2, 5).is_err());
+
+    // Default min_agree when omitted equals rpc_urls.len().
+    let init_2 = PersistedState::from_init(InitArgs {
+        network: DEVNET_GENESIS.to_string(),
+        rpc_urls: vec!["https://a.example".into(), "https://b.example".into()],
+        min_agree: None,
+        history_from: 1,
+        key_name: "test_key_1".into(),
+        limits: None,
+    })
+    .unwrap();
+    assert_eq!(init_2.min_agree, 2);
+
+    // Reject 1-of-2 and reject priority fee above ceiling in from_init.
+    assert!(PersistedState::from_init(InitArgs {
+        network: DEVNET_GENESIS.to_string(),
+        rpc_urls: vec!["https://a.example".into(), "https://b.example".into()],
+        min_agree: Some(1),
+        history_from: 1,
+        key_name: "test_key_1".into(),
+        limits: None,
+    })
+    .is_err());
+    let mut bad_limits = LimitsConfig::default();
+    bad_limits.priority_fee_micro_lamports = MAX_PRIORITY_FEE_MICRO_LAMPORTS + 1;
+    assert!(PersistedState::from_init(InitArgs {
+        network: DEVNET_GENESIS.to_string(),
+        rpc_urls: vec!["https://a.example".into(), "https://b.example".into()],
+        min_agree: None,
+        history_from: 1,
+        key_name: "test_key_1".into(),
+        limits: Some(bad_limits),
+    })
+    .is_err());
+
+    // resolve_quorum: 2-of-3 tolerates 1 dead or 1 disagreeing RPC.
+    assert_eq!(
+        resolve_quorum(vec![Err("dead".into()), Ok(42u64), Ok(42u64)], 2),
+        Ok(42)
+    );
+    assert_eq!(
+        resolve_quorum(vec![Ok(7u64), Ok(42u64), Ok(42u64)], 2),
+        Ok(42)
+    );
+    // 3-of-5 tolerates 2 dead/disagreeing RPCs.
+    assert_eq!(
+        resolve_quorum(
+            vec![Err("pruned".into()), Ok(9u64), Ok(1u64), Ok(9u64), Ok(9u64)],
+            3
+        ),
+        Ok(9)
+    );
+    // Fails closed when fewer than min_agree return identical values.
+    assert!(resolve_quorum::<u64>(vec![Ok(1), Ok(2), Ok(3)], 2)
+        .unwrap_err()
+        .contains("do not agree"));
+    assert!(resolve_quorum::<u64>(vec![Ok(1), Ok(2), Err("dead".into())], 2)
+        .unwrap_err()
+        .contains("do not agree"));
+    assert_eq!(
+        resolve_quorum::<u64>(vec![Err("timeout".into()), Err("pruned".into()), Ok(1)], 2)
+            .unwrap_err(),
+        "timeout"
+    );
+    // Defensive tie check even if non-majority min_agree is passed.
+    assert!(resolve_quorum::<u64>(vec![Ok(1), Ok(2)], 1)
+        .unwrap_err()
+        .contains("do not agree"));
+
+    // resolve_follow_quorum: expiry requires >= min_agree confirming BOTH None AND expired.
+    assert_eq!(
+        resolve_follow_quorum(vec![Err("dead".into()), Ok((None, true)), Ok((None, true))], 2),
+        Ok(FollowCheck {
+            vault: None,
+            expired: true,
+        })
+    );
+    assert_eq!(
+        resolve_follow_quorum(vec![Err("dead".into()), Ok((None, true)), Ok((None, false))], 2),
+        Ok(FollowCheck {
+            vault: None,
+            expired: false,
+        })
+    );
+    let vf = VaultFact::Valid { creator: [0x11; 32] };
+    assert_eq!(
+        resolve_follow_quorum(
+            vec![Ok((Some(vf.clone()), false)), Err("dead".into()), Ok((Some(vf.clone()), true))],
+            2
+        ),
+        Ok(FollowCheck {
+            vault: Some(vf),
+            expired: false,
+        })
+    );
+    assert!(resolve_follow_quorum(
+        vec![
+            Ok((Some(VaultFact::Valid { creator: [1; 32] }), false)),
+            Ok((None, true)),
+            Err("dead".into()),
+        ],
+        2
+    )
+    .unwrap_err()
+    .contains("do not agree"));
+
+    // resolve_blockhash_quorum: tolerates 1 dead or 1 stale outlier in 2-of-3, rejects wide spread.
+    let bh = |b: u8, h: u64| BlockhashInfo {
+        blockhash: [b; 32],
+        last_valid_block_height: h,
+    };
+    let ok_2of3 = resolve_blockhash_quorum(
+        vec![Ok(bh(1, 100)), Ok(bh(2, 1_000)), Ok(bh(3, 1_050))],
+        2,
+        0,
+    )
+    .unwrap();
+    assert_eq!(ok_2of3.blockhash, [2; 32]);
+    assert_eq!(ok_2of3.last_valid_block_height, 1_050);
+    let ok_2of3_rot = resolve_blockhash_quorum(
+        vec![Ok(bh(1, 100)), Ok(bh(2, 1_000)), Ok(bh(3, 1_050))],
+        2,
+        1,
+    )
+    .unwrap();
+    assert_eq!(ok_2of3_rot.blockhash, [3; 32]);
+    assert!(resolve_blockhash_quorum(
+        vec![Ok(bh(1, 100)), Ok(bh(2, 500)), Ok(bh(3, 900))],
+        2,
+        0,
+    )
+    .unwrap_err()
+    .contains("too far apart"));
+}
+
+#[test]
+fn optional_priority_fee_in_open_message_is_bounded_and_preserves_zero_fee_parity() {
+    let sample = strict_sample();
+    let parsed = parse_setup(&sample.setup, &COMPILED_PROGRAM_ID, &sample.helper).unwrap();
+    let creator = [0x33; 32];
+    let blockhash = [0x99; 32];
+
+    // Zero priority fee: byte-for-byte identical to OpenMessage::build (1 instruction).
+    let base = OpenMessage::build(&parsed, creator, OPEN_FEE, blockhash).unwrap();
+    let zero_pf = OpenMessage::build_with_priority_fee(&parsed, creator, OPEN_FEE, blockhash, 0).unwrap();
+    assert_eq!(base.as_bytes(), zero_pf.as_bytes());
+    assert_eq!(open_tx_fee(0), OPEN_FEE);
+
+    // Non-zero priority fee: prepends ComputeBudget::SetComputeUnitPrice with exact 9-byte data.
+    let fee_rate = 100_000u64;
+    let total_fee = open_tx_fee(fee_rate);
+    assert!(total_fee > OPEN_FEE && total_fee <= HELPER_REFUND_CAP);
+    let with_pf = OpenMessage::build_with_priority_fee(&parsed, creator, total_fee, blockhash, fee_rate).unwrap();
+    assert_ne!(with_pf.as_bytes(), base.as_bytes());
+    // Verify ComputeBudget program id and [3, fee_rate_le] are encoded in the message.
+    let cb_prog = compute_budget_program();
+    assert!(with_pf.as_bytes().windows(32).any(|w| w == cb_prog));
+    let mut expected_cb_data = vec![3u8];
+    expected_cb_data.extend_from_slice(&fee_rate.to_le_bytes());
+    assert!(with_pf.as_bytes().windows(9).any(|w| w == expected_cb_data.as_slice()));
+
+    // Ceiling is accepted and stays within HELPER_REFUND_CAP; above ceiling is rejected.
+    let max_fee = open_tx_fee(MAX_PRIORITY_FEE_MICRO_LAMPORTS);
+    assert!(max_fee <= HELPER_REFUND_CAP);
+    assert!(OpenMessage::build_with_priority_fee(
+        &parsed,
+        creator,
+        max_fee,
+        blockhash,
+        MAX_PRIORITY_FEE_MICRO_LAMPORTS
+    )
+    .is_ok());
+    assert!(OpenMessage::build_with_priority_fee(
+        &parsed,
+        creator,
+        OPEN_FEE,
+        blockhash,
+        MAX_PRIORITY_FEE_MICRO_LAMPORTS + 1
+    )
+    .is_err());
+
+    // Program id safety boundary remains enforced with priority fee enabled.
+    let mut wrong_prog = parsed.clone();
+    wrong_prog.program_id = [0xaa; 32];
+    assert!(OpenMessage::build_with_priority_fee(&wrong_prog, creator, total_fee, blockhash, fee_rate).is_err());
 }

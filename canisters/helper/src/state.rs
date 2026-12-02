@@ -24,6 +24,7 @@ pub struct LimitsConfig {
     pub max_transactions: u32,
     pub retry_parked_secs: u64,
     pub cycles_floor: u128,
+    pub priority_fee_micro_lamports: u64,
 }
 
 impl Default for LimitsConfig {
@@ -40,6 +41,7 @@ impl Default for LimitsConfig {
             max_transactions: 5,
             retry_parked_secs: 60,
             cycles_floor: 2_000_000_000_000, // 2T cycles
+            priority_fee_micro_lamports: 0,
         }
     }
 }
@@ -48,8 +50,11 @@ impl Default for LimitsConfig {
 pub struct InitArgs {
     /// Solana genesis hash (devnet or local validator; mainnet and testnet are refused).
     pub network: String,
-    /// Independent HTTPS Solana RPC endpoints. All must agree on finalized facts.
+    /// Independent HTTPS Solana RPC endpoints.
     pub rpc_urls: Vec<String>,
+    /// Minimum number of RPC endpoints that must return identical finalized facts (k-of-n quorum).
+    /// Defaults to `rpc_urls.len()` (all configured RPCs) when omitted.
+    pub min_agree: Option<u32>,
     /// Slot from before the program was first deployed on this network.
     pub history_from: u64,
     /// Threshold Ed25519 key name (e.g., "dfx_test_key" locally, "test_key_1" or "key_1" on IC).
@@ -97,6 +102,8 @@ pub struct VaultItem {
     pub problems: u32,
     pub last_send_error: Option<String>,
     pub created_seq: u64,
+    /// Timestamp (ns) when `poke_open` verified finalized facts across quorum; 0 means uncached.
+    pub facts_verified_at_ns: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, CandidType, Serialize, Deserialize)]
@@ -132,6 +139,7 @@ pub struct PersistedState {
     pub program_id: String,
     pub network: String,
     pub rpc_urls: Vec<String>,
+    pub min_agree: u32,
     pub history_from: u64,
     pub key_name: String,
     pub limits: LimitsConfig,
@@ -148,13 +156,28 @@ pub struct PersistedState {
     pub last_checked_ns: BTreeMap<String, u64>,
 }
 
-/// Runtime canister state: `persisted` survives upgrades; `in_flight_*` are transient.
+/// Runtime canister state: `persisted` survives upgrades; `in_flight_*` and `next_timer` are transient.
 #[derive(Default)]
 pub struct RuntimeState {
     pub persisted: Option<PersistedState>,
     pub in_flight_checks: BTreeSet<String>,
     pub in_flight_items: BTreeSet<String>,
     pub fetching_pubkey: bool,
+    pub next_timer: Option<(u64, ic_cdk_timers::TimerId)>,
+}
+
+pub fn validate_quorum(min_agree: u32, rpc_count: usize) -> Result<(), String> {
+    let n = u32::try_from(rpc_count).map_err(|_| "too many RPC URLs".to_string())?;
+    if n == 0 {
+        return Err("at least one RPC URL is required".to_string());
+    }
+    if min_agree == 0 || min_agree > n || min_agree.saturating_mul(2) <= n {
+        return Err(
+            "min_agree must be a strict majority of rpc_urls (more than half and at most all)"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 impl PersistedState {
@@ -175,6 +198,9 @@ impl PersistedState {
                 return Err("RPC URLs must be distinct".to_string());
             }
         }
+        let n = u32::try_from(args.rpc_urls.len()).map_err(|_| "too many RPC URLs".to_string())?;
+        let min_agree = args.min_agree.unwrap_or(n);
+        validate_quorum(min_agree, args.rpc_urls.len())?;
         if args.key_name.trim().is_empty() {
             return Err("key_name is required".to_string());
         }
@@ -182,11 +208,15 @@ impl PersistedState {
         if limits.max_running == 0 || limits.max_stored == 0 {
             return Err("max_running and max_stored must be positive".to_string());
         }
+        if limits.priority_fee_micro_lamports > MAX_PRIORITY_FEE_MICRO_LAMPORTS {
+            return Err("priority_fee_micro_lamports exceeds ceiling".to_string());
+        }
         Ok(Self {
             version: STATE_VERSION,
             program_id: COMPILED_PROGRAM_ID_STR.to_string(),
             network: args.network,
             rpc_urls: args.rpc_urls,
+            min_agree,
             history_from: args.history_from,
             key_name: args.key_name,
             limits,
@@ -210,6 +240,10 @@ impl PersistedState {
         }
         if self.program_id != COMPILED_PROGRAM_ID_STR {
             return Err("persisted state belongs to another vault program".to_string());
+        }
+        validate_quorum(self.min_agree, self.rpc_urls.len())?;
+        if self.limits.priority_fee_micro_lamports > MAX_PRIORITY_FEE_MICRO_LAMPORTS {
+            return Err("priority_fee_micro_lamports exceeds ceiling".to_string());
         }
         Ok(())
     }

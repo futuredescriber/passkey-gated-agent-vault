@@ -14,6 +14,24 @@ pub const HELPER_REFUND_CAP: u64 = 500_000;
 pub const CYCLES_CONTRIBUTION: u64 = 1_000_000;
 /// The exact network fee for a single-signature legacy Solana transaction.
 pub const OPEN_FEE: u64 = 5_000;
+/// Maximum priority fee allowed in `SetComputeUnitPrice` (1 lamport/CU ceiling).
+pub const MAX_PRIORITY_FEE_MICRO_LAMPORTS: u64 = 1_000_000;
+/// Default Solana compute unit budget for `[SetComputeUnitPrice, open]` (150 + 200,000).
+pub const OPEN_DEFAULT_COMPUTE_UNITS: u64 = 200_150;
+
+/// Calculates the helper's expected Solana transaction fee (base + bounded priority fee),
+/// capped at `HELPER_REFUND_CAP`. Returns `OPEN_FEE` (5,000) when `priority_fee_micro_lamports == 0`.
+pub fn open_tx_fee(priority_fee_micro_lamports: u64) -> u64 {
+    if priority_fee_micro_lamports == 0 {
+        return OPEN_FEE;
+    }
+    let capped = priority_fee_micro_lamports.min(MAX_PRIORITY_FEE_MICRO_LAMPORTS);
+    let priority_lamports = ((capped as u128) * (OPEN_DEFAULT_COMPUTE_UNITS as u128))
+        .div_ceil(1_000_000) as u64;
+    OPEN_FEE
+        .saturating_add(priority_lamports)
+        .min(HELPER_REFUND_CAP)
+}
 
 /// Configuration time limits, in seconds (`limits.rs`).
 pub const MIN_SETTINGS_DELAY_SECS: i64 = 24 * 3600;
@@ -42,6 +60,7 @@ pub const SYSTEM_PROGRAM_STR: &str = "11111111111111111111111111111111";
 pub const TOKEN_PROGRAM_STR: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 pub const ATA_PROGRAM_STR: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 pub const WSOL_MINT_STR: &str = "So11111111111111111111111111111111111111112";
+pub const COMPUTE_BUDGET_PROGRAM_STR: &str = "ComputeBudget111111111111111111111111111111";
 
 /// Public Solana genesis hashes. This devnet build refuses mainnet and testnet.
 pub const DEVNET_GENESIS: &str = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
@@ -77,4 +96,8 @@ pub fn ata_program() -> [u8; 32] {
 
 pub fn wsol_mint() -> [u8; 32] {
     decode_address(WSOL_MINT_STR).expect("valid wSOL mint")
+}
+
+pub fn compute_budget_program() -> [u8; 32] {
+    decode_address(COMPUTE_BUDGET_PROGRAM_STR).expect("valid compute budget program")
 }
