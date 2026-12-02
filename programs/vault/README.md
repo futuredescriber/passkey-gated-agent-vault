@@ -114,6 +114,55 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    (cd test && npm ci && npm test)
    ```
 
+   `npm test` includes the stateful fuzzer (below), which adds about 40 s.
+
+   **Fuzzer** (`test/fuzz.mjs`, `test/fuzz.test.mjs`). It sends random
+   sequences of all 16 instructions to the test build in LiteSVM, from up to
+   three vaults at a time, at every stage: before opening, opened, confirmed,
+   locked down, exiting. Each step is valid or adversarial: the wrong signer,
+   a destination that is not the source wallet, a passkey approval that is
+   expired, too far ahead, from the wrong key, page or relying party,
+   without user verification, for a stale or future counter or another
+   network, with a tampered payload, replayed, or without its precompile
+   instruction. It also covers swaps that deliver too little or skip
+   `finish_swap`, opens by someone other than the helper, to another
+   recipient or with too large a refund, a helper that names the wrong
+   creator, and tokens and SOL sent to the vault's addresses. After every
+   step it checks, for every vault:
+
+   - (a) before the creator is confirmed, nothing leaves the vault's
+     accounts, apart from `open`'s exact agent fee, helper refund (at most
+     `HELPER_REFUND_CAP`) and `CYCLES_CONTRIBUTION` to the compiled recipient;
+   - (b) once confirmed, whatever leaves reaches the source wallet exactly
+     (lamports and each token), apart from the approved input of an approved
+     swap, which must return at least its minimum. No adversary gains anything;
+   - (c) a swap or withdrawal succeeds only with a valid, unexpired passkey
+     approval, used once (the action counter moves by exactly one), and no
+     adversarial variant ever succeeds;
+   - (d) the settings `open` fixes, and the passkey and destination
+     `confirm_creator` fixes, never change;
+   - (e) lock down, exit and confirmation never go back; the vault account is
+     never closed and keeps its rent; lamports are conserved across every
+     account the fuzzer knows, apart from the network fee;
+   - (f) `sweep_in` moves exactly the deposit address's SOL into the vault,
+     and `sweep_stray` pays only the source wallet, never touching the
+     sleeve's accounts or the deposit address's SOL.
+
+   A run is deterministic for its seed. On a failure it prints the seed, the
+   rule broken and the last steps, and writes the whole trace to
+   `target/fuzz/`. A full run must also accept and refuse each instruction
+   at least once.
+
+   ```bash
+   (cd test && npm run fuzz)                            # seed 388818, 10,000 steps
+   (cd test && FUZZ_SEED=42 FUZZ_STEPS=50000 npm run fuzz)
+   (cd test && FUZZ_SEED=random npm run fuzz)           # prints the seed it chose
+   ```
+
+   It only explores what its generator produces: one listed token, classic
+   SPL Token and Token-2022 mints without extensions, and a stand-in route
+   instead of a real exchange. It is a test, not a proof.
+
 6. Client library tests:
 
    ```bash
