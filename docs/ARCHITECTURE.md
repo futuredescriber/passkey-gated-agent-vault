@@ -273,6 +273,8 @@ this version.
   **Both must be settled before locking.**
 - **Adapters for other traders.** None exist yet.
 - **Formal proofs.** After the strict version works on devnet, use Lean to prove the payout and first-sender rules. Not started.
+  Proofs could not show that RPC data is true, that the first sender is the
+  owner, or that the helper keeps running. Those stay assumptions.
 
 Together, these could let it run **without a central operator**. Today it
 depends on whoever runs the helper, hosts the pages and controls program
