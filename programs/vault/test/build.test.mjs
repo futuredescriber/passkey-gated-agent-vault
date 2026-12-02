@@ -287,7 +287,7 @@ test('[build] the build holds the TEST helper\'s address and the TEST recipient,
   for (const other of ['some other helper', 'some other recipient']) assert.ok(!inBuild(sha256(utf8(other))), `the check can fail: ${other}`);
 });
 
-test('[build] deployable builds need a real recipient: none, or the helper\'s own address, fails; build.sh writes only the test file', { timeout: 300_000 }, () => {
+test('[build] deployable builds need a real recipient: none, the helper\'s own address or the System Program\'s fails; build.sh writes only the test file', { timeout: 300_000 }, () => {
   reset();
   const plain = (env) => build({ AGENT_VAULT_HELPER: TEST_HELPER_ADDRESS, ...env }, ['cargo', 'build-sbf']);
   const none = plain({});
@@ -296,7 +296,10 @@ test('[build] deployable builds need a real recipient: none, or the helper\'s ow
   const same = plain({ AGENT_VAULT_CYCLES_RECIPIENT: TEST_HELPER_ADDRESS });
   assert.notEqual(same.code, 0, 'built with the helper as the recipient');
   assert.match(same.text, /AGENT_VAULT_CYCLES_RECIPIENT must not be the helper/);
-  untouched('no recipient, or the helper as the recipient');
+  const system = plain({ AGENT_VAULT_CYCLES_RECIPIENT: '11111111111111111111111111111111' });
+  assert.notEqual(system.code, 0, 'built with the System Program as the recipient');
+  assert.match(system.text, /AGENT_VAULT_CYCLES_RECIPIENT must not be the System Program's address/);
+  untouched('no recipient, the helper or the System Program as the recipient');
   // build.sh, the only script that sets the TEST recipient, never writes the deployable file.
   const sh = fs.readFileSync(path.join(PROG, 'test/build.sh'), 'utf8');
   assert.match(sh, /AGENT_VAULT_CYCLES_RECIPIENT="\$recipient"/);

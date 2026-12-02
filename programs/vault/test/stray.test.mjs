@@ -271,6 +271,7 @@ test('sweep_stray refuses wrong accounts, and nothing moves', async () => {
       [replace(ok, 1, { address: ownerOf(ctx, AUTHORITIES[1 - kind]) }), 'WrongSetupAccount', 'the other address as the authority'],
       [replace(ok, 1, { address: stranger.address }), 'WrongSetupAccount', 'a stranger as the authority'],
       [withData(ok, 1 - kind, 1), 'WrongSetupAccount', 'the other authority number'],
+      [strayIx(ctx, { authority, account: strays[AUTHORITIES[1 - kind]], mint }), 'WrongTokenAccount', "the right authority and number, with the other address's token account"],
       [withData(ok, 2, 1), 'InvalidInstruction', 'authority number 2'],
       [withData(ok, kind, 2), 'InvalidInstruction', 'close = 2'],
       [{ ...ok, data: Uint8Array.of(V.TAG.sweepStray, kind) }, 'InvalidInstruction', 'data too short'],

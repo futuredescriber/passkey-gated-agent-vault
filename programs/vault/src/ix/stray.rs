@@ -34,9 +34,10 @@ pub const STRAY_VAULT: u8 = 1;
 /// non-transferable) or close (withheld transfer fees) fails only this call.
 /// An empty account with `close` = 0 is refused.
 ///
-/// Accounts: vault (writable), authority (the deposit address or the vault's
-/// address), token account (writable), mint, source wallet (writable), its
-/// associated token account for the mint (writable), token program.
+/// Accounts: vault (writable, checked in `load_vault`), authority (the deposit
+/// address or the vault's address), token account (writable), mint, source
+/// wallet (writable), its associated token account for the mint (writable),
+/// token program.
 /// The source wallet's token account (the sixth account) is checked only
 /// when tokens move, as in `sweep`. A call that only closes an empty account,
 /// or unwraps wrapped SOL by closing it, never writes to it, so any address

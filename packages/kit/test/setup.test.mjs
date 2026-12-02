@@ -61,7 +61,7 @@ test('a setup from the defaults: exact values, a fresh salt each time, and nothi
   assert.equal(s.cyclesRecipient, RECIPIENT);
 });
 
-test('the cycles recipient: given, valid, and never the helper, the agent or the refund key', () => {
+test('the cycles recipient: given, valid, and never the System Program, the helper, the agent or the refund key', () => {
   assert.throws(() => buildSetup({ ...input, cyclesRecipient: undefined }), /cycles recipient is missing/);
   for (const bad of ['x', `${RECIPIENT}1`, '']) assert.throws(() => buildSetup({ ...input, cyclesRecipient: bad }), /cycles recipient/, bad);
   for (const same of [HELPER, AGENT, REFUND]) {
@@ -69,6 +69,9 @@ test('the cycles recipient: given, valid, and never the helper, the agent or the
   }
   // A program's address can be the recipient: it never signs.
   assert.doesNotThrow(() => buildSetup({ ...input, cyclesRecipient: OFF_CURVE }));
+  // But not the System Program's: the vault program cannot be built with it.
+  assert.throws(() => buildSetup({ ...input, cyclesRecipient: V.SYSTEM_PROGRAM }), /cycles recipient cannot be the System Program/);
+  assert.throws(() => readSetup({ ...ON, cyclesRecipient: V.SYSTEM_PROGRAM, bytes: buildSetup(input) }), /cycles recipient cannot be the System Program/);
   // The program refuses a setup whose agent or refund key is its recipient, so reading one says so.
   const bytes = buildSetup(input);
   for (const same of [AGENT, REFUND]) {

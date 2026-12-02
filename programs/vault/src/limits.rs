@@ -56,9 +56,9 @@ pub const HELPER: Key = *Address::from_str_const(env!(
 .as_array();
 
 /// Where `open` pays every vault's `CYCLES_CONTRIBUTION`. Set at build time,
-/// with no default: a build without it, or with the helper's own address,
-/// fails. A build with the public TEST recipient (`test/test-recipient.mjs`)
-/// must never be deployed, not even on devnet.
+/// with no default: a build without it, or with the helper's or the System
+/// Program's address, fails. A build with the public TEST recipient
+/// (`test/test-recipient.mjs`) must never be deployed, not even on devnet.
 pub const CYCLES_RECIPIENT: Key = *Address::from_str_const(env!(
     "AGENT_VAULT_CYCLES_RECIPIENT",
     "set AGENT_VAULT_CYCLES_RECIPIENT to the cycles recipient's address (README.md, \"Build and test\")"
@@ -76,6 +76,8 @@ const fn same_key(a: &Key, b: &Key) -> bool {
     true
 }
 const _: () = assert!(!same_key(&HELPER, &CYCLES_RECIPIENT), "AGENT_VAULT_CYCLES_RECIPIENT must not be the helper's address");
+// `open` can never pay the System Program's address (all zero bytes), so no vault could open.
+const _: () = assert!(!same_key(&crate::cpi::SYSTEM_PROGRAM, &CYCLES_RECIPIENT), "AGENT_VAULT_CYCLES_RECIPIENT must not be the System Program's address");
 
 /// The smallest balance of the deposit address that opens a vault.
 pub const X: u64 = 60_000_000;

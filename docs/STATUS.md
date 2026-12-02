@@ -16,7 +16,7 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
 | AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Three of them are under "Before a devnet test" below |
 | Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. The whole-branch AI review (`1e56f6f` to `c434da0`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix then were fixed in `ab8a386`, which a scoped re-review found clean |
-| Fee recipient and stray tokens: `open` pays the contribution (now 0.003 SOL) to a cycles recipient fixed when the program is built, not to the helper; `sweep_stray` (tag 27) and `agent-vault sweep-stray` move tokens sent to a vault's addresses to its source wallet | Built in `876c3e9` to `9902c22`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (an Internet Computer helper test accepted either of two messages, so the check that the recipient is not the helper was never reached) was fixed in `9902c22` and checked again. **The whole-branch AI review of this build is pending** |
+| Fee recipient and stray tokens: `open` pays the contribution (now 0.003 SOL) to a cycles recipient fixed when the program is built, not to the helper; `sweep_stray` (tag 27) and `agent-vault sweep-stray` move tokens sent to a vault's addresses to its source wallet | Built in `876c3e9` to `9902c22`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (an Internet Computer helper test accepted either of two messages, so the check that the recipient is not the helper was never reached) was fixed in `9902c22` and checked again. The whole-branch AI review (`ab8a386` to `b1bfb30`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix now were fixed in the commit after `b1bfb30` (the one that added this sentence), apart from a compile-time check that the recipient is not the program's own address: the program's address is not known when it is built. **A scoped re-review of those fixes is pending** |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -33,24 +33,36 @@ the old pages.
 These are the builders' own results, on local networks or in simulations. A
 later commit can change them, so run the tests again before relying on them.
 
-All of these ran on 2026-12-02 on the files of the commit that added this
-sentence ("this commit" below), whose parent is `9902c22`. It changed documents,
-one code comment and the measuring and size tests. The program built from it
-is byte for byte the same as `9902c22`'s (its SHA-256 was compared).
+All of these ran on 2026-12-02 on the files of `b1bfb30`, whose parent is
+`9902c22`. That commit changed documents, one code comment and the measuring
+and size tests. The program built from it is byte for byte the same as
+`9902c22`'s (its SHA-256 was compared). The fixes after the whole-branch
+review were tested again on their own commit (below the table).
 
 | Tests | Result | Commit |
 |---|---|---|
-| Rust unit tests | 38 passed | this commit |
-| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program and `sweep_stray` with real SPL Token, Token-2022 and associated-token-account programs | 243 passed | this commit |
-| The main flows on a local validator | 3 passed | this commit |
-| Client, kit and script helper unit tests | 25, 383 and 35 passed | this commit |
-| The helper's end-to-end tests on a local validator, run alone (includes `sweep-stray`) | 25 of 25, in 42 minutes | this commit |
-| Page unit tests, and the check that the page's copies and hash lists are up to date | 172 of 172, and passed | this commit |
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 72 of 72, on the first run | this commit |
-| Internet Computer helper host tests (the shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks, the Candid interface and the cycles recipient) | 9 of 9 | this commit |
-| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | this commit |
-| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 25 of 25, in 40 minutes | this commit |
-| `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens and a compute-unit price. See "Measurements" below | this commit |
+| Rust unit tests | 38 passed | `b1bfb30` |
+| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program and `sweep_stray` with real SPL Token, Token-2022 and associated-token-account programs | 243 passed | `b1bfb30` |
+| The main flows on a local validator | 3 passed | `b1bfb30` |
+| Client, kit and script helper unit tests | 25, 383 and 35 passed | `b1bfb30` |
+| The helper's end-to-end tests on a local validator, run alone (includes `sweep-stray`) | 25 of 25, in 42 minutes | `b1bfb30` |
+| Page unit tests, and the check that the page's copies and hash lists are up to date | 172 of 172, and passed | `b1bfb30` |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 72 of 72, on the first run | `b1bfb30` |
+| Internet Computer helper host tests (the shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks, the Candid interface and the cycles recipient) | 9 of 9 | `b1bfb30` |
+| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `b1bfb30` |
+| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 25 of 25, in 40 minutes | `b1bfb30` |
+| `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens and a compute-unit price. See "Measurements" below | `b1bfb30` |
+
+The commit after `b1bfb30` (the one that added this sentence) fixed the
+whole-branch review's smaller findings: a compile-time check that the
+cycles recipient is not the System Program's address, the same check in the
+kit, one `sweep_stray` test case, a comment and this file.
+Its test build of the program is byte for byte the same as `b1bfb30`'s (its
+SHA-256 was compared). On it, these ran again on 2026-12-02: the Rust unit
+tests (38 passed), all LiteSVM program tests including the build tests (243
+passed), the kit unit tests (383 passed), the page unit tests (172 of 172),
+the page copy and hash check (passed) and the pages in headless Chromium
+(72 of 72). The other rows above were not run again.
 
 The tests for the older `create_vault` vaults were removed with them, and
 each removal is recorded with its replacement test, where one was needed.
@@ -312,11 +324,17 @@ Still to do:
   refuses both in any deployable build of the program and the Internet
   Computer helper.
 - **Merging with the helper-hardening branch:** both change
-  `canisters/helper/src/constants.rs`. Whoever merges must decide whether
-  `OPEN_FEE` (now 10,000, the refund the helper asks for) and that branch's
-  `open_tx_fee()` (the fee it pays) still mean the same thing. Any
-  compute-budget instruction added to `open`'s transaction must keep the
-  cycles recipient as the 11th account of `open` itself.
+  `canisters/helper/src/constants.rs`. That branch adds a
+  `SetComputeUnitPrice` instruction to `open`'s transaction and
+  `open_tx_fee()`, the fee the helper pays: up to about 205,000 lamports per
+  opening. Here the helper's refund is a fixed 10,000 lamports (`OPEN_FEE`),
+  and the contribution no longer goes to the helper. So when merging, the
+  refund must cover `open_tx_fee(priority)` (the program allows up to
+  `HELPER_REFUND_CAP`, 500,000), or every opening drains the helper. A price
+  instruction alone still fits (1,228 bytes); a price and a compute-unit
+  limit together do not (1,236 bytes, over the 1,232 limit). Any
+  compute-budget instruction must keep the cycles recipient as the 11th
+  account of `open` itself.
 - **Internet Computer helper state:** a canister with state version 1 (from
   before the cycles recipient) must be reinstalled, not upgraded. Nothing is
   deployed.
@@ -334,9 +352,9 @@ Still to do:
   not when `close` stops or what it sends. Fix it before devnet.
 - **A full AI review of the final code** of the program, kit, pages and
   helpers. The reviews so far each covered one change or one branch, not all
-  of the older code. The smaller vault's whole-branch AI review is done; **the
-  whole-branch AI review of the fee recipient and stray-token build is
-  pending.**
+  of the older code. The whole-branch AI reviews of the smaller vault and of
+  the fee recipient and stray-token build are done; **a scoped re-review of
+  the latter's fixes is pending.**
 
 These read-only checks were made on devnet on 2026-12-01. Nothing was
 deployed or sent. Check them again before deploying:
@@ -399,7 +417,8 @@ At least:
 
 ## What is next
 
-- the whole-branch AI review of the fee recipient and stray-token build
+- a scoped re-review of the fixes from the fee recipient and stray-token
+  build's whole-branch AI review
 - the owner decides whether to merge the strict version, the smaller vault
   and this build
 - the full AI review of the final code, before devnet

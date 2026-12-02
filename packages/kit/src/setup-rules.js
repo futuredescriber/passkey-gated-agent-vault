@@ -51,6 +51,7 @@ export function recipientAddress(address) {
     throw new Error('the cycles recipient is not a Solana address');
   }
   rule(V.toAddress(bytes) === address, 'the cycles recipient is not written the usual way (check for typing mistakes)');
+  rule(address !== V.SYSTEM_PROGRAM, 'the cycles recipient cannot be the System Program: the vault program cannot be built for it');
   return address;
 }
 
