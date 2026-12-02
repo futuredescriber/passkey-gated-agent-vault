@@ -1,11 +1,70 @@
 # Passkey-gated agent vault
 
-A Solana vault designed to plug into any AI agent's trading flow. No adapter
-for a specific trader exists yet. This is a working name: a passkey controls
-access, and its private key is never stored in the vault.
+An AI trading agent needs a key to trade, and a key that can trade can
+usually also withdraw: this Solana vault lets an agent propose and execute
+trades, but only the owner's passkey can approve them.
 
-Pre-release and unaudited. So far it has been tested only on local networks.
-**Do not use it with real money.**
+**Pre-release, unaudited, local-only prototype.** It has been tested only on
+local networks and in simulators, nothing is deployed, and no adapter for a
+specific agent exists yet. **Do not use it with real money.** This code was
+written with AI assistance, directed by its owner, and has not been
+independently audited.
+
+```mermaid
+flowchart LR
+    W["Owner's source wallet"] -->|"1. first SOL transfer"| D["Deposit address"]
+    H["Helper<br/>(script or IC canister)"] -->|"2. reads the first sender, sends open"| P
+    D --> P["Vault program<br/>(Solana)"]
+    K["Owner's kit"] -.->|"checks the vault"| P
+    O["Owner's passkey<br/>on the setup and approval pages"] -->|"3. turns the vault on; approves each trade"| P
+    A["AI agent key"] -->|"4. proposes trades; executes approved ones"| P
+    P -->|"5. withdrawals and closing pay only"| W
+```
+
+**What it is built to stop** (each is checked by the program and covered by
+the tests below, which is not proof):
+
+- The agent key approving a trade, withdrawing, or sending money anywhere but
+  into an approved swap.
+- An approval being reused, changed, or used on another vault, program or
+  action, or after it expires; a swap taking more than the approved input or
+  returning less than the approved minimum.
+- Withdrawals or closing paying any wallet other than the source wallet
+  confirmed by the owner's passkey.
+
+**What it does not stop:**
+
+- Bugs in the Solana runtime, the secp256r1 precompile or validator
+  consensus; bugs or upgrades in the programs it calls (System, SPL Token,
+  Token-2022, associated-token-account); and faults of the Internet Computer
+  subnet that would run the helper canister.
+- Losses inside an approved trade: the program reads no price feed or
+  oracle, so the outside programs in a swap's route can return anything down
+  to the approved minimum, and a bad trade the owner approves still loses
+  money.
+- A dishonest page, browser, kit or RPC misleading the owner about what they
+  sign, which wallet they confirm, or the deposit address. The program never
+  sees the browser's screen, and the kit, page and helper believe their RPCs.
+
+**Tests** (local runs on 2026-12-02 on `79f328a`; details in
+[Status](docs/STATUS.md)):
+
+| Layer | Passed |
+|---|---|
+| Program: Rust unit tests | 38 |
+| Program: instruction tests in LiteSVM, including the fuzzer's tests | 246 |
+| Program: seeded stateful fuzzer, default seed | 10,000 steps, 23,434 vault checks, 0 broken invariants |
+| Client, kit and script helper unit tests | 25, 389 and 35 |
+| Internet Computer helper: host tests, and PocketIC | 13 + 17, and 17 (0 `ic-cdk` panics or timer warnings) |
+| Fueler prototype: host tests, PocketIC, and transaction vectors in LiteSVM | 25, 40 and 6 |
+| Pages: unit tests, and end-to-end in headless Chromium with a local validator | 172, and 72 |
+
+The local-validator tests and the script helper's end-to-end suite were not
+run again for this release-hygiene change (no program or helper code
+changed); [Status](docs/STATUS.md) has their last results and everything not
+yet tested.
+
+## Read next
 
 - **[Architecture](docs/ARCHITECTURE.md):** how it works today, where it is
   meant to go, and why it works this way.
@@ -13,6 +72,9 @@ Pre-release and unaudited. So far it has been tested only on local networks.
   next.
 - **[Cycles](docs/CYCLES.md):** measured canister size, documented Internet
   Computer cycle costs and helper funding options.
+- **[Security](SECURITY.md):** how to report a problem, and what is in scope.
+
+## How it works
 
 - Nothing exists on-chain until the owner sends the first transfer. A helper
   reads who sent it and opens the vault. The owner's kit checks the vault
@@ -28,6 +90,8 @@ Pre-release and unaudited. So far it has been tested only on local networks.
 - Every trade needs a passkey approval from the owner. The program checks it.
 - An agent can propose trades and execute approved ones. It cannot approve or
   withdraw.
+
+## Folders
 
 | Folder | What is in it |
 |---|---|
@@ -52,3 +116,7 @@ recipient is meant to be a separate canister's address. No such canister is
 deployed. A prototype, the Fueler (`canisters/fueler`), is built and tested
 locally only, and whether it, or another route, will turn that SOL into
 cycles is undecided ([Cycles](docs/CYCLES.md)).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

@@ -1,14 +1,15 @@
 # Working in this repository
 
-This repository is pre-release and private. "Passkey-gated agent vault" is a
-working name; commands and settings still say "agent-vault". It is meant to become public, so everything committed here, including
-commit messages, author names and emails, and old revisions, must be safe to
-publish.
+This repository holds a pre-release, unaudited, local-only prototype. The
+GitHub repository is private for now and is meant to become public, so
+everything committed here, including commit messages, author names and
+emails, and old revisions, must be fit to publish. "Passkey-gated agent
+vault" is a working name; commands and settings still say "agent-vault".
 
 ## What it is
 
 A Solana vault designed for any AI trading agent to plug into. No adapter
-for a specific agent exists yet. The vault does not
+for a specific agent exists yet, and nothing is deployed. The vault does not
 exist until its owner sends to its address: a helper reads who sent that
 first transfer and opens the vault, and the owner's passkey confirms the
 wallet and approves every trade. Agents can propose and execute approved
@@ -27,6 +28,7 @@ code or tests, trust the code and tests, and report the difference.
   Update it when a task ends. Never list a test that was not run.
 - Folder README files have the exact rules and commands. Link to them
   instead of repeating them.
+- `SECURITY.md` says how to report a problem. `LICENSE` is MIT.
 
 ## Rules
 

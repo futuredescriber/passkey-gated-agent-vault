@@ -19,6 +19,7 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Fee recipient and stray tokens: `open` pays the contribution (now 0.003 SOL) to a cycles recipient fixed when the program is built, not to the helper; `sweep_stray` (tag 27) and `agent-vault sweep-stray` move tokens sent to a vault's addresses to its source wallet | Built in `876c3e9` to `9902c22`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (an Internet Computer helper test accepted either of two messages, so the check that the recipient is not the helper was never reached) was fixed in `9902c22` and checked again. The whole-branch AI review (`ab8a386` to `b1bfb30`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix now were fixed in `51bff89`, apart from a compile-time check that the recipient is not the program's own address: the program's address is not known when it is built. **A scoped re-review of those fixes is pending** |
 | Fueler canister prototype (`canisters/fueler`): sells the tip jar's SOL for cycles and shares them | Built locally (`f87fcb4`) and tested only in PocketIC and LiteSVM, with mocked outside canisters. Each of its build tasks had an independent AI review, and the important problems found were fixed and checked again. The AI review of the whole branch (`1e56f6f` to `829aa2b`) was done: it found no critical problems and 2 important ones, which were fixed, with some of its smaller findings, in `f87fcb4`. A scoped re-review of those fixes is still to come. Unaudited and **not deployed**. Where it is meant to go is in [Architecture](ARCHITECTURE.md#2-where-it-is-meant-to-go-not-built); its limits and what is unproven are in its [README](../canisters/fueler/README.md) |
 | Iteration 2: a seeded stateful invariant fuzzer for the program (`20f7e7c`); the Internet Computer helper's pure RPC logic split out of `rpc.rs` into `rpc_pure.rs`, with RPC error messages now forwarded (cut to 200 characters, words holding a control character or one of `/ \ @ ? = & % #` replaced; bare tokens and hostnames pass through), so the error 56 hint in a parked reason works (`d8193d4`); CI and docs updated | Built and tested locally (results below). An independent AI review of `bab7092` to the docs commit is recorded under "Iteration 2 results". Not deployed |
+| Iteration 3: release hygiene. MIT `LICENSE` and `SECURITY.md`; test files named after internal review rounds renamed for their topic (no assertion changed); stale leak-gate entries removed; `engines` set to Node >=20.11; README, `AGENTS.md` and this file reworded for a public pre-release | Done in the Iteration 3 commits after `704251e`. No program, canister, client, kit, helper or page code changed. All local suites below were run again |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -128,6 +129,32 @@ not change in Iteration 2: its test build (82,072 bytes) has SHA-256
 - Not run again in Iteration 2: the local-validator tests, the helper
   script's end-to-end suite, the pages in Chromium and the mainnet-fork
   tests. None of their code changed.
+
+### Iteration 3 results
+
+On `feat/iteration-3`, on 2026-12-02, on the files of `79f328a` (the
+renames; the commits after it change only documents). No runtime code
+changed, so these check that the renames lost no test.
+
+- `programs/vault` Rust unit tests (`--release --locked --features
+  test-keys`): 38 passed. LiteSVM `npm test`: 246 passed.
+- The stateful fuzzer, default seed 388818: 10,000 steps in 30.5 s, 23,434
+  vault checks, 0 broken invariants, and the same vault counts as in
+  Iteration 2.
+- `canisters/helper` (`--features test-keys`): `pure_vectors` 13,
+  `pure_rpc` 17 and PocketIC 16.1.0 17 passed, with zero `ic-cdk` panics
+  and zero timer warnings. Release Wasm 1,697,370 bytes, as in Iteration 2.
+- `canisters/fueler`: `pure` 25, PocketIC 40 and LiteSVM vectors 6 passed;
+  release Wasm 2,203,709 bytes with the SHA-256 in its README.
+- `packages/vault-client` 25, `packages/kit` 389 and `packages/helper-script`
+  unit 35 passed.
+- `apps/approval-page`: `page.mjs check` passed, unit tests 172 passed, and
+  the pages in headless Chromium with a virtual passkey and a local
+  validator 72 of 72.
+- `scripts/test-leak-gate.sh` (210 of 210), `scripts/leak-gate.sh` and
+  `scripts/leak-gate.sh --history bab7092..HEAD`: exited 0.
+- Not run again: the local-validator tests, the helper script's end-to-end
+  suite and the mainnet-fork tests. None of their code changed.
 
 The earlier `b1bfb30` / `51bff89` notes:
 The commit after `b1bfb30` (`51bff89`) fixed the
@@ -460,8 +487,13 @@ At least:
 
 ## Before going public
 
-- Verify `agent-vault refund-key` wording (now updated to "Withdrawals and
-  closing can only pay this wallet") and all remaining docs before release.
+- Iteration 3 added the MIT `LICENSE` and `SECURITY.md`, renamed the test
+  files named after internal review rounds, and checked the top-level docs
+  with a fresh AI reader (below). Still to do: read every folder README and
+  the `agent-vault refund-key` wording ("Withdrawals and closing can only pay
+  this wallet") once more before release, and turn on GitHub private
+  vulnerability reporting, which `SECURITY.md` points to, when the
+  repository is made public.
 
 ## Still undecided
 
@@ -476,7 +508,7 @@ At least:
 - How larger approvals could be checked separately from the page. **Decide
   before larger amounts**, and decide before locking if the program must
   support it
-- Where the pages will be hosted, and the project's licence
+- Where the pages will be hosted
 
 ## What is next
 
