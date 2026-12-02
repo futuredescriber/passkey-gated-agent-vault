@@ -24,8 +24,8 @@ export const WINDOW_BUCKETS = 25;
 export const X = 60_000_000n;
 /** The most the helper can be refunded for opening one vault. */
 export const HELPER_REFUND_CAP = 500_000n;
-/** Paid to the helper for every vault, on top of its refund. */
-export const CYCLES_CONTRIBUTION = 1_000_000n;
+/** Paid to the cycles recipient fixed in the program's build, for every vault. The helper gets only its refund. */
+export const CYCLES_CONTRIBUTION = 3_000_000n;
 /** Bounds of the agent's starting fee money. */
 export const MIN_AGENT_FEE = 1_000_000n;
 export const AGENT_FEE_CAP = 10_000_000n;

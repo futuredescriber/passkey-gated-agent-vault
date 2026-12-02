@@ -67,8 +67,10 @@ fn check_setup_shape(v: &Vault) -> ProgramResult {
     require!(v.proposer == v.executor && v.proposer != [0; 32], VaultError::BadConfig);
     require!(v.proposer != v.recovery, VaultError::BadConfig);
     // As the agent, the helper would be paid more than its cap. It must not
-    // hold the refund key's power either.
+    // hold the refund key's power either. Nor may the cycles recipient hold
+    // either role.
     require!(v.proposer != HELPER && v.recovery != HELPER, VaultError::BadConfig);
+    require!(v.proposer != CYCLES_RECIPIENT && v.recovery != CYCLES_RECIPIENT, VaultError::BadConfig);
     Ok(())
 }
 
@@ -123,8 +125,9 @@ pub fn enrol_starting_passkey(v: &mut Vault, mut passkey: Passkey) -> Result<boo
 /// `open` (helper): creates a setup's vault, paid for by its deposit address.
 ///
 /// The deposit address must hold at least `X`. It pays, in this order: the
-/// vault's rent, the token account's rent, the agent fee, and the helper's
-/// refund plus `CYCLES_CONTRIBUTION`. Everything left, which must be more
+/// vault's rent, the token account's rent, the agent fee, the helper's
+/// refund, and `CYCLES_CONTRIBUTION` to `CYCLES_RECIPIENT`, the address fixed
+/// in the build. Everything left, which must be more
 /// than nothing, is wrapped into sleeve 0, so it ends at exactly 0. SOL
 /// already at the vault or token-account address only lowers the rent the
 /// deposit address pays. Every payment is a call, never a direct change of
@@ -133,19 +136,21 @@ pub fn enrol_starting_passkey(v: &mut Vault, mut passkey: Passkey) -> Result<boo
 /// Accounts: helper (signer, writable), vault (writable, not yet created),
 /// deposit address (writable), sleeve 0 authority, its wrapped-SOL
 /// associated token account (writable), wrapped-SOL mint, agent (writable),
-/// system program, token program, associated-token-account program.
+/// system program, token program, associated-token-account program, cycles
+/// recipient (writable; last, so the others keep their places).
 /// Data: creator (32) | helper refund (u64) | setup.
 pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
-    let [helper, vault_acc, intake, sleeve, wsol_account, wsol_mint, agent, system, token_program, ata_program] =
+    let [helper, vault_acc, intake, sleeve, wsol_account, wsol_mint, agent, system, token_program, ata_program, recipient] =
         accounts
     else {
         return Err(VaultError::WrongAccountCount.into());
     };
     require_signer(helper)?;
     require!(key(helper) == HELPER, VaultError::WrongSigner);
-    for account in [&*helper, &*vault_acc, &*intake, &*wsol_account, &*agent] {
+    for account in [&*helper, &*vault_acc, &*intake, &*wsol_account, &*agent, &*recipient] {
         require_writable(account)?;
     }
+    require!(key(recipient) == CYCLES_RECIPIENT, VaultError::WrongSetupAccount);
     require_key(wsol_mint, WSOL_MINT.as_array())?;
     require_key(system, &SYSTEM_PROGRAM)?;
     require_key(token_program, &TOKEN_PROGRAM)?;
@@ -184,7 +189,7 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
         // Zero is also the system program. The creator becomes a destination
         // once confirmed, so it must not be one of the vault's own addresses,
         // nor a key with another role.
-        let forbidden = [[0; 32], key(intake), vault_key, key(sleeve), v.recovery, v.proposer, HELPER];
+        let forbidden = [[0; 32], key(intake), vault_key, key(sleeve), v.recovery, v.proposer, HELPER, CYCLES_RECIPIENT];
         require!(!forbidden.contains(&creator), VaultError::BadCreator);
         v.opened = 1;
         v.creator_wallet = creator;
@@ -201,11 +206,14 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     require!(wsol_account.lamports().saturating_sub(wsol_before) >= charged, VaultError::WrongProgramAccount);
     // Anyone could have made the account already, so check it either way.
     check_wsol_account(wsol_account, &key(sleeve))?;
-    let to_helper = helper_refund.checked_add(CYCLES_CONTRIBUTION).ok_or(VaultError::Overflow)?;
-    let fees = agent_fee.checked_add(to_helper).ok_or(VaultError::Overflow)?;
+    let fees = agent_fee
+        .checked_add(helper_refund)
+        .and_then(|f| f.checked_add(CYCLES_CONTRIBUTION))
+        .ok_or(VaultError::Overflow)?;
     require!(intake.lamports() > fees, VaultError::DepositTooSmall);
     intake_transfer_sol(intake, agent, &intake_seeds, agent_fee)?;
-    intake_transfer_sol(intake, helper, &intake_seeds, to_helper)?;
+    intake_transfer_sol(intake, helper, &intake_seeds, helper_refund)?;
+    intake_transfer_sol(intake, recipient, &intake_seeds, CYCLES_CONTRIBUTION)?;
     intake_transfer_sol(intake, wsol_account, &intake_seeds, intake.lamports())?;
     sync_native(token_program, wsol_account)
 }

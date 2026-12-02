@@ -73,9 +73,11 @@ test('[validator] a first transfer, open with a durable nonce, confirm, a later 
     const nonce = await H.createNonce(env, ctx.helper);
     await sleep(2000); // a nonce cannot be advanced in the block that made it
     const helperBefore = env.lamports(ctx.helper.address);
+    const recipientBefore = env.lamports(H.RECIPIENT);
     const r = await H.sendOpen(ctx, { nonce, helperRefund: V.HELPER_REFUND_CAP });
     assert.equal(r.err, null, `${r.err}\n${r.logs.join('\n')}`);
-    assert.equal(env.lamports(ctx.helper.address) - helperBefore, V.HELPER_REFUND_CAP + V.CYCLES_CONTRIBUTION - 5_000n);
+    assert.equal(env.lamports(ctx.helper.address) - helperBefore, V.HELPER_REFUND_CAP - 5_000n, 'the helper gets only its refund');
+    assert.equal(env.lamports(H.RECIPIENT) - recipientBefore, V.CYCLES_CONTRIBUTION);
     assert.equal(env.lamports(ctx.agent.address), ctx.agentFee);
     assert.equal(env.account(ctx.intake), null);
     return r;

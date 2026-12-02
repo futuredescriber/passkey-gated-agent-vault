@@ -50,9 +50,10 @@ vault except through `open`'s fixed and capped costs.
 | Only an account of exactly 2,272 bytes, with the vault tag, at its derived address, loads as a vault. A 7,062-byte account from the earlier version is refused | `state.rs::load_vault`, `open` (`require_not_created`) |
 | The deposit address holds at least `X`, something is left to wrap after the costs, and it ends at exactly 0 | `open` |
 | The associated-token-account program call can charge the deposit address at most the token account's rent shortfall, and every lamport taken must land in sleeve 0's wrapped-SOL account | `open` |
-| The helper gets at most `HELPER_REFUND_CAP + CYCLES_CONTRIBUTION`. It cannot also be the agent (which is paid the agent fee) or the refund key | `open`, `check_setup_shape` |
+| The helper gets at most `HELPER_REFUND_CAP`. It cannot also be the agent (which is paid the agent fee) or the refund key | `open`, `check_setup_shape` |
+| `CYCLES_CONTRIBUTION` goes only to `CYCLES_RECIPIENT`, fixed at build time (no default; the build fails if it is unset, invalid or the helper's address). `open`'s 11th account must be exactly it, and writable. It cannot be the agent or the refund key | `limits.rs::CYCLES_RECIPIENT`, `open`, `check_setup_shape` |
 | The agent gets exactly the setup's agent fee, within its range, at the setup's own agent address | `read_setup`, `open` |
-| The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the refund key, the agent or the helper | `open` |
+| The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the refund key, the agent, the helper or the cycles recipient | `open` |
 | Before confirmation the vault has no destination, so nothing can leave it: `withdraw` and `exit` need a destination, sweeps need an exit, and nothing can start one | `confirm_creator`, `exit.rs`, `transfer.rs` |
 | Confirming adds the creator as the only destination. It is refused if an exit or a lock down is somehow in effect | `confirm_creator` |
 | The passkey is enrolled only by confirming the creator. The removed instructions and passkey message kinds are refused | `confirm_creator`, `lib.rs` (dispatch), `message.rs` |

@@ -42,5 +42,7 @@ See each folder's README for how to build and test it, and `AGENTS.md` before
 changing anything.
 
 Every build of the program needs `AGENT_VAULT_HELPER`, the address of the
-only key that can open vaults, and fails without it. The tests use a public
-test key that anyone can sign with. **Never deploy a build made with it.**
+only key that can open vaults, and `AGENT_VAULT_CYCLES_RECIPIENT`, the address
+`open` pays each vault's contribution to, and fails without either. The tests
+use a public test key that anyone can sign with and a public TEST recipient.
+**Never deploy a build made with either, not even on devnet.**

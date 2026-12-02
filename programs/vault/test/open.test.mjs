@@ -9,7 +9,7 @@ import path from 'node:path';
 import { address } from '@solana/kit';
 import { Rent } from 'litesvm';
 import {
-  DAY, E, Env, ORIGIN, PROGRAM_ID, T0, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newPasskey, newSetup, openIx, openedVault, propose,
+  DAY, E, Env, ORIGIN, PROGRAM_ID, RECIPIENT, T0, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newPasskey, newSetup, openIx, openedVault, propose,
   sendOpen, swapIxs, systemTransfer,
 } from './harness.mjs';
 import { ADD_DESTINATION, ADD_PASSKEY, OLD, REMOVED_KINDS, REMOVED_PROPOSAL_KIND, REMOVED_TAGS, changeData, everyRemoved } from './removed.mjs';
@@ -49,7 +49,8 @@ const stateOf = (ctx, ...more) => {
   const tokens = [ctx.wsol, ...wallets.map((w) => V.associatedTokenAddress(w, V.WSOL_MINT))];
   return {
     vault: V.hexEncode(Uint8Array.from(env.account(ctx.vault)?.data ?? [])),
-    sol: [ctx.vault, ctx.intake, ctx.sleeve, ctx.wsol, ...wallets].map((a) => env.lamports(a)),
+    // The helper stays last, for the tests that take its network fee out.
+    sol: [ctx.vault, ctx.intake, ctx.sleeve, ctx.wsol, RECIPIENT, ...wallets].map((a) => env.lamports(a)),
     tokens: tokens.map((a) => env.balance(a)),
   };
 };
@@ -72,6 +73,7 @@ for (const [name, amount] of [['exactly X', V.X], ['well above X', 25n * V.X]]) 
     const ctx = await newSetup(env);
     await send(ctx, ctx.intake, amount);
     const before = lamportsOf(ctx, 'helper', 'agent', 'creator', 'refundKey');
+    const recipientBefore = env.lamports(RECIPIENT);
     const r = await sendOpen(ctx);
     assert.equal(r.err, null, `${r.err}\n${r.logs.join('\n')}`);
 
@@ -84,7 +86,8 @@ for (const [name, amount] of [['exactly X', V.X], ['well above X', 25n * V.X]]) 
     const t = env.tokenAccount(ctx.wsol);
     assert.deepEqual([t.owner, t.mint, t.delegate, t.closeAuthority, t.state], [ctx.sleeve, V.WSOL_MINT, false, false, 1]);
     const after = lamportsOf(ctx, 'helper', 'agent', 'creator', 'refundKey');
-    assert.equal(after.helper - before.helper, REFUND + CONTRIBUTION - FEE);
+    assert.equal(after.helper - before.helper, REFUND - FEE, 'the helper gets only its refund');
+    assert.equal(env.lamports(RECIPIENT) - recipientBefore, CONTRIBUTION);
     assert.equal(after.agent - before.agent, ctx.agentFee);
     assert.deepEqual([after.creator, after.refundKey], [before.creator, before.refundKey]);
 
@@ -217,7 +220,7 @@ test('only the helper the program was built for can open, and it must sign', asy
   assert.equal((await sendOpen(ctx)).err, null);
 });
 
-test('the helper gets at most the capped refund plus the fixed contribution, whatever the deposit', async () => {
+test('the helper gets at most the capped refund, and the recipient the fixed contribution, whatever the deposit', async () => {
   const env = await Env.create();
   const ctx = await newSetup(env);
   await send(ctx, ctx.intake, 100n * V.X);
@@ -225,14 +228,17 @@ test('the helper gets at most the capped refund plus the fixed contribution, wha
     failed(await sendOpen(ctx, { helperRefund }), 'HelperRefundTooLarge');
   }
   const before = env.lamports(ctx.helper.address);
+  const recipientBefore = env.lamports(RECIPIENT);
   assert.equal((await sendOpen(ctx, { helperRefund: V.HELPER_REFUND_CAP })).err, null);
-  assert.equal(env.lamports(ctx.helper.address) - before, V.HELPER_REFUND_CAP + CONTRIBUTION - FEE);
+  assert.equal(env.lamports(ctx.helper.address) - before, V.HELPER_REFUND_CAP - FEE);
+  assert.equal(env.lamports(RECIPIENT) - recipientBefore, CONTRIBUTION);
 
   const zero = await newSetup(env);
   await send(zero, zero.intake, V.X);
   const start = env.lamports(zero.helper.address);
   assert.equal((await sendOpen(zero, { helperRefund: 0n })).err, null);
-  assert.equal(env.lamports(zero.helper.address) - start, CONTRIBUTION - FEE);
+  assert.equal(start - env.lamports(zero.helper.address), FEE, 'with no refund, the helper pays its own fee');
+  assert.equal(env.lamports(RECIPIENT) - recipientBefore, 2n * CONTRIBUTION);
 });
 
 test('the helper cannot be a setup\'s agent or refund key', async () => {
@@ -253,6 +259,7 @@ test('open refuses every forbidden creator', async () => {
   const forbidden = {
     'zero, which is also the system program': V.SYSTEM_PROGRAM, 'the deposit address': ctx.intake, 'the vault': ctx.vault,
     'the sleeve authority': ctx.sleeve, 'the refund key': ctx.refundKey.address, 'the agent': ctx.agent.address, 'the helper': ctx.helper.address,
+    'the cycles recipient': RECIPIENT,
   };
   assert.deepEqual(V.addressBytes(V.SYSTEM_PROGRAM), new Uint8Array(32));
   for (const [name, creator] of Object.entries(forbidden)) {
@@ -299,13 +306,15 @@ test('[RF2] SOL already at the vault, sleeve or token-account address does not b
     failed(await sendOpen(ctx), 'DepositTooSmall');
     await send(ctx, ctx.intake, 1n);
     const helperBefore = env.lamports(ctx.helper.address);
+    const recipientBefore = env.lamports(RECIPIENT);
     const r = await sendOpen(ctx, { helperRefund: V.HELPER_REFUND_CAP });
     assert.equal(r.err, null, `${label}: ${r.err}\n${r.logs.slice(-8).join('\n')}`);
 
     const max = (a, b) => (a > b ? a : b);
     const vaultPaid = max(vaultRent - vault, 0n), tokenPaid = max(tokenRent - wsol, 0n);
     const rest = V.X - vaultPaid - tokenPaid - ctx.agentFee - V.HELPER_REFUND_CAP - CONTRIBUTION;
-    assert.equal(env.lamports(ctx.helper.address) - helperBefore, V.HELPER_REFUND_CAP + CONTRIBUTION - FEE, label);
+    assert.equal(env.lamports(ctx.helper.address) - helperBefore, V.HELPER_REFUND_CAP - FEE, label);
+    assert.equal(env.lamports(RECIPIENT) - recipientBefore, CONTRIBUTION, label);
     assert.equal(env.lamports(ctx.agent.address), agent + ctx.agentFee, label);
     assert.equal(env.lamports(ctx.vault), max(vaultRent, vault), label);
     assert.equal(env.lamports(ctx.wsol), max(tokenRent, wsol) + rest, label);
@@ -381,13 +390,14 @@ test('open refuses every substituted, missing, extra or read-only account', asyn
     [5, V.USDC_MINT, 'WrongProgramAccount'],
     [6, stranger, 'WrongSetupAccount'], [6, ctx.helper.address, 'WrongSetupAccount'],
     [7, V.TOKEN_PROGRAM, 'WrongProgramAccount'], [8, V.TOKEN_2022_PROGRAM, 'WrongProgramAccount'], [9, PROGRAM_ID, 'WrongProgramAccount'],
+    [10, stranger, 'WrongSetupAccount'], [10, ctx.helper.address, 'WrongSetupAccount'],
   ];
   for (const [i, address, code] of swaps) {
     const r = await sendIx(replaceAccount(ix, i, address));
     assert.notEqual(r.err, null, `account ${i} -> ${address}`);
     if (code) assert.equal(r.code, E[code], `account ${i}: expected ${code}, got ${r.err}`);
   }
-  for (const i of [1, 2, 4, 6]) {
+  for (const i of [1, 2, 4, 6, 10]) {
     const r = await sendIx({ ...ix, accounts: ix.accounts.map((a, j) => (j === i ? { ...a, writable: false } : a)) });
     failed(r, 'NotWritable');
   }
@@ -458,10 +468,16 @@ test('open refuses every wrong setup shape, and what was sent to one stays there
   }
 });
 
-test('open with eight listed tokens and a durable nonce fits one transaction, and advances the nonce', async () => {
+test('open still fits: eight listed tokens and the recipient, with a recent blockhash or a durable nonce, which it advances', async () => {
   const env = await Env.create();
   const tokens = [];
   for (let i = 0; i < V.MAX_TOKENS_PER_SLEEVE; i++) tokens.push((await env.keypair(0)).address);
+  const recent = await newSetup(env, { tokens });
+  await send(recent, recent.intake, V.X);
+  const r1 = await sendOpen(recent);
+  assert.equal(r1.err, null, `${r1.err}\n${r1.logs.join('\n')}`);
+  assert.ok(r1.bytes <= I.MAX_TRANSACTION_BYTES, `${r1.bytes} bytes`);
+
   const ctx = await newSetup(env, { tokens });
   await send(ctx, ctx.intake, V.X);
   const nonce = await createNonce(env, ctx.helper);
@@ -469,9 +485,86 @@ test('open with eight listed tokens and a durable nonce fits one transaction, an
   const r = await sendOpen(ctx, { nonce });
   assert.equal(r.err, null, `${r.err}\n${r.logs.join('\n')}`);
   assert.ok(r.bytes <= I.MAX_TRANSACTION_BYTES, `${r.bytes} bytes`);
+  assert.ok(r.bytes > r1.bytes);
+  assert.equal(openIx(ctx).accounts.length, 11);
   assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, tokens);
   assert.notEqual(env.nonceValue(nonce), used);
   assert.equal(env.account(ctx.intake), null);
+});
+
+// ---------------------------------------------------------------- the cycles recipient
+
+test('the contribution goes only to the recipient', async () => {
+  const env = await Env.create();
+  for (const [amount, helperRefund] of [[V.X, REFUND], [7n * V.X, V.HELPER_REFUND_CAP], [V.X, 0n]]) {
+    const ctx = await newSetup(env);
+    await send(ctx, ctx.intake, amount);
+    const before = { helper: env.lamports(ctx.helper.address), recipient: env.lamports(RECIPIENT) };
+    const r = await sendOpen(ctx, { helperRefund });
+    assert.equal(r.err, null, `${r.err}\n${r.logs.join('\n')}`);
+    assert.equal(env.lamports(RECIPIENT) - before.recipient, 3_000_000n, 'the recipient gains exactly 3,000,000');
+    assert.equal(env.lamports(ctx.helper.address) + FEE - before.helper, helperRefund, 'the helper gains exactly its refund');
+    const rest = amount - env.rent(V.VAULT_LEN) - env.rent(TOKEN_LEN) - ctx.agentFee - helperRefund - 3_000_000n;
+    assert.equal(env.balance(ctx.wsol), rest, 'the wrapped SOL is the deposit minus rent, the agent fee, the refund and 3,000,000');
+    assert.equal(env.account(ctx.intake), null);
+  }
+  assert.equal(CONTRIBUTION, 3_000_000n);
+});
+
+test('the recipient must be the fixed one: a wrong, missing or read-only recipient is refused, and nothing changes apart from the fee', async () => {
+  const env = await Env.create();
+  const ctx = await newSetup(env);
+  await send(ctx, ctx.intake, V.X);
+  const ix = openIx(ctx);
+  assert.deepEqual(ix.accounts[10], { address: RECIPIENT, signer: false, writable: true });
+  const stranger = (await env.keypair()).address;
+  const cases = {
+    'a stranger': [replaceAccount(ix, 10, stranger), 'WrongSetupAccount'],
+    'the helper': [replaceAccount(ix, 10, ctx.helper.address), 'WrongSetupAccount'],
+    // The runtime makes the system program read-only, so that is refused first.
+    'the system program': [replaceAccount(ix, 10, V.SYSTEM_PROGRAM), 'NotWritable'],
+    'read-only': [{ ...ix, accounts: ix.accounts.map((a, j) => (j === 10 ? { ...a, writable: false } : a)) }, 'NotWritable'],
+    'missing: the account list is 10 long': [{ ...ix, accounts: ix.accounts.slice(0, 10) }, 'WrongAccountCount'],
+    'twelve accounts': [{ ...ix, accounts: [...ix.accounts, ix.accounts[10]] }, 'WrongAccountCount'],
+  };
+  for (const [name, [x, code]] of Object.entries(cases)) {
+    const before = stateOf(ctx);
+    failed(await env.send([x], [], { feePayer: ctx.helper }), code);
+    const after = stateOf(ctx);
+    // The helper pays the network fee; nothing else changes.
+    const helperAt = after.sol.length - 1;
+    assert.equal(before.sol[helperAt] - after.sol[helperAt], FEE, name);
+    after.sol[helperAt] = before.sol[helperAt];
+    assert.deepEqual(after, before, name);
+    assert.deepEqual([env.account(ctx.vault), env.lamports(ctx.intake)], [null, V.X], name);
+  }
+  assert.equal((await sendOpen(ctx)).err, null);
+});
+
+test('the recipient can\'t be anyone else: not the creator, the agent, the refund key or one of the vault\'s own addresses', async () => {
+  const env = await Env.create();
+  const ctx = await newSetup(env);
+  await send(ctx, ctx.intake, V.X);
+  failed(await sendOpen(ctx, { creator: RECIPIENT }), 'BadCreator');
+  // Any other address in the recipient's place is not the fixed one.
+  const others = {
+    'the creator': ctx.creator.address, 'the agent': ctx.agent.address, 'the refund key': ctx.refundKey.address,
+    'the vault': ctx.vault, 'the deposit address': ctx.intake, 'the sleeve authority': ctx.sleeve, 'the wrapped-SOL account': ctx.wsol,
+  };
+  for (const [name, cyclesRecipient] of Object.entries(others)) {
+    const r = await sendOpen(ctx, { cyclesRecipient });
+    assert.equal(r.code, E.WrongSetupAccount, `${name}: ${r.err}`);
+  }
+  assert.deepEqual([env.account(ctx.vault), env.lamports(ctx.intake)], [null, V.X]);
+  // A setup whose agent or refund key is the recipient never opens.
+  for (const role of ['agent', 'refundKey']) {
+    const c = await newSetup(env, { [role]: { address: RECIPIENT } });
+    await send(c, c.intake, V.X);
+    const before = env.lamports(RECIPIENT);
+    failed(await sendOpen(c), 'BadConfig');
+    assert.deepEqual([env.account(c.vault), env.lamports(c.intake), env.lamports(RECIPIENT)], [null, V.X, before], role);
+  }
+  assert.equal((await sendOpen(ctx)).err, null);
 });
 
 test('confirmedVault is ready to trade and pays only its creator', async () => {
@@ -716,7 +809,7 @@ test('strict open starts with no payout wallet', async () => {
   const overCeiling = { reserveMint, perTradeCap: 250_000_001n, dayCap: 1_250_000_000n, strict: true };
   await refuses({ settings: { sleeves: [overCeiling] } }, () => ({}), 'CeilingExceeded');
   await refuses({}, () => ({ helperRefund: V.HELPER_REFUND_CAP + 1n }), 'HelperRefundTooLarge');
-  for (const creator of [() => V.SYSTEM_PROGRAM, (c) => c.intake, (c) => c.vault, (c) => c.sleeve, (c) => c.agent.address, (c) => c.helper.address]) {
+  for (const creator of [() => V.SYSTEM_PROGRAM, (c) => c.intake, (c) => c.vault, (c) => c.sleeve, (c) => c.agent.address, (c) => c.helper.address, () => RECIPIENT]) {
     await refuses({}, (c) => ({ creator: creator(c) }), 'BadCreator');
   }
   const c = await refuses({}, (x) => ({ creator: x.refundKey.address }), 'BadCreator');

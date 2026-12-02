@@ -23,6 +23,10 @@ import {
 import { SYSVAR_RECENT_BLOCKHASHES_ADDRESS, SYSVAR_RENT_ADDRESS } from '@solana/sysvars';
 import * as VaultClient from '../../../packages/vault-client/src/index.js';
 import { TEST_HELPER_ADDRESS, TEST_HELPER_KEY } from './test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from './test-recipient.mjs';
+
+/** The cycles recipient the test build pays (`test-recipient.mjs`). */
+export const RECIPIENT = TEST_RECIPIENT_ADDRESS;
 
 /** The client library, with challenges built against TEST_DEPLOYMENTS. */
 export const V = { ...VaultClient, actionChallenge: (a) => VaultClient.actionChallenge({ deployments: TEST_DEPLOYMENTS, ...a }) };
@@ -470,8 +474,8 @@ export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT
 }
 
 /** `open` without the client's own checks (the program's are under test). */
-export const openIx = (ctx, { creator = ctx.creator.address, helperRefund = 10_000n, helper = ctx.helper } = {}) =>
-  I.open({ programId: PROGRAM_ID, helper: helper.address, creator, helperRefund, setup: ctx.setup }, { check: false });
+export const openIx = (ctx, { creator = ctx.creator.address, helperRefund = 10_000n, helper = ctx.helper, cyclesRecipient = RECIPIENT } = {}) =>
+  I.open({ programId: PROGRAM_ID, helper: helper.address, cyclesRecipient, creator, helperRefund, setup: ctx.setup }, { check: false });
 
 /** Sends `open` as the helper does: it is the only signer and pays the network fee. */
 export const sendOpen = (ctx, { nonce, ...o } = {}) => ctx.env.send([openIx(ctx, o)], [], { feePayer: ctx.helper, nonce });

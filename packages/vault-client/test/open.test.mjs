@@ -16,6 +16,7 @@ const AGENT = key(0x11);
 const REFUND_KEY = key(0x22);
 const CREATOR = key(0x33);
 const HELPER = key(0x77);
+const RECIPIENT = key(0x88);
 const PASSKEY = { pubkey: Uint8Array.of(2, ...fill(0x44)), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
 const SLEEVE = { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens: [key(0x55)] };
 
@@ -122,22 +123,28 @@ test('changing any byte of the setup changes both addresses', () => {
 test('open: accounts and data in the published order, and the refusals the program also makes', () => {
   const s = SETUP();
   const [sleeve] = V.sleeveAddress(PROGRAM, VECTOR.vault, 0);
-  const args = { programId: PROGRAM, helper: HELPER, creator: CREATOR, helperRefund: 10_000n, setup: s };
+  const args = { programId: PROGRAM, helper: HELPER, cyclesRecipient: RECIPIENT, creator: CREATOR, helperRefund: 10_000n, setup: s };
   const ix = I.open(args);
   const a = (address, flags = '') => ({ address, signer: flags.includes('s'), writable: flags.includes('w') });
   assert.equal(ix.programAddress, PROGRAM);
+  // The recipient comes last, so the first ten keep their places.
   assert.deepEqual(ix.accounts, [
     a(HELPER, 'ws'), a(VECTOR.vault, 'w'), a(VECTOR.intake, 'w'), a(sleeve), a(V.associatedTokenAddress(sleeve, V.WSOL_MINT), 'w'),
-    a(V.WSOL_MINT), a(AGENT, 'w'), a(V.SYSTEM_PROGRAM), a(V.TOKEN_PROGRAM), a(V.ATA_PROGRAM),
+    a(V.WSOL_MINT), a(AGENT, 'w'), a(V.SYSTEM_PROGRAM), a(V.TOKEN_PROGRAM), a(V.ATA_PROGRAM), a(RECIPIENT, 'w'),
   ]);
   assert.deepEqual(ix.data, V.concat(V.u8(21), fill(0x33), V.u64(10_000n), s));
 
   assert.ok(I.open({ ...args, helperRefund: V.HELPER_REFUND_CAP }));
   for (const helperRefund of [V.HELPER_REFUND_CAP + 1n, -1n]) assert.throws(() => I.open({ ...args, helperRefund }), /refund/);
-  for (const creator of [V.SYSTEM_PROGRAM, VECTOR.intake, VECTOR.vault, sleeve, REFUND_KEY, AGENT, HELPER]) {
+  for (const creator of [V.SYSTEM_PROGRAM, VECTOR.intake, VECTOR.vault, sleeve, REFUND_KEY, AGENT, HELPER, RECIPIENT]) {
     assert.throws(() => I.open({ ...args, creator }), /cannot be the creator/, creator);
   }
   for (const helper of [AGENT, REFUND_KEY]) assert.throws(() => I.open({ ...args, helper }), /helper/);
+  for (const cyclesRecipient of [undefined, HELPER, AGENT, REFUND_KEY]) {
+    assert.throws(() => I.open({ ...args, cyclesRecipient }), /recipient/, String(cyclesRecipient));
+  }
+  // Without the checks, a missing recipient is still an error, never an account list of ten.
+  assert.throws(() => I.open({ ...args, cyclesRecipient: undefined }, { check: false }), /recipient/);
   const bad = I.encodeSetup(parts({ agentFee: 0n }), { check: false });
   assert.throws(() => I.open({ ...args, setup: bad }), /agent fee/);
 });
@@ -220,7 +227,7 @@ test('decodeVault reads the creator fields; a vault that was not opened has no c
 test('the constants, tags, message kinds and errors match the program\'s source', () => {
   const src = (name) => readFileSync(new URL(`../../../programs/vault/src/${name}.rs`, import.meta.url), 'utf8');
   const limits = src('limits');
-  const expected = { X: 60_000_000n, HELPER_REFUND_CAP: 500_000n, CYCLES_CONTRIBUTION: 1_000_000n, AGENT_FEE_CAP: 10_000_000n, MIN_AGENT_FEE: 1_000_000n };
+  const expected = { X: 60_000_000n, HELPER_REFUND_CAP: 500_000n, CYCLES_CONTRIBUTION: 3_000_000n, AGENT_FEE_CAP: 10_000_000n, MIN_AGENT_FEE: 1_000_000n };
   for (const [name, value] of Object.entries(expected)) {
     const m = new RegExp(`^pub const ${name}: u64 = ([0-9_]+);$`, 'm').exec(limits);
     assert.ok(m, `${name} is not in limits.rs`);

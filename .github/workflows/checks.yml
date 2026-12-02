@@ -106,10 +106,17 @@ jobs:
           persist-credentials: false
       - name: The build fails without the helper's address
         run: |
-          if env -u AGENT_VAULT_HELPER cargo test --release --locked --no-run 2> build.log; then
+          if env -u AGENT_VAULT_HELPER AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --no-run 2> build.log; then
             echo "built without AGENT_VAULT_HELPER" >&2
             exit 1
           fi
           grep "set AGENT_VAULT_HELPER" build.log
-      # The public TEST helper key. A build with it must never be deployed.
-      - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo test --release --locked
+      - name: The build fails without the cycles recipient's address
+        run: |
+          if env -u AGENT_VAULT_CYCLES_RECIPIENT AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo test --release --locked --no-run 2> build.log; then
+            echo "built without AGENT_VAULT_CYCLES_RECIPIENT" >&2
+            exit 1
+          fi
+          grep "set AGENT_VAULT_CYCLES_RECIPIENT" build.log
+      # The public TEST helper key and TEST recipient. A build with either must never be deployed.
+      - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked

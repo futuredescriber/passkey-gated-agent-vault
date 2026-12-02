@@ -36,6 +36,8 @@ and how to attack it.
   measurements (`test/measure.mjs`).
 - `test/test-helper.mjs` the public TEST helper key, which the tests sign
   with. Run on its own, it prints that key's address.
+- `test/test-recipient.mjs` the public TEST cycles recipient, a placeholder
+  address with no known key. Run on its own, it prints it.
 - `../../packages/vault-client/` the client library the tests use: no
   dependencies; instruction builders, the passkey message, account decoding.
 
@@ -52,20 +54,26 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    export PATH="$HOME/.local/share/solana/install/active_release/bin:$HOME/.cargo/bin:$PATH"
    ```
 
-2. Every build and every host test needs the helper's address in
-   `AGENT_VAULT_HELPER`. Without it, or with an invalid address, the build
-   fails; nothing fills it in for you. The tests use the public TEST helper
-   key, and each command below that needs it sets it for that command only.
+2. Every build and every host test needs two addresses: the helper's in
+   `AGENT_VAULT_HELPER`, and the cycles recipient's, which `open` pays every
+   vault's contribution to, in `AGENT_VAULT_CYCLES_RECIPIENT`. Without
+   either, with an invalid address, or with the same address for both, the
+   build fails; nothing fills them in for you. The tests use the public TEST
+   helper key and the public TEST recipient, and each command below that
+   needs them sets them for that command only.
 
-   **Never deploy a build made with the test key.** Its private key is
-   public, so anyone could open vaults with it and name any creator. **Never
-   export the test key** (and run `unset AGENT_VAULT_HELPER` if you have): a
-   later `cargo build-sbf` in that shell would put it in the file to deploy.
-   To deploy, set your own helper's address and run `cargo build-sbf`. Cargo
-   rebuilds when the address changes. Searching a build for the whole
-   32-byte address proves nothing: the compiler stores it in 4-byte pieces,
-   so it never appears whole. `test/build.test.mjs` shows how to look for it.
-   Run the steps below from `programs/vault`.
+   **Never deploy a build made with the test key or the TEST recipient, not
+   even on devnet.** The test key's private key is public, so anyone could
+   open vaults with it and name any creator, and the TEST recipient is a
+   placeholder that no one is known to hold a key for. **Never export
+   either** (and run `unset AGENT_VAULT_HELPER AGENT_VAULT_CYCLES_RECIPIENT`
+   if you have): a later `cargo build-sbf` in that shell would put them in
+   the file to deploy. To deploy, set your own helper's and recipient's
+   addresses and run `cargo build-sbf`. Cargo rebuilds when an address
+   changes. Searching a build for a whole 32-byte address proves nothing:
+   the compiler stores it in 4-byte pieces, so it never appears whole.
+   `test/build.test.mjs` shows how to look for it. Run the steps below from
+   `programs/vault`.
 
 3. Build the program for the tests, and the test-only attacker program:
 
@@ -74,10 +82,11 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    (cd test/evil && cargo build-sbf)
    ```
 
-   `build.sh` always uses the public TEST helper key. It writes only to
+   `build.sh` always uses the public TEST helper key and TEST recipient. It writes only to
    `target/test-build/deploy/` (`vault.so` and a throwaway program keypair),
    which every test and measurement reads. Only a plain `cargo build-sbf`,
-   which needs your own helper's address in `AGENT_VAULT_HELPER`, writes the
+   which needs your own addresses in `AGENT_VAULT_HELPER` and
+   `AGENT_VAULT_CYCLES_RECIPIENT`, writes the
    file to deploy (normally `target/deploy/vault.so`). `build.sh` refuses to
    run if it finds that a plain build would use the same folder, including
    through links. It fails if a file that a plain build writes changes while
@@ -88,13 +97,14 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    If `build.sh` says that a file changed, **delete that file first**.
    Rebuilding alone can leave the TEST build there without an error, because
    the build tool keeps a newer file. The next run of `build.sh` does not
-   warn again. Then run `cargo build-sbf` with your own helper's address.
-   Always check which helper the final file uses before you deploy it (step 2).
+   warn again. Then run `cargo build-sbf` with your own addresses. Always
+   check which helper and recipient the final file uses before you deploy it
+   (step 2).
 
 4. Host unit tests:
 
    ```bash
-   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo test --release
+   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release
    ```
 
 5. Instruction-level tests in LiteSVM (real secp256r1 precompile, real
@@ -112,7 +122,8 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
 
 7. The main flows on a real `solana-test-validator`, including opening a
    vault with a durable nonce and making the program final (about a minute;
-   uses ports 48899-48950; always builds for the public TEST helper key):
+   uses ports 48899-48950; always builds for the public TEST helper key and
+   TEST recipient):
 
    ```bash
    (cd test && npm run test:validator)
@@ -138,7 +149,7 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    case is INCONCLUSIVE, never a pass.
 
    The long property tests:
-   `AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" VAULT_LONG_TESTS=1 cargo test --release`.
+   `AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" VAULT_LONG_TESTS=1 cargo test --release`.
 
 9. Measurements (compute units and bytes of every instruction):
 
@@ -171,7 +182,7 @@ one destination, is refused.
 | `X` | 60,000,000 | smallest deposit-address balance that opens a vault |
 | `MIN_AGENT_FEE`, `AGENT_FEE_CAP` | 1,000,000 and 10,000,000 | range of the agent's starting fee money |
 | `HELPER_REFUND_CAP` | 500,000 | most the helper can be refunded for opening one vault |
-| `CYCLES_CONTRIBUTION` | 1,000,000 | paid to the helper for every vault, on top of the refund |
+| `CYCLES_CONTRIBUTION` | 3,000,000 | paid to `CYCLES_RECIPIENT` (fixed in the build) for every vault; the helper gets only its refund |
 
 These are devnet placeholders. Rent is read when the vault opens, and it
 differs between networks, so check it before choosing amounts:
@@ -195,10 +206,12 @@ that would leave it with less than the minimum for an account with no data:
 three. The validator suite sends exactly that.
 
 1. **`open`** (helper, tag 21). The deposit address pays the vault's rent,
-   the token account's rent, the agent fee, and the helper's refund plus the
-   contribution. Everything left is wrapped into sleeve 0, and the deposit
-   address ends at exactly 0. SOL already at the vault or token-account
-   address only lowers the rent it pays. The wallet the helper names is saved
+   the token account's rent, the agent fee, the helper's refund, and the
+   contribution to the cycles recipient (its 11th account, which must be
+   the one fixed in the build). Everything left is wrapped into sleeve 0,
+   and the deposit address ends at exactly 0. SOL already at the vault or
+   token-account address only lowers the rent it pays. The wallet the helper
+   names is saved
    as `creatorWallet`, but it is not a destination yet. Until it is
    confirmed, nothing can leave the vault.
 2. **`confirm_creator`** (passkey, tag 24, kind 11) enrols the passkey, adds

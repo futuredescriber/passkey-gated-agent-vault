@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PROGRAM_SO } from './harness.mjs';
 import { TEST_HELPER_ADDRESS } from './test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from './test-recipient.mjs';
 
 const HERE = import.meta.dirname;
 const REAL = path.resolve(HERE, '..');
@@ -26,13 +27,15 @@ const DEPLOY = path.join(TARGET, 'deploy');
 const TEST_BUILD = path.join(TARGET, 'test-build');
 const OUT = path.join(TEST_BUILD, 'deploy');
 const ELSEWHERE = path.join(scratch, 'elsewhere');
-for (const f of ['Cargo.toml', 'Cargo.lock', 'src', 'unit-tests', 'README.md', 'test/build.sh', 'test/test-helper.mjs']) {
+for (const f of ['Cargo.toml', 'Cargo.lock', 'src', 'unit-tests', 'README.md', 'test/build.sh', 'test/test-helper.mjs', 'test/test-recipient.mjs']) {
   fs.cpSync(path.join(REAL, f), path.join(PROG, f), { recursive: true });
 }
 fs.cpSync(path.join(ROOT, 'packages/vault-client/src/bytes.js'), path.join(scratch, 'packages/vault-client/src/bytes.js'));
 fs.writeFileSync(path.join(scratch, 'packages/vault-client/package.json'), '{"type":"module"}');
 
 const MARK = 'stands in for a deployable build';
+/** Stands in for an owner's own recipient in a plain build: any address but the TEST one. */
+const OWN_RECIPIENT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 /** The build tool replaces only an older file, so this one is old. A new one would hide every bug here. */
 const old = (file) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -239,7 +242,7 @@ test('[build] Cargo\'s unstable artifact-dir cannot replace the deployable file,
     const testBuild = fs.readFileSync(path.join(OUT, 'vault.so'));
     const deployable = path.join(DEPLOY, 'vault.so');
     const plain = () => {
-      const { code, text } = build({ AGENT_VAULT_HELPER: 'So11111111111111111111111111111111111111112' }, ['cargo', 'build-sbf']);
+      const { code, text } = build({ AGENT_VAULT_HELPER: 'So11111111111111111111111111111111111111112', AGENT_VAULT_CYCLES_RECIPIENT: OWN_RECIPIENT }, ['cargo', 'build-sbf']);
       assert.equal(code, 0, text.slice(-600));
       return fs.readFileSync(deployable);
     };
@@ -257,29 +260,47 @@ test('[build] the tool gets an explicit output folder and a clean environment', 
   const log = path.join(scratch, 'log');
   const bin = path.dirname(script('cargo-build-sbf', `printf '%s\\n' "$@" > "${log}"; echo --- >> "${log}"; env >> "${log}"; echo built > "${OUT}/vault.so"`));
   const { code, text } = build({
-    PATH: `${bin}:${TOOLS}`, SBF_OUT_PATH: DEPLOY, SBF_SDK_PATH: DEPLOY, RUSTFLAGS: 'x', RUSTC_WRAPPER: 'x', CARGO_BUILD_TARGET: 'x', CARGO_ALIAS_BUILD_SBF: 'x', AGENT_VAULT_HELPER: 'x', NODE_OPTIONS: '--no-warnings', ANYTHING: 'x',
+    PATH: `${bin}:${TOOLS}`, SBF_OUT_PATH: DEPLOY, SBF_SDK_PATH: DEPLOY, RUSTFLAGS: 'x', RUSTC_WRAPPER: 'x', CARGO_BUILD_TARGET: 'x', CARGO_ALIAS_BUILD_SBF: 'x', AGENT_VAULT_HELPER: 'x', AGENT_VAULT_CYCLES_RECIPIENT: 'x', NODE_OPTIONS: '--no-warnings', ANYTHING: 'x',
   });
   assert.equal(code, 0, text);
   const [args, env] = fs.readFileSync(log, 'utf8').split('---\n').map((part) => part.trim().split('\n'));
   assert.deepEqual(args, ['--manifest-path', path.join(PROG, 'Cargo.toml'), '--sbf-out-dir', OUT]);
   const set = Object.fromEntries(env.map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
-  assert.deepEqual([set.AGENT_VAULT_HELPER, set.CARGO_TARGET_DIR, set.CARGO_BUILD_BUILD_DIR], [TEST_HELPER_ADDRESS, TEST_BUILD, TEST_BUILD]);
+  assert.deepEqual([set.AGENT_VAULT_HELPER, set.AGENT_VAULT_CYCLES_RECIPIENT, set.CARGO_TARGET_DIR, set.CARGO_BUILD_BUILD_DIR], [TEST_HELPER_ADDRESS, TEST_RECIPIENT_ADDRESS, TEST_BUILD, TEST_BUILD]);
   // bash itself sets PWD, SHLVL and _, and macOS adds one that starts with __CF.
-  const allowed = ['PATH', 'HOME', 'TMPDIR', 'CARGO_HOME', 'RUSTUP_HOME', 'AGENT_VAULT_HELPER', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CARGO_UNSTABLE_UNSTABLE_OPTIONS', 'PWD', 'SHLVL', '_', 'OLDPWD'];
+  const allowed = ['PATH', 'HOME', 'TMPDIR', 'CARGO_HOME', 'RUSTUP_HOME', 'AGENT_VAULT_HELPER', 'AGENT_VAULT_CYCLES_RECIPIENT', 'CARGO_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CARGO_UNSTABLE_UNSTABLE_OPTIONS', 'PWD', 'SHLVL', '_', 'OLDPWD'];
   assert.deepEqual(Object.keys(set).filter((k) => !allowed.includes(k) && !k.startsWith('__CF')), []);
 });
 
-test('[build] the build holds the TEST helper\'s address, whatever AGENT_VAULT_HELPER is', { timeout: 300_000 }, async () => {
+test('[build] the build holds the TEST helper\'s address and the TEST recipient, whatever AGENT_VAULT_HELPER and AGENT_VAULT_CYCLES_RECIPIENT are', { timeout: 300_000 }, async () => {
   const { addressBytes, sha256, toAddress, utf8 } = await import('../../../packages/vault-client/src/bytes.js');
   reset();
-  const { code, text } = build({ AGENT_VAULT_HELPER: toAddress(sha256(utf8('some other helper'))) });
+  const { code, text } = build({ AGENT_VAULT_HELPER: toAddress(sha256(utf8('some other helper'))), AGENT_VAULT_CYCLES_RECIPIENT: toAddress(sha256(utf8('some other recipient'))) });
   assert.equal(code, 0, text);
   // The compiler splits the address into 4-byte pieces, so it never appears whole. Searching for all 32 bytes would miss it.
   const so = fs.readFileSync(path.join(OUT, 'vault.so'));
   const inBuild = (key) => Array.from({ length: 8 }, (_, i) => Buffer.from(key.subarray(4 * i, 4 * i + 4))).every((piece) => so.includes(piece));
-  assert.ok(!so.includes(Buffer.from(addressBytes(TEST_HELPER_ADDRESS))));
-  assert.ok(inBuild(addressBytes(TEST_HELPER_ADDRESS)));
-  assert.ok(!inBuild(sha256(utf8('some other helper'))), 'the check can fail');
+  for (const address of [TEST_HELPER_ADDRESS, TEST_RECIPIENT_ADDRESS]) {
+    assert.ok(!so.includes(Buffer.from(addressBytes(address))));
+    assert.ok(inBuild(addressBytes(address)), address);
+  }
+  for (const other of ['some other helper', 'some other recipient']) assert.ok(!inBuild(sha256(utf8(other))), `the check can fail: ${other}`);
+});
+
+test('[build] deployable builds need a real recipient: none, or the helper\'s own address, fails; build.sh writes only the test file', { timeout: 300_000 }, () => {
+  reset();
+  const plain = (env) => build({ AGENT_VAULT_HELPER: TEST_HELPER_ADDRESS, ...env }, ['cargo', 'build-sbf']);
+  const none = plain({});
+  assert.notEqual(none.code, 0, 'built without AGENT_VAULT_CYCLES_RECIPIENT');
+  assert.match(none.text, /set AGENT_VAULT_CYCLES_RECIPIENT/);
+  const same = plain({ AGENT_VAULT_CYCLES_RECIPIENT: TEST_HELPER_ADDRESS });
+  assert.notEqual(same.code, 0, 'built with the helper as the recipient');
+  assert.match(same.text, /AGENT_VAULT_CYCLES_RECIPIENT must not be the helper/);
+  untouched('no recipient, or the helper as the recipient');
+  // build.sh, the only script that sets the TEST recipient, never writes the deployable file.
+  const sh = fs.readFileSync(path.join(PROG, 'test/build.sh'), 'utf8');
+  assert.match(sh, /AGENT_VAULT_CYCLES_RECIPIENT="\$recipient"/);
+  assert.match(sh, /test-recipient\.mjs/);
 });
 
 // ---------------------------------------------------------------- scripts and instructions
@@ -300,27 +321,31 @@ test('every test reads the file that build.sh writes, and no other script builds
 });
 
 test('the instructions never leave the TEST helper key set in the shell, so a later plain build cannot use it', () => {
-  const files = ['README.md', 'AGENTS.md', 'programs/vault/README.md', 'programs/vault/REVIEW_GUIDE.md', 'programs/vault/test/test-helper.mjs', 'packages/kit/README.md', 'packages/helper-script/README.md', 'apps/approval-page/README.md', 'apps/approval-page/REAL_DEVICE_SETUP.md'];
+  const files = ['README.md', 'AGENTS.md', 'programs/vault/README.md', 'programs/vault/REVIEW_GUIDE.md', 'programs/vault/test/test-helper.mjs', 'programs/vault/test/test-recipient.mjs', 'packages/kit/README.md', 'packages/helper-script/README.md', 'apps/approval-page/README.md', 'apps/approval-page/REAL_DEVICE_SETUP.md'];
   for (const f of files) {
     const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
-    assert.doesNotMatch(text, /(export|declare -x|typeset -x|setenv)\s+AGENT_VAULT_HELPER[= ]\S*(node|test-helper)/, f);
-    assert.doesNotMatch(text, /^[ /]*AGENT_VAULT_HELPER="?\$\([^)]*\)"?\s*(#.*)?(;|&&|$)/m, `${f}: set without a command after it`);
+    assert.doesNotMatch(text, /(export|declare -x|typeset -x|setenv)\s+AGENT_VAULT_(HELPER|CYCLES_RECIPIENT)[= ]\S*(node|test-helper|test-recipient)/, f);
+    assert.doesNotMatch(text, /^[ /]*AGENT_VAULT_(HELPER|CYCLES_RECIPIENT)="?\$\([^)]*\)"?\s*(#.*)?(;|&&|$)/m, `${f}: set without a command after it`);
+    assert.doesNotMatch(text, /^[ /]*(AGENT_VAULT_[A-Z_]+="?\$\([^)]*\)"? +)+(#.*)?(;|&&|$)/m, `${f}: set without a command after them`);
   }
   // Run every block of the program's README that names the variable, in one shell, with stand-ins for the tools.
   // Each must see the key when it needs it, and the shell must not have it afterwards.
   const bin = path.join(scratch, 'stand-ins');
   fs.mkdirSync(bin, { recursive: true });
-  for (const tool of ['cargo', 'cargo-build-sbf', 'npm', 'solana', 'curl', 'sh']) fs.writeFileSync(path.join(bin, tool), `#!/bin/bash\necho "${tool} $* helper=\${AGENT_VAULT_HELPER-unset}"\n`, { mode: 0o755 });
+  for (const tool of ['cargo', 'cargo-build-sbf', 'npm', 'solana', 'curl', 'sh']) fs.writeFileSync(path.join(bin, tool), `#!/bin/bash\necho "${tool} $* helper=\${AGENT_VAULT_HELPER-unset} recipient=\${AGENT_VAULT_CYCLES_RECIPIENT-unset}"\n`, { mode: 0o755 });
   const readme = fs.readFileSync(path.join(PROG, 'README.md'), 'utf8');
   const blocks = [...readme.matchAll(/^ *```bash\n([\s\S]*?)^ *```/gm)].map((m) => m[1]).filter((b) => /AGENT_VAULT_HELPER/.test(b));
   const inline = [...readme.matchAll(/`([^`\n]*AGENT_VAULT_HELPER="\$[^`\n]*)`/g)].map((m) => m[1]);
   assert.ok(blocks.length >= 1, 'the README shows how to set it');
   for (const shell of ['bash', ...(fs.existsSync('/bin/zsh') ? ['/bin/zsh'] : [])]) {
     const all = [...blocks, ...inline].map((b) => `cd "${PROG}"\n${b.replace(/^ *cd programs\/vault$/gm, '')}`).join('\n');
-    const r = spawnSync(shell, ['-c', `${all}\ncargo build-sbf\necho "after: \${AGENT_VAULT_HELPER-unset}"`], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: scratch }, encoding: 'utf8' });
-    assert.match(r.stdout, new RegExp(`cargo test .*helper=${TEST_HELPER_ADDRESS}`), shell + r.stdout + r.stderr);
-    assert.match(r.stdout, /cargo build-sbf helper=unset\nafter: unset\n$/, shell);
+    const r = spawnSync(shell, ['-c', `${all}\ncargo build-sbf\necho "after: \${AGENT_VAULT_HELPER-unset} \${AGENT_VAULT_CYCLES_RECIPIENT-unset}"`], { env: { PATH: `${bin}:${process.env.PATH}`, HOME: scratch }, encoding: 'utf8' });
+    assert.match(r.stdout, new RegExp(`cargo test .*helper=${TEST_HELPER_ADDRESS} recipient=${TEST_RECIPIENT_ADDRESS}`), shell + r.stdout + r.stderr);
+    assert.doesNotMatch(r.stdout, /cargo test .*(helper|recipient)=unset/, shell);
+    assert.match(r.stdout, /cargo build-sbf helper=unset recipient=unset\nafter: unset unset\n$/, shell);
   }
-  assert.ok([...readme.matchAll(/cargo test --release/g)].every((m) => /AGENT_VAULT_HELPER="\$\(node test\/test-helper\.mjs\)" (VAULT_LONG_TESTS=1 )?$/.test(readme.slice(0, m.index)) || /VAULT_LONG_TESTS=1 AGENT_VAULT_HELPER="\$\(node test\/test-helper\.mjs\)" $/.test(readme.slice(0, m.index))),
-    'every cargo test command in the README sets it for itself');
+  const keys = 'AGENT_VAULT_HELPER="\\$\\(node test/test-helper\\.mjs\\)" (\\\\\\n\\s*)?AGENT_VAULT_CYCLES_RECIPIENT="\\$\\(node test/test-recipient\\.mjs\\)" (\\\\\\n\\s*)?';
+  const setsBoth = new RegExp(`(VAULT_LONG_TESTS=1 )?${keys}(VAULT_LONG_TESTS=1 )?$`);
+  assert.ok([...readme.matchAll(/cargo test --release/g)].every((m) => setsBoth.test(readme.slice(0, m.index))),
+    'every cargo test command in the README sets both for itself');
 });

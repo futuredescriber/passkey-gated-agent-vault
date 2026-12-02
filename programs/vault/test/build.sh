@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Builds the program for the public TEST helper key, for local tests only:
+# Builds the program for the public TEST helper key and the public TEST cycles
+# recipient, for local tests only:
 #
 #   programs/vault/test/build.sh
 #
-# Never deploy the result: anyone can sign as that helper. It is written only
+# Never deploy the result, not even on devnet: anyone can sign as that helper,
+# and the TEST recipient is a placeholder with no known key. It is written only
 # to target/test-build/deploy/ (vault.so and a throwaway program keypair).
 # Only a plain `cargo build-sbf` writes the file to deploy.
 #
@@ -63,9 +65,10 @@ rm -f "$out/vault.so"
 # Nothing else from the environment reaches the tool.
 clean=(env -i PATH="$PATH" HOME="$HOME" ${TMPDIR:+"TMPDIR=$TMPDIR"} ${CARGO_HOME:+"CARGO_HOME=$CARGO_HOME"} ${RUSTUP_HOME:+"RUSTUP_HOME=$RUSTUP_HOME"})
 helper=$("${clean[@]}" node "$prog/test/test-helper.mjs")
-echo "building the program for the public TEST helper key: never deploy this build" >&2
+recipient=$("${clean[@]}" node "$prog/test/test-recipient.mjs")
+echo "building the program for the public TEST helper key and TEST recipient: never deploy this build" >&2
 # Unstable options are off because Cargo's artifact-dir would copy the build to another folder.
-"${clean[@]}" AGENT_VAULT_HELPER="$helper" CARGO_TARGET_DIR="$target/test-build" CARGO_BUILD_BUILD_DIR="$target/test-build" \
+"${clean[@]}" AGENT_VAULT_HELPER="$helper" AGENT_VAULT_CYCLES_RECIPIENT="$recipient" CARGO_TARGET_DIR="$target/test-build" CARGO_BUILD_BUILD_DIR="$target/test-build" \
   CARGO_UNSTABLE_UNSTABLE_OPTIONS=false cargo-build-sbf --manifest-path "$prog/Cargo.toml" --sbf-out-dir "$out" || status=$?
 
 [ "$before" = "$(deployable_files)" ] ||

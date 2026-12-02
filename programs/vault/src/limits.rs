@@ -55,12 +55,34 @@ pub const HELPER: Key = *Address::from_str_const(env!(
 ))
 .as_array();
 
+/// Where `open` pays every vault's `CYCLES_CONTRIBUTION`. Set at build time,
+/// with no default: a build without it, or with the helper's own address,
+/// fails. A build with the public TEST recipient (`test/test-recipient.mjs`)
+/// must never be deployed, not even on devnet.
+pub const CYCLES_RECIPIENT: Key = *Address::from_str_const(env!(
+    "AGENT_VAULT_CYCLES_RECIPIENT",
+    "set AGENT_VAULT_CYCLES_RECIPIENT to the cycles recipient's address (README.md, \"Build and test\")"
+))
+.as_array();
+
+const fn same_key(a: &Key, b: &Key) -> bool {
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+const _: () = assert!(!same_key(&HELPER, &CYCLES_RECIPIENT), "AGENT_VAULT_CYCLES_RECIPIENT must not be the helper's address");
+
 /// The smallest balance of the deposit address that opens a vault.
 pub const X: u64 = 60_000_000;
 /// The most the helper is refunded for opening one vault.
 pub const HELPER_REFUND_CAP: u64 = 500_000;
-/// Paid to the helper for every vault, on top of its refund.
-pub const CYCLES_CONTRIBUTION: u64 = 1_000_000;
+/// Paid to `CYCLES_RECIPIENT` for every vault. The helper gets only its refund.
+pub const CYCLES_CONTRIBUTION: u64 = 3_000_000;
 /// Bounds of the agent's starting fee money. Below the minimum a new agent
 /// account would not be rent exempt, so the vault could never open.
 pub const MIN_AGENT_FEE: u64 = 1_000_000;
