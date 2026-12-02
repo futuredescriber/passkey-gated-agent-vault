@@ -1,15 +1,25 @@
 //! Every call the Fueler makes to another canister: threshold Ed25519 public
-//! keys, the SOL RPC canister's `getBalance`, the Exchange Rate Canister's
+//! keys and signatures (only for the two message types in `tx`), the SOL RPC
+//! canister (`getBalance`, `getAccountInfo`, `getSignatureStatuses`,
+//! `sendTransaction`, `getSlot`, `getBlock`), the Exchange Rate Canister's
 //! `get_exchange_rate`, and the Cycles Ledger's `withdraw_from`.
 //!
-//! The candid types follow those canisters' `.did` files. Callers check the
-//! cycles floor before each call that isn't finishing saved work.
+//! The candid types follow those canisters' `.did` files. Where a reply type
+//! is large, only the fields used are declared (candid ignores the others),
+//! and parts never read are `reserved`. Callers check the cycles floor before
+//! each call that isn't finishing saved work.
 
+use crate::address::SYSTEM_PROGRAM;
 use crate::rate::{Asset, AssetClass, ExchangeRate};
-use crate::state::SolanaCluster;
-use candid::{CandidType, Nat, Principal};
+use crate::state::{SigStatus, SolanaCluster};
+use crate::tx::{CreateNonceMessage, PayoutMessage};
+use candid::utils::ArgumentEncoder;
+use candid::{CandidType, Nat, Principal, Reserved};
 use ic_cdk::call::{Call, CallFailed};
-use ic_cdk_management_canister::{schnorr_public_key, SchnorrAlgorithm, SchnorrKeyId, SchnorrPublicKeyArgs};
+use ic_cdk_management_canister::{
+    schnorr_public_key, sign_with_schnorr, SchnorrAlgorithm, SchnorrKeyId, SchnorrPublicKeyArgs, SignWithSchnorrArgs,
+};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 // ----------------------------------------------------------- threshold keys
@@ -23,6 +33,32 @@ pub async fn public_key(key_name: &str, path: &[u8]) -> Result<[u8; 32], String>
     };
     let res = schnorr_public_key(&args).await.map_err(|e| format!("schnorr_public_key failed: {e:?}"))?;
     res.public_key.try_into().map_err(|_| "unexpected Ed25519 public key length".to_string())
+}
+
+/// Signs a message with the threshold Ed25519 key at one of the Fueler's two
+/// derivation paths. Private: only `sign_payout` and `sign_create_nonce`
+/// below call it, each with its own message type.
+async fn sign(key_name: &str, path: &[u8], message: &[u8]) -> Result<[u8; 64], String> {
+    let args = SignWithSchnorrArgs {
+        message: message.to_vec(),
+        derivation_path: vec![path.to_vec()],
+        key_id: SchnorrKeyId { algorithm: SchnorrAlgorithm::Ed25519, name: key_name.to_string() },
+        aux: None,
+    };
+    let res = sign_with_schnorr(&args).await.map_err(|e| format!("sign_with_schnorr failed: {e:?}"))?;
+    res.signature.try_into().map_err(|_| "unexpected Ed25519 signature length".to_string())
+}
+
+/// The tip jar's signature on a payout.
+pub async fn sign_payout(key_name: &str, msg: &PayoutMessage) -> Result<[u8; 64], String> {
+    sign(key_name, b"tip-jar", msg.as_bytes()).await
+}
+
+/// The tip jar's and the nonce account's signatures on the setup.
+pub async fn sign_create_nonce(key_name: &str, msg: &CreateNonceMessage) -> Result<[[u8; 64]; 2], String> {
+    let tip_jar = sign(key_name, b"tip-jar", msg.as_bytes()).await?;
+    let nonce = sign(key_name, b"nonce", msg.as_bytes()).await?;
+    Ok([tip_jar, nonce])
 }
 
 // ------------------------------------------------------------------ SOL RPC
@@ -190,6 +226,299 @@ pub async fn get_balance(sol_rpc: Principal, args: &BalanceArgs, cycles: u128) -
     }
 }
 
+/// The answer of every SOL RPC method. `Inconsistent` (fewer than 2 of the
+/// 3 providers agreed) isn't read further.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub enum Multi<T> {
+    Consistent(Result<T, RpcError>),
+    Inconsistent(Reserved),
+}
+
+/// 2 of 3 providers must agree.
+fn agreed() -> Option<RpcConfig> {
+    Some(RpcConfig {
+        response_size_estimate: None,
+        response_consensus: Some(ConsensusStrategy::Threshold { total: Some(3), min: 2 }),
+    })
+}
+
+/// Calls `method` on the SOL RPC canister with the cycles its cost query
+/// `{method}CyclesCost` gives, refusing if that would leave less than
+/// `floor`. Payouts already started pass a floor of 0.
+async fn rpc<A, T>(sol_rpc: Principal, method: &str, args: &A, floor: u128) -> Result<T, String>
+where
+    A: ArgumentEncoder + Clone,
+    T: CandidType + DeserializeOwned,
+{
+    let cost: Result<Nat, RpcError> = Call::unbounded_wait(sol_rpc, &format!("{method}CyclesCost"))
+        .with_args(args)
+        .await
+        .map_err(|e| format!("{method}CyclesCost failed: {e:?}"))?
+        .candid()
+        .map_err(|e| format!("{method}CyclesCost reply: {e:?}"))?;
+    let cost = u128::try_from(cost.map_err(|e| format!("{method}CyclesCost: {e:?}"))?.0)
+        .map_err(|_| format!("{method}CyclesCost is too large"))?;
+    if ic_cdk::api::canister_cycle_balance().saturating_sub(cost) < floor {
+        return Err(format!("below the cycles floor: no {method}"));
+    }
+    let res: Multi<T> = Call::unbounded_wait(sol_rpc, method)
+        .with_args(args)
+        .with_cycles(cost)
+        .await
+        .map_err(|e| format!("{method} failed: {e:?}"))?
+        .candid()
+        .map_err(|e| format!("{method} reply: {e:?}"))?;
+    match res {
+        Multi::Consistent(Ok(v)) => Ok(v),
+        Multi::Consistent(Err(e)) => Err(format!("{method}: {e:?}")),
+        Multi::Inconsistent(_) => Err(format!("{method}: fewer than 2 providers agreed")),
+    }
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+enum GetAccountInfoEncoding {
+    #[serde(rename = "base58")]
+    Base58,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct GetAccountInfoParams {
+    pubkey: String,
+    commitment: Option<CommitmentLevel>,
+    encoding: Option<GetAccountInfoEncoding>,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum AccountEncoding {
+    #[serde(rename = "binary")]
+    Binary,
+    #[serde(rename = "base58")]
+    Base58,
+    #[serde(rename = "base64")]
+    Base64,
+    #[serde(rename = "base64+zstd")]
+    Base64Zstd,
+    #[serde(rename = "jsonParsed")]
+    JsonParsed,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub enum AccountData {
+    #[serde(rename = "legacyBinary")]
+    LegacyBinary(String),
+    #[serde(rename = "json")]
+    Json(Reserved),
+    #[serde(rename = "binary")]
+    Binary(String, AccountEncoding),
+}
+
+/// The fields of `AccountInfo` the Fueler reads.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub struct AccountInfo {
+    pub lamports: u64,
+    pub data: AccountData,
+    pub owner: String,
+    pub space: u64,
+}
+
+/// The nonce value of the Fueler's nonce account: an initialized, current
+/// version nonce account owned by the System Program, with the tip jar as
+/// its authority. Layout: version (u32), state (u32), authority, nonce
+/// value, fee rate (u64).
+pub fn parse_nonce_account(info: &AccountInfo, tip_jar: &[u8; 32]) -> Result<[u8; 32], String> {
+    if bs58::decode(&info.owner).into_vec().ok().as_deref() != Some(&SYSTEM_PROGRAM[..]) {
+        return Err("the nonce account isn't owned by the System Program".into());
+    }
+    let AccountData::Binary(text, AccountEncoding::Base58) = &info.data else {
+        return Err("the nonce account's data isn't in base58".into());
+    };
+    let data = bs58::decode(text).into_vec().map_err(|_| "the nonce account's data isn't base58".to_string())?;
+    if data.len() != 80 {
+        return Err("the nonce account isn't 80 bytes".into());
+    }
+    if data[0..4] != 1u32.to_le_bytes() || data[4..8] != 1u32.to_le_bytes() {
+        return Err("the nonce account isn't an initialized current nonce".into());
+    }
+    if data[8..40] != tip_jar[..] {
+        return Err("the nonce account's authority isn't the tip jar".into());
+    }
+    Ok(data[40..72].try_into().expect("32 bytes"))
+}
+
+/// The nonce account's current value at finalized commitment, or `None` if
+/// the account doesn't exist yet.
+pub async fn read_nonce(
+    sol_rpc: Principal,
+    cluster: SolanaCluster,
+    nonce: &str,
+    tip_jar: &[u8; 32],
+    floor: u128,
+) -> Result<Option<[u8; 32]>, String> {
+    let params = GetAccountInfoParams {
+        pubkey: nonce.to_string(),
+        commitment: Some(CommitmentLevel::Finalized),
+        encoding: Some(GetAccountInfoEncoding::Base58),
+    };
+    let info: Option<AccountInfo> = rpc(sol_rpc, "getAccountInfo", &(RpcSources::Default(cluster), agreed(), params), floor).await?;
+    info.map(|i| parse_nonce_account(&i, tip_jar)).transpose()
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct GetSignatureStatusesParams {
+    signatures: Vec<String>,
+    #[serde(rename = "searchTransactionHistory")]
+    search_transaction_history: Option<bool>,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub enum TxOutcome {
+    Ok,
+    Err(Reserved),
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum ConfirmationStatus {
+    #[serde(rename = "processed")]
+    Processed,
+    #[serde(rename = "confirmed")]
+    Confirmed,
+    #[serde(rename = "finalized")]
+    Finalized,
+}
+
+/// The fields of `TransactionStatus` the Fueler reads.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+pub struct TransactionStatus {
+    pub slot: u64,
+    pub status: TxOutcome,
+    #[serde(rename = "confirmationStatus")]
+    pub confirmation_status: Option<ConfirmationStatus>,
+}
+
+/// One signature's status, searching the transaction history if asked.
+pub async fn signature_status(
+    sol_rpc: Principal,
+    cluster: SolanaCluster,
+    signature: &str,
+    history: bool,
+) -> Result<Option<SigStatus>, String> {
+    let params =
+        GetSignatureStatusesParams { signatures: vec![signature.to_string()], search_transaction_history: Some(history) };
+    let found: Vec<Option<TransactionStatus>> =
+        rpc(sol_rpc, "getSignatureStatuses", &(RpcSources::Default(cluster), agreed(), params), 0).await?;
+    let [one] = <[_; 1]>::try_from(found).map_err(|_| "getSignatureStatuses: not one answer".to_string())?;
+    Ok(one.map(|s| SigStatus {
+        slot: s.slot,
+        ok: matches!(s.status, TxOutcome::Ok),
+        finalized: s.confirmation_status == Some(ConfirmationStatus::Finalized),
+    }))
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+enum SendTransactionEncoding {
+    #[serde(rename = "base64")]
+    Base64,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct SendTransactionParams {
+    transaction: String,
+    encoding: Option<SendTransactionEncoding>,
+    /// Always true: a payout that would fail must still land (and use the
+    /// nonce), so it counts as a failed attempt instead of being retried
+    /// forever.
+    #[serde(rename = "skipPreflight")]
+    skip_preflight: Option<bool>,
+}
+
+/// Hands signed bytes to the SOL RPC canister. The result says nothing
+/// certain: the caller learns what happened from the nonce and the status.
+pub async fn send_transaction(sol_rpc: Principal, cluster: SolanaCluster, tx: &[u8], floor: u128) -> Result<(), String> {
+    let params = SendTransactionParams {
+        transaction: base64(tx),
+        encoding: Some(SendTransactionEncoding::Base64),
+        skip_preflight: Some(true),
+    };
+    let _signature: String = rpc(sol_rpc, "sendTransaction", &(RpcSources::Default(cluster), agreed(), params), floor).await?;
+    Ok(())
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct GetSlotRpcConfig {
+    #[serde(rename = "responseConsensus")]
+    response_consensus: Option<ConsensusStrategy>,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct GetSlotParams {
+    commitment: Option<CommitmentLevel>,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+enum TransactionDetails {
+    #[serde(rename = "none")]
+    None,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+enum BlockCommitment {
+    #[serde(rename = "finalized")]
+    Finalized,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct GetBlockParams {
+    slot: u64,
+    #[serde(rename = "transactionDetails")]
+    transaction_details: Option<TransactionDetails>,
+    commitment: Option<BlockCommitment>,
+    #[serde(rename = "maxSupportedTransactionVersion")]
+    max_supported_transaction_version: Option<u8>,
+    rewards: Option<bool>,
+}
+
+/// The field of `ConfirmedBlock` the Fueler reads.
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct BlockHash {
+    blockhash: String,
+}
+
+/// A recent finalized blockhash, for the nonce account's setup: the
+/// finalized slot (rounded by the SOL RPC canister), then its block.
+pub async fn recent_blockhash(sol_rpc: Principal, cluster: SolanaCluster, floor: u128) -> Result<[u8; 32], String> {
+    let config = Some(GetSlotRpcConfig { response_consensus: Some(ConsensusStrategy::Threshold { total: Some(3), min: 2 }) });
+    let params = Some(GetSlotParams { commitment: Some(CommitmentLevel::Finalized) });
+    let slot: u64 = rpc(sol_rpc, "getSlot", &(RpcSources::Default(cluster), config, params), floor).await?;
+    let params = GetBlockParams {
+        slot,
+        transaction_details: Some(TransactionDetails::None),
+        commitment: Some(BlockCommitment::Finalized),
+        max_supported_transaction_version: Some(0),
+        rewards: Some(false),
+    };
+    let block: Option<BlockHash> = rpc(sol_rpc, "getBlock", &(RpcSources::Default(cluster), agreed(), params), floor).await?;
+    let block = block.ok_or_else(|| format!("no block at slot {slot}"))?;
+    let bytes = bs58::decode(&block.blockhash).into_vec().map_err(|_| "the blockhash isn't base58".to_string())?;
+    bytes.try_into().map_err(|_| "the blockhash isn't 32 bytes".to_string())
+}
+
+/// Standard base64 with padding (RFC 4648), for `sendTransaction`.
+pub fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------ Exchange Rate Canister
 
 /// Cycles attached to each `get_exchange_rate` call.
@@ -237,6 +566,16 @@ pub async fn sol_xdr_rate(xrc: Principal) -> Result<ExchangeRate, String> {
         .candid()
         .map_err(|e| format!("get_exchange_rate reply: {e:?}"))?;
     res.map_err(|e| format!("get_exchange_rate: {e:?}"))
+}
+
+// ------------------------------------------------------------- Cycles sharing
+
+/// Gives `cycles` to `canister` with the management canister's
+/// `deposit_cycles`. If it fails, the cycles come back.
+pub async fn deposit_cycles(canister: Principal, cycles: u128) -> Result<(), String> {
+    ic_cdk_management_canister::deposit_cycles(&ic_cdk_management_canister::DepositCyclesArgs { canister_id: canister }, cycles)
+        .await
+        .map_err(|e| format!("deposit_cycles to {canister} failed: {e:?}"))
 }
 
 // ------------------------------------------------------------- Cycles Ledger

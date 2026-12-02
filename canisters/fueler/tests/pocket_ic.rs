@@ -1,17 +1,20 @@
 //! PocketIC tests of the Fueler canister: lots, rates, both ways to buy,
-//! upgrades and limits.
+//! the nonce account's setup, payouts, cycle sharing, upgrades and limits.
 //!
 //! Real here: the compiled Fueler wasm, threshold Ed25519 public keys,
 //! timers, cycle accounting, attached-cycle refunds and stable memory across
 //! upgrades.
 //!
-//! Mocked (tests/mocks): the SOL RPC canister, the Exchange Rate Canister,
-//! the Cycles Ledger and the buyer canisters that attach cycles. Run
-//! `scripts/build.sh` first.
+//! Mocked (tests/mocks): the SOL RPC canister (with a small model of the
+//! tip jar, the nonce account and sent transactions), the Exchange Rate
+//! Canister, the Cycles Ledger and the buyer canisters that attach cycles.
+//! Cycle recipients are empty canisters. Run `scripts/build.sh` first.
 
 use agent_vault_fueler_canister::state::{
-    BuyResult, Health, LedgerOutcome, Limits, Lot, LotState, LotView, Payment, Reservation, Settings, SolanaCluster,
+    AttemptResult, BuyResult, Health, LedgerOutcome, Limits, Lot, LotState, LotView, NonceSetup, Payment, PayoutStatus,
+    Recipient, Reservation, Sale, Settings, SolanaCluster, NONCE_RENT_LAMPORTS, SETUP_EXPIRY_NS, SETUP_MIN_LAMPORTS,
 };
+use agent_vault_fueler_canister::tx::{CreateNonceMessage, PayoutMessage};
 use candid::{decode_one, encode_args, encode_one, CandidType, Nat, Principal};
 use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
 use curve25519_dalek::scalar::Scalar;
@@ -122,6 +125,42 @@ struct Stats {
     ledger_calls: Vec<LedgerCall>,
     withdrawals: Vec<Withdrawal>,
     refunds: Vec<Withdrawal>,
+    rpc: Vec<RpcLog>,
+    sent: Vec<SentTx>,
+    transfers: Vec<Transfer>,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct RpcLog {
+    method: String,
+    request: String,
+    cycles: Nat,
+    cost: Nat,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+struct SentTx {
+    signature: String,
+    transaction: Vec<u8>,
+    outcome: String,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+struct Transfer {
+    signature: String,
+    to: String,
+    lamports: u64,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug)]
+#[allow(dead_code)]
+enum TxFate {
+    Land,
+    Fail,
+    Drop,
+    LandHistoryOnly,
+    LandHidden,
+    FailHidden,
 }
 
 // -------------------------------------------------------------- harness
@@ -194,7 +233,22 @@ fn fast_limits() -> Limits {
 }
 
 impl Env {
+    /// A Fueler whose nonce account is set up, as it would be before any lot.
     fn new(limits: Limits) -> Env {
+        let env = Env::unready(limits, Some(SETUP_MIN_LAMPORTS + 1_000_000));
+        for _ in 0..5 {
+            if env.health().nonce_setup == NonceSetup::Ready {
+                break;
+            }
+            env.run_timer();
+        }
+        assert_eq!(env.health().nonce_setup, NonceSetup::Ready, "the nonce account is set up");
+        env.set_balance(None);
+        env
+    }
+
+    /// A Fueler installed with the tip jar holding `balance`, before setup.
+    fn unready(limits: Limits, balance: Option<u64>) -> Env {
         ensure_pocket_ic_bin();
         let pic = PocketIcBuilder::new().with_test_threshold_keys_subnet().with_application_subnet().build();
         let subnet = pic.topology().get_app_subnets()[0];
@@ -210,6 +264,7 @@ impl Env {
         let ledger = mk(10_000 * T);
         let buyer_a = mk(10_000 * T);
         let buyer_b = mk(10_000 * T);
+        pic.update_call(sol_rpc, Principal::anonymous(), "set_balance", encode_one(balance).unwrap()).unwrap();
         let fueler = pic.create_canister_on_subnet(None, None, subnet);
         pic.add_cycles(fueler, 50 * T);
         pic.install_canister(
@@ -389,11 +444,164 @@ impl Env {
         self.pic.cycle_balance(id)
     }
 
+    fn fates(&self, fates: Vec<TxFate>) {
+        self.update(self.sol_rpc, "push_tx_fates", fates);
+    }
+
+    /// The model's tip jar balance and the nonce account's current value.
+    fn model(&self) -> (Option<u64>, Option<String>) {
+        let bytes = self.pic.query_call(self.sol_rpc, Principal::anonymous(), "model", encode_one(()).unwrap()).unwrap();
+        let (balance, nonces): (Option<u64>, Vec<(String, String)>) = candid::decode_args(&bytes).unwrap();
+        let nonce = self.nonce_address();
+        (balance, nonces.into_iter().find(|(k, _)| *k == nonce).map(|(_, v)| v))
+    }
+
+    fn nonce_value(&self) -> String {
+        self.model().1.expect("the nonce account exists")
+    }
+
+    fn nonce_address(&self) -> String {
+        self.query("nonce_address", encode_one(()).unwrap())
+    }
+
+    fn sale(&self, lot: u64) -> Sale {
+        match self.lot(lot).state {
+            LotState::Sold(s) => s,
+            other => panic!("lot {lot} isn't sold: {other:?}"),
+        }
+    }
+
+    /// Opens a lot with this balance and sells it at the floor, with
+    /// attached cycles, to `wallet(dest)`. Returns the lot, the destination
+    /// and the lamports.
+    fn sell(&self, balance: u64, dest: u64) -> (u64, String, u64) {
+        let lot = self.open_lot(balance).lot;
+        self.pic.advance_time(Duration::from_secs(5));
+        let price = price_now(self);
+        let (r, _) = self.proxy_buy(self.buyer_a, lot.id, &wallet(dest), price, price);
+        assert!(matches!(r, BuyResult::Sold { .. }), "{r:?}");
+        (lot.id, wallet(dest), lot.lamports)
+    }
+
+    /// Runs timer ticks until the payout of `lot` isn't waiting any more.
+    fn finish_payout(&self, lot: u64) -> PayoutStatus {
+        for _ in 0..12 {
+            let status = self.sale(lot).payout.status;
+            if status != PayoutStatus::Waiting {
+                return status;
+            }
+            self.run_timer();
+        }
+        panic!("the payout of lot {lot} is still waiting: {:?}", self.sale(lot).payout);
+    }
+
+    /// The transactions sent with this signature.
+    fn sent_with(&self, signature: &str) -> Vec<SentTx> {
+        self.stats(self.sol_rpc).sent.into_iter().filter(|t| t.signature == signature).collect()
+    }
+
+    fn transfers(&self) -> Vec<Transfer> {
+        self.stats(self.sol_rpc).transfers
+    }
+
+    /// An empty canister with some cycles, to receive shares.
+    fn recipient(&self) -> Principal {
+        let subnet = self.pic.topology().get_app_subnets()[0];
+        let id = self.pic.create_canister_on_subnet(None, None, subnet);
+        self.pic.add_cycles(id, T);
+        id
+    }
+
+    fn with_recipients(&self, limits: Limits, recipients: Vec<Recipient>) -> Settings {
+        Settings { recipients, ..self.settings(limits) }
+    }
+
+    /// Upgrades the way the README says: stop, upgrade, start. The canister
+    /// is started again even when the upgrade is refused.
     fn upgrade(&self, settings: Option<Settings>) -> Result<(), String> {
+        self.pic.stop_canister(self.fueler, None).expect("stopped");
+        let r = self.raw_upgrade(settings);
+        self.pic.start_canister(self.fueler, None).unwrap();
+        r
+    }
+
+    /// Upgrades in whatever state the canister is in.
+    fn raw_upgrade(&self, settings: Option<Settings>) -> Result<(), String> {
         self.pic
             .upgrade_canister(self.fueler, fueler_wasm(), encode_one(settings).unwrap(), None)
             .map_err(|e| format!("{e:?}"))
     }
+
+    /// "Running", "Stopping" or "Stopped".
+    fn status(&self) -> String {
+        format!("{:?}", self.pic.canister_status(self.fueler, None).unwrap().status)
+    }
+
+    /// Asks the management canister to stop the Fueler without waiting for
+    /// it, so the Fueler can be seen while it is stopping.
+    fn submit_stop(&self) -> pocket_ic::common::rest::RawMessageId {
+        #[derive(CandidType)]
+        struct Arg {
+            canister_id: Principal,
+        }
+        self.pic
+            .submit_call_with_effective_principal(
+                Principal::management_canister(),
+                pocket_ic::common::rest::RawEffectivePrincipal::CanisterId(self.fueler.as_slice().to_vec()),
+                Principal::anonymous(),
+                "stop_canister",
+                encode_one(Arg { canister_id: self.fueler }).unwrap(),
+            )
+            .unwrap()
+    }
+
+    /// An upgrade while running is refused. With `still` (a call is held,
+    /// so nothing else can move), the state must be exactly as before;
+    /// otherwise replies already on their way may land meanwhile, and the
+    /// queries must still work.
+    fn upgrade_is_refused(&self, still: bool) {
+        // The cycle balance moves on its own; everything else must not.
+        let health = |e: &Env| Health { cycles: 0, ..e.health() };
+        let (lots, before) = (self.lots(), health(self));
+        self.raw_upgrade_refused();
+        let (lots_after, after) = (self.lots(), health(self));
+        if still {
+            assert_eq!(lots_after, lots, "the state is intact");
+            assert_eq!(after, before);
+        }
+    }
+
+    fn raw_upgrade_refused(&self) {
+        let err = self.raw_upgrade(None).expect_err("an upgrade without stopping is refused");
+        assert!(err.contains("stop the canister before upgrading it"), "{err}");
+    }
+}
+
+/// The F10 rule in the canister: an upgrade while running is refused; so is
+/// one while stopping with a call still out; once stopped, it goes ahead.
+/// Returns whether the canister was seen stopping.
+/// (A stopping canister answers no queries, so only the refusal is checked
+/// there; the outcome checks after the start show the state was kept.)
+fn refused_until_stopped_then_upgrade(env: &Env, still: bool) -> bool {
+    assert_eq!(env.status(), "Running");
+    env.upgrade_is_refused(still);
+    let stop = env.submit_stop();
+    env.pic.tick();
+    let was_stopping = env.status() == "Stopping";
+    if was_stopping {
+        env.raw_upgrade_refused();
+    }
+    let mut rounds = 0;
+    while env.status() != "Stopped" {
+        env.pic.tick();
+        rounds += 1;
+        assert!(rounds < 5_000, "never stopped");
+    }
+    env.pic.await_call(stop).expect("stopped once its calls finished");
+    assert_eq!(env.status(), "Stopped");
+    env.raw_upgrade(None).expect("upgrade while stopped");
+    env.pic.start_canister(env.fueler, None).unwrap();
+    was_stopping
 }
 
 fn refused(r: &BuyResult, part: &str) {
@@ -896,7 +1104,7 @@ fn stop_upgrade_start_with_a_ledger_call_out_sells_once() {
     }
     assert!(matches!(env.lot(lot).state, LotState::Reserved(_)));
     env.pic.stop_canister(env.fueler, None).expect("stopped once the call finished");
-    env.upgrade(None).expect("upgrade while stopped");
+    env.raw_upgrade(None).expect("upgrade while stopped");
     env.pic.start_canister(env.fueler, None).unwrap();
     // The buyer got the real answer, not a reject.
     assert!(matches!(env.await_buy(pending), BuyResult::Sold { lot_id, cycles, .. } if lot_id == lot && cycles == price));
@@ -907,69 +1115,47 @@ fn stop_upgrade_start_with_a_ledger_call_out_sells_once() {
     assert!(matches!(env.lot(lot).state, LotState::Sold(ref s) if s.buyer == user(1) && s.cycles == price));
 }
 
-/// Backstop only: an upgrade *without* stopping first, while the Fueler's
-/// `withdraw_from` call is held inside the mock ledger by `step`. The
-/// operating rule is to stop first (see the stop → upgrade → start test);
-/// here ic-cdk 0.20.3 traps in the stale callback when the old reply
-/// arrives. Checks the lot is withdrawn at most once and never sold twice.
-/// Returns the environment, lot and price for the outcome checks.
-fn upgrade_without_stopping_during_a_ledger_call(step: LedgerStep) -> (Env, u64, u128, u128) {
+/// An upgrade while a ledger call is held by `step` is refused while the
+/// Fueler runs and while it is stopping; the stop waits for the call, and
+/// the buyer gets the real answer. The lot is sold once, with one request.
+fn upgrade_refused_during_a_ledger_call(step: LedgerStep) {
     let env = Env::new(fast_limits());
     let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
     env.advance(60);
     let price = price_now(&env);
     env.fund(user(1), 1_000 * T);
     env.ledger_steps(vec![step]);
-    let fueler_before = env.cycles(env.fueler);
-    let _pending = env.submit_ledger_buy(user(1), lot, &wallet(7), price);
+    let pending = env.submit_ledger_buy(user(1), lot, &wallet(7), price);
     for _ in 0..3 {
         env.pic.tick();
     }
     assert!(matches!(env.lot(lot).state, LotState::Reserved(_)));
-    env.upgrade(None).expect("upgrade while the ledger call is out");
-    // The first call is still held in the ledger, and the upgraded Fueler
-    // has already sent the identical request again from its saved
-    // reservation.
-    let st = env.stats(env.ledger);
-    assert_eq!(st.ledger_calls.len(), 2, "{st:?}");
-    assert_eq!(st.ledger_calls[0].args, st.ledger_calls[1].args, "the identical request");
-    // Let the held call finish, and the timer run.
-    for _ in 0..1_000 {
-        env.pic.tick();
-    }
+    assert!(refused_until_stopped_then_upgrade(&env, true), "the stop had to wait for the ledger call");
+    assert!(matches!(env.await_buy(pending), BuyResult::Sold { lot_id, cycles, .. } if lot_id == lot && cycles == price));
     env.run_timer();
     env.run_timer();
     let st = env.stats(env.ledger);
-    assert_eq!(st.ledger_calls.len(), 2, "no third request");
+    assert_eq!(st.ledger_calls.len(), 1, "no second request");
     assert_eq!(st.withdrawals.len(), 1, "withdrawn once");
-    let gained = env.cycles(env.fueler).saturating_sub(fueler_before);
-    // Less than the price only by what the timer spent meanwhile (rate
-    // requests attach 1B cycles each).
-    assert!(gained <= price && gained > price - 10_000_000_000, "the Fueler gained {gained}");
-    assert!(env.current_lot().is_none_or(|v| v.lot.id == lot), "no new lot");
-    (env, lot, price, nat(&st.withdrawals[0].block))
-}
-
-#[test]
-fn backstop_upgrade_after_the_ledger_withdrew_but_before_it_replied_holds_the_lot() {
-    // The ledger withdraws, then holds its reply. The retry gets Duplicate,
-    // which on a retry isn't proof of payment: held for a person to check.
-    let (env, lot, _, block) = upgrade_without_stopping_during_a_ledger_call(LedgerStep::Slow(300));
-    assert_held(&env, lot, &format!("Duplicate (duplicate_of {block})"));
-}
-
-#[test]
-fn backstop_upgrade_before_the_ledger_withdrew_sells_once() {
-    // The ledger holds the first request before withdrawing. The retry
-    // withdraws (Ok); the first then gets Duplicate in a stale callback.
-    let (env, lot, price, block) = upgrade_without_stopping_during_a_ledger_call(LedgerStep::HoldThenApply(300));
     match env.lot(lot).state {
         LotState::Sold(s) => {
             assert_eq!((s.buyer, s.cycles), (user(1), price));
-            assert!(matches!(s.payment, Payment::CyclesLedger { block: ref b, .. } if nat(b) == block));
+            assert!(matches!(s.payment, Payment::CyclesLedger { block: ref b, .. } if nat(b) == nat(&st.withdrawals[0].block)));
         }
-        other => panic!("{other:?}"),
+        other => panic!("expected Sold, got {other:?}"),
     }
+    // Work continues: the payout finishes.
+    assert!(matches!(env.finish_payout(lot), PayoutStatus::Paid { .. }));
+}
+
+#[test]
+fn an_upgrade_after_the_ledger_withdrew_but_before_it_replied_is_refused_until_stopped() {
+    upgrade_refused_during_a_ledger_call(LedgerStep::Slow(300));
+}
+
+#[test]
+fn an_upgrade_before_the_ledger_withdrew_is_refused_until_stopped() {
+    upgrade_refused_during_a_ledger_call(LedgerStep::HoldThenApply(300));
 }
 
 #[test]
@@ -980,6 +1166,8 @@ fn upgrades_keep_sales_and_reservations_and_refuse_bad_settings() {
     let price = price_now(&env);
     let (r, _) = env.proxy_buy(env.buyer_a, lot, &wallet(7), price, price);
     assert!(matches!(r, BuyResult::Sold { .. }));
+    // Paid first: an upgrade otherwise carries on with the payout.
+    assert!(matches!(env.finish_payout(lot), PayoutStatus::Paid { .. }));
     let lots_before = env.lots();
     let tip = env.tip_jar();
     env.upgrade(None).unwrap();
@@ -1129,4 +1317,561 @@ fn below_the_cycles_floor_new_ledger_buys_are_refused() {
     env.fund(user(1), 1_000 * T);
     refused(&env.ledger_buy(user(1), lot, &wallet(7), u128::MAX), "cycles floor");
     assert!(env.stats(env.ledger).ledger_calls.is_empty());
+}
+
+// ------------------------------------------------------ nonce setup and payouts
+
+fn decode32(text: &str) -> [u8; 32] {
+    bs58::decode(text).into_vec().unwrap().try_into().unwrap()
+}
+
+/// The message part of a signed transaction with `n` signatures.
+fn message(tx: &[u8], n: usize) -> &[u8] {
+    assert_eq!(tx[0] as usize, n, "signature count");
+    &tx[1 + 64 * n..]
+}
+
+/// Every SOL RPC update call attached exactly the cycles its cost query
+/// gave, asked 2 of 3 providers to agree, and read at finalized commitment
+/// where there is one.
+fn assert_rpc_calls_are_agreed_finalized_and_paid(env: &Env) {
+    let st = env.stats(env.sol_rpc);
+    assert!(!st.rpc.is_empty());
+    for c in &st.rpc {
+        assert_eq!(nat(&c.cycles), nat(&c.cost), "{} attached exactly its cost", c.method);
+        assert!(c.request.contains("Threshold { total: Some(3), min: 2 }"), "{}: {}", c.method, c.request);
+        match c.method.as_str() {
+            "getAccountInfo" | "getSlot" | "getBlock" => assert!(c.request.contains("Finalized"), "{}", c.request),
+            "sendTransaction" => assert!(c.request.ends_with("Some(Base64) Some(true)"), "base64, skipPreflight: {}", c.request),
+            "getSignatureStatuses" => {}
+            other => panic!("unexpected {other}"),
+        }
+    }
+}
+
+/// A known limit (README): anyone can send lamports to the nonce address
+/// before the Fueler creates its account there. The create then fails, and
+/// the address can never become the Fueler's nonce account. The Fueler
+/// must never open a lot without one, so it only stops selling; the SOL
+/// stays in the tip jar.
+#[test]
+fn a_prefunded_nonce_address_means_no_lot_ever_opens() {
+    let env = Env::unready(Limits::default(), Some(SETUP_MIN_LAMPORTS - 1));
+    env.set_rate(Env::rate(RATE_110));
+    env.run_timer();
+    // The create is signed and sent; the model drops it at first.
+    env.fates(vec![TxFate::Drop]);
+    let start = RESERVE + 2 * SOL + SETUP_MIN_LAMPORTS;
+    env.set_balance(Some(start));
+    env.poll();
+    let NonceSetup::Sent(create) = env.health().nonce_setup else { panic!("{:?}", env.health().nonce_setup) };
+    // Someone sends lamports to the nonce address. From then on a create
+    // would fail (the model refuses it: the account already exists), and
+    // the Fueler's own read sees a plain account, not its nonce account.
+    env.pic
+        .update_call(env.sol_rpc, Principal::anonymous(), "prefund", encode_args((env.nonce_address(), 1u64)).unwrap())
+        .unwrap();
+    for _ in 0..20 {
+        env.poll();
+        env.run_timer();
+    }
+    env.pic.advance_time(Duration::from_nanos(SETUP_EXPIRY_NS));
+    for _ in 0..20 {
+        env.poll();
+        env.run_timer();
+    }
+    let h = env.health();
+    assert_ne!(h.nonce_setup, NonceSetup::Ready);
+    assert!(h.last_error.as_deref().is_some_and(|e| e.contains("nonce account")), "{:?}", h.last_error);
+    assert!(env.current_lot().is_none() && env.lots().is_empty(), "no lot ever opens");
+    // The read stops each tick before anything is sent again, so the
+    // dropped create was the only transaction, and not even a fee is spent.
+    assert!(env.transfers().is_empty());
+    assert_eq!(env.model().0, Some(start), "the SOL stays in the tip jar");
+    let st = env.stats(env.sol_rpc);
+    assert_eq!(st.sent.len(), 1);
+    assert_eq!(st.sent[0].transaction, create.transaction, "only the one create was ever sent");
+}
+
+#[test]
+fn nonce_setup_waits_for_its_rent_and_sends_only_the_saved_bytes() {
+    let env = Env::unready(Limits::default(), Some(SETUP_MIN_LAMPORTS - 1));
+    env.set_rate(Env::rate(RATE_110));
+    env.run_timer();
+    // One lamport short of the nonce account's rent, two fees and the tip
+    // jar's own rent minimum: nothing is signed.
+    assert_eq!(env.health().nonce_setup, NonceSetup::Waiting);
+    assert!(env.stats(env.sol_rpc).sent.is_empty());
+    assert_eq!(SETUP_MIN_LAMPORTS, NONCE_RENT_LAMPORTS + 10_000 + 890_880);
+
+    // Exactly enough. The model drops what is sent, for now.
+    env.fates(vec![TxFate::Drop; 40]);
+    env.set_balance(Some(SETUP_MIN_LAMPORTS));
+    env.poll();
+    let NonceSetup::Sent(first) = env.health().nonce_setup else { panic!("{:?}", env.health().nonce_setup) };
+    let sent = env.sent_with(&first.signature);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].transaction, first.transaction, "the saved bytes are what was sent");
+    // The create message, with the tip jar as authority and the nonce rent.
+    let tip = decode32(&env.tip_jar());
+    let nonce = decode32(&env.nonce_address());
+    let msg = message(&first.transaction, 2);
+    let blockhash: [u8; 32] = msg[3 + 1 + 5 * 32..3 + 1 + 6 * 32].try_into().unwrap();
+    assert_eq!(msg, CreateNonceMessage::build(tip, nonce, NONCE_RENT_LAMPORTS, blockhash).unwrap().as_bytes());
+
+    // A big balance opens no lot before the nonce account is ready.
+    env.set_balance(Some(RESERVE + 2 * SOL + SETUP_MIN_LAMPORTS));
+    env.run_timer();
+    env.run_timer();
+    assert!(env.current_lot().is_none());
+    // Only the same bytes are sent again while the blockhash may still land.
+    let again = env.sent_with(&first.signature);
+    assert!(again.len() >= 3, "{}", again.len());
+    assert!(again.iter().all(|t| t.transaction == first.transaction));
+
+    // After the blockhash has expired with no status (5 minutes), a new one
+    // is signed at the next idle poll (10 minutes after the first).
+    assert_eq!(SETUP_EXPIRY_NS, 300 * 1_000_000_000);
+    env.advance(600);
+    let NonceSetup::Sent(second) = env.health().nonce_setup else { panic!("{:?}", env.health()) };
+    assert_ne!(second.signature, first.signature);
+    let msg2 = message(&second.transaction, 2);
+    assert_ne!(msg2[164..196], msg[164..196], "a newer blockhash");
+    // The expired one is never sent again.
+    let first_sends = env.sent_with(&first.signature).len();
+    env.run_timer();
+    assert_eq!(env.sent_with(&first.signature).len(), first_sends);
+
+    // It lands: ready, and lots open from the balance left.
+    env.update(env.sol_rpc, "clear_tx_fates", ());
+    env.run_timer();
+    env.run_timer();
+    assert_eq!(env.health().nonce_setup, NonceSetup::Ready);
+    let left = env.model().0.unwrap();
+    assert_eq!(left, RESERVE + 2 * SOL + SETUP_MIN_LAMPORTS - NONCE_RENT_LAMPORTS - 10_000);
+    env.poll();
+    assert_eq!(env.current_lot().expect("a lot").lot.lamports, 2 * SOL);
+    assert_rpc_calls_are_agreed_finalized_and_paid(&env);
+}
+
+#[test]
+fn a_payout_uses_the_saved_nonce_value_and_sends_only_the_same_bytes() {
+    let env = Env::new(fast_limits());
+    let (lot, dest, lamports) = env.sell(RESERVE + 6 * SOL / 5, 7);
+    let value = env.nonce_value();
+    env.fates(vec![TxFate::Drop, TxFate::Drop]);
+    env.run_timer();
+    let p = env.sale(lot).payout;
+    assert_eq!(p.status, PayoutStatus::Waiting);
+    assert_eq!(p.attempts.len(), 1);
+    let a = &p.attempts[0];
+    assert_eq!(a.nonce_value, value, "signed with the nonce's current value");
+    assert_eq!(a.result, AttemptResult::Pending);
+    let sent = env.sent_with(&a.tx.signature);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].transaction, a.tx.transaction, "saved, and what was sent");
+    let expected = PayoutMessage::build(
+        decode32(&env.tip_jar()),
+        decode32(&env.nonce_address()),
+        decode32(&value),
+        decode32(&dest),
+        lamports,
+    )
+    .unwrap();
+    assert_eq!(message(&a.tx.transaction, 1), expected.as_bytes());
+
+    // The nonce hasn't moved: the same bytes again, until one lands.
+    env.run_timer();
+    env.run_timer();
+    env.run_timer();
+    assert_eq!(env.finish_payout(lot), PayoutStatus::Paid { signature: a.tx.signature.clone() });
+    let p = env.sale(lot).payout;
+    assert_eq!(p.attempts.len(), 1, "signed once");
+    assert!(matches!(p.attempts[0].result, AttemptResult::Succeeded { .. }));
+    let sent = env.sent_with(&a.tx.signature);
+    assert_eq!(sent.len(), 3, "two dropped, one landed");
+    assert!(sent.iter().all(|t| t.transaction == a.tx.transaction));
+    assert_eq!(env.transfers(), vec![Transfer { signature: a.tx.signature.clone(), to: dest, lamports }]);
+
+    // Nothing more is sent, and a new lot can open.
+    let sends = env.stats(env.sol_rpc).sent.len();
+    env.run_timer();
+    env.run_timer();
+    assert_eq!(env.stats(env.sol_rpc).sent.len(), sends);
+    assert!(env.health().sold_waiting.is_empty());
+    assert_eq!(env.open_lot(RESERVE + SOL).lot.id, lot + 1);
+    assert_rpc_calls_are_agreed_finalized_and_paid(&env);
+}
+
+#[test]
+fn a_failed_payout_signs_again_with_the_moved_nonce_and_is_held_after_three() {
+    let env = Env::new(fast_limits());
+    env.fates(vec![TxFate::Fail, TxFate::Fail, TxFate::Fail]);
+    let (lot, _, _) = env.sell(RESERVE + 6 * SOL / 5, 7);
+    let value = env.nonce_value();
+    let status = env.finish_payout(lot);
+    assert!(matches!(&status, PayoutStatus::Held(why) if why.contains("3 signed attempts failed")), "{status:?}");
+    let p = env.sale(lot).payout;
+    assert_eq!(p.attempts.len(), 3);
+    assert!(p.attempts.iter().all(|a| matches!(a.result, AttemptResult::Failed { .. })));
+    assert_eq!(p.attempts[0].nonce_value, value);
+    let values: std::collections::BTreeSet<_> = p.attempts.iter().map(|a| a.nonce_value.clone()).collect();
+    assert_eq!(values.len(), 3, "each attempt used a new nonce value");
+    // Each attempt was signed only after the one before had failed.
+    let order: Vec<String> = env.stats(env.sol_rpc).sent.iter().map(|t| t.signature.clone()).collect();
+    let sigs: Vec<String> = p.attempts.iter().map(|a| a.tx.signature.clone()).collect();
+    let first_send = |s: &String| order.iter().position(|o| o == s).unwrap();
+    let last_send = |s: &String| order.iter().rposition(|o| o == s).unwrap();
+    assert!(last_send(&sigs[0]) < first_send(&sigs[1]) && last_send(&sigs[1]) < first_send(&sigs[2]));
+    assert!(env.transfers().is_empty());
+
+    // Never signed again; the SOL stays reserved, so no new lot opens.
+    let sends = env.stats(env.sol_rpc).sent.len();
+    env.set_balance(Some(RESERVE + 5 * SOL));
+    env.set_rate(Env::rate(RATE_110));
+    env.poll();
+    env.poll();
+    assert_eq!(env.stats(env.sol_rpc).sent.len(), sends);
+    assert_eq!(env.sale(lot).payout.attempts.len(), 3);
+    assert!(env.current_lot().is_none());
+    let h = env.health();
+    assert_eq!(h.sold_waiting, vec![lot]);
+    assert!(h.needs_checking.iter().any(|c| c.lot_id == lot && c.reason.contains("payout held")), "{:?}", h.needs_checking);
+    refused(&env.proxy_buy(env.buyer_b, lot, &wallet(9), u128::MAX, 200 * T).0, "already sold");
+}
+
+#[test]
+fn a_failed_payout_then_a_success_pays_once() {
+    let env = Env::new(fast_limits());
+    env.fates(vec![TxFate::Fail]);
+    let (lot, dest, lamports) = env.sell(RESERVE + 6 * SOL / 5, 7);
+    let status = env.finish_payout(lot);
+    let p = env.sale(lot).payout;
+    assert_eq!(p.attempts.len(), 2);
+    assert!(matches!(p.attempts[0].result, AttemptResult::Failed { .. }));
+    assert_eq!(status, PayoutStatus::Paid { signature: p.attempts[1].tx.signature.clone() });
+    assert_eq!(env.transfers(), vec![Transfer { signature: p.attempts[1].tx.signature.clone(), to: dest, lamports }]);
+}
+
+#[test]
+fn a_moved_nonce_needs_a_status_found_with_a_history_search_or_is_held() {
+    let env = Env::new(fast_limits());
+    // Found only by the history search: paid.
+    env.fates(vec![TxFate::LandHistoryOnly]);
+    let (lot, dest, lamports) = env.sell(RESERVE + 6 * SOL / 5, 7);
+    assert!(matches!(env.finish_payout(lot), PayoutStatus::Paid { .. }));
+    let looks: Vec<String> =
+        env.stats(env.sol_rpc).rpc.into_iter().filter(|c| c.method == "getSignatureStatuses").map(|c| c.request).collect();
+    assert_eq!(looks.len(), 2, "{looks:?}");
+    assert!(looks[0].contains("search_transaction_history: Some(false)"), "{}", looks[0]);
+    assert!(looks[1].contains("search_transaction_history: Some(true)"), "{}", looks[1]);
+    assert_eq!(env.transfers().len(), 1);
+    assert_eq!((env.transfers()[0].to.clone(), env.transfers()[0].lamports), (dest, lamports));
+
+    // No status at all, even with the history search: held, never signed again.
+    env.fates(vec![TxFate::LandHidden]);
+    let (lot2, _, _) = env.sell(RESERVE + SOL, 8);
+    let status = env.finish_payout(lot2);
+    assert!(matches!(&status, PayoutStatus::Held(why) if why.contains("history search")), "{status:?}");
+    let p = env.sale(lot2).payout;
+    assert_eq!(p.attempts.len(), 1);
+    assert_eq!(p.attempts[0].result, AttemptResult::NotFound);
+    let sends = env.stats(env.sol_rpc).sent.len();
+    env.poll();
+    env.poll();
+    assert_eq!(env.stats(env.sol_rpc).sent.len(), sends, "never signed or sent again");
+    assert_eq!(env.sale(lot2).payout.attempts.len(), 1);
+    assert!(env.current_lot().is_none(), "no new lot");
+}
+
+#[test]
+fn no_new_lot_opens_while_a_payout_waits_and_its_sol_is_never_sold_again() {
+    let env = Env::new(fast_limits());
+    env.fates(vec![TxFate::Drop; 6]);
+    let (lot, dest, lamports) = env.sell(RESERVE + 6 * SOL / 5, 7);
+    // More tips arrive while the payout waits.
+    env.set_balance(Some(RESERVE + 5 * SOL));
+    env.poll();
+    env.poll();
+    assert!(env.current_lot().is_none(), "no new lot while the payout waits");
+    assert_eq!(env.health().sold_waiting, vec![lot]);
+    assert!(env.stats(env.sol_rpc).transfers.is_empty());
+    refused(&env.proxy_buy(env.buyer_b, lot, &wallet(9), u128::MAX, 200 * T).0, "already sold");
+    env.fund(user(1), 1_000 * T);
+    refused(&env.ledger_buy(user(1), lot, &wallet(9), u128::MAX), "already sold");
+
+    // Once paid, the next lot opens from what is left.
+    env.update(env.sol_rpc, "clear_tx_fates", ());
+    assert!(matches!(env.finish_payout(lot), PayoutStatus::Paid { .. }));
+    assert_eq!(env.transfers().len(), 1);
+    assert_eq!((env.transfers()[0].to.clone(), env.transfers()[0].lamports), (dest, lamports));
+    env.poll();
+    assert_eq!(env.current_lot().expect("a new lot").lot.lamports, 2 * SOL);
+}
+
+/// Rounds the first payout tick takes, from the timer firing to the send.
+fn rounds_to_send(env: &Env, lot: u64) -> usize {
+    let before = env.stats(env.sol_rpc).sent.len();
+    env.pic.advance_time(Duration::from_secs(env.limits.tick_secs + 1));
+    for r in 1..200 {
+        env.pic.tick();
+        if env.stats(env.sol_rpc).sent.len() > before {
+            env.finish_payout(lot);
+            return r;
+        }
+    }
+    panic!("nothing was sent");
+}
+
+/// Sells a lot, lets `ticks_first` payout ticks finish, then interrupts the
+/// next one after `rounds` rounds with `interrupt`, and finishes the payout.
+/// Checks the lot is paid exactly once, to its buyer.
+fn interrupted_payout(env: &Env, n: u64, fail_first: bool, ticks_first: usize, rounds: usize, interrupt: &dyn Fn(&Env)) {
+    if fail_first {
+        env.fates(vec![TxFate::Fail]);
+    }
+    let (lot, dest, lamports) = env.sell(RESERVE + SOL, 100 + n);
+    for _ in 0..ticks_first {
+        env.run_timer();
+    }
+    env.pic.advance_time(Duration::from_secs(env.limits.tick_secs + 1));
+    for _ in 0..rounds {
+        env.pic.tick();
+    }
+    let attempts_before = env.sale(lot).payout.attempts.len();
+    interrupt(env);
+    let status = env.finish_payout(lot);
+    let p = env.sale(lot).payout;
+    println!(
+        "lot {lot} fail_first {fail_first} rounds {rounds}: {attempts_before} attempt(s) saved when interrupted, {} in the end, sends {:?}",
+        p.attempts.len(),
+        p.attempts.iter().map(|a| a.tx.sends).collect::<Vec<_>>()
+    );
+    assert!(matches!(status, PayoutStatus::Paid { .. }), "lot {lot}: {status:?}");
+    let paid: Vec<Transfer> = env.transfers().into_iter().filter(|t| t.to == dest).collect();
+    assert_eq!(paid.len(), 1, "lot {lot} paid once (rounds {rounds}, ticks first {ticks_first}, fail first {fail_first})");
+    assert_eq!(paid[0].lamports, lamports);
+}
+
+/// The calls of a payout that are held in the mock while the Fueler is
+/// interrupted: (method, rounds before acting, rounds after acting, ticks
+/// to let finish first, whether the first attempt fails). Together with the
+/// round-by-round interruptions, they put an interruption at every `await`
+/// of the payout: the nonce read, signing, the send (before and after it
+/// lands), and the status lookups after a moved nonce.
+const HELD_CALLS: [(&str, u32, u32, usize, bool); 8] = [
+    ("getAccountInfo", 6, 0, 0, false),
+    ("sendTransaction", 6, 0, 0, false),
+    ("sendTransaction", 0, 6, 0, false),
+    ("getAccountInfo", 6, 0, 1, false),
+    ("getSignatureStatuses", 6, 0, 1, true),
+    ("getSignatureStatuses", 0, 6, 1, true),
+    ("sendTransaction", 6, 0, 1, true),
+    ("sendTransaction", 0, 6, 1, true),
+];
+
+/// Like `interrupted_payout`, but interrupts while the next call of
+/// `method` is held inside the mock SOL RPC canister.
+fn interrupted_while_held(env: &Env, n: u64, held: (&str, u32, u32, usize, bool), interrupt: &dyn Fn(&Env)) {
+    let (method, before, after, ticks_first, fail_first) = held;
+    if fail_first {
+        env.fates(vec![TxFate::Fail]);
+    }
+    let (lot, dest, lamports) = env.sell(RESERVE + SOL, 100 + n);
+    for _ in 0..ticks_first {
+        env.run_timer();
+    }
+    let calls = |e: &Env| e.stats(e.sol_rpc).rpc.iter().filter(|c| c.method == method).count();
+    let seen = calls(env);
+    env.pic
+        .update_call(env.sol_rpc, Principal::anonymous(), "hold_next", encode_args((method.to_string(), before, after)).unwrap())
+        .unwrap();
+    env.pic.advance_time(Duration::from_secs(env.limits.tick_secs + 1));
+    let mut rounds = 0;
+    while calls(env) == seen {
+        env.pic.tick();
+        rounds += 1;
+        assert!(rounds < 50, "{method} was never called");
+    }
+    interrupt(env);
+    let status = env.finish_payout(lot);
+    assert!(matches!(status, PayoutStatus::Paid { .. }), "lot {lot} ({held:?}): {status:?}");
+    let paid: Vec<Transfer> = env.transfers().into_iter().filter(|t| t.to == dest).collect();
+    assert_eq!(paid.len(), 1, "lot {lot} paid once ({held:?})");
+    assert_eq!(paid[0].lamports, lamports);
+}
+
+fn stop_upgrade_start(env: &Env) {
+    env.pic.stop_canister(env.fueler, None).expect("stopped");
+    env.raw_upgrade(None).expect("upgrade while stopped");
+    env.pic.start_canister(env.fueler, None).unwrap();
+}
+
+#[test]
+fn stopping_and_upgrading_at_every_point_of_a_payout_pays_each_lot_once() {
+    let env = Env::new(fast_limits());
+    let (lot, _, _) = env.sell(RESERVE + SOL, 99);
+    let r = rounds_to_send(&env, lot);
+    println!("the first payout tick takes {r} rounds to send");
+    let mut n = 0;
+    // Each point of the first tick (read, sign, save, send), and of the
+    // tick after a failed attempt (status, sign again, send).
+    for (fail_first, ticks_first, last) in [(false, 0, r + 1), (true, 1, 2 * r)] {
+        for rounds in 0..=last {
+            n += 1;
+            interrupted_payout(&env, n, fail_first, ticks_first, rounds, &stop_upgrade_start);
+        }
+    }
+    for held in HELD_CALLS {
+        n += 1;
+        interrupted_while_held(&env, n, held, &stop_upgrade_start);
+    }
+    assert_eq!(env.transfers().len() as u64, n + 1, "every lot paid once");
+}
+
+#[test]
+fn an_upgrade_at_every_point_of_a_payout_is_refused_until_stopped_and_pays_each_lot_once() {
+    let env = Env::new(fast_limits());
+    let (lot, _, _) = env.sell(RESERVE + SOL, 99);
+    let r = rounds_to_send(&env, lot);
+    let mut n = 0;
+    for (fail_first, ticks_first, last) in [(false, 0, r + 1), (true, 1, 2 * r)] {
+        for rounds in 0..=last {
+            n += 1;
+            interrupted_payout(&env, n, fail_first, ticks_first, rounds, &|e: &Env| {
+                refused_until_stopped_then_upgrade(e, false);
+            });
+        }
+    }
+    for held in HELD_CALLS {
+        n += 1;
+        interrupted_while_held(&env, n, held, &|e: &Env| {
+            assert!(refused_until_stopped_then_upgrade(e, true), "stopping while {held:?} is held");
+        });
+    }
+    assert_eq!(env.transfers().len() as u64, n + 1, "every lot paid once");
+}
+
+// --------------------------------------------------------------- sharing cycles
+
+const B: u128 = 1_000_000_000;
+
+fn share_limits() -> Limits {
+    Limits { share_interval_secs: 600, ..fast_limits() }
+}
+
+#[test]
+fn cycles_are_shared_in_order_within_caps_and_the_reserve_is_never_used() {
+    let env = Env::new(share_limits());
+    env.set_balance(Some(0));
+    let (page, helper) = (env.recipient(), env.recipient());
+    // Leave about 3.5T above the reserve.
+    let reserve = env.cycles(env.fueler) - 3_500 * B;
+    let limits = Limits { cycles_reserve: reserve, ..share_limits() };
+    let caps = vec![
+        Recipient { canister: page, cap: 2 * T },
+        Recipient { canister: helper, cap: 2 * T },
+        Recipient { canister: env.fueler, cap: 2 * T },
+    ];
+    let (p0, h0) = (env.cycles(page), env.cycles(helper));
+    env.upgrade(Some(env.with_recipients(limits.clone(), caps))).unwrap();
+    env.run_timer();
+    // The page gets its whole cap, the helper what is left, the Fueler keeps
+    // its reserve.
+    let (p1, h1) = (env.cycles(page), env.cycles(helper));
+    assert!(p1 - p0 <= 2 * T && p1 - p0 > 2 * T - B, "page got {}", p1 - p0);
+    let helper_got = h1 - h0;
+    assert!(helper_got > T && helper_got < 1_500 * B, "the helper got only what was left: {helper_got}");
+    assert!(env.cycles(env.fueler) >= reserve, "the reserve is kept");
+
+    // The next round works out new amounts: nothing is spare now.
+    env.advance(660);
+    assert!(env.cycles(page).saturating_sub(p1) < B && env.cycles(helper).saturating_sub(h1) < B, "nothing spare, nothing shared");
+    assert!(env.cycles(env.fueler) >= reserve);
+
+    // More cycles arrive: each recipient gets up to its cap again, and the
+    // rest stays with the Fueler.
+    env.pic.add_cycles(env.fueler, 10 * T);
+    let (p2, h2) = (env.cycles(page), env.cycles(helper));
+    env.advance(660);
+    assert!(env.cycles(page) - p2 > 2 * T - B && env.cycles(page) - p2 <= 2 * T);
+    assert!(env.cycles(helper) - h2 > 2 * T - B && env.cycles(helper) - h2 <= 2 * T);
+    assert!(env.cycles(env.fueler) > reserve + 5 * T, "the rest stays with the Fueler");
+}
+
+#[test]
+fn a_missing_or_refusing_recipient_does_not_block_the_others() {
+    let env = Env::new(share_limits());
+    env.set_balance(Some(0));
+    let (page, helper, gone) = (env.recipient(), env.recipient(), env.recipient());
+    env.pic.stop_canister(gone, None).unwrap();
+    env.pic.delete_canister(gone, None).unwrap();
+    // Never created.
+    let missing = Principal::from_slice(&[0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x01]);
+    let reserve = env.cycles(env.fueler) - 20 * T;
+    let limits = Limits { cycles_reserve: reserve, ..share_limits() };
+    let caps = vec![
+        Recipient { canister: missing, cap: T },
+        Recipient { canister: page, cap: T },
+        Recipient { canister: gone, cap: T },
+        Recipient { canister: helper, cap: T },
+    ];
+    let (p0, h0) = (env.cycles(page), env.cycles(helper));
+    env.upgrade(Some(env.with_recipients(limits, caps))).unwrap();
+    env.run_timer();
+    let (p1, h1) = (env.cycles(page), env.cycles(helper));
+    assert!(p1 - p0 > T - B && p1 - p0 <= T, "page got {}", p1 - p0);
+    assert!(h1 - h0 > T - B && h1 - h0 <= T, "helper got {}", h1 - h0);
+    assert!(env.health().last_error.is_some_and(|e| e.contains("deposit_cycles")), "{:?}", env.health().last_error);
+    // The failed shares came back and aren't carried over: the next round
+    // gives each recipient its cap again, no more.
+    let before = env.cycles(env.fueler);
+    assert!(before > reserve + 17 * T, "the failed shares came back: {before}");
+    env.advance(660);
+    assert!(env.cycles(page) - p1 > T - B && env.cycles(page) - p1 <= T);
+    assert!(env.cycles(helper) - h1 > T - B && env.cycles(helper) - h1 <= T);
+    assert!(env.cycles(env.fueler) >= reserve);
+}
+
+// ------------------------------------------------------------- installation
+
+/// The wasm is over the 2 MiB limit of one install message. Both ways
+/// around it work: the gzipped copy, and a chunked install.
+#[test]
+fn the_wasm_installs_gzipped_and_in_chunks() {
+    const LIMIT: usize = 2 * 1024 * 1024;
+    let raw = fueler_wasm();
+    let gz = wasm("target/wasm32-unknown-unknown/release/agent_vault_fueler_canister.wasm.gz");
+    println!("wasm {} bytes, gzipped {} bytes, limit {LIMIT}", raw.len(), gz.len());
+    assert!(gz.len() < LIMIT, "the gzipped wasm fits in one message");
+
+    let env = Env::new(Limits::default());
+    let subnet = env.pic.topology().get_app_subnets()[0];
+    let args = encode_one(env.settings(Limits::default())).unwrap();
+    let ready = |id: Principal| {
+        env.pic.add_cycles(id, 50 * T);
+        env.pic.advance_time(Duration::from_secs(61));
+        for _ in 0..12 {
+            env.pic.tick();
+        }
+        let bytes = env.pic.query_call(id, Principal::anonymous(), "health", encode_one(()).unwrap()).unwrap();
+        let h: Health = decode_one(&bytes).unwrap();
+        assert!(h.tip_jar_address.is_some(), "installed and running");
+    };
+
+    let zipped = env.pic.create_canister_on_subnet(None, None, subnet);
+    env.pic.install_canister(zipped, gz, args.clone(), None);
+    ready(zipped);
+
+    let chunked = env.pic.create_canister_on_subnet(None, None, subnet);
+    env.pic.add_cycles(chunked, 10 * T);
+    let hashes: Vec<Vec<u8>> =
+        raw.chunks(1024 * 1024).map(|c| env.pic.upload_chunk(chunked, None, c.to_vec()).expect("chunk")).collect();
+    let hex = String::from_utf8(wasm("target/wasm32-unknown-unknown/release/agent_vault_fueler_canister.wasm.sha256")).unwrap();
+    let module_hash: Vec<u8> =
+        (0..32).map(|i| u8::from_str_radix(&hex.trim()[2 * i..2 * i + 2], 16).unwrap()).collect();
+    env.pic
+        .install_chunked_canister(chunked, None, pocket_ic::CanisterInstallMode::Install, chunked, hashes, module_hash, args)
+        .expect("chunked install");
+    ready(chunked);
 }

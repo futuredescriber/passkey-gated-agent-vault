@@ -8,7 +8,10 @@ use candid::{CandidType, Principal};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-pub const STATE_VERSION: u32 = 1;
+/// Version 2 added payouts, the nonce account's setup and cycle sharing.
+/// A canister holding an older state can't be upgraded to this code: it
+/// needs reinstalling (nothing is deployed). See README.md.
+pub const STATE_VERSION: u32 = 2;
 pub const NS_PER_SEC: u64 = 1_000_000_000;
 /// How long the Cycles Ledger remembers a request with a `created_at_time`.
 pub const LEDGER_TX_WINDOW_NS: u64 = 24 * 3_600 * NS_PER_SEC;
@@ -20,10 +23,32 @@ pub const LEDGER_RETRY_MARGIN_NS: u64 = 10 * 60 * NS_PER_SEC;
 /// 4%. A larger discount would mostly give SOL away, and 100% would make the
 /// floor zero.
 pub const MAX_DISCOUNT_BPS_CAP: u32 = 2_000;
-/// The tip jar must always keep at least its own rent minimum (an empty
-/// System account, 890,880 lamports) plus a fee, so a payout never leaves it
-/// between 0 and that minimum.
-pub const MIN_SOL_RESERVE_LAMPORTS: u64 = 890_880 + 5_000;
+/// The rent-exempt minimum of an empty System account, such as the tip jar.
+pub const TIP_JAR_RENT_MIN_LAMPORTS: u64 = 890_880;
+/// The fee for one signature.
+pub const SIGNATURE_FEE_LAMPORTS: u64 = 5_000;
+/// The tip jar must always keep at least its own rent minimum plus a fee, so
+/// a payout never leaves it between 0 and that minimum. The settings also
+/// require room for every payout attempt's fee.
+pub const MIN_SOL_RESERVE_LAMPORTS: u64 = TIP_JAR_RENT_MIN_LAMPORTS + SIGNATURE_FEE_LAMPORTS;
+/// The rent-exempt minimum of the 80-byte nonce account: (128 + 80) bytes ×
+/// 6,960 lamports per byte, Solana's rent rate.
+pub const NONCE_RENT_LAMPORTS: u64 = 1_447_680;
+/// Setup waits until the tip jar holds the nonce account's rent, the fee for
+/// the setup's two signatures, and the tip jar's own rent minimum.
+pub const SETUP_MIN_LAMPORTS: u64 = NONCE_RENT_LAMPORTS + 2 * SIGNATURE_FEE_LAMPORTS + TIP_JAR_RENT_MIN_LAMPORTS;
+/// A setup transaction is sent again until this long after signing. Its
+/// blockhash came from a finalized block and lasts about 150 blocks (about a
+/// minute), so by then it can never land: if it has no status, a new one is
+/// signed. Creating the account can't succeed twice anyway.
+pub const SETUP_EXPIRY_NS: u64 = 5 * 60 * NS_PER_SEC;
+/// A payout attempt is sent at most this many times while the nonce hasn't
+/// moved. Then the payout is held: the transaction never landed, and nothing
+/// else is ever signed for the lot.
+pub const MAX_SENDS_PER_ATTEMPT: u32 = 30;
+/// Cycles left for the cost of each `deposit_cycles` call, so a share never
+/// takes the balance below the reserve.
+pub const SHARE_CALL_MARGIN: u128 = 1_000_000_000;
 /// Cycle recipients a setting can list.
 pub const MAX_RECIPIENTS: usize = 8;
 /// The most lots `lots` returns at once.
@@ -38,8 +63,9 @@ pub struct Limits {
     pub min_lot_lamports: u64,
     pub max_lot_lamports: u64,
     pub lot_ttl_secs: u64,
-    /// Lamports the tip jar always keeps for its rent minimum, fees and the
-    /// nonce account's rent. A lot is the balance above this.
+    /// Lamports the tip jar always keeps for its rent minimum and every
+    /// payout attempt's fee. A lot is the balance above this. (The nonce
+    /// account's rent is paid at setup, before any lot opens.)
     pub sol_reserve_lamports: u64,
     pub max_discount_bps: u32,
     pub tau_secs: u64,
@@ -58,6 +84,9 @@ pub struct Limits {
     /// With no lot open, the tip jar's balance is read at most this often
     /// (default 600 s), so idle ticks don't spend cycles on every tick.
     pub idle_poll_secs: u64,
+    /// How often a round of cycle sharing runs (default an hour). Each
+    /// recipient's cap applies to one round.
+    pub share_interval_secs: u64,
 }
 
 impl Default for Limits {
@@ -79,6 +108,7 @@ impl Default for Limits {
             payout_attempts: 3,
             tick_secs: 60,
             idle_poll_secs: 600,
+            share_interval_secs: 3_600,
         }
     }
 }
@@ -141,11 +171,21 @@ impl Settings {
         if l.min_lot_lamports == 0 || l.min_lot_lamports > l.max_lot_lamports {
             return Err("lots need 0 < min_lot_lamports <= max_lot_lamports".into());
         }
-        if l.sol_reserve_lamports < MIN_SOL_RESERVE_LAMPORTS {
-            return Err(format!("sol_reserve_lamports must be at least {MIN_SOL_RESERVE_LAMPORTS}"));
+        let fees = u64::from(l.payout_attempts).saturating_mul(SIGNATURE_FEE_LAMPORTS);
+        let min_reserve = MIN_SOL_RESERVE_LAMPORTS.max(TIP_JAR_RENT_MIN_LAMPORTS.saturating_add(fees));
+        if l.sol_reserve_lamports < min_reserve {
+            return Err(format!("sol_reserve_lamports must be at least {min_reserve}"));
         }
-        if l.lot_ttl_secs == 0 || l.tau_secs == 0 || l.tick_secs == 0 || l.rate_refresh_secs == 0 || l.idle_poll_secs == 0 {
-            return Err("lot_ttl_secs, tau_secs, tick_secs, rate_refresh_secs and idle_poll_secs must be positive".into());
+        if l.lot_ttl_secs == 0
+            || l.tau_secs == 0
+            || l.tick_secs == 0
+            || l.rate_refresh_secs == 0
+            || l.idle_poll_secs == 0
+            || l.share_interval_secs == 0
+        {
+            return Err(
+                "lot_ttl_secs, tau_secs, tick_secs, rate_refresh_secs, idle_poll_secs and share_interval_secs must be positive".into(),
+            );
         }
         if l.rate_max_age_secs < l.rate_refresh_secs {
             return Err("rate_max_age_secs must be at least rate_refresh_secs".into());
@@ -214,6 +254,88 @@ pub enum Payment {
     CyclesLedger { block: candid::Nat, created_at_time: u64 },
 }
 
+/// A signed Solana transaction, saved before it is first sent. Only these
+/// exact bytes are ever sent again.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SignedTx {
+    /// The first signature, in base58: the transaction's id.
+    pub signature: String,
+    /// The signed wire bytes.
+    pub transaction: Vec<u8>,
+    pub signed_at: u64,
+    /// How many times these bytes were handed to the SOL RPC canister. Each
+    /// send is counted before it is made.
+    pub sends: u32,
+}
+
+/// The nonce account's setup.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum NonceSetup {
+    /// Not signed yet: waiting for the tip jar to hold `SETUP_MIN_LAMPORTS`.
+    Waiting,
+    /// Signed and saved, and sent at least once (or about to be).
+    Sent(SignedTx),
+    /// The nonce account exists, with the tip jar as its authority.
+    Ready,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum AttemptResult {
+    /// Not known to have landed yet.
+    Pending,
+    /// Landed and succeeded, in this finalized slot.
+    Succeeded { slot: u64 },
+    /// Landed and failed, in this finalized slot. The nonce was still used.
+    Failed { slot: u64 },
+    /// The nonce moved but no status was found, even with a history search.
+    NotFound,
+}
+
+/// One signed payout transaction: `AdvanceNonceAccount` from `nonce_value`,
+/// then one `Transfer` to the buyer's destination.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PayoutAttempt {
+    /// The nonce value the transaction uses as its blockhash, in base58.
+    pub nonce_value: String,
+    pub tx: SignedTx,
+    pub result: AttemptResult,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum PayoutStatus {
+    /// In the payout queue.
+    Waiting,
+    /// Paid by the attempt with this signature.
+    Paid { signature: String },
+    /// Held: never signed again, and the lot's SOL stays reserved, so no new
+    /// lot opens. Only an upgrade resolves it.
+    Held(String),
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Payout {
+    pub status: PayoutStatus,
+    /// Every signed attempt, oldest first. Only the last can be `Pending`.
+    pub attempts: Vec<PayoutAttempt>,
+}
+
+impl Payout {
+    pub fn new() -> Self {
+        Self { status: PayoutStatus::Waiting, attempts: vec![] }
+    }
+
+    /// The attempt not yet known to have landed, if any.
+    pub fn pending(&self) -> Option<&PayoutAttempt> {
+        self.attempts.last().filter(|a| a.result == AttemptResult::Pending)
+    }
+}
+
+impl Default for Payout {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Sale {
     pub buyer: Principal,
@@ -221,13 +343,14 @@ pub struct Sale {
     pub cycles: u128,
     pub payment: Payment,
     pub sold_at: u64,
+    pub payout: Payout,
 }
 
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum LotState {
     Open,
     Reserved(Reservation),
-    /// Sold, and waiting for its payout.
+    /// Sold. Its payout is waiting, paid or held (`Sale::payout`).
     Sold(Sale),
     Expired,
 }
@@ -279,11 +402,12 @@ pub struct Health {
     pub fair_cycles_per_sol: Option<u128>,
     pub rate_problem: Option<String>,
     pub current_lot: Option<Lot>,
-    /// Sold lots waiting for their payout.
+    /// Sold lots not paid yet: waiting or held.
     pub sold_waiting: Vec<u64>,
-    /// Cycles Ledger reservations a person should check: held ones, and
-    /// ones older than `ledger_check_after_secs`.
+    /// Lots a person should check: held Cycles Ledger reservations, ones
+    /// older than `ledger_check_after_secs`, and held payouts.
     pub needs_checking: Vec<NeedsCheck>,
+    pub nonce_setup: NonceSetup,
     pub last_error: Option<String>,
 }
 
@@ -306,6 +430,10 @@ pub struct State {
     /// the same and a `Duplicate` answer can only mean our own request.
     pub last_created_at_time: u64,
     pub last_error: Option<String>,
+    pub nonce_setup: NonceSetup,
+    /// When the last round of cycle sharing started. Nothing else about a
+    /// round is saved: each round works out new amounts.
+    pub last_shared_at: u64,
 }
 
 pub fn encode_address(bytes: &[u8; 32]) -> String {
@@ -337,6 +465,8 @@ impl State {
             lots: BTreeMap::new(),
             last_created_at_time: 0,
             last_error: None,
+            nonce_setup: NonceSetup::Waiting,
+            last_shared_at: 0,
         }
     }
 
@@ -369,8 +499,130 @@ impl State {
             .map(|l| l.id)
     }
 
+    /// Sold lots not paid yet: waiting or held.
     pub fn sold_waiting(&self) -> Vec<u64> {
-        self.lots.values().filter(|l| matches!(l.state, LotState::Sold(_))).map(|l| l.id).collect()
+        self.lots
+            .values()
+            .filter(|l| matches!(&l.state, LotState::Sold(s) if !matches!(s.payout.status, PayoutStatus::Paid { .. })))
+            .map(|l| l.id)
+            .collect()
+    }
+
+    /// The oldest sold lot whose payout is waiting. Payouts go one at a time.
+    pub fn next_payout(&self) -> Option<u64> {
+        self.lots
+            .values()
+            .find(|l| matches!(&l.state, LotState::Sold(s) if s.payout.status == PayoutStatus::Waiting))
+            .map(|l| l.id)
+    }
+
+    pub fn sale(&self, lot_id: u64) -> Option<&Sale> {
+        match &self.lots.get(&lot_id)?.state {
+            LotState::Sold(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// A waiting payout, for changing it.
+    fn waiting_payout(&mut self, lot_id: u64) -> Option<&mut Payout> {
+        match &mut self.lots.get_mut(&lot_id)?.state {
+            LotState::Sold(s) if s.payout.status == PayoutStatus::Waiting => Some(&mut s.payout),
+            _ => None,
+        }
+    }
+
+    /// Whether a new payout attempt may be signed with `nonce_value`: the
+    /// payout is waiting, no attempt is pending, fewer than
+    /// `payout_attempts` were signed, and no earlier attempt used this nonce
+    /// value (so the nonce has moved since each of them).
+    pub fn may_sign_payout(&self, lot_id: u64, nonce_value: &str) -> Result<(), String> {
+        let sale = self.sale(lot_id).ok_or("the lot isn't sold")?;
+        let p = &sale.payout;
+        if p.status != PayoutStatus::Waiting {
+            return Err("the payout isn't waiting".into());
+        }
+        if p.pending().is_some() {
+            return Err("an attempt is still pending".into());
+        }
+        if p.attempts.len() >= self.limits().payout_attempts as usize {
+            return Err("no attempts left".into());
+        }
+        if p.attempts.iter().any(|a| a.nonce_value == nonce_value) {
+            return Err("the nonce hasn't moved since an earlier attempt".into());
+        }
+        Ok(())
+    }
+
+    /// Saves a signed attempt before it is sent, counting its first send.
+    /// Checked again, because the signature came back after an `await`.
+    pub fn save_payout_attempt(&mut self, lot_id: u64, nonce_value: String, mut tx: SignedTx) -> bool {
+        if self.may_sign_payout(lot_id, &nonce_value).is_err() {
+            return false;
+        }
+        tx.sends = 1;
+        let p = self.waiting_payout(lot_id).expect("checked");
+        p.attempts.push(PayoutAttempt { nonce_value, tx, result: AttemptResult::Pending });
+        true
+    }
+
+    /// Counts one more send of the pending attempt `signature` before it is
+    /// made. Holds the payout instead once `MAX_SENDS_PER_ATTEMPT` sends
+    /// haven't moved the nonce. Returns whether to send.
+    pub fn count_payout_send(&mut self, lot_id: u64, signature: &str) -> bool {
+        let Some(p) = self.waiting_payout(lot_id) else { return false };
+        let n = p.attempts.len();
+        let Some(a) = p.attempts.last_mut().filter(|a| a.result == AttemptResult::Pending && a.tx.signature == signature)
+        else {
+            return false;
+        };
+        if a.tx.sends >= MAX_SENDS_PER_ATTEMPT {
+            let sends = a.tx.sends;
+            p.status = PayoutStatus::Held(format!(
+                "attempt {n} was sent {sends} times and the nonce never moved; nothing else will be signed for this lot"
+            ));
+            return false;
+        }
+        a.tx.sends += 1;
+        true
+    }
+
+    /// Saves what the pending attempt `signature` showed once the nonce had
+    /// moved past its value: `None` when no status was found, even with a
+    /// history search. Statuses that aren't finalized change nothing.
+    pub fn record_payout_status(&mut self, lot_id: u64, signature: &str, status: Option<SigStatus>) {
+        let max = self.limits().payout_attempts as usize;
+        let Some(p) = self.waiting_payout(lot_id) else { return };
+        let n = p.attempts.len();
+        let Some(a) = p.attempts.last_mut().filter(|a| a.result == AttemptResult::Pending && a.tx.signature == signature)
+        else {
+            return;
+        };
+        match status {
+            None => {
+                a.result = AttemptResult::NotFound;
+                p.status = PayoutStatus::Held(format!(
+                    "the nonce moved but attempt {n} has no status, even with a history search; never signed again"
+                ));
+            }
+            Some(s) if !s.finalized => {}
+            Some(s) if s.ok => {
+                a.result = AttemptResult::Succeeded { slot: s.slot };
+                p.status = PayoutStatus::Paid { signature: signature.to_string() };
+            }
+            Some(s) => {
+                a.result = AttemptResult::Failed { slot: s.slot };
+                if n >= max {
+                    p.status = PayoutStatus::Held(format!("{n} signed attempts failed; never signed again"));
+                }
+            }
+        }
+    }
+
+    /// Holds a waiting payout that can't be built.
+    pub fn hold_payout(&mut self, lot_id: u64, why: String) {
+        if let Some(p) = self.waiting_payout(lot_id) {
+            p.status = PayoutStatus::Held(why);
+        }
     }
 
     /// Expires an open lot whose time is up. A reserved lot waits for the
@@ -383,10 +635,10 @@ impl State {
         }
     }
 
-    /// A new lot may open only when none is open or reserved and no sold lot
-    /// is waiting to be paid.
+    /// A new lot may open only once the nonce account is ready, when none is
+    /// open or reserved, and when no sold lot is waiting to be paid or held.
     pub fn may_open_lot(&self) -> bool {
-        self.current_lot_id().is_none() && self.sold_waiting().is_empty()
+        self.nonce_setup == NonceSetup::Ready && self.current_lot_id().is_none() && self.sold_waiting().is_empty()
     }
 
     /// The lamports a lot would hold for this balance, if enough.
@@ -496,6 +748,10 @@ impl State {
         self.lots
             .values()
             .filter_map(|l| match &l.state {
+                LotState::Sold(s) => match &s.payout.status {
+                    PayoutStatus::Held(why) => Some(NeedsCheck { lot_id: l.id, reason: format!("payout held: {why}") }),
+                    _ => None,
+                },
                 LotState::Reserved(r) => match &r.outcome {
                     LedgerOutcome::Stuck(why) => Some(why.clone()),
                     _ if now.saturating_sub(r.reserved_at) > after => {
@@ -516,6 +772,38 @@ impl State {
         let wait = self.limits().idle_poll_secs.saturating_mul(NS_PER_SEC).saturating_sub(NS_PER_SEC);
         self.balance_checked_at == 0 || now.saturating_sub(self.balance_checked_at) >= wait
     }
+}
+
+/// A signature's status, from `getSignatureStatuses`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigStatus {
+    pub slot: u64,
+    pub ok: bool,
+    pub finalized: bool,
+}
+
+/// One recipient's share in a round of cycle sharing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Share {
+    pub canister: Principal,
+    pub cycles: u128,
+    /// The Fueler itself: its share is simply kept.
+    pub keep: bool,
+}
+
+/// A round of cycle sharing, worked out from the balance now: what is above
+/// `reserve` (less a margin for the calls) goes to each recipient in order,
+/// up to its cap. Whatever is left stays with the Fueler.
+pub fn share_plan(balance: u128, reserve: u128, recipients: &[Recipient], fueler: Principal) -> Vec<Share> {
+    let mut spare = balance.saturating_sub(reserve.saturating_add(SHARE_CALL_MARGIN));
+    recipients
+        .iter()
+        .map(|r| {
+            let cycles = r.cap.min(spare);
+            spare -= cycles;
+            Share { canister: r.canister, cycles, keep: r.canister == fueler }
+        })
+        .collect()
 }
 
 /// Per-caller limit on update calls, per minute. Not saved: an upgrade

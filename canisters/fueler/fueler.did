@@ -1,3 +1,13 @@
+type AttemptResult = variant {
+  // Landed and failed, in this finalized slot. The nonce was still used.
+  Failed : record { slot : nat64 };
+  // The nonce moved but no status was found, even with a history search.
+  NotFound;
+  // Landed and succeeded, in this finalized slot.
+  Succeeded : record { slot : nat64 };
+  // Not known to have landed yet.
+  Pending;
+};
 // What a buyer gets back.
 type BuyResult = variant {
   Sold : record {
@@ -13,20 +23,21 @@ type BuyResult = variant {
 };
 type Health = record {
   last_error : opt text;
-  // Sold lots waiting for their payout.
+  // Sold lots not paid yet: waiting or held.
   sold_waiting : vec nat64;
   fair_cycles_per_sol : opt nat;
   tip_jar_address : opt text;
   cycles_reserve : nat;
   nonce_address : opt text;
+  nonce_setup : NonceSetup;
   cycles : nat;
   current_lot : opt Lot;
   tip_jar_lamports : opt nat64;
   rate_problem : opt text;
   below_cycles_floor : bool;
   rate_timestamp : opt nat64;
-  // Cycles Ledger reservations a person should check: held ones, and
-  // ones older than `ledger_check_after_secs`.
+  // Lots a person should check: held Cycles Ledger reservations, ones
+  // older than `ledger_check_after_secs`, and held payouts.
   needs_checking : vec NeedsCheck;
   cycles_floor : nat;
 };
@@ -47,11 +58,15 @@ type LedgerOutcome = variant {
 };
 type Limits = record {
   rate_max_age_secs : nat64;
-  // Lamports the tip jar always keeps for its rent minimum, fees and the
-  // nonce account's rent. A lot is the balance above this.
+  // Lamports the tip jar always keeps for its rent minimum and every
+  // payout attempt's fee. A lot is the balance above this. (The nonce
+  // account's rent is paid at setup, before any lot opens.)
   sol_reserve_lamports : nat64;
   payout_attempts : nat32;
   cycles_reserve : nat;
+  // How often a round of cycle sharing runs (default an hour). Each
+  // recipient's cap applies to one round.
+  share_interval_secs : nat64;
   tau_secs : nat64;
   rate_refresh_secs : nat64;
   max_lot_lamports : nat64;
@@ -80,7 +95,7 @@ type Lot = record {
 type LotState = variant {
   Reserved : Reservation;
   Open;
-  // Sold, and waiting for its payout.
+  // Sold. Its payout is waiting, paid or held (`Sale::payout`).
   Sold : Sale;
   Expired;
 };
@@ -92,9 +107,40 @@ type LotView = record {
   price_now : opt nat;
 };
 type NeedsCheck = record { lot_id : nat64; reason : text };
+// The nonce account's setup.
+type NonceSetup = variant {
+  // Signed and saved, and sent at least once (or about to be).
+  Sent : SignedTx;
+  // The nonce account exists, with the tip jar as its authority.
+  Ready;
+  // Not signed yet: waiting for the tip jar to hold `SETUP_MIN_LAMPORTS`.
+  Waiting;
+};
 type Payment = variant {
   CyclesLedger : record { block : nat; created_at_time : nat64 };
   Attached;
+};
+type Payout = record {
+  status : PayoutStatus;
+  // Every signed attempt, oldest first. Only the last can be `Pending`.
+  attempts : vec PayoutAttempt;
+};
+// One signed payout transaction: `AdvanceNonceAccount` from `nonce_value`,
+// then one `Transfer` to the buyer's destination.
+type PayoutAttempt = record {
+  tx : SignedTx;
+  result : AttemptResult;
+  // The nonce value the transaction uses as its blockhash, in base58.
+  nonce_value : text;
+};
+type PayoutStatus = variant {
+  // Held: never signed again, and the lot's SOL stays reserved, so no new
+  // lot opens. Only an upgrade resolves it.
+  Held : text;
+  // Paid by the attempt with this signature.
+  Paid : record { signature : text };
+  // In the payout queue.
+  Waiting;
 };
 type Recipient = record {
   // The most cycles this recipient gets in one round.
@@ -122,6 +168,7 @@ type Sale = record {
   cycles : nat;
   buyer : principal;
   payment : Payment;
+  payout : Payout;
 };
 // Installation and upgrade settings. There are no admin calls: these are the
 // only way to change anything.
@@ -134,6 +181,18 @@ type Settings = record {
   limits : opt Limits;
   cluster : SolanaCluster;
   cycles_ledger : opt principal;
+};
+// A signed Solana transaction, saved before it is first sent. Only these
+// exact bytes are ever sent again.
+type SignedTx = record {
+  // The first signature, in base58: the transaction's id.
+  signature : text;
+  // The signed wire bytes.
+  transaction : blob;
+  signed_at : nat64;
+  // How many times these bytes were handed to the SOL RPC canister. Each
+  // send is counted before it is made.
+  sends : nat32;
 };
 type SolanaCluster = variant { Mainnet; Testnet; Devnet };
 service : (Settings) -> {

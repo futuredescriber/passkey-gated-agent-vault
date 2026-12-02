@@ -1,7 +1,8 @@
 //! Host tests of the Fueler's pure parts: its two Solana messages (checked
 //! byte for byte against `@solana/kit`; vectors/run.test.mjs runs the same
-//! bytes in LiteSVM), the auction price, the rate check and the destination
-//! check.
+//! bytes in LiteSVM), the auction price, the rate check, the destination
+//! check, the payout and hold rules, the nonce account's layout and cycle
+//! sharing.
 
 use agent_vault_fueler_canister::address::{valid_destination, SYSTEM_PROGRAM};
 use agent_vault_fueler_canister::price::{
@@ -11,9 +12,12 @@ use agent_vault_fueler_canister::rate::{
     fair_cycles_per_sol, usable_fair_cycles_per_sol, Asset, AssetClass, ExchangeRate, ExchangeRateMetadata,
     RateProblem, XRC_DECIMALS,
 };
+use agent_vault_fueler_canister::outside::{base64, parse_nonce_account, AccountData, AccountEncoding, AccountInfo};
 use agent_vault_fueler_canister::state::{
-    Limits, Settings, SolanaCluster, State, MAX_DISCOUNT_BPS_CAP, NS_PER_SEC,
+    share_plan, AttemptResult, Limits, Lot, LotState, Payment, Payout, PayoutStatus, Recipient, Sale, Settings, SigStatus,
+    SignedTx, SolanaCluster, State, MAX_DISCOUNT_BPS_CAP, MAX_SENDS_PER_ATTEMPT, NS_PER_SEC, SHARE_CALL_MARGIN,
 };
+use candid::Principal;
 use agent_vault_fueler_canister::tx::{compare_addresses, CreateNonceMessage, PayoutMessage};
 use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
 use curve25519_dalek::scalar::Scalar;
@@ -607,4 +611,183 @@ fn the_newest_rate_is_kept_and_one_from_the_future_never_sticks() {
     assert!(st.fair_now(now).unwrap_err().contains("FromTheFuture"));
     st.save_rate(at(NOW - 30, 110_000_000_000), now);
     assert_eq!(st.fair_now(now), Ok(110_000_000_000_000), "a rate from the future is replaced");
+}
+
+// ------------------------------------------------- payouts, nonce and sharing
+
+fn p(n: u8) -> Principal {
+    Principal::from_slice(&[n; 10])
+}
+
+#[test]
+fn cycles_are_shared_in_order_within_caps_above_the_reserve() {
+    let reserve = 3 * T;
+    let fueler = p(9);
+    let rs = vec![
+        Recipient { canister: p(1), cap: 2 * T },
+        Recipient { canister: p(2), cap: 2 * T },
+        Recipient { canister: fueler, cap: 2 * T },
+    ];
+    let amounts = |balance: u128| share_plan(balance, reserve, &rs, fueler).iter().map(|s| s.cycles).collect::<Vec<_>>();
+    // Spare = balance − reserve − the call margin, given out in order.
+    assert_eq!(amounts(reserve + SHARE_CALL_MARGIN + 3 * T), vec![2 * T, T, 0]);
+    assert_eq!(amounts(reserve + SHARE_CALL_MARGIN + 10 * T), vec![2 * T, 2 * T, 2 * T]);
+    assert_eq!(amounts(reserve + SHARE_CALL_MARGIN), vec![0, 0, 0]);
+    assert_eq!(amounts(reserve), vec![0, 0, 0], "the reserve is never shared");
+    assert_eq!(amounts(0), vec![0, 0, 0]);
+    assert_eq!(amounts(u128::MAX), vec![2 * T, 2 * T, 2 * T]);
+    let plan = share_plan(u128::MAX, reserve, &rs, fueler);
+    assert_eq!(plan.iter().map(|s| s.keep).collect::<Vec<_>>(), vec![false, false, true], "the Fueler keeps its own share");
+    // Never more in total than the balance above the reserve.
+    for balance in [0, reserve - 1, reserve + 1, reserve + 5 * T + 7, u128::MAX] {
+        let total: u128 = share_plan(balance, reserve, &rs, fueler).iter().map(|s| s.cycles).sum();
+        assert!(total <= balance.saturating_sub(reserve), "{balance}");
+    }
+}
+
+#[test]
+fn settings_need_room_for_every_payout_fee_and_a_share_interval() {
+    let ok = |l: Limits| settings_with(l).into_config().is_ok();
+    assert!(ok(Limits::default()));
+    // The reserve covers the tip jar's rent minimum and every attempt's fee.
+    assert!(ok(Limits { sol_reserve_lamports: 890_880 + 3 * 5_000, ..Limits::default() }));
+    assert!(!ok(Limits { sol_reserve_lamports: 890_880 + 3 * 5_000 - 1, ..Limits::default() }));
+    assert!(!ok(Limits { sol_reserve_lamports: 890_880 + 3 * 5_000, payout_attempts: 4, ..Limits::default() }));
+    assert!(!ok(Limits { share_interval_secs: 0, ..Limits::default() }));
+}
+
+fn tx(sig: &str) -> SignedTx {
+    SignedTx { signature: sig.into(), transaction: vec![1, 2, 3], signed_at: 0, sends: 0 }
+}
+
+fn sold_state() -> State {
+    let mut st = State::new(settings_with(Limits::default()).into_config().unwrap());
+    let sale = Sale {
+        buyer: p(1),
+        destination: "dest".into(),
+        cycles: 1,
+        payment: Payment::Attached,
+        sold_at: 0,
+        payout: Payout::new(),
+    };
+    st.lots.insert(7, Lot { id: 7, lamports: 1, opened_at: 0, expires_at: 1, state: LotState::Sold(sale) });
+    st
+}
+
+fn fin(ok: bool) -> Option<SigStatus> {
+    Some(SigStatus { slot: 5, ok, finalized: true })
+}
+
+#[test]
+fn payouts_sign_only_after_a_known_failure_and_hold_after_the_last_attempt() {
+    let mut st = sold_state();
+    assert_eq!(st.next_payout(), Some(7));
+    assert!(st.save_payout_attempt(7, "v1".into(), tx("s1")));
+    assert_eq!(st.sale(7).unwrap().payout.attempts[0].tx.sends, 1, "the first send is counted as it is saved");
+    // Nothing else is signed while an attempt is pending.
+    assert!(st.may_sign_payout(7, "v2").is_err());
+    assert!(!st.save_payout_attempt(7, "v2".into(), tx("s2")));
+    // A status that isn't finalized changes nothing; another signature's
+    // status is ignored.
+    st.record_payout_status(7, "s1", Some(SigStatus { slot: 5, ok: false, finalized: false }));
+    st.record_payout_status(7, "other", fin(false));
+    assert_eq!(st.sale(7).unwrap().payout.attempts[0].result, AttemptResult::Pending);
+    // A finalized failure: a new attempt, but never with a nonce value used before.
+    st.record_payout_status(7, "s1", fin(false));
+    assert_eq!(st.sale(7).unwrap().payout.attempts[0].result, AttemptResult::Failed { slot: 5 });
+    assert!(st.may_sign_payout(7, "v1").is_err(), "the nonce hasn't moved");
+    assert!(st.save_payout_attempt(7, "v2".into(), tx("s2")));
+    st.record_payout_status(7, "s2", fin(false));
+    assert!(st.save_payout_attempt(7, "v3".into(), tx("s3")));
+    st.record_payout_status(7, "s3", fin(false));
+    // The third failure holds it.
+    let p = &st.sale(7).unwrap().payout;
+    assert!(matches!(&p.status, PayoutStatus::Held(w) if w.contains("3 signed attempts failed")));
+    assert!(st.may_sign_payout(7, "v4").is_err());
+    assert_eq!(st.next_payout(), None);
+    assert_eq!(st.sold_waiting(), vec![7], "held lots still count as waiting");
+    assert!(!st.may_open_lot());
+
+    // A success pays it.
+    let mut st = sold_state();
+    st.save_payout_attempt(7, "v1".into(), tx("s1"));
+    st.record_payout_status(7, "s1", fin(true));
+    assert_eq!(st.sale(7).unwrap().payout.status, PayoutStatus::Paid { signature: "s1".into() });
+    assert!(st.sold_waiting().is_empty());
+
+    // No status, even with a history search: held.
+    let mut st = sold_state();
+    st.save_payout_attempt(7, "v1".into(), tx("s1"));
+    st.record_payout_status(7, "s1", None);
+    assert_eq!(st.sale(7).unwrap().payout.attempts[0].result, AttemptResult::NotFound);
+    assert!(matches!(&st.sale(7).unwrap().payout.status, PayoutStatus::Held(w) if w.contains("history search")));
+
+    // A transaction that never lands is sent a bounded number of times.
+    let mut st = sold_state();
+    st.save_payout_attempt(7, "v1".into(), tx("s1"));
+    for _ in 1..MAX_SENDS_PER_ATTEMPT {
+        assert!(st.count_payout_send(7, "s1"));
+    }
+    assert!(!st.count_payout_send(7, "s1"));
+    assert!(matches!(&st.sale(7).unwrap().payout.status, PayoutStatus::Held(w) if w.contains("never moved")));
+}
+
+fn nonce_info(version: u32, state: u32, authority: [u8; 32], owner: &str, len: usize) -> AccountInfo {
+    let mut data = vec![];
+    data.extend_from_slice(&version.to_le_bytes());
+    data.extend_from_slice(&state.to_le_bytes());
+    data.extend_from_slice(&authority);
+    data.extend_from_slice(&[0xab; 32]);
+    data.extend_from_slice(&5_000u64.to_le_bytes());
+    data.truncate(len);
+    AccountInfo {
+        lamports: 1_447_680,
+        data: AccountData::Binary(bs58::encode(&data).into_string(), AccountEncoding::Base58),
+        owner: owner.into(),
+        space: len as u64,
+    }
+}
+
+#[test]
+fn a_nonce_account_is_used_only_when_it_is_ours() {
+    let tip = [3u8; 32];
+    let system = bs58::encode(SYSTEM_PROGRAM).into_string();
+    assert_eq!(parse_nonce_account(&nonce_info(1, 1, tip, &system, 80), &tip), Ok([0xab; 32]));
+    assert!(parse_nonce_account(&nonce_info(1, 1, [4; 32], &system, 80), &tip).is_err(), "another authority");
+    assert!(parse_nonce_account(&nonce_info(1, 1, tip, "Vote111111111111111111111111111111111111111", 80), &tip).is_err());
+    assert!(parse_nonce_account(&nonce_info(1, 0, tip, &system, 80), &tip).is_err(), "not initialized");
+    assert!(parse_nonce_account(&nonce_info(0, 1, tip, &system, 80), &tip).is_err(), "legacy version");
+    assert!(parse_nonce_account(&nonce_info(1, 1, tip, &system, 79), &tip).is_err(), "too short");
+    let mut b64 = nonce_info(1, 1, tip, &system, 80);
+    b64.data = AccountData::Binary("AAAA".into(), AccountEncoding::Base64);
+    assert!(parse_nonce_account(&b64, &tip).is_err(), "only base58 was asked for");
+}
+
+#[test]
+fn base64_matches_rfc_4648() {
+    for (raw, enc) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+        assert_eq!(base64(raw.as_bytes()), enc);
+    }
+    assert_eq!(base64(&[0xfb, 0xff, 0xbf]), "+/+/");
+}
+
+#[test]
+fn the_hard_coded_rent_and_fee_constants_are_pinned() {
+    use agent_vault_fueler_canister::state::{
+        MAX_SENDS_PER_ATTEMPT, MIN_SOL_RESERVE_LAMPORTS, NONCE_RENT_LAMPORTS, SETUP_MIN_LAMPORTS, SIGNATURE_FEE_LAMPORTS,
+        TIP_JAR_RENT_MIN_LAMPORTS,
+    };
+    // Solana's rent-exempt minimum at today's rate: (128 + data bytes) ×
+    // 3,480 lamports per byte-year × 2 years. Never read from the chain
+    // (README, "Known limits"): if the rate changes, these must change.
+    let rent_exempt = |data_bytes: u64| (128 + data_bytes) * 3_480 * 2;
+    assert_eq!(TIP_JAR_RENT_MIN_LAMPORTS, rent_exempt(0));
+    assert_eq!(TIP_JAR_RENT_MIN_LAMPORTS, 890_880);
+    assert_eq!(NONCE_RENT_LAMPORTS, rent_exempt(80), "a nonce account holds 80 bytes");
+    assert_eq!(NONCE_RENT_LAMPORTS, 1_447_680);
+    assert_eq!(SIGNATURE_FEE_LAMPORTS, 5_000);
+    assert_eq!(MIN_SOL_RESERVE_LAMPORTS, 895_880);
+    // The create has two signers (tip jar and nonce account).
+    assert_eq!(SETUP_MIN_LAMPORTS, 1_447_680 + 2 * 5_000 + 890_880);
+    assert_eq!(MAX_SENDS_PER_ATTEMPT, 30);
 }
