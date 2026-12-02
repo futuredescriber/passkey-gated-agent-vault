@@ -1,0 +1,15 @@
+{
+  "name": "fueler-vectors",
+  "private": true,
+  "type": "module",
+  "description": "Builds the Fueler's Solana messages with @solana/kit for the Rust byte checks, and runs them in LiteSVM with the real System Program.",
+  "scripts": {
+    "vectors": "node vectors.mjs",
+    "test": "node --test --test-concurrency=1 run.test.mjs"
+  },
+  "devDependencies": {
+    "@solana-program/system": "0.14.1",
+    "@solana/kit": "8.6.0",
+    "litesvm": "1.6.2"
+  }
+}
