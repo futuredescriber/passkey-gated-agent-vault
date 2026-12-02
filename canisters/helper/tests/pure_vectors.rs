@@ -928,6 +928,14 @@ fn the_cycles_recipient_is_fixed_at_build_time_and_can_never_be_the_creator_or_t
     state.validate_after_upgrade().unwrap();
     state.version = 1;
     assert!(state.validate_after_upgrade().is_err());
+    let tomb = state.tombstone();
+    assert_eq!(tomb.version, agent_vault_helper_canister::state::CONSUMED_STATE_VERSION);
+    assert!(tomb.items.is_empty() && tomb.helper_pubkey.is_none());
+    assert!(
+        tomb.validate_after_upgrade()
+            .unwrap_err()
+            .contains("already restored")
+    );
     state.version = STATE_VERSION;
     state.cycles_recipient = SYSTEM_PROGRAM_STR.to_string();
     assert!(state.validate_after_upgrade().unwrap_err().contains("cycles recipient"));

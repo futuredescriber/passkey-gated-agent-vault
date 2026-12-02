@@ -8,6 +8,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Version 1 counted contributions paid to the helper, and named no cycles recipient.
 pub const STATE_VERSION: u32 = 2;
+/// The version of the tombstone `post_upgrade` leaves in stable memory once
+/// it has restored the state from there. Never restored: an upgrade that
+/// skipped `pre_upgrade` would otherwise bring back that older state.
+pub const CONSUMED_STATE_VERSION: u32 = u32::MAX;
 pub const NS_PER_SEC: u64 = 1_000_000_000;
 pub const NS_PER_MIN: u64 = 60 * NS_PER_SEC;
 pub const NS_PER_DAY: u64 = 86_400 * NS_PER_SEC;
@@ -234,7 +238,39 @@ impl PersistedState {
         })
     }
 
+    /// What `post_upgrade` leaves in stable memory after restoring: no items,
+    /// no keys, and a version `validate_after_upgrade` always refuses.
+    pub fn tombstone(&self) -> Self {
+        Self {
+            version: CONSUMED_STATE_VERSION,
+            program_id: self.program_id.clone(),
+            cycles_recipient: self.cycles_recipient.clone(),
+            network: self.network.clone(),
+            rpc_urls: self.rpc_urls.clone(),
+            min_agree: self.min_agree,
+            history_from: self.history_from,
+            key_name: self.key_name.clone(),
+            limits: self.limits.clone(),
+            helper_pubkey: None,
+            sol_balance_lamports: None,
+            openings_completed: 0,
+            items: BTreeMap::new(),
+            next_seq: 0,
+            minute_window_start_ns: 0,
+            minute_calls: 0,
+            day_window_start_ns: 0,
+            openings_today: 0,
+            last_checked_ns: BTreeMap::new(),
+        }
+    }
+
     pub fn validate_after_upgrade(&self) -> Result<(), String> {
+        if self.version == CONSUMED_STATE_VERSION {
+            return Err(
+                "the saved state was already restored by an earlier upgrade: an upgrade must run pre_upgrade (never use skip_pre_upgrade)"
+                    .to_string(),
+            );
+        }
         if self.version != STATE_VERSION {
             return Err("incompatible state version".to_string());
         }

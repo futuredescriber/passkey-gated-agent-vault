@@ -35,7 +35,7 @@ use crate::state::{
     StatusResponse, VaultItem, NS_PER_SEC,
 };
 use crate::tx::OpenMessage;
-use ic_cdk::api::{canister_cycle_balance, time};
+use ic_cdk::api::{canister_cycle_balance, canister_status, time, CanisterStatusCode};
 use ic_cdk::{init, post_upgrade, pre_upgrade, query, storage, trap, update};
 use ic_cdk_management_canister::{HttpRequestResult, TransformArgs};
 use std::cell::RefCell;
@@ -174,8 +174,15 @@ fn init_canister(args: InitArgs) {
     // No items exist on fresh init; timers are scheduled on demand only when work arrives.
 }
 
+/// Upgrades are refused unless the canister is stopped. Stopping waits for
+/// every outstanding call; upgrading with a call out would leave its reply
+/// to a stale ic-cdk callback, which can corrupt the heap. Trapping here
+/// keeps the old code and state.
 #[pre_upgrade]
 fn pre_upgrade_canister() {
+    if canister_status() != CanisterStatusCode::Stopped {
+        trap("stop the canister before upgrading it: an upgrade is refused while it is running or stopping");
+    }
     let persisted = with_persisted(Clone::clone);
     storage::stable_save((persisted,)).unwrap_or_else(|e| trap(&format!("stable_save failed: {e}")));
 }
@@ -187,6 +194,12 @@ fn post_upgrade_canister() {
     persisted
         .validate_after_upgrade()
         .unwrap_or_else(|e| trap(&e));
+    // The snapshot is used up: overwrite it, so an upgrade that skips
+    // pre_upgrade finds the tombstone and is refused instead of bringing
+    // back this older state (an already-opened vault or signed tx could
+    // otherwise be replayed).
+    storage::stable_save((persisted.tombstone(),))
+        .unwrap_or_else(|e| trap(&format!("stable_save failed: {e}")));
     STATE.with(|s| {
         *s.borrow_mut() = RuntimeState {
             persisted: Some(persisted),

@@ -48,18 +48,22 @@ There are no admin calls.
   quorum (`>= min_agree` providers) reports finalized
   `blockHeight > lastValidBlockHeight + 31` and the vault still does not exist,
   only those exact signed bytes are re-sent.
-- **Upgrades & on-demand timers:** `pre_upgrade` and `post_upgrade` persist full
-  state in stable memory and clear transient in-flight locks so `queued`,
-  `sent`, `done` and `parked` items resume without signing twice. Worker timers
-  are scheduled on demand as one-shot timers only while `queued` or `sent` items
-  are pending (zero idle wakeups). State saved by the older backup-wallet
-  version cannot be read by this one: **never upgrade an older canister in place
-  to this version.** No migration code is planned. Setups from that version are
-  refused with the kit's warning. This version reads only 2,272-byte vault
-  accounts, and treats any other size, such as the 7,062 bytes of an earlier
-  program version, as a vault that does not match. State from before the cycles
-  recipient (version 1) is refused on upgrade as well, as is state saved with
-  another recipient.
+- **Upgrades & on-demand timers:** `pre_upgrade` refuses unless the canister is
+  stopped (so no outcall or threshold signature is still in flight), and
+  `post_upgrade` overwrites the restored snapshot in stable memory with a
+  tombstone so an upgrade using `skip_pre_upgrade` traps instead of replaying an
+  older snapshot. `pre_upgrade` and `post_upgrade` persist full state in stable
+  memory and clear transient in-flight locks so `queued`, `sent`, `done` and
+  `parked` items resume without signing twice. Worker timers are scheduled on
+  demand as one-shot timers only while `queued` or `sent` items are pending
+  (zero idle wakeups). State saved by the older backup-wallet version cannot be
+  read by this one: **never upgrade an older canister in place to this
+  version.** No migration code is planned. Setups from that version are refused
+  with the kit's warning. This version reads only 2,272-byte vault accounts, and
+  treats any other size, such as the 7,062 bytes of an earlier program version,
+  as a vault that does not match. State from before the cycles recipient
+  (version 1) is refused on upgrade as well, as is state saved with another
+  recipient.
 - **Abuse & cycles protection:** bad inputs are rejected before RPC outcalls;
   deposit addresses with finalized balance `< X` short-circuit before fetching
   any transaction history; freshly verified facts from `poke_open` are reused

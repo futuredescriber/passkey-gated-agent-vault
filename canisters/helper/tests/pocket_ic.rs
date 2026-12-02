@@ -14,11 +14,11 @@ use agent_vault_helper_canister::setup::{parse_setup, sha256, ParsedSetup};
 use agent_vault_helper_canister::state::{HealthReport, InitArgs, LimitsConfig, StatusResponse};
 use agent_vault_helper_canister::tx::OpenMessage;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use candid::{decode_one, encode_one, Principal};
+use candid::{decode_one, encode_one, CandidType, Principal};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use pocket_ic::common::rest::{
     CanisterHttpReject, CanisterHttpReply, CanisterHttpRequest, CanisterHttpResponse,
-    MockCanisterHttpResponse,
+    MockCanisterHttpResponse, RawEffectivePrincipal,
 };
 use pocket_ic::{PocketIc, PocketIcBuilder};
 use serde_json::{json, Value};
@@ -766,6 +766,13 @@ fn timeout_and_retry_resends_exact_signed_bytes_until_expiry() {
     assert_ne!(sent_after[3], first_tx, "new attempt after expiry must use new blockhash");
 }
 
+fn upgrade_stopped(pic: &PocketIc, canister: Principal) {
+    pic.stop_canister(canister, None).expect("stop canister before upgrade");
+    pic.upgrade_canister(canister, load_wasm(), vec![], None)
+        .expect("upgrade stopped canister");
+    pic.start_canister(canister, None).expect("start canister after upgrade");
+}
+
 #[test]
 fn upgrade_preserves_queued_sent_done_and_parked_states() {
     let pic = new_pic();
@@ -783,8 +790,7 @@ fn upgrade_preserves_queued_sent_done_and_parked_states() {
     let s0 = parse_setup(&s0_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
     seed_normal_deposit(&cluster, &s0, &creator_str, "SigUpgqxx1111111111111111111111111111111111111111111111111111111111111111111111111111111");
     assert_eq!(call_poke_open(&pic, canister, &cluster, s0_bytes).state, "queued");
-    pic.upgrade_canister(canister, load_wasm(), vec![], None)
-        .expect("upgrade during queued");
+    upgrade_stopped(&pic, canister);
     assert_eq!(query_status(&pic, canister, &s0.deposit_str()).state, "queued");
     pic.advance_time(Duration::from_secs(3));
     pump_http(&pic, &cluster, 80);
@@ -811,9 +817,8 @@ fn upgrade_preserves_queued_sent_done_and_parked_states() {
     let tx_before_upgrade = cluster.lock().unwrap()[RPC_A].sent_txs.last().unwrap().clone();
     let count_before_upgrade = cluster.lock().unwrap()[RPC_A].sent_txs.len();
 
-    // Upgrade canister while s1 is `sent`!
-    pic.upgrade_canister(canister, load_wasm(), vec![], None)
-        .expect("upgrade during sent");
+    // Upgrade canister while s1 is `sent` (stopping first as required by pre_upgrade)!
+    upgrade_stopped(&pic, canister);
     assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "sent");
 
     // After upgrade, next tick must resend the exact same saved bytes, NOT sign a second tx!
@@ -849,8 +854,7 @@ fn upgrade_preserves_queued_sent_done_and_parked_states() {
     assert_eq!(query_status(&pic, canister, &s2.deposit_str()).state, "parked");
 
     // Upgrade while s1 is `done` and s2 is `parked`.
-    pic.upgrade_canister(canister, load_wasm(), vec![], None)
-        .expect("upgrade with done + parked");
+    upgrade_stopped(&pic, canister);
     assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "done");
     assert_eq!(query_status(&pic, canister, &s2.deposit_str()).state, "parked");
     let h = query_health(&pic, canister);
@@ -1362,4 +1366,128 @@ fn priority_fee_config_adds_bounded_compute_budget_instruction() {
     let vk = VerifyingKey::from_bytes(&helper_pk).unwrap();
     vk.verify(msg_bytes, &Signature::from_bytes(&sig_bytes))
         .expect("threshold Ed25519 signature must verify for priority-fee open tx");
+}
+
+#[test]
+fn upgrade_is_refused_while_running_and_preserves_state() {
+    let pic = new_pic();
+    let cluster = new_cluster();
+    let canister = install_helper(&pic, None, 20_000_000_000_000);
+    let helper_pk = init_and_get_helper_pk(&pic, canister, &cluster);
+
+    let setup_bytes = make_setup(0x96);
+    let parsed = parse_setup(&setup_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    let creator_str = encode_address(&[0x33; 32]);
+    seed_normal_deposit(
+        &cluster,
+        &parsed,
+        &creator_str,
+        "SigRunupx1111111111111111111111111111111111111111111111111111111111111111111111111111111",
+    );
+    assert_eq!(call_poke_open(&pic, canister, &cluster, setup_bytes).state, "queued");
+
+    // Upgrading without stopping must trap in pre_upgrade and keep existing state intact.
+    let err = format!(
+        "{:?}",
+        pic.upgrade_canister(canister, load_wasm(), vec![], None)
+            .expect_err("upgrade while running must be refused")
+    );
+    assert!(
+        err.contains("stop the canister before upgrading it"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(query_status(&pic, canister, &parsed.deposit_str()).state, "queued");
+
+    // Stopping first succeeds cleanly.
+    upgrade_stopped(&pic, canister);
+    assert_eq!(query_status(&pic, canister, &parsed.deposit_str()).state, "queued");
+}
+
+#[test]
+fn upgrade_skipping_pre_upgrade_is_refused_by_stale_snapshot_tombstone() {
+    #[derive(CandidType)]
+    struct Flags {
+        skip_pre_upgrade: Option<bool>,
+    }
+    #[derive(CandidType)]
+    #[allow(non_camel_case_types)]
+    enum Mode {
+        upgrade(Option<Flags>),
+    }
+    #[derive(CandidType)]
+    struct InstallCode {
+        mode: Mode,
+        canister_id: Principal,
+        wasm_module: Vec<u8>,
+        arg: Vec<u8>,
+    }
+
+    let pic = new_pic();
+    let cluster = new_cluster();
+    let canister = install_helper(&pic, None, 25_000_000_000_000);
+    let helper_pk = init_and_get_helper_pk(&pic, canister, &cluster);
+    let creator_bytes = [0x33u8; 32];
+    let creator_str = encode_address(&creator_bytes);
+
+    // Queue a vault, complete a normal stopped upgrade (post_upgrade writes the tombstone).
+    let s1_bytes = make_setup(0x97);
+    let s1 = parse_setup(&s1_bytes, &COMPILED_PROGRAM_ID, &helper_pk).unwrap();
+    seed_normal_deposit(
+        &cluster,
+        &s1,
+        &creator_str,
+        "SigTombax1111111111111111111111111111111111111111111111111111111111111111111111111111111",
+    );
+    assert_eq!(call_poke_open(&pic, canister, &cluster, s1_bytes).state, "queued");
+    upgrade_stopped(&pic, canister);
+
+    // Advance state after the upgrade so a stale replay would be catastrophic if allowed.
+    pic.advance_time(Duration::from_secs(3));
+    pump_http(&pic, &cluster, 80);
+    assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "sent");
+    let v1 = build_opened_vault_bytes(&s1, creator_bytes);
+    {
+        let mut g = cluster.lock().unwrap();
+        for p in g.values_mut() {
+            p.set_vault(&s1.vault_str(), &v1);
+        }
+    }
+    pic.advance_time(Duration::from_secs(5));
+    pump_http(&pic, &cluster, 60);
+    assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "done");
+
+    // Stop canister (so pre_upgrade's Stopped check is not what blocks it) and attempt
+    // an upgrade with skip_pre_upgrade = true: post_upgrade must hit the tombstone and trap.
+    pic.stop_canister(canister, None).unwrap();
+    let args = InstallCode {
+        mode: Mode::upgrade(Some(Flags {
+            skip_pre_upgrade: Some(true),
+        })),
+        canister_id: canister,
+        wasm_module: load_wasm(),
+        arg: vec![],
+    };
+    let call_id = pic
+        .submit_call_with_effective_principal(
+            Principal::management_canister(),
+            RawEffectivePrincipal::CanisterId(canister.as_slice().to_vec()),
+            Principal::anonymous(),
+            "install_code",
+            encode_one(args).unwrap(),
+        )
+        .unwrap();
+    let err = format!(
+        "{:?}",
+        pic.await_call(call_id)
+            .expect_err("upgrade skipping pre_upgrade must be refused by tombstone")
+    );
+    assert!(err.contains("already restored"), "unexpected error: {err}");
+
+    // Restart and verify the live post-upgrade state is completely intact and a normal upgrade still works.
+    pic.start_canister(canister, None).unwrap();
+    assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "done");
+    assert_eq!(query_health(&pic, canister).openings_completed, 1);
+    upgrade_stopped(&pic, canister);
+    assert_eq!(query_status(&pic, canister, &s1.deposit_str()).state, "done");
+    assert_eq!(query_health(&pic, canister).openings_completed, 1);
 }
