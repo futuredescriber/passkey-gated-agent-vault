@@ -163,8 +163,9 @@ changed, so these check that the renames lost no test.
   critical gap (the README's threat model left out the program's upgrade
   authority) and several contradictions (what was run again, the reporting
   channel not yet on, what is merged, trading tools); these were fixed in
-  the commit after `2540301`. An independent AI review of the diff from
-  `704251e` found no critical or important problems, and confirmed that no
+  the commit after `2540301`, and the reader then confirmed each fix. An
+  independent AI review of the diff from `704251e` (run alongside the
+  reader, before those fixes) found no critical or important problems, and confirmed that no
   runtime code and no assertion changed.
 
 The earlier `b1bfb30` / `51bff89` notes:
@@ -500,7 +501,7 @@ At least:
 
 - Iteration 3 added the MIT `LICENSE` and `SECURITY.md`, renamed the test
   files named after internal review rounds, and checked the top-level docs
-  with a fresh AI reader (below). Still to do: read every folder README and
+  with a fresh AI reader (see "Iteration 3 results"). Still to do: read every folder README and
   the `agent-vault refund-key` wording ("Withdrawals and closing can only pay
   this wallet") once more before release, and turn on GitHub private
   vulnerability reporting, which `SECURITY.md` points to, when the
@@ -524,7 +525,7 @@ At least:
 ## What is next
 
 - a scoped re-review of the fixes from the fee recipient and stray-token
-  build's whole-branch AI review
+  build's whole-branch AI review, and one of the Fueler's review fixes
 - the owner decides whether to merge this line of work into `main`: the
   strict version, the smaller vault, the fee recipient, the Fueler and the
   helper hardening are combined on `feat/unified-trunk`, which Iterations 2

@@ -121,10 +121,10 @@ External systems involved if ever automated:
    - Enforces a minimum deposit balance (documented at `0.02` SOL) applied to
      the deposit address's full balance; smaller balances sit unswept until
      enough accumulates.
-   - Leaves rent-exempt lamports on the deposit address (`~890,880` lamports
-     in the minter's documentation; this repository's own mainnet reading on
-     2026-12-01 gives 128 × 5,080 = 650,240 for an empty account)
-     (which counts toward subsequent balances). At `0.003` SOL per vault,
+   - Leaves rent-exempt lamports on the deposit address, which count toward
+     later balances (`~890,880` lamports in the minter's documentation; this
+     repository's own mainnet reading on 2026-12-01 gives 128 × 5,080 =
+     650,240 for an empty account). At `0.003` SOL per vault,
      roughly 7 openings must accumulate per batch.
    - NNS governance can change minter fees or minimums.
 2. **ckSOL/ICP liquidity venue (e.g., ICPSwap or another DEX):**
