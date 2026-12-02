@@ -12,6 +12,7 @@ import * as V from '../../setup/vault-client/index.js';
 import { keyAddress } from '../../../../packages/kit/test/sample.mjs';
 import { KIT_SHARED, PAGES, copiesDiffer, hashFile, hashLines, siteFiles, verify } from '../../scripts/page.mjs';
 import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from '../../../../programs/vault/test/test-recipient.mjs';
 
 const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
 
@@ -85,7 +86,7 @@ test('page.mjs check notices a changed, missing or extra copy of the kit\'s file
 function scratch(root) {
   const repo = path.resolve(PAGES.site, '../../..');
   for (const f of ['apps/approval-page/site', 'apps/approval-page/setup', 'apps/approval-page/scripts', 'apps/approval-page/tools', 'apps/approval-page/site.PAGE_HASHES', 'apps/approval-page/setup.PAGE_HASHES',
-    'packages/vault-client/src', 'packages/kit/src', 'programs/vault/test/test-helper.mjs']) {
+    'packages/vault-client/src', 'packages/kit/src', 'programs/vault/test/test-helper.mjs', 'programs/vault/test/test-recipient.mjs']) {
     fs.cpSync(path.join(repo, f), path.join(root, f), { recursive: true });
   }
   fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
@@ -95,7 +96,7 @@ function scratch(root) {
   return { app, page: run('scripts/page.mjs'), pin: run('tools/pin.mjs') };
 }
 
-test('tools/pin.mjs pins the program, network and helper together, and refuses the public TEST helper key', () => {
+test('tools/pin.mjs pins the program, network, helper and cycles recipient together, and refuses the public TEST keys', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'page-pin-'));
   try {
     const { app, page, pin } = scratch(root);
@@ -103,13 +104,19 @@ test('tools/pin.mjs pins the program, network and helper together, and refuses t
     const before = config();
     const [program, genesis] = [V.toAddress(V.sha256(V.utf8('program'))), V.toAddress(V.sha256(V.utf8('genesis')))];
     const helper = keyAddress('a helper');
-    const all = { '--program-id': program, '--genesis': genesis, '--helper': helper };
+    // It need not be a key: a program's address is fine.
+    const recipient = V.intakeAddress(program, new Uint8Array(2))[0];
+    const all = { '--program-id': program, '--genesis': genesis, '--helper': helper, '--cycles-recipient': recipient };
     const args = (o) => Object.entries(o).flat();
     for (const missing of Object.keys(all)) {
       const { [missing]: _, ...rest } = all;
-      assert.throws(() => pin(...args(rest)), /--program-id, --genesis and --helper/, missing);
+      assert.throws(() => pin(...args(rest)), /--program-id, --genesis, --helper and --cycles-recipient/, missing);
     }
     assert.throws(() => pin(...args({ ...all, '--helper': TEST_HELPER_ADDRESS })), /public TEST helper key/);
+    assert.throws(() => pin(...args({ ...all, '--cycles-recipient': TEST_RECIPIENT_ADDRESS })), /public TEST cycles recipient/);
+    for (const bad of [V.SYSTEM_PROGRAM, '1', `${recipient}1`, helper]) {
+      assert.throws(() => pin(...args({ ...all, '--cycles-recipient': bad })), /cycles.recipient/, bad);
+    }
     // Not a key: the placeholder, text that is too short or long, and an address that no key has.
     for (const bad of [V.SYSTEM_PROGRAM, '1', `${helper}1`, V.intakeAddress(program, new Uint8Array(1))[0]]) {
       assert.throws(() => pin(...args({ ...all, '--helper': bad })), /helper/, bad);
@@ -117,13 +124,16 @@ test('tools/pin.mjs pins the program, network and helper together, and refuses t
     assert.equal(config(), before, 'nothing is changed when it refuses');
 
     pin(...args(all));
-    for (const [name, value] of [['PROGRAM_ID', program], ['PINNED_GENESIS', genesis], ['HELPER', helper]]) assert.ok(config().includes(`export const ${name} = '${value}';`), name);
+    for (const [name, value] of [['PROGRAM_ID', program], ['PINNED_GENESIS', genesis], ['HELPER', helper], ['CYCLES_RECIPIENT', recipient]]) assert.ok(config().includes(`export const ${name} = '${value}';`), name);
     assert.equal(read(path.join(app, 'setup'), 'config.js'), config());
     page('check');
     // Edited by hand: it refuses before it makes any hash list to publish.
-    fs.writeFileSync(path.join(app, 'site/config.js'), config().replace(helper, TEST_HELPER_ADDRESS));
+    const pinned = config();
+    fs.writeFileSync(path.join(app, 'site/config.js'), pinned.replace(helper, TEST_HELPER_ADDRESS));
     assert.throws(() => pin(), /public TEST helper key/);
     assert.throws(() => page('check'));
+    fs.writeFileSync(path.join(app, 'site/config.js'), pinned.replace(recipient, TEST_RECIPIENT_ADDRESS));
+    assert.throws(() => pin(), /public TEST cycles recipient/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -221,9 +231,12 @@ test('the program id is pinned to one network in config.js; no link parameter ca
   assert.deepEqual(Object.keys(cfg.DEPLOYMENTS), [cfg.PROGRAM_ID]);
   assert.equal(cfg.DEPLOYMENTS[cfg.PROGRAM_ID], cfg.PINNED_GENESIS);
   assert.ok(Object.isFrozen(cfg.DEPLOYMENTS));
-  // The placeholder helper is the System Program, which can never sign. The TEST key must never be a default.
+  // The placeholder helper is the System Program, which can never sign. The TEST keys must never be a default.
   assert.equal(cfg.HELPER, V.SYSTEM_PROGRAM);
-  for (const dir of Object.values(PAGES)) for (const f of siteFiles(dir)) assert.ok(!read(dir, f).includes(TEST_HELPER_ADDRESS), f);
+  assert.equal(cfg.CYCLES_RECIPIENT, V.SYSTEM_PROGRAM);
+  for (const dir of Object.values(PAGES)) {
+    for (const f of siteFiles(dir)) for (const test of [TEST_HELPER_ADDRESS, TEST_RECIPIENT_ADDRESS]) assert.ok(!read(dir, f).includes(test), `${f}: ${test}`);
+  }
   const { FIELDS } = await import('../../site/text.js');
   for (const k of Object.keys(FIELDS)) assert.doesNotMatch(k, /program|deploy|genesis|network|helper/i);
   for (const [page, dir] of Object.entries(PAGES)) {

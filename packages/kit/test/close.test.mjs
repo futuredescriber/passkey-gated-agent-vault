@@ -24,8 +24,8 @@ const keyFile = path.join(tempDir(), 'key.json');
 fs.writeFileSync(keyFile, made.text, { mode: 0o600 });
 const key = readKeyFile(keyFile);
 const setup = readSetup({
-  programId: address('program'), helper: KEYS.helper,
-  bytes: buildSetup({ network: address('a local network'), agent: KEYS.agent, refundKey: key.address, helper: KEYS.helper, passkeyCode: CODE, tokens: [LISTED] }),
+  programId: address('program'), helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
+  bytes: buildSetup({ network: address('a local network'), agent: KEYS.agent, refundKey: key.address, helper: KEYS.helper, cyclesRecipient: KEYS.recipient, passkeyCode: CODE, tokens: [LISTED] }),
 });
 const chainWith = (options) => new FakeChain(setup, options);
 /** Runs `closeVault`. Every transfer in it must go to the source wallet (the fake program also checks). */

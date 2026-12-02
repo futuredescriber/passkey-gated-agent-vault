@@ -39,10 +39,20 @@ test('first sender: bad arguments are never "none"', () => {
   assert.equal(beforeOpening({ depositAddress, transactions: [], program: 'x', vault: 'y', setup: '' }), null);
 });
 
-test('the opening: its signature, slot, helper, creator bytes and the transactions before it', () => {
+test('the opening: its signature, slot, helper, cycles recipient, creator bytes and the transactions before it', () => {
   const c = VECTORS.cases.find((x) => x.name.startsWith('the opening transaction is left out'));
   const { transactions, ...opening } = beforeOpening({ depositAddress, transactions: c.transactions, ...c.opening });
   const [tx] = c.transactions;
-  assert.deepEqual(opening, { signature: tx.signature, slot: 105, helper: tx.signers[0], creator: '0a'.repeat(32) });
+  // This opening lists fewer than 11 accounts, so it names no cycles recipient.
+  assert.deepEqual(opening, { signature: tx.signature, slot: 105, helper: tx.signers[0], recipient: null, creator: '0a'.repeat(32) });
   assert.deepEqual(transactions, [c.transactions[1]]);
+  // With 11, the 11th is the recipient. Nothing else about the opening changes.
+  const recipient = 'TestCyc1esRecipient111111111111111111111111';
+  const withRecipient = structuredClone(c.transactions);
+  const open = withRecipient[0].instructions.find((i) => i.program === c.opening.program);
+  while (open.accounts.length < 10) open.accounts.push(withRecipient[0].accounts.find((a) => !open.accounts.includes(a)) ?? open.accounts[0]);
+  open.accounts.push(recipient);
+  withRecipient[0].accounts.push(recipient);
+  const found = beforeOpening({ depositAddress, transactions: withRecipient, ...c.opening });
+  assert.deepEqual([found.recipient, found.helper, found.creator, found.transactions], [recipient, tx.signers[0], '0a'.repeat(32), [c.transactions[1]]]);
 });

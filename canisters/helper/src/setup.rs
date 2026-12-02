@@ -51,7 +51,7 @@ impl ParsedSetup {
     pub fn network_str(&self) -> String {
         encode_address(&self.network)
     }
-    pub fn forbidden_creators(&self) -> [[u8; 32]; 7] {
+    pub fn forbidden_creators(&self) -> [[u8; 32]; 8] {
         [
             SYSTEM_PROGRAM,
             self.deposit,
@@ -60,6 +60,7 @@ impl ParsedSetup {
             self.refund_key,
             self.agent,
             self.helper,
+            COMPILED_CYCLES_RECIPIENT,
         ]
     }
 }
@@ -172,6 +173,9 @@ pub fn parse_setup(
     if !is_on_curve(helper) {
         return Err("helper key cannot sign".to_string());
     }
+    if *helper == COMPILED_CYCLES_RECIPIENT {
+        return Err("the cycles recipient cannot be the helper".to_string());
+    }
     if bytes.len() < SETUP_TAIL_LEN + 1 {
         return Err("setup is too short".to_string());
     }
@@ -275,6 +279,9 @@ pub fn parse_setup(
     }
     if proposer == *helper || recovery == *helper {
         return Err("helper cannot be the agent or the refund key".to_string());
+    }
+    if proposer == COMPILED_CYCLES_RECIPIENT || recovery == COMPILED_CYCLES_RECIPIENT {
+        return Err("the cycles recipient cannot also be the agent or the refund key".to_string());
     }
     if !is_on_curve(&proposer) {
         return Err("agent key cannot sign".to_string());

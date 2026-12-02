@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import * as Page from '../../../apps/approval-page/setup/setup-core.js';
-import { DEFAULTS, LIMITS, OlderSetup, SOURCE_WALLET, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, WAIT } from '../src/setup.js';
+import { DEFAULTS, LIMITS, OlderSetup, SOURCE_WALLET, buildSetup, forbiddenCreators, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, WAIT } from '../src/setup.js';
 import { requireTestNetwork, DEVNET } from '../src/rpc.js';
 import { FakeRpc, SYSTEM, account, address } from './fake-rpc.mjs';
 import { CODE, KEYS, OLDER, PASSKEY, olderSetup } from './sample.mjs';
@@ -17,10 +17,12 @@ const I = V.instructions;
 const PROGRAM = address('program');
 /** A program address: no key can sign for it. */
 const OFF_CURVE = V.findProgramAddress(['off curve'], PROGRAM)[0];
-const { agent: AGENT, refundKey: REFUND, helper: HELPER } = KEYS;
+const { agent: AGENT, refundKey: REFUND, helper: HELPER, recipient: RECIPIENT } = KEYS;
 const NETWORK = address('a local network');
 
-const input = { network: NETWORK, agent: AGENT, refundKey: REFUND, helper: HELPER, passkeyCode: CODE };
+const input = { network: NETWORK, agent: AGENT, refundKey: REFUND, helper: HELPER, cyclesRecipient: RECIPIENT, passkeyCode: CODE };
+/** The addresses a setup is read with. */
+const ON = { programId: PROGRAM, helper: HELPER, cyclesRecipient: RECIPIENT };
 
 // ---------------------------------------------------------------- limits and defaults
 
@@ -42,7 +44,7 @@ test('every limit is the one in the program source', () => {
 
 test('a setup from the defaults: exact values, a fresh salt each time, and nothing silent', () => {
   const bytes = buildSetup(input);
-  const s = readSetup({ programId: PROGRAM, helper: HELPER, bytes });
+  const s = readSetup({ ...ON, bytes });
   assert.deepEqual([s.config.proposer, s.config.executor, s.config.recovery], [AGENT, AGENT, REFUND]);
   assert.deepEqual([s.config.destinations, s.config.singleDestinationOk, s.refundKey, s.backup], [[], true, REFUND, undefined]);
   assert.throws(() => buildSetup({ ...input, backup: REFUND }), /unknown setting: backup/);
@@ -52,10 +54,30 @@ test('a setup from the defaults: exact values, a fresh salt each time, and nothi
   assert.ok(I.slotMatches(s.config.passkeys[0], PASSKEY));
   assert.equal(s.deposit, V.intakeAddress(PROGRAM, bytes)[0]);
   assert.equal(s.vault, V.setupVaultAddress(PROGRAM, bytes)[0]);
-  assert.notEqual(readSetup({ programId: PROGRAM, helper: HELPER, bytes: buildSetup(input) }).deposit, s.deposit);
+  assert.notEqual(readSetup({ ...ON, bytes: buildSetup(input) }).deposit, s.deposit);
   // Everything that decides who controls the vault must be given.
   for (const name of Object.keys(input)) assert.throws(() => buildSetup({ ...input, [name]: undefined }), undefined, name);
-  for (const name of ['programId', 'helper', 'bytes']) assert.throws(() => readSetup({ programId: PROGRAM, helper: HELPER, bytes, [name]: undefined }), undefined, name);
+  for (const name of ['programId', 'helper', 'cyclesRecipient', 'bytes']) assert.throws(() => readSetup({ ...ON, bytes, [name]: undefined }), undefined, name);
+  assert.equal(s.cyclesRecipient, RECIPIENT);
+});
+
+test('the cycles recipient: given, valid, and never the helper, the agent or the refund key', () => {
+  assert.throws(() => buildSetup({ ...input, cyclesRecipient: undefined }), /cycles recipient is missing/);
+  for (const bad of ['x', `${RECIPIENT}1`, '']) assert.throws(() => buildSetup({ ...input, cyclesRecipient: bad }), /cycles recipient/, bad);
+  for (const same of [HELPER, AGENT, REFUND]) {
+    assert.throws(() => buildSetup({ ...input, cyclesRecipient: same }), /the agent, the refund key, the helper and the cycles recipient must all be different/, same);
+  }
+  // A program's address can be the recipient: it never signs.
+  assert.doesNotThrow(() => buildSetup({ ...input, cyclesRecipient: OFF_CURVE }));
+  // The program refuses a setup whose agent or refund key is its recipient, so reading one says so.
+  const bytes = buildSetup(input);
+  for (const same of [AGENT, REFUND]) {
+    assert.throws(() => readSetup({ ...ON, cyclesRecipient: same, bytes }), /cycles recipient cannot also be the agent or the refund key/, same);
+  }
+  for (const bad of [undefined, null, 'x', 7]) assert.throws(() => readSetup({ ...ON, cyclesRecipient: bad, bytes }), /cycles recipient/, String(bad));
+  // It can never be the creator either.
+  const s = readSetup({ ...ON, bytes });
+  assert.deepEqual(forbiddenCreators(s), [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, REFUND, AGENT, HELPER, RECIPIENT]);
 });
 
 test('each rule the program enforces is checked on the exact bytes', () => {
@@ -68,7 +90,7 @@ test('each rule the program enforces is checked on the exact bytes', () => {
     return I.encodeConfig(full, { check: false });
   };
   const bytes = (encoded, over = {}) => I.encodeSetup({ ...base, config: encoded, ...over }, { check: false });
-  const check = (b) => readSetup({ programId: PROGRAM, helper: HELPER, bytes: b });
+  const check = (b) => readSetup({ ...ON, bytes: b });
   const L = LIMITS;
   const good = {
     'smallest delays': config({ settingsDelay: L.MIN_SETTINGS_DELAY_SECS, recoveryDelay: L.MIN_RECOVERY_DELAY_SECS, executionWindow: L.MIN_EXECUTION_WINDOW_SECS }),
@@ -136,9 +158,12 @@ test('old setups stop clearly', () => {
   // The older version's setups had one destination: the backup wallet, which was also the recovery key.
   const bytes = olderSetup(buildSetup(input));
   const older = (e) => e instanceof OlderSetup && e.message === OLDER;
-  assert.throws(() => readSetup({ programId: PROGRAM, helper: HELPER, bytes }), older);
-  const saved = recordText({ network: NETWORK, programId: PROGRAM, helper: HELPER, historyFrom: 12, bytes, passkeyCode: CODE });
+  assert.throws(() => readSetup({ ...ON, bytes }), older);
+  const saved = recordText({ network: NETWORK, programId: PROGRAM, helper: HELPER, cyclesRecipient: RECIPIENT, historyFrom: 12, bytes, passkeyCode: CODE });
   assert.throws(() => parseRecord(saved), older);
+  // As that version saved it: the first format, with no cycles recipient.
+  const { cyclesRecipient, ...first } = { ...JSON.parse(saved), format: 'agent-vault setup, version 1' };
+  assert.throws(() => parseRecord(JSON.stringify(first)), older);
 });
 
 // ---------------------------------------------------------------- passkey codes
@@ -189,13 +214,14 @@ test('passkey codes: the same answers as the page, or stricter', () => {
 
 test('every fixed setting is shown, with a plain warning when no token can be traded', () => {
   const tokens = [address('token a'), address('token b')];
-  const describe = (over) => describeSetup(readSetup({ programId: PROGRAM, helper: HELPER, bytes: buildSetup({ ...input, ...over }) }), parsePasskeyCode(CODE)).join('\n');
+  const describe = (over) => describeSetup(readSetup({ ...ON, bytes: buildSetup({ ...input, ...over }) }), parsePasskeyCode(CODE)).join('\n');
   const text = describe({ tokens, perTradeCap: 1_234_567n, dayCap: 1_000_000_000n, agentFee: 1_000_001n });
   for (const part of [
-    NETWORK, PROGRAM, HELPER, AGENT, REFUND, SOURCE_WALLET, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
+    NETWORK, PROGRAM, HELPER, AGENT, REFUND, RECIPIENT, SOURCE_WALLET, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
     '0.001234567 SOL', '1 SOL', '0.001000001 SOL', '3 days', '2 minutes', 'can never be changed',
   ]) assert.ok(text.includes(part), part);
   assert.doesNotMatch(text, /NEVER TRADE|backup wallet/i);
+  assert.ok(text.includes(`Cycles recipient, paid ${'0.003 SOL'} when the vault opens: ${RECIPIENT}`), text);
   assert.match(describe({}), /NEVER TRADE/);
 });
 
@@ -204,7 +230,7 @@ test('every fixed setting is shown, with a plain warning when no token can be tr
 const RENT = (size) => BigInt((size + 128) * 6960);
 function ready(over = {}) {
   const bytes = over.bytes ?? buildSetup(input);
-  const s = readSetup({ programId: PROGRAM, helper: HELPER, bytes });
+  const s = readSetup({ ...ON, bytes });
   const data = V.programDataAddress(PROGRAM);
   const programData = V.concat(Uint8Array.of(3, 0, 0, 0), V.u64(5), Uint8Array.of(1), V.addressBytes(AGENT));
   const fake = new FakeRpc({
@@ -239,16 +265,16 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
 test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
   // At the test validator's rate a 2,272-byte vault leaves more than the largest
   // agent fee, so raise rent to 20,000 lamports a byte. The limit is then
-  // X - 20,000 × (2,400 + 293) - 500,000 - 1,000,000 = 4,640,000.
+  // X - 20,000 × (2,400 + 293) - 500,000 - 3,000,000 = 2,640,000.
   const fee = (agentFee) => {
     const r = ready({ bytes: buildSetup({ ...input, agentFee }) });
     r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 20_000;
     return r.check();
   };
-  assert.equal((await fee(4_639_999n)).left, 1n);
+  assert.equal((await fee(2_639_999n)).left, 1n);
   // Someone may already have sent to it, so waiting comes before any new setup.
   const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
-  await assert.rejects(fee(4_640_000n), waitFirst(/nothing/));
+  await assert.rejects(fee(2_640_000n), waitFirst(/nothing/));
   const { fake, check } = ready();
   fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 5_000_001 : 1);
   await assert.rejects(check(), waitFirst(/agent/));
@@ -345,17 +371,25 @@ test('only devnet and local networks, and "local" means an RPC on this computer'
 
 test('a saved setup reads back exactly, and anything else is refused', () => {
   const bytes = buildSetup(input);
-  const saved = { network: NETWORK, programId: PROGRAM, helper: HELPER, historyFrom: 12, bytes, passkeyCode: CODE };
+  const saved = { network: NETWORK, programId: PROGRAM, helper: HELPER, cyclesRecipient: RECIPIENT, historyFrom: 12, bytes, passkeyCode: CODE };
   const text = recordText(saved);
   assert.deepEqual(parseRecord(text), saved);
-  assert.ok(!text.includes(readSetup({ programId: PROGRAM, helper: HELPER, bytes }).deposit), 'addresses are always worked out again');
+  assert.ok(!text.includes(readSetup({ ...ON, bytes }).deposit), 'addresses are always worked out again');
   const json = JSON.parse(text);
   const bad = {
     'another format': { format: 'x' }, 'another network': { network: DEVNET }, 'no helper': { helper: undefined }, 'the helper is the agent': { helper: AGENT },
+    'no cycles recipient': { cyclesRecipient: undefined }, 'the recipient is the helper': { cyclesRecipient: HELPER }, 'the recipient is the agent': { cyclesRecipient: AGENT },
+    'the recipient is the refund key': { cyclesRecipient: REFUND }, 'a bad recipient': { cyclesRecipient: 'x' },
     'a bad slot': { historyFrom: -1 }, 'a text slot': { historyFrom: '1' }, 'a bare configuration': { setup: V.base64urlEncode(I.decodeSetup(bytes).config) },
     'another passkey': { passkeyCode: Page.enrolmentCode({ ...PASSKEY, origin: 'http://localhost', rpIdHash: V.rpIdHash('localhost') }) },
     'a bad program': { programId: 'x' }, 'padded setup': { setup: `${json.setup}=` }, 'an extra field': { extra: 1 },
   };
   for (const [name, change] of Object.entries(bad)) assert.throws(() => parseRecord(JSON.stringify({ ...json, ...change })), undefined, name);
   for (const t of ['', '{', 'null', '[]', '7']) assert.throws(() => parseRecord(t), /not a saved setup/);
+  // A setup saved before setups named the cycles recipient is refused, saying why and what to do.
+  const { cyclesRecipient, ...older } = json;
+  for (const record of [{ ...older, format: 'agent-vault setup, version 1' }, { ...json, format: 'agent-vault setup, version 1' }]) {
+    assert.throws(() => parseRecord(JSON.stringify(record)), (e) => e instanceof OlderSetup
+      && /saved before setups named the cycles recipient/.test(e.message) && /do not send again/.test(e.message) && /run setup again/.test(e.message));
+  }
 });

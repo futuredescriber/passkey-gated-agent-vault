@@ -158,7 +158,10 @@ function config(over = {}) {
   const dir = tempDir();
   const keyFile = path.join(dir, 'helper.json');
   createKeyFile(keyFile);
-  return { port: 0, rpc: ['http://127.0.0.1:9'], programId: address('program'), network: address('a local network'), historyFrom: 0, keyFile, stateFile: path.join(dir, 'state.json'), ...over };
+  return {
+    port: 0, rpc: ['http://127.0.0.1:9'], programId: address('program'), network: address('a local network'), cyclesRecipient: address('cycles recipient'),
+    historyFrom: 0, keyFile, stateFile: path.join(dir, 'state.json'), ...over,
+  };
 }
 
 test('the command needs every setting, and fills in none', async () => {
@@ -174,6 +177,7 @@ test('the command needs every setting, and fills in none', async () => {
     'a port out of range': { port: 70000 }, 'no sources': { rpc: [] }, 'the same source twice': { rpc: ['http://127.0.0.1:9', 'http://127.0.0.1:9/'] },
     mainnet: { network: '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' }, 'a remote source for a local network': { rpc: ['http://127.0.0.1:9', 'https://rpc.example'] },
     'an extra setting': { extra: 1 }, 'a bad slot': { historyFrom: '0' }, 'a bad program': { programId: 'x' }, 'no key there': { keyFile: '/nonexistent' },
+    'a bad cycles recipient': { cyclesRecipient: 'x' }, 'a cycles recipient that is not text': { cyclesRecipient: 7 },
   };
   for (const [name, change] of Object.entries(bad)) assert.equal((await start({ ...good, ...change }).exited).code, 1, name);
   const broken = await start(null, { raw: '{"rpc": ["https://rpc.example/?api-key=SECRETVALUE' }).exited;

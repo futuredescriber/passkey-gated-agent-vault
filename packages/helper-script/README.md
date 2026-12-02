@@ -21,6 +21,7 @@ node packages/helper-script/bin/helper.mjs --config FILE
 | `port` | port on 127.0.0.1 (0 picks a free one) |
 | `rpc` | a list of different RPC URLs. They must all agree, so use independent ones |
 | `programId`, `network` | the program, and `devnet` or a local network's genesis hash |
+| `cyclesRecipient` | the address the program was built with, which `open` pays the 0.003 SOL cycles contribution to. It cannot be the helper |
 | `historyFrom` | a slot from before the program was first deployed on this network. Every RPC must keep history from then on. 0 always works, but needs RPCs that keep all of it |
 | `keyFile` | the helper's key (0600). It must be the key the program was built with, and it pays the network fees |
 | `stateFile` | where it keeps its state, in a private folder (0700). Only one helper can use it |
@@ -85,8 +86,16 @@ no transaction. New checks are limited to 60 a minute, and one every 3
 seconds for each address. A failing item waits longer before each try, so it
 does not hold up the others.
 
-Its refund is exactly its network fee (5,000 lamports). It adds no priority
-fee or compute-budget instruction, so on a busy network it may be slow.
+Its refund is two network fees (10,000 lamports): its own, and one more for a
+transaction that fails. The cycles contribution goes to the cycles recipient,
+not to the helper. It adds no priority fee or compute-budget instruction, so
+on a busy network it may be slow. If the program refuses `open` with error 56,
+the parked item says that `cyclesRecipient` is probably not the one the
+program was built with.
+
+State saved before the cycles recipient (version 1) is refused, and left
+unchanged. Start with a new state file under the same conditions as for a
+damaged one.
 
 **Known limit:** the program cannot see history, and there is no refund. If
 the helper never opens a vault, or someone floods its deposit address with

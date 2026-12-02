@@ -85,8 +85,10 @@ const STUCK_IN_VAULT = `${STUCK}. If it is already on, take nothing out: everyth
 
 /**
  * Checks a vault using only `rpc`. `setup` is a saved setup ({ network,
- * programId, bytes, historyFrom }), and `expectedHelper` is the helper that
- * must have signed the opening transaction. Returns { state, creator,
+ * programId, bytes, historyFrom }), `expectedHelper` is the helper that
+ * must have signed the opening transaction, and `expectedRecipient` is the
+ * cycles recipient that the program was built with. The opening must name it
+ * as its 11th account: the program checks the amount it pays. Returns { state, creator,
  * deposit, reasons, otherSenders, exits, firstSender }. It never throws.
  *
  * - "waiting": not open yet, or something could not be read. `reasons` says which.
@@ -105,12 +107,12 @@ const STUCK_IN_VAULT = `${STUCK}. If it is already on, take nothing out: everyth
  * exit takes effect at once). `firstSender` is what the finalized history
  * shows, and is null if it was not read.
  */
-export async function checkVault({ rpc, setup, expectedHelper }, options) {
+export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient }, options) {
   const out = { state: 'waiting', creator: null, deposit: null, reasons: [], otherSenders: [], exits: [], firstSender: null };
   const end = (state, ...reasons) => ({ ...out, state, reasons });
   let s;
   try {
-    s = readSetup({ programId: setup.programId, helper: expectedHelper, bytes: setup.bytes });
+    s = readSetup({ programId: setup.programId, helper: expectedHelper, cyclesRecipient: expectedRecipient, bytes: setup.bytes });
     if (setup.network !== s.network) throw new Error('the saved network is not the one in the setup');
   } catch (e) {
     return end('stop', e instanceof OlderSetup ? e.message : plain(e.message)); // our own fixed text, too long for `plain`
@@ -135,6 +137,9 @@ export async function checkVault({ rpc, setup, expectedHelper }, options) {
     v = V.decodeVault(account.data);
     if (v.exiting) out.exits = [{ state: 'active', destination: v.exitDestination, deadline: null }];
     if (opening && opening.helper !== expectedHelper) return end('stop', `the vault was opened by another helper than the expected one. ${STUCK_IN_VAULT}`);
+    if (opening && opening.recipient !== expectedRecipient) {
+      return end('stop', `the vault was opened with another cycles recipient than the expected one, ${expectedRecipient}. If that is not the one the vault program was built with, check the cycles recipient given here. ${STUCK_IN_VAULT}`);
+    }
     if (opening && opening.creator !== v.creatorWallet) return end('stop', `the opening transaction names another creator than the vault. ${STUCK_IN_VAULT}`);
   }
 

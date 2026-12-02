@@ -1,6 +1,7 @@
 //! Program constants and protocol limits, matching `programs/vault/src/limits.rs`
 //! and `packages/vault-client/src/layout.js`.
 
+// `COMPILED_PROGRAM_ID` and `COMPILED_CYCLES_RECIPIENT`, from `build.rs`.
 include!(concat!(env!("OUT_DIR"), "/compiled_program.rs"));
 
 /// Minimum first transfer in lamports that opens a vault (`limits.rs::X`).
@@ -10,10 +11,13 @@ pub const MIN_AGENT_FEE: u64 = 1_000_000;
 pub const AGENT_FEE_CAP: u64 = 10_000_000;
 /// Maximum refund the helper may claim (`limits.rs::HELPER_REFUND_CAP`).
 pub const HELPER_REFUND_CAP: u64 = 500_000;
-/// Fixed contribution paid to the helper per vault (`limits.rs::CYCLES_CONTRIBUTION`).
-pub const CYCLES_CONTRIBUTION: u64 = 1_000_000;
-/// The exact network fee for a single-signature legacy Solana transaction.
-pub const OPEN_FEE: u64 = 5_000;
+/// Fixed contribution that `open` pays to `COMPILED_CYCLES_RECIPIENT`, not to
+/// the helper (`limits.rs::CYCLES_CONTRIBUTION`).
+pub const CYCLES_CONTRIBUTION: u64 = 3_000_000;
+/// The refund the helper asks for: two network fees of a single-signature
+/// legacy transaction, its own and one for a transaction that fails, as the
+/// script helper does. Below `HELPER_REFUND_CAP`.
+pub const OPEN_FEE: u64 = 10_000;
 
 /// Configuration time limits, in seconds (`limits.rs`).
 pub const MIN_SETTINGS_DELAY_SECS: i64 = 24 * 3600;

@@ -16,6 +16,7 @@ const SETTINGS = {
   rpc: (v) => Array.isArray(v) && v.length > 0 && v.every((u) => typeof u === 'string') && new Set(v.map((u) => checkUrl(u).href)).size === v.length,
   programId: (v) => typeof v === 'string',
   network: (v) => typeof v === 'string',
+  cyclesRecipient: (v) => typeof v === 'string',
   historyFrom: isCount,
   keyFile: (v) => typeof v === 'string',
   stateFile: (v) => typeof v === 'string',
@@ -94,7 +95,7 @@ try {
   const server = await serve(helper, port);
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
   helper.start();
-  console.log(`helper ${key.address} for program ${config.programId} on ${kind}, with ${rpc.length} RPC source(s)`);
+  console.log(`helper ${key.address} for program ${config.programId} on ${kind}, cycles recipient ${config.cyclesRecipient}, with ${rpc.length} RPC source(s)`);
   console.log(`listening on 127.0.0.1:${server.address().port}`);
 } catch (e) {
   console.error(`Error: ${e.message}`);

@@ -148,6 +148,7 @@ export class FakeChain {
     if (programAddress === V.ATA_PROGRAM && data[0] === 1) return `create ${accounts[1]}`;
     if (programAddress !== this.s.programId) return 'unknown';
     if (data[0] === V.TAG.sweep) return `sweep ${accounts[2]}${data[2] ? ' close' : ''}`;
+    if (data[0] === V.TAG.sweepStray) return `sweepStray ${accounts[2]}${data[2] ? ' close' : ''}`;
     return Object.keys(V.TAG).find((k) => V.TAG[k] === data[0]);
   }
   #move(from, to, lamports) {
@@ -212,6 +213,29 @@ export class FakeChain {
         }
         if (data[2]) {
           must(!this.stuckOpen.has(at), 'custom program error: 0x4');
+          this.#move(at, wallet, a.lamports);
+        }
+      } else if (data[0] === V.TAG.sweepStray) {
+        // As the program does: only the source wallet's associated account, or a close to the source wallet.
+        const [, authority, at, mint, wallet, to, tokenProgram] = accounts;
+        const a = this.accounts.get(at);
+        must(data.length === 3 && data[1] <= 1 && data[2] <= 1, 'InvalidInstruction');
+        must(vault[AT.creatorConfirmed] === 1, 'CreatorNotConfirmed');
+        must(wallet === source, 'DestinationNotEnrolled');
+        must(authority === [s.deposit, s.vault][data[1]], 'WrongSetupAccount');
+        must(a?.owner === tokenProgram && V.toAddress(a.data.subarray(0, 32)) === mint && V.toAddress(a.data.subarray(32, 64)) === authority, 'WrongTokenAccount');
+        const native = mint === V.WSOL_MINT && tokenProgram === V.TOKEN_PROGRAM;
+        const amount = this.tokens(at);
+        must(amount > 0n || data[2], 'WrongTokenAccount');
+        must(!this.frozen.has(at), 'custom program error: 0x11');
+        if (amount > 0n && !(native && data[2])) {
+          must(to === ata(wallet, mint, tokenProgram) && this.accounts.get(to)?.data.length, 'WrongTokenAccount');
+          this.accounts.get(to).data.set(V.u64(this.tokens(to) + amount), 64);
+          a.data.set(V.u64(0n), 64);
+          if (native) this.#move(at, to, amount);
+        }
+        if (data[2]) {
+          must(!this.stuckOpen.has(at), 'custom program error: 0x23');
           this.#move(at, wallet, a.lamports);
         }
       } else {

@@ -20,6 +20,8 @@ import { createRpc, getAccounts, isLoopback } from '../../kit/src/rpc.js';
 import { parseRecord, readSetup } from '../../kit/src/setup.js';
 import { buildTransaction, getBlockhash, sendBytes } from '../../kit/src/transaction.js';
 import { TEST_HELPER_ADDRESS, TEST_HELPER_KEY } from '../../../programs/vault/test/test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from '../../../programs/vault/test/test-recipient.mjs';
+import { OPEN_FEE } from '../src/helper.js';
 
 const I = V.instructions;
 const ROOT = path.resolve(import.meta.dirname, '../../..');
@@ -115,6 +117,8 @@ export class LocalNetwork {
     this.helperFile = path.join(this.dir, 'helper.json');
     fs.writeFileSync(this.helperFile, JSON.stringify([...TEST_HELPER_KEY]), { mode: 0o600 });
     this.helper = TEST_HELPER_ADDRESS;
+    // The public TEST cycles recipient, which the test build pays.
+    this.recipient = TEST_RECIPIENT_ADDRESS;
     for (const address of [this.payer.address, this.helper]) await this.airdrop(address, 100_000_000_000n);
   }
 
@@ -216,8 +220,10 @@ export class LocalNetwork {
     assert.deepEqual([v?.opened, v?.creatorWallet], [true, creator]);
     const paid = await this.helperTransactions(s);
     assert.deepEqual(paid.map((t) => t.meta.err), [null], 'the helper paid for exactly one transaction, and it worked');
-    const [{ meta }] = paid;
-    assert.equal(meta.postBalances[0] - meta.preBalances[0], Number(V.CYCLES_CONTRIBUTION), 'its refund covered exactly its network fee');
+    const [{ meta, transaction }] = paid;
+    assert.equal(meta.postBalances[0] - meta.preBalances[0], Number(OPEN_FEE) - meta.fee, 'its refund covered its network fee, and one more');
+    const at = transaction.message.accountKeys.indexOf(this.recipient);
+    assert.equal(meta.postBalances[at] - meta.preBalances[at], Number(V.CYCLES_CONTRIBUTION), 'the cycles recipient got the contribution');
     return v;
   }
 
@@ -248,7 +254,7 @@ export class LocalNetwork {
     const agent = (await this.kit(home, ['agent-key'])).publicKey;
     const setupArgs = () => [
       'setup', '--agent-pubkey', agent, '--passkey-code', code, '--copy', this.folder('copy'), '--unattended',
-      '--program-id', this.program, '--helper', this.helper, '--network', this.network, ...(token ? ['--token', token] : []),
+      '--program-id', this.program, '--helper', this.helper, '--cycles-recipient', this.recipient, '--network', this.network, ...(token ? ['--token', token] : []),
     ];
     const made = await this.kit(home, setupArgs());
     assert.ok(made.deposit, JSON.stringify(made));
@@ -271,7 +277,9 @@ export class LocalNetwork {
   /** Starts a real helper process. Pass another helper's `stateFile` to restart it. */
   async startHelper({ rpc = [this.url], stateFile = path.join(this.folder('helper'), 'state.json') } = {}) {
     const config = path.join(this.folder('config'), 'config.json');
-    fs.writeFileSync(config, JSON.stringify({ port: 0, rpc, programId: this.program, network: this.network, historyFrom: 0, keyFile: this.helperFile, stateFile }), { mode: 0o600 });
+    fs.writeFileSync(config, JSON.stringify({
+      port: 0, rpc, programId: this.program, network: this.network, cyclesRecipient: this.recipient, historyFrom: 0, keyFile: this.helperFile, stateFile,
+    }), { mode: 0o600 });
     const child = this.spawn(process.execPath, [HELPER, '--config', config]);
     const port = await until('the helper', () => {
       assert.ok(child.exitCode === null, child.output);

@@ -134,8 +134,8 @@ export async function fillPositions(rpc, transactions) {
  * - `vault`: its account, null if it does not exist, or undefined if
  *   that could not be read. `slot` (and `time`, from the network's clock) is
  *   when it was read, and `balance` is the deposit address's then.
- * - `opening`: for an opened vault, the opening's signature, slot, helper and
- *   creator.
+ * - `opening`: for an opened vault, the opening's signature, slot, helper,
+ *   cycles recipient and creator.
  */
 export async function readFirstSender(rpc, target, {
   pageSize = READ_LIMITS.pageSize, maxSignatures = READ_LIMITS.maxSignatures, maxTransactions = READ_LIMITS.maxTransactions,

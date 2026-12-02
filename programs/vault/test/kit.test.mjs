@@ -30,7 +30,7 @@ async function openResult(ctx) {
 const CONFIG_ERRORS = [E.BadConfig, E.CeilingExceeded, E.ListFull, E.WouldStrand];
 const kitAccepts = (ctx) => {
   try {
-    readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup });
+    readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: H.RECIPIENT, bytes: ctx.setup });
     return true;
   } catch {
     return false;
@@ -129,7 +129,7 @@ test('[kit] an empty token list: the vault opens, but every trade is refused for
 
 test('[kit] the byte-for-byte check accepts every real state of an opened vault, and only its own setup', async () => {
   const accepts = (ctx, state) => {
-    const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup });
+    const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: H.RECIPIENT, bytes: ctx.setup });
     assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), setup), null, state);
   };
   const token = await env.createMint();
@@ -162,14 +162,14 @@ test('[kit] the byte-for-byte check accepts every real state of an opened vault,
   await env.ok([I.closeToSource({ programId: PROGRAM_ID, authority: closed.refundKey.address, vault: closed.vault })], [closed.refundKey]);
   accepts(closed, 'closed to its source wallet');
   const data = Uint8Array.from(env.account(closed.vault).data);
-  assert.notEqual(vaultProblem(data, readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup })), null, 'another setup');
+  assert.notEqual(vaultProblem(data, readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: H.RECIPIENT, bytes: ctx.setup })), null, 'another setup');
 });
 
 test('[kit] the kit accepts real vaults in every state, with eight listed tokens, and refuses them at the old size', async () => {
   const token = await env.createMint();
   const tokens = [token, ...Array.from({ length: V.MAX_TOKENS_PER_SLEEVE - 1 }, key)];
   const ctx = await H.openedVault(env, { tokens });
-  const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup });
+  const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: H.RECIPIENT, bytes: ctx.setup });
   const seen = {};
   const state = (name) => {
     const data = Uint8Array.from(env.account(ctx.vault).data);

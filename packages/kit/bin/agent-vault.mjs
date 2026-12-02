@@ -13,7 +13,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as V from '../../vault-client/src/index.js';
 import { checkVault } from '../src/check.js';
-import { closeVault, readConfirmedVault } from '../src/close.js';
+import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
+import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { createKeyFile, newKey, parseKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, isLoopback, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
 import {
@@ -27,7 +28,8 @@ const USAGE = `Usage: agent-vault <command> [options]
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--token MINT]... [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
-                --program-id ID --helper ADDRESS --network devnet|GENESIS_HASH --rpc URL
+                --program-id ID --helper ADDRESS --cycles-recipient ADDRESS
+                --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
                 anything. With --json, pass --i-have-not-sent-anything if you have not.
   status      check the vault using your own RPC   [--setup FILE] --rpc URL [--helper-url URL]
@@ -39,14 +41,18 @@ const USAGE = `Usage: agent-vault <command> [options]
   close       close a confirmed vault for good, and move everything in it to its source
               wallet. Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE]   (FILE: your own copy of the refund key)
+  sweep-stray move tokens sent to a confirmed vault's deposit address or its own address to
+              its source wallet. Never do this if that is not your own wallet.
+                [--setup FILE] --rpc URL [--key-file FILE]
   demo        run the whole flow on a local network
 
 Every other command takes --json. Files are kept in ~/.config/agent-vault/devnet,
-or in AGENT_VAULT_HOME. Its config.json can hold programId, helper, network,
-rpc and helperUrl. An option given here is used instead of the one there.`;
+or in AGENT_VAULT_HOME. Its config.json can hold programId, helper,
+cyclesRecipient, network, rpc and helperUrl. An option given here is used
+instead of the one there.`;
 
 const HOME = process.env.AGENT_VAULT_HOME || path.join(os.homedir(), '.config', 'agent-vault', 'devnet');
-const FROM_CONFIG = ['programId', 'helper', 'network', 'rpc', 'helperUrl'];
+const FROM_CONFIG = ['programId', 'helper', 'cyclesRecipient', 'network', 'rpc', 'helperUrl'];
 const flagOf = (name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 
 /** An option, or its value in config.json. Nothing else fills it in. */
@@ -186,7 +192,7 @@ async function checkEarlierSetups(rpc, network) {
     if (!notCreated(vault)) continue;
     const hasMoney = `an earlier setup has money at its deposit address, or a transfer on its way. Wait, and do not send again. Run "agent-vault status --setup ${file}". There is no refund`;
     if (finalizedDeposit !== null || newest !== null) throw new Error(hasMoney);
-    const { firstSender } = await checkVault({ rpc, setup: record, expectedHelper: record.helper });
+    const { firstSender } = await checkVault({ rpc, setup: record, expectedHelper: record.helper, expectedRecipient: record.cyclesRecipient });
     if (firstSender?.kind === 'found') throw new Error(hasMoney);
     if (firstSender?.kind !== 'refunded') unsure = true;
   }
@@ -226,6 +232,7 @@ async function setup(options) {
   const passkey = parsePasskeyCode(passkeyCode);
   const programId = required(options, 'programId');
   const helper = required(options, 'helper');
+  const cyclesRecipient = required(options, 'cyclesRecipient');
   const amount = (flag) => {
     if (options[flag] === undefined) return undefined;
     if (!/^[0-9]{1,18}$/.test(options[flag])) throw new Error(`--${flag} must be a whole number of lamports`);
@@ -246,13 +253,13 @@ async function setup(options) {
   if (terminal) copy ??= terminal.ask('Where should the second copy of the setup go? Choose a folder that will still be there if you lose this one: ');
 
   const refundKey = newKey(); // only in memory until the owner says yes
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, passkeyCode, ...amounts, tokens: options.token ?? DEFAULTS.tokens });
-  const s = readSetup({ programId, helper, bytes });
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, ...amounts, tokens: options.token ?? DEFAULTS.tokens });
+  const s = readSetup({ programId, helper, cyclesRecipient, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
     ...describeSetup(s, passkey),
     `At today's rent, opening the vault costs ${sol(V.X - costs.left)} of the first ${sol(V.X)}, so at least ${sol(costs.left)} of it goes into the vault.`,
-    `That includes the helper's fee of ${sol(V.CYCLES_CONTRIBUTION)} and up to ${sol(V.HELPER_REFUND_CAP)} for network fees.`,
+    `That includes ${sol(V.CYCLES_CONTRIBUTION)} for the cycles recipient, and up to ${sol(V.HELPER_REFUND_CAP)} for the helper's network fees.`,
     costs.upgradeAuthority
       ? `WARNING: ${costs.upgradeAuthority} can still change the vault program. That is only acceptable with test money.`
       : 'The vault program can no longer be changed.',
@@ -274,7 +281,7 @@ async function setup(options) {
   const fileName = `setup-${V.hexEncode(V.setupHash(bytes)).slice(0, 16)}.json`;
   const setupFile = path.join(folder, fileName);
   const copyFile = path.resolve(fs.existsSync(copy) && fs.statSync(copy).isDirectory() ? path.join(copy, fileName) : copy);
-  writeBoth(setupFile, copyFile, recordText({ network, programId, helper, historyFrom: costs.slot, bytes, passkeyCode }));
+  writeBoth(setupFile, copyFile, recordText({ network, programId, helper, cyclesRecipient, historyFrom: costs.slot, bytes, passkeyCode }));
 
   // Time may have passed at the prompt. The address comes from the file, as read back.
   let saved;
@@ -357,7 +364,7 @@ async function status(options) {
   if (options.json && options['show-address']) throw new Error(`with --json, use --${STATED} instead of --show-address`);
   if (!options.json && options[STATED]) throw new Error(`--${STATED} is only for --json. Use --show-address, and you are asked at the terminal`);
   const { record, s, rpc } = loadSetup(options);
-  const { firstSender, ...result } = await checkVault({ rpc, setup: record, expectedHelper: record.helper });
+  const { firstSender, ...result } = await checkVault({ rpc, setup: record, expectedHelper: record.helper, expectedRecipient: record.cyclesRecipient });
   const r = { ...result, deposit: null, helper: null, instructions: result.state === 'waiting' ? [WAIT] : [] };
   const active = r.exits.length > 0;
   if (r.state === 'waiting' && firstSender?.kind === 'none') {
@@ -487,6 +494,45 @@ async function close(options) {
   };
 }
 
+/** Moves stray tokens to the source wallet. Like `close`, it asks at the terminal first. */
+async function strays(options) {
+  // For tests only: no question. This comes before anything else is read or done.
+  const unasked = options['confirm-sweep'];
+  if (unasked && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--confirm-sweep works only in tests. Run this yourself in a terminal window');
+  const terminal = unasked ? null : openTerminal();
+  const { s, rpc } = loadSetup(options); // only for devnet or a local network
+  const { vault, confirmed } = await readStrictVault(rpc, s);
+  if (!confirmed) throw new Error(NOT_CONFIRMED);
+  const destination = vault.creatorWallet;
+  const { key } = loadRefundKey(s, options['key-file'], '. If you have your own copy of the key, pass it with --key-file FILE');
+  if (terminal) {
+    terminal.show([
+      '',
+      `This moves every token sent to the deposit address ${s.deposit} or to the vault's address ${s.vault}.`,
+      'They go to this wallet, and cannot go anywhere else:',
+      `  ${destination}`,
+      'If that is not your own wallet, stop now: do not type sweep. This command cannot check whose it is.',
+      `The refund key ${s.refundKey} pays the network fees, and the rent of any new token accounts at that wallet.`,
+      '',
+    ].join('\n'));
+    if (terminal.ask('Type sweep if that is your own wallet and you want this: ') !== 'sweep') throw new Error('you did not type sweep, so nothing was sent');
+    terminal.show('This can take several minutes.');
+  }
+  const notes = [];
+  const result = await sweepStray({ rpc, setup: s, key }, { agreed: { destination }, notes });
+  process.exitCode = result.left.length === 0 ? 0 : 1;
+  return {
+    ...result,
+    notes,
+    text: () => [
+      result.left.length ? `NOT FINISHED: something could not be moved to ${destination}. See below.` : `DONE: stray tokens go only to ${destination}, and a last check found none left to move.`,
+      ...result.swept.map((a) => `Moved: ${a}`),
+      ...result.left.map(({ account, reason }) => `Left: ${account}: ${reason}`),
+      ...notes.map((x) => `Note: ${x}`),
+    ].join('\n'),
+  };
+}
+
 async function links(options) {
   const anySetup = options.setup || (fs.existsSync(path.join(HOME, 'setups')) && fs.readdirSync(path.join(HOME, 'setups')).length > 0);
   let origin = options.page;
@@ -496,7 +542,7 @@ async function links(options) {
     if (!anySetup) throw new Error('pass your page address with --page https://HOST');
     const { record, s, rpc } = loadSetup(options);
     origin = parsePasskeyCode(record.passkeyCode).origin;
-    const { state } = await checkVault({ rpc, setup: record, expectedHelper: record.helper });
+    const { state } = await checkVault({ rpc, setup: record, expectedHelper: record.helper, expectedRecipient: record.cyclesRecipient });
     const action = { opened: 'confirm', confirmed: 'check' }[state];
     if (action) {
       // Never this kit's RPC (it can hold an API key), program or helper. The page has its own.
@@ -543,7 +589,7 @@ function demo(options) {
 
 // ---------------------------------------------------------------- arguments and output
 
-const NETWORK_FLAGS = ['program-id', 'helper', 'network', 'rpc'];
+const NETWORK_FLAGS = ['program-id', 'helper', 'cycles-recipient', 'network', 'rpc'];
 const COMMANDS = {
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
@@ -551,6 +597,7 @@ const COMMANDS = {
   links: [links, ['setup', 'rpc', 'page']],
   'refund-key': [refundKey, ['setup', 'rpc']],
   close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
+  'sweep-stray': [strays, ['setup', 'rpc', 'key-file'], ['confirm-sweep']],
   demo: [demo, []],
 };
 

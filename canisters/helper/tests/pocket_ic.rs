@@ -604,7 +604,7 @@ fn full_opening_flow_with_real_threshold_ed25519_and_two_rpcs() {
     assert_eq!(query_status(&pic, canister, &parsed.deposit_str()).state, "done");
     let h = query_health(&pic, canister);
     assert_eq!(h.openings_completed, 1);
-    assert_eq!(h.contributions_received_lamports, CYCLES_CONTRIBUTION);
+    // The contribution goes to the cycles recipient, so the helper no longer counts it. It still reports its SOL.
     assert_eq!(h.sol_balance_lamports, Some(51_000_000));
     assert_eq!(h.queue_len, 0);
     assert_eq!(h.done_count, 1);
@@ -828,7 +828,6 @@ fn upgrade_preserves_queued_sent_done_and_parked_states() {
     assert_eq!(query_status(&pic, canister, &s2.deposit_str()).state, "parked");
     let h = query_health(&pic, canister);
     assert_eq!(h.openings_completed, 2);
-    assert_eq!(h.contributions_received_lamports, 2 * CYCLES_CONTRIBUTION);
 
     // Restore RPC B, wait past retry_parked_secs, poke s2 -> wakes up to `queued`!
     cluster.lock().unwrap().get_mut(RPC_B).unwrap().genesis = DEVNET_GENESIS.to_string();

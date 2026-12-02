@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Deterministic release build of the helper canister wasm and its SHA-256 module hash.
-# Requires AGENT_VAULT_PROGRAM_ID to be set to the vault program's base58 address.
+# Requires AGENT_VAULT_PROGRAM_ID to be set to the vault program's base58 address, and
+# AGENT_VAULT_CYCLES_RECIPIENT to the cycles recipient that program was built with.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 crate="$(cd "$here/.." && pwd)"
 cd "$crate"
 
-if [ -z "${AGENT_VAULT_PROGRAM_ID:-}" ]; then
-  echo "error: set AGENT_VAULT_PROGRAM_ID before running scripts/build.sh" >&2
-  exit 1
-fi
+for name in AGENT_VAULT_PROGRAM_ID AGENT_VAULT_CYCLES_RECIPIENT; do
+  if [ -z "${!name:-}" ]; then
+    echo "error: set $name before running scripts/build.sh" >&2
+    exit 1
+  fi
+done
 
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo build --target wasm32-unknown-unknown --release --locked --offline
@@ -32,3 +35,4 @@ printf 'wasm: %s\n' "$wasm"
 printf 'bytes: %s\n' "$size"
 printf 'sha256: %s\n' "$hash"
 printf 'program_id: %s\n' "$AGENT_VAULT_PROGRAM_ID"
+printf 'cycles_recipient: %s\n' "$AGENT_VAULT_CYCLES_RECIPIENT"

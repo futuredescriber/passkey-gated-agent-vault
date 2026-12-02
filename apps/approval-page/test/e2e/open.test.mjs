@@ -13,6 +13,7 @@ import { readKeyFile } from '../../../../packages/kit/src/keys.js';
 import { LocalNetwork, transfer, until } from '../../../../packages/helper-script/test/local-network.mjs';
 import { OLDER, olderSetup } from '../../../../packages/kit/test/sample.mjs';
 import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from '../../../../programs/vault/test/test-recipient.mjs';
 import {
   ORIGIN_A, ORIGIN_B, PORT_A, PROGRAM_ID, PROXY, RPC, S, V,
   confirmAndGo, confirmedVault, copyPasskeys, enrol, env, feeKey, hostOf, link, newDevice, noRequestBeforePrompt, open, ownerPasskey, probe, retries, setup, shot, signCounts, sleep, tamper, teardown, textOf, trusted, waitState,
@@ -36,7 +37,7 @@ const pay = (from, to, amount = X) => net.send([transfer(from.address, to, amoun
 const close = (o, key) => net.send([I.closeToSource({ programId: PROGRAM_ID, authority: key.address, vault: o.s.vault })], net.payer, [key]);
 /** Opens a vault as the helper, naming any creator. The program cannot tell whether that is true. */
 const openAs = (o, creator) =>
-  net.send([I.open({ programId: PROGRAM_ID, helper: helper.address, creator, helperRefund: 5_000n, setup: o.s.bytes }, { check: false })], helper);
+  net.send([I.open({ programId: PROGRAM_ID, helper: helper.address, cyclesRecipient: TEST_RECIPIENT_ADDRESS, creator, helperRefund: 10_000n, setup: o.s.bytes }, { check: false })], helper);
 
 /** A vault whose setup the real kit made, with this device's passkey. */
 async function openedVault({ send = (o) => pay(o.wallet, o.s.deposit), creator = (o) => o.wallet.address, after = async () => {} } = {}) {
@@ -283,7 +284,7 @@ test('links: the page address must be the passkey\'s, and nothing else in a link
   const sent = () => devices[0].requests.filter((r) => hostOf(r) === hostOf(RPC)).length;
   const before = sent();
   for (const extra of [
-    { program: PROGRAM_ID }, { helper: TEST_HELPER_ADDRESS }, { genesis: net.network }, { network: net.network }, { amount: '1' }, { vault: o.s.vault },
+    { program: PROGRAM_ID }, { helper: TEST_HELPER_ADDRESS }, { cyclesRecipient: TEST_RECIPIENT_ADDRESS }, { recipient: TEST_RECIPIENT_ADDRESS }, { genesis: net.network }, { network: net.network }, { amount: '1' }, { vault: o.s.vault },
     { from: null }, { from: '' }, { from: '-1' }, { from: '1.5' }, { from: '01' }, { from: 'x' }, { from: '9007199254740993' },
     { setup: null }, { setup: 'AAAA!' },
   ]) {
@@ -356,6 +357,18 @@ test('[simulated: the page trusts another helper] a vault opened by a different 
     assert.match(await refused(url, 'check-stop'), /opened by another helper/);
   } finally {
     trusted.helper = TEST_HELPER_ADDRESS;
+  }
+  assert.equal(await open(A.page, url), 'ready');
+});
+
+test('[simulated: the page trusts another cycles recipient] a vault opened with a different recipient stops the page before any passkey prompt', async () => {
+  const url = await kitLink(vaults.open, 'confirm');
+  trusted.recipient = net.key('other recipient').address;
+  try {
+    assert.match(await refused(url, 'check-stop'), /opened with another cycles recipient/);
+    assert.deepEqual(await controls(A.page), ['check-reload'], 'there is nothing else to do: no passkey prompt');
+  } finally {
+    trusted.recipient = TEST_RECIPIENT_ADDRESS;
   }
   assert.equal(await open(A.page, url), 'ready');
 });

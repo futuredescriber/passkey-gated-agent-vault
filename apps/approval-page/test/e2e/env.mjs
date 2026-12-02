@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import * as H from '../../../../programs/vault/test/harness.mjs';
 import { RpcEnv, keyFile, sleep } from '../../../../programs/vault/test/rpc-env.mjs';
 import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from '../../../../programs/vault/test/test-recipient.mjs';
 import * as C from '../../site/core.js';
 import * as S from '../../setup/setup-core.js';
 import * as T from '../../site/text.js';
@@ -62,23 +63,27 @@ export function servePage(port) {
 }
 
 /**
- * A file as served: exactly the repository's bytes, except for two values in
+ * A file as served: exactly the repository's bytes, except for three values in
  * config.js. One pins the program to this run's local validator (its genesis
- * hash changes on every reset). The other is the helper: the public TEST
- * helper key, which the program under test was built with. The page has no
- * other way to accept a network or a helper: nothing in a link can.
- * `trusted.helper` can name another helper for a test.
+ * hash changes on every reset). The others are the helper and the cycles
+ * recipient: the public TEST helper key and TEST recipient, which the program
+ * under test was built with. The page has no other way to accept a network, a
+ * helper or a recipient: nothing in a link can. `trusted.helper` and
+ * `trusted.recipient` can name others for a test.
  */
 export const PIN_LINE = "export const PINNED_GENESIS = '11111111111111111111111111111111';";
 export const HELPER_LINE = "export const HELPER = '11111111111111111111111111111111';";
-export const trusted = { helper: TEST_HELPER_ADDRESS };
+export const RECIPIENT_LINE = "export const CYCLES_RECIPIENT = '11111111111111111111111111111111';";
+export const trusted = { helper: TEST_HELPER_ADDRESS, recipient: TEST_RECIPIENT_ADDRESS };
 export function served(file) {
   const bytes = fs.readFileSync(file);
   if (path.basename(file) !== 'config.js') return bytes;
   const s = bytes.toString('utf8');
   assert.equal(s.split(PIN_LINE).length, 2, 'config.js pins the placeholder genesis');
   assert.equal(s.split(HELPER_LINE).length, 2, 'config.js has the placeholder helper');
-  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`).replace(HELPER_LINE, `export const HELPER = '${trusted.helper}';`));
+  assert.equal(s.split(RECIPIENT_LINE).length, 2, 'config.js has the placeholder cycles recipient');
+  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`).replace(HELPER_LINE, `export const HELPER = '${trusted.helper}';`)
+    .replace(RECIPIENT_LINE, `export const CYCLES_RECIPIENT = '${trusted.recipient}';`));
 }
 let localGenesis = null;
 

@@ -32,7 +32,7 @@ use crate::rpc::{
 use crate::setup::parse_setup;
 use crate::state::{
     HealthReport, InitArgs, ItemState, PersistedState, RuntimeState, SavedTx, StatusResponse,
-    VaultItem, NS_PER_SEC,
+    VaultItem, NS_PER_SEC, park_reason,
 };
 use crate::tx::OpenMessage;
 use ic_cdk::api::{canister_cycle_balance, time};
@@ -531,9 +531,6 @@ fn mark_done(address: &str, vault: VaultFact) -> u64 {
                 };
                 if became_done {
                     p.openings_completed = p.openings_completed.saturating_add(1);
-                    p.contributions_received_lamports = p
-                        .contributions_received_lamports
-                        .saturating_add(CYCLES_CONTRIBUTION);
                 }
                 0
             }
@@ -606,10 +603,7 @@ async fn run_item_step(address: &str) -> Result<u64, String> {
         let next_attempts = item.attempts.saturating_add(1);
         let now = now_ns();
         if next_attempts >= limits.max_transactions {
-            let msg = match item.last_send_error {
-                Some(ref e) => format!("the vault did not open after {next_attempts} tries: {e}"),
-                None => format!("the vault did not open after {next_attempts} tries"),
-            };
+            let msg = park_reason(next_attempts, item.last_send_error.as_deref());
             with_persisted_mut(|p| {
                 if let Some(it) = p.items.get_mut(address) {
                     it.state = ItemState::Parked;

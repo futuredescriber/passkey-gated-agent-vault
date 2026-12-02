@@ -13,12 +13,12 @@ import { FakeRpc, account, address } from '../../kit/test/fake-rpc.mjs';
 import { CODE, KEYS, OLDER, fixture, olderSetup } from '../../kit/test/sample.mjs';
 import { mode, tempDir } from '../../kit/test/temp.mjs';
 import { buildTransaction } from '../../kit/src/transaction.js';
-import { BadRequest, Helper } from '../src/helper.js';
+import { BadRequest, Helper, OPEN_FEE } from '../src/helper.js';
 import { serve } from '../src/server.js';
 
 const NETWORK = address('a local network');
 const PROGRAM = address('program');
-const { agent, refundKey, owner, sniper } = KEYS;
+const { agent, refundKey, owner, sniper, recipient } = KEYS;
 const X = V.X;
 
 const keyFile = path.join(tempDir(), 'helper.json');
@@ -27,8 +27,8 @@ const key = readKeyFile(keyFile);
 
 /** One vault's setup, its first transfer, and what is on-chain. */
 function makeItem({ from = owner, amount = X, options = {} } = {}) {
-  const bytes = buildSetup({ network: NETWORK, agent, refundKey, helper: key.address, passkeyCode: CODE, ...options });
-  const s = readSetup({ programId: PROGRAM, helper: key.address, bytes });
+  const bytes = buildSetup({ network: NETWORK, agent, refundKey, helper: key.address, cyclesRecipient: recipient, passkeyCode: CODE, ...options });
+  const s = readSetup({ programId: PROGRAM, helper: key.address, cyclesRecipient: recipient, bytes });
   const f = fixture(s);
   return { s, f, text: V.base64urlEncode(bytes), transactions: amount ? [f.transfer(from, 100, 0n, amount)] : [] };
 }
@@ -77,9 +77,9 @@ class Chain {
 }
 
 /** A helper with a clock the test moves: `step()` runs everything that is due, until nothing is running. */
-function makeHelper(sources, { stateFile = path.join(tempDir(), 'state.json'), limits = {}, log } = {}) {
+function makeHelper(sources, { stateFile = path.join(tempDir(), 'state.json'), limits = {}, log, cyclesRecipient = recipient } = {}) {
   let now = 1_000_000;
-  const helper = new Helper({ rpcs: sources, programId: PROGRAM, network: NETWORK, historyFrom: 0, key, stateFile, limits, now: () => now, log });
+  const helper = new Helper({ rpcs: sources, programId: PROGRAM, network: NETWORK, historyFrom: 0, key, cyclesRecipient, stateFile, limits, now: () => now, log });
   return {
     helper, stateFile,
     state: () => JSON.parse(fs.readFileSync(stateFile, 'utf8')).items,
@@ -340,11 +340,53 @@ test('after five transactions that never land, the item is parked, and a retry i
   const parked = h.helper.status(item.s.deposit);
   assert.equal(parked.state, 'parked');
   assert.match(parked.reason, /did not open after 5 tries/);
-  assert.doesNotMatch(parked.reason, /0x31/);
+  assert.doesNotMatch(parked.reason, /0x31|cycles recipient/);
   await h.step();
   assert.equal((await h.helper.open(item.text)).state, 'queued');
   await h.step();
   assert.equal(new Set(chain.sent).size, 6);
+});
+
+test('the refund is two network fees, and the cycles recipient is fixed: never the helper, and never another', async () => {
+  assert.equal(OPEN_FEE, 10_000n);
+  const chain = new Chain();
+  const make = (cyclesRecipient) => makeHelper([chain.source()], { cyclesRecipient });
+  for (const bad of [null, '', 'x', `${recipient}1`]) assert.throws(() => make(bad), /cycles recipient/, String(bad));
+  assert.throws(() => make(key.address), /cycles recipient cannot be the helper/);
+  // A setup whose agent or refund key is the recipient could never open.
+  const h = makeHelper([chain.source()], { cyclesRecipient: agent });
+  await assert.rejects(h.helper.open(makeItem().text), (e) => e instanceof BadRequest && /cycles recipient cannot also be the agent or the refund key/.test(e.message));
+  // A first sender that is the recipient can never be the creator.
+  const item = makeItem({ from: recipient });
+  const r = await makeHelper([new Chain([item]).source()]).helper.open(item.text);
+  assert.deepEqual([r.state, r.reason], ['none', 'the first sender cannot be the creator, so the vault can never open. Do not send more. There is no refund']);
+});
+
+test('if the program refuses the opening with error 56, the parked item says the cycles recipient is probably wrong', async () => {
+  const item = makeItem();
+  const chain = new Chain([item]);
+  const refusal = 'Transaction simulation failed: Error processing Instruction 0: custom program error: 0x38';
+  const h = makeHelper([chain.source((m, p, next) => (m === 'sendTransaction' ? Promise.reject(new Error(refusal)) : next()))]);
+  await h.helper.open(item.text);
+  for (let i = 0; i < 30; i++) {
+    await h.step();
+    chain.height += 200;
+  }
+  const parked = h.helper.status(item.s.deposit);
+  assert.equal(parked.state, 'parked');
+  assert.match(parked.reason, /did not open after 5 tries\. The vault program refused its accounts \(error 56\): this helper's cyclesRecipient is probably not the one the program was built with/);
+});
+
+test('a state file saved before the cycles recipient is refused, and says why', async () => {
+  const item = makeItem();
+  const chain = new Chain([item]);
+  const h = makeHelper([chain.source()]);
+  await h.helper.open(item.text);
+  const { cyclesRecipient, ...old } = { ...JSON.parse(fs.readFileSync(h.stateFile, 'utf8')), version: 1 };
+  const text = JSON.stringify(old);
+  fs.writeFileSync(h.stateFile, text);
+  assert.throws(() => makeHelper([chain.source()], { stateFile: h.stateFile }), /state file .* was saved by an older helper, from before the cycles recipient\. It was not changed/);
+  assert.equal(fs.readFileSync(h.stateFile, 'utf8'), text);
 });
 
 // ---------------------------------------------------------------- sources, parking and not blocking others
@@ -470,8 +512,11 @@ test('the signed transaction is exactly the client\'s open instruction for a str
     const h = makeHelper([chain.source()]);
     await h.helper.open(item.text);
     await h.step();
-    const instruction = V.instructions.open({ programId: PROGRAM, helper: key.address, creator: owner, helperRefund: 5_000n, setup: item.s.bytes });
-    assert.deepEqual([...instruction.data], [21, ...V.addressBytes(owner), ...V.u64(5_000n), ...item.s.bytes]);
+    const instruction = V.instructions.open({ programId: PROGRAM, helper: key.address, cyclesRecipient: recipient, creator: owner, helperRefund: 10_000n, setup: item.s.bytes });
+    assert.deepEqual([...instruction.data], [21, ...V.addressBytes(owner), ...V.u64(10_000n), ...item.s.bytes]);
+    // The 11th account is the fixed cycles recipient, writable.
+    assert.equal(instruction.accounts.length, 11);
+    assert.deepEqual(instruction.accounts[10], { address: recipient, signer: false, writable: true });
     const { bytes } = buildTransaction({ payer: key, instructions: [instruction], blockhash: address('block 1') });
     assert.deepEqual(chain.sent, [Buffer.from(bytes).toString('base64')]);
   }
@@ -591,7 +636,8 @@ test('a damaged state file, or another helper\'s, stops the helper instead of be
   };
   const bad = {
     empty: '', 'cut short': good.slice(0, -10), 'another program': change((j) => (j.programId = address('x'))), 'another network': change((j) => (j.network = address('x'))),
-    'another helper': change((j) => (j.helper = owner)), 'another version': change((j) => (j.version = 2)), 'no items': change((j) => delete j.items),
+    'another helper': change((j) => (j.helper = owner)), 'another version': change((j) => (j.version = 3)), 'no items': change((j) => delete j.items),
+    'another cycles recipient': change((j) => (j.cyclesRecipient = sniper)), 'no cycles recipient': change((j) => delete j.cyclesRecipient),
     'an unknown state': change((j, i) => (i.state = 'opened')), 'a bad setup': change((j, i) => (i.setup = 'AAAA')),
     'an item under another address': change((j, i) => ((j.items[owner] = i), delete j.items[item.s.deposit])),
     'sent without a transaction': change((j, i) => (i.tx = null)), 'another signature': change((j, i) => (i.tx.signature = address('x') + address('y'))),

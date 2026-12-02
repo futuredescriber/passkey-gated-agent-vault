@@ -185,13 +185,13 @@ test('exit with no link (manual mode: own endpoint and pasted fee key), then swe
   await shot(page, 'swept');
 });
 
-test('the pages are served byte for byte as in the repository, except the pinned genesis and helper of config.js', async () => {
+test('the pages are served byte for byte as in the repository, except the pinned genesis, helper and cycles recipient of config.js', async () => {
   const { siteFiles, SITE, SETUP } = await import('../../scripts/page.mjs');
   for (const [prefix, dir] of [['', SITE], ['setup/', SETUP]]) {
     for (const f of siteFiles(dir)) {
       const got = Buffer.from(await (await fetch(`${ORIGIN_A}/${prefix}${f}`)).arrayBuffer());
       const repo = fs.readFileSync(path.join(dir, f));
-      if (f === 'config.js') assert.equal(got.toString().replace(/(PINNED_GENESIS|HELPER) = '[^']+'/g, "$1 = '11111111111111111111111111111111'"), repo.toString());
+      if (f === 'config.js') assert.equal(got.toString().replace(/(PINNED_GENESIS|HELPER|CYCLES_RECIPIENT) = '[^']+'/g, "$1 = '11111111111111111111111111111111'"), repo.toString());
       else assert.ok(got.equals(repo), `${prefix}${f}`);
     }
   }

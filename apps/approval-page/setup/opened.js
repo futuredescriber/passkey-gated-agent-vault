@@ -10,7 +10,7 @@
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as T from './text.js';
-import { DEPLOYMENTS, HELPER, PROGRAM_ID } from './config.js';
+import { CYCLES_RECIPIENT, DEPLOYMENTS, HELPER, PROGRAM_ID } from './config.js';
 import { checkVault, vaultProblem } from './kit/check.js';
 import { notCreated } from './kit/reads.js';
 import { OlderSetup, readSetup, sol } from './kit/setup-rules.js';
@@ -46,7 +46,7 @@ function overviewLink(link, s) {
 export function readLinkSetup(link) {
   let s;
   try {
-    s = readSetup({ programId: PROGRAM_ID, helper: HELPER, bytes: link.setup });
+    s = readSetup({ programId: PROGRAM_ID, helper: HELPER, cyclesRecipient: CYCLES_RECIPIENT, bytes: link.setup });
   } catch (e) {
     // The kit's own words, too long for `clean`. The end says what to do if money may have been sent.
     if (e instanceof OlderSetup) throw new Stop(`The setup in this link cannot be used: ${e.message}.`, 'bad-link');
@@ -74,7 +74,7 @@ export async function openedVault({ link, rpc, feeKey }, s) {
   const check = async () => {
     const readAt = Date.now();
     return { readAt, ...(await checkVault({
-      rpc: read, setup: { network: s.network, programId: PROGRAM_ID, bytes: s.bytes, historyFrom: link.from }, expectedHelper: HELPER,
+      rpc: read, setup: { network: s.network, programId: PROGRAM_ID, bytes: s.bytes, historyFrom: link.from }, expectedHelper: HELPER, expectedRecipient: CYCLES_RECIPIENT,
     })) };
   };
   const result = await check();
@@ -166,7 +166,7 @@ function turnOn({ rpc, feeKey }, s, check, result) {
     ],
     facts: (state) => [
       programLine(state.program),
-      [`This page read the history itself, through ${T.clean(T.rpcOrigin(rpc.url), 120)}. The helper that opened the vault is the one fixed in this page: ${HELPER}.`],
+      [`This page read the history itself, through ${T.clean(T.rpcOrigin(rpc.url), 120)}. The helper that opened the vault, and the cycles recipient it paid, are the ones fixed in this page: ${HELPER} and ${CYCLES_RECIPIENT}.`],
     ],
     // The setup holds only a hash of the passkey, so its key comes from the signature itself.
     passkeys: (_, { signature, message }) => recoverP256(signature, message)

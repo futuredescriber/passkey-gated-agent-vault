@@ -11,7 +11,7 @@ export const keyAddress = (name) => {
     if (V.isOnCurve(a)) return V.toAddress(a);
   }
 };
-export const KEYS = Object.fromEntries(['agent', 'refundKey', 'helper', 'owner', 'sniper', 'other'].map((n) => [n, keyAddress(n)]));
+export const KEYS = Object.fromEntries(['agent', 'refundKey', 'helper', 'owner', 'sniper', 'other', 'recipient'].map((n) => [n, keyAddress(n)]));
 
 const spki = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'der', type: 'spki' });
 export const PASSKEY = { pubkey: V.compressP256(new Uint8Array(spki)), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
@@ -56,9 +56,10 @@ export function fixture(s) {
     signature: signature(`${s.deposit} ${from} ${slot}`), slot, index: 0, version: 'legacy', succeeded: true, signers: [from], accounts: [from, s.deposit, V.SYSTEM_PROGRAM],
     instructions: [ix(from, amount)], innerInstructions: [], balanceBefore: String(before), balanceAfter: String(before + amount),
   });
-  function opening(slot, held, { by = s.helper, creator = KEYS.owner } = {}) {
-    const open = V.instructions.open({ programId: s.programId, helper: by, creator, helperRefund: 5_000n, setup: s.bytes }, { check: false });
-    const accounts = open.accounts.map((a) => a.address);
+  /** The opening, as the helper sends it. `recipient: null` leaves out its 11th account, as the program before the fee recipient did. */
+  function opening(slot, held, { by = s.helper, creator = KEYS.owner, recipient = s.cyclesRecipient } = {}) {
+    const open = V.instructions.open({ programId: s.programId, helper: by, cyclesRecipient: recipient ?? KEYS.other, creator, helperRefund: 10_000n, setup: s.bytes }, { check: false });
+    const accounts = open.accounts.map((a) => a.address).slice(0, recipient === null ? 10 : 11);
     return {
       signature: signature(`${s.deposit} open ${slot}`), slot, index: 0, version: 'legacy', succeeded: true, signers: [by], accounts: [...accounts, s.programId],
       instructions: [{ program: s.programId, accounts, data: V.hexEncode(open.data) }],

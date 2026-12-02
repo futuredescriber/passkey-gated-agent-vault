@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
 import { FINALIZED, checkNetwork, getAccounts, getRent, isCount } from './rpc.js';
-import { WAIT, readSetup, rule, signingAddress, sol } from './setup-rules.js';
+import { OlderSetup, WAIT, readSetup, recipientAddress, refuseOlder, rule, signingAddress, sol } from './setup-rules.js';
 
 export * from './setup-rules.js';
 
@@ -73,12 +73,12 @@ export function parsePasskeyCode(code) {
 // ---------------------------------------------------------------- building and checking
 
 /** Builds a setup's bytes with a fresh salt. Everything that decides who controls the vault must be given. */
-export function buildSetup({ network, agent, refundKey, helper, passkeyCode, ...options }) {
+export function buildSetup({ network, agent, refundKey, helper, cyclesRecipient, passkeyCode, ...options }) {
   const unknown = Object.keys(options).filter((k) => !(k in DEFAULTS));
   if (unknown.length) throw new Error(`unknown setting: ${unknown.join(', ')}`);
   const set = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
-  const addresses = [signingAddress(agent, 'the agent key'), signingAddress(refundKey, 'the refund key'), signingAddress(helper, 'the helper')];
-  rule(new Set(addresses).size === 3, 'the agent, the refund key and the helper must all be different');
+  const addresses = [signingAddress(agent, 'the agent key'), signingAddress(refundKey, 'the refund key'), signingAddress(helper, 'the helper'), recipientAddress(cyclesRecipient)];
+  rule(new Set(addresses).size === 4, 'the agent, the refund key, the helper and the cycles recipient must all be different');
   const config = I.encodeConfig({
     network: V.addressBytes(network),
     proposer: agent,
@@ -111,6 +111,8 @@ export function describeSetup(s, passkey) {
     `  Network (genesis hash): ${s.network}`,
     `  Vault program: ${s.programId}`,
     `  Helper, the only key that can open the vault: ${s.helper}`,
+    `  Cycles recipient, paid ${sol(V.CYCLES_CONTRIBUTION)} when the vault opens: ${s.cyclesRecipient}`,
+    '    It must be the address the vault program was built with. If it is not, the vault cannot open.',
     `  Agent key, which can propose trades and carry out the ones you approve: ${s.agent}`,
     `  Agent's starting money for fees: ${sol(s.agentFee)}`,
     '  Source wallet: whichever wallet sends first. The vault can pay it only after you confirm it with your passkey.',
@@ -196,12 +198,15 @@ export async function checkBeforeDeposit(rpc, s) {
 
 // ---------------------------------------------------------------- the saved file
 
-const FORMAT = 'agent-vault setup, version 1';
-const FIELDS = ['format', 'network', 'programId', 'helper', 'historyFrom', 'setup', 'passkeyCode'];
+const FORMAT = 'agent-vault setup, version 2';
+const FIELDS = ['format', 'network', 'programId', 'helper', 'cyclesRecipient', 'historyFrom', 'setup', 'passkeyCode'];
+/** Version 1 named no cycles recipient: the program paid its contribution to the helper. */
+const VERSION_1 = 'agent-vault setup, version 1';
+const BEFORE_RECIPIENT = 'this setup was saved before setups named the cycles recipient, by a version whose vault program paid it to the helper. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again';
 
 /** A setup as it is saved. It is private until the vault opens: anyone who knows it can send money first. */
-export const recordText = ({ network, programId, helper, historyFrom, bytes, passkeyCode }) =>
-  `${JSON.stringify({ format: FORMAT, network, programId, helper, historyFrom, setup: V.base64urlEncode(bytes), passkeyCode }, null, 2)}\n`;
+export const recordText = ({ network, programId, helper, cyclesRecipient, historyFrom, bytes, passkeyCode }) =>
+  `${JSON.stringify({ format: FORMAT, network, programId, helper, cyclesRecipient, historyFrom, setup: V.base64urlEncode(bytes), passkeyCode }, null, 2)}\n`;
 
 /** Reads a saved setup and checks all of it again. */
 export function parseRecord(text) {
@@ -211,14 +216,20 @@ export function parseRecord(text) {
   } catch {
     r = null;
   }
+  if (r?.format === VERSION_1) {
+    // The backup-wallet version's warning comes first, so that nothing else hides it.
+    if (typeof r.setup === 'string' && /^[A-Za-z0-9_-]*$/.test(r.setup)) refuseOlder(V.base64urlDecode(r.setup));
+    throw new OlderSetup(BEFORE_RECIPIENT);
+  }
   if (r === null || typeof r !== 'object' || r.format !== FORMAT || Object.keys(r).sort().join() !== [...FIELDS].sort().join()) {
     throw new Error('this is not a saved setup');
   }
   if (!isCount(r.historyFrom) || typeof r.setup !== 'string') throw new Error('the saved setup is damaged');
   const bytes = V.base64urlDecode(r.setup);
   if (V.base64urlEncode(bytes) !== r.setup) throw new Error('the saved setup is damaged');
-  const s = readSetup({ programId: r.programId, helper: r.helper, bytes });
+  const s = readSetup({ programId: r.programId, helper: r.helper, cyclesRecipient: r.cyclesRecipient, bytes });
+  rule(r.helper !== r.cyclesRecipient, 'the cycles recipient cannot also be the helper');
   const passkey = parsePasskeyCode(r.passkeyCode);
   if (s.network !== r.network || !I.slotMatches(s.config.passkeys[0], passkey)) throw new Error('the saved setup contradicts itself');
-  return { network: r.network, programId: r.programId, helper: r.helper, historyFrom: r.historyFrom, bytes, passkeyCode: r.passkeyCode };
+  return { network: r.network, programId: r.programId, helper: r.helper, cyclesRecipient: r.cyclesRecipient, historyFrom: r.historyFrom, bytes, passkeyCode: r.passkeyCode };
 }

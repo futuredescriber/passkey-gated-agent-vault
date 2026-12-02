@@ -31,7 +31,6 @@ type HealthReport = record {
   cycles_floor : nat;
   below_cycles_floor : bool;
   sol_balance_lamports : opt nat64;
-  contributions_received_lamports : nat64;
   openings_completed : nat64;
   queue_len : nat32;
   queued_count : nat32;

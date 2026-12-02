@@ -53,9 +53,10 @@ authenticator against a local validator. See `REAL_DEVICE_CHECKLIST.md`.
 - `test/unit/` (Node only) and `test/e2e/` (real browser, local validator).
 
 `config.js` also fixes the helper (`HELPER`) that must have signed a vault's
-opening. The placeholder is the System Program, which can never sign. The
-tests serve it replaced by the public TEST helper key, and `tools/pin.mjs`
-refuses to pin that key.
+opening, and the cycles recipient (`CYCLES_RECIPIENT`) that the opening must
+name. The placeholder for both is the System Program. The tests serve them
+replaced by the public TEST helper key and TEST recipient, and
+`tools/pin.mjs` refuses to pin either.
 
 `config.js` holds a test placeholder program id and pins it to one network
 (`PINNED_GENESIS`): passkey messages are built only for an endpoint of that

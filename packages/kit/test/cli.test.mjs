@@ -22,7 +22,7 @@ const BIN = path.resolve(import.meta.dirname, '../bin/agent-vault.mjs');
 const PROGRAM = address('program');
 const NETWORK = address('a local network');
 const DATA = V.programDataAddress(PROGRAM);
-const { agent, refundKey, helper, owner } = KEYS;
+const { agent, refundKey, helper, owner, recipient } = KEYS;
 const SOL_ONLY = /Send SOL only\. Any other token sent to this address gets stuck\./;
 const SEND = /Send 0\.06 test SOL, once, from your own wallet\. Add more only after the checks pass\./;
 const WARNING = 'Withdrawals only go back to this wallet. Use one you control and have backed up, not an exchange or a wallet the agent can access.';
@@ -83,7 +83,7 @@ function run(args, { env = {}, pty, input } = {}) {
 }
 
 const home = () => ({ AGENT_VAULT_HOME: tempDir(), AGENT_VAULT_TEST: '1' });
-const common = (n) => ['--program-id', PROGRAM, '--helper', helper, '--network', NETWORK, '--rpc', n.rpc];
+const common = (n) => ['--program-id', PROGRAM, '--helper', helper, '--cycles-recipient', recipient, '--network', NETWORK, '--rpc', n.rpc];
 const setupArgs = (n, copy, more = []) => ['setup', '--agent-pubkey', agent, '--passkey-code', CODE, '--copy', copy, ...common(n), ...more];
 /** The flag for --json that says nothing was sent. At a terminal, the owner types SAYS instead. */
 const STATED = '--i-have-not-sent-anything';
@@ -485,20 +485,22 @@ test('setup: no address, and no files, if anything is missing or wrong', async (
   };
   const copy = tempDir();
   const full = setupArgs(n, copy, ['--unattended']);
-  for (const [flag, reason] of [['--agent-pubkey', /agent/], ['--passkey-code', /passkey/], ['--program-id', /program-id/], ['--helper', /helper/], ['--network', /network/], ['--rpc', /rpc/], ['--copy', /copy/]]) {
+  for (const [flag, reason] of [['--agent-pubkey', /agent/], ['--passkey-code', /passkey/], ['--program-id', /program-id/], ['--helper', /helper/], ['--cycles-recipient', /cycles-recipient/], ['--network', /network/], ['--rpc', /rpc/], ['--copy', /copy/]]) {
     const i = full.indexOf(flag);
     await bad([...full.slice(0, i), ...full.slice(i + 2)], reason);
   }
   const replace = (flag, value) => full.map((a, i) => (full[i - 1] === flag ? value : a));
   await bad(replace('--agent-pubkey', helper), /different/);
+  for (const same of [helper, agent]) await bad(replace('--cycles-recipient', same), /the agent, the refund key, the helper and the cycles recipient must all be different/);
+  await bad(replace('--cycles-recipient', 'x'), /cycles recipient is not a Solana address/);
   await bad(replace('--network', 'devnet'), /another network/);
   await bad(replace('--network', '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'), /never on mainnet/);
   await bad(replace('--rpc', 'http://rpc.example.invalid'), /local/);
   await bad(replace('--copy', path.join(copy, 'missing', 'x.json')), /folder/);
   await bad([...full, '--per-trade-cap', '250000001', '--day-cap', '250000001'], /per-trade/);
-  // At 20,000 lamports a byte, 4,640,000 is the largest fee that leaves nothing (setup.test.mjs).
+  // At 20,000 lamports a byte, 2,640,000 is the largest fee that leaves nothing (setup.test.mjs).
   n.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 20_000;
-  await bad([...full, '--agent-fee', '4640000'], /nothing/);
+  await bad([...full, '--agent-fee', '2640000'], /nothing/);
   delete n.fake.getMinimumBalanceForRentExemption;
   await bad([...full, '--agent-fee', '0.005'], /whole number/);
   await bad([...full, '--token', V.WSOL_MINT], /token/);
@@ -513,9 +515,13 @@ test('setup: values can come from the config file, and nothing else fills them i
   const env = home();
   const file = path.join(env.AGENT_VAULT_HOME, 'config.json');
   const args = ['setup', '--agent-pubkey', agent, '--passkey-code', CODE, '--copy', tempDir(), '--unattended', '--json'];
-  fs.writeFileSync(file, JSON.stringify({ programId: PROGRAM, helper, network: NETWORK, rpc: n.rpc }), { mode: 0o600 });
+  fs.writeFileSync(file, JSON.stringify({ programId: PROGRAM, helper, cyclesRecipient: recipient, network: NETWORK, rpc: n.rpc }), { mode: 0o600 });
   const r = await run(args, { env });
   assert.equal(r.code, 0, r.out);
+  assert.equal(JSON.parse(fs.readFileSync(r.json().setupFile, 'utf8')).cyclesRecipient, recipient);
+  // Without it in either place, nothing is saved.
+  fs.writeFileSync(file, JSON.stringify({ programId: PROGRAM, helper, network: NETWORK, rpc: n.rpc }), { mode: 0o600 });
+  assert.match((await run(args, { env })).json().error, /--cycles-recipient is missing.*cyclesRecipient in .*config\.json/);
   for (const [text, reason] of [['{', /config/], ['{"programID":"x"}', /programID/], ['{"rpc":7}', /rpc/]]) {
     fs.writeFileSync(file, text);
     assert.match((await run(args, { env })).json().error, reason);
@@ -790,6 +796,70 @@ test('close: a vault that cannot be closed is refused before the key is read or 
       assert.deepEqual([watch.reads(), v.n.fake.count('sendTransaction')], [false, 0], String(reason));
       assertNoSecret(r.out + r.err, v.keyFile, String(reason));
     }
+  }
+});
+
+test('sweep-stray asks first, then moves stray tokens only to the source wallet', async () => {
+  const v = await strictVault();
+  const { s, keyFile, env, command, files } = v;
+  const before = files();
+  const fresh = (options) => {
+    const chain = v.chain(options);
+    const at = [chain.token(address('junk'), 7n, { owner: s.deposit }), chain.token(V.WSOL_MINT, 1_000_000n, { owner: s.vault })];
+    return { chain, at };
+  };
+  for (const more of [[], ['--json']]) {
+    const { chain, at } = fresh();
+    const r = await command('sweep-stray', more, { pty: [['Type sweep', 'sweep']] });
+    assert.equal(r.code, 0, r.out + r.err);
+    const question = r.err.indexOf('Type sweep');
+    for (const part of [s.deposit, s.vault, owner, 'cannot go anywhere else', 'If that is not your own wallet, stop now']) {
+      const where = r.err.indexOf(part);
+      assert.ok(where >= 0 && where < question, part);
+    }
+    assert.deepEqual(new Set(chain.sent.filter((x) => x.startsWith('sweepStray'))), new Set(at.map((a) => `sweepStray ${a} close`)));
+    if (more.length) assert.deepEqual(new Set(r.json().swept), new Set(at));
+    else assert.match(r.out, new RegExp(`DONE.*${owner}`, 's'));
+    assertNoSecret(r.out + r.err + JSON.stringify(chain.calls), keyFile, 'sweep-stray');
+  }
+  for (const answer of ['', 'yes', 'Sweep', 'close']) {
+    const { chain } = fresh();
+    const r = await command('sweep-stray', ['--json'], { pty: [['Type sweep', answer]] });
+    assert.equal(r.code, 1, JSON.stringify(answer));
+    assert.deepEqual([chain.count('sendTransaction'), chain.count('getLatestBlockhash')], [0, 0], JSON.stringify(answer));
+  }
+  // A token that cannot move: exit code 1, with its reason.
+  const stuck = fresh();
+  stuck.chain.frozen.add(stuck.at[0]);
+  const left = await command('sweep-stray', ['--confirm-sweep']);
+  assert.equal(left.code, 1);
+  assert.match(left.out, new RegExp(`NOT FINISHED.*Left: ${stuck.at[0]}: .*transfer hook`, 's'));
+  // --confirm-sweep needs AGENT_VAULT_TEST=1, before anything is read.
+  const { chain } = fresh();
+  const watch = watchKeys();
+  for (const value of [undefined, '0']) {
+    const rest = { AGENT_VAULT_HOME: env.AGENT_VAULT_HOME, ...watch.env, ...(value === undefined ? {} : { AGENT_VAULT_TEST: value }) };
+    const r = await command('sweep-stray', ['--confirm-sweep', '--json'], { env: rest });
+    assert.match(r.json().error, /--confirm-sweep works only in tests/);
+  }
+  // No terminal: nothing is read from standard input.
+  const r = await command('sweep-stray', [], { input: 'sweep\n', env: { ...env, ...watch.env } });
+  assert.match(r.out + r.err, /terminal/);
+  assert.deepEqual([chain.calls.length, watch.reads()], [0, false]);
+  assert.deepEqual(files(), before);
+});
+
+test('sweep-stray before the source wallet is confirmed: the tokens stay, and nothing is asked, read or sent', async () => {
+  const v = await strictVault();
+  for (const how of [{ pty: [] }, { test: true }]) {
+    const chain = v.chain({ confirmed: false });
+    chain.token(address('junk'), 7n, { owner: v.s.deposit });
+    const watch = watchKeys();
+    const r = await v.command('sweep-stray', ['--json', ...(how.test ? ['--confirm-sweep'] : [])], { ...how, env: { ...v.env, ...watch.env } });
+    assert.equal(r.code, 1);
+    assert.match(r.json().error, /not confirmed yet, so tokens sent to its addresses stay where they are until the vault is turned on/);
+    assert.doesNotMatch(r.err, /Type sweep/);
+    assert.deepEqual([watch.reads(), chain.count('sendTransaction')], [false, 0]);
   }
 });
 

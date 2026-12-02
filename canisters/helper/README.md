@@ -18,12 +18,18 @@ There are no admin calls.
 |---|---|---|
 | `poke_open(setup: blob)` | update | Validates `setup` against the compiled vault program id before any RPC call, checks finalized history across every configured RPC provider, and queues the vault if every provider agrees on a valid first sender |
 | `status(address: text)` | query | Returns `{ address, state, reason }` (`none`, `queued`, `sent`, `done`, `parked`, `busy`) |
-| `health()` | query | Reports cycles balance, cycles floor, helper SOL balance, contributions received, completed openings, queue counts, helper address, compiled program id, network and daily opening count |
+| `health()` | query | Reports cycles balance, cycles floor, helper SOL balance, completed openings, queue counts, helper address, compiled program id, network and daily opening count |
 
 ## Security boundaries
 
-- **Program id fixed at compile time:** every build requires
-  `AGENT_VAULT_PROGRAM_ID` (base58 32-byte address) and fails without it.
+- **Program id and cycles recipient fixed at compile time:** every build
+  requires `AGENT_VAULT_PROGRAM_ID` and `AGENT_VAULT_CYCLES_RECIPIENT` (base58
+  32-byte addresses) and fails without either. `open` names the recipient as
+  its 11th account, and the program pays it the 0.003 SOL cycles contribution;
+  the helper's refund is 10,000 lamports, two network fees. The recipient is
+  never accepted as a creator, agent or refund key. If the program refuses
+  `open` with error 56, a parked item says the recipient is probably not the
+  one the program was built with.
 - **Open-only signing:** threshold Ed25519 signing (`sign_with_schnorr`) accepts
   only an `OpenMessage` whose private bytes can be constructed solely as a
   single-instruction tag-21 `open` transaction for the compiled program id. The
@@ -43,7 +49,8 @@ There are no admin calls.
   from that version are refused with the kit's warning. This version reads
   only 2,272-byte vault accounts, and treats any other size, such as the
   7,062 bytes of an earlier program version, as a vault that does not
-  match.
+  match. State from before the cycles recipient (version 1) is refused on
+  upgrade as well, as is state saved with another recipient.
 - **Abuse & cycles protection:** bad inputs are rejected before RPC outcalls;
   live rent (`getMinimumBalanceForRentExemption`) is verified before queuing;
   calls per minute, per-address cooldown, concurrent checks, queue size (500)
@@ -77,11 +84,14 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
    byte-for-byte comparison of `open` instruction and signed transaction bytes
    against `packages/vault-client` and `packages/kit`, and the same setup and
    vault checks as the kit). Like every build, they need
-   `AGENT_VAULT_PROGRAM_ID`, and fail without it:
+   `AGENT_VAULT_PROGRAM_ID` and `AGENT_VAULT_CYCLES_RECIPIENT`, and fail
+   without either. The public TEST recipient here is for local tests only: a
+   deployed helper must use the recipient its vault program was built with:
 
    ```bash
    cd canisters/helper
    AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+     AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
      cargo test --test pure_vectors --locked
    ```
 
@@ -90,6 +100,7 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
 
    ```bash
    AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+     AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
      ./scripts/build.sh
    ```
 
@@ -98,6 +109,7 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
 
    ```bash
    AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+     AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
      POCKET_IC_BIN="$HOME/.local/bin/pocket-ic" \
      cargo test --test pocket_ic --locked -- --test-threads=1
    ```

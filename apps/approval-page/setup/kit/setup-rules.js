@@ -38,6 +38,22 @@ export function signingAddress(address, name) {
   return address;
 }
 
+/**
+ * The address that `open` pays the cycles contribution to, fixed in the
+ * program when it is built. It need not sign: it can be a program's address.
+ */
+export function recipientAddress(address) {
+  if (typeof address !== 'string' || address === '') throw new Error('the cycles recipient is missing');
+  let bytes;
+  try {
+    bytes = V.addressBytes(address);
+  } catch {
+    throw new Error('the cycles recipient is not a Solana address');
+  }
+  rule(V.toAddress(bytes) === address, 'the cycles recipient is not written the usual way (check for typing mistakes)');
+  return address;
+}
+
 /** The older version made this setup, with a backup wallet. Never take this to mean that nothing was sent to it. */
 export class OlderSetup extends Error {}
 const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again';
@@ -51,14 +67,20 @@ function isOlder(bytes) {
   }
 }
 
+/** Throws OlderSetup if the older backup-wallet version made these bytes. */
+export function refuseOlder(bytes) {
+  if (isOlder(bytes)) throw new OlderSetup(OLDER);
+}
+
 /**
  * Checks these exact bytes against every rule the program has, then works out
  * their addresses. Throws, saying why, if the vault could never open.
  */
-export function readSetup({ programId, helper, bytes }) {
-  if (isOlder(bytes)) throw new OlderSetup(OLDER); // first, so that nothing else hides it
+export function readSetup({ programId, helper, cyclesRecipient, bytes }) {
+  refuseOlder(bytes); // first, so that nothing else hides it
   V.addressBytes(programId);
   signingAddress(helper, 'the helper');
+  recipientAddress(cyclesRecipient);
   const { config: encoded, agentFee } = I.decodeSetup(bytes); // the setup's shape, as the program checks it
   const config = I.decodeConfig(encoded);
   const [sleeve] = config.sleeves;
@@ -77,18 +99,19 @@ export function readSetup({ programId, helper, bytes }) {
   signingAddress(config.proposer, 'the agent key');
   signingAddress(config.recovery, 'the refund key');
   rule(config.proposer !== helper && config.recovery !== helper, 'the helper cannot also be the agent or the refund key');
+  rule(config.proposer !== cyclesRecipient && config.recovery !== cyclesRecipient, 'the cycles recipient cannot also be the agent or the refund key');
 
   const [vault, vaultBump] = V.setupVaultAddress(programId, bytes);
   const [deposit] = V.intakeAddress(programId, bytes);
   const [sleeveAddress, sleeveBump] = V.sleeveAddress(programId, vault, 0);
   return {
-    programId, helper, bytes, config, agentFee, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
+    programId, helper, cyclesRecipient, bytes, config, agentFee, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
     network: V.toAddress(config.network), agent: config.proposer, refundKey: config.recovery,
   };
 }
 
 /** Addresses that can never be the creator (program: `open`). */
-export const forbiddenCreators = (s) => [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, s.refundKey, s.agent, s.helper];
+export const forbiddenCreators = (s) => [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, s.refundKey, s.agent, s.helper, s.cyclesRecipient];
 
 /** Lamports as an exact amount of SOL. */
 export function sol(lamports) {

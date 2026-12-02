@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as V from '../../vault-client/src/index.js';
 import { readKeyFile } from '../../kit/src/keys.js';
+import { OPEN_FEE } from '../src/helper.js';
 import { LocalNetwork, assignToSystem, sleep, transfer, until } from './local-network.mjs';
 
 const I = V.instructions;
@@ -31,7 +32,7 @@ const sweepIn = (o) => net.send([I.sweepIn({ programId: net.program, setup: o.s.
 /** What a first transfer of `amount` leaves in the vault. */
 async function wrapped(amount, s) {
   const rent = async (size) => BigInt(await net.rpc('getMinimumBalanceForRentExemption', [size]));
-  return amount - (await rent(V.VAULT_LEN)) - (await rent(165)) - s.agentFee - 5_000n - V.CYCLES_CONTRIBUTION;
+  return amount - (await rent(V.VAULT_LEN)) - (await rent(165)) - s.agentFee - OPEN_FEE - V.CYCLES_CONTRIBUTION;
 }
 /** The old `refund` (tag 22), with its old accounts. The program must refuse it. */
 const oldRefund = ({ s }) => ({
@@ -175,6 +176,7 @@ test('three openings at once', async () => {
   const helper = await net.startHelper();
   const owners = await Promise.all([0, 1, 2].map(() => net.owner()));
   const before = await net.lamports(net.helper);
+  const recipientBefore = await net.lamports(net.recipient);
   await Promise.all(owners.map((o) => pay(o.wallet, o.s.deposit)));
   const checked = await Promise.all(owners.map((o) => net.status(o, 'opened', { helper })));
   for (const [i, o] of owners.entries()) {
@@ -182,7 +184,9 @@ test('three openings at once', async () => {
     await net.openedOnce(o.s, o.wallet.address);
     assert.equal(await net.tokens(o.wsol), await wrapped(X, o.s));
   }
-  assert.equal(await net.lamports(net.helper), before + 3n * V.CYCLES_CONTRIBUTION);
+  // The helper gets only its refund, less the fee it paid. The contribution goes to the cycles recipient.
+  assert.equal(await net.lamports(net.helper), before + 3n * (OPEN_FEE - 5_000n));
+  assert.equal(await net.lamports(net.recipient), recipientBefore + 3n * V.CYCLES_CONTRIBUTION);
 });
 
 test('a transfer of X after opening, and its sweep, do not turn the check into "stop"', async () => {
@@ -269,6 +273,60 @@ async function lostPasskey(options) {
 }
 /** Every transaction that listed this vault, confirmed, oldest first. */
 const vaultTransactions = async (s) => (await net.rpc('getSignaturesForAddress', [s.vault, { commitment: 'confirmed' }])).map((e) => e.signature).reverse();
+
+test('sweep-stray: tokens sent to the deposit address and to the vault address go to the source wallet, only once it is confirmed', { timeout: 900_000 }, async () => {
+  const [spl, t22, frozen] = [await newMint(V.TOKEN_PROGRAM), await newMint(V.TOKEN_2022_PROGRAM), await newMint(V.TOKEN_PROGRAM)];
+  const helper = await net.startHelper();
+  const { owner, checked } = await openedOwner(helper);
+  const { s, wallet, home } = owner;
+  /** A stray associated token account of `who`, as anyone can make one. */
+  const stray = async (who, mint, tokenProgram, amount) => {
+    await net.send([I.createTokenAccountIdempotent({ payer: net.payer.address, owner: who, mint, tokenProgram })], net.payer);
+    const account = V.associatedTokenAddress(who, mint, tokenProgram);
+    if (amount) await mintTo(tokenProgram, mint, account, amount);
+    return account;
+  };
+  const atDeposit = await stray(s.deposit, spl, V.TOKEN_PROGRAM, 700n);
+  const atVault = await stray(s.vault, t22, V.TOKEN_2022_PROGRAM, 900n);
+  const empty = await stray(s.vault, spl, V.TOKEN_PROGRAM, 0n);
+  const bad = await stray(s.deposit, frozen, V.TOKEN_PROGRAM, 3n);
+  await net.send([token(V.TOKEN_PROGRAM, [at(bad, 'w'), at(frozen), at(net.payer.address, 's')], V.u8(10))], net.payer);
+  await net.finalized(await net.send([transfer(net.payer.address, s.refundKey, 20_000_000n)], net.payer));
+
+  // Before the source wallet is confirmed, the tokens stay where they are, and nothing is sent.
+  const early = await net.kitResult(home, ['sweep-stray', '--confirm-sweep']);
+  assert.equal(early.code, 1, early.output);
+  assert.match(early.answer.error, /not confirmed yet, so tokens sent to its addresses stay where they are until the vault is turned on/);
+  assert.deepEqual([await net.tokens(atDeposit), await net.tokens(atVault)], [700n, 900n]);
+
+  await net.send(await net.decide(owner, checked.creator, 'confirm'), net.payer);
+  await net.status(owner, 'confirmed');
+  await helper.kill();
+  const closing = [atDeposit, atVault, empty];
+  const rents = (await Promise.all(closing.map((a) => net.lamports(a)))).reduce((a, b) => a + b, 0n);
+  const [source, key, vaultBefore] = [await net.lamports(wallet.address), await net.lamports(s.refundKey), await net.account(s.vault)];
+
+  const { code, answer, output } = await net.kitResult(home, ['sweep-stray', '--confirm-sweep']);
+  assert.equal(code, 1, output);
+  assert.equal(answer.destination, wallet.address);
+  assert.deepEqual(new Set(answer.swept), new Set(closing), output);
+  assert.deepEqual(answer.left.map((x) => x.account), [bad]);
+  assert.match(answer.left[0].reason, /did not go through.*transfer hook/);
+  const [toSpl, toT22] = [V.associatedTokenAddress(wallet.address, spl), V.associatedTokenAddress(wallet.address, t22, V.TOKEN_2022_PROGRAM)];
+  assert.deepEqual([await net.tokens(toSpl), await net.tokens(toT22)], [700n, 900n]);
+  for (const account of closing) assert.equal(await net.account(account), null, account);
+  assert.equal(await net.tokens(bad), 3n);
+  assert.equal(await net.account(V.associatedTokenAddress(wallet.address, frozen)), null, 'no rent was spent on the frozen token');
+  // The source wallet gets the rent of every closed account. The refund key paid three fees and the two new accounts.
+  assert.equal(await net.lamports(wallet.address), source + rents);
+  assert.equal(await net.lamports(s.refundKey), key - 3n * 5_000n - (await net.lamports(toSpl)) - (await net.lamports(toT22)));
+  assert.deepEqual(await net.account(s.vault), vaultBefore, 'the vault account is unchanged');
+
+  // Again: only the frozen token is left, and nothing else is sent.
+  const again = await net.kitResult(home, ['sweep-stray', '--confirm-sweep']);
+  assert.deepEqual([again.code, again.answer.swept, again.answer.left.map((x) => x.account)], [1, [], [bad]], again.output);
+  assert.equal(await net.lamports(wallet.address), source + rents);
+});
 
 test('strict vault survives a lost passkey', { timeout: 600_000 }, async () => {
   const [spl, t22] = [await newMint(V.TOKEN_PROGRAM), await newMint(V.TOKEN_2022_PROGRAM)];

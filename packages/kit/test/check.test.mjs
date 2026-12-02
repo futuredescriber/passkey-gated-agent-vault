@@ -12,10 +12,10 @@ import { CODE, KEYS, OLDER, fixture, olderSetup } from './sample.mjs';
 const { vault: AT, sleeve: SLEEVE_AT, passkey: PASSKEY_AT } = V.OFFSETS;
 const NETWORK = address('a local network');
 const PROGRAM = address('program');
-const { agent, refundKey, helper, owner, sniper, other } = KEYS;
-const bytes = buildSetup({ network: NETWORK, agent, refundKey, helper, passkeyCode: CODE, tokens: [address('token')] });
-const setup = { network: NETWORK, programId: PROGRAM, helper, historyFrom: 0, bytes, passkeyCode: CODE };
-const s = readSetup({ programId: PROGRAM, helper, bytes });
+const { agent, refundKey, helper, owner, sniper, other, recipient } = KEYS;
+const bytes = buildSetup({ network: NETWORK, agent, refundKey, helper, cyclesRecipient: recipient, passkeyCode: CODE, tokens: [address('token')] });
+const setup = { network: NETWORK, programId: PROGRAM, helper, cyclesRecipient: recipient, historyFrom: 0, bytes, passkeyCode: CODE };
+const s = readSetup({ programId: PROGRAM, helper, cyclesRecipient: recipient, bytes });
 const X = V.X;
 const NOW = 1_800_000_000;
 
@@ -23,12 +23,12 @@ const { vaultData, ix, transfer, opening } = fixture(s);
 const first = transfer(owner, 100, 0n, X);
 
 /** Checks a vault with this account data (none: not opened) and this history. */
-async function check({ data, owner: program = PROGRAM, transactions = [opening(105, X), first], expectedHelper = helper, override, setup: use = setup, time = NOW, accounts = {} } = {}) {
+async function check({ data, owner: program = PROGRAM, transactions = [opening(105, X), first], expectedHelper = helper, expectedRecipient = recipient, override, setup: use = setup, time = NOW, accounts = {} } = {}) {
   const fake = new FakeRpc({
     depositAddress: s.deposit, transactions, genesis: NETWORK, override, time,
     accounts: { ...(data ? { [s.vault]: account(program, data) } : {}), ...accounts },
   });
-  return checkVault({ rpc: fake.rpc, setup: use, expectedHelper });
+  return checkVault({ rpc: fake.rpc, setup: use, expectedHelper, expectedRecipient });
 }
 const stop = async (options, reason, label = '') => {
   const r = await check(options);
@@ -91,7 +91,19 @@ test('stop: the wrong creator, helper or history', async () => {
   await stop({ transactions: again }, /taken out/);
   for (const confirmed of [false, true]) await stop({ data: vaultData({ confirmed }), transactions: [...again, opening(105, X)] }, /taken out.*yet the vault is open/);
   // Nothing can open these, so waiting would never end.
-  for (const bad of [refundKey, agent, helper]) await stop({ transactions: [transfer(bad, 100, 0n, X)] }, /cannot be the creator/);
+  for (const bad of [refundKey, agent, helper, recipient]) await stop({ transactions: [transfer(bad, 100, 0n, X)] }, /cannot be the creator/);
+});
+
+test('stop: a vault opened with another cycles recipient, or with none', async () => {
+  // The program refuses any other recipient, so this means another program, or the wrong recipient here.
+  for (const confirmed of [false, true]) {
+    await stop({ data: vaultData({ confirmed }), transactions: [first, opening(105, X, { recipient: other })] }, /another cycles recipient.*check the cycles recipient/);
+    await stop({ data: vaultData({ confirmed }), expectedRecipient: other }, /another cycles recipient/);
+    await stop({ data: vaultData({ confirmed }), transactions: [first, opening(105, X, { recipient: null })] }, /another cycles recipient/);
+  }
+  await stop({ expectedRecipient: null }, /cycles recipient is missing/);
+  await stop({ expectedRecipient: 'x' }, /cycles recipient is not a Solana address/);
+  for (const bad of [agent, refundKey]) await stop({ data: vaultData(), expectedRecipient: bad }, /cycles recipient cannot also be the agent or the refund key/);
 });
 
 test('stop: the wrong network, program or setup', async () => {
@@ -281,6 +293,7 @@ test('stuck deposits are described honestly', async () => {
       [`${name}: not the first sender`]: { data: vaultData({ ...options, creator: sniper }), ...bySniper },
       [`${name}: not the creator in the opening`]: { data: vaultData({ ...options, creator: sniper }) },
       [`${name}: opened by another helper`]: { data, transactions: [first, opening(105, X, { by: other })] },
+      [`${name}: opened with another cycles recipient`]: { data, transactions: [first, opening(105, X, { recipient: other })] },
       [`${name}: no transfer counts as the first`]: { data, ...tooSmall },
       [`${name}: money was taken out`]: { data, ...emptied },
       [`${name}: another program's vault`]: { data, owner: other },

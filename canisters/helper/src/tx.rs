@@ -88,6 +88,8 @@ pub fn build_open_instruction(
         AccountMeta { address: SYSTEM_PROGRAM, signer: false, writable: false },
         AccountMeta { address: token_program(), signer: false, writable: false },
         AccountMeta { address: ata_program(), signer: false, writable: false },
+        // The 11th: the fixed recipient of the cycles contribution, as the program was built.
+        AccountMeta { address: COMPILED_CYCLES_RECIPIENT, signer: false, writable: true },
     ];
     let mut data = Vec::with_capacity(1 + 32 + 8 + setup.raw.len());
     data.push(TAG_OPEN);

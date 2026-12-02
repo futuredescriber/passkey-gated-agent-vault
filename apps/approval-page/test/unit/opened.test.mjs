@@ -21,7 +21,7 @@ import { VECTORS } from '../../../../packages/kit/test/vectors.mjs';
 const NETWORK = address('a local network');
 const PROGRAM = address('program');
 // Two tokens, so the length is not a multiple of 3: then some other text decodes to the same bytes.
-const bytes = buildSetup({ network: NETWORK, agent: KEYS.agent, refundKey: KEYS.refundKey, helper: KEYS.helper, passkeyCode: CODE, tokens: [address('token'), address('another token')] });
+const bytes = buildSetup({ network: NETWORK, agent: KEYS.agent, refundKey: KEYS.refundKey, helper: KEYS.helper, cyclesRecipient: KEYS.recipient, passkeyCode: CODE, tokens: [address('token'), address('another token')] });
 const setup = V.base64urlEncode(bytes);
 
 const parse = (params) => T.parseLink('', `#${new URLSearchParams(params)}`, S.ACTIONS);
@@ -94,13 +94,13 @@ test('[page copy] the history reader gives the same results over RPC', async () 
 });
 
 test('[page copy] the vault check works on the page\'s own client', async () => {
-  const s = readSetup({ programId: PROGRAM, helper: KEYS.helper, bytes });
+  const s = readSetup({ programId: PROGRAM, helper: KEYS.helper, cyclesRecipient: KEYS.recipient, bytes });
   const { vaultData, transfer, opening } = fixture(s);
   const check = (data, over = {}) => checkVault({
     rpc: new FakeRpc({
       depositAddress: s.deposit, transactions: [opening(105, V.X), transfer(KEYS.owner, 100, 0n, V.X)], genesis: NETWORK, accounts: { [s.vault]: account(PROGRAM, data) },
     }).rpc,
-    setup: { network: NETWORK, programId: PROGRAM, bytes, historyFrom: 0 }, expectedHelper: KEYS.helper, ...over,
+    setup: { network: NETWORK, programId: PROGRAM, bytes, historyFrom: 0 }, expectedHelper: KEYS.helper, expectedRecipient: KEYS.recipient, ...over,
   });
   assert.deepEqual([(await check(vaultData())).state, (await check(vaultData())).creator], ['opened', KEYS.owner]);
   assert.equal((await check(vaultData({ confirmed: true }))).state, 'confirmed');
@@ -108,6 +108,10 @@ test('[page copy] the vault check works on the page\'s own client', async () => 
   assert.deepEqual([closed.state, closed.exits], ['confirmed', [{ state: 'active', destination: KEYS.owner, deadline: null }]]);
   assert.equal((await check(vaultData({ creator: KEYS.sniper }))).state, 'stop');
   assert.equal((await check(vaultData(), { expectedHelper: KEYS.other })).state, 'stop');
+  // Opened with another cycles recipient: stop, before the page offers any passkey prompt.
+  const other = await check(vaultData(), { expectedRecipient: KEYS.other });
+  assert.equal(other.state, 'stop');
+  assert.match(other.reasons.join(), /another cycles recipient/);
 });
 
 // ---------------------------------------------------------------- the key behind a passkey signature

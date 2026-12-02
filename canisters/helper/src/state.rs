@@ -6,7 +6,8 @@ use candid::CandidType;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const STATE_VERSION: u32 = 1;
+/// Version 1 counted contributions paid to the helper, and named no cycles recipient.
+pub const STATE_VERSION: u32 = 2;
 pub const NS_PER_SEC: u64 = 1_000_000_000;
 pub const NS_PER_MIN: u64 = 60 * NS_PER_SEC;
 pub const NS_PER_DAY: u64 = 86_400 * NS_PER_SEC;
@@ -112,7 +113,6 @@ pub struct HealthReport {
     pub cycles_floor: u128,
     pub below_cycles_floor: bool,
     pub sol_balance_lamports: Option<u64>,
-    pub contributions_received_lamports: u64,
     pub openings_completed: u64,
     pub queue_len: u32,
     pub queued_count: u32,
@@ -130,6 +130,7 @@ pub struct HealthReport {
 pub struct PersistedState {
     pub version: u32,
     pub program_id: String,
+    pub cycles_recipient: String,
     pub network: String,
     pub rpc_urls: Vec<String>,
     pub history_from: u64,
@@ -137,7 +138,6 @@ pub struct PersistedState {
     pub limits: LimitsConfig,
     pub helper_pubkey: Option<[u8; 32]>,
     pub sol_balance_lamports: Option<u64>,
-    pub contributions_received_lamports: u64,
     pub openings_completed: u64,
     pub items: BTreeMap<String, VaultItem>,
     pub next_seq: u64,
@@ -185,6 +185,7 @@ impl PersistedState {
         Ok(Self {
             version: STATE_VERSION,
             program_id: COMPILED_PROGRAM_ID_STR.to_string(),
+            cycles_recipient: COMPILED_CYCLES_RECIPIENT_STR.to_string(),
             network: args.network,
             rpc_urls: args.rpc_urls,
             history_from: args.history_from,
@@ -192,7 +193,6 @@ impl PersistedState {
             limits,
             helper_pubkey: None,
             sol_balance_lamports: None,
-            contributions_received_lamports: 0,
             openings_completed: 0,
             items: BTreeMap::new(),
             next_seq: 0,
@@ -210,6 +210,9 @@ impl PersistedState {
         }
         if self.program_id != COMPILED_PROGRAM_ID_STR {
             return Err("persisted state belongs to another vault program".to_string());
+        }
+        if self.cycles_recipient != COMPILED_CYCLES_RECIPIENT_STR {
+            return Err("persisted state belongs to another cycles recipient".to_string());
         }
         Ok(())
     }
@@ -311,7 +314,6 @@ impl PersistedState {
             cycles_floor: self.limits.cycles_floor,
             below_cycles_floor: cycles < self.limits.cycles_floor,
             sol_balance_lamports: self.sol_balance_lamports,
-            contributions_received_lamports: self.contributions_received_lamports,
             openings_completed: self.openings_completed,
             queue_len: queued + sent,
             queued_count: queued,
@@ -325,4 +327,19 @@ impl PersistedState {
             max_openings_per_day: self.limits.max_openings_per_day,
         }
     }
+}
+
+/// The reason given when an item is parked after `attempts` transactions that
+/// never opened the vault. If the program refused the accounts of `open`
+/// (error 56, `WrongSetupAccount`), the likely cause is that this helper was
+/// built with another cycles recipient than the program.
+pub fn park_reason(attempts: u32, last_send_error: Option<&str>) -> String {
+    let mut msg = match last_send_error {
+        Some(e) => format!("the vault did not open after {attempts} tries: {e}"),
+        None => format!("the vault did not open after {attempts} tries"),
+    };
+    if last_send_error.is_some_and(|e| e.contains("custom program error: 0x38")) {
+        msg.push_str(". The vault program refused its accounts (error 56): this helper's cycles recipient (AGENT_VAULT_CYCLES_RECIPIENT) is probably not the one the program was built with");
+    }
+    msg
 }

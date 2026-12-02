@@ -236,7 +236,7 @@ test('a stranger\'s Assign before the opening: the real program opens the vault,
     await step(103, [open], [], { feePayer: ctx.helper });
     const opened = beforeOpening({ depositAddress: D, transactions: history, program: PROGRAM_ID, vault: ctx.vault, setup: V.hexEncode(ctx.setup) });
     assert.equal(firstSender({ depositAddress: D, transactions: opened.transactions, minimum: X }).creator, ctx.creator.address);
-    const s = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup });
+    const s = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: H.RECIPIENT, bytes: ctx.setup });
     assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), s), null);
   }
 });

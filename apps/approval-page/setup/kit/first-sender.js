@@ -32,8 +32,9 @@ const SYSTEM_INSTRUCTIONS = {
   '0c000000': { sets: 0 }, // UpgradeNonceAccount
   '0d000000': { from: 1, to: 0, sets: 0 }, // CreateAccountAllowPrefund
 };
-/** `open`'s instruction number, and where the setup starts in its data (hex characters). */
+/** `open`'s instruction number, and where the setup starts in its data (hex characters). Its 11th account is the cycles recipient. */
 const OPEN = '15';
+const OPEN_RECIPIENT = 10;
 const OPEN_CREATOR = 2;
 const OPEN_SETUP = 2 + 64 + 16;
 const MAX_U64 = 2n ** 64n - 1n;
@@ -186,8 +187,8 @@ export function firstSender({ depositAddress, transactions, minimum } = {}) {
 /**
  * For an opened vault: finds the one successful top-level `open` of exactly
  * this program, vault, deposit address and setup (its bytes in lowercase
- * hex). Returns its signature, slot, helper and the creator it named (hex),
- * and the transactions before it. Returns null if the opening cannot be
+ * hex). Returns its signature, slot, helper, cycles recipient (null if it
+ * names none) and the creator it named (hex), and the transactions before it. Returns null if the opening cannot be
  * found, is not the only one, or cannot be placed, or if the balance just
  * before it does not match. All of those mean "unknown".
  */
@@ -211,6 +212,7 @@ export function beforeOpening({ depositAddress, transactions, program, vault, se
       signature: r.tx.signature,
       slot: r.tx.slot,
       helper: i.accounts[0],
+      recipient: i.accounts[OPEN_RECIPIENT] ?? null,
       creator: i.data.slice(OPEN_CREATOR, OPEN_CREATOR + 64),
       transactions: earlier.map((e) => e.tx),
     };

@@ -15,6 +15,7 @@ node $kit agent-key        # where the agent runs: makes its key, prints the pub
 node $kit links --page https://HOST     # where to make your passkey
 node $kit setup --agent-pubkey ADDRESS --passkey-code CODE --token MINT
 node $kit status           # after sending
+node $kit sweep-stray      # once confirmed: tokens sent to the deposit or vault address
 ```
 
 **Send only once.** A transfer can take a few minutes to become final and
@@ -24,11 +25,16 @@ a transfer proves nothing.
 `node $kit help` lists every option. Every command takes `--json`, except
 `refund-key`, which refuses it. `status` exits with code 2 if the state is
 `stop`. `close` exits with code 0 only if the vault is closed and nothing is
-left. Any error exits with code 1.
+left, and `sweep-stray` only if nothing is left. Any error exits with code 1.
 
 Files are kept in `~/.config/agent-vault/devnet` (or `AGENT_VAULT_HOME`),
 which must be private (0700). Its `config.json` (0600) can hold `programId`,
-`helper`, `network` (`devnet` or a genesis hash), `rpc` and `helperUrl`.
+`helper`, `cyclesRecipient`, `network` (`devnet` or a genesis hash), `rpc`
+and `helperUrl`. `cyclesRecipient` (or `--cycles-recipient`) must be the
+address the vault program was built with: `open` pays it 0.003 SOL of the
+first transfer. It is saved in each setup, and can never be the creator, the
+agent, the refund key or the helper. A setup saved before setups named it is
+refused, with what to do.
 Whatever is in neither that file nor an option is an error. Nothing falls
 back to a test key.
 
@@ -98,6 +104,17 @@ back to a test key.
   scrollback. Closing can only pay the wallet shown. If that is not your
   own wallet, never use the key.
 - **`close`** is only for a confirmed vault. See "Closing a vault" below.
+- **`sweep-stray`** (`[--setup FILE] [--key-file FILE]`) moves tokens that
+  were sent to a confirmed vault's deposit address or to the vault's own
+  address to its source wallet, and closes those accounts so their rent goes
+  there too. The program pays only the source wallet, so the refund key only
+  pays the fees and the rent of the wallet's new token accounts. Before the
+  source wallet is confirmed it sends nothing. You type `sweep` at the
+  terminal; `--confirm-sweep` skips that, for tests only (`AGENT_VAULT_TEST=1`).
+  It keeps no progress file, so run it again after any problem. An account
+  that cannot be closed has its tokens moved without closing it, and an empty
+  one is only noted. Some tokens can never move, such as ones with a transfer
+  hook or that cannot be transferred at all.
 - **`demo`** runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
   the real pages with a virtual passkey, from a new passkey to an approved
@@ -107,9 +124,9 @@ back to a test key.
   Rust. The first time, it installs the page's test packages and downloads
   its own headless browser.
 
-**Send SOL only. Any other token sent to the deposit address gets stuck, and
-so does any token sent to the vault's own address.** No sweep and no `close`
-moves it.
+**Send SOL only.** Tokens sent to the deposit address, or to the vault's own
+address, stay there until the vault is confirmed. Then `sweep-stray` can move
+most of them to the source wallet, never anywhere else.
 
 ## Closing a vault
 
@@ -222,8 +239,9 @@ checks that:
 - the RPC is on the setup's network, and the program is there and can run;
 - neither the vault nor the deposit address has ever been used, not even by
   a transfer that is not final yet;
-- at today's rent, with the helper's full refund, a first transfer of X
-  leaves something to wrap, and the agent's fee money can create its account;
+- at today's rent, with the helper's full refund and the 0.003 SOL cycles
+  contribution, a first transfer of X leaves something to wrap, and the
+  agent's fee money can create its account;
 - the RPC keeps history from now on.
 
 If any of this cannot be checked, no address is shown. The checks look for
@@ -240,7 +258,7 @@ out, and `setup` says so before you decide. List tokens with `--token`.
 
 ## The check (`checkVault`)
 
-`checkVault({ rpc, setup, expectedHelper })` returns `state`, `creator`,
+`checkVault({ rpc, setup, expectedHelper, expectedRecipient })` returns `state`, `creator`,
 `deposit`, `reasons`, `otherSenders`, `exits` and `firstSender`. `setup` is a
 saved setup: `{ network, programId, bytes, historyFrom }`.
 
@@ -259,7 +277,10 @@ It checks that the program owns the vault. Every byte of the account must
 match the setup, except what normal use changes. The account must be 2,272
 bytes: any other size, such as the 7,062 bytes of an earlier version, is
 `stop`. The creator must be the
-first sender, and the expected helper must have signed the opening. Only a
+first sender, and the expected helper must have signed the opening, which
+must name the expected cycles recipient. If it names another, the state is
+`stop`, and it says the recipient is wrong (the program refuses such an
+opening with error 56, unless it was built with that recipient). Only a
 confirmed vault can be paid out or closed, and only to its creator. `exits`
 shows a closed vault's exit: its state (`active`), its destination and its
 deadline (always `null`, because it takes effect at once). Any other exit is

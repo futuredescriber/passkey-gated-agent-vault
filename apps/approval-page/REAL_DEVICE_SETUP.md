@@ -38,13 +38,14 @@ deploy a second copy and run
 cd apps/approval-page
 node tools/pin.mjs --program-id "$(solana-keygen pubkey /tmp/devnet-vault-program.json)" \
   --genesis EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG \
-  --helper "$AGENT_VAULT_HELPER"    # devnet's genesis hash, and the helper the program was built with
+  --helper "$AGENT_VAULT_HELPER" \
+  --cycles-recipient "$AGENT_VAULT_CYCLES_RECIPIENT"    # devnet's genesis hash, and the helper and recipient the program was built with
 ```
 
-This edits `site/config.js` (the program id, its one network and the helper),
-makes the copies in `setup/` again, and writes both hash lists. It refuses
-the public TEST helper key. With the wrong helper, the page refuses every
-vault. Record the printed hashes with the test results. Never commit this
+This edits `site/config.js` (the program id, its one network, the helper and
+the cycles recipient), makes the copies in `setup/` again, and writes both
+hash lists. It refuses the public TEST helper key and TEST recipient. With
+the wrong helper or recipient, the page refuses every vault. Record the printed hashes with the test results. Never commit this
 pin: the end-to-end tests run with the placeholders.
 
 An opened vault's reserve is always wrapped SOL. To test a trade, create a

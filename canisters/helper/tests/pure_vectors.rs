@@ -305,6 +305,7 @@ const setup = V.hexDecode('{setup_hex}');
 const ix = V.instructions.open({{
   programId: '{program_b58}',
   helper: '{helper_b58}',
+  cyclesRecipient: '{recipient_b58}',
   creator: '{creator_b58}',
   helperRefund: {open_fee}n,
   setup,
@@ -318,6 +319,7 @@ process.stdout.write(JSON.stringify({{
             helper_b58 = encode_address(&helper),
             setup_hex = hex_encode(&setup),
             program_b58 = COMPILED_PROGRAM_ID_STR,
+            recipient_b58 = COMPILED_CYCLES_RECIPIENT_STR,
             creator_b58 = encode_address(&creator),
             open_fee = OPEN_FEE,
             blockhash_b58 = encode_address(&blockhash),
@@ -445,6 +447,11 @@ fn old_setups_and_bad_refund_keys_are_refused_as_the_kit_refuses_them() {
         s.extend_from_slice(&good[AT_DEST_COUNT + 1..]);
         s
     };
+    let with_agent = |key: &[u8; 32]| {
+        let mut s = good.clone();
+        s[32..96].copy_from_slice(&[*key, *key].concat());
+        s
+    };
     let third = ed25519_dalek::SigningKey::from_bytes(&[0x33; 32]).verifying_key().to_bytes();
     let off_curve = setup_vault_address(&COMPILED_PROGRAM_ID, &[1; 32]).unwrap().0;
     let mut not_accepted = good.clone();
@@ -468,16 +475,18 @@ fn old_setups_and_bad_refund_keys_are_refused_as_the_kit_refuses_them() {
         ("the single destination was not accepted", not_accepted, Some("single destination")),
         ("an origin hash of zeros", with_zero_hash(AT_DEST_COUNT - 64), Some("must not be zero")),
         ("a passkey hash of zeros", with_zero_hash(AT_DEST_COUNT - 32), Some("must not be zero")),
+        ("the cycles recipient as refund key", with_key(&COMPILED_CYCLES_RECIPIENT), Some("cycles recipient cannot also be the agent or the refund key")),
+        ("the cycles recipient as agent", with_agent(&COMPILED_CYCLES_RECIPIENT), Some("cycles recipient cannot also be the agent or the refund key")),
     ];
     let js = node(
         r#"
 import fs from 'node:fs';
 import * as V from './packages/vault-client/src/index.js';
 import { readSetup } from './packages/kit/src/setup-rules.js';
-const { programId, helper, setups } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const { programId, helper, cyclesRecipient, setups } = JSON.parse(fs.readFileSync(0, 'utf8'));
 process.stdout.write(JSON.stringify(setups.map((hex) => {
   try {
-    return { refundKey: readSetup({ programId, helper, bytes: V.hexDecode(hex) }).refundKey };
+    return { refundKey: readSetup({ programId, helper, cyclesRecipient, bytes: V.hexDecode(hex) }).refundKey };
   } catch (e) {
     return { error: e.message };
   }
@@ -486,6 +495,7 @@ process.stdout.write(JSON.stringify(setups.map((hex) => {
         &serde_json::json!({
             "programId": COMPILED_PROGRAM_ID_STR,
             "helper": encode_address(&sample.helper),
+            "cyclesRecipient": COMPILED_CYCLES_RECIPIENT_STR,
             "setups": cases.iter().map(|(_, s, _)| hex_encode(s)).collect::<Vec<_>>(),
         }),
     );
@@ -692,8 +702,8 @@ import fs from 'node:fs';
 import * as V from './packages/vault-client/src/index.js';
 import { vaultProblem } from './packages/kit/src/check.js';
 import { readSetup } from './packages/kit/src/setup-rules.js';
-const { programId, helper, setup, vaults, flipped } = JSON.parse(fs.readFileSync(0, 'utf8'));
-const s = readSetup({ programId, helper, bytes: V.hexDecode(setup) });
+const { programId, helper, cyclesRecipient, setup, vaults, flipped } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const s = readSetup({ programId, helper, cyclesRecipient, bytes: V.hexDecode(setup) });
 const ok = (data) => vaultProblem(data, s) === null;
 // Each valid vault with every byte flipped in turn: one character per byte.
 const flips = flipped.map((hex) => {
@@ -709,6 +719,7 @@ process.stdout.write(JSON.stringify({ cases: vaults.map((hex) => ok(V.hexDecode(
         &serde_json::json!({
             "programId": COMPILED_PROGRAM_ID_STR,
             "helper": encode_address(&sample.helper),
+            "cyclesRecipient": COMPILED_CYCLES_RECIPIENT_STR,
             "setup": hex_encode(&sample.setup),
             "vaults": cases.iter().map(|(_, d, _)| hex_encode(d)).collect::<Vec<_>>(),
             "flipped": states.iter().map(|state| hex_encode(&vault(state))).collect::<Vec<_>>(),
@@ -865,4 +876,57 @@ fn candid_interface_matches_helper_did() {
         !generated.contains("transform_http_response"),
         "hidden transform query must not appear in public candid interface"
     );
+}
+
+#[test]
+fn the_cycles_recipient_is_fixed_at_build_time_and_can_never_be_the_creator_or_the_helper() {
+    use agent_vault_helper_canister::state::{park_reason, InitArgs, PersistedState, STATE_VERSION};
+    use agent_vault_helper_canister::tx::build_open_instruction;
+    let sample = strict_sample();
+    let parsed = parse_setup(&sample.setup, &COMPILED_PROGRAM_ID, &sample.helper).unwrap();
+    // Every forbidden creator, the recipient included: eight, as in the kit and the program.
+    let forbidden = parsed.forbidden_creators();
+    assert_eq!(forbidden.len(), 8);
+    assert_eq!(forbidden[7], COMPILED_CYCLES_RECIPIENT);
+    assert!(build_open_instruction(&parsed, COMPILED_CYCLES_RECIPIENT, OPEN_FEE).is_err());
+    // The 11th account of `open` is the recipient, writable, and the refund is two network fees.
+    let ix = build_open_instruction(&parsed, [0x33; 32], OPEN_FEE).unwrap();
+    assert_eq!(ix.accounts.len(), 11);
+    assert_eq!(ix.accounts[10].address, COMPILED_CYCLES_RECIPIENT);
+    assert!(ix.accounts[10].writable && !ix.accounts[10].signer);
+    assert_eq!((OPEN_FEE, CYCLES_CONTRIBUTION), (10_000, 3_000_000));
+    assert_eq!(ix.data[33..41], 10_000u64.to_le_bytes());
+    // A helper key equal to the recipient is refused (only possible if the recipient were a key).
+    let e = parse_setup(&sample.setup, &COMPILED_PROGRAM_ID, &COMPILED_CYCLES_RECIPIENT).unwrap_err();
+    assert!(e.contains("cannot sign") || e.contains("cycles recipient cannot be the helper"), "{e}");
+
+    // Error 56 when the vault never opened: the reason names the recipient. Other errors do not.
+    let wrong = park_reason(5, Some("Transaction simulation failed: Error processing Instruction 0: custom program error: 0x38"));
+    assert!(wrong.contains("did not open after 5 tries") && wrong.contains("cycles recipient"), "{wrong}");
+    for other in [park_reason(5, None), park_reason(5, Some("custom program error: 0x31"))] {
+        assert!(!other.contains("cycles recipient"), "{other}");
+    }
+
+    // State saved before the recipient (version 1), or for another one, is refused after an upgrade.
+    let mut state = PersistedState::from_init(InitArgs {
+        network: DEVNET_GENESIS.to_string(),
+        rpc_urls: vec!["https://rpc.example".to_string()],
+        history_from: 0,
+        key_name: "dfx_test_key".to_string(),
+        limits: None,
+    })
+    .unwrap();
+    assert_eq!((state.version, state.cycles_recipient.as_str()), (STATE_VERSION, COMPILED_CYCLES_RECIPIENT_STR));
+    assert_eq!(STATE_VERSION, 2);
+    state.validate_after_upgrade().unwrap();
+    state.version = 1;
+    assert!(state.validate_after_upgrade().is_err());
+    state.version = STATE_VERSION;
+    state.cycles_recipient = SYSTEM_PROGRAM_STR.to_string();
+    assert!(state.validate_after_upgrade().unwrap_err().contains("cycles recipient"));
+    // The health report still shows the SOL balance, and no longer counts contributions.
+    state.sol_balance_lamports = Some(7);
+    let health = serde_json::to_value(state.health(0)).unwrap();
+    assert_eq!(health["sol_balance_lamports"], 7);
+    assert!(health.get("contributions_received_lamports").is_none());
 }

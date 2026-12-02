@@ -33,13 +33,21 @@ import * as V from '../../vault-client/src/index.js';
 import { vaultProblem } from '../../kit/src/check.js';
 import { readFirstSender } from '../../kit/src/history.js';
 import { FINALIZED, WrongNetwork, checkNetwork, getAccounts, isCount, notCreated, plain } from '../../kit/src/rpc.js';
-import { OlderSetup, forbiddenCreators, readSetup } from '../../kit/src/setup.js';
+import { OlderSetup, forbiddenCreators, readSetup, recipientAddress } from '../../kit/src/setup.js';
 import { privateDir, readPrivate, writeAtomic } from '../../kit/src/store.js';
 import { buildTransaction, getBlockhash, sendBytes } from '../../kit/src/transaction.js';
 
-/** The refund the helper asks for: the network fee of its one signature. Below the program's cap. */
-export const OPEN_FEE = 5_000n;
-const VERSION = 1;
+/**
+ * The refund the helper asks for: two network fees of its one signature, its
+ * own and one more for a transaction that fails, which still costs a fee. The
+ * cycles contribution no longer comes to the helper, so without that a
+ * failure would slowly drain it. Below the program's cap.
+ */
+export const OPEN_FEE = 10_000n;
+/** Version 1 named no cycles recipient: the program paid its contribution to the helper. */
+const VERSION = 2;
+/** The program's error when an account of `open` is not the setup's or the build's. The helper's only guess is the recipient. */
+const WRONG_ACCOUNT = /custom program error: 0x38\b/;
 const MAX_SETUP_TEXT = 2_000;
 
 const LIMITS = {
@@ -81,13 +89,17 @@ export class Helper {
   /**
    * `rpcs` are functions as `createRpc` returns them, and all must agree.
    * `historyFrom` is a slot from before anyone could have used the program.
-   * Throws if the saved state is damaged or belongs to another helper.
+   * `cyclesRecipient` is the address the program was built with, which `open`
+   * pays the cycles contribution to. Throws if the saved state is damaged or
+   * belongs to another helper.
    */
-  constructor({ rpcs, programId, network, historyFrom, key, stateFile, limits = {}, now = Date.now, log = () => {} }) {
+  constructor({ rpcs, programId, network, historyFrom, key, cyclesRecipient, stateFile, limits = {}, now = Date.now, log = () => {} }) {
     if (!Array.isArray(rpcs) || rpcs.length === 0) throw new Error('the helper needs at least one RPC source');
     if (!isCount(historyFrom)) throw new Error('historyFrom must be a slot');
     for (const a of [programId, network]) V.addressBytes(a);
-    Object.assign(this, { rpcs, programId, network, historyFrom, key, stateFile, now, log, limits: { ...LIMITS, ...limits } });
+    recipientAddress(cyclesRecipient);
+    if (cyclesRecipient === key.address) throw new Error('the cycles recipient cannot be the helper');
+    Object.assign(this, { rpcs, programId, network, historyFrom, key, cyclesRecipient, stateFile, now, log, limits: { ...LIMITS, ...limits } });
     privateDir(path.dirname(stateFile));
     if (fs.existsSync(stateFile)) this.#items = this.#load(readPrivate(stateFile));
     else this.#save({});
@@ -130,7 +142,7 @@ export class Helper {
     try {
       const bytes = V.base64urlDecode(text);
       if (V.base64urlEncode(bytes) !== text) throw new Error('it is not base64url');
-      s = readSetup({ programId: this.programId, helper: this.key.address, bytes });
+      s = readSetup({ programId: this.programId, helper: this.key.address, cyclesRecipient: this.cyclesRecipient, bytes });
     } catch (e) {
       throw new BadRequest(e instanceof OlderSetup ? e.message : plain(e.message)); // our own fixed text, too long for `plain`
     }
@@ -299,7 +311,10 @@ export class Helper {
     const attempts = item.attempts + 1;
     if (attempts >= this.limits.maxTransactions) {
       if (time.sendError) this.log(`${address}: last send error: ${time.sendError}`);
-      return this.#park(address, `the vault did not open after ${attempts} tries`, { attempts, tx: null });
+      const wrong = WRONG_ACCOUNT.test(time.sendError ?? '')
+        ? ". The vault program refused its accounts (error 56): this helper's cyclesRecipient is probably not the one the program was built with"
+        : '';
+      return this.#park(address, `the vault did not open after ${attempts} tries${wrong}`, { attempts, tx: null });
     }
     this.#update(address, { state: 'queued', attempts, tx: null });
     return this.limits.pollMs;
@@ -322,7 +337,9 @@ export class Helper {
     if (lastValidBlockHeight - Math.min(...ends) > 300) throw new Retry('the RPC sources are too far apart');
     // Each try uses the next source's blockhash, so one bad source cannot use up every try.
     const { blockhash } = hashes[item.attempts % hashes.length];
-    const open = V.instructions.open({ programId: s.programId, helper: this.key.address, creator: facts.creator, helperRefund: OPEN_FEE, setup: s.bytes });
+    const open = V.instructions.open({
+      programId: s.programId, helper: this.key.address, cyclesRecipient: this.cyclesRecipient, creator: facts.creator, helperRefund: OPEN_FEE, setup: s.bytes,
+    });
     const { bytes, signature } = buildTransaction({ payer: this.key, instructions: [open], blockhash });
     const tx = { bytes: Buffer.from(bytes).toString('base64'), signature, lastValidBlockHeight };
     this.#update(address, { state: 'sent', tx });
@@ -378,14 +395,15 @@ export class Helper {
     this.#timing.delete(address);
   }
   #save(items) {
-    const { programId, network } = this;
-    writeAtomic(this.stateFile, `${JSON.stringify({ version: VERSION, programId, network, helper: this.key.address, items }, null, 1)}\n`);
+    const { programId, network, cyclesRecipient } = this;
+    writeAtomic(this.stateFile, `${JSON.stringify({ version: VERSION, programId, network, helper: this.key.address, cyclesRecipient, items }, null, 1)}\n`);
     this.#items = items;
   }
 
   #load(text) {
+    const safely = "It was not changed. Starting without it is safe only once every RPC source's finalized block height is past any earlier transaction's last valid block height and a fresh finalized check shows no vault";
     const need = (ok) => {
-      if (!ok) throw new Error(`the state file ${this.stateFile} is damaged, or belongs to another helper, program or network. It was not changed. Starting without it is safe only once every RPC source's finalized block height is past any earlier transaction's last valid block height and a fresh finalized check shows no vault`);
+      if (!ok) throw new Error(`the state file ${this.stateFile} is damaged, or belongs to another helper, program, network or cycles recipient. ${safely}`);
     };
     let saved;
     try {
@@ -393,7 +411,9 @@ export class Helper {
     } catch {
       need(false);
     }
+    if (saved?.version === 1) throw new Error(`the state file ${this.stateFile} was saved by an older helper, from before the cycles recipient. ${safely}`);
     need(saved?.version === VERSION && saved.programId === this.programId && saved.network === this.network && saved.helper === this.key.address);
+    need(saved.cyclesRecipient === this.cyclesRecipient);
     need(saved.items !== null && typeof saved.items === 'object');
     for (const [address, item] of Object.entries(saved.items)) {
       const { state, setup, creator, first, attempts, tx, reason } = item ?? {};
