@@ -2,11 +2,13 @@
 
 An AI trading agent needs a key to trade, and a key that can trade can
 usually also withdraw: this Solana vault lets an agent propose and execute
-trades, but only the owner's passkey can approve them.
+trades, but only the owner's passkey can approve them, and the agent cannot
+withdraw.
 
 **Pre-release, unaudited, local-only prototype.** It has been tested only on
-local networks and in simulators, nothing is deployed, and no adapter for a
-specific agent exists yet. **Do not use it with real money.** This code was
+local networks and in simulators, nothing is deployed, no adapter for a
+specific agent exists yet, and outside the tests no tool proposes or
+executes trades yet. **Do not use it with real money.** This code was
 written with AI assistance, directed by its owner, and has not been
 independently audited.
 
@@ -34,6 +36,9 @@ the tests below, which is not proof):
 
 **What it does not stop:**
 
+- Whoever holds the program's upgrade authority changing its rules. The
+  program is not locked, so every point above holds only while nobody
+  upgrades it.
 - Bugs in the Solana runtime, the secp256r1 precompile or validator
   consensus; bugs or upgrades in the programs it calls (System, SPL Token,
   Token-2022, associated-token-account); and faults of the Internet Computer
@@ -59,10 +64,11 @@ the tests below, which is not proof):
 | Fueler prototype: host tests, PocketIC, and transaction vectors in LiteSVM | 25, 40 and 6 |
 | Pages: unit tests, and end-to-end in headless Chromium with a local validator | 172, and 72 |
 
-The local-validator tests and the script helper's end-to-end suite were not
-run again for this release-hygiene change (no program or helper code
-changed); [Status](docs/STATUS.md) has their last results and everything not
-yet tested.
+Not run again for this release-hygiene change: the local-validator tests,
+the script helper's end-to-end suite (last run in full, 25 of 25, on
+`b1bfb30`, before later helper and kit fixes) and the mainnet-fork tests.
+[Status](docs/STATUS.md) has their last results and everything not yet
+tested.
 
 ## Read next
 

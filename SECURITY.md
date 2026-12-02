@@ -9,8 +9,9 @@ money from it.
 
 Please report a vulnerability privately through GitHub's private
 vulnerability reporting: on this repository's **Security** tab, choose
-**Report a vulnerability**. Do not open a public issue, pull request or
-discussion for it.
+**Report a vulnerability**. The repository is private for now; private
+reporting is to be turned on when it is made public. Do not open a public
+issue, pull request or discussion for it.
 
 A useful report says which part and which commit it concerns, what an
 attacker needs (keys, accounts, a dishonest page, helper or RPC), the steps
@@ -20,7 +21,8 @@ and no response time is promised.
 
 ## Scope
 
-In scope, at the latest commit of the default branch:
+In scope, at the latest commit of the default branch (or of the branch a
+report names):
 
 - `programs/vault`: the Solana program, including its build-time checks
 - `packages/vault-client`, `packages/kit` and `packages/helper-script`
@@ -33,9 +35,9 @@ Out of scope:
 - Problems that need a build made with the public TEST helper key or TEST
   cycles recipient. Those builds are for tests only
 - Limits already listed under "Known limits" in
-  [docs/STATUS.md](docs/STATUS.md) and in
-  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), unless the report shows a
-  worse consequence than the one listed
+  [docs/STATUS.md](docs/STATUS.md) or "Where money can get stuck or be lost"
+  and "What must be trusted" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+  unless the report shows a worse consequence than the one listed
 - Bugs in Solana, the Internet Computer, browsers, passkey providers, RPC
   providers or other dependencies themselves. Please report those to their
   maintainers
