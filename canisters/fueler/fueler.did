@@ -1,0 +1,211 @@
+type AttemptResult = variant {
+  // Landed and failed, in this finalized slot. The nonce was still used.
+  Failed : record { slot : nat64 };
+  // The nonce moved but no status was found, even with a history search.
+  NotFound;
+  // Landed and succeeded, in this finalized slot.
+  Succeeded : record { slot : nat64 };
+  // Not known to have landed yet.
+  Pending;
+};
+// What a buyer gets back.
+type BuyResult = variant {
+  Sold : record {
+    destination : text;
+    lamports : nat64;
+    lot_id : nat64;
+    cycles : nat;
+  };
+  Refused : text;
+  // The Cycles Ledger's answer is unknown. The lot stays reserved to this
+  // buyer and the same request is sent again.
+  Pending : record { lot_id : nat64; cycles : nat; reason : text };
+};
+type Health = record {
+  last_error : opt text;
+  // Sold lots not paid yet: waiting or held.
+  sold_waiting : vec nat64;
+  fair_cycles_per_sol : opt nat;
+  tip_jar_address : opt text;
+  cycles_reserve : nat;
+  nonce_address : opt text;
+  nonce_setup : NonceSetup;
+  cycles : nat;
+  current_lot : opt Lot;
+  tip_jar_lamports : opt nat64;
+  rate_problem : opt text;
+  below_cycles_floor : bool;
+  rate_timestamp : opt nat64;
+  // Lots a person should check: held Cycles Ledger reservations, ones
+  // older than `ledger_check_after_secs`, and held payouts.
+  needs_checking : vec NeedsCheck;
+  cycles_floor : nat;
+};
+// Where a Cycles Ledger reservation stands.
+type LedgerOutcome = variant {
+  // Held: the lot stays reserved and its SOL is never sold again. A
+  // person checks the ledger, and only an upgrade resolves it, like other
+  // held lots. It happens when the ledger's window passes with no answer,
+  // or when a retry gets `Duplicate` (the first request may have been
+  // withdrawn and then refunded, so it isn't proof of payment), `TooOld`
+  // or `CreatedInFuture`.
+  Stuck : text;
+  // A `withdraw_from` was sent and no answer is saved yet.
+  Calling;
+  // The last answer didn't say whether the withdrawal happened; the same
+  // request is sent again.
+  Unknown : text;
+};
+type Limits = record {
+  rate_max_age_secs : nat64;
+  // Lamports the tip jar always keeps for its rent minimum and every
+  // payout attempt's fee. A lot is the balance above this. (The nonce
+  // account's rent is paid at setup, before any lot opens.)
+  sol_reserve_lamports : nat64;
+  payout_attempts : nat32;
+  cycles_reserve : nat;
+  // How often a round of cycle sharing runs (default an hour). Each
+  // recipient's cap applies to one round.
+  share_interval_secs : nat64;
+  tau_secs : nat64;
+  rate_refresh_secs : nat64;
+  max_lot_lamports : nat64;
+  max_discount_bps : nat32;
+  min_lot_lamports : nat64;
+  // With no lot open, the tip jar's balance is read at most this often
+  // (default 600 s), so idle ticks don't spend cycles on every tick.
+  idle_poll_secs : nat64;
+  // A Cycles Ledger reservation older than this is reported in
+  // `needs_checking`. It is only a flag: a reservation is never released
+  // by time, only by a definite answer from the ledger.
+  ledger_check_after_secs : nat64;
+  min_rate_sources : nat64;
+  tick_secs : nat64;
+  cycles_floor : nat;
+  lot_ttl_secs : nat64;
+  calls_per_minute : nat32;
+};
+type Lot = record {
+  id : nat64;
+  lamports : nat64;
+  opened_at : nat64;
+  state : LotState;
+  expires_at : nat64;
+};
+type LotState = variant {
+  Reserved : Reservation;
+  Open;
+  // Sold. Its payout is waiting, paid or held (`Sale::payout`).
+  Sold : Sale;
+  Expired;
+};
+type LotView = record {
+  lot : Lot;
+  floor : opt nat;
+  price_in_an_hour : opt nat;
+  rate_problem : opt text;
+  price_now : opt nat;
+};
+type NeedsCheck = record { lot_id : nat64; reason : text };
+// The nonce account's setup.
+type NonceSetup = variant {
+  // Signed and saved, and sent at least once (or about to be).
+  Sent : SignedTx;
+  // The nonce account exists, with the tip jar as its authority.
+  Ready;
+  // Not signed yet: waiting for the tip jar to hold `SETUP_MIN_LAMPORTS`.
+  Waiting;
+};
+type Payment = variant {
+  CyclesLedger : record { block : nat; created_at_time : nat64 };
+  Attached;
+};
+type Payout = record {
+  status : PayoutStatus;
+  // Every signed attempt, oldest first. Only the last can be `Pending`.
+  attempts : vec PayoutAttempt;
+};
+// One signed payout transaction: `AdvanceNonceAccount` from `nonce_value`,
+// then one `Transfer` to the buyer's destination.
+type PayoutAttempt = record {
+  tx : SignedTx;
+  result : AttemptResult;
+  // The nonce value the transaction uses as its blockhash, in base58.
+  nonce_value : text;
+};
+type PayoutStatus = variant {
+  // Held: never signed again, and the lot's SOL stays reserved, so no new
+  // lot opens. Only an upgrade resolves it.
+  Held : text;
+  // Paid by the attempt with this signature.
+  Paid : record { signature : text };
+  // In the payout queue.
+  Waiting;
+};
+type Recipient = record {
+  // The most cycles this recipient gets in one round.
+  cap : nat;
+  canister : principal;
+};
+type Reservation = record {
+  destination : text;
+  attempts : nat32;
+  cycles : nat;
+  // The ledger the request went to, so a retry after an upgrade that
+  // changes the setting still goes to the same one.
+  ledger : principal;
+  reserved_at : nat64;
+  buyer : principal;
+  // Set by the Fueler, never by the buyer. The same value, and the same
+  // `cycles`, are sent on every retry, even if the rate has moved since:
+  // the request must stay identical for the ledger's duplicate check.
+  created_at_time : nat64;
+  outcome : LedgerOutcome;
+};
+type Sale = record {
+  destination : text;
+  sold_at : nat64;
+  cycles : nat;
+  buyer : principal;
+  payment : Payment;
+  payout : Payout;
+};
+// Installation and upgrade settings. There are no admin calls: these are the
+// only way to change anything.
+type Settings = record {
+  xrc : opt principal;
+  sol_rpc : opt principal;
+  // In order: the passkey page, the helper, then the Fueler itself.
+  recipients : vec Recipient;
+  key_name : text;
+  limits : opt Limits;
+  cluster : SolanaCluster;
+  cycles_ledger : opt principal;
+};
+// A signed Solana transaction, saved before it is first sent. Only these
+// exact bytes are ever sent again.
+type SignedTx = record {
+  // The first signature, in base58: the transaction's id.
+  signature : text;
+  // The signed wire bytes.
+  transaction : blob;
+  signed_at : nat64;
+  // How many times these bytes were handed to the SOL RPC canister. Each
+  // send is counted before it is made.
+  sends : nat32;
+};
+type SolanaCluster = variant { Mainnet; Testnet; Devnet };
+service : (Settings) -> {
+  // Buys a lot with cycles attached. Accepts exactly the price; the rest of
+  // the attached cycles go back. Refusals accept nothing.
+  buy : (nat64, text, nat) -> (BuyResult);
+  // Buys a lot with cycles the caller approved the Fueler to take on the
+  // Cycles Ledger. The lot is reserved, and the request saved, before the
+  // call.
+  buy_with_cycles_ledger : (nat64, text, nat) -> (BuyResult);
+  current_lot : () -> (opt LotView) query;
+  health : () -> (Health) query;
+  lots : (nat64, nat32) -> (vec Lot) query;
+  nonce_address : () -> (text) query;
+  tip_jar_address : () -> (text) query;
+}

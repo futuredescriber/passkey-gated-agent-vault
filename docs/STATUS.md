@@ -16,7 +16,8 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
 | AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Three of them are under "Before a devnet test" below |
 | Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. The whole-branch AI review (`1e56f6f` to `c434da0`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix then were fixed in `ab8a386`, which a scoped re-review found clean |
-| Fee recipient and stray tokens: `open` pays the contribution (now 0.003 SOL) to a cycles recipient fixed when the program is built, not to the helper; `sweep_stray` (tag 27) and `agent-vault sweep-stray` move tokens sent to a vault's addresses to its source wallet | Built in `876c3e9` to `9902c22`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (an Internet Computer helper test accepted either of two messages, so the check that the recipient is not the helper was never reached) was fixed in `9902c22` and checked again. The whole-branch AI review (`ab8a386` to `b1bfb30`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix now were fixed in the commit after `b1bfb30` (the one that added this sentence), apart from a compile-time check that the recipient is not the program's own address: the program's address is not known when it is built. **A scoped re-review of those fixes is pending** |
+| Fee recipient and stray tokens: `open` pays the contribution (now 0.003 SOL) to a cycles recipient fixed when the program is built, not to the helper; `sweep_stray` (tag 27) and `agent-vault sweep-stray` move tokens sent to a vault's addresses to its source wallet | Built in `876c3e9` to `9902c22`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (an Internet Computer helper test accepted either of two messages, so the check that the recipient is not the helper was never reached) was fixed in `9902c22` and checked again. The whole-branch AI review (`ab8a386` to `b1bfb30`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix now were fixed in `51bff89`, apart from a compile-time check that the recipient is not the program's own address: the program's address is not known when it is built. **A scoped re-review of those fixes is pending** |
+| Fueler canister prototype (`canisters/fueler`): sells the tip jar's SOL for cycles and shares them | Built locally (`f87fcb4`) and tested only in PocketIC and LiteSVM, with mocked outside canisters. Each of its build tasks had an independent AI review, and the important problems found were fixed and checked again. The AI review of the whole branch (`1e56f6f` to `829aa2b`) was done: it found no critical problems and 2 important ones, which were fixed, with some of its smaller findings, in `f87fcb4`. A scoped re-review of those fixes is still to come. Unaudited and **not deployed**. Where it is meant to go is in [Architecture](ARCHITECTURE.md#2-where-it-is-meant-to-go-not-built); its limits and what is unproven are in its [README](../canisters/fueler/README.md) |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -52,6 +53,9 @@ review were tested again on their own commit (below the table).
 | Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `b1bfb30` |
 | Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 25 of 25, in 40 minutes | `b1bfb30` |
 | `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens and a compute-unit price. See "Measurements" below | `b1bfb30` |
+| Fueler pure Rust tests (transaction bytes, price, rates, addresses, settings) | 23 of 23 | `c51027c` |
+| Fueler in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mock SOL RPC, Exchange Rate Canister and Cycles Ledger canisters), `--test-threads=1` | 39 of 39, in 383 s. The wasm is 2,197,902 bytes; its hash is in the README | `c51027c` |
+| Fueler transaction bytes against `@solana/kit` and the System Program in LiteSVM (`canisters/fueler/vectors`) | 6 of 6 | `c51027c` |
 
 The commit after `b1bfb30` (the one that added this sentence) fixed the
 whole-branch review's smaller findings: a compile-time check that the
@@ -69,6 +73,8 @@ each removal is recorded with its replacement test, where one was needed.
 The page test that failed about half the time (it changed one bit of a fresh
 refund key, which was often still a valid key) was fixed in `53bdf48`: it
 now changes the passkey's page-address hash, and passed in every run reported since.
+The Fueler results were run on `829aa2b`, whose canister code is that of
+`c51027c` (and updated in `f87fcb4`).
 
 The deploy notice listed under "Before a devnet test" was seen again on the
 local validator, and the PocketIC lines listed there were seen again in the
@@ -165,6 +171,9 @@ account is still 2,272 bytes.
   outcalls / subnet consensus, the IC SOL RPC canister, and real cycle spending
   (PocketIC tests ran with real local threshold Ed25519 signing and mocked HTTP
   outcalls)
+- The Fueler against the real SOL RPC canister, Exchange Rate Canister
+  (including its SOL and XDR symbols) or Cycles Ledger, any real cost, and
+  whether keepers would buy (see its [README](../canisters/fueler/README.md))
 - Real exchange routes since the new setup code was added
 - The typed `close` question together with the real program. The tests
   against a real validator skip it with `--confirm-close`, and the question
@@ -406,9 +415,9 @@ At least:
 - Whether the formal proofs must be finished before locking
 - How vault creation will pay for the Internet Computer helper. Each
   contribution now goes to a cycles recipient fixed in the build, meant to
-  be a separate canister's address. That canister is not built, and the
-  route that turns its SOL into cycles, and the final amount, are
-  undecided. **Decide before locking**
+  be a separate canister's address. Whether the Fueler is used, the route
+  that turns its SOL into cycles, and the final amount are undecided.
+  **Decide before locking**
 - Whether proposals should be private
 - How larger approvals could be checked separately from the page. **Decide
   before larger amounts**, and decide before locking if the program must

@@ -2,7 +2,8 @@
 
 Last checked against primary sources: **2026-12-01**; the contribution and
 recipient were updated on 2026-12-02. **Pre-release design notes; nothing
-here is deployed, and no conversion code is built.** Prices,
+here is deployed. The only conversion code is a local prototype, the Fueler
+(Option C below).** Prices,
 exchange rates, subnet parameters and pool liquidity change over time—check
 every number again before committing funds or locking a canister.
 
@@ -13,20 +14,21 @@ every number again before committing funds or locking a canister.
   recipient**, `open`'s 11th account. That address is fixed when the program
   is built (`AGENT_VAULT_CYCLES_RECIPIENT`, no default), and the build fails
   if it is the helper's address. The helper gets only a network-fee refund
-  (capped at `500,000` lamports; both helpers claim `10,000`, two network
-  fees: their own and one more for a transaction that fails).
+  (capped at `500,000` lamports; `10,000` lamports at zero priority fee, plus
+  the bounded priority fee when configured).
 - **Why a separate recipient:** the helper canister can **only** sign `open`
   transactions for its compiled vault program id, so a locked helper could
   never spend SOL sent to its own Solana address.
-- **The recipient is meant to be a separate canister's own Solana address.
-  That canister is not built, and the route that turns its SOL into cycles
-  is undecided** (the options below are not chosen). The local tests use a
-  public TEST recipient, a placeholder address with no known key: never
-  deploy a build made with it, not even on devnet.
+- **The recipient is meant to be a separate canister's own Solana address,
+  and the route that turns its SOL into cycles is undecided** (the options
+  below are not chosen; Option C, the Fueler, is a local prototype only). The
+  local tests use a public TEST recipient, a placeholder address with no known
+  key: never deploy a build made with it, not even on devnet.
 - Without the contributions, the helper's address pays for failed
   transactions from its own SOL, so it needs a small balance to start
   (about 0.01 SOL).
-- **No conversion code and no fee on trades** are built. Trades never invoke
+- **No fee on trades** is built, and no conversion code apart from the
+  Fueler prototype (Option C). Trades never invoke
   the helper, so taxing trades is unnecessary and would add on-chain complexity.
 
 ## Measured local numbers (`canisters/helper`, 2026-12-02)
@@ -99,7 +101,7 @@ conversion/fee overhead):
 Real devnet/mainnet openings and retries must be measured before choosing the
 final `CYCLES_CONTRIBUTION`.
 
-## Options for SOL -> cycles (not built)
+## Options for SOL -> cycles (none deployed)
 
 No direct, canonical SOL-to-cycles or ckSOL-to-cycles protocol service was
 found on the Internet Computer as of 2026-12-01. The Cycles Minting Canister
@@ -138,6 +140,20 @@ External systems involved if ever automated:
   minter, DEX contract or fee rules could permanently break funding. Any future
   converter must therefore be a **separate, upgradeable canister** with zero
   signing authority over vaults.
+
+### Option C: The Fueler (a prototype, not deployed)
+
+A third way is built as a local prototype in `canisters/fueler`: a separate,
+upgradeable canister that controls a Solana "tip jar" address and sells the
+SOL there for cycles in a Dutch auction, with a floor from the Exchange Rate
+Canister. Keepers bring the cycles and earn a small discount, so there is no
+swap, bridge or liquidity pool. It has no power over vaults. It is
+unaudited, tested only in PocketIC and LiteSVM with mocked outside
+canisters, and nothing about real costs or keeper interest is known. Sending
+the contribution to the tip jar is separate work (the fee recipient branch),
+and that route is undecided. See the
+[Fueler README](../canisters/fueler/README.md) for how it works, its limits
+and what is unproven.
 
 ## Must be tested and decided before locking
 
