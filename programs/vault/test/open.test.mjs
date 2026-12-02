@@ -101,6 +101,63 @@ for (const [name, amount] of [['exactly X', V.X], ['well above X', 25n * V.X]]) 
   });
 }
 
+test('an opened vault pays rent for 2,272 bytes', async () => {
+  const env = await Env.create();
+  const ctx = await newSetup(env);
+  const amount = 3n * V.X;
+  await send(ctx, ctx.intake, amount);
+  assert.equal((await sendOpen(ctx)).err, null);
+  const vaultRent = env.svm.minimumBalanceForRentExemption(2272n);
+  assert.equal(env.account(ctx.vault).data.length, 2272);
+  assert.equal(env.lamports(ctx.vault), vaultRent);
+  assert.equal(env.account(ctx.intake), null, 'the deposit address ends at 0');
+  const costs = vaultRent + env.svm.minimumBalanceForRentExemption(BigInt(TOKEN_LEN)) + ctx.agentFee + REFUND + CONTRIBUTION;
+  assert.equal(env.balance(ctx.wsol), amount - costs, 'the wrapped SOL is the deposit minus the costs');
+});
+
+test('setups with extra slots are refused: two passkeys, two sleeves or a starting destination, and nothing moves but the fee', async () => {
+  const env = await Env.create();
+  const wsol = { reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [] };
+  const entry = (p) => ({ pubkey: p.pubkey, rpIdHash: p.rpIdHash, origin: p.origin });
+  const stranger = (await env.keypair(0)).address;
+  const cases = {
+    'two passkeys': { settings: { passkeys: [entry(newPasskey(ORIGIN)), entry(newPasskey('http://localhost:5173'))] } },
+    'two sleeves': { settings: { sleeves: [wsol, wsol] } },
+    'a starting destination': { settings: { destinations: [stranger] } },
+  };
+  const errors = {};
+  for (const [name, opts] of Object.entries(cases)) {
+    // `newSetup` skips the client's checks.
+    const ctx = await newSetup(env, opts);
+    await send(ctx, ctx.intake, 2n * V.X);
+    const before = stateOf(ctx);
+    const r = await sendOpen(ctx);
+    errors[name] = r.err === null ? 'opened' : V.ERRORS[r.code];
+    const after = stateOf(ctx);
+    // The helper pays the network fee; nothing else changes.
+    const helperAt = after.sol.length - 1;
+    assert.equal(before.sol[helperAt] - after.sol[helperAt], FEE, name);
+    after.sol[helperAt] = before.sol[helperAt];
+    assert.deepEqual(after, before, name);
+    assert.deepEqual([env.account(ctx.vault), env.lamports(ctx.intake)], [null, 2n * V.X], name);
+  }
+  assert.deepEqual(errors, { 'two passkeys': 'ListFull', 'two sleeves': 'ListFull', 'a starting destination': 'BadConfig' });
+});
+
+test('open refuses an old-size (7,062-byte) account at the vault address, as it refuses any existing vault', async () => {
+  const env = await Env.create();
+  const ctx = await openedVault(env);
+  const old = new Uint8Array(7062);
+  old.set(Uint8Array.from(env.account(ctx.vault).data).subarray(0, 7062));
+  env.setAccount(ctx.vault, { data: old, owner: PROGRAM_ID });
+  await send(ctx, ctx.intake, V.X);
+  const before = stateOf(ctx);
+  failed(await sendOpen(ctx), 'AccountInUse');
+  const after = stateOf(ctx);
+  after.sol[after.sol.length - 1] += FEE;
+  assert.deepEqual(after, before);
+});
+
 test('open one lamport below X is refused and changes nothing; that one lamport makes it open', async () => {
   const env = await Env.create();
   const ctx = await newSetup(env);
@@ -118,8 +175,8 @@ test('open is refused when nothing would be left to wrap; with one lamport left 
   const env = await Env.create();
   // Rent is read when the vault opens. At today's rent X always leaves
   // something, so raise it until an allowed agent fee takes the rest.
-  env.svm.setRent(new Rent(7_000n, 1, 50));
-  assert.equal(env.rent(V.VAULT_LEN), 7_000n * BigInt(128 + V.VAULT_LEN));
+  env.svm.setRent(new Rent(20_000n, 1, 50));
+  assert.equal(env.rent(V.VAULT_LEN), 20_000n * BigInt(128 + V.VAULT_LEN));
   const agentFee = V.X - fixedCosts(env, V.HELPER_REFUND_CAP);
   assert.ok(agentFee - 1n >= V.MIN_AGENT_FEE && agentFee <= V.AGENT_FEE_CAP, `the test needs an allowed fee, got ${agentFee}`);
   const none = await newSetup(env, { agentFee });
@@ -135,7 +192,8 @@ test('open is refused when nothing would be left to wrap; with one lamport left 
   assert.equal(env.account(one.intake), null);
 
   // Rent alone above X: still refused, and more SOL makes it open.
-  env.svm.setRent(new Rent(9_000n, 1, 50));
+  env.svm.setRent(new Rent(30_000n, 1, 50));
+  assert.ok(env.rent(V.VAULT_LEN) > V.X);
   const costly = await newSetup(env);
   await send(costly, costly.intake, V.X);
   assert.notEqual((await sendOpen(costly)).err, null);
@@ -369,7 +427,9 @@ test('open refuses every wrong setup shape, and what was sent to one stays there
     const ctx = await newSetup(env, { ...shared, ...opts });
     await send(ctx, ctx.intake, 2n * V.X);
     const r = await sendOpen(ctx);
-    assert.equal(r.code, E.BadConfig, `${name}: ${r.err}`);
+    // A second passkey, destination or sleeve has no slot (see "setups with extra slots are refused").
+    const code = ['two passkeys', 'two destinations', 'two sleeves'].includes(name) ? E.ListFull : E.BadConfig;
+    assert.equal(r.code, code, `${name}: ${r.err}`);
     assert.equal(env.account(ctx.vault), null, name);
     await env.fails([oldRefundIx(ctx)], [refundKey], 'InvalidInstruction');
     assert.equal(env.lamports(ctx.intake), 2n * V.X, name);
@@ -627,24 +687,6 @@ test('if an unconfirmed vault were locked down or exiting, nothing could confirm
   }
 });
 
-test('even a due recovery exit written into an unconfirmed vault never takes effect: nothing reads it', async () => {
-  const env = await Env.create();
-  for (const role of ['refundKey', 'creator']) {
-    const ctx = await openedVault(env);
-    const wallet = ctx[role].address;
-    plant(ctx, [V.OFFSETS.vault.recoveryExitAt, V.i64(BigInt(T0 - 1))], [V.OFFSETS.vault.recoveryExitDestination, V.addressBytes(wallet)]);
-    const before = stateOf(ctx);
-    for (const to of [ctx.refundKey, ctx.creator]) failed(await sweepWsol(ctx, to.address), 'NotExiting');
-    assert.deepEqual(stateOf(ctx), before, role);
-    await env.ok(act.confirmCreator(ctx));
-    const v = env.vault(ctx.vault);
-    assert.deepEqual([v.exiting, v.recoveryExitAt, v.creatorConfirmed, v.destinations], [false, BigInt(T0 - 1), true, [ctx.creator.address]], role);
-    env.advance(90 * DAY);
-    for (const to of [ctx.refundKey, ctx.creator]) failed(await sweepWsol(ctx, to.address), 'NotExiting');
-    env.setTime(T0);
-  }
-});
-
 // ---------------------------------------------------------------- who can be paid
 
 test('strict open starts with no payout wallet', async () => {
@@ -652,7 +694,7 @@ test('strict open starts with no payout wallet', async () => {
   const ctx = await openedVault(env);
   const v = env.vault(ctx.vault);
   assert.deepEqual([v.destinations, v.recovery, v.creatorWallet, v.creatorConfirmed], [[], ctx.refundKey.address, ctx.creator.address, false]);
-  assert.deepEqual(Uint8Array.from(env.account(ctx.vault).data).slice(V.OFFSETS.vault.destinations, V.OFFSETS.vault.sleeves), new Uint8Array(4 * 32));
+  assert.deepEqual(Uint8Array.from(env.account(ctx.vault).data).slice(V.OFFSETS.vault.destinations, V.OFFSETS.vault.sleeves), new Uint8Array(32));
 
   const refuses = async (settingsOrSetup, open, code) => {
     const c = await newSetup(env, settingsOrSetup);
@@ -664,7 +706,8 @@ test('strict open starts with no payout wallet', async () => {
   const wallet = await env.keypair();
   for (const destinations of [[wallet.address], [wallet.address, ctx.creator.address]]) {
     for (const singleDestinationOk of [true, false]) {
-      await refuses({ refundKey: wallet, settings: { destinations, singleDestinationOk } }, () => ({}), 'BadConfig');
+      // A second starting destination has no slot.
+      await refuses({ refundKey: wallet, settings: { destinations, singleDestinationOk } }, () => ({}), destinations.length > 1 ? 'ListFull' : 'BadConfig');
     }
   }
   await refuses({ settings: { singleDestinationOk: false } }, () => ({}), 'BadConfig');
@@ -883,7 +926,7 @@ test('close_to_source works for both keys', async (t) => {
         assert.deepEqual([after.sol, after.tokens], [before.sol, before.tokens], 'closing itself moves nothing');
         const v = env.vault(ctx.vault);
         assert.deepEqual([v.exiting, v.exitDestination, v.lockedDown], [true, ctx.creator.address, locked]);
-        assert.deepEqual([v.recoveryExitAt, v.actionCounter, v.destinations], [0n, actionCounter, [ctx.creator.address]]);
+        assert.deepEqual([v.actionCounter, v.destinations], [actionCounter, [ctx.creator.address]]);
         assert.equal(v.proposal.state, V.PROPOSAL_STATE.none);
 
         const refusal = locked ? 'LockedDown' : 'Exiting';
@@ -1026,7 +1069,7 @@ test('a stolen refund key cannot block confirmation, and can only ever pay the s
   }
   await env.ok(act.confirmCreator(ctx));
   const v = env.vault(ctx.vault);
-  assert.deepEqual([v.creatorConfirmed, v.lockedDown, v.exiting, v.recoveryExitAt], [true, false, false, 0n]);
+  assert.deepEqual([v.creatorConfirmed, v.lockedDown, v.exiting], [true, false, false]);
 
   // Afterwards it can close the vault at once, but only to the source wallet.
   const thief = env.lamports(ctx.refundKey.address);
@@ -1047,11 +1090,9 @@ test('an unconfirmed vault cannot be locked down in any state, and confirming an
   const env = await Env.create();
   const unlocked = (ctx) => assert.deepEqual([env.vault(ctx.vault).lockedDown, env.vault(ctx.vault).creatorConfirmed], [false, false]);
   const fresh = await openedVault(env);
-  const due = await openedVault(env);
-  plant(due, [V.OFFSETS.vault.recoveryExitAt, V.i64(BigInt(T0 - 1))], [V.OFFSETS.vault.recoveryExitDestination, V.addressBytes(due.refundKey.address)]);
   const exiting = await openedVault(env);
   plant(exiting, [V.OFFSETS.vault.exiting, [1]], [V.OFFSETS.vault.exitDestination, V.addressBytes(exiting.refundKey.address)]);
-  for (const ctx of [fresh, due, exiting]) {
+  for (const ctx of [fresh, exiting]) {
     // No passkey is enrolled, so no passkey index can sign a plain lock down.
     for (const signerIndex of [0, 1, 3, 255]) {
       await env.fails(act.lockDown(ctx, { passkey: ctx.passkeys[0], assertion: { signerIndex } }), [], 'WrongPasskey');
@@ -1134,14 +1175,8 @@ test('an opened vault refuses every settings change, delayed or immediate, in ev
   await refused();
   await env.ok(act.confirmCreator(ctx));
   await refused();
-  // Even a change that somehow got into the list is never applied: nothing reads it.
-  const data = Uint8Array.from(env.account(ctx.vault).data);
-  const planted = data.slice();
-  planted.set(V.concat(V.u64(9n), V.i64(1n), V.u8(ADD_DESTINATION), V.addressBytes(wallet)), V.OFFSETS.vault.pending);
-  env.setAccount(ctx.vault, { data: planted, owner: PROGRAM_ID });
-  await env.fails([OLD.applyChange({ vault: ctx.vault, id: 9n })], [], 'InvalidInstruction');
-  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.creator.address]);
-  env.setAccount(ctx.vault, { data, owner: PROGRAM_ID });
+  // The vault has no list of pending changes for one to get into.
+  assert.equal(V.OFFSETS.vault.pending, undefined);
   await env.ok(act.lockDown(ctx));
   await refused();
   await env.ok(act.exit(ctx, { destination: ctx.creator.address }));

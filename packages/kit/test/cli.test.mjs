@@ -496,7 +496,10 @@ test('setup: no address, and no files, if anything is missing or wrong', async (
   await bad(replace('--rpc', 'http://rpc.example.invalid'), /local/);
   await bad(replace('--copy', path.join(copy, 'missing', 'x.json')), /folder/);
   await bad([...full, '--per-trade-cap', '250000001', '--day-cap', '250000001'], /per-trade/);
-  await bad([...full, '--agent-fee', '6418320'], /nothing/);
+  // At 20,000 lamports a byte, 4,640,000 is the largest fee that leaves nothing (setup.test.mjs).
+  n.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 20_000;
+  await bad([...full, '--agent-fee', '4640000'], /nothing/);
+  delete n.fake.getMinimumBalanceForRentExemption;
   await bad([...full, '--agent-fee', '0.005'], /whole number/);
   await bad([...full, '--token', V.WSOL_MINT], /token/);
   await bad([...full, '--unknown', 'x'], /unknown/i);

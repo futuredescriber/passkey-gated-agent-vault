@@ -124,24 +124,24 @@ fn build_opened_vault_bytes(s: &ParsedSetup, creator: [u8; 32]) -> Vec<u8> {
     d[16] = 1; // unprovenCount
     let commitment = sha256(&[&s.passkey_slot.origin_hash, &s.passkey_slot.wire_hash]);
     d[17..49].copy_from_slice(&commitment);
-    d[145..177].copy_from_slice(&s.setup_hash);
-    d[177..209].copy_from_slice(&s.deposit);
-    d[209..241].copy_from_slice(&s.network);
-    d[241..273].copy_from_slice(&s.agent);
-    d[273..305].copy_from_slice(&s.agent);
-    d[305..337].copy_from_slice(&s.refund_key);
-    d[337..345].copy_from_slice(&s.settings_delay.to_le_bytes());
-    d[345..353].copy_from_slice(&s.recovery_delay.to_le_bytes());
-    d[353..361].copy_from_slice(&s.execution_window.to_le_bytes());
-    d[1269..1301].copy_from_slice(&wsol_mint());
-    d[1301..1309].copy_from_slice(&s.per_trade_cap.to_le_bytes());
-    d[1309..1317].copy_from_slice(&s.day_cap.to_le_bytes());
-    d[1269 + 464] = 1;
-    d[1269 + 465] = s.tokens.len() as u8;
-    d[1269 + 466] = s.sleeve_bump;
-    d[7028] = 1; // opened
-    d[7029..7061].copy_from_slice(&creator);
-    d[7061] = 0; // creatorConfirmed
+    d[49..81].copy_from_slice(&s.setup_hash);
+    d[81..113].copy_from_slice(&s.deposit);
+    d[113..145].copy_from_slice(&s.network);
+    d[145..177].copy_from_slice(&s.agent);
+    d[177..209].copy_from_slice(&s.agent);
+    d[209..241].copy_from_slice(&s.refund_key);
+    d[241..249].copy_from_slice(&s.settings_delay.to_le_bytes());
+    d[249..257].copy_from_slice(&s.recovery_delay.to_le_bytes());
+    d[257..265].copy_from_slice(&s.execution_window.to_le_bytes());
+    d[516..548].copy_from_slice(&wsol_mint());
+    d[548..556].copy_from_slice(&s.per_trade_cap.to_le_bytes());
+    d[556..564].copy_from_slice(&s.day_cap.to_le_bytes());
+    d[516 + 464] = 1;
+    d[516 + 465] = s.tokens.len() as u8;
+    d[516 + 466] = s.sleeve_bump;
+    d[2238] = 1; // opened
+    d[2239..2271].copy_from_slice(&creator);
+    d[2271] = 0; // creatorConfirmed
     d
 }
 

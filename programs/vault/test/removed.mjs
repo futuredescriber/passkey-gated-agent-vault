@@ -54,10 +54,12 @@ export const OLD = {
   },
   /** 9: recovery (signer), vault | destination (32). */
   startRecoveryExit: ({ recovery, vault, destination }) => ix([meta(recovery, true), meta(vault, false, true)], 9, V.addressBytes(destination)),
-  /** 10: kind 5 over recovery exit time (i64) | its destination (32). */
+  /**
+   * 10: kind 5 over recovery exit time (i64) | its destination (32). The
+   * vault no longer has those fields; an opened vault always held zeros there.
+   */
   cancelRecoveryExit: (ctx, o = {}) => {
-    const v = ctx.env.vault(ctx.vault);
-    const payload = V.concat(V.i64(v.recoveryExitAt), V.addressBytes(v.recoveryExitDestination));
+    const payload = V.concat(V.i64(0n), new Uint8Array(32));
     return passkeyAction(ctx, { kind: 5, payload, build: (a) => ix([meta(ctx.vault, false, true), meta(SYSVAR)], 10, head(a), a.clientDataJSON), ...o });
   },
   /** 14: kind 7 over change kind (1) | change data (162). */

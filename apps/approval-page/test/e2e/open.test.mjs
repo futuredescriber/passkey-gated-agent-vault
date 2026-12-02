@@ -392,7 +392,7 @@ test('[simulated: faulty endpoints] anything unknown, unreadable, changed or fro
     tamper.call = null;
     // The whole account is compared with the setup, not just its hash.
     const { vault: AT, sleeve } = V.OFFSETS;
-    for (const at of [AT.proposer, AT.recovery + 5, AT.sleeves + 32, AT.sleeves + sleeve.tokens, AT.destinations, AT.pending + 3, AT.opened]) {
+    for (const at of [AT.proposer, AT.recovery + 5, AT.sleeves + 32, AT.sleeves + sleeve.tokens, AT.destinations, AT.proposal + 3, AT.opened]) {
       tamper.account = (address, data) => {
         if (address !== o.s.vault) return null;
         data[at] ^= 1;
@@ -400,8 +400,8 @@ test('[simulated: faulty endpoints] anything unknown, unreadable, changed or fro
       };
       assert.match(await refused(url, 'check-stop'), /does not match this setup/, `byte ${at}`);
     }
-    // Nothing else can be true of a vault that is not on: no exit, no lock down, no recovery exit.
-    for (const at of [AT.exiting, AT.lockedDown, AT.recoveryExitAt, AT.creatorConfirmed]) {
+    // Nothing else can be true of a vault that is not on: no exit, no lock down, no open swap.
+    for (const at of [AT.exiting, AT.lockedDown, AT.swap, AT.creatorConfirmed]) {
       tamper.account = (address, data) => {
         if (address !== o.s.vault) return null;
         data[at] = 1;
@@ -1209,7 +1209,7 @@ test('closed strict vault is clear: closed by its passkey, refund key or source 
 
   for (const o of [closedByPasskey, closedByRefundKey, closedBySource]) {
     const v = await net.vault(o.s);
-    assert.deepEqual([v.exiting, v.exitDestination, v.recoveryExitAt], [true, o.wallet.address, 0n]);
+    assert.deepEqual([v.exiting, v.exitDestination], [true, o.wallet.address]);
     const setupLink = `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'check', setup: o.text, from: '0', rpc: RPC })}`;
     for (const action of ['check', 'confirm']) {
       assert.equal(await open(page, withParams(setupLink, { do: action })), 'check-closed', await textOf(page, 'main'));

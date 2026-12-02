@@ -442,7 +442,7 @@ test('an unconfirmed, confirmed or closed vault is "done"; any other payout addr
   const changes = {
     'another number of destinations': (d) => (d[AT.destinationCount] ^= 1), 'another destination': put(AT.destinations, V.addressBytes(sniper)),
     'another refund key': put(AT.recovery, V.addressBytes(sniper)), 'an exit to another address': put(AT.exiting, V.u8(1)),
-    'another exit address': put(AT.exitDestination, V.addressBytes(sniper)), 'a delayed exit': put(AT.recoveryExitAt, V.i64(1)),
+    'another exit address': put(AT.exitDestination, V.addressBytes(sniper)),
   };
   for (const [name, options] of Object.entries(states)) {
     for (const [change, f] of Object.entries({ none: () => {}, ...changes })) {

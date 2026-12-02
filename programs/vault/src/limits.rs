@@ -11,14 +11,15 @@ use solana_address::{address, Address};
 
 // ---- sizes of the fixed lists inside a vault account ----
 
-pub const MAX_PASSKEYS: usize = 4;
-pub const MAX_DESTINATIONS: usize = 4;
+/// One of each: a vault's setup names one passkey and one sleeve, and its
+/// confirmed creator is its only destination (`ix/open.rs`).
+pub const MAX_PASSKEYS: usize = 1;
+pub const MAX_DESTINATIONS: usize = 1;
 /// Sleeve 0 is the treasury.
-pub const MAX_SLEEVES: usize = 4;
+pub const MAX_SLEEVES: usize = 1;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 /// Tokens a sleeve can hold bought positions in at the same time.
 pub const MAX_POSITIONS_PER_SLEEVE: usize = 8;
-pub const MAX_PENDING_CHANGES: usize = 4;
 /// Longest page address (WebAuthn origin) a passkey can be enrolled for.
 pub const MAX_ORIGIN_LEN: usize = 96;
 

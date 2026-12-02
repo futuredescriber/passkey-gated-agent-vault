@@ -179,20 +179,6 @@ impl Proposal {
     }
 }
 
-/// Settings changes were removed; nothing reads or writes these slots. They
-/// stay only to keep the account layout until it shrinks.
-pub const CHANGE_DATA_LEN: usize = PASSKEY_WIRE_LEN;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PendingChange {
-    /// 0: empty slot. Otherwise the vault's action counter when the change was started.
-    pub id: LeU64,
-    pub ready_at: LeI64,
-    pub kind: u8,
-    pub data: [u8; CHANGE_DATA_LEN],
-}
-
 /// Set by `begin_swap` and cleared by `finish_swap` in the same transaction.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -245,16 +231,10 @@ pub struct Vault {
     pub proposal_seq: LeU64,
     /// Where sweeps send funds once exiting.
     pub exit_destination: Key,
-    /// Recovery exits were removed: nothing reads or writes these three
-    /// fields. They stay only to keep the account layout until it shrinks.
-    pub recovery_exit_at: LeI64,
-    pub recovery_exit_destination: Key,
-    pub recovery_exit_seq: LeU64,
     pub passkeys: [Passkey; MAX_PASSKEYS],
     /// Owner wallets. Tokens go to each wallet's associated token account.
     pub destinations: [Key; MAX_DESTINATIONS],
     pub sleeves: [Sleeve; MAX_SLEEVES],
-    pub pending: [PendingChange; MAX_PENDING_CHANGES],
     pub proposal: Proposal,
     pub swap: SwapState,
     /// Buys across all sleeves, per reserve asset (index into

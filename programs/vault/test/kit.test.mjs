@@ -164,3 +164,35 @@ test('[kit] the byte-for-byte check accepts every real state of an opened vault,
   const data = Uint8Array.from(env.account(closed.vault).data);
   assert.notEqual(vaultProblem(data, readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup })), null, 'another setup');
 });
+
+test('[kit] the kit accepts real vaults in every state, with eight listed tokens, and refuses them at the old size', async () => {
+  const token = await env.createMint();
+  const tokens = [token, ...Array.from({ length: V.MAX_TOKENS_PER_SLEEVE - 1 }, key)];
+  const ctx = await H.openedVault(env, { tokens });
+  const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, bytes: ctx.setup });
+  const seen = {};
+  const state = (name) => {
+    const data = Uint8Array.from(env.account(ctx.vault).data);
+    assert.equal(data.length, 2272, name);
+    const old = new Uint8Array(7062);
+    old.set(data.subarray(0, 7062));
+    seen[name] = [vaultProblem(data, setup), vaultProblem(old, setup) === null ? 'accepted' : 'refused'];
+  };
+  state('unconfirmed');
+  await env.ok(H.act.confirmCreator(ctx));
+  state('confirmed');
+  await env.ata(ctx.executor.address, V.WSOL_MINT);
+  await env.mintTo(token, await env.ata(ctx.executor.address, token), 1_000_000n);
+  await H.fundSleeve(ctx, 0, token, 0n);
+  await env.fund(ctx.executor.address, 1_000_000_000n);
+  await H.approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: token, amount: 5_000_000n, minOut: 1_000n });
+  await env.ok(H.swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: token, deliver: 1_500n }), [ctx.executor], { feePayer: ctx.executor });
+  assert.equal(env.vault(ctx.vault).sleeves[0].positions.length, 1);
+  state('traded');
+  await env.ok(H.act.lockDown(ctx));
+  state('locked down');
+  await env.ok(H.act.exit(ctx, { destination: ctx.creator.address }));
+  state('exiting');
+  const want = ['unconfirmed', 'confirmed', 'traded', 'locked down', 'exiting'].map((name) => [name, [null, 'refused']]);
+  assert.deepEqual(Object.entries(seen), want);
+});

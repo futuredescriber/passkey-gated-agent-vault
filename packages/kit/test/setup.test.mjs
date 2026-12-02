@@ -237,12 +237,18 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
 });
 
 test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
-  // At this rent, the README of the program gives the limit: 6,418,320.
-  const fee = (agentFee) => ready({ bytes: buildSetup({ ...input, agentFee }) }).check();
-  assert.equal((await fee(6_418_319n)).left, 1n);
+  // At the test validator's rate a 2,272-byte vault leaves more than the largest
+  // agent fee, so raise rent to 20,000 lamports a byte. The limit is then
+  // X - 20,000 × (2,400 + 293) - 500,000 - 1,000,000 = 4,640,000.
+  const fee = (agentFee) => {
+    const r = ready({ bytes: buildSetup({ ...input, agentFee }) });
+    r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 20_000;
+    return r.check();
+  };
+  assert.equal((await fee(4_639_999n)).left, 1n);
   // Someone may already have sent to it, so waiting comes before any new setup.
   const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
-  await assert.rejects(fee(6_418_320n), waitFirst(/nothing/));
+  await assert.rejects(fee(4_640_000n), waitFirst(/nothing/));
   const { fake, check } = ready();
   fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 5_000_001 : 1);
   await assert.rejects(check(), waitFirst(/agent/));

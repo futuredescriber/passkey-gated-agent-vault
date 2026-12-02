@@ -339,3 +339,49 @@ test('account validation (review list): sweep destination account read-only; swe
   for (const index of [1, 9]) await w.env.fails([{ ...sol, data: Uint8Array.of(V.TAG.sweepSol, index) }], [], 'InvalidInstruction');
   await w.env.ok([sweep]);
 });
+
+test('old-size vaults are refused: a 7,062-byte account at the vault address, with its owner, tag and bump, is refused by every instruction that loads a vault', async () => {
+  const w = await openedWorld();
+  const { env, ctx } = w;
+  const swap = { inputMint: V.WSOL_MINT, outputMint: w.meme, amount: 1_000n, minOut: 1n };
+  await env.ok([systemTransfer(env.payer.address, sleeveOf(ctx, 0), 5_000_000n)]);
+  await env.ok([systemTransfer(env.payer.address, ctx.intake, 2_000_000n)]);
+  // Each call is built while the vault is still valid, so every check before loading it passes.
+  await approvedSwap(ctx, swap);
+  const [, begin] = swapIxs(ctx, { ...swap, deliver: 1n });
+  const finish = I.finishSwap({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: w.meme });
+  const exec = [[ctx.executor], { feePayer: ctx.executor }];
+  const calls = {
+    'record_proposal (1)': [[propose(ctx, { ...swap, amount: 1n })], [ctx.proposer]],
+    'cancel_proposal (2)': [[I.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]],
+    'approve (3)': [act.approve(ctx), []],
+    'begin_swap (4)': [[begin], ...exec],
+    'finish_swap (5)': [[finish], []],
+    'withdraw (7)': [act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 3n }), []],
+    'exit (8)': [act.exit(ctx), []],
+    'sweep (11)': [[I.sweep({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, account: ctx.wsol, mint: V.WSOL_MINT, destination: ctx.creator.address })], []],
+    'sweep_sol (12)': [[I.sweepSol({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, destination: ctx.creator.address })], []],
+    'lock_down (13)': [act.lockDown(ctx), []],
+    'wrap_sol (17)': [[I.wrapSol({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0 })], []],
+    'sweep_in (23)': [[I.sweepIn({ programId: PROGRAM_ID, setup: ctx.setup })], []],
+    'confirm_creator (24)': [act.confirmCreator(ctx), []],
+    'close_to_source (26)': [[I.closeToSource({ programId: PROGRAM_ID, authority: ctx.creator.address, vault: ctx.vault })], [ctx.creator]],
+  };
+  const good = Uint8Array.from(env.account(ctx.vault).data);
+  const lamports = env.lamports(ctx.vault);
+  const old = new Uint8Array(7062);
+  old.set(good.subarray(0, 7062));
+  assert.deepEqual([new TextDecoder().decode(old.subarray(0, 8)), old[8]], [V.VAULT_TAG, V.setupVaultAddress(PROGRAM_ID, ctx.setup)[1]]);
+  env.setAccount(ctx.vault, { data: old, owner: PROGRAM_ID, lamports });
+  const errors = {};
+  for (const [name, [ixs, signers, opts]] of Object.entries(calls)) {
+    const r = await env.send(ixs, signers, opts);
+    errors[name] = r.err === null ? 'accepted' : (V.ERRORS[r.code] ?? r.err);
+    assert.deepEqual(Uint8Array.from(env.account(ctx.vault).data), old, name);
+  }
+  assert.deepEqual(errors, Object.fromEntries(Object.keys(calls).map((name) => [name, 'WrongVaultAccount'])));
+  // The same calls work on the vault at its size (a sample: the ones that leave it usable).
+  env.setAccount(ctx.vault, { data: good, owner: PROGRAM_ID, lamports });
+  await env.ok(calls['wrap_sol (17)'][0]);
+  await env.ok(calls['sweep_in (23)'][0]);
+});

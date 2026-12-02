@@ -44,12 +44,39 @@ test('the account layout matches the program\'s', () => {
   assert.deepEqual(V.OFFSETS.passkey, L.passkey);
   assert.deepEqual(V.OFFSETS.proposal, L.proposal);
   assert.deepEqual(V.OFFSETS.swap, L.swap);
-  assert.deepEqual(V.OFFSETS.pendingChange, L.pendingChange);
   assert.deepEqual(V.OFFSETS.position, L.position);
   const { positions, ...sleeve } = V.OFFSETS.sleeve;
   assert.deepEqual({ ...sleeve, positions }, L.sleeve);
-  assert.deepEqual([V.SIZES.passkey, V.SIZES.sleeve, V.SIZES.window, V.SIZES.pendingChange, V.SIZES.proposal, V.SIZES.position],
-    [L.passkeyLen, L.sleeveLen, L.windowLen, L.pendingChangeLen, L.proposalLen, L.positionLen]);
+  assert.deepEqual([V.SIZES.passkey, V.SIZES.sleeve, V.SIZES.window, V.SIZES.proposal, V.SIZES.position],
+    [L.passkeyLen, L.sleeveLen, L.windowLen, L.proposalLen, L.positionLen]);
+});
+
+test('the vault is 2,272 bytes, with one passkey, destination and sleeve, and no settings-change or recovery-exit fields', () => {
+  assert.equal(V.VAULT_LEN, 2272);
+  assert.deepEqual([V.MAX_PASSKEYS, V.MAX_DESTINATIONS, V.MAX_SLEEVES], [1, 1, 1]);
+  // The table in the small-vault plan (Task 4), typed in by hand, not read from the fixture.
+  const table = {
+    tag: 0, bump: 8, lockedDown: 9, exiting: 10, passkeyCount: 11, destinationCount: 12, sleeveCount: 13, hasRecovery: 14,
+    active: 15, unprovenCount: 16, unproven: 17, configHash: 49, creator: 81, network: 113, proposer: 145, executor: 177,
+    recovery: 209, settingsDelay: 241, recoveryDelay: 249, executionWindow: 257, actionCounter: 265, proposalSeq: 273,
+    exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516, proposal: 1623, swap: 1741, reserveWindows: 1822,
+    opened: 2238, creatorWallet: 2239, creatorConfirmed: 2271,
+  };
+  assert.deepEqual(V.OFFSETS.vault, table);
+  for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(V.OFFSETS.vault[gone], undefined, gone);
+  for (const gone of ['MAX_PENDING_CHANGES', 'CHANGE_DATA_LEN']) assert.equal(V[gone], undefined, gone);
+  assert.equal(V.OFFSETS.pendingChange, undefined);
+  assert.equal(V.SIZES.pendingChange, undefined);
+
+  const d = new Uint8Array(2272);
+  d.set(V.utf8(V.VAULT_TAG));
+  const v = V.decodeVault(d);
+  for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(gone in v, false, gone);
+  // An account of the old size, 7,062 bytes, with the right tag: refused.
+  const old = new Uint8Array(7062);
+  old.set(d);
+  assert.throws(() => V.decodeVault(old), /7062 bytes, expected 2272/);
+  assert.throws(() => V.decodeVault(d.subarray(0, 2271)), /2271 bytes/);
 });
 
 test('DER to low-S: real Chromium signatures (one high-S) verify after conversion; malformed DER is refused', () => {

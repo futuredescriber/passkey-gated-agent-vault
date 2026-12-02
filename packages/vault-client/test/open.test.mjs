@@ -206,7 +206,7 @@ test('sweep_in and confirm_creator: accounts and data in the published order', (
 test('decodeVault reads the creator fields; a vault that was not opened has no creator wallet', () => {
   const d = new Uint8Array(V.VAULT_LEN);
   d.set(V.utf8(V.VAULT_TAG));
-  assert.equal(V.VAULT_LEN, 7062);
+  assert.equal(V.VAULT_LEN, 2272);
   let v = V.decodeVault(d);
   assert.deepEqual([v.opened, v.creatorWallet, v.creatorConfirmed], [false, null, false]);
   d[V.OFFSETS.vault.opened] = 1;

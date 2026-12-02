@@ -29,7 +29,7 @@ pub const MAX_DAY_SOL: u64 = 1_250_000_000;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 
 /// Vault account layout constants (`state.rs` / `layout.js`).
-pub const VAULT_LEN: usize = 7_062;
+pub const VAULT_LEN: usize = 2_272;
 pub const VAULT_TAG: &[u8; 8] = b"vault/v1";
 pub const TAG_OPEN: u8 = 21;
 pub const MAX_TRANSACTION_BYTES: usize = 1_232;

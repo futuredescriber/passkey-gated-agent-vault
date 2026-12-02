@@ -9,7 +9,7 @@
 //! network (32) | proposer (32) | executor (32) | recovery key (32, zeros = none)
 //! | settings delay (i64) | recovery delay (i64) | execution window (i64)
 //! | single destination accepted (u8: 1 = the owner accepts having one destination)
-//! | starting passkey count (u8, 1 to 4) | per passkey: SHA-256 of its page address (32)
+//! | starting passkey count (u8, 1) | per passkey: SHA-256 of its page address (32)
 //!                                         | SHA-256 of its wire bytes (32)
 //! | destination count (u8) | destination wallets (32 each)
 //! | sleeve count (u8) | per sleeve: reserve mint (32) | per-trade cap (u64) | 24-hour cap (u64)

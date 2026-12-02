@@ -142,6 +142,18 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   await stop({ data: wrongPasskey }, /does not match/);
 });
 
+test('stop: a vault account of the old size, 7,062 bytes, with the right tag and bump', async () => {
+  for (const options of [{}, { confirmed: true }, { confirmed: true, closed: true }]) {
+    const good = vaultData(options);
+    assert.equal(good.length, 2272);
+    assert.equal(vaultProblem(good, s), null);
+    const old = new Uint8Array(7062);
+    old.set(good.subarray(0, 7062));
+    assert.equal(vaultProblem(old, s), 'the vault on Solana does not match this setup', JSON.stringify(options));
+    await stop({ data: old }, /does not match/);
+  }
+});
+
 test('stop: no value in the vault account can make the check throw', async () => {
   const STUCK = 'the vault on Solana does not match this setup. Do not send more or turn on the vault. There is no refund. If it is already on, take nothing out: everything it pays goes to the creator it confirmed, which may not be your wallet';
   const states = { unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } };
@@ -204,13 +216,10 @@ test('strict checks match the vault', async () => {
         d.set(V.addressBytes(refundKey), AT.destinations + 32 * destinations.length);
       },
       'the refund key as the first destination': put(AT.destinations, V.addressBytes(refundKey)),
-      'an unused destination': put(AT.destinations + 32, V.addressBytes(sniper)),
       'another refund key': put(AT.recovery, V.addressBytes(other)),
       'no refund key': put(AT.hasRecovery, V.u8(0)),
       ...(destinations.length ? { 'no destination': put(AT.destinationCount, V.u8(0)) } : {}),
-      // No exit is delayed, and the only one there is pays the confirmed creator.
-      'a delayed exit': put(AT.recoveryExitAt, V.i64(NOW + 1000), V.addressBytes(owner), V.u64(1)),
-      'a delayed exit that is due': put(AT.recoveryExitAt, V.i64(NOW), V.addressBytes(owner), V.u64(1)),
+      // The only exit there is pays the confirmed creator.
       'an exit to the refund key': (d) => {
         d[AT.exiting] = 1;
         d.set(V.addressBytes(refundKey), AT.exitDestination);

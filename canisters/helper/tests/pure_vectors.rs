@@ -506,106 +506,184 @@ process.stdout.write(JSON.stringify(setups.map((hex) => {
     }
 }
 
+/// `strict_sample` with eight listed tokens instead of one.
+fn eight_token_sample() -> Sample {
+    let mut sample = strict_sample();
+    let tail = sample.setup.len() - 8 - 32; // the agent fee and the salt
+    let count_at = tail - 32 - 1;
+    assert_eq!(sample.setup[count_at], 1);
+    let mut setup = sample.setup[..count_at].to_vec();
+    setup.push(MAX_TOKENS_PER_SLEEVE as u8);
+    for i in 0..MAX_TOKENS_PER_SLEEVE as u8 {
+        setup.extend_from_slice(&[0x55 + i; 32]);
+    }
+    setup.extend_from_slice(&sample.setup[tail..]);
+    sample.setup = setup;
+    sample
+}
+
+#[test]
+fn the_vault_is_2272_bytes() {
+    assert_eq!(VAULT_LEN, 2272);
+}
+
 #[test]
 fn vault_checks_cover_unconfirmed_confirmed_and_closed_vaults_as_the_kit_does() {
-    let sample = strict_sample();
+    // Offsets from the small-vault plan's table, written out here rather than
+    // taken from `check_vault_account`.
+    const AT_UNPROVEN: usize = 17;
+    const AT_CONFIG_HASH: usize = 49;
+    const AT_RECOVERY: usize = 209;
+    const AT_SETTINGS_DELAY: usize = 241;
+    const AT_ACTION_COUNTER: usize = 265;
+    const AT_PROPOSAL_SEQ: usize = 273;
+    const AT_EXIT: usize = 281;
+    const AT_PASSKEYS: usize = 313;
+    const AT_DESTINATIONS: usize = 484;
+    const AT_SLEEVES: usize = 516;
+    const AT_PROPOSAL: usize = 1623;
+    const AT_RESERVE_WINDOWS: usize = 1822;
+    const AT_OPENED: usize = 2238;
+    const AT_CREATOR_WALLET: usize = 2239;
+    const AT_CREATOR_CONFIRMED: usize = 2271;
+    const SLEEVE_WINDOW: usize = 48;
+    const SLEEVE_SELL_WINDOW: usize = 256;
+    const SLEEVE_STRICT: usize = 464;
+    const SLEEVE_TOKENS: usize = 467;
+    const SLEEVE_POSITIONS: usize = 723;
+
+    let sample = eight_token_sample();
     let s = parse_setup(&sample.setup, &COMPILED_PROGRAM_ID, &sample.helper).unwrap();
+    assert_eq!(s.tokens.len(), MAX_TOKENS_PER_SLEEVE);
     let creator = [0x33; 32];
     let other = [0x77; 32];
-    let vault = |confirmed: bool, closed: bool| {
+    // "traded": confirmed, after a proposal, an approval and a buy.
+    let vault = |state: &str| {
+        let confirmed = state != "unconfirmed";
         let on = u8::from(confirmed);
         let mut d = vec![0u8; VAULT_LEN];
         let mut put = |at: usize, bytes: &[u8]| d[at..at + bytes.len()].copy_from_slice(bytes);
         put(0, VAULT_TAG);
         // bump, locked down, exiting, then the six counts and flags
-        put(8, &[s.vault_bump, 0, u8::from(closed), on, on, 1, 1, on, 1 - on]);
+        let (locked, exiting) = (u8::from(state == "locked down"), u8::from(state == "exiting"));
+        put(8, &[s.vault_bump, locked, exiting, on, on, 1, 1, on, 1 - on]);
         if confirmed {
-            put(457, &sample.passkey_wire);
-            put(457 + 162, &[1]);
-            put(1141, &creator);
+            put(AT_PASSKEYS, &sample.passkey_wire);
+            put(AT_PASSKEYS + 162, &[1]);
+            put(AT_DESTINATIONS, &creator);
         } else {
-            put(17, &sha256(&[&s.passkey_slot.origin_hash, &s.passkey_slot.wire_hash]));
+            put(AT_UNPROVEN, &sha256(&[&s.passkey_slot.origin_hash, &s.passkey_slot.wire_hash]));
         }
         for (i, k) in [s.setup_hash, s.deposit, s.network, s.agent, s.agent, sample.refund_key].iter().enumerate() {
-            put(145 + 32 * i, k);
+            put(AT_CONFIG_HASH + 32 * i, k);
         }
         for (i, n) in [s.settings_delay, s.recovery_delay, s.execution_window].iter().enumerate() {
-            put(337 + 8 * i, &n.to_le_bytes());
+            put(AT_SETTINGS_DELAY + 8 * i, &n.to_le_bytes());
         }
-        if closed {
-            put(377, &creator);
+        if exiting == 1 {
+            put(AT_EXIT, &creator);
         }
-        put(1269, &wsol_mint());
-        put(1301, &s.per_trade_cap.to_le_bytes());
-        put(1309, &s.day_cap.to_le_bytes());
-        put(1269 + 464, &[1, 1, s.sleeve_bump]);
-        put(1269 + 467, &s.tokens[0]);
-        put(7028, &[1]);
-        put(7029, &creator);
-        put(7061, &[on]);
+        put(AT_SLEEVES, &wsol_mint());
+        put(AT_SLEEVES + 32, &s.per_trade_cap.to_le_bytes());
+        put(AT_SLEEVES + 40, &s.day_cap.to_le_bytes());
+        put(AT_SLEEVES + SLEEVE_STRICT, &[1, s.tokens.len() as u8, s.sleeve_bump]);
+        for (i, t) in s.tokens.iter().enumerate() {
+            put(AT_SLEEVES + SLEEVE_TOKENS + 32 * i, t);
+        }
+        if state == "traded" {
+            put(AT_ACTION_COUNTER, &1u64.to_le_bytes());
+            put(AT_PROPOSAL_SEQ, &1u64.to_le_bytes());
+            put(AT_SLEEVES + SLEEVE_WINDOW, &490_000u64.to_le_bytes());
+            put(AT_SLEEVES + SLEEVE_WINDOW + 8 + 8 * 24, &5_000_000u64.to_le_bytes());
+            put(AT_SLEEVES + SLEEVE_SELL_WINDOW, &490_000u64.to_le_bytes());
+            // A held position in the last token slot.
+            let position = AT_SLEEVES + SLEEVE_POSITIONS + 48 * (MAX_TOKENS_PER_SLEEVE - 1);
+            put(position, &s.tokens[MAX_TOKENS_PER_SLEEVE - 1]);
+            put(position + 32, &1_500u64.to_le_bytes());
+            put(position + 40, &5_000_000u64.to_le_bytes());
+            // The finished proposal (state none, kind swap, sleeve 0, seq 1) and the reserve's window.
+            put(AT_PROPOSAL, &[0, 1, 0, 0, 9, 6]);
+            put(AT_PROPOSAL + 6, &1u64.to_le_bytes());
+            put(AT_RESERVE_WINDOWS + 208, &490_000u64.to_le_bytes());
+            put(AT_RESERVE_WINDOWS + 208 + 8 + 8 * 24, &5_000_000u64.to_le_bytes());
+        }
+        put(AT_OPENED, &[1]);
+        put(AT_CREATOR_WALLET, &creator);
+        put(AT_CREATOR_CONFIRMED, &[on]);
         d
     };
 
     let refund_key = sample.refund_key;
-    let states = [("unconfirmed", false, false), ("confirmed", true, false), ("closed", true, true)];
+    let states = ["unconfirmed", "confirmed", "traded", "locked down", "exiting"];
+    // A change that a confirmed vault accepts, a traded or locked-down one accepts too.
+    fn like(state: &str) -> &str {
+        match state {
+            "traded" | "locked down" => "confirmed",
+            s => s,
+        }
+    }
     // (what changes, where, the new bytes, the states that still match with it)
     let changes: Vec<(&str, usize, Vec<u8>, &[&str])> = vec![
-        ("nothing", 0, vec![], &["unconfirmed", "confirmed", "closed"]),
-        ("locked down", 9, vec![1], &["confirmed", "closed"]),
+        ("nothing", 0, vec![], &["unconfirmed", "confirmed", "exiting"]),
+        ("locked down", 9, vec![1], &["confirmed", "exiting"]),
         ("a lock down flag of 2", 9, vec![2], &[]),
-        ("an exit flag of 1", 10, vec![1], &["closed"]),
+        ("an exit flag of 1", 10, vec![1], &["exiting"]),
         ("an exit flag of 2", 10, vec![2], &[]),
         ("no exit flag", 10, vec![0], &["unconfirmed", "confirmed"]),
         ("no passkey", 11, vec![0], &["unconfirmed"]),
-        ("a passkey", 11, vec![1], &["confirmed", "closed"]),
+        ("a passkey", 11, vec![1], &["confirmed", "exiting"]),
         ("no destination", 12, vec![0], &["unconfirmed"]),
-        ("one destination", 12, vec![1], &["confirmed", "closed"]),
+        ("one destination", 12, vec![1], &["confirmed", "exiting"]),
         ("two destinations", 12, vec![2], &[]),
         ("no refund key", 14, vec![0], &[]),
-        ("another refund key", 305, other.to_vec(), &[]),
-        ("the refund key as destination", 1141, refund_key.to_vec(), &[]),
-        ("the creator as destination", 1141, creator.to_vec(), &["confirmed", "closed"]),
-        ("a second destination", 1173, other.to_vec(), &[]),
-        ("an exit address", 377, creator.to_vec(), &["closed"]),
-        ("the refund key as exit address", 377, refund_key.to_vec(), &[]),
-        ("no exit address", 377, vec![0; 32], &["unconfirmed", "confirmed"]),
-        ("a delayed exit", 409, 1i64.to_le_bytes().to_vec(), &[]),
-        ("a delayed exit's address", 417, creator.to_vec(), &[]),
-        ("a delayed exit's number", 449, vec![1], &[]),
-        ("a confirmed flag of 2", 7061, vec![2], &[]),
-        ("a confirmed flag of 0", 7061, vec![0], &["unconfirmed"]),
-        ("a confirmed flag of 1", 7061, vec![1], &["confirmed", "closed"]),
-        ("another creator", 7029, other.to_vec(), &["unconfirmed"]),
-        ("a passkey of another page", 457 + 66, vec![b'x'], &[]),
-        ("the action counter", 361, vec![9], &["unconfirmed", "confirmed", "closed"]),
-        ("a proposal", 6413, vec![1], &["confirmed", "closed"]),
+        ("another refund key", AT_RECOVERY, other.to_vec(), &[]),
+        ("the refund key as destination", AT_DESTINATIONS, refund_key.to_vec(), &[]),
+        ("the creator as destination", AT_DESTINATIONS, creator.to_vec(), &["confirmed", "exiting"]),
+        ("an exit address", AT_EXIT, creator.to_vec(), &["exiting"]),
+        ("the refund key as exit address", AT_EXIT, refund_key.to_vec(), &[]),
+        ("no exit address", AT_EXIT, vec![0; 32], &["unconfirmed", "confirmed"]),
+        ("a confirmed flag of 2", AT_CREATOR_CONFIRMED, vec![2], &[]),
+        ("a confirmed flag of 0", AT_CREATOR_CONFIRMED, vec![0], &["unconfirmed"]),
+        ("a confirmed flag of 1", AT_CREATOR_CONFIRMED, vec![1], &["confirmed", "exiting"]),
+        ("another creator", AT_CREATOR_WALLET, other.to_vec(), &["unconfirmed"]),
+        ("a passkey of another page", AT_PASSKEYS + 66, vec![b'x'], &[]),
+        ("the action counter", AT_ACTION_COUNTER, vec![9], &["unconfirmed", "confirmed", "exiting"]),
+        ("a proposal", AT_PROPOSAL, vec![1], &["confirmed", "exiting"]),
+        ("another last token", AT_SLEEVES + SLEEVE_TOKENS + 32 * 7, other.to_vec(), &[]),
+        ("the last byte of the last position", AT_PROPOSAL - 1, vec![1], &["confirmed", "exiting"]),
+        ("the last reserve window bucket", AT_OPENED - 1, vec![1], &["confirmed", "exiting"]),
     ];
     let mut cases = Vec::new();
-    for (state, confirmed, closed) in states {
+    for state in states {
         for (change, at, bytes, matches) in &changes {
-            let mut data = vault(confirmed, closed);
+            let mut data = vault(state);
             data[*at..*at + bytes.len()].copy_from_slice(bytes);
-            cases.push((format!("{state}: {change}"), data, matches.contains(&state)));
+            cases.push((format!("{state}: {change}"), data, matches.contains(&like(state))));
         }
         // Extreme values, above all an origin length over 96: nothing may fail to answer.
         let mut extreme = |change: String, edit: &dyn Fn(&mut [u8])| {
-            let mut data = vault(confirmed, closed);
+            let mut data = vault(state);
             edit(&mut data);
             cases.push((format!("{state}: {change}"), data, false));
         };
         for n in [97u8, 127, 128, 255] {
-            extreme(format!("an origin length of {n}"), &|d| d[457 + 65] = n);
+            extreme(format!("an origin length of {n}"), &|d| d[AT_PASSKEYS + 65] = n);
         }
-        for at in (457..1141).chain(9..=16).chain([1269 + 464, 1269 + 465, 1269 + 466, 7028, 7061]) {
+        let flags = [AT_SLEEVES + SLEEVE_STRICT, AT_SLEEVES + SLEEVE_STRICT + 1, AT_SLEEVES + SLEEVE_STRICT + 2, AT_OPENED, AT_CREATOR_CONFIRMED];
+        for at in (AT_PASSKEYS..AT_DESTINATIONS).chain(9..=16).chain(flags) {
             extreme(format!("byte {at} is 0xff"), &|d| d[at] = if d[at] == 0xff { 0xfe } else { 0xff });
         }
-        extreme("the whole passkey area is 0xff".to_string(), &|d| d[457..1141].fill(0xff));
+        extreme("the whole passkey area is 0xff".to_string(), &|d| d[AT_PASSKEYS..AT_DESTINATIONS].fill(0xff));
+        // The old size, 7,062 bytes, with the same tag, bump and everything else.
+        extreme("the old size".to_string(), &|_| {});
+        let last = cases.len() - 1;
+        cases[last].1.resize(7062, 0);
         // With an address, an exit is still only for a confirmed vault, and only to its creator.
         for (change, to) in [("creator", creator), ("refund key", refund_key), ("another address", other)] {
-            let mut data = vault(confirmed, closed);
+            let mut data = vault(state);
             data[10] = 1;
-            data[377..409].copy_from_slice(&to);
-            cases.push((format!("{state}: an exit to the {change}"), data, confirmed && to == creator));
+            data[AT_EXIT..AT_EXIT + 32].copy_from_slice(&to);
+            cases.push((format!("{state}: an exit to the {change}"), data, state != "unconfirmed" && to == creator));
         }
     }
     let js = node(
@@ -614,26 +692,54 @@ import fs from 'node:fs';
 import * as V from './packages/vault-client/src/index.js';
 import { vaultProblem } from './packages/kit/src/check.js';
 import { readSetup } from './packages/kit/src/setup-rules.js';
-const { programId, helper, setup, vaults } = JSON.parse(fs.readFileSync(0, 'utf8'));
+const { programId, helper, setup, vaults, flipped } = JSON.parse(fs.readFileSync(0, 'utf8'));
 const s = readSetup({ programId, helper, bytes: V.hexDecode(setup) });
-process.stdout.write(JSON.stringify(vaults.map((hex) => vaultProblem(V.hexDecode(hex), s) === null)));
+const ok = (data) => vaultProblem(data, s) === null;
+// Each valid vault with every byte flipped in turn: one character per byte.
+const flips = flipped.map((hex) => {
+  const data = V.hexDecode(hex);
+  return Array.from(data, (_, i) => {
+    const bad = data.slice();
+    bad[i] ^= 0xff;
+    return ok(bad) ? '1' : '0';
+  }).join('');
+});
+process.stdout.write(JSON.stringify({ cases: vaults.map((hex) => ok(V.hexDecode(hex))), flips }));
 "#,
         &serde_json::json!({
             "programId": COMPILED_PROGRAM_ID_STR,
             "helper": encode_address(&sample.helper),
             "setup": hex_encode(&sample.setup),
             "vaults": cases.iter().map(|(_, d, _)| hex_encode(d)).collect::<Vec<_>>(),
+            "flipped": states.iter().map(|state| hex_encode(&vault(state))).collect::<Vec<_>>(),
         }),
     );
     for (i, (name, data, matches)) in cases.iter().enumerate() {
         let rust = check_vault_account(&COMPILED_PROGRAM_ID, data, &s);
         assert_eq!(rust.is_ok(), *matches, "{name}");
         if let Ok(found) = rust {
-            assert_eq!(&found[..], &data[7029..7061], "{name}");
+            assert_eq!(&found[..], &data[AT_CREATOR_WALLET..AT_CREATOR_CONFIRMED], "{name}");
         }
-        assert_eq!(js[i], *matches, "the kit: {name}");
+        assert_eq!(js["cases"][i], *matches, "the kit: {name}");
     }
-    assert!(check_vault_account(&other, &vault(true, true), &s).is_err());
+    // Every byte of every valid vault, flipped one at a time: the same answer from both.
+    for (n, state) in states.iter().enumerate() {
+        let good = vault(state);
+        assert!(check_vault_account(&COMPILED_PROGRAM_ID, &good, &s).is_ok(), "{state}");
+        let kit = js["flips"][n].as_str().unwrap().as_bytes();
+        assert_eq!(kit.len(), VAULT_LEN, "{state}");
+        let mut accepted = 0;
+        for i in 0..VAULT_LEN {
+            let mut bad = good.clone();
+            bad[i] ^= 0xff;
+            let rust = check_vault_account(&COMPILED_PROGRAM_ID, &bad, &s).is_ok();
+            assert_eq!(rust, kit[i] == b'1', "{state}: byte {i} flipped (the helper says {rust})");
+            accepted += usize::from(rust);
+        }
+        // Not a comparison of two answers that are always the same.
+        assert!(accepted > 0 && accepted < VAULT_LEN, "{state}: {accepted} flips accepted");
+    }
+    assert!(check_vault_account(&other, &vault("exiting"), &s).is_err());
 }
 
 #[test]

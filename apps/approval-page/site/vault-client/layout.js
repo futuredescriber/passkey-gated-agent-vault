@@ -4,19 +4,17 @@
 
 import { base58Encode, readI64, readU64 } from './bytes.js';
 
-export const VAULT_LEN = 7062;
+export const VAULT_LEN = 2272;
 export const VAULT_TAG = 'vault/v1';
-export const MAX_PASSKEYS = 4;
-export const MAX_DESTINATIONS = 4;
-export const MAX_SLEEVES = 4;
+export const MAX_PASSKEYS = 1;
+export const MAX_DESTINATIONS = 1;
+export const MAX_SLEEVES = 1;
 export const MAX_TOKENS_PER_SLEEVE = 8;
 export const MAX_POSITIONS_PER_SLEEVE = 8;
-export const MAX_PENDING_CHANGES = 4;
 export const MAX_ORIGIN_LEN = 96;
 /** A passkey as signed and sent in instructions (its stored form adds proven and enrolledSeq). */
 export const PASSKEY_WIRE_LEN = 162;
 export const PASSKEY_LEN = PASSKEY_WIRE_LEN;
-export const CHANGE_DATA_LEN = PASSKEY_WIRE_LEN;
 export const MAX_APPROVE_BY_SECS = 30 * 60;
 export const MAX_PASSKEY_MESSAGE_TTL_SECS = 15 * 60;
 export const WINDOW_BUCKETS = 25;
@@ -70,11 +68,10 @@ export const ERROR_CODE = Object.fromEntries(Object.entries(ERRORS).map(([k, v])
 export const OFFSETS = {
   vault: {
     tag: 0, bump: 8, lockedDown: 9, exiting: 10, passkeyCount: 11, destinationCount: 12, sleeveCount: 13,
-    hasRecovery: 14, active: 15, unprovenCount: 16, unproven: 17, configHash: 145, creator: 177, network: 209,
-    proposer: 241, executor: 273, recovery: 305, settingsDelay: 337, recoveryDelay: 345, executionWindow: 353,
-    actionCounter: 361, proposalSeq: 369, exitDestination: 377, recoveryExitAt: 409, recoveryExitDestination: 417,
-    recoveryExitSeq: 449, passkeys: 457, destinations: 1141, sleeves: 1269, pending: 5697, proposal: 6413,
-    swap: 6531, reserveWindows: 6612, opened: 7028, creatorWallet: 7029, creatorConfirmed: 7061,
+    hasRecovery: 14, active: 15, unprovenCount: 16, unproven: 17, configHash: 49, creator: 81, network: 113,
+    proposer: 145, executor: 177, recovery: 209, settingsDelay: 241, recoveryDelay: 249, executionWindow: 257,
+    actionCounter: 265, proposalSeq: 273, exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516,
+    proposal: 1623, swap: 1741, reserveWindows: 1822, opened: 2238, creatorWallet: 2239, creatorConfirmed: 2271,
   },
   passkey: { pubkey: 0, rpIdHash: 33, originLen: 65, origin: 66, proven: 162, enrolledSeq: 163 },
   sleeve: {
@@ -82,14 +79,13 @@ export const OFFSETS = {
     tokens: 467, positions: 723,
   },
   position: { mint: 0, held: 32, cost: 40 },
-  pendingChange: { id: 0, readyAt: 8, kind: 16, data: 17 },
   proposal: {
     state: 0, kind: 1, sleeve: 2, toSleeve: 3, inputDecimals: 4, outputDecimals: 5, seq: 6, inputMint: 14,
     outputMint: 46, amount: 78, minOut: 86, recordedAt: 94, approveBy: 102, approvedAt: 110,
   },
   swap: { open: 0, inputAccount: 1, outputAccount: 33, inputBefore: 65, outputBefore: 73 },
 };
-export const SIZES = { passkey: 171, sleeve: 1107, position: 48, window: 208, pendingChange: 179, proposal: 118 };
+export const SIZES = { passkey: 171, sleeve: 1107, position: 48, window: 208, proposal: 118 };
 /** Reserve assets in the program's order (`limits.rs::RESERVES`), for `reserveWindows`. */
 export const RESERVE_ORDER = ['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'So11111111111111111111111111111111111111112'];
 
@@ -142,12 +138,6 @@ export function decodeVault(data) {
       positions,
     });
   }
-  const pending = [];
-  for (let i = 0; i < MAX_PENDING_CHANGES; i++) {
-    const o = V.pending + i * SIZES.pendingChange;
-    const id = readU64(d, o);
-    if (id !== 0n) pending.push({ slot: i, id, readyAt: readI64(d, o + 8), kind: d[o + 16], data: d.slice(o + 17, o + 17 + CHANGE_DATA_LEN) });
-  }
   const p = V.proposal;
   const P = OFFSETS.proposal;
   const proposal = {
@@ -176,7 +166,6 @@ export function decodeVault(data) {
     active: d[V.active] === 1,
     unproven: Array.from({ length: d[V.unprovenCount] }, (_, i) => d.slice(V.unproven + 32 * i, V.unproven + 32 * i + 32)),
     configHash: d.slice(V.configHash, V.configHash + 32),
-    recoveryExitSeq: readU64(d, V.recoveryExitSeq),
     reserveWindows: RESERVE_ORDER.map((mint, i) => ({ mint, ...decodeWindow(d, V.reserveWindows + i * SIZES.window) })),
     creator: key(d, V.creator),
     opened: d[V.opened] === 1,
@@ -193,12 +182,9 @@ export function decodeVault(data) {
     actionCounter: readU64(d, V.actionCounter),
     proposalSeq: readU64(d, V.proposalSeq),
     exitDestination: d[V.exiting] === 1 ? key(d, V.exitDestination) : null,
-    recoveryExitAt: readI64(d, V.recoveryExitAt),
-    recoveryExitDestination: key(d, V.recoveryExitDestination),
     passkeys,
     destinations,
     sleeves,
-    pending,
     proposal,
     swap: {
       open: d[s] === 1,

@@ -209,7 +209,7 @@ test('the removed recovery exit is refused, before and after the creator is conf
       await net.fails([startRecoveryExit(refundKey.address, s.vault, destination)], net.payer, 'InvalidInstruction', [refundKey]);
     }
     const v = await net.vault(s);
-    assert.deepEqual([v.exiting, v.recoveryExitAt], [false, 0n]);
+    assert.deepEqual([v.exiting, v.exitDestination], [false, null]);
   };
   await refused();
   await net.send(await net.decide(owner, checked.creator, 'confirm'), net.payer);
