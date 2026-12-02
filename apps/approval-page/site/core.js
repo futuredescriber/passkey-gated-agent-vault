@@ -127,6 +127,7 @@ export function describeExit(kind, payload) {
       ['Exit is permanent: the vault can never trade again. You would create a new vault. If an exit were already in effect, the program would refuse this.'],
     );
   }
+  // Kept on purpose: the program still takes message kind 10, though the pages refuse an exiting vault as closed.
   if (kind === M.switchExit) {
     if (isZero(current)) throw new Error('an exit switch names the current destination');
     const from = V.toAddress(current);

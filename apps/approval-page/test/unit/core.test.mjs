@@ -126,9 +126,6 @@ test('times: UTC (with the date when not today) and the device\'s own time', () 
   assert.equal(T.duration(86_400), '24 hours');
   assert.equal(T.duration(3 * 86_400), '3 days');
   assert.equal(T.duration(120), '2 minutes');
-  assert.equal(T.remaining(86_340), '23 h 59 min');
-  assert.equal(T.remaining(86_400), '24 h 0 min');
-  assert.equal(T.remaining(59), 'less than a minute');
 });
 
 test('ratios are rounded to six significant digits', () => {

@@ -79,6 +79,18 @@ test('the vault is 2,272 bytes, with one passkey, destination and sleeve, and no
   assert.throws(() => V.decodeVault(d.subarray(0, 2271)), /2271 bytes/);
 });
 
+test('decodeVault refuses a passkey, destination, sleeve or unproven count above 1', () => {
+  const O = V.OFFSETS.vault;
+  for (const [name, at] of [['passkey', O.passkeyCount], ['destination', O.destinationCount], ['sleeve', O.sleeveCount], ['unproven', O.unprovenCount]]) {
+    const d = new Uint8Array(V.VAULT_LEN);
+    d.set(V.utf8(V.VAULT_TAG));
+    d[at] = 1;
+    V.decodeVault(d);
+    d[at] = 2;
+    assert.throws(() => V.decodeVault(d), new RegExp(`vault ${name} count is 2, at most 1`), name);
+  }
+});
+
 test('DER to low-S: real Chromium signatures (one high-S) verify after conversion; malformed DER is refused', () => {
   const f = JSON.parse(fixture('webauthn-chromium.json'));
   const N = BigInt('0x' + ['ffffffff00000000', 'ffffffffffffffff', 'bce6faada7179e84', 'f3b9cac2fc632551'].join(''));

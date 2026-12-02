@@ -98,6 +98,10 @@ export function decodeVault(data) {
   if (d.length !== VAULT_LEN) throw new Error(`vault data is ${d.length} bytes, expected ${VAULT_LEN}`);
   const V = OFFSETS.vault;
   if (new TextDecoder().decode(d.subarray(0, 8)) !== VAULT_TAG) throw new Error('not a vault account');
+  for (const [name, at, max] of [['passkey', V.passkeyCount, MAX_PASSKEYS], ['destination', V.destinationCount, MAX_DESTINATIONS],
+    ['sleeve', V.sleeveCount, MAX_SLEEVES], ['unproven', V.unprovenCount, MAX_PASSKEYS]]) {
+    if (d[at] > max) throw new Error(`vault ${name} count is ${d[at]}, at most ${max}`);
+  }
   const passkeys = [];
   for (let i = 0; i < d[V.passkeyCount]; i++) {
     const o = V.passkeys + i * SIZES.passkey;

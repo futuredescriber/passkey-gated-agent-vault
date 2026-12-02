@@ -201,17 +201,6 @@ export function duration(secs) {
   return plural(s, 'second');
 }
 
-export function remaining(secs) {
-  const s = Number(secs);
-  if (s < 60) return 'less than a minute';
-  const d = Math.floor(s / 86_400);
-  const h = Math.floor((s % 86_400) / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  if (d >= 2) return `${d} d ${h} h`;
-  const hours = Math.floor(s / 3600);
-  return hours ? `${hours} h ${m} min` : `${m} min`;
-}
-
 // ---------------------------------------------------------------- names
 
 export const sleeveName = (i) => (i === 0 ? 'Treasury (sleeve 0)' : `Sleeve ${i}`);

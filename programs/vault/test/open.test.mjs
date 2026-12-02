@@ -1290,6 +1290,7 @@ test('a move can\'t be proposed', async () => {
     data: V.concat(V.u8(1), V.u8(REMOVED_PROPOSAL_KIND), V.u8(0), V.u8(toSleeve), V.u64(1_000n), V.u64(minOut), V.i64(BigInt(env.now() + 600))),
   });
   const before = stateOf(ctx);
+  // A vault has one sleeve, so to_sleeve 1 is refused by the bounds check (proposal.rs) before the kind is read.
   for (const toSleeve of [0, 1]) {
     for (const minOut of [0n, 1n]) await env.fails([move(toSleeve, minOut)], [ctx.agent], 'InvalidInstruction');
   }

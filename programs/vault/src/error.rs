@@ -18,7 +18,7 @@ pub enum VaultError {
     NotWritable = 5,
     /// A required signature is missing.
     MissingSigner = 6,
-    /// The signer is not the vault's proposer, executor, creator or refund key.
+    /// The signer is not the vault's proposer, executor, creator, refund key or helper.
     WrongSigner = 7,
     /// The sleeve authority account is not the sleeve's derived address.
     WrongSleeveAuthority = 8,

@@ -15,7 +15,7 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Fixes planned before a devnet test | Done in `707fdec`, and covered by the whole-branch AI review |
 | Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
 | AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Three of them are under "Before a devnet test" below |
-| Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. An independent AI review of the whole change is not done yet |
+| Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. The whole-branch AI review (`1e56f6f` to `c434da0`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix now are fixed in the commit that added this sentence, whose scoped re-review is pending |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -32,24 +32,30 @@ the old pages.
 These are the builders' own results, on local networks or in simulations. A
 later commit can change them, so run the tests again before relying on them.
 
-All of these ran on 2026-12-02 on the files of the commit that added this
-table: `98058e0`, with only documents and code comments changed. The program
-built from it is byte for byte the same as `98058e0`'s (its SHA-256 was
-compared), and the Internet Computer helper's code is unchanged.
+All of these ran on 2026-12-02 on the files of `c434da0`, which changed only
+documents and code comments after `98058e0`. The program built from it is byte
+for byte the same as `98058e0`'s (its SHA-256 was compared), and the Internet
+Computer helper's code is unchanged.
 
 | Tests | Result | Commit |
 |---|---|---|
-| Rust unit tests | 38 passed | `98058e0` + docs |
-| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 228 passed | `98058e0` + docs |
-| The main flows on a local validator | 3 passed | `98058e0` + docs |
-| Client, kit and script helper unit tests | 23, 370 and 32 passed | `98058e0` + docs |
-| The helper's end-to-end tests on a local validator, run alone | 24 of 24, in 31 minutes | `98058e0` + docs |
-| Page unit tests, and the check that the page's copies and hash lists are up to date | 172 of 172, and passed | `98058e0` + docs |
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 71 of 71, on the first run | `98058e0` + docs |
-| Internet Computer helper host tests (the shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 8 of 8 | `98058e0` + docs |
-| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `98058e0` + docs |
-| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 24 of 24, in 32 minutes | `98058e0` + docs |
-| `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens. See "Measurements" below | `98058e0` + docs |
+| Rust unit tests | 38 passed | `c434da0` |
+| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 228 passed | `c434da0` |
+| The main flows on a local validator | 3 passed | `c434da0` |
+| Client, kit and script helper unit tests | 23, 370 and 32 passed | `c434da0` |
+| The helper's end-to-end tests on a local validator, run alone | 24 of 24, in 31 minutes | `c434da0` |
+| Page unit tests, and the check that the page's copies and hash lists are up to date | 172 of 172, and passed | `c434da0` |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 71 of 71, on the first run | `c434da0` |
+| Internet Computer helper host tests (the shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 8 of 8 | `c434da0` |
+| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `c434da0` |
+| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 24 of 24, in 32 minutes | `c434da0` |
+| `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens. See "Measurements" below | `c434da0` |
+
+The commit with the whole-branch review's smaller fixes (the client now refuses
+a vault whose passkey, destination, sleeve or unproven count is above 1) ran
+these again on 2026-12-02: client 24, kit 370, page unit 172 and the page
+check, LiteSVM 228, and pages in headless Chromium 71 of 71, all passed. Its
+program is byte for byte the same as `c434da0`'s (SHA-256 compared).
 
 The tests for the older `create_vault` vaults were removed with them, and
 each removal is recorded with its replacement test, where one was needed.
@@ -57,8 +63,9 @@ The page test that failed about half the time (it changed one bit of a fresh
 refund key, which was often still a valid key) was fixed in `53bdf48`: it
 now changes the passkey's page-address hash, and passed in every run reported since.
 
-On the local validator, the deploy notice and the PocketIC lines listed
-under "Before a devnet test" were seen again. The other warning seen was a
+The deploy notice listed under "Before a devnet test" was seen again on the
+local validator, and the PocketIC lines listed there were seen again in the
+PocketIC suite. The other warning seen was a
 note that `cargo-build-sbf` came with the Solana tools. The helper's Wasm is
 1,632,631 bytes with a placeholder program address ([Cycles](CYCLES.md) has
 its hash).
@@ -79,9 +86,9 @@ end-to-end tests.**
 
 ### Measurements
 
-Compute units (CU) change between runs in steps of 1,500: they depend on how
-many tries each derived address needs (`measure.mjs`), and so on each run's
-random keys.
+Compute units (CU) change between runs in steps of 1,500. The cause is
+probably the number of tries each derived address needs (`measure.mjs`), which
+depends on each run's random keys.
 So the highest value of a few runs says little on its own. "Before" is the
 program at `1e56f6f` (7,062-byte vaults), measured with this version's
 opened-vault measuring script as of `8482374`, which changed only tests (five
@@ -115,8 +122,9 @@ gave the same remainder.
 | sweep (wrapped SOL, unwrap by close) | 405 | 5,075 | 4,936 | -139 (no steps seen) |
 | sweep_sol | 305 | 4,916 | 4,784 | -132 (no steps seen) |
 
-Every transaction is the same size as before. Apart from the steps, every
-instruction uses 3 to 199 fewer compute units. The highest values rose for
+Every transaction is the same size as before. On the 10 rows with no steps,
+7–139 fewer compute units. On the others, the remainder after the 1,500-unit
+steps fell by 3–199. The highest values rose for
 some rows only because those runs had more steps: the highest `open` in any
 run was 78,041 units (8 tokens, durable nonce and a compute-unit price),
 against the default limit of 200,000. `test/results/measurements.json` holds

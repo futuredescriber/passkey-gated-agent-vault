@@ -1,6 +1,8 @@
-// Fixed copies of the instructions the program no longer has, built byte for
-// byte as the removed client code built them, so tests can check that the
-// program refuses them without that code. Never reuse these numbers.
+// Fixed copies of the instructions the program no longer has, built as the
+// removed client code built them, so tests can check that the program refuses
+// them without that code. They match it byte for byte for the inputs used here,
+// not every input: `changeData.key` no longer handles a missing address.
+// Never reuse these numbers.
 //
 // | tag | instruction | signed as (passkey message kind) |
 // |---|---|---|
