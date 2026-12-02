@@ -280,9 +280,17 @@ pub enum WithdrawFromError {
 /// What a `withdraw_from` call showed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Withdrawal {
-    /// Withdrawn: `Ok`, or `Duplicate` of this same request.
+    /// Withdrawn: `Ok`.
     Paid(Nat),
-    /// Definitely not withdrawn.
+    /// The ledger already has this request. On a first attempt that can't
+    /// happen (`created_at_time` is unique). On a retry it isn't proof of
+    /// payment: the first request may have been withdrawn and then refunded.
+    Duplicate(Nat),
+    /// `TooOld` or `CreatedInFuture`: the ledger didn't look this request up,
+    /// so it says nothing about an earlier identical one.
+    OutsideWindow(String),
+    /// Definitely not withdrawn by this request, and (as the ledger checks
+    /// duplicates first) not by an earlier identical one either.
     Refused(String),
     /// Can't tell: send the same request again.
     Unknown(String),
@@ -294,7 +302,10 @@ pub enum Withdrawal {
 pub fn classify(reply: Result<Result<Nat, WithdrawFromError>, String>) -> Withdrawal {
     match reply {
         Ok(Ok(block)) => Withdrawal::Paid(block),
-        Ok(Err(WithdrawFromError::Duplicate { duplicate_of })) => Withdrawal::Paid(duplicate_of),
+        Ok(Err(WithdrawFromError::Duplicate { duplicate_of })) => Withdrawal::Duplicate(duplicate_of),
+        Ok(Err(e @ (WithdrawFromError::TooOld | WithdrawFromError::CreatedInFuture { .. }))) => {
+            Withdrawal::OutsideWindow(format!("{e:?}"))
+        }
         Ok(Err(e)) => Withdrawal::Refused(format!("{e:?}")),
         Err(e) => Withdrawal::Unknown(e),
     }

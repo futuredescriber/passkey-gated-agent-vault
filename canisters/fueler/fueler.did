@@ -25,15 +25,19 @@ type Health = record {
   rate_problem : opt text;
   below_cycles_floor : bool;
   rate_timestamp : opt nat64;
-  // Cycles Ledger reservations older than the reservation time, or past
-  // the ledger's window: a person should check them.
-  needs_checking : vec nat64;
+  // Cycles Ledger reservations a person should check: held ones, and
+  // ones older than `ledger_check_after_secs`.
+  needs_checking : vec NeedsCheck;
   cycles_floor : nat;
 };
 // Where a Cycles Ledger reservation stands.
 type LedgerOutcome = variant {
-  // The ledger's window passed with no answer. The lot stays reserved; a
-  // person has to check the ledger, and fixing it needs an upgrade.
+  // Held: the lot stays reserved and its SOL is never sold again. A
+  // person checks the ledger, and only an upgrade resolves it, like other
+  // held lots. It happens when the ledger's window passes with no answer,
+  // or when a retry gets `Duplicate` (the first request may have been
+  // withdrawn and then refunded, so it isn't proof of payment), `TooOld`
+  // or `CreatedInFuture`.
   Stuck : text;
   // A `withdraw_from` was sent and no answer is saved yet.
   Calling;
@@ -49,11 +53,17 @@ type Limits = record {
   payout_attempts : nat32;
   cycles_reserve : nat;
   tau_secs : nat64;
-  ledger_reservation_secs : nat64;
   rate_refresh_secs : nat64;
   max_lot_lamports : nat64;
   max_discount_bps : nat32;
   min_lot_lamports : nat64;
+  // With no lot open, the tip jar's balance is read at most this often
+  // (default 600 s), so idle ticks don't spend cycles on every tick.
+  idle_poll_secs : nat64;
+  // A Cycles Ledger reservation older than this is reported in
+  // `needs_checking`. It is only a flag: a reservation is never released
+  // by time, only by a definite answer from the ledger.
+  ledger_check_after_secs : nat64;
   min_rate_sources : nat64;
   tick_secs : nat64;
   cycles_floor : nat;
@@ -81,6 +91,7 @@ type LotView = record {
   rate_problem : opt text;
   price_now : opt nat;
 };
+type NeedsCheck = record { lot_id : nat64; reason : text };
 type Payment = variant {
   CyclesLedger : record { block : nat; created_at_time : nat64 };
   Attached;
@@ -99,8 +110,9 @@ type Reservation = record {
   ledger : principal;
   reserved_at : nat64;
   buyer : principal;
-  // Set by the Fueler, never by the buyer. The same value is sent on
-  // every retry.
+  // Set by the Fueler, never by the buyer. The same value, and the same
+  // `cycles`, are sent on every retry, even if the rate has moved since:
+  // the request must stay identical for the ledger's duplicate check.
   created_at_time : nat64;
   outcome : LedgerOutcome;
 };

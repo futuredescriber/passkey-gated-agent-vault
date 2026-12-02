@@ -49,9 +49,15 @@ pub struct Limits {
     pub cycles_reserve: u128,
     pub cycles_floor: u128,
     pub calls_per_minute: u32,
-    pub ledger_reservation_secs: u64,
+    /// A Cycles Ledger reservation older than this is reported in
+    /// `needs_checking`. It is only a flag: a reservation is never released
+    /// by time, only by a definite answer from the ledger.
+    pub ledger_check_after_secs: u64,
     pub payout_attempts: u32,
     pub tick_secs: u64,
+    /// With no lot open, the tip jar's balance is read at most this often
+    /// (default 600 s), so idle ticks don't spend cycles on every tick.
+    pub idle_poll_secs: u64,
 }
 
 impl Default for Limits {
@@ -69,9 +75,10 @@ impl Default for Limits {
             cycles_reserve: 3_000_000_000_000,
             cycles_floor: 1_000_000_000_000,
             calls_per_minute: 30,
-            ledger_reservation_secs: 300,
+            ledger_check_after_secs: 300,
             payout_attempts: 3,
             tick_secs: 60,
+            idle_poll_secs: 600,
         }
     }
 }
@@ -137,8 +144,8 @@ impl Settings {
         if l.sol_reserve_lamports < MIN_SOL_RESERVE_LAMPORTS {
             return Err(format!("sol_reserve_lamports must be at least {MIN_SOL_RESERVE_LAMPORTS}"));
         }
-        if l.lot_ttl_secs == 0 || l.tau_secs == 0 || l.tick_secs == 0 || l.rate_refresh_secs == 0 {
-            return Err("lot_ttl_secs, tau_secs, tick_secs and rate_refresh_secs must be positive".into());
+        if l.lot_ttl_secs == 0 || l.tau_secs == 0 || l.tick_secs == 0 || l.rate_refresh_secs == 0 || l.idle_poll_secs == 0 {
+            return Err("lot_ttl_secs, tau_secs, tick_secs, rate_refresh_secs and idle_poll_secs must be positive".into());
         }
         if l.rate_max_age_secs < l.rate_refresh_secs {
             return Err("rate_max_age_secs must be at least rate_refresh_secs".into());
@@ -149,8 +156,8 @@ impl Settings {
         if l.cycles_reserve < l.cycles_floor {
             return Err("cycles_reserve must be at least cycles_floor".into());
         }
-        if l.calls_per_minute == 0 || l.payout_attempts == 0 || l.ledger_reservation_secs == 0 {
-            return Err("calls_per_minute, payout_attempts and ledger_reservation_secs must be positive".into());
+        if l.calls_per_minute == 0 || l.payout_attempts == 0 || l.ledger_check_after_secs == 0 {
+            return Err("calls_per_minute, payout_attempts and ledger_check_after_secs must be positive".into());
         }
         if self.recipients.len() > MAX_RECIPIENTS {
             return Err(format!("at most {MAX_RECIPIENTS} recipients"));
@@ -175,8 +182,12 @@ pub enum LedgerOutcome {
     /// The last answer didn't say whether the withdrawal happened; the same
     /// request is sent again.
     Unknown(String),
-    /// The ledger's window passed with no answer. The lot stays reserved; a
-    /// person has to check the ledger, and fixing it needs an upgrade.
+    /// Held: the lot stays reserved and its SOL is never sold again. A
+    /// person checks the ledger, and only an upgrade resolves it, like other
+    /// held lots. It happens when the ledger's window passes with no answer,
+    /// or when a retry gets `Duplicate` (the first request may have been
+    /// withdrawn and then refunded, so it isn't proof of payment), `TooOld`
+    /// or `CreatedInFuture`.
     Stuck(String),
 }
 
@@ -188,8 +199,9 @@ pub struct Reservation {
     /// The ledger the request went to, so a retry after an upgrade that
     /// changes the setting still goes to the same one.
     pub ledger: Principal,
-    /// Set by the Fueler, never by the buyer. The same value is sent on
-    /// every retry.
+    /// Set by the Fueler, never by the buyer. The same value, and the same
+    /// `cycles`, are sent on every retry, even if the rate has moved since:
+    /// the request must stay identical for the ledger's duplicate check.
     pub created_at_time: u64,
     pub reserved_at: u64,
     pub attempts: u32,
@@ -249,6 +261,12 @@ pub struct LotView {
 }
 
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct NeedsCheck {
+    pub lot_id: u64,
+    pub reason: String,
+}
+
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Health {
     pub cycles: u128,
     pub cycles_floor: u128,
@@ -263,9 +281,9 @@ pub struct Health {
     pub current_lot: Option<Lot>,
     /// Sold lots waiting for their payout.
     pub sold_waiting: Vec<u64>,
-    /// Cycles Ledger reservations older than the reservation time, or past
-    /// the ledger's window: a person should check them.
-    pub needs_checking: Vec<u64>,
+    /// Cycles Ledger reservations a person should check: held ones, and
+    /// ones older than `ledger_check_after_secs`.
+    pub needs_checking: Vec<NeedsCheck>,
     pub last_error: Option<String>,
 }
 
@@ -276,6 +294,8 @@ pub struct State {
     pub tip_jar: Option<[u8; 32]>,
     pub nonce: Option<[u8; 32]>,
     pub tip_jar_lamports: Option<u64>,
+    /// When the tip jar's balance was last read, or tried.
+    pub balance_checked_at: u64,
     /// The newest rate saved from the Exchange Rate Canister.
     pub rate: Option<ExchangeRate>,
     pub rate_fetched_at: u64,
@@ -310,6 +330,7 @@ impl State {
             tip_jar: None,
             nonce: None,
             tip_jar_lamports: None,
+            balance_checked_at: 0,
             rate: None,
             rate_fetched_at: 0,
             next_lot_id: 1,
@@ -470,18 +491,30 @@ impl State {
         now < created_at_time.saturating_add(LEDGER_TX_WINDOW_NS - LEDGER_RETRY_MARGIN_NS)
     }
 
-    pub fn needs_checking(&self, now: u64) -> Vec<u64> {
-        let hold = self.limits().ledger_reservation_secs.saturating_mul(NS_PER_SEC);
+    pub fn needs_checking(&self, now: u64) -> Vec<NeedsCheck> {
+        let after = self.limits().ledger_check_after_secs.saturating_mul(NS_PER_SEC);
         self.lots
             .values()
-            .filter(|l| match &l.state {
-                LotState::Reserved(r) => {
-                    matches!(r.outcome, LedgerOutcome::Stuck(_)) || now.saturating_sub(r.reserved_at) > hold
+            .filter_map(|l| match &l.state {
+                LotState::Reserved(r) => match &r.outcome {
+                    LedgerOutcome::Stuck(why) => Some(why.clone()),
+                    _ if now.saturating_sub(r.reserved_at) > after => {
+                        Some("the Cycles Ledger hasn't answered yet; still retrying".to_string())
+                    }
+                    _ => None,
                 }
-                _ => false,
+                .map(|reason| NeedsCheck { lot_id: l.id, reason }),
+                _ => None,
             })
-            .map(|l| l.id)
             .collect()
+    }
+
+    /// Whether an idle tick may read the balance now: `idle_poll_secs`
+    /// after the last read, less a second so a timer firing a few
+    /// nanoseconds early doesn't skip a whole interval.
+    pub fn idle_poll_due(&self, now: u64) -> bool {
+        let wait = self.limits().idle_poll_secs.saturating_mul(NS_PER_SEC).saturating_sub(NS_PER_SEC);
+        self.balance_checked_at == 0 || now.saturating_sub(self.balance_checked_at) >= wait
     }
 }
 

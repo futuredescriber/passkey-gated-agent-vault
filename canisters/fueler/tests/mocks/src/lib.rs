@@ -256,14 +256,20 @@ pub struct RateSetting {
 /// What the mock ledger does with the next `withdraw_from`.
 #[derive(CandidType, Deserialize, Clone, Debug)]
 pub enum LedgerStep {
-    /// Dedupe, check the balance, withdraw and deposit the cycles.
+    /// The real ledger's order: duplicate check, allowance, balance, the
+    /// `created_at_time` window, then burn (recording the request's hash),
+    /// then deposit the cycles.
     Normal,
     /// Answer with this error and change nothing.
     Fail(WithdrawFromError),
     /// Trap before doing anything: the caller can't tell what happened.
     TrapBefore,
-    /// Withdraw (and save that), then trap: the reply is lost.
+    /// Burn and deposit, then trap: the reply of a success is lost.
     ApplyThenTrap,
+    /// Burn, fail the deposit and refund, then answer `FailedToWithdrawFrom`.
+    FailDeposit,
+    /// Burn, fail the deposit and refund, then trap: the reply is lost.
+    RefundThenTrap,
     /// Withdraw, then wait this many rounds before depositing and replying.
     Slow(u32),
     /// Wait this many rounds, then act as `Normal`.
@@ -293,6 +299,7 @@ pub struct Stats {
     pub xrc_cycles: Nat,
     pub ledger_calls: Vec<LedgerCall>,
     pub withdrawals: Vec<Withdrawal>,
+    pub refunds: Vec<Withdrawal>,
 }
 
 #[derive(Default)]
@@ -300,6 +307,7 @@ struct Mock {
     balance: Option<u64>,
     rate: Option<RateSetting>,
     accounts: BTreeMap<Principal, u128>,
+    allowances: BTreeMap<(Principal, Principal), u128>,
     seen: BTreeMap<(Principal, Principal, u128, u64), u64>,
     blocks: u64,
     script: VecDeque<LedgerStep>,
@@ -327,6 +335,23 @@ fn set_rate(rate: Option<RateSetting>) {
 #[update]
 fn set_account(owner: Principal, cycles: Nat) {
     with(|m| m.accounts.insert(owner, nat_u128(&cycles)));
+}
+
+/// Like `icrc2_approve`: `owner` lets `spender` take up to `cycles`
+/// (amount plus fee) with `withdraw_from`.
+#[update]
+fn set_allowance(owner: Principal, spender: Principal, cycles: Nat) {
+    with(|m| m.allowances.insert((owner, spender), nat_u128(&cycles)));
+}
+
+#[query]
+fn ledger_account(owner: Principal, spender: Principal) -> (Nat, Nat) {
+    with(|m| {
+        (
+            Nat::from(m.accounts.get(&owner).copied().unwrap_or(0)),
+            Nat::from(m.allowances.get(&(owner, spender)).copied().unwrap_or(0)),
+        )
+    })
 }
 
 #[update]
@@ -410,40 +435,77 @@ fn get_exchange_rate(req: GetExchangeRateRequest) -> Result<ExchangeRate, Exchan
 // ------------------------------------------------------------- Cycles Ledger
 
 const WINDOW_NS: u64 = 24 * 3_600 * 1_000_000_000;
-const DRIFT_NS: u64 = 2 * 60 * 1_000_000_000;
+const DRIFT_NS: u64 = 60 * 1_000_000_000;
+/// The Cycles Ledger's fee, taken with the amount.
+pub const FEE: u128 = 100_000_000;
 
-fn apply_withdraw(spender: Principal, args: &WithdrawFromArgs) -> Result<Nat, WithdrawFromError> {
-    let Some(created) = args.created_at_time else {
-        return Err(WithdrawFromError::GenericError { message: "mock needs created_at_time".into(), error_code: Nat::from(0u8) });
-    };
-    let now = time();
-    if created.saturating_add(WINDOW_NS + DRIFT_NS) < now {
-        return Err(WithdrawFromError::TooOld);
-    }
-    if created > now + DRIFT_NS {
-        return Err(WithdrawFromError::CreatedInFuture { ledger_time: now });
-    }
+/// The checks and burn of the real ledger's `withdraw_from`, in its order
+/// (dfinity/cycles-ledger `storage::withdraw`): duplicate, allowance,
+/// balance, then the `created_at_time` window, then the burn, which records
+/// the request's hash (only when `created_at_time` is set) before any
+/// deposit is tried.
+fn burn(spender: Principal, args: &WithdrawFromArgs) -> Result<u64, WithdrawFromError> {
     let amount = nat_u128(&args.amount);
+    let now = time();
     with(|m| {
-        let key = (args.from.owner, spender, amount, created);
-        if let Some(b) = m.seen.get(&key) {
+        let key = args.created_at_time.map(|t| (args.from.owner, spender, amount, t));
+        if let Some(b) = key.and_then(|k| m.seen.get(&k)) {
             return Err(WithdrawFromError::Duplicate { duplicate_of: Nat::from(*b) });
         }
+        let allowance = m.allowances.get(&(args.from.owner, spender)).copied().unwrap_or(0);
+        if allowance < amount + FEE {
+            return Err(WithdrawFromError::InsufficientAllowance { allowance: Nat::from(allowance) });
+        }
         let bal = m.accounts.get(&args.from.owner).copied().unwrap_or(0);
-        if bal < amount {
+        if bal < amount + FEE {
             return Err(WithdrawFromError::InsufficientFunds { balance: Nat::from(bal) });
         }
-        m.accounts.insert(args.from.owner, bal - amount);
+        if let Some(t) = args.created_at_time {
+            if t.saturating_add(WINDOW_NS + DRIFT_NS) < now {
+                return Err(WithdrawFromError::TooOld);
+            }
+            if t > now + DRIFT_NS {
+                return Err(WithdrawFromError::CreatedInFuture { ledger_time: now });
+            }
+        }
         let block = m.blocks;
         m.blocks += 1;
-        m.seen.insert(key, block);
+        if let Some(k) = key {
+            m.seen.insert(k, block);
+        }
+        m.allowances.insert((args.from.owner, spender), allowance - amount - FEE);
+        m.accounts.insert(args.from.owner, bal - amount - FEE);
         m.stats.withdrawals.push(Withdrawal {
             from: args.from.owner,
             amount: args.amount.clone(),
-            created_at_time: created,
+            created_at_time: args.created_at_time.unwrap_or(0),
             block: Nat::from(block),
         });
-        Ok(Nat::from(block))
+        Ok(block)
+    })
+}
+
+/// A failed deposit: the amount goes back to the account (the fee is kept),
+/// and the burn's hash stays recorded.
+fn refund(args: &WithdrawFromArgs, burn_block: u64) -> WithdrawFromError {
+    with(|m| {
+        let block = m.blocks;
+        m.blocks += 1;
+        let bal = m.accounts.get(&args.from.owner).copied().unwrap_or(0);
+        m.accounts.insert(args.from.owner, bal + nat_u128(&args.amount));
+        m.stats.refunds.push(Withdrawal {
+            from: args.from.owner,
+            amount: args.amount.clone(),
+            created_at_time: args.created_at_time.unwrap_or(0),
+            block: Nat::from(block),
+        });
+        WithdrawFromError::FailedToWithdrawFrom {
+            withdraw_from_block: Some(Nat::from(burn_block)),
+            refund_block: Some(Nat::from(block)),
+            approval_refund_block: None,
+            rejection_code: RejectionCode::CanisterError,
+            rejection_reason: "mock deposit failed".into(),
+        }
     })
 }
 
@@ -460,30 +522,34 @@ async fn withdraw_from(args: WithdrawFromArgs) -> Result<Nat, WithdrawFromError>
     let spender = msg_caller();
     let step = with(|m| m.script.pop_front()).unwrap_or(LedgerStep::Normal);
     with(|m| m.stats.ledger_calls.push(LedgerCall { spender, args: args.clone(), step: format!("{step:?}") }));
-    let (delay, trap_after) = match step {
+    match step {
         LedgerStep::Fail(e) => return Err(e),
         LedgerStep::TrapBefore => {
             // Save the log entry first, then trap with nothing withdrawn.
             wait_rounds(1).await;
             trap("mock ledger trapped before withdrawing");
         }
-        LedgerStep::Normal => (0, false),
-        LedgerStep::ApplyThenTrap => (1, true),
-        LedgerStep::Slow(n) => (n, false),
-        LedgerStep::HoldThenApply(n) => {
-            wait_rounds(n).await;
-            (0, false)
+        LedgerStep::HoldThenApply(n) => wait_rounds(n).await,
+        _ => {}
+    }
+    let block = burn(spender, &args)?;
+    match step {
+        LedgerStep::FailDeposit => return Err(refund(&args, block)),
+        LedgerStep::RefundThenTrap => {
+            refund(&args, block);
+            wait_rounds(1).await;
+            trap("mock ledger trapped after refunding");
         }
-    };
-    let block = apply_withdraw(spender, &args)?;
-    wait_rounds(delay).await;
-    if trap_after {
-        trap("mock ledger trapped after withdrawing");
+        LedgerStep::Slow(n) => wait_rounds(n).await,
+        _ => {}
     }
     deposit_cycles(&DepositCyclesArgs { canister_id: args.to }, nat_u128(&args.amount))
         .await
         .expect("mock ledger deposit");
-    Ok(block)
+    if matches!(step, LedgerStep::ApplyThenTrap) {
+        trap("mock ledger trapped after withdrawing");
+    }
+    Ok(Nat::from(block))
 }
 
 // --------------------------------------------------------------------- buyer

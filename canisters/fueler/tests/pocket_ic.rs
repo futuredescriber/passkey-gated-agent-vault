@@ -10,7 +10,7 @@
 //! `scripts/build.sh` first.
 
 use agent_vault_fueler_canister::state::{
-    BuyResult, Health, LedgerOutcome, Limits, Lot, LotState, LotView, Payment, Settings, SolanaCluster,
+    BuyResult, Health, LedgerOutcome, Limits, Lot, LotState, LotView, Payment, Reservation, Settings, SolanaCluster,
 };
 use candid::{decode_one, encode_args, encode_one, CandidType, Nat, Principal};
 use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
@@ -89,9 +89,14 @@ enum LedgerStep {
     Fail(WithdrawFromError),
     TrapBefore,
     ApplyThenTrap,
+    FailDeposit,
+    RefundThenTrap,
     Slow(u32),
     HoldThenApply(u32),
 }
+
+/// The mock ledger's fee, taken with the amount.
+const FEE: u128 = 100_000_000;
 
 #[derive(CandidType, Deserialize, Clone, Debug)]
 struct LedgerCall {
@@ -116,6 +121,7 @@ struct Stats {
     xrc_cycles: Nat,
     ledger_calls: Vec<LedgerCall>,
     withdrawals: Vec<Withdrawal>,
+    refunds: Vec<Withdrawal>,
 }
 
 // -------------------------------------------------------------- harness
@@ -267,10 +273,45 @@ impl Env {
         Some(RateSetting { rate, decimals: 9, age_secs: 30, sources: 4 })
     }
 
+    /// Gives `owner` this many cycles on the mock ledger, all approved for
+    /// the Fueler.
     fn fund(&self, owner: Principal, cycles: u128) {
+        self.fund_with_allowance(owner, cycles, cycles);
+    }
+
+    fn fund_with_allowance(&self, owner: Principal, cycles: u128, allowance: u128) {
         self.pic
             .update_call(self.ledger, Principal::anonymous(), "set_account", encode_args((owner, Nat::from(cycles))).unwrap())
             .unwrap();
+        self.pic
+            .update_call(
+                self.ledger,
+                Principal::anonymous(),
+                "set_allowance",
+                encode_args((owner, self.fueler, Nat::from(allowance))).unwrap(),
+            )
+            .unwrap();
+    }
+
+    /// The owner's balance and the Fueler's allowance on the mock ledger.
+    fn ledger_account(&self, owner: Principal) -> (u128, u128) {
+        let bytes = self
+            .pic
+            .query_call(self.ledger, Principal::anonymous(), "ledger_account", encode_args((owner, self.fueler)).unwrap())
+            .unwrap();
+        let (b, a): (Nat, Nat) = candid::decode_args(&bytes).unwrap();
+        (nat(&b), nat(&a))
+    }
+
+    fn reservation(&self, lot: u64) -> Reservation {
+        match self.lot(lot).state {
+            LotState::Reserved(r) => r,
+            other => panic!("lot {lot} isn't reserved: {other:?}"),
+        }
+    }
+
+    fn checks(&self) -> Vec<u64> {
+        self.health().needs_checking.into_iter().map(|c| c.lot_id).collect()
     }
 
     fn ledger_steps(&self, steps: Vec<LedgerStep>) {
@@ -298,11 +339,20 @@ impl Env {
         }
     }
 
+    /// Waits long enough for an idle tick to read the balance again, in one
+    /// jump, so a lot that opens is priced at its opening time.
+    fn poll(&self) {
+        self.pic.advance_time(Duration::from_secs(self.limits.idle_poll_secs + 1));
+        for _ in 0..12 {
+            self.pic.tick();
+        }
+    }
+
     /// Opens a lot with this tip jar balance and the 110 XDR rate.
     fn open_lot(&self, balance: u64) -> LotView {
         self.set_balance(Some(balance));
         self.set_rate(Self::rate(RATE_110));
-        self.run_timer();
+        self.poll();
         self.current_lot().expect("a lot opened")
     }
 
@@ -381,7 +431,7 @@ fn lots_open_above_the_minimum_and_expire_to_a_new_lot_at_a_new_rate() {
     // Below the minimum: no lot, and no rate is even asked for.
     env.set_balance(Some(RESERVE + SOL / 2 - 1));
     env.set_rate(Env::rate(RATE_110));
-    env.run_timer();
+    env.poll();
     assert!(env.current_lot().is_none());
     assert_eq!(env.stats(env.xrc).xrc_calls, 0);
     let req = env.stats(env.sol_rpc).balance_requests.last().cloned().expect("balance read");
@@ -392,10 +442,10 @@ fn lots_open_above_the_minimum_and_expire_to_a_new_lot_at_a_new_rate() {
     // No usable rate: still no lot.
     env.set_balance(Some(RESERVE + 6 * SOL / 5));
     env.set_rate(None);
-    env.run_timer();
+    env.poll();
     assert!(env.current_lot().is_none());
     env.set_rate(Some(RateSetting { rate: RATE_110, decimals: 9, age_secs: 30, sources: 2 }));
-    env.run_timer();
+    env.poll();
     assert!(env.current_lot().is_none(), "too few sources opens nothing");
 
     // Balance above the minimum and a usable rate: a lot of balance − reserve.
@@ -640,52 +690,112 @@ fn cycles_ledger_definite_error_releases_the_lot() {
     let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
     env.advance(60);
     let price = price_now(&env);
-    // No funds: a definite error, released.
+    // Approved but no funds: a definite error, released.
+    env.fund_with_allowance(user(1), 0, 1_000 * T);
     refused(&env.ledger_buy(user(1), lot, &wallet(7), price), "InsufficientFunds");
     assert_eq!(env.lot(lot).state, LotState::Open);
-    // Another definite error, from the script.
-    env.ledger_steps(vec![LedgerStep::Fail(WithdrawFromError::InsufficientAllowance { allowance: Nat::from(0u8) })]);
-    env.fund(user(1), 1_000 * T);
+    // Funds but not approved.
+    env.fund_with_allowance(user(1), 1_000 * T, price);
     refused(&env.ledger_buy(user(1), lot, &wallet(7), price), "InsufficientAllowance");
     assert_eq!(env.lot(lot).state, LotState::Open);
+    // Burned, but the deposit failed and was refunded: released.
+    env.fund(user(1), 1_000 * T);
+    env.ledger_steps(vec![LedgerStep::FailDeposit]);
+    refused(&env.ledger_buy(user(1), lot, &wallet(7), price), "FailedToWithdrawFrom");
+    assert_eq!(env.lot(lot).state, LotState::Open);
+    assert_eq!(env.stats(env.ledger).refunds.len(), 1);
     // Anonymous is refused before any call.
     refused(&env.ledger_buy(Principal::anonymous(), lot, &wallet(7), price), "anonymous");
     // Then a good request sells it. Each request had a later created_at_time.
     assert!(matches!(env.ledger_buy(user(1), lot, &wallet(7), price), BuyResult::Sold { .. }));
     let times: Vec<u64> = env.stats(env.ledger).ledger_calls.iter().map(|c| c.args.created_at_time.unwrap()).collect();
-    assert_eq!(times.len(), 3);
+    assert_eq!(times.len(), 4);
     assert!(times.windows(2).all(|w| w[0] < w[1]), "{times:?}");
 }
 
+/// The lot is reserved and held (`Stuck`) with this text in its reason,
+/// and `needs_checking` lists it.
+fn assert_held(env: &Env, lot: u64, why: &str) {
+    match env.reservation(lot).outcome {
+        LedgerOutcome::Stuck(reason) => assert!(reason.contains(why), "{reason}"),
+        other => panic!("not held: {other:?}"),
+    }
+    let checks = env.health().needs_checking;
+    assert!(checks.iter().any(|c| c.lot_id == lot && c.reason.contains(why)), "{checks:?}");
+}
+
 #[test]
-fn cycles_ledger_lost_reply_repeats_the_same_request() {
+fn cycles_ledger_lost_reply_after_using_up_the_allowance_holds_the_lot() {
     let env = Env::new(fast_limits());
     let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
     env.advance(60);
     let price = price_now(&env);
-    env.fund(user(1), 1_000 * T);
+    // The buyer approved exactly the price plus the fee.
+    env.fund_with_allowance(user(1), 1_000 * T, price + FEE);
 
-    // Withdrawn, but the reply is lost: pending, then the identical request
-    // gets Duplicate, which means paid.
+    // Withdrawn and deposited, but the reply is lost.
     env.ledger_steps(vec![LedgerStep::ApplyThenTrap]);
     let r = env.ledger_buy(user(1), lot, &wallet(7), price);
     assert!(matches!(r, BuyResult::Pending { .. }), "{r:?}");
-    assert!(matches!(env.lot(lot).state, LotState::Reserved(_)));
+    assert_eq!(env.ledger_account(user(1)), (1_000 * T - price - FEE, 0), "the allowance is used up");
     let (r, refunded) = env.proxy_buy(env.buyer_a, lot, &wallet(8), u128::MAX, price);
     refused(&r, "reserved");
     assert_eq!(refunded, price);
+
+    // The identical retry gets Duplicate, not InsufficientAllowance: the
+    // ledger checks duplicates first. A retry's Duplicate isn't proof of
+    // payment, so the lot is held for a person to check.
     env.run_timer();
     let st = env.stats(env.ledger);
     assert_eq!(st.ledger_calls.len(), 2);
     assert_eq!(st.ledger_calls[0].args, st.ledger_calls[1].args, "the identical request");
     assert_eq!(st.withdrawals.len(), 1, "withdrawn once");
-    match env.lot(lot).state {
-        LotState::Sold(s) => assert_eq!(s.payment, Payment::CyclesLedger {
-            block: st.withdrawals[0].block.clone(),
-            created_at_time: st.withdrawals[0].created_at_time,
-        }),
-        other => panic!("{other:?}"),
-    }
+    assert_held(&env, lot, &format!("Duplicate (duplicate_of {})", st.withdrawals[0].block));
+    // Held: no more requests, never sold to anyone else, no new lot.
+    env.advance(600);
+    assert_eq!(env.stats(env.ledger).ledger_calls.len(), 2);
+    let (r, refunded) = env.proxy_buy(env.buyer_b, lot, &wallet(9), u128::MAX, price);
+    refused(&r, "reserved");
+    assert_eq!(refunded, price);
+    assert_eq!(env.current_lot().unwrap().lot.id, lot);
+}
+
+#[test]
+fn cycles_ledger_refunded_deposit_with_a_lost_reply_holds_the_lot() {
+    let env = Env::new(fast_limits());
+    let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
+    env.advance(60);
+    let price = price_now(&env);
+    env.fund(user(1), 1_000 * T);
+    let fueler_before = env.cycles(env.fueler);
+    // Burned, the deposit failed and was refunded, and the reply is lost.
+    env.ledger_steps(vec![LedgerStep::RefundThenTrap]);
+    assert!(matches!(env.ledger_buy(user(1), lot, &wallet(7), price), BuyResult::Pending { .. }));
+    env.run_timer();
+    let st = env.stats(env.ledger);
+    assert_eq!((st.withdrawals.len(), st.refunds.len()), (1, 1));
+    // The retry gets Duplicate too: held, not sold, as no cycles arrived.
+    assert_held(&env, lot, "Duplicate");
+    assert!(env.cycles(env.fueler) <= fueler_before, "no cycles arrived");
+}
+
+#[test]
+fn cycles_ledger_too_old_releases_on_a_first_attempt_and_holds_on_a_retry() {
+    let env = Env::new(fast_limits());
+    let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
+    env.advance(60);
+    let price = price_now(&env);
+    env.fund(user(1), 1_000 * T);
+    // First attempt: nothing earlier exists, so TooOld is a plain refusal.
+    env.ledger_steps(vec![LedgerStep::Fail(WithdrawFromError::TooOld)]);
+    refused(&env.ledger_buy(user(1), lot, &wallet(7), price), "TooOld");
+    assert_eq!(env.lot(lot).state, LotState::Open);
+    // A retry: the ledger didn't check the earlier request, so it's held.
+    env.ledger_steps(vec![LedgerStep::TrapBefore, LedgerStep::Fail(WithdrawFromError::TooOld)]);
+    assert!(matches!(env.ledger_buy(user(1), lot, &wallet(7), price), BuyResult::Pending { .. }));
+    env.run_timer();
+    assert_held(&env, lot, "attempt 2 got TooOld");
+    assert!(env.stats(env.ledger).withdrawals.is_empty());
 }
 
 #[test]
@@ -716,9 +826,9 @@ fn cycles_ledger_no_answer_for_a_day_keeps_the_lot_reserved() {
     let price = price_now(&env);
     env.ledger_steps(vec![LedgerStep::TrapBefore; 400]);
     assert!(matches!(env.ledger_buy(user(1), lot, &wallet(7), price), BuyResult::Pending { .. }));
-    assert!(env.health().needs_checking.is_empty());
+    assert!(env.checks().is_empty());
     env.advance(600);
-    assert_eq!(env.health().needs_checking, vec![lot], "past the 5-minute reservation, flagged");
+    assert_eq!(env.checks(), vec![lot], "past the 5-minute reservation, flagged");
     env.advance(25 * 3_600);
     let calls = env.stats(env.ledger).ledger_calls;
     assert!(calls.len() > 3);
@@ -728,7 +838,7 @@ fn cycles_ledger_no_answer_for_a_day_keeps_the_lot_reserved() {
         LotState::Reserved(r) => assert!(matches!(r.outcome, LedgerOutcome::Stuck(_)), "{r:?}"),
         other => panic!("{other:?}"),
     }
-    assert_eq!(env.health().needs_checking, vec![lot]);
+    assert_eq!(env.checks(), vec![lot]);
     // No retry is sent once the ledger's window has (nearly) passed.
     let n = calls.len();
     env.advance(3 * 3_600);
@@ -768,9 +878,42 @@ fn a_second_buyer_is_refused_while_a_ledger_reservation_is_active() {
 
 // ------------------------------------------------------------- upgrades
 
-/// Upgrades the Fueler while its `withdraw_from` call is held inside the
-/// mock ledger by `step`, then checks the sale ends exactly once.
-fn upgrade_during_a_ledger_call(step: LedgerStep) {
+#[test]
+fn stop_upgrade_start_with_a_ledger_call_out_sells_once() {
+    // The operating rule (README): stop before upgrading. Stopping waits for
+    // the ledger call, so its reply reaches the code that sent it.
+    let env = Env::new(fast_limits());
+    let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
+    env.advance(60);
+    let price = price_now(&env);
+    env.fund(user(1), 1_000 * T);
+    // Held for 10 raw_rand waits: within PocketIC's 100-round limit for the stop
+    // call, and long enough that the stop has to wait for it.
+    env.ledger_steps(vec![LedgerStep::Slow(10)]);
+    let pending = env.submit_ledger_buy(user(1), lot, &wallet(7), price);
+    for _ in 0..3 {
+        env.pic.tick();
+    }
+    assert!(matches!(env.lot(lot).state, LotState::Reserved(_)));
+    env.pic.stop_canister(env.fueler, None).expect("stopped once the call finished");
+    env.upgrade(None).expect("upgrade while stopped");
+    env.pic.start_canister(env.fueler, None).unwrap();
+    // The buyer got the real answer, not a reject.
+    assert!(matches!(env.await_buy(pending), BuyResult::Sold { lot_id, cycles, .. } if lot_id == lot && cycles == price));
+    env.run_timer();
+    let st = env.stats(env.ledger);
+    assert_eq!(st.ledger_calls.len(), 1, "no retry was needed");
+    assert_eq!(st.withdrawals.len(), 1);
+    assert!(matches!(env.lot(lot).state, LotState::Sold(ref s) if s.buyer == user(1) && s.cycles == price));
+}
+
+/// Backstop only: an upgrade *without* stopping first, while the Fueler's
+/// `withdraw_from` call is held inside the mock ledger by `step`. The
+/// operating rule is to stop first (see the stop → upgrade → start test);
+/// here ic-cdk 0.20.3 traps in the stale callback when the old reply
+/// arrives. Checks the lot is withdrawn at most once and never sold twice.
+/// Returns the environment, lot and price for the outcome checks.
+fn upgrade_without_stopping_during_a_ledger_call(step: LedgerStep) -> (Env, u64, u128, u128) {
     let env = Env::new(fast_limits());
     let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
     env.advance(60);
@@ -790,14 +933,7 @@ fn upgrade_during_a_ledger_call(step: LedgerStep) {
     let st = env.stats(env.ledger);
     assert_eq!(st.ledger_calls.len(), 2, "{st:?}");
     assert_eq!(st.ledger_calls[0].args, st.ledger_calls[1].args, "the identical request");
-    match env.lot(lot).state {
-        LotState::Reserved(r) => assert_eq!(r.buyer, user(1)),
-        LotState::Sold(s) => assert_eq!(s.buyer, user(1)),
-        other => panic!("the reservation was lost: {other:?}"),
-    }
-    // Let the held call finish, and the timer run. The first call's reply
-    // reaches the upgraded code, where ic-cdk traps in the stale callback:
-    // it can change nothing.
+    // Let the held call finish, and the timer run.
     for _ in 0..1_000 {
         env.pic.tick();
     }
@@ -810,30 +946,30 @@ fn upgrade_during_a_ledger_call(step: LedgerStep) {
     // Less than the price only by what the timer spent meanwhile (rate
     // requests attach 1B cycles each).
     assert!(gained <= price && gained > price - 10_000_000_000, "the Fueler gained {gained}");
+    assert!(env.current_lot().is_none_or(|v| v.lot.id == lot), "no new lot");
+    (env, lot, price, nat(&st.withdrawals[0].block))
+}
+
+#[test]
+fn backstop_upgrade_after_the_ledger_withdrew_but_before_it_replied_holds_the_lot() {
+    // The ledger withdraws, then holds its reply. The retry gets Duplicate,
+    // which on a retry isn't proof of payment: held for a person to check.
+    let (env, lot, _, block) = upgrade_without_stopping_during_a_ledger_call(LedgerStep::Slow(300));
+    assert_held(&env, lot, &format!("Duplicate (duplicate_of {block})"));
+}
+
+#[test]
+fn backstop_upgrade_before_the_ledger_withdrew_sells_once() {
+    // The ledger holds the first request before withdrawing. The retry
+    // withdraws (Ok); the first then gets Duplicate in a stale callback.
+    let (env, lot, price, block) = upgrade_without_stopping_during_a_ledger_call(LedgerStep::HoldThenApply(300));
     match env.lot(lot).state {
         LotState::Sold(s) => {
             assert_eq!((s.buyer, s.cycles), (user(1), price));
-            assert_eq!(s.payment, Payment::CyclesLedger {
-                block: st.withdrawals[0].block.clone(),
-                created_at_time: st.withdrawals[0].created_at_time,
-            });
+            assert!(matches!(s.payment, Payment::CyclesLedger { block: ref b, .. } if nat(b) == block));
         }
         other => panic!("{other:?}"),
     }
-    assert!(env.current_lot().is_none());
-}
-
-#[test]
-fn an_upgrade_after_the_ledger_withdrew_but_before_it_replied_sells_once() {
-    // The ledger withdraws, then holds its reply. The retry gets Duplicate.
-    upgrade_during_a_ledger_call(LedgerStep::Slow(300));
-}
-
-#[test]
-fn an_upgrade_before_the_ledger_withdrew_sells_once() {
-    // The ledger holds the first request before withdrawing. The retry
-    // withdraws; the first then gets Duplicate.
-    upgrade_during_a_ledger_call(LedgerStep::HoldThenApply(300));
 }
 
 #[test]
@@ -875,11 +1011,18 @@ fn installing_with_a_discount_of_100_percent_is_refused() {
     let id = pic.create_canister_on_subnet(None, None, subnet);
     pic.add_cycles(id, 10 * T);
     let anon = Principal::anonymous();
-    let bad = settings((anon, anon, anon), Limits { max_discount_bps: 10_000, ..Limits::default() });
-    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        pic.install_canister(id, fueler_wasm(), encode_one(bad).unwrap(), None)
-    }));
-    assert!(res.is_err(), "installation refused");
+    let bad = encode_one(settings((anon, anon, anon), Limits { max_discount_bps: 10_000, ..Limits::default() })).unwrap();
+    let wasm = fueler_wasm();
+    // install_canister panics on a refused installation; only that call is
+    // inside catch_unwind.
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pic.install_canister(id, wasm, bad, None)));
+    let payload = res.expect_err("installation refused");
+    let msg = payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default();
+    assert!(msg.contains("max_discount_bps must be at most 2000"), "{msg}");
 }
 
 // --------------------------------------------------------------- limits
@@ -899,13 +1042,47 @@ fn each_caller_is_limited_per_minute() {
 }
 
 #[test]
+fn each_caller_is_limited_per_minute_on_buy_too() {
+    let env = Env::new(fast_limits());
+    let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
+    let bad_dest = "11111111111111111111111111111111";
+    for _ in 0..30 {
+        let (r, refunded) = env.proxy_buy(env.buyer_a, lot, bad_dest, 1, T);
+        refused(&r, "wallet address");
+        assert_eq!(refunded, T);
+    }
+    let (r, refunded) = env.proxy_buy(env.buyer_a, lot, bad_dest, 1, T);
+    refused(&r, "too many calls");
+    assert_eq!(refunded, T);
+    let (r, _) = env.proxy_buy(env.buyer_b, lot, bad_dest, 1, T);
+    refused(&r, "wallet address");
+    env.advance(61);
+    let (r, _) = env.proxy_buy(env.buyer_a, lot, bad_dest, 1, T);
+    refused(&r, "wallet address");
+}
+
+#[test]
+fn idle_ticks_read_the_balance_only_every_idle_poll() {
+    let env = Env::new(Limits::default());
+    assert_eq!((env.limits.tick_secs, env.limits.idle_poll_secs), (60, 600));
+    let first = env.stats(env.sol_rpc).balance_calls;
+    assert_eq!(first, 1, "read once at installation");
+    // Env::new already ran 61 s; 480 more is 541 s since the first read.
+    env.advance(480);
+    assert_eq!(env.stats(env.sol_rpc).balance_calls, first, "no read on the idle ticks in between");
+    env.advance(120);
+    assert_eq!(env.stats(env.sol_rpc).balance_calls, first + 1);
+}
+
+#[test]
 fn below_the_cycles_floor_no_new_calls_but_saved_work_continues() {
     let env = Env::new(fast_limits());
     let lot = env.open_lot(RESERVE + 6 * SOL / 5).lot.id;
     env.advance(60);
     let price = price_now(&env);
     env.fund(user(1), 1_000 * T);
-    env.ledger_steps(vec![LedgerStep::ApplyThenTrap]);
+    // The first reply is lost before anything is withdrawn.
+    env.ledger_steps(vec![LedgerStep::TrapBefore]);
     assert!(matches!(env.ledger_buy(user(1), lot, &wallet(7), price), BuyResult::Pending { .. }));
 
     // Raise the floor above the balance.
@@ -922,6 +1099,24 @@ fn below_the_cycles_floor_no_new_calls_but_saved_work_continues() {
     assert_eq!(st.ledger_calls.len(), 2);
     assert_eq!(st.withdrawals.len(), 1);
     assert!(matches!(env.lot(lot).state, LotState::Sold(_)));
+}
+
+#[test]
+fn below_the_cycles_floor_with_no_lot_no_balance_is_read() {
+    let env = Env::new(fast_limits());
+    let high = Limits { cycles_floor: 1_000 * T, cycles_reserve: 1_000 * T, ..fast_limits() };
+    env.upgrade(Some(env.settings(high))).unwrap();
+    let rpc_before = env.stats(env.sol_rpc).balance_calls;
+    env.set_balance(Some(RESERVE + 6 * SOL / 5));
+    env.set_rate(Env::rate(RATE_110));
+    env.advance(3 * 600);
+    assert_eq!(env.stats(env.sol_rpc).balance_calls, rpc_before, "no balance reads below the floor");
+    assert_eq!(env.stats(env.xrc).xrc_calls, 0);
+    assert!(env.current_lot().is_none());
+    // Back above the floor, the same balance opens a lot.
+    env.upgrade(Some(env.settings(fast_limits()))).unwrap();
+    env.poll();
+    assert!(env.current_lot().is_some());
 }
 
 #[test]

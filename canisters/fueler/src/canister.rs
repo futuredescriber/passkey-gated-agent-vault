@@ -9,6 +9,11 @@
 //!   reserved; the timer sends the identical request again.
 //! - The timer saves each result after its call; nothing is half-done
 //!   across an `await` except a reservation, which is saved first.
+//!
+//! Upgrades: stop the canister first (see README.md). Stopping waits for
+//! every outstanding call, so each reply reaches the code that sent it.
+//! Reservations saved as `Calling` are still resent after any upgrade, as a
+//! backstop for an upgrade done without stopping.
 
 use crate::outside::{self, Account, Withdrawal, WithdrawFromArgs};
 use crate::state::*;
@@ -84,8 +89,9 @@ fn post_upgrade(settings: Option<Settings>) {
     let (mut state,): (State,) = storage::stable_restore().unwrap_or_else(|e| trap(format!("stable_restore failed: {e}")));
     state.apply_upgrade(settings).unwrap_or_else(|e| trap(&e));
     STATE.with(|s| *s.borrow_mut() = Some(state));
-    // Reservations saved as `Calling` are retried by the timer: their calls
-    // may have been out during the upgrade.
+    // Reservations saved as `Calling` are retried by the timer: if the
+    // canister wasn't stopped first, their calls may have been out during
+    // the upgrade.
     start_timers();
 }
 
@@ -121,7 +127,7 @@ async fn tick() {
         } else {
             Ok(())
         }
-    } else if read(State::may_open_lot) {
+    } else if read(|s| s.may_open_lot() && s.idle_poll_due(now)) {
         try_open_lot().await
     } else {
         Ok(())
@@ -161,6 +167,7 @@ async fn refresh_rate() -> Result<(), String> {
 async fn try_open_lot() -> Result<(), String> {
     let (sol_rpc, cluster, tip_jar) = read(|s| (s.config.sol_rpc, s.config.cluster, s.tip_jar.expect("keys")));
     let args = outside::balance_args(cluster, &encode_address(&tip_jar));
+    write(|s| s.balance_checked_at = time());
     let cost = outside::balance_cost(sol_rpc, &args).await?;
     if below_floor(cost) {
         return Err("below the cycles floor: no balance read".into());
@@ -201,9 +208,20 @@ impl Drop for LedgerCallGuard {
     }
 }
 
-/// Saves a `withdraw_from` answer, if the lot is still reserved for that
-/// same request.
-fn settle(lot_id: u64, created_at_time: u64, w: Withdrawal) -> BuyResult {
+/// Saves the answer to attempt `attempt` of a `withdraw_from` request, if
+/// the lot is still reserved for that same request.
+///
+/// - `Ok`: sold.
+/// - `Duplicate`: held (`Stuck`). It can only come on a retry, where it
+///   isn't proof of payment: the first request may have been withdrawn and
+///   then refunded after a failed deposit. A person checks the ledger's
+///   blocks after `duplicate_of`.
+/// - `TooOld` or `CreatedInFuture`: released on a first attempt; held on a
+///   retry, since the ledger then didn't check the earlier request.
+/// - Any other ledger error: released (the ledger checks duplicates first,
+///   so an earlier identical request didn't withdraw either).
+/// - No answer: unknown, retried by the timer.
+fn settle(lot_id: u64, created_at_time: u64, attempt: u32, w: Withdrawal) -> BuyResult {
     let now = time();
     write(|s| {
         let Some(lot) = s.lots.get_mut(&lot_id) else {
@@ -233,7 +251,19 @@ fn settle(lot_id: u64, created_at_time: u64, w: Withdrawal) -> BuyResult {
                 lot.state = LotState::Sold(sale);
                 result
             }
-            Withdrawal::Refused(e) => {
+            Withdrawal::Duplicate(block) => {
+                let why = format!(
+                    "attempt {attempt} got Duplicate (duplicate_of {block}); check the Cycles Ledger's blocks after it for a refund. The lot is held"
+                );
+                r.outcome = LedgerOutcome::Stuck(why.clone());
+                BuyResult::Pending { lot_id, cycles: r.cycles, reason: why }
+            }
+            Withdrawal::OutsideWindow(e) if attempt > 1 => {
+                let why = format!("attempt {attempt} got {e}; check the Cycles Ledger. The lot is held");
+                r.outcome = LedgerOutcome::Stuck(why.clone());
+                BuyResult::Pending { lot_id, cycles: r.cycles, reason: why }
+            }
+            Withdrawal::Refused(e) | Withdrawal::OutsideWindow(e) => {
                 lot.state = if now >= lot.expires_at { LotState::Expired } else { LotState::Open };
                 BuyResult::Refused(format!("the Cycles Ledger refused: {e}"))
             }
@@ -252,7 +282,7 @@ fn settle(lot_id: u64, created_at_time: u64, w: Withdrawal) -> BuyResult {
 /// unknown, while the ledger still remembers it. After that the lot stays
 /// reserved and is reported.
 fn retry_ledger_requests(now: u64) {
-    let due: Vec<(u64, Principal, WithdrawFromArgs, u64)> = write(|s| {
+    let due: Vec<(u64, Principal, WithdrawFromArgs, u64, u32)> = write(|s| {
         let mut due = vec![];
         for lot in s.lots.values_mut() {
             let LotState::Reserved(r) = &mut lot.state else { continue };
@@ -265,16 +295,16 @@ fn retry_ledger_requests(now: u64) {
             }
             r.attempts += 1;
             r.outcome = LedgerOutcome::Calling;
-            due.push((lot.id, r.ledger, withdraw_args(r), r.created_at_time));
+            due.push((lot.id, r.ledger, withdraw_args(r), r.created_at_time, r.attempts));
         }
         due
     });
-    for (lot_id, ledger, args, created) in due {
+    for (lot_id, ledger, args, created, attempt) in due {
         runtime(|rt| rt.ledger_calls.insert(lot_id));
         ic_cdk::futures::spawn(async move {
             let _guard = LedgerCallGuard(lot_id);
             let w = outside::withdraw_from(ledger, &args).await;
-            settle(lot_id, created, w);
+            settle(lot_id, created, attempt, w);
         });
     }
 }
@@ -352,7 +382,7 @@ async fn buy_with_cycles_ledger(lot_id: u64, destination: String, max_cycles: Na
     runtime(|r| r.ledger_calls.insert(lot_id));
     let _guard = LedgerCallGuard(lot_id);
     let w = outside::withdraw_from(ledger, &args).await;
-    settle(lot_id, created, w)
+    settle(lot_id, created, 1, w)
 }
 
 #[query]
