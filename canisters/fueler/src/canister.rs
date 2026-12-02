@@ -111,6 +111,10 @@ fn pre_upgrade() {
 fn post_upgrade(settings: Option<Settings>) {
     let (mut state,): (State,) = storage::stable_restore().unwrap_or_else(|e| trap(format!("stable_restore failed: {e}")));
     state.apply_upgrade(settings).unwrap_or_else(|e| trap(&e));
+    // The snapshot is used up: overwrite it, so an upgrade that skips
+    // pre_upgrade finds the tombstone and is refused instead of bringing
+    // back this older state (a paid lot could then be signed again).
+    storage::stable_save((state.tombstone(),)).unwrap_or_else(|e| trap(format!("stable_save failed: {e}")));
     STATE.with(|s| *s.borrow_mut() = Some(state));
     // Reservations saved as `Calling` are retried by the timer. Upgrades
     // happen only when stopped, so no call is out; the retry is the same

@@ -791,3 +791,19 @@ fn the_hard_coded_rent_and_fee_constants_are_pinned() {
     assert_eq!(SETUP_MIN_LAMPORTS, 1_447_680 + 2 * 5_000 + 890_880);
     assert_eq!(MAX_SENDS_PER_ATTEMPT, 30);
 }
+
+#[test]
+fn a_restored_snapshot_leaves_a_tombstone_that_no_upgrade_accepts() {
+    use agent_vault_fueler_canister::state::{CONSUMED_STATE_VERSION, STATE_VERSION};
+    let mut st = State::new(settings_with(Limits::default()).into_config().unwrap());
+    st.next_lot_id = 9;
+    let mut tomb = st.tombstone();
+    assert_eq!(tomb.version, CONSUMED_STATE_VERSION);
+    assert_ne!(CONSUMED_STATE_VERSION, STATE_VERSION);
+    assert!(tomb.lots.is_empty() && tomb.tip_jar.is_none() && tomb.next_lot_id == 1, "no state in the tombstone");
+    let err = tomb.apply_upgrade(None).unwrap_err();
+    assert!(err.contains("skip_pre_upgrade"), "{err}");
+    let err = tomb.apply_upgrade(Some(settings_with(Limits::default()))).unwrap_err();
+    assert!(err.contains("already restored"), "{err}");
+    assert!(st.apply_upgrade(None).is_ok(), "a real snapshot is still accepted");
+}

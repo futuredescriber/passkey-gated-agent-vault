@@ -80,11 +80,25 @@ Every `tick_secs` (default 60 s), in this order:
     tests saw this happen.
   - Saved reservations are still sent again after an upgrade. Since no call
     can be out then, the retry is never needed, but it is harmless.
+- **Never use `skip_pre_upgrade`.** After restoring, `post_upgrade`
+  overwrites the saved snapshot with a tombstone that every later restore
+  refuses, so an upgrade that skips `pre_upgrade` traps and changes nothing
+  (otherwise it would bring back the previous upgrade's state, and a lot
+  paid since could be signed again). Tested in PocketIC.
+- **Never reinstall while a lot is sold but unpaid** (`sold_waiting` in
+  `health()`): a reinstall starts from empty state, so that payout and its
+  saved attempts are forgotten. A reinstall keeps the same keys, so the
+  tip jar and nonce account stay.
 - **Held payouts:** a held payout is never signed again, and its lot stays
   sold, so its SOL stays reserved and **no new lot opens**. Everything else
   carries on: Cycles Ledger retries, cycle sharing and queries. A person
-  checks the attempts in `lots()` (each has its signature and nonce value),
-  and only an upgrade resolves it.
+  checks the attempts in `lots()` (each has its signature and nonce value).
+  No code path resolves a held payout yet: resolving one needs new code,
+  delivered by an upgrade.
+  - SOL RPC providers that lag can make the nonce look moved while the
+    attempt's status isn't found yet, even with a history search. The
+    payout is then held as not found. That is safe (nothing is signed
+    again), but it blocks new lots until resolved.
 - **Held lots:**
   - A Cycles Ledger reservation is held (`Stuck`, listed in
     `needs_checking`) when:

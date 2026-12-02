@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 /// A canister holding an older state can't be upgraded to this code: it
 /// needs reinstalling (nothing is deployed). See README.md.
 pub const STATE_VERSION: u32 = 2;
+/// The version of the tombstone `post_upgrade` leaves in stable memory once
+/// it has restored the state from there. Never restored: an upgrade that
+/// skipped `pre_upgrade` would otherwise bring back that older state.
+pub const CONSUMED_STATE_VERSION: u32 = u32::MAX;
 pub const NS_PER_SEC: u64 = 1_000_000_000;
 /// How long the Cycles Ledger remembers a request with a `created_at_time`.
 pub const LEDGER_TX_WINDOW_NS: u64 = 24 * 3_600 * NS_PER_SEC;
@@ -470,6 +474,12 @@ impl State {
         }
     }
 
+    /// What `post_upgrade` leaves in stable memory after restoring: no lots,
+    /// no keys, and a version `apply_upgrade` always refuses.
+    pub fn tombstone(&self) -> Self {
+        Self { version: CONSUMED_STATE_VERSION, ..Self::new(self.config.clone()) }
+    }
+
     pub fn limits(&self) -> &Limits {
         &self.config.limits
     }
@@ -477,6 +487,9 @@ impl State {
     /// Applies upgrade settings. The key name can't change, because the tip
     /// jar's address comes from it.
     pub fn apply_upgrade(&mut self, settings: Option<Settings>) -> Result<(), String> {
+        if self.version == CONSUMED_STATE_VERSION {
+            return Err("the saved state was already restored by an earlier upgrade: an upgrade must run pre_upgrade (never use skip_pre_upgrade)".into());
+        }
         if self.version != STATE_VERSION {
             return Err("incompatible state version".into());
         }

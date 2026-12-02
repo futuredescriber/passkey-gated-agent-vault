@@ -349,6 +349,19 @@ pub enum TxFate {
     LandHidden,
     /// Lands and fails, and no status is ever found.
     FailHidden,
+    /// Lands and succeeds (the nonce moves), but `sendTransaction` replies
+    /// with an error, as if every provider had failed.
+    LandThenErr,
+    /// Lands and succeeds, but the providers disagree in the reply.
+    LandThenInconsistent,
+}
+
+/// How `sendTransaction` replies after the model has run the transaction.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reply {
+    Ok,
+    Err,
+    Inconsistent,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -857,7 +870,13 @@ fn charge(method: &str, cost: u128, request: String) -> Result<(), RpcError> {
 }
 
 /// Runs a sent transaction through the model.
-fn process(tx: &[u8]) -> (String, String) {
+fn process(tx: &[u8]) -> (String, String, Reply) {
+    let mut reply = Reply::Ok;
+    let (sig, outcome) = process_with(tx, &mut reply);
+    (sig, outcome, reply)
+}
+
+fn process_with(tx: &[u8], reply: &mut Reply) -> (String, String) {
     let (sig, blockhash, ixs) = parse_tx(tx);
     with(|m| {
         if m.processed.contains_key(&sig) {
@@ -879,6 +898,14 @@ fn process(tx: &[u8]) -> (String, String) {
             TxFate::LandHistoryOnly => (true, true, Seen::HistoryOnly),
             TxFate::LandHidden => (true, true, Seen::Hidden),
             TxFate::FailHidden => (true, false, Seen::Hidden),
+            TxFate::LandThenErr => {
+                *reply = Reply::Err;
+                (true, true, Seen::Recent)
+            }
+            TxFate::LandThenInconsistent => {
+                *reply = Reply::Inconsistent;
+                (true, true, Seen::Recent)
+            }
         };
         debug_assert!(lands);
         m.slot += 1;
@@ -1026,10 +1053,15 @@ async fn send_transaction(sources: RpcSources, config: Option<RpcConfig>, params
     let (before, after) = take_hold("sendTransaction");
     wait_rounds(before).await;
     let tx = unbase64(&params.transaction);
-    let (signature, outcome) = process(&tx);
+    let (signature, outcome, reply) = process(&tx);
     with(|m| m.stats.sent.push(SentTx { signature: signature.clone(), transaction: tx, outcome }));
     wait_rounds(after).await;
-    Multi::Consistent(Ok(signature))
+    let failed = || RpcError::JsonRpcError(JsonRpcError { code: -32005, message: "node is behind".into() });
+    match reply {
+        Reply::Ok => Multi::Consistent(Ok(signature)),
+        Reply::Err => Multi::Consistent(Err(failed())),
+        Reply::Inconsistent => Multi::Inconsistent(vec![]),
+    }
 }
 
 #[query(name = "getSlotCyclesCost")]

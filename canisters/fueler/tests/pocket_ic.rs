@@ -161,6 +161,8 @@ enum TxFate {
     LandHistoryOnly,
     LandHidden,
     FailHidden,
+    LandThenErr,
+    LandThenInconsistent,
 }
 
 // -------------------------------------------------------------- harness
@@ -1454,6 +1456,39 @@ fn nonce_setup_waits_for_its_rent_and_sends_only_the_saved_bytes() {
     assert_rpc_calls_are_agreed_finalized_and_paid(&env);
 }
 
+/// The send lands and uses the nonce, but its reply is an error, or the
+/// providers disagree. The attempt was saved before the send, so the next
+/// tick finds it by its signature: paid once, never signed again.
+#[test]
+fn a_payout_whose_send_lands_but_replies_with_an_error_is_paid_once() {
+    let env = Env::new(fast_limits());
+    for (n, fate) in [TxFate::LandThenErr, TxFate::LandThenInconsistent].into_iter().enumerate() {
+        let (lot, dest, lamports) = env.sell(RESERVE + 6 * SOL / 5, 40 + n as u64);
+        let value = env.nonce_value();
+        env.fates(vec![fate.clone()]);
+        env.run_timer();
+        // It landed (the nonce moved) while the Fueler saw a failed send.
+        assert_ne!(env.nonce_value(), value, "{fate:?}: the send landed");
+        assert!(env.health().last_error.is_some(), "{fate:?}: the reply was a failure");
+        let p = env.sale(lot).payout;
+        assert_eq!(p.attempts.len(), 1, "{fate:?}: saved before the send");
+        let a = p.attempts[0].clone();
+        assert_eq!(a.nonce_value, value);
+        let sent = env.sent_with(&a.tx.signature);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].transaction, a.tx.transaction, "{fate:?}: the saved bytes are what landed");
+
+        assert_eq!(env.finish_payout(lot), PayoutStatus::Paid { signature: a.tx.signature.clone() }, "{fate:?}");
+        let p = env.sale(lot).payout;
+        assert_eq!(p.attempts.len(), 1, "{fate:?}: never signed again");
+        assert!(matches!(p.attempts[0].result, AttemptResult::Succeeded { .. }));
+        let paid: Vec<Transfer> = env.transfers().into_iter().filter(|t| t.to == dest).collect();
+        assert_eq!(paid, vec![Transfer { signature: a.tx.signature.clone(), to: dest, lamports }], "{fate:?}: paid once");
+    }
+    // Nothing else was ever sent for these lots: one transaction each.
+    assert_eq!(env.stats(env.sol_rpc).sent.iter().filter(|t| t.outcome.starts_with("landed")).count(), 3, "setup + two payouts");
+}
+
 #[test]
 fn a_payout_uses_the_saved_nonce_value_and_sends_only_the_same_bytes() {
     let env = Env::new(fast_limits());
@@ -1837,6 +1872,79 @@ fn a_missing_or_refusing_recipient_does_not_block_the_others() {
 
 /// The wasm is over the 2 MiB limit of one install message. Both ways
 /// around it work: the gzipped copy, and a chunked install.
+/// An upgrade that skips `pre_upgrade` finds only the tombstone the last
+/// `post_upgrade` left, and is refused: the state of an earlier upgrade can
+/// never come back (with it, a paid lot could be signed again).
+#[test]
+fn an_upgrade_that_skips_pre_upgrade_is_refused_and_normal_upgrades_still_work() {
+    #[derive(CandidType)]
+    struct Flags {
+        skip_pre_upgrade: Option<bool>,
+    }
+    #[derive(CandidType)]
+    #[allow(non_camel_case_types)]
+    enum Mode {
+        upgrade(Option<Flags>),
+    }
+    #[derive(CandidType)]
+    struct InstallCode {
+        mode: Mode,
+        canister_id: Principal,
+        wasm_module: Vec<u8>,
+        arg: Vec<u8>,
+    }
+    let env = Env::new(fast_limits());
+    // A lot sold and paid, then a normal upgrade: its snapshot holds the
+    // paid lot.
+    let (lot, dest, _) = env.sell(RESERVE + SOL, 61);
+    assert!(matches!(env.finish_payout(lot), PayoutStatus::Paid { .. }));
+    env.upgrade(None).expect("first upgrade");
+    // A second sale after it, also paid.
+    let (lot2, _, _) = env.sell(RESERVE + SOL, 62);
+    assert!(matches!(env.finish_payout(lot2), PayoutStatus::Paid { .. }));
+    let lots = env.lots();
+    let transfers = env.transfers().len();
+
+    // Stopped (so pre_upgrade's own check isn't what refuses it), then an
+    // upgrade that skips pre_upgrade.
+    env.pic.stop_canister(env.fueler, None).unwrap();
+    let gz = wasm("target/wasm32-unknown-unknown/release/agent_vault_fueler_canister.wasm.gz");
+    let args = InstallCode {
+        mode: Mode::upgrade(Some(Flags { skip_pre_upgrade: Some(true) })),
+        canister_id: env.fueler,
+        wasm_module: gz,
+        arg: encode_one(None::<Settings>).unwrap(),
+    };
+    let id = env
+        .pic
+        .submit_call_with_effective_principal(
+            Principal::management_canister(),
+            pocket_ic::common::rest::RawEffectivePrincipal::CanisterId(env.fueler.as_slice().to_vec()),
+            Principal::anonymous(),
+            "install_code",
+            encode_one(args).unwrap(),
+        )
+        .unwrap();
+    let err = format!("{:?}", env.pic.await_call(id).expect_err("an upgrade that skips pre_upgrade is refused"));
+    assert!(err.contains("already restored"), "{err}");
+    env.pic.start_canister(env.fueler, None).unwrap();
+    assert_eq!(env.lots(), lots, "the state is intact");
+    assert!(matches!(env.sale(lot).payout.status, PayoutStatus::Paid { .. }));
+
+    // Normal upgrades still work, twice in a row, and nothing is paid again.
+    env.upgrade(None).expect("second upgrade");
+    env.upgrade(None).expect("third upgrade");
+    assert_eq!(env.lots(), lots);
+    for _ in 0..5 {
+        env.run_timer();
+    }
+    assert_eq!(env.transfers().len(), transfers, "nothing paid again");
+    assert_eq!(env.transfers().iter().filter(|t| t.to == dest).count(), 1);
+    // And work carries on: a new sale is paid.
+    let (lot3, _, _) = env.sell(RESERVE + SOL, 63);
+    assert!(matches!(env.finish_payout(lot3), PayoutStatus::Paid { .. }));
+}
+
 #[test]
 fn the_wasm_installs_gzipped_and_in_chunks() {
     const LIMIT: usize = 2 * 1024 * 1024;
