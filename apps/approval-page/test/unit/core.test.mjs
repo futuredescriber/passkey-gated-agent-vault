@@ -26,7 +26,7 @@ function proposalBytes({ kind = 1, sleeve = 2, toSleeve = 2, inDec = 6, outDec =
   );
 }
 const hash = (o) => '#' + new URLSearchParams(o).toString();
-const parse = (q, h) => T.parseLink(q, h, C.ACTIONS);
+const parse = (q, h) => T.parseLink(q, h, C.ACTIONS, C.OLDER_ACTIONS);
 const labels = (parts) => parts.filter((p) => typeof p !== 'string').map((p) => p.label);
 
 // ---------------------------------------------------------------- links and outside text
@@ -54,8 +54,6 @@ test('links: refused when in the query, repeated, unknown, malformed or oversize
     ['', hash({ do: 'lockdown', rpc: 'http://user:pw@localhost:1/', vault: VAULT })],
     ['', hash({ do: 'lockdown', rpc: RPC, vault: '<img src=x onerror=alert(1)>' })],
     ['', hash({ do: 'withdraw', rpc: RPC, vault: VAULT, mint: USDC, amount: '9'.repeat(25), to: WALLET })],
-    ['', hash({ do: 'change', rpc: RPC, vault: VAULT, kind: '1', data: 'A'.repeat(5000) })],
-    ['', hash({ do: 'change', rpc: RPC, vault: VAULT, kind: '12', data: 'AA' })],
     ['', `#do=overview&rpc=${RPC}&vault=${VAULT}&x=${'y'.repeat(9000)}`],
   ];
   for (const [q, h] of bad) assert.throws(() => parse(q, h), T.LinkError, `${q}${h.slice(0, 80)}`);
@@ -69,6 +67,26 @@ test('links: refused when in the query, repeated, unknown, malformed or oversize
   })();
   assert.ok(e.message.length < 500, 'a long value is not echoed');
   assert.doesNotMatch(e.message, /‮/);
+});
+
+const OLDER = 'This link is for an older kind of vault. This page cannot use it. Nothing was sent.';
+
+test('old action links stop before the passkey', () => {
+  assert.equal(T.OLDER_VAULT, OLDER);
+  // Settings changes, cancelling them, applying them and cancelling a recovery exit: with any parameters, or none.
+  for (const params of [
+    { do: 'change', rpc: RPC, vault: VAULT, kind: '1', data: 'AA', fee: FEE },
+    { do: 'cancel', rpc: RPC, vault: VAULT, id: '1', fee: FEE },
+    { do: 'cancelrecovery', rpc: RPC, vault: VAULT, fee: FEE },
+    { do: 'apply', rpc: RPC, vault: VAULT, id: '1', fee: FEE },
+    { do: 'change', kind: '12', data: 'A'.repeat(5000) },
+    { do: 'cancelrecovery' },
+  ]) {
+    assert.throws(() => parse('', hash(params)), (e) => e instanceof T.LinkError && e.message === OLDER, params.do);
+  }
+  // An unknown action is still refused as before, and the actions that remain are read as before.
+  assert.throws(() => parse('', hash({ do: 'changes', rpc: RPC, vault: VAULT })), (e) => e.message === 'The link names no action this page knows.');
+  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['approve', 'exit', 'lockdown', 'overview', 'withdraw']);
 });
 
 test('outside text: control, right-to-left, zero-width and look-alike characters are escaped; length capped', () => {
@@ -140,10 +158,8 @@ test('swap: unlisted tokens by address; decimals that disagree with the list are
   assert.equal(w.warnings.length, 1);
 });
 
-test('move: the sentence names both sleeves', () => {
-  const d = C.describeApprove(proposalBytes({ kind: 2, sleeve: 1, toSleeve: 0, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 });
-  assert.equal(T.text(d.sentence), `Move exactly 10.00 USDC from sleeve 1 to the treasury (sleeve 0). Token: ${USDC}. Approve by 14:32 UTC (14:32 your time).`);
-  assert.equal(d.banner, 'MOVE BETWEEN SLEEVES');
+test('a move between sleeves is not a proposal this page describes', () => {
+  assert.throws(() => C.describeApprove(proposalBytes({ kind: 2, sleeve: 1, toSleeve: 0, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 }), /unknown proposal kind 2/);
   assert.throws(() => C.describeApprove(proposalBytes({ kind: 3 }), { now: T0 }));
   assert.throws(() => C.describeApprove(proposalBytes().subarray(1), { now: T0 }));
 });
@@ -193,75 +209,13 @@ test('exit: start and switch are different signed kinds; the banner and both des
 test('lock down: permanent, said in one sentence', () => {
   const l = C.describeLockDown(new Uint8Array(0));
   assert.equal(l.banner, 'LOCK DOWN: PERMANENT');
+  assert.equal(T.text(l.sentence), 'Lock down this vault: cancel the pending proposal, and refuse new ones.');
   assert.equal(T.text(l.consequence), 'Lock down is permanent: only withdraw and exit keep working. To trade again you would exit and create a new vault.');
   assert.equal(l.confirmWord, 'LOCK');
 });
 
-const pk = { pubkey: Uint8Array.of(2, ...new Array(32).fill(0xab)), rpIdHash: V.rpIdHash('localhost'), origin: 'http://localhost:47811' };
-const cd = V.instructions.changeData;
-const ctx = {
-  settingsDelay: 86_400n, recoveryDelay: 259_200n,
-  sleeves: [{ reserveMint: USDC, perTradeCap: 50_000_000n, dayCap: 100_000_000n }, { reserveMint: SOL, perTradeCap: 100_000_000n, dayCap: 500_000_000n }],
-};
-
-test('settings change: add a passkey; the delay is marked as read from Solana', () => {
-  const d = C.describeStartChange(V.payloads.startChange({ kind: V.CHANGE.addPasskey, data: cd.passkey(pk) }), ctx);
-  assert.equal(d.banner, 'SETTINGS CHANGE: NOT A TRADE');
-  assert.equal(d.confirmWord, 'CHANGE');
-  assert.equal(T.text(d.sentence), `Settings change: add a passkey. Public key: 02${'ab'.repeat(32)}. Page address: http://localhost:47811. Relying party: localhost (matches the page address).`);
-  assert.equal(T.text(d.consequence), 'This adds a new passkey that will be able to approve everything after 24 hours.');
-  assert.deepEqual(labels(d.consequence), ['24 hours']);
-});
-
-test('settings change: an invalid page address (right-to-left, zero-width) is shown as invalid, in hex; a foreign relying party is called out', () => {
-  const rtl = C.describeStartChange(V.payloads.startChange({ kind: V.CHANGE.addPasskey, data: cd.passkey({ ...pk, origin: 'https://vault.example​‮moc.live' }) }), ctx);
-  assert.match(T.text(rtl.sentence), /Page address: an INVALID page address \(hex [0-9a-f]+\)\. Relying party: not checked/);
-  assert.doesNotMatch(T.text(rtl.sentence), /[​‮]/);
-  const rp = C.describeStartChange(V.payloads.startChange({ kind: V.CHANGE.addPasskey, data: cd.passkey({ ...pk, rpIdHash: V.rpIdHash('evil.example') }) }), ctx);
-  assert.match(T.text(rp.sentence), /NOT the page address's host \(localhost\): the program refuses it/);
-});
-
-test('settings change: set caps states its direction from the signed bytes (reserve and current caps are signed)', () => {
-  const raise = cd.caps({ sleeve: 1, reserveMint: SOL, currentPerTradeCap: 100_000_000n, currentDayCap: 500_000_000n, perTradeCap: 250_000_000n, dayCap: 500_000_000n });
-  const d = C.describeStartChange(V.payloads.startChange({ kind: V.CHANGE.setCaps, data: raise }), { ...ctx, sleeves: [{}, { reserveMint: SOL, perTradeCap: 10n ** 12n, dayCap: 10n ** 12n }] });
-  assert.equal(T.text(d.sentence), `Settings change: set the caps of sleeve 1 (reserve ${SOL}) from 0.10 SOL per trade and 0.50 SOL per 24 hours to 0.25 SOL per trade and 0.50 SOL per 24 hours.`);
-  assert.equal(T.text(d.consequence), 'This raises the caps of sleeve 1 after 24 hours: the agent will be able to spend up to 0.25 SOL per trade and 0.50 SOL per 24 hours.');
-  const lower = cd.caps({ sleeve: 0, reserveMint: USDC, currentPerTradeCap: 50_000_000n, currentDayCap: 100_000_000n, perTradeCap: 1_000_000n, dayCap: 2_000_000n });
-  assert.equal(T.text(C.describeStartChange(V.payloads.startChange({ kind: V.CHANGE.setCaps, data: lower }), ctx).consequence), 'This lowers the caps of the treasury (sleeve 0) at once.');
-});
-
-test('settings change: every other kind has a sentence and a consequence; the recovery key\'s full powers are named', () => {
-  const cases = [
-    [V.CHANGE.removePasskey, cd.passkey(pk), /^Settings change: remove a passkey\./, 'This removes a passkey: it stops being able to approve after 24 hours.'],
-    [V.CHANGE.setProposer, cd.key(WALLET), /replace the proposer key/, 'This replaces the proposer after 24 hours: the new key will be able to propose trades and moves for you to approve. If another change of this kind is pending, this cancels it.'],
-    [V.CHANGE.setExecutor, cd.key(WALLET), /replace the executor key/, 'This replaces the executor after 24 hours: the new key will carry out approved swaps. If another change of this kind is pending, this cancels it.'],
-    [V.CHANGE.setRecovery, cd.key(WALLET), /set the recovery key to/, 'This sets a recovery key after 24 hours: it can start an exit to an enrolled destination that takes effect 3 days later unless a passkey cancels it; it can lock the vault down at once and for good; and it can cancel pending settings changes, except one that replaces or removes the recovery key (the recovery delay is read from Solana). If another change of this kind is pending, this cancels it.'],
-    [V.CHANGE.setRecovery, cd.key(null), /remove the recovery key\.$/, 'This removes the recovery key after 24 hours. If another change of this kind is pending, this cancels it.'],
-    [V.CHANGE.addDestination, cd.key(WALLET), /enrol wallet .* as a destination/, "This enrols a new destination: after 24 hours, withdrawals and exits will be able to send this vault's funds to this wallet."],
-    [V.CHANGE.removeDestination, cd.key(WALLET), /remove destination/, 'This removes a destination at once.'],
-    [V.CHANGE.addSleeve, cd.sleeve({ reserveMint: SOL, perTradeCap: 10_000_000n, dayCap: 20_000_000n, strict: true }), /add sleeve 2 with reserve SOL .* per-trade cap 0\.01 SOL, 24-hour cap 0\.02 SOL, strict/, 'This adds sleeve 2 after 24 hours; the agent will then be able to trade in it within its caps.'],
-    [V.CHANGE.addToken, cd.token({ sleeve: 1, mint: OTHER }), new RegExp(`let sleeve 1 trade token ${OTHER}\\.`), 'This lets sleeve 1 trade this token after 24 hours.'],
-    [V.CHANGE.forgetPosition, cd.forgetPosition({ sleeve: 2, mint: OTHER }), /forget what sleeve 2 paid/, 'This takes effect at once: sleeve 2 can no longer sell the units of this token it holds (they can still be moved, withdrawn or taken out by an exit).'],
-  ];
-  for (const [kind, data, sentence, consequence] of cases) {
-    const d = C.describeStartChange(V.payloads.startChange({ kind, data }), ctx);
-    assert.match(T.text(d.sentence), sentence, `kind ${kind}`);
-    assert.equal(T.text(d.consequence), consequence, `kind ${kind}`);
-  }
-});
-
-test('cancel a change and cancel a recovery exit: the change itself is signed and shown; a typed CANCEL', () => {
-  const c = C.describeCancelChange(V.payloads.cancelChange({ id: 12n, kind: V.CHANGE.addDestination, data: V.addressBytes(WALLET) }), ctx);
-  assert.equal(T.text(c.sentence), `Cancel pending settings change number 12: Settings change: enrol wallet ${WALLET} as a destination.`);
-  assert.equal(c.confirmWord, 'CANCEL');
-  assert.equal(c.danger, true);
-  const r = C.describeCancelRecoveryExit(V.concat(V.i64(T0 + 3600), V.addressBytes(WALLET)), { now: T0 });
-  assert.equal(T.text(r.sentence), `Cancel what the recovery key started (an exit, or a switch of the exit in effect) to wallet ${WALLET}, which would take effect at 15:02 UTC (15:02 your time).`);
-  assert.equal(r.confirmWord, 'CANCEL');
-});
-
 test('every kind but a trade approval needs the typed step; the kind is the signed message kind', () => {
-  assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown, M.startChange, M.cancelChange, M.cancelRecoveryExit].sort());
+  assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown].sort());
   assert.equal(C.describeApprove(proposalBytes(), { now: T0 }).confirmWord, null);
 });
 

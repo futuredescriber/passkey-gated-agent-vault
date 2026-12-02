@@ -1,8 +1,10 @@
 // End to end, the page under attack and misuse: framed by another site,
 // links to proposals that do not exist or belong to another vault, an
 // expired proposal, an RPC endpoint that lies about signed and unsigned
-// fields, a passkey that is not enrolled, a second tab, crafted links, and
-// requests or CSP violations that must not happen. Run through run.sh.
+// fields, a passkey that is not enrolled, a second tab, crafted links, links
+// and vaults of the older type, and requests or CSP violations that must not
+// happen. Every vault is on (opened by a first transfer and confirmed by the
+// owner's passkey). Run through run.sh.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,25 +13,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, PORT_FRAME, PROGRAM_ID, PROXY, RPC, V,
-  confirmAndGo, createVault, enrol, env, feeKey, hostOf, link, newDevice, open, propose, secondTab, serveFrame, setup,
+  confirmAndGo, confirmedVault, enrol, env, feeKey, hostOf, link, lockDown, newDevice, open, ownerPasskey, probe, propose, secondTab, serveFrame, setup,
   signCounts, sleep, tamper, teardown, textOf, waitState,
 } from './env.mjs';
 
-const USDC = V.USDC_MINT;
 const WSOL = V.WSOL_MINT;
-let A, pkA, pkB, S, T, fee;
+const OLDER = 'This link is for an older kind of vault. This page cannot use it. Nothing was sent.';
+let A, B, pkA, pkB, S, T, fee, token;
 const devices = [];
 
 test.before(async () => {
   await setup();
   fee = await feeKey(0.2);
   A = await newDevice();
-  const B = await newDevice();
+  B = await newDevice();
   devices.push(A, B);
-  pkA = await enrol(A, PORT_A);
-  pkB = await enrol(B, PORT_B);
-  S = await createVault(A, { passkeys: [pkA, pkB], activators: [[B, PORT_B]] });
-  await H.fundSleeve(S, 0, USDC, 50_000_000n);
+  pkA = await ownerPasskey(A, PORT_A);
+  pkB = await ownerPasskey(B, PORT_B);
+  token = await env.createMint({ decimals: 6 });
+  S = await confirmedVault(pkA, { tokens: [token] });
 });
 test.after(teardown);
 
@@ -38,7 +40,7 @@ async function clearProposal(ctx) {
     await env.ok([V.instructions.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]);
   }
 }
-const swap = (o = {}) => ({ sleeve: 2, toSleeve: 2, inputMint: USDC, outputMint: WSOL, amount: 25_000_000n, minOut: 141_200_000n, ...o });
+const swap = (o = {}) => ({ inputMint: WSOL, outputMint: token, amount: 25_000_000n, minOut: 141_200_000n, ...o });
 const approveLink = (ctx, seq, { rpc = RPC, port = PORT_A } = {}) => link(port, { do: 'approve', rpc, vault: ctx.vault, seq, fee: fee.b58 });
 
 test('a page inside a frame on another site refuses to run, and contacts nothing', async () => {
@@ -61,22 +63,23 @@ test('links to a proposal that does not exist, or that belongs to another vault,
   assert.equal(await open(page, approveLink(S, p.seq + 5n)), 'no-proposal');
   assert.equal(await textOf(page, '#error-text'), `This link is for proposal number ${p.seq + 5n}, but this vault's proposal is number ${p.seq}. Refusing it.`);
   // Another vault of the same owner: the link names vault T with S's proposal number.
-  const rec = await env.keypair();
-  T = await createVault(A, { passkeys: [pkA, pkB], activators: [[devices[1], PORT_B]], recovery: rec.address });
+  T = await confirmedVault(pkA, { tokens: [token] });
   await propose(T, swap({ amount: 1_000_000n }));
   await clearProposal(T);
-  const tp = await propose(T, swap({ amount: 2_000_000n })); // T's own proposal, number 2
+  await propose(T, swap({ amount: 1_000_000n }));
+  await clearProposal(T);
+  const tp = await propose(T, swap({ amount: 2_000_000n })); // T's own proposal, number 3
   assert.notEqual(tp.seq, p.seq);
   assert.equal(await open(page, approveLink(T, p.seq)), 'no-proposal');
-  // The recovery key's lock down (the page never holds that key) shows in T's overview.
-  await env.ok([V.instructions.recoveryLockDown({ programId: PROGRAM_ID, recovery: rec.address, vault: T.vault })], [rec]);
+  // A lock down by the passkey somewhere else (not through this page) shows in T's overview.
+  await lockDown(T);
   assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: T.vault })), 'ready');
-  assert.match(await textOf(page, '#ov-status'), /This vault is LOCKED DOWN: only withdraw and exit work\./);
+  assert.match(await textOf(page, '#ov-status'), /This vault is LOCKED DOWN: it can never trade again\./);
   assert.match(await textOf(page, '#ov-proposal'), /No pending proposal\./);
   // An address that is not a vault at all.
   assert.equal(await open(page, approveLink({ vault: S.proposer.address }, 1)), 'error');
   assert.match(await textOf(page, '#error-text'), /no vault at this address|not a vault/);
-  assert.equal(await open(page, approveLink({ vault: USDC }, 1)), 'error');
+  assert.equal(await open(page, approveLink({ vault: V.USDC_MINT }, 1)), 'error');
   assert.equal(await textOf(page, '#error-text'), "This address is not a vault of this page's program.");
 });
 
@@ -103,7 +106,7 @@ test('RPC lies about a signed field (the minimum): the page shows the lie, the p
   try {
     const page = A.page;
     assert.equal(await open(page, approveLink(S, p.seq, { rpc: PROXY })), 'ready');
-    assert.match(await textOf(page, '#sentence'), /for at least 0\.000000001 SOL\./);
+    assert.match(await textOf(page, '#sentence'), /for at least 0\.000001 of an unlisted token\./);
     // The page decides only from Solana: the approval did not land, and the signature may still be valid, so: unknown.
     assert.equal(await confirmAndGo(page, null), 'unknown');
     assert.match(await textOf(page, '#status'), /^Unknown — could not confirm\. The network endpoint reports that the vault program refused it: .*\(ClientDataRejected, error 19\), but Solana does not show this action yet\. .* do not sign again before then\./);
@@ -125,7 +128,7 @@ test('RPC lies about a token\'s decimals (signed since fix round 2): the page sh
     d[44] = 2;
     return d;
   };
-  const to = S.destination.address;
+  const to = S.creator.address;
   try {
     const page = A.page;
     assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: PROXY, vault: S.vault, mint, amount: 500_000, to, fee: fee.b58 })), 'ready');
@@ -135,34 +138,7 @@ test('RPC lies about a token\'s decimals (signed since fix round 2): the page sh
   } finally {
     tamper.account = null;
   }
-  assert.equal(env.balance(V.associatedTokenAddress(S.destination.address, mint)), null);
-});
-
-test('RPC lies about fields that are not signed (lock status, the settings delay): the page marks them as read from Solana; the program applies the real delay', async () => {
-  const programData = V.programDataAddress(PROGRAM_ID);
-  const at = V.OFFSETS.vault.settingsDelay;
-  tamper.account = (address, data) => {
-    const d = Uint8Array.from(data);
-    if (address === programData) d[12] = 0; // "no upgrade authority": claims the program is locked
-    else if (address === S.vault) d.set(V.i64(3600), at); // claims a one-hour delay
-    else return null;
-    return d;
-  };
-  const wallet = await env.keypair(0);
-  try {
-    const page = A.page;
-    assert.equal(await open(page, link(PORT_A, { do: 'change', rpc: PROXY, vault: S.vault, kind: V.CHANGE.addDestination, data: V.base64urlEncode(V.addressBytes(wallet.address)), fee: fee.b58 })), 'ready');
-    assert.equal(await textOf(page, '#consequence'), "This enrols a new destination: after 1 hour, withdrawals and exits will be able to send this vault's funds to this wallet.");
-    assert.deepEqual(await page.locator('#consequence .label').allInnerTexts(), ['1 hour']);
-    const facts = await page.locator('#facts li').allInnerTexts();
-    assert.ok(facts.includes('Read from this endpoint, not proven: the vault program is locked (no upgrade authority). Confirm it once on an explorer or a second endpoint.'), 'the lie is listed, marked as the endpoint\'s');
-    assert.ok(facts.some((f) => f.startsWith('The delay is read from Solana and is not part of what you sign: 1 hour. The program never allows less than 24 hours.')));
-    assert.equal(await confirmAndGo(page, 'CHANGE'), 'done', await textOf(page, '#status'));
-  } finally {
-    tamper.account = null;
-  }
-  const c = env.vault(S.vault).pending.at(-1);
-  assert.ok(Number(c.readyAt) - env.now() > 86_000, 'the program applied its real delay');
+  assert.equal(env.balance(V.associatedTokenAddress(S.creator.address, mint)), null);
 });
 
 test('lock status that cannot be confirmed (truncated ProgramData): "could not confirm that the vault program is locked"', async () => {
@@ -191,14 +167,15 @@ test('a passkey that is not enrolled: the page says so and sends nothing', async
 
 test('a passkey enrolled for the other page address cannot approve here', async () => {
   // Passkey B is enrolled for page B. Opened on page A, its signature is not accepted by the page.
-  const B2 = devices[1];
-  const p = env.vault(S.vault).proposal;
-  assert.equal(await open(B2.page, approveLink(S, p.seq, { port: PORT_A })), 'ready');
-  assert.equal(await confirmAndGo(B2.page, null), 'not-enrolled');
+  const onB = await confirmedVault(pkB, { tokens: [token] });
+  const p = await propose(onB, swap());
+  assert.equal(await open(B.page, approveLink(onB, p.seq, { port: PORT_A })), 'ready');
+  assert.equal(await confirmAndGo(B.page, null), 'not-enrolled');
+  assert.equal(env.vault(onB.vault).proposal.state, V.PROPOSAL_STATE.pending);
   // On its own page it can.
-  assert.equal(await open(B2.page, approveLink(S, p.seq, { port: PORT_B })), 'ready');
-  assert.equal(await confirmAndGo(B2.page, null), 'done', await textOf(B2.page, '#status'));
-  assert.equal(env.vault(S.vault).proposal.state, V.PROPOSAL_STATE.approved);
+  assert.equal(await open(B.page, approveLink(onB, p.seq, { port: PORT_B })), 'ready');
+  assert.equal(await confirmAndGo(B.page, null), 'done', await textOf(B.page, '#status'));
+  assert.equal(env.vault(onB.vault).proposal.state, V.PROPOSAL_STATE.approved);
 });
 
 test('a second tab with the same proposal: once approved, the other tab says so and never asks the passkey', async () => {
@@ -241,6 +218,47 @@ test('crafted links cannot skip the banner or the second step', async () => {
   await page.fill('#confirm', 'lock');
   assert.equal(await page.locator('#go').isDisabled(), false);
   assert.equal(env.vault(S.vault).lockedDown, false);
+});
+
+test('old action links stop before the passkey', async () => {
+  const page = A.page;
+  const counter = env.vault(S.vault).actionCounter;
+  const signs = await signCounts(A);
+  const old = [
+    link(PORT_A, { do: 'change', rpc: RPC, vault: S.vault, kind: 6, data: V.base64urlEncode(V.addressBytes(S.creator.address)), fee: fee.b58 }),
+    link(PORT_A, { do: 'cancel', rpc: RPC, vault: S.vault, id: 1, fee: fee.b58 }),
+    link(PORT_A, { do: 'cancelrecovery', rpc: RPC, vault: S.vault, fee: fee.b58 }),
+    link(PORT_A, { do: 'apply', rpc: RPC, vault: S.vault, id: 1, fee: fee.b58 }),
+    `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'setup', rpc: RPC, cfg: V.base64urlEncode(new Uint8Array(300)), fee: fee.b58 })}`,
+  ];
+  for (const url of old) {
+    const before = A.requests.length;
+    assert.equal(await open(page, url), 'bad-link', url.slice(0, 60));
+    assert.equal(await textOf(page, '#error-text'), OLDER);
+    assert.equal(await page.locator('#go:visible, #draft-go:visible, #apply-go:visible').count(), 0, 'no passkey button');
+    assert.deepEqual((await probe(page)).webauthn, [], 'no passkey prompt');
+    assert.ok(!A.requests.slice(before).some((u) => hostOf(u) === hostOf(RPC)), 'nothing was read or sent');
+  }
+  // A vault that is not opened (here the endpoint says so) is refused the same way, before any action shows.
+  tamper.account = (address, data) => {
+    if (address !== S.vault) return null;
+    const d = Uint8Array.from(data);
+    d[V.OFFSETS.vault.opened] = 0;
+    return d;
+  };
+  try {
+    for (const params of [{ do: 'overview' }, { do: 'approve', seq: 1 }, { do: 'withdraw', mint: WSOL, amount: 1, to: S.creator.address }, { do: 'exit' }, { do: 'lockdown' }]) {
+      assert.equal(await open(page, link(PORT_A, { rpc: PROXY, vault: S.vault, fee: fee.b58, ...params })), 'older', params.do);
+      assert.equal(await textOf(page, '#error-text'), OLDER);
+      assert.equal(await page.locator('#action').isHidden(), true);
+      assert.equal(await page.locator('#overview').isHidden(), true);
+      assert.deepEqual((await probe(page)).webauthn, []);
+    }
+  } finally {
+    tamper.account = null;
+  }
+  assert.deepEqual(await signCounts(A), signs, 'the passkey signed nothing');
+  assert.equal(env.vault(S.vault).actionCounter, counter, 'nothing was sent');
 });
 
 test('CSP: connections are narrowed to the link\'s RPC endpoint (anything else is blocked and reported)', async () => {

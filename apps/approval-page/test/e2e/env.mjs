@@ -245,7 +245,7 @@ export const textOf = (page, sel) => page.locator(sel).innerText();
 export async function open(page, url) {
   await page.goto('about:blank'); // the same URL again would only change the fragment, not load the page
   await page.goto(url);
-  return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'done', 'no-change', 'framed', 'inactive', 'failed', 'wrong-network', 'waiting', 'active', 'changed', 'closed',
+  return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'older', 'done', 'framed', 'inactive', 'failed', 'wrong-network', 'changed', 'closed',
     'endpoint', 'check-waiting', 'check-changing', 'check-opened', 'check-confirmed', 'check-closed', 'check-stop']);
 }
 
@@ -281,7 +281,7 @@ export async function confirmAndGo(page, word) {
   // fields is not sent; the page asks to sign again (see the report).
   for (let i = 0; i < 10; i++) {
     await page.click('#go');
-    const s = await waitState(page, ['done', 'not-done', 'unknown', 'error', 'failed', 'not-enrolled', 'already-approved', 'expired', 'no-proposal', 'retry', 'changed', 'closed', 'too-new']);
+    const s = await waitState(page, ['done', 'not-done', 'unknown', 'error', 'failed', 'not-enrolled', 'already-approved', 'expired', 'no-proposal', 'retry', 'changed', 'closed']);
     await noRequestBeforePrompt(page);
     if (s !== 'retry') return s;
     retries.count++;
@@ -289,69 +289,59 @@ export async function confirmAndGo(page, word) {
   throw new Error('still too large after ten signatures');
 }
 
-/** The setup link for a configuration, on a page address (each starting passkey opens it on its own). */
-export const setupLink = (origin, { cfg, fee, more }) =>
-  `${origin}/setup/#${new URLSearchParams(Object.fromEntries(Object.entries({ do: 'setup', rpc: RPC, cfg: V.base64urlEncode(cfg), fee, more: more && V.base64urlEncode(more) }).filter(([, v]) => v)))}`;
-
-/** A starting configuration with fresh keys; `more` carries every passkey's details for the link. */
-export async function makeConfig({ passkeys, sleeves, recovery = null, single = false }) {
-  const proposer = await env.keypair();
-  const executor = await env.keypair();
-  const destination = await env.keypair(0);
-  const destination2 = await env.keypair(0);
-  const config = {
-    network: V.addressBytes(await genesis()), proposer: proposer.address, executor: executor.address, recovery,
-    settingsDelay: 86_400, recoveryDelay: 3 * 86_400, executionWindow: 120,
-    passkeys, destinations: single ? [destination.address] : [destination.address, destination2.address], singleDestinationOk: single,
-    sleeves: sleeves ?? [
-      { reserveMint: V.USDC_MINT, perTradeCap: 50_000_000n, dayCap: 100_000_000n, strict: false },
-      { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: false },
-      { reserveMint: V.USDC_MINT, perTradeCap: 50_000_000n, dayCap: 100_000_000n, strict: false },
-    ],
-  };
-  const cfg = V.instructions.encodeConfig(config);
-  const [vault] = V.vaultAddress(PROGRAM_ID, cfg);
-  return { env, vault, proposer, executor, destination, destination2, config, cfg, more: V.concat(...passkeys.map(V.instructions.passkeyWire)) };
+/**
+ * Enrols a passkey on the page at `port`, as the owner does, and adds the
+ * private key of the authenticator's credential (a throwaway key the virtual
+ * authenticator made for this test), so that the test can also sign as the
+ * owner (`confirmedVault`).
+ */
+export async function ownerPasskey(device, port) {
+  const passkey = await enrol(device, port);
+  const { credentials } = await device.cdp.send('WebAuthn.getCredentials', { authenticatorId: device.authenticatorId });
+  for (const c of credentials) {
+    const privateKey = crypto.createPrivateKey({ key: Buffer.from(c.privateKey, 'base64'), format: 'der', type: 'pkcs8' });
+    const spki = crypto.createPublicKey(privateKey).export({ format: 'der', type: 'spki' });
+    if (V.equalBytes(V.compressP256(new Uint8Array(spki)), passkey.pubkey)) return { ...passkey, privateKey };
+  }
+  return assert.fail('the authenticator holds no key for the passkey it made');
 }
 
 /**
- * Sets a vault up through the setup page: `device` (on passkey 1's page)
- * creates the draft and activates; each [device, port] of `activators` then
- * opens the same link on its own page and activates.
+ * A passkey action signed here with `passkey` (from `ownerPasskey`), for
+ * this run's network: the instructions of `H.passkeyAction`.
  */
-export async function createVault(device, { passkeys, port = PORT_A, sleeves, recovery = null, checkText, activators = [], single = false } = {}) {
-  const ctx = await makeConfig({ passkeys, sleeves, recovery, single });
-  ctx.fee = await feeKey(1);
-  ctx.link = (p) => setupLink(`http://localhost:${p}`, { cfg: ctx.cfg, fee: ctx.fee.b58, more: ctx.more });
-  assert.equal(await open(device.page, ctx.link(port)), 'ready', await textOf(device.page, '#error-text').catch(() => ''));
-  if (checkText) await checkText(ctx);
-  await Promise.all([device.page.waitForEvent('load'), device.page.click('#draft-go')]);
-  assert.equal(await waitState(device.page, ['ready', 'error', 'failed']), 'ready', await textOf(device.page, '#error-text').catch(() => ''));
-  await identify(device.page, 'mine');
-  assert.equal(await confirmAndGo(device.page, 'ACTIVATE'), 'done', await textOf(device.page, '#status'));
-  ctx.activationLinks = await device.page.locator('[data-setup-link]').evaluateAll((as) => as.map((a) => a.dataset.setupLink));
-  for (const [d, p] of activators) await activate(d, ctx.link(p));
-  if (activators.length === passkeys.length - 1) assert.equal(env.vault(ctx.vault).active, true);
+export function signedAction(ctx, { kind, payload, build, passkey = ctx.passkeys[0] }) {
+  const expiresAt = env.now() + 300;
+  const challenge = V.actionChallenge({
+    programId: PROGRAM_ID, vaultAddress: ctx.vault, vault: env.vault(ctx.vault), kind, expiresAt, payload, genesisHash: localGenesis, deployments: { [PROGRAM_ID]: localGenesis },
+  });
+  const a = H.webauthnAssert(passkey, challenge);
+  return [a.precompile, build({ signer: 0, expiresAt, clientDataJSON: a.clientDataJSON })];
+}
+
+/**
+ * A vault that is on, made as the kit, the helper and the setup page make
+ * one: the creator sends to a new setup's deposit address, the TEST helper
+ * signs `open`, and `passkey` signs `confirm_creator`. It has one strict
+ * wrapped-SOL sleeve listing `tokens`, the program's default limits, and the
+ * creator (`ctx.creator`) as its source wallet. The agent (`ctx.proposer`,
+ * also `ctx.executor`) has SOL for its fees.
+ */
+export async function confirmedVault(passkey, { tokens = [], amount = 1_000_000_000n } = {}) {
+  const ctx = await H.openedVault(env, { amount, tokens, passkey, agent: await env.keypair(), settings: { network: V.addressBytes(localGenesis) } });
+  const payload = V.payloads.creator({ setupHash: env.vault(ctx.vault).configHash, creator: ctx.creator.address });
+  await env.ok(signedAction(ctx, {
+    kind: V.MESSAGE.confirmCreator, payload,
+    build: (approval) => V.instructions.confirmCreator({ programId: PROGRAM_ID, vault: ctx.vault, passkey: H.passkeyEntry(passkey), approval }),
+  }));
+  assert.equal(env.vault(ctx.vault).creatorConfirmed, true);
   return ctx;
 }
 
-/** Opens a setup link on `device` and activates its passkey there. */
-export async function activate(device, url) {
-  assert.equal(await open(device.page, url), 'ready', await device.page.locator('#error-text').innerText());
-  assert.equal(await device.page.locator('#banner').innerText(), '⚠ ACTIVATE A NEW VAULT');
-  await identify(device.page, 'mine');
-  assert.equal(await confirmAndGo(device.page, 'ACTIVATE'), 'done', await device.page.locator('#status').innerText());
-}
-
-/** Taps "Which passkey does this device hold?" and waits for the result box (mine | none). */
-export async function identify(page, want) {
-  await page.click('#identify');
-  await page.waitForFunction(() => ['mine', 'none'].includes(document.getElementById('identify-result')?.dataset.result));
-  await noRequestBeforePrompt(page);
-  const got = await page.locator('#identify-result').getAttribute('data-result');
-  if (want) assert.equal(got, want, await page.locator('#identify-result').innerText());
-  return got;
-}
+/** The owner's passkey locks a vault down (not through the page). */
+export const lockDown = (ctx) => env.ok(signedAction(ctx, {
+  kind: V.MESSAGE.lockDown, payload: new Uint8Array(0), build: (approval) => V.instructions.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval }),
+}));
 
 /** Records a proposal with the proposer key (the desk's side). */
 export async function propose(ctx, fields) {

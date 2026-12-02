@@ -44,16 +44,12 @@ export function isCanonicalOrigin(origin) {
 /** A page address from bytes (chain or link): itself when canonical, otherwise said to be invalid, in hex. */
 export const originText = (origin) => (isCanonicalOrigin(origin) ? origin : `an INVALID page address (hex ${V.hexEncode(V.utf8(origin))})`);
 
-/** What a relying-party hash means for a page address: the program requires the page's own host. */
-export function relyingParty(rpIdHash, origin) {
-  if (!isCanonicalOrigin(origin)) return 'not checked (invalid page address)';
-  const host = new URL(origin).hostname;
-  return V.equalBytes(V.rpIdHash(host), rpIdHash) ? `${host} (matches the page address)` : `hash ${V.hexEncode(rpIdHash)}, NOT the page address's host (${host}): the program refuses it`;
-}
-
 // ---------------------------------------------------------------- links
 
 export class LinkError extends Error {}
+
+/** For a link to an action of the older vault type (settings changes, recovery actions, creating and activating), or a vault of that type. */
+export const OLDER_VAULT = 'This link is for an older kind of vault. This page cannot use it. Nothing was sent.';
 
 const ADDRESS = (v) => {
   let ok = false;
@@ -93,10 +89,6 @@ const SLOT = (v) => {
   if (!/^(0|[1-9][0-9]{0,15})$/.test(v) || !Number.isSafeInteger(Number(v))) throw new LinkError('it is not a slot number');
   return Number(v);
 };
-const KIND = (v) => {
-  if (!/^[0-9]{1,2}$/.test(v) || Number(v) < 1 || Number(v) > 11) throw new LinkError('it is not a settings change kind this page knows');
-  return Number(v);
-};
 
 export function checkRpc(v) {
   let u;
@@ -113,19 +105,17 @@ export function checkRpc(v) {
 }
 export const rpcOrigin = (v) => new URL(v).origin;
 
-export const FIELDS = {
-  rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, seq: U64, id: U64, amount: U64, kind: KIND,
-  data: B64(V.CHANGE_DATA_LEN), cfg: B64(1232), more: B64(4 * V.PASSKEY_WIRE_LEN),
-  setup: SETUP, from: SLOT,
-};
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, seq: U64, amount: U64, setup: SETUP, from: SLOT };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).
  * Parameters must be in the fragment (after `#`), which browsers never send
  * to the page's host. A repeated, unknown, empty or malformed parameter
- * refuses the whole link; values are never echoed in full.
+ * refuses the whole link; values are never echoed in full. An action in
+ * `older` (one this page had for the older vault type) is refused with
+ * `OLDER_VAULT`, whatever its parameters.
  */
-export function parseLink(search, hash, actions) {
+export function parseLink(search, hash, actions, older = []) {
   if (search && search !== '?') throw new LinkError('This link has parameters before "#", which would be sent to the page\'s host. Refusing it.');
   const raw = hash.replace(/^#/, '');
   if (!raw) return { action: 'start' };
@@ -136,6 +126,7 @@ export function parseLink(search, hash, actions) {
     seen.set(k, v);
   }
   const action = seen.get('do');
+  if (older.includes(action)) throw new LinkError(OLDER_VAULT);
   if (!Object.hasOwn(actions, action)) throw new LinkError('The link names no action this page knows.');
   const [required, optional] = actions[action];
   const out = { action, fee: null };
@@ -224,7 +215,6 @@ export function remaining(secs) {
 // ---------------------------------------------------------------- names
 
 export const sleeveName = (i) => (i === 0 ? 'Treasury (sleeve 0)' : `Sleeve ${i}`);
-export const sleeveRef = (i) => (i === 0 ? 'the treasury (sleeve 0)' : `sleeve ${i}`);
 
 /** "25.00 USDC" with USDC a label, for an amount whose decimals are known. */
 export function amountParts(units, decimals, mint) {
@@ -251,10 +241,6 @@ export const SEE_REFUND_KEY = 'To see your refund key, run "agent-vault refund-k
 /** For an opened vault that its passkey, refund key or source wallet has closed. */
 export const vaultClosed = (wallet) =>
   `This vault is closed for good. Everything left in it can go only to its source wallet: ${wallet}. ${NOT_YOURS} Anyone can run the steps that move what is left, and they can pay only that address. If it is your wallet, your command for that is "agent-vault close", which needs the refund key.`;
-
-/** Everything the recovery key can do, said wherever it is mentioned. */
-export const recoveryPowers = (recoveryDelay) =>
-  `it can start an exit to an enrolled destination that takes effect ${recoveryDelay === undefined ? "after the vault's recovery delay" : `${duration(recoveryDelay)} later`} unless a passkey cancels it; it can lock the vault down at once and for good; and it can cancel pending settings changes, except one that replaces or removes the recovery key`;
 
 export const REFUND_KEY = 'It can close this vault at once and send everything to the source wallet. It can do nothing else.';
 

@@ -5,7 +5,7 @@
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
-import { clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
+import { OLDER_VAULT, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
 
 const T_group = (n) => groupDigits(String(n));
 
@@ -89,12 +89,6 @@ export function fail(e, rpc) {
 
 // ---------------------------------------------------------------- the vault as read from Solana
 
-/** The vault as the program would see it now: a matured recovery exit is in effect (`refresh_exit`). */
-function refreshExit(v, now) {
-  if (v.exiting || v.recoveryExitAt === 0n || now < Number(v.recoveryExitAt)) return v;
-  return { ...v, exiting: true, exitDestination: v.recoveryExitDestination, recoveryExitAt: 0n, proposal: { ...v.proposal, state: V.PROPOSAL_STATE.none } };
-}
-
 export async function loadVault(rpc, address) {
   const genesis = await N.genesisHash(rpc);
   checkNetwork(genesis);
@@ -107,12 +101,14 @@ export async function loadVault(rpc, address) {
   } catch {
     throw new Stop('This address does not hold a vault.');
   }
+  // Only vaults opened by a first transfer: the older type (made with `create_vault`) is refused before any action shows.
+  if (!v.opened) throw new Stop(OLDER_VAULT, 'older');
   if (!clock || clock.data.length < 40) throw new N.RpcError('malformed', { method: 'getMultipleAccounts' });
   if (V.toAddress(v.network) !== genesis) {
     throw new Stop(`This network endpoint serves a different network (genesis hash ${genesis}) from the one this vault was created for (${V.toAddress(v.network)}). Use an endpoint of the vault's network.`, 'wrong-network');
   }
   const now = Number(V.readI64(clock.data, 32));
-  return { address, data: acc.data, v: refreshExit(v, now), genesis, program: N.programState(PROGRAM_ID, prog, progData), now };
+  return { address, data: acc.data, v, genesis, program: N.programState(PROGRAM_ID, prog, progData), now };
 }
 
 /** Stops unless the endpoint serves the one network this page's program id is pinned to. */
@@ -294,8 +290,8 @@ export async function runAction({ rpc, feeKey }, spec) {
     recheckFailed = false;
     state = fresh;
     render();
-    // Another passkey action, an applied add-passkey change or a recovery exit moves the vault's
-    // action counter: the passkey must sign the new one, so the prepared message is rebuilt.
+    // Another passkey action moves the vault's action counter: the passkey must sign the
+    // new one, so the prepared message is rebuilt.
     status(moved ? 'The vault changed on Solana since this screen opened (its action number moved); what you would sign was prepared again. Read it once more before you tap.' : '');
   }
 

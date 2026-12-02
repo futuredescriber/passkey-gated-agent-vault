@@ -276,16 +276,10 @@ const PLAIN = {
   23: 'another proposal is pending',
   24: 'the proposal is no longer waiting for approval (approved, cancelled or replaced)',
   25: "the proposal's approve-by time has passed",
-  35: 'that wallet is not an enrolled destination',
-  36: 'that settings change is not pending',
-  37: 'its delay has not passed yet',
-  7: 'that key is not allowed to do this (the recovery key cannot cancel its own replacement)',
-  39: 'that would leave the vault without a way out',
-  42: 'a recovery exit is in the way (for example, a pending recovery exit goes to that destination: cancel it first)',
-  48: 'the caps changed after this change was signed, so it is superseded; start it again if you still want it',
+  35: 'that wallet is not the source wallet',
+  7: 'that key is not allowed to do this',
   45: 'a wrapped-SOL account of the sleeve was not synced',
-  46: 'this passkey became active after the recovery exit started, so it cannot cancel it',
-  47: 'the vault is not active yet: every starting passkey must sign on its own page first',
+  47: 'the vault is not on yet',
 };
 
 /** An error the endpoint reported (already shape-checked by `knownError`), in the page's words. */

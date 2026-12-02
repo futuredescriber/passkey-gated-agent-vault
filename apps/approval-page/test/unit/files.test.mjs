@@ -138,8 +138,26 @@ test('only page files are shipped; the approval page holds no setup code', () =>
   assert.doesNotMatch(app, /credentials\.create|createVault\(|enrolmentCode|activate\(|confirmCreator\(/);
 });
 
+test('pages don\'t use removed actions', () => {
+  // The older vault type's instructions and fields. `pending` also has other uses, so the list of settings changes is matched as `v.pending`.
+  const removed = /\b(createVault|activate|startChange|applyChange|cancelChange|startRecoveryExit|cancelRecoveryExit|recoveryLockDown|recoveryCancelChange|executeMove)\b|\bv\.pending\b|\brecoveryExit[A-Za-z]*/;
+  let checked = 0;
+  for (const [page, dir] of Object.entries(PAGES)) {
+    for (const f of siteFiles(dir).filter((x) => !/^(vault-client|kit)\//.test(x) && !x.endsWith('.css'))) {
+      assert.doesNotMatch(read(dir, f), removed, `${page}/${f}`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 12, `${checked} files checked`);
+  // The search would find them.
+  assert.match('I.startChange({', removed);
+  assert.match('s.v.pending.find(', removed);
+  assert.match('v.recoveryExitAt', removed);
+  assert.doesNotMatch('the pending proposal', removed);
+});
+
 test('pages never ask for the refund key: only known fields, no wallet connection, and nothing that signs with it', () => {
-  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-rpc', 'manual-vault', 'to-'], setup: ['check-', 'confirm', 'endpoint-rpc', 'fee-key'] };
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-rpc', 'manual-vault', 'to-'], setup: ['confirm', 'endpoint-rpc', 'fee-key'] };
   for (const [page, dir] of Object.entries(PAGES)) {
     const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');

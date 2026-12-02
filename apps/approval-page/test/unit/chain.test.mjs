@@ -139,10 +139,12 @@ test('reported errors: only known shapes are kept, in the page\'s words; nothing
   assert.equal(N.knownError('InsufficientFundsForFee'), 'InsufficientFundsForFee');
   assert.match(N.explainError({ InstructionError: [1, { Custom: 25 }] }), /approve-by time has passed/);
   assert.match(N.explainError({ InstructionError: [1, { Custom: 19 }] }), /ClientDataRejected/);
-  assert.match(N.explainError({ InstructionError: [1, { Custom: 42 }] }), /cancel it first/);
-  assert.match(N.explainError({ InstructionError: [1, { Custom: 7 }] }), /cannot cancel its own replacement/);
-  assert.match(N.explainError({ InstructionError: [0, { Custom: 48 }] }, { precompileIndex: -1, vaultIndex: 0 }), /superseded.*\(ChangeStale, error 48\)/);
-  assert.match(N.explainError({ InstructionError: [0, { Custom: 37 }] }, { precompileIndex: -1, vaultIndex: 0 }), /delay has not passed yet \(ChangeNotReady/);
+  assert.equal(N.explainError({ InstructionError: [1, { Custom: 7 }] }), 'the vault program refused it: that key is not allowed to do this (WrongSigner, error 7)');
+  assert.equal(N.explainError({ InstructionError: [1, { Custom: 35 }] }), 'the vault program refused it: that wallet is not the source wallet (DestinationNotEnrolled, error 35)');
+  // Errors only the older vault type could give are named, with no sentence about settings changes or recovery exits.
+  for (const code of [36, 37, 39, 42, 46, 48]) {
+    assert.equal(N.explainError({ InstructionError: [0, { Custom: code }] }, { precompileIndex: -1, vaultIndex: 0 }), `the vault program refused it: see the error name (${V.ERRORS[code]}, error ${code})`);
+  }
   assert.match(N.explainError({ InstructionError: [0, { Custom: 2 }] }), /signature check failed/);
   assert.equal(N.explainError('InsufficientFundsForFee'), 'the fee key does not hold enough SOL to pay for this transaction');
   assert.equal(N.explainError(null), 'an error this page does not recognise');
