@@ -599,7 +599,8 @@ test('refund-key shows only after confirmation', async () => {
     fs.writeFileSync(copy, line, { mode: 0o600 });
     assert.equal(readKeyFile(copy).address, s.refundKey);
     assert.ok(shown.includes(owner) && shown.includes(s.refundKey) && shown.includes('--key-file'));
-    for (const part of [/can only close this vault/, /cannot choose where/, /off the agent's computer/, /only ever pay this wallet/, /If that is not your own wallet, stop: never use this key/]) assert.match(shown, part);
+    for (const part of [/can only close this vault/, /cannot choose where/, /off the agent's computer/, /Withdrawals and closing can only pay this wallet/, /If that is not your own wallet, stop: never use this key/]) assert.match(shown, part);
+    assert.doesNotMatch(shown, /only ever pay/);
     assert.ok(shown.indexOf('If that is not your own wallet') < shown.indexOf('[') && shown.indexOf(owner) < shown.indexOf('If that is not your own wallet'));
     assertNoSecret(r.out, keyFile, 'standard output');
     assert.doesNotMatch(r.out, /refund-keys|refund-key-/);

@@ -59,12 +59,15 @@ export const sendBytes = (rpc, bytes) =>
  */
 const MAX_BEHIND = 120;
 const SIMULATION = /simulation failed/i;
+const STALE_BLOCKHASH = /blockhash not found/i;
+/** True for a preflight simulation refusal other than a lagging node not knowing the blockhash yet. */
+const isProgramSimulation = (msg) => SIMULATION.test(msg ?? '') && !STALE_BLOCKHASH.test(msg ?? '');
 
 /**
  * Sends the same bytes again and again until the transaction is finalized or
  * can no longer land. Returns `{ state: 'finalized' | 'failed' | 'expired' }`,
- * with a sending error if it expired: the first simulation error, or else
- * the last error. "failed" means it landed, and
+ * with a sending error if it expired: the first non-blockhash simulation error,
+ * or else the last error. "failed" means it landed, and
  * changed nothing but its fee.
  *
  * One URL can be many nodes, some behind others. So "expired" needs two
@@ -96,8 +99,10 @@ export async function sendAndFinalize(rpc, { bytes, signature, lastValidBlockHei
       try {
         await sendBytes(rpc, bytes);
       } catch (e) {
-        // Keep the first refusal from a simulation: a later one can be only that the blockhash is too old.
-        if (!SIMULATION.test(error ?? '')) error = plain(e.message);
+        // Keep the first non-blockhash simulation refusal: an earlier "Blockhash not found"
+        // can come from a lagging pooled RPC node (so a later program error must replace it),
+        // while a later "Blockhash not found" after expiry must not hide an earlier program error.
+        if (!isProgramSimulation(error)) error = plain(e.message);
       }
     }
     await new Promise((r) => setTimeout(r, pollMs));

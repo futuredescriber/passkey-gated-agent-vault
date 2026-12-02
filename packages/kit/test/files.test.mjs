@@ -201,6 +201,19 @@ test('waiting for a transaction: finalized, failed, and expired are told apart',
     const resent = await follow({ statuses: [null], heights: [99, 99, 99, 99, 101], sendError: errors });
     assert.deepEqual([resent.result, resent.count('sendTransaction')], [{ state: 'expired', error: program }, 4], errors.join());
   }
+  // On pooled RPCs, a lagging node can report "Blockhash not found" first; a later
+  // simulation/program error from an up-to-date node must not be masked by it.
+  for (const errors of [
+    [old, program],
+    [old, old, program, old],
+    [old, 'fetch failed', program, old],
+    ['Blockhash not found', program, 'fetch failed'],
+  ]) {
+    const pooled = await follow({ statuses: [null], heights: [99, 99, 99, 99, 101], sendError: errors });
+    assert.deepEqual([pooled.result, pooled.count('sendTransaction')], [{ state: 'expired', error: program }, 4], errors.join());
+  }
+  // If every attempt fails only with "Blockhash not found", that error is still reported.
+  assert.deepEqual((await follow({ statuses: [null], heights: [99, 99, 101], sendError: [old, old] })).result, { state: 'expired', error: old });
   // Without one, the last error is given.
   assert.deepEqual((await follow({ statuses: [null], heights: [99, 99, 101], sendError: ['fetch failed', 'timed out'] })).result, { state: 'expired', error: 'timed out' });
   // The finalized height and its slot come first, from one answer.

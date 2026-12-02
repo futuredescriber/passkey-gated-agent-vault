@@ -153,14 +153,18 @@ test('[P7] the client reads whether the program is final; it is not until the up
   const after = V.programUpgradeState(accounts());
   assert.equal(after.state, 'final');
   assert.equal(after.upgradeAuthority, null);
-  // Nobody can change it now.
+  // Nobody can change it now. Pass an explicit throwaway buffer keypair so the expected
+  // deploy failure never prints an ephemeral 12-word recovery phrase.
+  const buffer = path.join(LOCAL, 'buffer-final.json');
+  execFileSync('solana-keygen', ['new', '--no-bip39-passphrase', '--silent', '--force', '-o', buffer], { stdio: 'pipe' });
   const r = await (async () => {
     try {
-      execFileSync('solana', ['-u', RPC, 'program', 'deploy', '--keypair', deployer, '--program-id', PROGRAM, H.PROGRAM_SO], { stdio: 'pipe' });
+      execFileSync('solana', ['-u', RPC, 'program', 'deploy', '--keypair', deployer, '--buffer', buffer, '--program-id', PROGRAM, H.PROGRAM_SO], { stdio: 'pipe' });
       return 'deployed';
     } catch (e) {
       return String(e.stderr);
     }
   })();
   assert.notEqual(r, 'deployed');
+  assert.doesNotMatch(r, /12-word seed phrase|solana-keygen recover/i);
 });

@@ -34,7 +34,11 @@ url="http://127.0.0.1:$port"
 for _ in $(seq 1 60); do solana -u "$url" cluster-version > /dev/null 2>&1 && break; sleep 1; done
 
 solana -u "$url" airdrop 100 "$local_dir/deployer.json" > /dev/null
+# Use an explicit throwaway buffer keypair so `solana program deploy` never generates
+# or prints an ephemeral 12-word recovery phrase to stderr.
+solana-keygen new --no-bip39-passphrase --silent --force -o "$local_dir/buffer.json" > /dev/null
 solana -u "$url" program deploy --keypair "$local_dir/deployer.json" \
+  --buffer "$local_dir/buffer.json" \
   --program-id "$build/vault-keypair.json" "$build/vault.so" > /dev/null
 program_id=$(solana-keygen pubkey "$build/vault-keypair.json")
 
