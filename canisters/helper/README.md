@@ -24,7 +24,9 @@ There are no admin calls.
 
 - **Program id and cycles recipient fixed at compile time:** every build
   requires `AGENT_VAULT_PROGRAM_ID` and `AGENT_VAULT_CYCLES_RECIPIENT` (base58
-  32-byte addresses) and fails without either. `open` names the recipient as
+  32-byte addresses) and fails without either; default builds also refuse the
+  public TEST cycles recipient and TEST helper key at compile time unless
+  explicitly opted in with `--features test-keys`. `open` names the recipient as
   its 11th account, and the program pays it the 0.003 SOL cycles contribution;
   the helper's refund is `open_tx_fee(priority)` (10,000 lamports — two base
   network fees — when `priority_fee_micro_lamports` is 0, plus the bounded
@@ -108,16 +110,17 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
    cd canisters/helper
    AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
      AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
-     cargo test --test pure_vectors --locked
+     cargo test --test pure_vectors --locked --features test-keys
    ```
 
 3. Build the release canister Wasm and print its byte size and SHA-256 module
-   hash:
+   hash (local test builds pass `--features test-keys`; default release builds
+   refuse the public TEST recipient at compile time):
 
    ```bash
    AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
      AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
-     ./scripts/build.sh
+     ./scripts/build.sh --features test-keys
    ```
 
 4. Run the PocketIC integration tests (requires step 3's compiled Wasm and
@@ -127,7 +130,7 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
    AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
      AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
      POCKET_IC_BIN="$HOME/.local/bin/pocket-ic" \
-     cargo test --test pocket_ic --locked -- --test-threads=1
+     cargo test --test pocket_ic --locked --features test-keys -- --test-threads=1
    ```
 
 ## What runs locally vs. what is mocked

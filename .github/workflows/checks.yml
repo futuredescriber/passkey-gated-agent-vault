@@ -118,5 +118,17 @@ jobs:
             exit 1
           fi
           grep "set AGENT_VAULT_CYCLES_RECIPIENT" build.log
+      - name: The build refuses public TEST keys without --features test-keys
+        run: |
+          if AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v cargo test --release --locked --no-run 2> build.log; then
+            echo "built with public TEST helper without --features test-keys" >&2
+            exit 1
+          fi
+          grep "refusing to compile with the public TEST helper key" build.log
+          if AGENT_VAULT_HELPER=So11111111111111111111111111111111111111112 AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --no-run 2> build.log; then
+            echo "built with public TEST cycles recipient without --features test-keys" >&2
+            exit 1
+          fi
+          grep "refusing to compile with the public TEST cycles recipient" build.log
       # The public TEST helper key and TEST recipient. A build with either must never be deployed.
-      - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked
+      - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --features test-keys

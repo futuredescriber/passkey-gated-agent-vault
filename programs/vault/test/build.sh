@@ -69,7 +69,7 @@ recipient=$("${clean[@]}" node "$prog/test/test-recipient.mjs")
 echo "building the program for the public TEST helper key and TEST recipient: never deploy this build" >&2
 # Unstable options are off because Cargo's artifact-dir would copy the build to another folder.
 "${clean[@]}" AGENT_VAULT_HELPER="$helper" AGENT_VAULT_CYCLES_RECIPIENT="$recipient" CARGO_TARGET_DIR="$target/test-build" CARGO_BUILD_BUILD_DIR="$target/test-build" \
-  CARGO_UNSTABLE_UNSTABLE_OPTIONS=false cargo-build-sbf --manifest-path "$prog/Cargo.toml" --sbf-out-dir "$out" || status=$?
+  CARGO_UNSTABLE_UNSTABLE_OPTIONS=false cargo-build-sbf --manifest-path "$prog/Cargo.toml" --sbf-out-dir "$out" --features test-keys || status=$?
 
 [ "$before" = "$(deployable_files)" ] ||
   fail "a file that a plain build writes has changed, and may now use the TEST helper key. Do not deploy it. Delete it first, because a rebuild can leave it in place. Then build again with your own helper's address, and check which helper the new file uses before you deploy it (README.md). It is at (if there are several, delete them all):

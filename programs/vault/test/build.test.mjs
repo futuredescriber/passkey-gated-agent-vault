@@ -264,7 +264,7 @@ test('[build] the tool gets an explicit output folder and a clean environment', 
   });
   assert.equal(code, 0, text);
   const [args, env] = fs.readFileSync(log, 'utf8').split('---\n').map((part) => part.trim().split('\n'));
-  assert.deepEqual(args, ['--manifest-path', path.join(PROG, 'Cargo.toml'), '--sbf-out-dir', OUT]);
+  assert.deepEqual(args, ['--manifest-path', path.join(PROG, 'Cargo.toml'), '--sbf-out-dir', OUT, '--features', 'test-keys']);
   const set = Object.fromEntries(env.map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
   assert.deepEqual([set.AGENT_VAULT_HELPER, set.AGENT_VAULT_CYCLES_RECIPIENT, set.CARGO_TARGET_DIR, set.CARGO_BUILD_BUILD_DIR], [TEST_HELPER_ADDRESS, TEST_RECIPIENT_ADDRESS, TEST_BUILD, TEST_BUILD]);
   // bash itself sets PWD, SHLVL and _, and macOS adds one that starts with __CF.
@@ -287,23 +287,31 @@ test('[build] the build holds the TEST helper\'s address and the TEST recipient,
   for (const other of ['some other helper', 'some other recipient']) assert.ok(!inBuild(sha256(utf8(other))), `the check can fail: ${other}`);
 });
 
-test('[build] deployable builds need a real recipient: none, the helper\'s own address or the System Program\'s fails; build.sh writes only the test file', { timeout: 300_000 }, () => {
+test('[build] deployable builds need a real helper and recipient: none, the helper\'s own address, the System Program\'s, or public TEST keys fail; build.sh writes only the test file', { timeout: 300_000 }, () => {
   reset();
-  const plain = (env) => build({ AGENT_VAULT_HELPER: TEST_HELPER_ADDRESS, ...env }, ['cargo', 'build-sbf']);
+  const OWN_HELPER = 'So11111111111111111111111111111111111111112';
+  const plain = (env) => build({ AGENT_VAULT_HELPER: OWN_HELPER, ...env }, ['cargo', 'build-sbf']);
   const none = plain({});
   assert.notEqual(none.code, 0, 'built without AGENT_VAULT_CYCLES_RECIPIENT');
   assert.match(none.text, /set AGENT_VAULT_CYCLES_RECIPIENT/);
-  const same = plain({ AGENT_VAULT_CYCLES_RECIPIENT: TEST_HELPER_ADDRESS });
+  const same = plain({ AGENT_VAULT_CYCLES_RECIPIENT: OWN_HELPER });
   assert.notEqual(same.code, 0, 'built with the helper as the recipient');
   assert.match(same.text, /AGENT_VAULT_CYCLES_RECIPIENT must not be the helper/);
   const system = plain({ AGENT_VAULT_CYCLES_RECIPIENT: '11111111111111111111111111111111' });
   assert.notEqual(system.code, 0, 'built with the System Program as the recipient');
   assert.match(system.text, /AGENT_VAULT_CYCLES_RECIPIENT must not be the System Program's address/);
-  untouched('no recipient, the helper or the System Program as the recipient');
+  const testHelper = build({ AGENT_VAULT_HELPER: TEST_HELPER_ADDRESS, AGENT_VAULT_CYCLES_RECIPIENT: OWN_RECIPIENT }, ['cargo', 'build-sbf']);
+  assert.notEqual(testHelper.code, 0, 'built without --features test-keys using TEST helper');
+  assert.match(testHelper.text, /refusing to compile with the public TEST helper key without `--features test-keys`/);
+  const testRecipient = plain({ AGENT_VAULT_CYCLES_RECIPIENT: TEST_RECIPIENT_ADDRESS });
+  assert.notEqual(testRecipient.code, 0, 'built without --features test-keys using TEST recipient');
+  assert.match(testRecipient.text, /refusing to compile with the public TEST cycles recipient without `--features test-keys`/);
+  untouched('no recipient, the helper, the System Program, or public TEST keys');
   // build.sh, the only script that sets the TEST recipient, never writes the deployable file.
   const sh = fs.readFileSync(path.join(PROG, 'test/build.sh'), 'utf8');
   assert.match(sh, /AGENT_VAULT_CYCLES_RECIPIENT="\$recipient"/);
   assert.match(sh, /test-recipient\.mjs/);
+  assert.match(sh, /--features test-keys/);
 });
 
 // ---------------------------------------------------------------- scripts and instructions

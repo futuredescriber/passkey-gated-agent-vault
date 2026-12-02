@@ -104,7 +104,7 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
 4. Host unit tests:
 
    ```bash
-   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release
+   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --features test-keys
    ```
 
 5. Instruction-level tests in LiteSVM (real secp256r1 precompile, real
@@ -149,7 +149,7 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    case is INCONCLUSIVE, never a pass.
 
    The long property tests:
-   `AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" VAULT_LONG_TESTS=1 cargo test --release`.
+   `AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" VAULT_LONG_TESTS=1 cargo test --release --features test-keys`.
 
 9. Measurements (compute units and bytes of every instruction):
 

@@ -5,7 +5,7 @@
 // command that needs it, never for the whole shell: a later plain build would
 // then put it in the file to deploy.
 //
-//   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release
+//   AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --features test-keys
 //
 // Needs nothing installed, so `cargo test` can use it before `npm ci`.
 

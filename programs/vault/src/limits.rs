@@ -79,6 +79,30 @@ const _: () = assert!(!same_key(&HELPER, &CYCLES_RECIPIENT), "AGENT_VAULT_CYCLES
 // `open` can never pay the System Program's address (all zero bytes), so no vault could open.
 const _: () = assert!(!same_key(&crate::cpi::SYSTEM_PROGRAM, &CYCLES_RECIPIENT), "AGENT_VAULT_CYCLES_RECIPIENT must not be the System Program's address");
 
+// Public TEST helper key (`test/test-helper.mjs`) and public TEST cycles
+// recipient (`test/test-recipient.mjs`). Default builds refuse both at compile
+// time; local test builds must explicitly opt in with `--features test-keys`.
+#[cfg(not(feature = "test-keys"))]
+const TEST_HELPER_KEY: Key = [
+    187, 17, 163, 97, 22, 203, 177, 1, 180, 115, 84, 61, 239, 135, 165, 85,
+    3, 12, 73, 169, 60, 200, 70, 183, 27, 224, 159, 159, 108, 195, 77, 241,
+];
+#[cfg(not(feature = "test-keys"))]
+const TEST_CYCLES_RECIPIENT_KEY: Key = *Address::from_str_const(
+    "TestCyc1esRecipient111111111111111111111111",
+)
+.as_array();
+#[cfg(not(feature = "test-keys"))]
+const _: () = assert!(
+    !same_key(&HELPER, &TEST_HELPER_KEY) && !same_key(&CYCLES_RECIPIENT, &TEST_HELPER_KEY),
+    "refusing to compile with the public TEST helper key without `--features test-keys`"
+);
+#[cfg(not(feature = "test-keys"))]
+const _: () = assert!(
+    !same_key(&CYCLES_RECIPIENT, &TEST_CYCLES_RECIPIENT_KEY) && !same_key(&HELPER, &TEST_CYCLES_RECIPIENT_KEY),
+    "refusing to compile with the public TEST cycles recipient without `--features test-keys`"
+);
+
 /// The smallest balance of the deposit address that opens a vault.
 pub const X: u64 = 60_000_000;
 /// The most the helper is refunded for opening one vault.

@@ -8,6 +8,12 @@ description = "Internet Computer helper canister that opens passkey-gated agent 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Opt-in for local test builds that use the public TEST cycles recipient or public TEST helper key.
+# Never enable for any deployed build (devnet or mainnet).
+test-keys = []
+
 [dependencies]
 base64 = "=0.22.1"
 bs58 = "=0.5.1"

@@ -16,7 +16,7 @@ for name in AGENT_VAULT_PROGRAM_ID AGENT_VAULT_CYCLES_RECIPIENT; do
 done
 
 export PATH="$HOME/.cargo/bin:$PATH"
-cargo build --target wasm32-unknown-unknown --release --locked --offline
+cargo build --target wasm32-unknown-unknown --release --locked --offline "$@"
 
 wasm="$crate/target/wasm32-unknown-unknown/release/agent_vault_helper_canister.wasm"
 if [ ! -f "$wasm" ]; then
