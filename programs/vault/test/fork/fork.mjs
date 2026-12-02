@@ -16,6 +16,10 @@
 // as PASS, FAIL (the vault failed while the baseline worked) or
 // INCONCLUSIVE (the baseline failed on both attempts: nothing is known about
 // the vault). Results (no addresses) go to fork/results/<case>.json.
+//
+// Each case opens a vault from its first transfer, as a real one is (the
+// test helper opens it), confirms the creator, then trades in its one strict
+// wrapped-SOL sleeve, which lists the case's token.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +42,7 @@ process.env.VAULT_PROGRAM_ID = sh('solana-keygen', ['pubkey', path.join(prog, 't
 const H = await import('../harness.mjs');
 const { RpcEnv, keyFile, rpcCall } = await import('../rpc-env.mjs');
 const kit = await import('@solana/kit');
-const { V, PROGRAM_ID, act, propose, setupVault, swapIxs } = H;
+const { V, PROGRAM_ID, act, propose, swapIxs } = H;
 
 const MINT = {
   USDC: V.USDC_MINT,
@@ -52,15 +56,15 @@ const T22 = V.TOKEN_2022_PROGRAM;
 const KEEPER_AMMS = 'BisonFi,Scorch,HumidiFi,SolFi,SolFi V2,TesseraV,GoonFi V2,ZeroFi,Obric V2,Deriverse,Hadron,AlphaQ,Aquifer';
 
 /**
- * Each case: a buy in a sleeve and (optionally) the sell of what it bought.
- * Sleeve 0 has USDC as reserve, sleeve 1 SOL. Amounts stay inside the
- * program's hard ceilings (50 USDC / 0.25 SOL per trade).
+ * Each case: a buy in the vault's one sleeve (wrapped SOL as reserve, the
+ * token listed) and (optionally) the sell of what it bought. Amounts stay
+ * inside the program's hard ceilings (0.25 SOL per trade).
  */
 export const CASES = {
-  'classic-buy-sell': { sleeve: 0, reserve: MINT.USDC, token: MINT.JUP, amount: 20_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS }, sellParams: { excludeDexes: KEEPER_AMMS, maxAccounts: '30' } },
-  'token2022-buy-sell': { sleeve: 1, reserve: MINT.SOL, token: MINT.MOONBOY, tokenProgram: T22, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
-  'multi-hop': { sleeve: 1, reserve: MINT.SOL, token: MINT.WIF, amount: 100_000_000n, sell: false, params: { excludeDexes: `${KEEPER_AMMS},Whirlpool,Raydium CLMM,Raydium` }, wantHops: 2 },
-  'refused-extension': { sleeve: 0, reserve: MINT.USDC, token: MINT.PYUSD, tokenProgram: T22, amount: 20_000_000n, refused: true, params: {} },
+  'classic-buy-sell': { sleeve: 0, reserve: MINT.SOL, token: MINT.JUP, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS }, sellParams: { excludeDexes: KEEPER_AMMS, maxAccounts: '30' } },
+  'token2022-buy-sell': { sleeve: 0, reserve: MINT.SOL, token: MINT.MOONBOY, tokenProgram: T22, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
+  'multi-hop': { sleeve: 0, reserve: MINT.SOL, token: MINT.WIF, amount: 100_000_000n, sell: false, params: { excludeDexes: `${KEEPER_AMMS},Whirlpool,Raydium CLMM,Raydium` }, wantHops: 2 },
+  'refused-extension': { sleeve: 0, reserve: MINT.SOL, token: MINT.PYUSD, tokenProgram: T22, amount: 100_000_000n, refused: true, params: {} },
 };
 
 // ------------------------------------------------------------------ keys
@@ -69,19 +73,17 @@ async function localKey(name) {
   if (!fs.existsSync(f)) sh('solana-keygen', ['new', '--no-bip39-passphrase', '--silent', '-o', f]);
   return keyFile(f);
 }
-const creator = await localKey('creator');
+// The agent (proposer and executor) and the refund key.
 const executor = await localKey('executor');
-const proposer = await localKey('proposer');
-// The vault's address follows from its configuration, so the configuration is fixed before routes are fetched.
-const destinationKey = await localKey('destination');
-const passkeys = [H.newPasskey(H.ORIGIN), H.newPasskey(H.ORIGIN_2)];
-const SLEEVES = [
-  { reserveMint: V.USDC_MINT, perTradeCap: 50_000_000n, dayCap: 200_000_000n, strict: false },
-  { reserveMint: V.WSOL_MINT, perTradeCap: 250_000_000n, dayCap: 1_250_000_000n, strict: false },
-];
-const setupOpts = { creator, executor, proposer, recovery: null, destination: destinationKey, passkeys, sleeves: SLEEVES };
-const [vault] = V.vaultAddress(PROGRAM_ID, V.instructions.encodeConfig(H.configFor(setupOpts)));
-const sleeveAddr = (i) => V.sleeveAddress(PROGRAM_ID, vault, i)[0];
+const refundKey = await localKey('refund-key');
+// The vault's address follows from its setup, so each case's setup is fixed before its routes are fetched.
+const passkey = H.newPasskey(H.ORIGIN);
+const salt = new Uint8Array(crypto.randomBytes(32));
+const setupOpts = (c) => ({
+  passkey, salt, agent: executor, refundKey,
+  settings: { sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: 250_000_000n, dayCap: 1_250_000_000n, strict: true, tokens: [c.token] }] },
+});
+const setupFor = (c) => H.setupOf(setupOpts(c));
 
 // ------------------------------------------------------------------ Jupiter
 async function jupiter(inputMint, outputMint, amount, destination, params) {
@@ -107,7 +109,7 @@ async function routes(name, c) {
   const cache = path.join(local, 'routes', `${name}.json`);
   if (fs.existsSync(cache) && process.env.FORK_CACHE) return JSON.parse(fs.readFileSync(cache, 'utf8'));
   const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
-  const s = sleeveAddr(c.sleeve);
+  const s = setupFor(c).sleeve;
   const out = {};
   out.buy = await jupiter(c.reserve, c.token, c.amount, V.associatedTokenAddress(s, c.token, tp), c.params);
   if (c.sell) out.sell = await jupiter(c.token, c.reserve, BigInt(out.buy.otherAmountThreshold), V.associatedTokenAddress(s, c.reserve), c.sellParams ?? c.params);
@@ -124,21 +126,6 @@ const BUILTIN = new Set([
 ]);
 const mainRpc = (method, params) => rpcCall(MAINNET, method, params);
 
-function tokenAccountJson(address, { mint, owner, amount, program, native }) {
-  const d = new Uint8Array(165);
-  d.set(V.addressBytes(mint), 0);
-  d.set(V.addressBytes(owner), 32);
-  d.set(V.u64(amount), 64);
-  d[108] = 1;
-  const rent = 2_039_280n;
-  if (native) {
-    d[109] = 1;
-    d.set(V.u64(rent), 113);
-  }
-  const lamports = native ? rent + BigInt(amount) : rent;
-  return JSON.stringify({ pubkey: address, account: { lamports: Number(lamports), data: [Buffer.from(d).toString('base64'), 'base64'], owner: program, executable: false, rentEpoch: 0, space: 165 } });
-}
-
 async function startFork(name, c, r) {
   const runDir = path.join(local, 'runs', `${name}-${Date.now()}`);
   fs.mkdirSync(runDir, { recursive: true });
@@ -148,15 +135,11 @@ async function startFork(name, c, r) {
     route.swapInstruction.accounts.forEach((a) => keys.add(a.pubkey));
     Object.keys(route.addressesByLookupTableAddress ?? {}).forEach((a) => keys.add(a));
   }
-  for (const k of [executor.address, vault, sleeveAddr(0), sleeveAddr(1)]) keys.delete(k);
-  const crafted = [];
+  const { vault, intake, sleeve: s, wsol } = setupFor(c);
+  for (const k of [executor.address, vault, intake, s]) keys.delete(k);
   const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
-  const s = sleeveAddr(c.sleeve);
-  // The sleeve's reserve account, funded (a fork cannot mint USDC); the other accounts are created by instructions.
-  const reserveAta = V.associatedTokenAddress(s, c.reserve);
-  crafted.push(tokenAccountJson(reserveAta, { mint: c.reserve, owner: s, amount: c.amount * 4n, program: V.TOKEN_PROGRAM, native: c.reserve === MINT.SOL }));
-  keys.delete(reserveAta);
-  for (const k of [V.associatedTokenAddress(s, c.token, tp), V.associatedTokenAddress(executor.address, c.reserve), V.associatedTokenAddress(executor.address, c.token, tp)]) keys.delete(k);
+  // Every account of the vault is made here: the opening creates the sleeve's wrapped-SOL account, instructions the others.
+  for (const k of [wsol, V.associatedTokenAddress(s, c.token, tp), V.associatedTokenAddress(executor.address, c.reserve), V.associatedTokenAddress(executor.address, c.token, tp)]) keys.delete(k);
   for (const b of BUILTIN) keys.delete(b);
   const list = [...keys];
   const infos = [];
@@ -176,11 +159,6 @@ async function startFork(name, c, r) {
     ...inactive.flatMap((f) => ['--deactivate-feature', f]), '--bpf-program', PROGRAM_ID, H.PROGRAM_SO];
   for (const k of clone) args.push('--clone', k);
   for (const k of cloneProgram) args.push('--clone-upgradeable-program', k);
-  crafted.forEach((j, i) => {
-    const f = path.join(runDir, `crafted-${i}.json`);
-    fs.writeFileSync(f, j);
-    args.push('--account', JSON.parse(j).pubkey, f);
-  });
   const log = fs.openSync(path.join(runDir, 'validator.log'), 'w');
   const child = spawn('solana-test-validator', args, { stdio: ['ignore', log, log] });
   for (let i = 0; i < 600; i++) {
@@ -237,13 +215,22 @@ async function runCase(name) {
   };
   try {
     const env = await RpcEnv.make(URL_LOCAL);
-    for (const k of [creator, executor, proposer]) await env.fund(k.address, 20_000_000_000n);
-    const ctx = await setupVault(env, setupOpts);
+    for (const k of [executor, refundKey]) await env.fund(k.address, 20_000_000_000n);
+    // The creator's first transfer, the helper's opening and the passkey's confirmation.
+    const ctx = await H.newSetup(env, setupOpts(c));
+    assertOk(ctx.vault === setupFor(c).vault, 'the vault the routes were fetched for');
+    const deposit = c.amount * 4n + 200_000_000n;
+    await env.ok([H.systemTransfer(ctx.creator.address, ctx.intake, deposit)], [ctx.creator]);
+    const opened = await H.sendOpen(ctx);
+    step({ name: 'open (the test helper)', ...opened, note: `${deposit} lamports sent first` });
+    if (!opened.ok) throw new Error(`open failed: ${opened.err}`);
+    await env.ok(act.confirmCreator(ctx));
+    const vault = ctx.vault;
     const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
-    const s = sleeveAddr(c.sleeve);
+    const s = ctx.sleeve;
     if (c.refused) {
       // The route may exist on Jupiter; the vault refuses the token before any swap.
-      const rec = await env.send([propose(ctx, { sleeve: c.sleeve, inputMint: c.reserve, outputMint: c.token, amount: c.amount, minOut: 1n })], [proposer]);
+      const rec = await env.send([propose(ctx, { sleeve: c.sleeve, inputMint: c.reserve, outputMint: c.token, amount: c.amount, minOut: 1n })], [executor]);
       step({ name: 'record buy of a token with refused extensions', ok: rec.code === V.ERROR_CODE.RefusedToken, err: rec.err, note: `vault error ${rec.code} (RefusedToken = ${V.ERROR_CODE.RefusedToken})` });
       result.status = rec.code === V.ERROR_CODE.RefusedToken ? 'PASS' : 'FAIL';
       return result;
@@ -265,7 +252,7 @@ async function runCase(name) {
       }
       const outAcct = V.associatedTokenAddress(s, outMint, outProg);
       const before = env.balance(outAcct);
-      await env.ok([propose(ctx, { sleeve: c.sleeve, inputMint: inMint, outputMint: outMint, amount, minOut })], [proposer]);
+      await env.ok([propose(ctx, { sleeve: c.sleeve, inputMint: inMint, outputMint: outMint, amount, minOut })], [executor]);
       const approval = act.approve(ctx);
       const swap = swapIxs(ctx, { sleeve: c.sleeve, inputMint: inMint, outputMint: outMint, inputProgram: inProg, outputProgram: outProg, route: [toIx(route.swapInstruction)], executor });
       const tables = route.addressesByLookupTableAddress ?? {};

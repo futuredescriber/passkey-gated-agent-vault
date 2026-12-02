@@ -6,7 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY, Env, ORIGIN, ORIGIN_2, RP_ID, RP_ID_2, PROGRAM_ID, V, act, configFor, fundSleeve, newPasskey, passkeyEntry, setupVault } from './harness.mjs';
+import { DAY, Env, ORIGIN, ORIGIN_2, RP_ID, RP_ID_2, PROGRAM_ID, V, act, configFor, fundSleeve, newPasskey, openedVault, passkeyEntry, setupVault } from './harness.mjs';
 
 const I = V.instructions;
 const rec = (ctx, ix) => ctx.env.ok([ix], [ctx.recovery]);
@@ -195,4 +195,27 @@ test('[R2-9] side effect of the RR-4b fix: a hijacked tap that starts "replace t
   await rec(ctx, I.recoveryLockDown({ programId: PROGRAM_ID, recovery: ctx.recovery.address, vault: ctx.vault }));
   assert.equal(env.vault(ctx.vault).pending.length, 0);
   assert.equal(env.vault(ctx.vault).lockedDown, true);
+});
+
+// ---------------------------------------------------------------- on opened vaults
+
+test('[R2-7] relying-party edge cases: IP-literal and empty-label page addresses are refused (browsers refuse them as rpIds); punycode host and localhost hash as browsers do (opened vault)', async () => {
+  // A vault made by `open` enrols its passkey when the creator is confirmed.
+  const env = await Env.create();
+  for (const [origin, rp, ok] of [
+    ['https://127.0.0.1', '127.0.0.1', false],
+    ['https://1.2.3', '1.2.3', false],
+    ['https://xn--bcher-kva.example', 'xn--bcher-kva.example', true],
+    ['http://localhost:5173', 'localhost', true],
+    ['https://a..b', 'a..b', false],
+    ['https://Vault.example', 'vault.example', false],
+    ['https://vault.example.', 'vault.example.', false],
+    ['https://[::1]', '[::1]', false],
+    ['https://sub.vault.example', 'vault.example', false], // parent-domain rpId: not supported
+  ]) {
+    const ctx = await openedVault(env, { passkey: newPasskey(origin, rp) });
+    if (ok) await env.ok(act.confirmCreator(ctx));
+    else await env.fails(act.confirmCreator(ctx), [], 'BadConfig');
+    assert.equal(env.vault(ctx.vault).passkeys.length, ok ? 1 : 0, origin);
+  }
 });

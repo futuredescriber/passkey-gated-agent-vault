@@ -513,6 +513,17 @@ export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.D
   agent ??= await env.keypair(0);
   refundKey ??= await env.keypair();
   const creator = await env.keypair();
+  return {
+    env, helper, agent, refundKey, creator, ...setupOf({ tokens, settings, agentFee, salt, passkey, agent, refundKey }),
+    proposer: agent, executor: agent, recovery: refundKey, destination: creator,
+  };
+}
+
+/**
+ * A setup's bytes and addresses from its parts, with no account touched (so
+ * a caller can know the vault's addresses first). `newSetup` uses it.
+ */
+export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey, agent, refundKey }) {
   const config = {
     network: NETWORK, proposer: agent.address, executor: agent.address, recovery: refundKey.address, settingsDelay: DAY,
     recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [],
@@ -525,11 +536,7 @@ export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.D
   const [vault] = V.setupVaultAddress(PROGRAM_ID, setup);
   const [intake] = V.intakeAddress(PROGRAM_ID, setup);
   const [sleeve] = V.sleeveAddress(PROGRAM_ID, vault, 0);
-  return {
-    env, helper, agent, refundKey, creator, config, encoded, setup, agentFee, vault, intake, sleeve,
-    wsol: V.associatedTokenAddress(sleeve, V.WSOL_MINT), passkeys: [passkey],
-    proposer: agent, executor: agent, recovery: refundKey, destination: creator,
-  };
+  return { config, encoded, setup, agentFee, vault, intake, sleeve, wsol: V.associatedTokenAddress(sleeve, V.WSOL_MINT), passkeys: [passkey] };
 }
 
 /** `open` without the client's own checks (the program's are under test). */
@@ -545,6 +552,18 @@ export async function openedVault(env, { amount = 1_000_000_000n, ...opts } = {}
   await env.ok([systemTransfer(ctx.creator.address, ctx.intake, amount)], [ctx.creator]);
   ctx.openResult = await sendOpen(ctx);
   assert.equal(ctx.openResult.err, null, `open failed: ${ctx.openResult.err}\n${ctx.openResult.logs.join('\n')}`);
+  return ctx;
+}
+
+/**
+ * An opened vault whose passkey has confirmed its creator: active, with one
+ * strict wrapped-SOL sleeve (index 0), one passkey, and the creator as its
+ * only destination. `opts` are `openedVault`'s (`tokens`, `settings`,
+ * `amount`, ...).
+ */
+export async function confirmedVault(env, opts = {}) {
+  const ctx = await openedVault(env, opts);
+  await env.ok(act.confirmCreator(ctx));
   return ctx;
 }
 

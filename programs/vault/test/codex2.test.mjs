@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY, Env, PROGRAM_ID, V, act, approvedSwap, capsData, fundSleeve, newPasskey, passkeyEntry, setupVault, swapIxs, systemTransfer, tokenTransfer } from './harness.mjs';
+import { DAY, Env, PROGRAM_ID, V, act, approvedSwap, capsData, confirmedVault, fundSleeve, newPasskey, passkeyEntry, setupVault, swapIxs, systemTransfer, tokenTransfer } from './harness.mjs';
 
 const I = V.instructions;
 const C = V.CHANGE;
@@ -98,4 +98,20 @@ test('[CX2-4] same second: a passkey enrolled before a recovery exit starts can 
   ctx.passkeys = [...ctx.passkeys, p, q];
   await env.fails(act.cancelRecoveryExit(ctx, { passkey: 3 }), [], 'PasskeyTooNew');
   await env.ok(act.cancelRecoveryExit(ctx, { passkey: 2 }));
+});
+
+// ---------------------------------------------------------------- on opened vaults
+
+test('[CX2-2] a wrapped-SOL input account must also be synced at finish (opened vault)', async () => {
+  const env = await Env.create();
+  const meme = await env.createMint({ decimals: 5 });
+  const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
+  const input = ctx.wsol;
+  const output = await fundSleeve(ctx, 0, meme, 0n);
+  await env.ata(ctx.executor.address, V.WSOL_MINT);
+  const exOut = await env.ata(ctx.executor.address, meme);
+  await env.mintTo(meme, exOut, 1_000n);
+  await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 50_000_000n, minOut: 1n });
+  const route = [tokenTransfer(exOut, output, ctx.executor.address, 1_000n), systemTransfer(ctx.executor.address, input, 1_000_000n)];
+  await env.fails(swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, route }), [ctx.executor], 'NotSynced', { feePayer: ctx.executor });
 });

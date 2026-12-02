@@ -55,6 +55,46 @@ test('[validator] create, propose, approve with a passkey, swap, withdraw, exit 
   assert.equal(env.balance(V.associatedTokenAddress(ctx.destination.address, V.USDC_MINT)), 90_000_000n);
 });
 
+test('[validator] an opened vault: propose, approve with a passkey, swap, withdraw, exit and sweep', async () => {
+  const meme = await env.createMint();
+  const ctx = await H.confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
+  assert.equal(env.vault(ctx.vault).actionCounter, 1n); // the confirmation
+  assert.equal(env.vault(ctx.vault).active, true);
+  const treasury = ctx.wsol;
+  const held = env.balance(treasury);
+  const treasuryMeme = await fundSleeve(ctx, 0, meme, 0n);
+  await env.ata(ctx.executor.address, V.WSOL_MINT);
+  const exMeme = await env.ata(ctx.executor.address, meme);
+  await env.mintTo(meme, exMeme, 1_000_000n);
+  await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 10_000_000n, minOut: 1_000n });
+  const r = await env.ok(swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, deliver: 1_500n }), [ctx.executor], { feePayer: ctx.executor });
+  assert.equal(held - env.balance(treasury), 10_000_000n);
+  assert.equal(env.balance(treasuryMeme), 1_500n);
+  assert.deepEqual(env.vault(ctx.vault).sleeves[0].positions.map((p) => [p.units, p.cost]), [[1_500n, 10_000_000n]]);
+  console.log(`  swap on the validator (opened vault): ${r.bytes} bytes, ${r.cu} CU`);
+  // A one-bit change to the passkey's signature fails in the precompile.
+  await env.ok([H.propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 1n })], [ctx.proposer]);
+  const [pre, ix] = act.approve(ctx);
+  const bad = { ...pre, data: Uint8Array.from(pre.data) };
+  bad.data[60] ^= 1;
+  const rb = await env.send([bad, ix]);
+  assert.match(rb.err, /"InstructionError":\[0,/);
+  await env.ok([pre, ix]);
+  // Withdraw and exit; everything is swept to the creator.
+  const paid = await env.ata(ctx.creator.address, V.WSOL_MINT);
+  await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 1_000_000n }));
+  assert.equal(env.balance(paid), 1_000_000n);
+  await env.ok(act.exit(ctx, { destination: ctx.creator.address }));
+  await env.ata(ctx.creator.address, meme);
+  const sweep = (account, mint) => V.instructions.sweep({ programId: PROGRAM, vault: ctx.vault, sleeveIndex: 0, account, mint, destination: ctx.creator.address });
+  await env.ok([sweep(treasuryMeme, meme)]);
+  assert.equal(env.balance(V.associatedTokenAddress(ctx.creator.address, meme)), 1_500n);
+  const before = env.lamports(ctx.creator.address);
+  const all = env.lamports(treasury);
+  await env.ok([sweep(treasury, V.WSOL_MINT)]);
+  assert.equal(env.lamports(ctx.creator.address) - before, all);
+});
+
 test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit, a withdrawal and a close; a pre-funded setup is closed too', async () => {
   const I = V.instructions;
   const rent = { vault: env.rent(V.VAULT_LEN), token: env.rent(165) };

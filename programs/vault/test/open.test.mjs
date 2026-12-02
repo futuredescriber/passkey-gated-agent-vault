@@ -9,7 +9,7 @@ import path from 'node:path';
 import { address } from '@solana/kit';
 import { Rent } from 'litesvm';
 import {
-  DAY, E, Env, ORIGIN, PROGRAM_ID, T0, V, act, approvedSwap, createNonce, fundSleeve, newPasskey, newSetup, openIx, openedVault, propose,
+  DAY, E, Env, ORIGIN, PROGRAM_ID, T0, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newPasskey, newSetup, openIx, openedVault, propose,
   sendOpen, setupVault, swapIxs, systemTransfer,
 } from './harness.mjs';
 
@@ -416,6 +416,17 @@ test('open with eight listed tokens and a durable nonce fits one transaction, an
   assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, tokens);
   assert.notEqual(env.nonceValue(nonce), used);
   assert.equal(env.account(ctx.intake), null);
+});
+
+test('confirmedVault is ready to trade and pays only its creator', async () => {
+  const env = await Env.create();
+  const ctx = await confirmedVault(env);
+  const v = V.decodeVault(Uint8Array.from(env.account(ctx.vault).data));
+  assert.equal(v.active, true);
+  assert.equal(v.creatorConfirmed, true);
+  assert.deepEqual(v.destinations, [ctx.creator.address]);
+  assert.equal(v.passkeys.length, 1);
+  assert.equal(v.sleeves.length, 1);
 });
 
 test('the agent fee\'s minimum and cap both open', async () => {

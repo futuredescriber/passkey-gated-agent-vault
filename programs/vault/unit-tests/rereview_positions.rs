@@ -109,3 +109,31 @@ fn rereview_rounding_drift() {
     assert!(c as u128 * 3_000_000 >= 50_000_000u128 * h as u128);
     let _ = retired_exact_num;
 }
+
+/// An opened vault lists at most 8 tokens, so it can hold at most 8
+/// positions: with all 8 slots held, a buy of a new mint has no room, its
+/// record is refused, and the 8 positions are unchanged. (The sleeve's other
+/// fields are not touched either.)
+#[test]
+fn a_ninth_position_is_refused() {
+    let mut s = sleeve(1_000_000);
+    let mints: Vec<[u8; 32]> = (0..crate::limits::MAX_POSITIONS_PER_SLEEVE as u8).map(|i| [10 + i; 32]).collect();
+    assert_eq!(mints.len(), 8);
+    for (i, m) in mints.iter().enumerate() {
+        assert!(has_room(&s, m));
+        record_buy(&mut s, m, 100 + i as u64, 1_000 + i as u64).unwrap();
+    }
+    let ninth = [99u8; 32];
+    assert!(!has_room(&s, &ninth), "no free slot for a ninth mint");
+    for m in &mints {
+        assert!(has_room(&s, m), "a held mint can still be added to");
+    }
+    let before = s;
+    assert!(matches!(record_buy(&mut s, &ninth, 1, 1), Err(crate::error::VaultError::ListFull)));
+    for (i, m) in mints.iter().enumerate() {
+        assert_eq!(pos(&s, m), (100 + i as u64, 1_000 + i as u64), "position {i} unchanged");
+        assert_eq!(s.positions[i].mint, before.positions[i].mint);
+    }
+    assert_eq!(pos(&s, &ninth), (0, 0));
+    assert_eq!((s.per_trade_cap.get(), s.day_cap.get(), s.token_count), (before.per_trade_cap.get(), before.day_cap.get(), before.token_count));
+}

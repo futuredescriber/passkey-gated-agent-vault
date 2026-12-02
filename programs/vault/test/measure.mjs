@@ -6,7 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { DAY, Env, PROGRAM_ID, PROGRAM_SO, V, act, approvedSwap, createNonce, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer, capsData } from './harness.mjs';
+import { DAY, Env, PROGRAM_ID, PROGRAM_SO, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer, capsData } from './harness.mjs';
 
 const I = V.instructions;
 const rows = [];
@@ -101,6 +101,42 @@ await env.ok([systemTransfer(env.payer.address, opened.intake, V.X)]);
 add('sweep_in', await env.ok([I.sweepIn({ programId: PROGRAM_ID, setup: opened.setup })]));
 add('confirm_creator', await env.ok(act.confirmCreator(opened)), 'precompile + confirm_creator');
 add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, authority: opened.refundKey.address, vault: opened.vault })], [opened.refundKey]), 'the payer also signs, to pay the fee');
+
+// The same instructions on an opened vault: one strict wrapped-SOL sleeve,
+// the agent as proposer and executor, the creator as the only destination.
+// (The rows above for vaults made by `create_vault` go with that type.)
+{
+  const O = ' (opened vault)';
+  const token = await env.createMint();
+  const c = await confirmedVault(env, { agent: await env.keypair(), tokens: [token] });
+  const bought = await fundSleeve(c, 0, token, 0n);
+  const exWsol = await env.ata(c.executor.address, V.WSOL_MINT);
+  await env.mintTo(token, await env.ata(c.executor.address, token), 10n ** 9n);
+  await env.ata(c.creator.address, V.WSOL_MINT);
+  await env.ata(c.creator.address, token);
+  const ox = [[c.executor], { feePayer: c.executor }];
+  const buy = { inputMint: V.WSOL_MINT, outputMint: token, amount: 10_000_000n, minOut: 1n };
+  add(`record_proposal${O}`, await env.ok([propose(c, buy)], [c.proposer]));
+  add(`cancel_proposal${O}`, await env.ok([I.cancelProposal({ programId: PROGRAM_ID, proposer: c.proposer.address, vault: c.vault })], [c.proposer]));
+  await env.ok([propose(c, buy)], [c.proposer]);
+  add(`approve${O}`, await env.ok(act.approve(c)), 'precompile + approve');
+  add(`sync + begin_swap + one token transfer + finish_swap (buy)${O}`, await env.ok(swapIxs(c, { inputMint: V.WSOL_MINT, outputMint: token, deliver: 1000n }), ...ox), 'the wrapped-SOL input is synced first');
+  await env.ok([propose(c, buy)], [c.proposer]);
+  add(`approve + sync + begin + route + finish in one transaction${O}`, await env.ok([...act.approve(c), ...swapIxs(c, { inputMint: V.WSOL_MINT, outputMint: token, deliver: 1000n })], ...ox));
+  await approvedSwap(c, { inputMint: token, outputMint: V.WSOL_MINT, amount: 1000n, minOut: 1n });
+  await env.mintTo(V.WSOL_MINT, exWsol, 10n);
+  add(`sync + begin_swap + one token transfer + finish_swap (sell)${O}`, await env.ok(swapIxs(c, { inputMint: token, outputMint: V.WSOL_MINT, deliver: 1n }), ...ox), 'the wrapped-SOL output is synced first');
+  add(`withdraw (wrapped SOL)${O}`, await env.ok(act.withdraw(c, { mint: V.WSOL_MINT, amount: 5n })), 'precompile + withdraw');
+  await env.ok([systemTransfer(env.payer.address, c.sleeve, 1_000_000_000n)]);
+  add(`wrap_sol${O}`, await env.ok([I.wrapSol({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0 })]));
+  add(`lock_down${O}`, await env.ok(act.lockDown(c)));
+  add(`exit${O}`, await env.ok(act.exit(c, { destination: c.creator.address })));
+  add(`exit (switch)${O}`, await env.ok(act.exit(c, { destination: c.creator.address })), 'message kind 10');
+  add(`sweep (token account, transfer + close)${O}`, await env.ok([I.sweep({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, account: bought, mint: token, destination: c.creator.address })]));
+  add(`sweep (wrapped SOL, unwrap by close)${O}`, await env.ok([I.sweep({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, account: c.wsol, mint: V.WSOL_MINT, destination: c.creator.address })]));
+  await env.ok([systemTransfer(env.payer.address, c.sleeve, 1_000_000_000n)]);
+  add(`sweep_sol${O}`, await env.ok([I.sweepSol({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, destination: c.creator.address })]));
+}
 
 const so = fs.statSync(PROGRAM_SO).size;
 const out = { date: new Date().toISOString(), programBytes: so, vaultAccountBytes: V.VAULT_LEN, rows };

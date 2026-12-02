@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  Env, PROGRAM_ID, V, act, approvedSwap, ext, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer,
+  Env, PROGRAM_ID, V, act, approvedSwap, confirmedVault, ext, fundSleeve, newSetup, openIx, openedVault, propose, setupVault, sleeveOf, swapIxs, systemTransfer,
 } from './harness.mjs';
 
 const I = V.instructions;
@@ -29,6 +29,34 @@ async function world() {
   const exOut = await env.ata(ctx.executor.address, meme);
   await env.mintTo(meme, exOut, 1_000_000n);
   // A copy of the vault's data at an address that is not derived (owned by the program), and one owned by another program.
+  const fake = (await env.keypair(0)).address;
+  const foreign = (await env.keypair(0)).address;
+  const data = Uint8Array.from(env.account(ctx.vault).data);
+  env.setAccount(fake, { data, owner: PROGRAM_ID });
+  env.setAccount(foreign, { data, owner: V.TOKEN_PROGRAM });
+  return { env, ctx, other, meme, exIn, exOut, fake, foreign };
+}
+
+/**
+ * The same world with two confirmed opened vaults: sleeve 0 holds wrapped SOL
+ * (the reserve), a listed meme token and some deposited USDC.
+ */
+async function openedWorld() {
+  const env = await Env.create();
+  const meme = await env.createMint();
+  const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
+  const other = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
+  for (const c of [ctx, other]) {
+    await fundSleeve(c, 0, meme, 0n);
+    await fundSleeve(c, 0, V.USDC_MINT, 1_000_000n);
+  }
+  // A token account of a sleeve the vault does not have: anyone can create one.
+  await env.ata(sleeveOf(ctx, 1), V.WSOL_MINT);
+  await env.ata(ctx.creator.address, V.WSOL_MINT);
+  await env.ata(ctx.creator.address, V.USDC_MINT);
+  const exIn = await env.ata(ctx.executor.address, V.WSOL_MINT);
+  const exOut = await env.ata(ctx.executor.address, meme);
+  await env.mintTo(meme, exOut, 1_000_000n);
   const fake = (await env.keypair(0)).address;
   const foreign = (await env.keypair(0)).address;
   const data = Uint8Array.from(env.account(ctx.vault).data);
@@ -329,7 +357,7 @@ test('account validation (review list): sweep destination account read-only; swe
 });
 
 test('account validation: open, sweep_in, confirm_creator and close_to_source', async () => {
-  const w = await world();
+  const w = await openedWorld();
   const c = await newSetup(w.env);
   const otherOpen = await openedVault(w.env);
   await w.env.ok([systemTransfer(w.env.payer.address, c.intake, V.X)]);
@@ -384,4 +412,204 @@ test('account validation: open, sweep_in, confirm_creator and close_to_source', 
       ],
     });
   }
+});
+
+// ---------------------------------------------------------------- on opened vaults
+// The same account checks on vaults made by `open` (`openedWorld`).
+
+test('account validation: record_proposal and cancel_proposal (opened vault)', async () => {
+  const w = await openedWorld();
+  const stranger = await w.env.keypair();
+  const ix = propose(w.ctx, { inputMint: V.WSOL_MINT, outputMint: w.meme, amount: 1n });
+  await check(w, 'record_proposal', {
+    ixs: [ix], signers: [w.ctx.proposer, stranger, w.ctx.refundKey, w.other.proposer], vaultIndex: 1,
+    specific: [
+      [2, { address: w.ctx.creator.address }, 'RefusedToken', 'input mint is not a token-program account'],
+      [0, { address: stranger.address }, 'WrongSigner', 'a stranger as proposer'],
+      [0, { address: w.ctx.refundKey.address }, 'WrongSigner', 'the refund key as proposer'],
+      [0, { address: w.other.proposer.address }, 'WrongSigner', "another vault's agent"],
+    ],
+  });
+  const cancel = I.cancelProposal({ programId: PROGRAM_ID, proposer: w.ctx.proposer.address, vault: w.ctx.vault });
+  await check(w, 'cancel_proposal', { ixs: [cancel], signers: [w.ctx.proposer], vaultIndex: 1 });
+});
+
+test('account validation: approve (opened vault)', async () => {
+  const w = await openedWorld();
+  await w.env.ok([propose(w.ctx, { inputMint: V.WSOL_MINT, outputMint: w.meme, amount: 1n })], [w.ctx.proposer]);
+  await w.env.ok([propose(w.other, { inputMint: V.WSOL_MINT, outputMint: w.meme, amount: 1n })], [w.other.proposer]);
+  await check(w, 'approve', { ixs: act.approve(w.ctx), vaultIndex: 0, specific: [[1, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar']] });
+});
+
+test('account validation: begin_swap and finish_swap (opened vault)', async () => {
+  const w = await openedWorld();
+  await approvedSwap(w.ctx, { inputMint: V.WSOL_MINT, outputMint: w.meme, amount: 1_000n, minOut: 1n });
+  // The wrapped-SOL input is synced already, so the sync is left out: its writable flag would hide the read-only case.
+  const ixs = swapIxs(w.ctx, { inputMint: V.WSOL_MINT, outputMint: w.meme, deliver: 1n }).slice(1);
+  const otherIn = w.other.wsol;
+  const otherOut = V.associatedTokenAddress(sleeveOf(w.other, 0), w.meme);
+  const opts = { signers: [w.ctx.executor], feePayer: w.ctx.executor };
+  await check(w, 'begin_swap', {
+    ixs, at: 0, vaultIndex: 1, ...opts,
+    specific: [
+      [2, { address: sleeveOf(w.other, 0) }, 'WrongSleeveAuthority', "another vault's sleeve authority"],
+      [2, { address: sleeveOf(w.ctx, 1) }, 'WrongSleeveAuthority', 'a sleeve this vault does not have'],
+      [3, { address: otherIn }, 'WrongTokenAccount', "another vault's input account"],
+      [4, { address: otherOut }, 'WrongTokenAccount', "another vault's output account"],
+      [3, { writable: false }, 'NotWritable', 'input account read-only'],
+      [5, { writable: false }, 'NotWritable', 'executor account read-only'],
+      [5, { address: V.associatedTokenAddress(w.ctx.creator.address, V.WSOL_MINT) }, 'WrongTokenAccount', 'input sent to someone other than the executor'],
+      [6, { address: w.meme }, 'WrongMint', 'input mint swapped'],
+      [8, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'other token program'],
+      [9, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar'],
+    ],
+  });
+  await approvedSwap(w.ctx, { inputMint: V.WSOL_MINT, outputMint: w.meme, amount: 1_000n, minOut: 1n });
+  // finish_swap's accounts are fixed by begin_swap: any change is a sequencing error.
+  const fin = ixs.at(-1);
+  for (const [i, patch] of [[0, { address: w.other.vault }], [0, { address: w.fake }], [1, { address: otherIn }], [2, { address: otherOut }]]) {
+    const r = await w.env.send([ixs[0], ixs[1], replace(fin, i, patch)], ...[[w.ctx.executor], { feePayer: w.ctx.executor }]);
+    assert.equal(r.code, V.ERROR_CODE.SwapSequence, `finish_swap account ${i}: ${r.err}`);
+  }
+});
+
+test('account validation: withdraw (opened vault)', async () => {
+  const w = await openedWorld();
+  await check(w, 'withdraw', {
+    ixs: act.withdraw(w.ctx, { mint: V.WSOL_MINT, amount: 3n }), vaultIndex: 0,
+    specific: [
+      [1, { address: sleeveOf(w.ctx, 1) }, 'WrongSleeveAuthority', 'not the treasury'],
+      [1, { address: sleeveOf(w.other, 0) }, 'WrongSleeveAuthority', "another vault's treasury"],
+      [2, { address: w.other.wsol }, 'WrongTokenAccount', "another vault's treasury account"],
+      [2, { address: V.associatedTokenAddress(sleeveOf(w.ctx, 1), V.WSOL_MINT) }, 'WrongTokenAccount', 'an account of a sleeve the vault does not have'],
+      [3, { address: w.exIn }, 'WrongTokenAccount', 'to the executor'],
+      [3, { writable: false }, 'NotWritable', 'destination read-only'],
+      [5, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'other token program'],
+      [6, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar'],
+    ],
+  });
+});
+
+test('account validation: exit, lock_down (opened vault)', async () => {
+  const w = await openedWorld();
+  const sysvar = [[1, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar']];
+  await check(w, 'lock_down', { ixs: act.lockDown(w.ctx), vaultIndex: 0, specific: sysvar });
+  await check(w, 'exit', { ixs: act.exit(w.ctx), vaultIndex: 0, specific: sysvar });
+});
+
+test('account validation: sweep, sweep_sol, wrap_sol (opened vault)', async () => {
+  const w = await openedWorld();
+  await w.env.ok([systemTransfer(w.env.payer.address, sleeveOf(w.ctx, 0), 5_000_000n)]);
+  const wrap = I.wrapSol({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0 });
+  await check(w, 'wrap_sol', {
+    ixs: [wrap], vaultIndex: 0,
+    specific: [
+      [1, { address: sleeveOf(w.other, 0) }, 'WrongSleeveAuthority', "another vault's sleeve"],
+      [2, { address: w.other.wsol }, 'WrongTokenAccount', "another vault's wSOL account"],
+      [2, { address: V.associatedTokenAddress(sleeveOf(w.ctx, 0), V.USDC_MINT) }, 'WrongTokenAccount', 'not a wSOL account'],
+      [1, { writable: false }, 'NotWritable', 'sleeve read-only'],
+      [3, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
+      [4, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'not the classic token program'],
+    ],
+  });
+  await w.env.ok(act.exit(w.ctx));
+  const acct = V.associatedTokenAddress(sleeveOf(w.ctx, 0), V.USDC_MINT);
+  const sweep = I.sweep({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0, account: acct, mint: V.USDC_MINT, destination: w.ctx.creator.address });
+  await check(w, 'sweep', {
+    ixs: [sweep], vaultIndex: 0,
+    specific: [
+      [1, { address: sleeveOf(w.other, 0) }, 'WrongSleeveAuthority', "another vault's sleeve"],
+      [2, { address: V.associatedTokenAddress(sleeveOf(w.other, 0), V.USDC_MINT) }, 'WrongTokenAccount', "another vault's account"],
+      [2, { writable: false }, 'NotWritable', 'account read-only'],
+      [3, { address: w.meme }, 'WrongTokenAccount', 'other mint'],
+      [4, { address: w.ctx.executor.address }, 'DestinationNotEnrolled', 'other wallet'],
+      [4, { address: w.ctx.refundKey.address }, 'DestinationNotEnrolled', 'the refund key'],
+      [4, { writable: false }, 'NotWritable', 'wallet read-only'],
+      [5, { address: w.exIn }, 'WrongTokenAccount', 'other token account'],
+      [6, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'other token program'],
+    ],
+  });
+  const sweepSol = I.sweepSol({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0, destination: w.ctx.creator.address });
+  await check(w, 'sweep_sol', {
+    ixs: [sweepSol], vaultIndex: 0,
+    specific: [
+      [1, { address: sleeveOf(w.other, 0) }, 'WrongSleeveAuthority', "another vault's sleeve"],
+      [2, { address: w.ctx.executor.address }, 'DestinationNotEnrolled', 'other wallet'],
+      [3, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
+    ],
+  });
+});
+
+test('instruction data: unknown tags, empty data and trailing bytes are refused (opened vault)', async () => {
+  const w = await openedWorld();
+  const ix = I.wrapSol({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0 });
+  for (const data of [new Uint8Array(0), Uint8Array.of(22), Uint8Array.of(25), Uint8Array.of(27), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 1), Uint8Array.of(ix.data[0], 1)]) {
+    const r = await w.env.send([{ ...ix, data }]);
+    assert.equal(r.code, V.ERROR_CODE.InvalidInstruction, `${V.hexEncode(data)}: ${r.err}`);
+  }
+  await w.env.ok([ix]);
+});
+
+test('account validation (review list): begin_swap output mint, another sleeve\'s output account, executor account of the other token program, frozen sleeve account, aliasing (opened vault)', async () => {
+  const w = await openedWorld();
+  const ex = [[w.ctx.executor], { feePayer: w.ctx.executor }];
+  await approvedSwap(w.ctx, { inputMint: V.WSOL_MINT, outputMint: w.meme, amount: 1_000n, minOut: 1n });
+  const [, begin, deliver, finish] = swapIxs(w.ctx, { inputMint: V.WSOL_MINT, outputMint: w.meme, deliver: 1n });
+  const other = await w.env.createMint();
+  await w.env.fails([replace(begin, 7, { address: other }), deliver, finish], ...ex.slice(0, 1), 'WrongMint', ex[1]);
+  const s1Meme = await fundSleeve(w.ctx, 1, w.meme, 0n); // the sleeve address of index 1, which this vault does not have
+  await w.env.fails([replace(begin, 4, { address: s1Meme }), deliver, { ...finish, accounts: finish.accounts.map((a, i) => (i === 2 ? { ...a, address: s1Meme } : a)) }], ex[0], 'WrongTokenAccount', ex[1]);
+  // The executor's input account under Token-2022 (same address form, other program): refused.
+  const t22Wsol = (await w.env.keypair(0)).address;
+  const data = Uint8Array.from(w.env.account(w.exIn).data);
+  w.env.setAccount(t22Wsol, { data, owner: V.TOKEN_2022_PROGRAM });
+  await w.env.fails([replace(begin, 5, { address: t22Wsol }), deliver, finish], ex[0], 'WrongTokenAccount', ex[1]);
+  // Aliasing: the sleeve's own input account named as the executor's account.
+  await w.env.fails([replace(begin, 5, { address: begin.accounts[3].address }), deliver, finish], ex[0], 'WrongTokenAccount', ex[1]);
+  // A frozen sleeve input account.
+  const vin = begin.accounts[3].address;
+  const frozen = Uint8Array.from(w.env.account(vin).data);
+  const original = Uint8Array.from(frozen);
+  const lamports = w.env.lamports(vin);
+  frozen[108] = 2;
+  w.env.setAccount(vin, { data: frozen, owner: V.TOKEN_PROGRAM, lamports });
+  await w.env.fails([begin, deliver, finish], ex[0], 'WrongTokenAccount', ex[1]);
+  w.env.setAccount(vin, { data: original, owner: V.TOKEN_PROGRAM, lamports });
+  await w.env.ok([begin, deliver, finish], ...ex);
+});
+
+test('account validation (review list): finish_swap with the vault read-only (opened vault)', async () => {
+  const w = await openedWorld();
+  const fin = I.finishSwap({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: w.meme });
+  await w.env.fails([replace(fin, 0, { writable: false })], [], 'NotWritable');
+});
+
+test('account validation (review list): withdraw with the mint substituted, a frozen treasury account, the treasury as its own destination (opened vault)', async () => {
+  const w = await openedWorld();
+  const [pre, wd] = act.withdraw(w.ctx, { mint: V.WSOL_MINT, amount: 3n });
+  const r = await w.env.send([pre, replace(wd, 4, { address: w.meme })]);
+  assert.notEqual(r.err, null, 'mint substituted');
+  await w.env.fails([pre, replace(wd, 3, { address: wd.accounts[2].address })], [], 'WrongTokenAccount');
+  const t = wd.accounts[2].address;
+  const d = Uint8Array.from(w.env.account(t).data);
+  const original = Uint8Array.from(d);
+  const lamports = w.env.lamports(t);
+  d[108] = 2;
+  w.env.setAccount(t, { data: d, owner: V.TOKEN_PROGRAM, lamports });
+  await w.env.fails([pre, wd], [], 'WrongTokenAccount');
+  w.env.setAccount(t, { data: original, owner: V.TOKEN_PROGRAM, lamports });
+  await w.env.ok([pre, wd]);
+});
+
+test('account validation (review list): sweep destination account read-only; sweep_sol accounts read-only and index out of range (opened vault)', async () => {
+  const w = await openedWorld();
+  await w.env.ok(act.exit(w.ctx));
+  const acct = V.associatedTokenAddress(sleeveOf(w.ctx, 0), V.USDC_MINT);
+  const sweep = I.sweep({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0, account: acct, mint: V.USDC_MINT, destination: w.ctx.creator.address });
+  await w.env.fails([replace(sweep, 5, { writable: false })], [], 'NotWritable');
+  const sol = I.sweepSol({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0, destination: w.ctx.creator.address });
+  await w.env.fails([replace(sol, 1, { writable: false })], [], 'NotWritable');
+  await w.env.fails([replace(sol, 2, { writable: false })], [], 'NotWritable');
+  for (const index of [1, 9]) await w.env.fails([{ ...sol, data: Uint8Array.of(V.TAG.sweepSol, index) }], [], 'InvalidInstruction');
+  await w.env.ok([sweep]);
 });
