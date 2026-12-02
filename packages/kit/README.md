@@ -256,7 +256,9 @@ While waiting, a transfer may be on its way, so never show an address or say
 that nothing was sent.
 
 It checks that the program owns the vault. Every byte of the account must
-match the setup, except what normal use changes. The creator must be the
+match the setup, except what normal use changes. The account must be 2,272
+bytes: any other size, such as the 7,062 bytes of an earlier version, is
+`stop`. The creator must be the
 first sender, and the expected helper must have signed the opening. Only a
 confirmed vault can be paid out or closed, and only to its creator. `exits`
 shows a closed vault's exit: its state (`active`), its destination and its

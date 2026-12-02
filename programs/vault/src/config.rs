@@ -26,11 +26,11 @@ use solana_sha256_hasher::hashv;
 use pinocchio::{error::ProgramError, Address};
 
 /// A vault must always keep a way out for its owner: at least one proven
-/// passkey, at least one destination, and either a recovery key or two
-/// proven passkeys on different page addresses (so losing one page host does
-/// not lock funds). Only passkeys that have signed count: a passkey enrolled
-/// with an address no browser produces never could. A vault made by `open`
-/// has no way out until its creator is confirmed, when this is checked.
+/// passkey, at least one destination, and either a recovery key (an opened
+/// vault's refund key) or two proven passkeys on different page addresses
+/// (never true with one passkey). Only passkeys that have signed count: a
+/// passkey with an address no browser produces never could. A vault made by
+/// `open` has no way out until its creator is confirmed, when this is checked.
 pub fn check_way_out(v: &Vault) -> Result<(), ProgramError> {
     require!(v.destination_count >= 1, VaultError::WouldStrand);
     let proven = || v.passkeys().iter().filter(|p| p.proven == 1);
@@ -214,7 +214,7 @@ pub fn apply_starting_config(program_id: &Address, vault_key: &Key, v: &mut Vaul
     for i in 0..count {
         let (origin_hash, wire_hash): ([u8; 32], [u8; 32]) = (r.array()?, r.array()?);
         let h = slot_commitment(&origin_hash, &wire_hash);
-        // No repeats: a repeated passkey could never activate.
+        // No repeats: a repeated passkey could never be confirmed.
         require!(!v.unproven[..i].contains(&h), VaultError::BadConfig);
         v.unproven[i] = h;
         if i == 0 {
@@ -238,9 +238,9 @@ pub fn apply_starting_config(program_id: &Address, vault_key: &Key, v: &mut Vaul
     }
     r.finish()?;
     require!(v.sleeve_count >= 1, VaultError::BadConfig);
-    // The way-out rule, as far as it can be known before confirmation: a
-    // recovery key, or passkeys on two different page addresses (each slot's
-    // address is committed, see `slot_commitment`). It is checked again, on
+    // The way-out rule before confirmation: a refund key (the `recovery`
+    // field). With MAX_PASSKEYS at 1, `two_pages` is never set; that branch is
+    // left on purpose, so the rule reads as written. It is checked again, on
     // the proven passkey, when the creator is confirmed.
     require!(two_pages || v.has_recovery == 1, VaultError::WouldStrand);
     Ok(())

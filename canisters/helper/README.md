@@ -40,7 +40,10 @@ There are no admin calls.
   and `parked` items resume without signing twice. State saved by the older
   backup-wallet version cannot be read by this one: **never upgrade an older
   canister in place to this version.** No migration code is planned. Setups
-  from that version are refused with the kit's warning.
+  from that version are refused with the kit's warning. This version reads
+  only 2,272-byte vault accounts, and treats any other size, such as the
+  7,062 bytes of an earlier program version, as a vault that does not
+  match.
 - **Abuse & cycles protection:** bad inputs are rejected before RPC outcalls;
   live rent (`getMinimumBalanceForRentExemption`) is verified before queuing;
   calls per minute, per-address cooldown, concurrent checks, queue size (500)

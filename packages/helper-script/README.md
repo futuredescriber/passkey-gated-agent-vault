@@ -65,7 +65,9 @@ Both answer `{ address, state, reason }`.
   finalized check shows that the vault still does not exist.
 - **State from the older backup-wallet version** is not moved to this one. A
   helper will not start with it. If you kept local test state, check your old
-  setups first, then start with a new state file.
+  setups first, then start with a new state file. The vault account is now
+  2,272 bytes, and the kit refuses the earlier 7,062-byte vaults, so start
+  local test networks and helper state again after that change too.
 
 | What the RPCs say | How it is used |
 |---|---|

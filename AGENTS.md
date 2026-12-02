@@ -48,9 +48,8 @@ code or tests, trust the code and tests, and report the difference.
   mainnet transactions and no real money. Creating an Internet Computer
   canister, buying cycles, or hosting a page publicly each needs the owner's
   approval first.
-- The inherited program still accepts settings changes on vaults made with
-  `create_vault`, which allows the two-delay theft. It must never hold real
-  money, and nothing is locked yet.
+- The program must never hold real money as it is: it is unaudited,
+  nothing is locked yet, and `docs/STATUS.md` lists what must happen first.
 - No `sudo`, no system services, no one's API keys. Do not read `.env` or key
   files other than this project's own throwaway test keys. Toolchains may be
   installed in user space from their official sources.

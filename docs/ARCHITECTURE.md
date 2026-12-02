@@ -18,7 +18,8 @@ withdraw. **The owner approves each trade with a passkey, and the program
 checks that approval itself.**
 
 A vault does not exist until its owner sends SOL to its address. No wallet
-connection is needed. Once the vault opens, its settings cannot change.
+connection is needed. Each vault has one passkey, one trading sleeve and one
+payout wallet. Once the vault opens, its settings cannot change.
 **The wallet that sent first (the source wallet) is the only wallet that
 withdrawals and closing can pay**, and only after the owner's passkey confirms
 it. (At opening, the agent's fee money and the helper's costs also leave,
@@ -129,8 +130,10 @@ should use different Solana connections (RPCs).
    the program checks what came back. If it is less than the approved minimum,
    the whole transaction is cancelled.
 
-Each vault has a fixed list of tokens it can trade. **With none listed, it can
-never trade.** There are limits per trade and per rolling 24 hours. A vault can
+Each vault has one sleeve: its money is held as wrapped SOL, and it has a
+fixed list of up to 8 tokens it can trade. It can hold up to 8 bought
+tokens at once. **With none listed, it can never trade.** There are limits
+per trade and per rolling 24 hours. A vault can
 sell only tokens it bought and still holds, and sells have their own limits
 based on what those tokens cost. Those rules are in the
 [review guide](../programs/vault/REVIEW_GUIDE.md).
@@ -181,6 +184,7 @@ get stuck.
 | The helper never opens the vault | The deposit is stuck until a helper that can open it works again |
 | Someone sends the deposit address many transactions | The checks can stop working, and the money is stuck (see "Blocked setups" below) |
 | The passkey is lost before the vault is on | Everything in the vault is stuck |
+| The setup names a passkey page address that no browser produces | The vault opens, but can never be turned on. Everything in it is stuck. Only the kit's setup rules prevent this |
 | The wrong wallet was saved as the creator (someone else sent first, an exchange was used, or an RPC gave false data) | **Do not turn on the vault.** Everything in it is stuck |
 | The owner turns on the vault with the wrong wallet | That wallet can take everything, now and later |
 | The source wallet is lost after the vault is on | Withdrawals and closing can only pay a wallet the owner cannot use |
@@ -188,6 +192,11 @@ get stuck.
 
 The program cannot block or cap a transfer to the deposit address. That is
 why setup says to send only the minimum until the vault is on.
+
+**The vault's rent is never returned.** Opening pays rent for the vault
+account, and vault accounts are never closed, so closing a vault leaves that
+rent behind. For its 2,272 bytes, at mainnet's rate on 2026-12-01, that is
+(2,272 + 128) × 5,080 = 12,192,000 lamports (0.012192 SOL). Rent can change.
 
 **Blocked setups.** Without a backup wallet, nothing can take the money back
 if someone blocks a setup. Anyone who sees the first transfer can find the
@@ -237,21 +246,20 @@ attacker who sees the first transfer can act before then. The
 - **Whoever can update the program.** Until it is made final, they can change
   its rules. The pages warn when the program is not locked.
 
-### Older code
+### Versions
 
-The program came from an earlier prototype, and still has its older
-`create_vault` way of making vaults. **Those vaults allow settings changes,
-which makes a known theft possible:** one hijacked tap can add a passkey, and
-after a delay that passkey can add a payout wallet. After another delay, the
-money can be sent there. Opened vaults refuse every settings change. The new
-setup flow never uses `create_vault`, but **this is one reason the program must
-never hold real money.**
+This version's vault account is 2,272 bytes. The program, the client, the
+kit and the Internet Computer helper refuse any other size, including the
+7,062 bytes of the earlier version, which also had the older `create_vault`
+vaults. Those were removed, with their settings changes. A bigger vault
+needs a new version. There is no migration code: deploy each version as a
+new program and a new helper canister, and never upgrade one that holds
+vaults or saved state in place. Local test networks, vaults and helper
+state from an earlier version must start again.
 
 An earlier version of opened vaults had a backup wallet. That version was
 never deployed. The kit, pages and helpers refuse its setups with a warning
-not to send again. This version must be deployed as a new program and a new
-helper canister: upgrading a program that still holds backup-wallet vaults,
-or an older helper canister, to this version is not supported.
+not to send again.
 
 ---
 

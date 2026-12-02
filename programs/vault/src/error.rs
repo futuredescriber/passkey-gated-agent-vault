@@ -18,7 +18,7 @@ pub enum VaultError {
     NotWritable = 5,
     /// A required signature is missing.
     MissingSigner = 6,
-    /// The signer is not the enrolled proposer, executor or recovery key.
+    /// The signer is not the vault's proposer, executor, creator or refund key.
     WrongSigner = 7,
     /// The sleeve authority account is not the sleeve's derived address.
     WrongSleeveAuthority = 8,
@@ -30,7 +30,7 @@ pub enum VaultError {
     RefusedToken = 11,
     /// A program or sysvar account is not the expected one.
     WrongProgramAccount = 12,
-    /// A starting configuration or a settings change breaks a rule.
+    /// A setup's starting configuration breaks a rule.
     BadConfig = 13,
     /// The secp256r1 instruction before this one is missing or not in the fixed layout.
     BadPrecompile = 14,
@@ -72,23 +72,23 @@ pub enum VaultError {
     MinOutNotMet = 32,
     /// The input account did not fall by exactly the approved input.
     InputMismatch = 33,
-    /// A list (passkeys, destinations, sleeves, tokens, pending changes) is full.
+    /// A list (passkeys, destinations, sleeves, tokens, positions) is full.
     ListFull = 34,
     /// The destination is not enrolled.
     DestinationNotEnrolled = 35,
-    /// No pending change with this id.
+    /// No longer raised: settings changes were removed. Never reuse.
     ChangeNotFound = 36,
-    /// The pending change's delay has not passed.
+    /// No longer raised: settings changes were removed. Never reuse.
     ChangeNotReady = 37,
     /// A cap exceeds the hard ceiling for its reserve asset.
     CeilingExceeded = 38,
-    /// The change would leave the vault without a way out (see `config::check_way_out`).
+    /// The vault would have no way out for its owner (see `config::check_way_out`).
     WouldStrand = 39,
     /// The instruction needs the vault to be exiting.
     NotExiting = 40,
     /// Arithmetic overflow.
     Overflow = 41,
-    /// No recovery key, or a recovery exit is already pending, or none is.
+    /// No longer raised: recovery exits were removed. Never reuse.
     RecoveryState = 42,
     /// The account to create already holds data or belongs to another program.
     AccountInUse = 43,
@@ -97,11 +97,11 @@ pub enum VaultError {
     /// A wrapped-SOL sleeve account holds SOL its balance does not show yet:
     /// put a SyncNative instruction before `begin_swap`.
     NotSynced = 45,
-    /// The recovery exit started before this passkey became active.
+    /// No longer raised: recovery exits were removed. Never reuse.
     PasskeyTooNew = 46,
-    /// Not every starting passkey has activated the vault yet.
+    /// The vault is not active: its passkey has not confirmed the creator yet.
     Inactive = 47,
-    /// A queued change was signed against settings that have changed since.
+    /// No longer raised: settings changes were removed. Never reuse.
     ChangeStale = 48,
     /// The deposit address holds less than the minimum, not enough to leave
     /// anything in the vault after the setup costs.
@@ -110,7 +110,7 @@ pub enum VaultError {
     HelperRefundTooLarge = 50,
     /// This address cannot be a vault's creator (see `ix/open.rs`).
     BadCreator = 51,
-    /// An opened vault does not take this instruction.
+    /// No longer raised: every vault is made by `open`. Never reuse.
     VaultOpened = 52,
     /// Only a vault made by `open` takes this instruction.
     VaultNotOpened = 53,

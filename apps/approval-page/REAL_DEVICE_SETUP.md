@@ -25,9 +25,12 @@ solana program deploy -u devnet --keypair /tmp/devnet-deployer.json \
   --program-id /tmp/devnet-vault-program.json target/deploy/vault.so
 ```
 
-Keep the upgrade authority for this test, so the pages show "the vault
-program is not locked". To see the "locked" line too, deploy a second copy
-and run `solana program set-upgrade-authority -u devnet <id> --final`.
+Always use a new program id. Never upgrade a deployment that holds vaults
+from an earlier version (with a different account size) to this one: no
+migration code exists. Keep the upgrade authority for this test, so the
+pages show "the vault program is not locked". To see the "locked" line too,
+deploy a second copy and run
+`solana program set-upgrade-authority -u devnet <id> --final`.
 
 ## 2. Pin the pages to that deployment
 
@@ -85,8 +88,8 @@ do not share that link if the endpoint holds an API key.
 ## 5. Keys and test SOL from the devnet faucet
 
 Use throwaway keys and test wallets only:
-- the owner's test wallet, which sends the first 0.06 SOL. The vault can only
-  ever pay this wallet, so keep its key;
+- the owner's test wallet, which sends the first 0.06 SOL. Withdrawals and
+  closing pay only this wallet, so keep its key;
 - a fee key for the page, with a few cents of devnet SOL. It only pays network
   fees. Paste it when the page asks. **Never paste the refund key;**
 - the helper's key. Run the helper as `packages/helper-script/README.md` says.

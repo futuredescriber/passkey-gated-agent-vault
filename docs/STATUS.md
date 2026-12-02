@@ -14,7 +14,8 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Internet Computer helper | Built locally (`canisters/helper`). An independent AI review found 3 critical, 3 important and 3 minor problems (plus 2 regressions during the first fix round), all fixed and re-reviewed clean. Not deployed on the IC |
 | Fixes planned before a devnet test | Done in `707fdec`, and covered by the whole-branch AI review |
 | Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
-| AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Two of them are under "Before a devnet test" below |
+| AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Three of them are under "Before a devnet test" below |
+| Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. An independent AI review of the whole change is not done yet |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -31,52 +32,36 @@ the old pages.
 These are the builders' own results, on local networks or in simulations. A
 later commit can change them, so run the tests again before relying on them.
 
+All of these ran on 2026-12-02 on the files of the commit that added this
+table: `98058e0`, with only documents and code comments changed. The program
+built from it is byte for byte the same as `98058e0`'s (its SHA-256 was
+compared), and the Internet Computer helper's code is unchanged.
+
 | Tests | Result | Commit |
 |---|---|---|
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 88 of 88 on the second run. The first run passed 87 (see below) | `7ee825d` |
-| Page unit tests, and the check that the page's copies and hash lists are up to date | 178 of 178, and passed | `7ee825d` |
-| The helper's end-to-end tests of `agent-vault close` (a lost passkey, a vault closed by its source wallet, and someone else sending first), run alone | 3 of 3 | `7ee825d` |
-| Kit, script helper and client unit tests | 369, 32 and 23 passed | `7ee825d` |
-| Internet Computer helper host tests (all 120 shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 7 of 7 | `7ee825d` |
-| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 24 of 24, in 30 minutes | `7ee825d` |
-| The helper's end-to-end tests on a local validator, run alone (outside the demo) | 24 of 24, in 29 minutes | `ee8b635` |
-| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 273 passed. On `7ee825d`, only its test that reads the README files ran again, and passed | `ee8b635` |
-| The main flows on a local validator | 3 passed | `ee8b635` |
-| Rust unit tests | 35 passed | `ee8b635` |
-| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `ee8b635` |
+| Rust unit tests | 38 passed | `98058e0` + docs |
+| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 228 passed | `98058e0` + docs |
+| The main flows on a local validator | 3 passed | `98058e0` + docs |
+| Client, kit and script helper unit tests | 23, 370 and 32 passed | `98058e0` + docs |
+| The helper's end-to-end tests on a local validator, run alone | 24 of 24, in 31 minutes | `98058e0` + docs |
+| Page unit tests, and the check that the page's copies and hash lists are up to date | 172 of 172, and passed | `98058e0` + docs |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 71 of 71, on the first run | `98058e0` + docs |
+| Internet Computer helper host tests (the shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 8 of 8 | `98058e0` + docs |
+| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `98058e0` + docs |
+| Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 24 of 24, in 32 minutes | `98058e0` + docs |
+| `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens. See "Measurements" below | `98058e0` + docs |
 
-`7ee825d` changed the kit, the pages, the shared setup cases and documents,
-but not the program or the Internet Computer helper, so the program and
-canister suites were not run again. They last ran on `ee8b635`, whose
-program and canister code is the same. The commit that added these results
-changed only this file.
+The tests for the older `create_vault` vaults were removed with them, and
+each removal is recorded with its replacement test, where one was needed.
+The page test that failed about half the time (it changed one bit of a fresh
+refund key, which was often still a valid key) was fixed in `53bdf48`: it
+now changes the passkey's page-address hash, and passed in every run reported since.
 
-Tests that failed once and passed when run again, with no file changed:
-
-- On `7ee825d`, in the first browser run, `links: the page address must be
-  the passkey's, …` failed. One of its cases changes one bit of the setup's
-  refund key and expects the page to refuse the link at once. The refund key
-  is new in every run, and about half the time the changed key is still a
-  valid key. Then the page reads the network and says that the vault is not
-  open, so the test fails. The test needs fixing. The second run passed 88
-  of 88.
-- On `ee8b635`, in the first browser run, `[RR approval] apply screen: not
-  ready; a lying clock says ready; the program refuses` (an older
-  `create_vault` screen) found its button turned off. The whole suite then
-  passed 88 of 88.
-- On `ee8b635`, in the first demo, the end-to-end test `[pending] while a
-  transfer is not final, …` timed out after 90 seconds waiting for the vault
-  to open. It passed in the helper's own full run, run alone, and in the
-  second demo.
-
-The causes of the last two have not been found. Both may depend on timing.
-
-On the local validator, one opening was final 16.0 to 16.6 seconds after the
-owner sent, and the kit saw the vault open after 33.5 to 34.2 seconds. The
-helper's Wasm is 1,632,632 bytes with a placeholder program address
-([Cycles](CYCLES.md) has its hash). Warnings seen: a note that
-`cargo-build-sbf` came with the Solana tools, and the deploy notice and
-PocketIC lines listed under "Before a devnet test".
+On the local validator, the deploy notice and the PocketIC lines listed
+under "Before a devnet test" were seen again. The other warning seen was a
+note that `cargo-build-sbf` came with the Solana tools. The helper's Wasm is
+1,632,631 bytes with a placeholder program address ([Cycles](CYCLES.md) has
+its hash).
 
 The helper's end-to-end tests cover someone else sending first, a fake deposit
 address, the removed refund and rejection being refused, opening several
@@ -91,6 +76,55 @@ Computer helper and the latest fixes. They include unit
 tests, page file checks and a check for private information. **They do not
 run the program's LiteSVM tests, or the browser, local-validator or
 end-to-end tests.**
+
+### Measurements
+
+Compute units (CU) change between runs in steps of 1,500: they depend on how
+many tries each derived address needs (`measure.mjs`), and so on each run's
+random keys.
+So the highest value of a few runs says little on its own. "Before" is the
+program at `1e56f6f` (7,062-byte vaults), measured with this version's
+opened-vault measuring script as of `8482374`, which changed only tests (five
+runs); "after" is this version (six runs). Each
+`open` row is already the highest of 25 setups per run. The last column is
+the change once the 1,500-unit steps are taken out: every run of each row
+gave the same remainder.
+
+| Instruction | Bytes | Highest CU before (5 runs) | Highest CU after (6 runs) | Change, apart from the 1,500-unit steps |
+|---|---|---|---|---|
+| open (1 listed token, recent blockhash) | 853 | 62,121 | 60,443 | -178 |
+| open (1 listed token, durable nonce) | 927 | 63,771 | 65,093 | -178 |
+| open (8 listed tokens, recent blockhash) | 1,077 | 53,940 | 53,741 | -199 |
+| open (8 listed tokens, durable nonce) | 1,151 | 55,590 | 56,891 | -199 |
+| open (8 listed tokens, durable nonce, compute-unit price) | 1,195 | 57,240 | 78,041 | -199 |
+| sweep_in | 370 | 12,140 | 16,637 | -3 |
+| confirm_creator | 761 | 5,939 | 5,894 | -45 (no steps seen) |
+| close_to_source | 302 | 1,956 | 1,824 | -132 (no steps seen) |
+| record_proposal | 395 | 2,351 | 2,323 | -28 (no steps seen) |
+| cancel_proposal | 302 | 1,918 | 1,795 | -123 (no steps seen) |
+| approve | 600 | 3,261 | 3,254 | -7 (no steps seen) |
+| sync + begin_swap + one token transfer + finish_swap (buy) | 529 | 29,210 | 38,196 | -14 |
+| approve + sync + begin + route + finish in one transaction | 897 | 32,376 | 41,355 | -21 |
+| sync + begin_swap + one token transfer + finish_swap (sell) | 529 | 29,116 | 38,101 | -15 |
+| withdraw (wrapped SOL) | 805 | 14,143 | 20,130 | -13 |
+| wrap_sol | 338 | 10,562 | 16,559 | -3 |
+| lock_down | 600 | 3,134 | 3,110 | -24 (no steps seen) |
+| exit | 632 | 3,264 | 3,243 | -21 (no steps seen) |
+| exit (switch) | 632 | 3,269 | 3,248 | -21 (no steps seen) |
+| sweep (token account, transfer + close) | 405 | 12,640 | 11,001 | -139 |
+| sweep (wrapped SOL, unwrap by close) | 405 | 5,075 | 4,936 | -139 (no steps seen) |
+| sweep_sol | 305 | 4,916 | 4,784 | -132 (no steps seen) |
+
+Every transaction is the same size as before. Apart from the steps, every
+instruction uses 3 to 199 fewer compute units. The highest values rose for
+some rows only because those runs had more steps: the highest `open` in any
+run was 78,041 units (8 tokens, durable nonce and a compute-unit price),
+against the default limit of 200,000. `test/results/measurements.json` holds
+the sixth run. The program file shrank from 107,848 to 77,752 bytes, and the
+vault account from 7,062 to 2,272 bytes. The removed instructions
+(`create_vault`, `activate`, settings changes, recovery exits and
+`execute_move`) have no "after".
+
 
 ## Not tested
 
@@ -115,11 +149,11 @@ end-to-end tests.**
   No real transaction can do that any more, so only unit tests and the shared
   cases cover it
 - Hostile traffic that floods a deposit address (see "Known limits")
-- Moving to this version from the older backup-wallet version (there is
-  nothing deployed to move)
-- The program's mainnet-fork tests (`test/fork`) and `npm run measure` did
-  not run on the final code. The transaction sizes in the review guide were
-  measured at `ed59f96`
+- Moving to this version from the older backup-wallet version, or from the
+  7,062-byte version (there is nothing deployed to move, and no migration
+  code)
+- The program's mainnet-fork tests (`test/fork`). They read public mainnet
+  data and were not run on this version, so their result is inconclusive
 
 ## Known limits
 
@@ -129,6 +163,17 @@ before the vault is on is stuck if the helper never opens it, the passkey is
 lost, the wrong wallet was saved as the creator, or someone floods the deposit
 address. Once it is on, the vault pays only the source wallet, so a lost or
 stolen source wallet means lost money.
+
+**A passkey page address that no browser produces.** A setup whose passkey
+names such an address can still open, because the setup holds only hashes.
+The vault can then never be turned on, and its money is stuck. Only the
+kit's setup rules prevent such a setup. This is accepted, like the other
+ways a first deposit can get stuck.
+
+**Rent is not returned.** Opening pays rent for the vault account, and
+vault accounts are never closed, so closing a vault leaves that rent behind.
+For 2,272 bytes at mainnet's rate on 2026-12-01 it is
+(2,272 + 128) × 5,080 = 12,192,000 lamports (0.012192 SOL). Rent can change.
 
 **Script helper:** if two helpers start at the same moment and find an old lock
 file, both could start. A vault can still open only once, so this could waste
@@ -143,6 +188,11 @@ start with a new state file. No migration code is planned. Deploy this
 version as a new program and a new helper canister. Upgrading a program that
 still holds backup-wallet vaults, or an older helper canister, to this
 version is not supported.
+
+**Older vault accounts.** The program, client, kit and Internet Computer
+helper refuse a vault account that is not 2,272 bytes, including the 7,062
+bytes of the earlier version. A bigger vault needs a new version. Local test
+networks, vaults and helper state from before this change must start again.
 
 **Missing tools.** The program supports these, but no tool outside the tests
 does them yet:
@@ -176,8 +226,6 @@ does them yet:
 - **The owner approves a bad trade.** The limits do not cap how much value can
   be lost. Selling limits use what the tokens cost, not what they are worth
   now, so one bad sale can lose more than the limit for one trade.
-- **The older `create_vault` path is used.** Its settings changes make a known
-  theft possible. It must never hold real money.
 - **Any other token is sent to the deposit address, or any token to the
   vault's own address.** It gets stuck.
 - **The refund key is stolen after the vault is on.** The thief can close the
@@ -224,12 +272,22 @@ Still to do:
   and a timer error ("too many concurrent calls"). They were already there
   before this version. Find out why, and check the LiteSVM and program build
   logs for warnings too.
+- **`close`'s error message:** when a refused transaction expires, `close`
+  reports the first simulation error it saw (`packages/kit/src/transaction.js`).
+  On pooled RPC nodes, that can be "Blockhash not found" from a node that is
+  behind, which hides a later program error. Only the message is affected:
+  not when `close` stops or what it sends. Fix it before devnet.
+- **A full AI review of the final code** of the program, kit, pages and
+  helpers. The reviews so far each covered one change, not all of the older
+  code, and none has covered this smaller vault as a whole.
 
 These read-only checks were made on devnet on 2026-12-01. Nothing was
 deployed or sent. Check them again before deploying:
 
 - **Rent** for 0, 165 and 7,062 bytes was 329,600, 754,475 and 18,514,250
-  lamports. It differs by network, and can change.
+  lamports, which is (bytes + 128) × 2,575. At that rate the 2,272-byte vault
+  would need 6,180,000 (calculated, not read from devnet). Rent differs by
+  network, and can change.
 - **The associated-token program** uses an older loader that does not allow
   updates, so nobody can change it. The SPL Token program has no update
   authority either. Token-2022 can still be updated, but opening a vault does
@@ -251,13 +309,18 @@ At least:
 - recovery and moving to a new vault, practised with the helper and page offline
 - a way to check that the deployed program matches this code
 - a tool that moves later deposits into a running vault
-- removing or disabling the older `create_vault` path
+- a test that pastes a refund key into a closed vault's overview link
 - an fsync of the parent folder after the kit creates the `refund-keys`
   folder. The kit does not do this yet, so a crash just after setup could
   lose the new folder's entry on some file systems (the key file and its own
   folder are synced)
 - a tiny, owner-only trial while updates are still possible, then locking the
   program, helper and pages, with each lock checked in public
+
+## Before going public
+
+- `agent-vault refund-key` says "The vault can only ever pay this wallet".
+  That leaves out fees and the inputs of approved trades, so reword it.
 
 ## Still undecided
 
@@ -273,7 +336,10 @@ At least:
 
 ## What is next
 
-- the owner decides whether to merge the strict version
+- an independent AI review of this smaller vault as a whole
+- the owner decides whether to merge the strict version and this smaller
+  vault
+- the full AI review of the final code, before devnet
 - then, if the owner approves, the devnet test with throwaway keys and free
   test SOL
 - prepare the code and docs for the first public release (after devnet)

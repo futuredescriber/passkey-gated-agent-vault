@@ -37,10 +37,10 @@ pub const MAX_PASSKEY_MESSAGE_TTL_SECS: i64 = 15 * 60;
 /// can be executed. The client's default is 120 seconds.
 pub const MIN_EXECUTION_WINDOW_SECS: i64 = 30;
 pub const MAX_EXECUTION_WINDOW_SECS: i64 = 10 * 60;
-/// Bounds for the delay of settings changes, fixed at creation.
+/// Bounds for the setup's settings delay (checked, but nothing uses it now).
 pub const MIN_SETTINGS_DELAY_SECS: i64 = 24 * 3600;
 pub const MAX_SETTINGS_DELAY_SECS: i64 = 30 * 24 * 3600;
-/// Bounds for the delay of an exit started by the recovery key.
+/// Bounds for the setup's recovery delay (checked, but nothing uses it now).
 pub const MIN_RECOVERY_DELAY_SECS: i64 = 72 * 3600;
 pub const MAX_RECOVERY_DELAY_SECS: i64 = 90 * 24 * 3600;
 

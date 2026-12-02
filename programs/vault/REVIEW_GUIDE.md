@@ -1,7 +1,7 @@
 # Review guide
 
 This program is meant to be locked (made immutable) once reviewed. It is
-small on purpose: about 2,450 lines of Rust without comments or blank lines,
+small on purpose: about 2,000 lines of Rust without comments or blank lines,
 one account type, no framework macros, and every account an instruction
 takes is checked in the instruction's own handler. Please try to break it.
 Two separate AI reviews have been through the older code once, and some
@@ -18,15 +18,20 @@ re-exported from `limits.rs`); error numbers in `src/error.rs`. There are two
 and the stack-height syscall (`lib.rs`). Build profile: `opt-level = 2`,
 fat LTO, overflow checks on.
 
-## Opened vaults: what is different
+## How a vault is made
 
-`ix/open.rs` adds a second way to make a vault: an ordinary SOL transfer to a
+`ix/open.rs` is the only way to make a vault: an ordinary SOL transfer to a
 deposit address comes first, then the helper calls `open`. README.md
-describes the steps. `Vault::opened` is 1 for these vaults and 0 for
-`create_vault` vaults. Where an opened vault differs, this section overrides
-the rest of this guide. Please attack it first: it is the newest code. It
-has also had an AI review, but no human security audit. Its tests are in `test/open.test.mjs`,
-with one end-to-end flow in `test/validator/`.
+describes the steps. Every vault has one passkey, one sleeve (its reserve
+is wrapped SOL, with up to 8 listed tokens and 8 held positions) and, once
+its passkey confirms the creator, one destination: the creator. Its
+settings never change. The account is 2,272 bytes, and `Vault::opened` is
+always 1. The older `create_vault` vaults, settings changes, recovery exits
+and moves between sleeves were removed. Their instruction numbers and
+message kinds are refused, and never used again (`lib.rs`, `message.rs`).
+Please attack this first. It has had AI reviews, but no human security
+audit. Its tests are in `test/open.test.mjs`, with one end-to-end flow in
+`test/validator/`.
 
 **Who has to be trusted.** A program cannot read earlier transactions, so it
 cannot check who sent the first transfer. The helper reports it. A helper
@@ -41,21 +46,21 @@ vault except through `open`'s fixed and capped costs.
 |---|---|
 | Only `HELPER`, fixed at build time, can open. The build fails if it is unset or not a valid address; there is no default | `limits.rs::HELPER`, `open` |
 | Each setup opens at most once. Vault accounts are never closed | `open` (`require_not_created`) |
+| A setup has exactly one passkey and one strict wrapped-SOL sleeve, no destination, and a refund key (the `recovery` field), which is not the agent | `config.rs::apply_starting_config` (`ListFull` above one passkey or sleeve), `check_setup_shape` |
+| Only an account of exactly 2,272 bytes, with the vault tag, at its derived address, loads as a vault. A 7,062-byte account from the earlier version is refused | `state.rs::load_vault`, `open` (`require_not_created`) |
 | The deposit address holds at least `X`, something is left to wrap after the costs, and it ends at exactly 0 | `open` |
 | The associated-token-account program call can charge the deposit address at most the token account's rent shortfall, and every lamport taken must land in sleeve 0's wrapped-SOL account | `open` |
-| The setup has no destination and a refund key (the `recovery` field), which is not the agent | `config.rs::apply_starting_config` (`source_only`), `check_setup_shape` |
 | The helper gets at most `HELPER_REFUND_CAP + CYCLES_CONTRIBUTION`. It cannot also be the agent (which is paid the agent fee) or the refund key | `open`, `check_setup_shape` |
 | The agent gets exactly the setup's agent fee, within its range, at the setup's own agent address | `read_setup`, `open` |
 | The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the refund key, the agent or the helper | `open` |
 | Before confirmation the vault has no destination, so nothing can leave it: `withdraw` and `exit` need a destination, sweeps need an exit, and nothing can start one | `confirm_creator`, `exit.rs`, `transfer.rs` |
-| Confirming adds the creator as the only destination. It is refused if an exit or a lock down is somehow in effect | `confirm_creator` (`refresh_exit` comes first) |
-| The passkey is enrolled only by confirming the creator: `activate` refuses | `confirm_creator`, `create.rs::activate` |
-| `close_to_source` works only on a confirmed opened vault that is not exiting, only for the creator or the refund key, which must sign, and always exits to `creator_wallet` | `exit.rs::close_to_source` |
-| The refund key has no other power: `start_recovery_exit` and `recovery_lock_down` give `VaultOpened`. `recovery_cancel_change` has nothing to cancel, because opened vaults have no pending changes | `exit.rs::start_recovery_exit`, `settings.rs` |
+| Confirming adds the creator as the only destination. It is refused if an exit or a lock down is somehow in effect | `confirm_creator` |
+| The passkey is enrolled only by confirming the creator. The removed instructions and passkey message kinds are refused | `confirm_creator`, `lib.rs` (dispatch), `message.rs` |
+| `close_to_source` works only on a confirmed vault that is not exiting, only for the creator or the refund key, which must sign, and always exits to `creator_wallet` | `exit.rs::close_to_source` |
+| The refund key has no other power: no other instruction accepts it as a signer | `exit.rs::close_to_source` |
 | `sweep_in` can only move the deposit address's SOL into its own vault's sleeve 0, and never inside a swap | `sweep_in`, `swap.rs::require_finish_next` |
 | The vault cannot be locked down until the creator is confirmed. Only `lock` sets `locked_down`, so this covers every state. `confirm_creator` still refuses to confirm a locked-down vault, as a backstop | `settings.rs::lock`, `confirm_creator` |
-| Settings never change: every `start_change` and `apply_change` is refused, whatever the vault's state | `settings.rs` |
-| `create_vault` cannot make a vault at a setup's address. A setup starts with a whole configuration, and the parser refuses the 40 bytes after it | `config.rs::apply_starting_config` (`finish`) |
+| Settings never change: the settings-change instructions were removed, and their numbers are refused as unknown | `lib.rs` |
 
 **SOL sent early.** Anyone can send SOL to the vault, sleeve or token-account
 address before `open`, or create the token account, which is a
@@ -94,150 +99,99 @@ account out.
   rule, such as a delay out of range or a cap above the ceiling. The client
   does not check those when it encodes a setup. `open` refuses it, and its
   deposit is stuck.
+- A setup whose passkey names a page address that no browser produces can
+  still open, because the setup holds only hashes. `confirm_creator` then
+  always fails, so the vault can never be turned on and its money is stuck.
+  Only the kit's setup rules prevent this. It is an accepted limit.
+- The vault account's rent is never returned: vault accounts are never
+  closed. For 2,272 bytes at mainnet's rate on 2026-12-01 that is
+  (2,272 + 128) × 5,080 = 12,192,000 lamports. Rent can change.
+- With one passkey, `config.rs::check_way_out` and `apply_starting_config`
+  can never see two page addresses. That branch is left on purpose; the
+  refund key is what meets the rule.
 
 ## What the program promises
 
 The seven promises, verbatim from the design, with where each is enforced and
-the tests that attack it. Test files are in `test/` (LiteSVM, the real
+the tests that attack it. The design was written for vaults whose settings
+could change. Where this version is stricter, a "This version" line says
+so. Test files are in `test/` (LiteSVM, the real
 secp256r1 precompile and token programs), `unit-tests/` (host), `test/validator/`
 and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 
 1. **Destinations.** Tokens leave a vault only in two ways: to a destination the owner's passkey enrolled, or as the input of a swap the owner's passkey approved. A new destination takes effect only after the vault's delay.
-   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/transfer.rs::execute_move` (between two sleeves of the same vault), and `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination). An opened vault's only destination is the creator, added by `confirm_creator`. Other destinations are added only by `ix/settings.rs::apply` after `start_change` and the delay (`config.rs::add_destination`).
-   - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `settings.test.mjs` "[P1][P2] a new passkey or destination…"; `attack.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination).
+   - This version: the only destination is the creator, added by `confirm_creator`. No destination can be added later, so the delay never applies.
+   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination) and `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination). `config.rs::add_destination` is called only by `confirm_creator`, and by `apply_starting_config`, which then refuses any destination.
+   - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `open.test.mjs` "confirmation adds only the source wallet", "before confirmation nothing can leave"; `attack.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination).
 
 2. **Approval.** Every swap was approved by an enrolled passkey, for that exact proposal, on that passkey's enrolled page address. The first passkeys are the ones the starting configuration names (by hashes of page address and key), each enrolled only by its own signature over the configuration's hash (`activate`); any later passkey takes effect only after the delay. Which keys the configuration names is whatever the setup page wrote: the owner checks that (setup procedure below), the program cannot.
-   - Enforced: `passkey.rs::verify` / `check_signature` (precompile directly before, fixed layout, enrolled key, rpIdHash, UP and UV flags, clientDataJSON hash) and `webauthn.rs::check_client_data` (type, exact challenge, exact origin, `crossOrigin` false or absent, no `topOrigin`); `ix/proposal.rs::approve` signs `Proposal::signed_bytes`; `ix/create.rs::create_vault` writes the configuration unsigned and `activate` requires a signature over its hash from every starting passkey, on the page address its slot names (`config.rs::slot_commitment`; the vault is inactive until all have signed); page addresses must be canonical and the relying-party id must be the page address's host (`config.rs::check_origin`, `check_passkey`); one proposal per vault (`ix/proposal.rs::slot_free`).
-   - Attacked: `webauthn.test.mjs` (all), `create.test.mjs` "[I9]…", `proposal.test.mjs` "[P2][approval-page iii]…", "[P2][BC-flag] one proposal per vault…"; `unit-tests/webauthn_tests.rs`, `unit-tests/webauthn_fuzz.rs`.
+   - This version: the setup names one passkey. `confirm_creator` enrols it only with its own signature over the setup's hash and the creator (message kind 11). No passkey can be added later. What the owner must check is under "What confirmation proves" below.
+   - Enforced: `passkey.rs::verify` / `verify_by` / `check_signature` (precompile directly before, fixed layout, enrolled key, rpIdHash, UP and UV flags, clientDataJSON hash) and `webauthn.rs::check_client_data` (type, exact challenge, exact origin, `crossOrigin` false or absent, no `topOrigin`); `ix/proposal.rs::approve` signs `Proposal::signed_bytes`; `ix/open.rs::confirm_creator` enrols the passkey only on the page address its slot names (`config.rs::slot_commitment`, `open.rs::enrol_starting_passkey`; the vault is inactive until then); page addresses must be canonical and the relying-party id must be the page address's host (`config.rs::check_origin`, `check_passkey`); one proposal per vault (`ix/proposal.rs::slot_free`).
+   - Attacked: `webauthn.test.mjs` (all); `open.test.mjs` "confirm_creator enrols the passkey…", "a confirmation cannot be sent as another instruction…", "no passkey can be enrolled early…"; `proposal.test.mjs` "[P2][approval-page iii]…", "[P2][BC-flag] one proposal per vault…"; `unit-tests/webauthn_tests.rs`, `unit-tests/webauthn_fuzz.rs`.
 
 3. **Swap bounds.** A swap takes exactly the approved input and returns at least the approved minimum to the same sleeve, or the whole transaction is cancelled.
    - Enforced: `ix/swap.rs::begin_swap` (transfers exactly `amount`; checks the sleeve's associated accounts have no delegate and no close authority; requires `finish_swap` next) and `finish_swap` (input fell by exactly `amount`, output rose by at least `min_out`).
    - Attacked: `swap.test.mjs` "[P3]…" (exact input, one unit short, extra deposit into the input, output elsewhere), `attack.test.mjs` "[C1]…".
 
 4. **No reuse.** An approval is tied to one program, one vault and one action. It cannot be replayed, moved, or used after its window closes. It is tied to one network only through the deployment contract: each network has its own program id, pinned in the client (see "Network binding" below); the program itself cannot tell networks apart.
-   - Enforced: `message.rs::challenge` (domain, network label, program id, vault, kind, action counter, expiry, payload); `passkey.rs::verify` spends the counter; `check_expiry`; `ix/proposal.rs` approve-by at most 30 minutes; `ix/swap.rs` and `ix/transfer.rs::execute_move` the execution window.
-   - Attacked: `proposal.test.mjs` "[P4][I5][M7]…", "[I2][INV4][BC-Q11]…"; `webauthn.test.mjs` "[P4] passkey messages expire…"; `create.test.mjs` "[P4]…"; `swap.test.mjs` "[P4][BC-P4]…"; `exit.test.mjs` replay in "[P1]…".
+   - Enforced: `message.rs::challenge` (domain, network label, program id, vault, kind, action counter, expiry, payload); `passkey.rs::verify` spends the counter; `check_expiry`; `ix/proposal.rs` approve-by at most 30 minutes; `ix/swap.rs` the execution window.
+   - Attacked: `proposal.test.mjs` "[P4][I5][M7]…", "[I2][INV4][BC-Q11]…"; `webauthn.test.mjs` "[P4] passkey messages expire…"; `create.test.mjs` "[P4] an expired activation…" (on a confirmation); `open.test.mjs` "a captured confirmation is worthless…"; `swap.test.mjs` "[P4][BC-P4]…"; `exit.test.mjs` replay in "[P1]…".
 
 5. **Caps.** For each sleeve, the reserve asset spent on buys is capped per trade and per rolling 24 hours. Sells are limited to what the sleeve holds. Caps are in units of the sleeve's reserve asset.
-   - Enforced: `ix/swap.rs::begin_swap` (per-trade cap; `window.rs::Window::try_spend`, 25 hourly buckets, so no 24-hour period ever exceeds the cap); `config.rs::check_caps` with `limits.rs::RESERVES` (ceilings per reserve, summed over all sleeves); raising caps or adding sleeves only after the delay (`ix/settings.rs`); a queued set-caps change applies only while the caps it was signed against are still the sleeve's caps (`ChangeStale`), so it never overwrites a later reduction. The reserve's ceiling also bounds actual spending across all sleeves in any 24 hours (`Vault::reserve_windows`, checked in `begin_swap`). **Stricter than the promise** (design flaw found in the build, see below): `position.rs` lets a sleeve sell only units it bought and still holds; one sell may take at most the per-trade cap's worth of what those units cost, and sells count (at purchase cost) in a separate rolling 24-hour sell window of the day cap's size. The bound is in purchase cost, not current value: a token that rose 10× loses 10 caps of value in one bad sell. Sells are bounded per sleeve (each sleeve's sell window), not per reserve across the vault: lowering one sleeve's cap and raising another's lets the purchase cost sold in 24 hours reach the sum of the sleeves' day caps, up to the ceiling per sleeve.
-   - Attacked: `swap.test.mjs` "[P5][INV5][I3][M2]…" (midnight), "[P5] a cap lowered…", "[P5] sells are limited…"; `flaw.test.mjs`; `settings.test.mjs` "[P5]…" and "[BOTH]…"; `create.test.mjs` ceilings; `unit-tests/window_tests.rs` and `position_tests.rs` (property tests).
+   - This version: one sleeve, and its caps never change after opening.
+   - Enforced: `ix/swap.rs::begin_swap` (per-trade cap; `window.rs::Window::try_spend`, 25 hourly buckets, so no 24-hour period ever exceeds the cap); `config.rs::check_caps` with `limits.rs::RESERVES` (ceilings per reserve) when the vault opens. The reserve's ceiling also bounds actual spending in any 24 hours (`Vault::reserve_windows`, checked in `begin_swap`). **Stricter than the promise** (design flaw found in the build, see below): `position.rs` lets a sleeve sell only units it bought and still holds (at most 8 positions); one sell may take at most the per-trade cap's worth of what those units cost, and sells count (at purchase cost) in a separate rolling 24-hour sell window of the day cap's size. The bound is in purchase cost, not current value: a token that rose 10× loses 10 caps of value in one bad sell.
+   - Attacked: `swap.test.mjs` "[P5][INV5][I3][M2]…" (midnight), "[P5] sells are limited…", "all 8 listed tokens can be held at once"; `flaw.test.mjs`; `settings.test.mjs` "[BOTH]…"; `create.test.mjs` "[BC-Q2]…" (ceilings); `unit-tests/window_tests.rs` and `position_tests.rs` (property tests, and `a_full_sleeve_writes_nothing_past_its_last_position`), `rereview_positions.rs` (`a_ninth_position_is_refused`).
 
 6. **Exit.** From the first activation on, with a working passkey and page, or the recovery key, the owner can start an exit without the proposer, the executor or the desk, and every token account that can be transferred with a plain checked transfer is sent to an enrolled destination.
-   - Fine print (fix round 4). The promise begins at the first activation: funds deposited into a draft that no starting passkey ever activates cannot be moved by anyone. It also needs at least one enrolled destination the owner still controls: after lock down or once an exit is in effect, no destination can be added, so if every enrolled destination is lost, sweeps still succeed but pay wallets the owner cannot spend from. Enrol two independently controlled destinations at setup. While an exit is in effect the recovery key can schedule a switch to another enrolled destination (after the recovery delay, cancellable by a passkey enrolled before it was started); a passkey switches at once.
+   - This version: the promise begins when the passkey confirms the creator. From then on the passkey can `exit`, and the creator or the refund key can call `close_to_source`; each takes effect at once and pays only the creator. Funds sent before confirmation cannot be moved by anyone until it happens, and if it never does, they stay for good. If the source wallet is lost, sweeps still succeed but pay a wallet the owner cannot spend from.
    - Narrowed wording (fix round 1): tokens whose transfer needs extra accounts (Token-2022 transfer hooks) are refused on entry and cannot be swept; such an account, like a frozen or paused one, fails only its own sweep and never blocks the rest.
-   - Enforced: `ix/exit.rs` (`exit`, `start_recovery_exit` (also the recovery switch during an exit), `cancel_recovery_exit`, `sweep`, `sweep_sol`), `state.rs::Vault::refresh_exit`, `config.rs::check_way_out` (always a recovery key or two page addresses, and a destination).
-   - Attacked: `exit.test.mjs` (desk gone; frozen, paused and hook-mint accounts fail alone; raised transfer fee; stray accounts; SOL; recovery key; all passkeys lost; dead destinations), `settings.test.mjs` "[LOCK-1]…", "[DP][BC-Q1]…".
+   - Enforced: `ix/exit.rs` (`exit`, `close_to_source`, `sweep`, `sweep_sol`), `state.rs::Vault::begin_exit`, `config.rs::check_way_out` (checked at confirmation: a proven passkey, a destination and a refund key).
+   - Attacked: `exit.test.mjs` (desk gone; frozen, paused and hook-mint accounts fail alone; raised transfer fee; stray accounts; SOL); `open.test.mjs` "close_to_source works for both keys", "close_to_source refuses everything else", "the exit can still be switched"; `settings.test.mjs` "[BC-Q1][DP]…".
 
 7. **Locked.** Once the program is made final, nobody can change it. The page checks this on-chain and warns when it is not yet true.
    - Enforced by the runtime (upgrade authority `None`); the client library reads it: `packages/vault-client/src/index.js::programUpgradeState`.
    - Attacked: `test/validator/validator.test.mjs` "[P7]…" (deploys, checks not final, makes final, checks final, a redeploy fails).
 
-### How creation works, what it proves, and the setup procedure
+### What confirmation proves
 
-`create_vault` writes the starting configuration unsigned. Anyone may send
-it; whoever pays is stored as `creator` ("paid by", not an owner, with no
-powers). The configuration names each starting passkey only by
+`open` writes the setup's configuration. The helper signs and pays, and the
+wallet it names is stored as `creator_wallet`, with no powers until it is
+confirmed. The configuration names its one passkey only by
 `slot_commitment`: SHA-256 of (SHA-256 of its page address, SHA-256 of its
-wire bytes). Creation refuses a repeated slot, more than four, no
-destination, one destination without the acknowledgement, and, without a
-recovery key, starting passkeys that are not on at least two different page
-addresses (the way-out rule, `config.rs::apply_starting_config`; the
-committed page-address hashes make this checkable before any activation, and
-`encodeConfig` refuses the same). Each starting passkey then signs
-`activate` over the configuration's hash on its own page and is enrolled
-once its page address and bytes match its slot; the program checks the page
-address is canonical and the relying-party id is its host. The way-out rule
-is checked again, on the enrolled passkeys, when the last one activates.
-Signing a hash keeps every signed transaction small, whatever the
-configuration and the browser data (sizes below).
+wire bytes). `confirm_creator` enrols that passkey once its page address and
+bytes match, checks that the page address is canonical and that the
+relying-party id is its host, and checks the way-out rule on the proven
+passkey. The passkey signs the setup's hash and the creator wallet, so one
+signature covers both. Signing a hash keeps the transaction small, whatever
+the browser data (sizes below).
 
-What can happen to funds deposited early:
-
-- **Draft, no passkey activated yet.** Nothing can move them. Withdraw and
-  exit need an enrolled passkey; the recovery key cannot start a recovery
-  exit until a passkey has activated, because nobody could cancel it
-  (`ix/exit.rs::start_recovery_exit`, `RecoveryState`); it can only lock
-  down. If no starting passkey ever activates (lost, or a key the owner does
-  not hold), the deposit stays there for good.
-- **Partly active (at least one, not all, activated).** Any activated
-  passkey can withdraw or exit to a configured destination; the recovery key
-  can start a recovery exit to a configured destination, which an activated
-  passkey can cancel. Proposals and settings changes are refused until the
-  last one activates. The destinations are whatever the setup page wrote.
-- **Active.** As described in the rest of this guide.
-
-What activation proves: each slot was activated by a passkey that signed
-this configuration's hash on the page address the slot names. It proves
-nothing about **whose** passkeys those are. Two pages comparing the
-configuration hash proves only that they see the same configuration. A
-dishonest setup page can put a key it holds into the slot it labels as the
-owner's passkey on its own page address, or add an extra slot for itself,
-and the owner's other page activates the same configuration without noticing
-(`test/rereview2.test.mjs` [R2-3], [R2-4]; with the attacker's destination
-too, `test/rereview.test.mjs` [RR-2]). A vault with one passkey plus a
-recovery key gets no second page at all.
-
-A planted passkey can do what any enrolled passkey does: withdraw or exit
-to an enrolled destination, approve proposals the proposer records (within
-the caps), cancel the owner's changes, lock the vault down for good, cancel
-a recovery exit started after it was active, and start changes (which the
-owner sees and can cancel during the delay). It can never pay a destination
-that is not enrolled. So the owner must find it before depositing.
-
-Required setup procedure (the page and README say the same). Before any
-deposit, on a page copy the owner trusts (their own second page B: another
-host, or `http://localhost` served from their machine):
-
-1. Fetch the configuration bytes (from the creation transaction or the
-   setup link), check them against the vault account
-   (`configMatchesVault`), and show them decoded (`decodeConfig`).
-2. Check the number of passkey slots equals the number of passkeys the
-   owner made, and after activation the number of enrolled passkeys too.
-3. Check that every enrolled public key is one the owner's own device
-   produced: for each passkey, a trusted page copy on that passkey's page
-   address asks it for an assertion and checks the signature against the
-   enrolled key (an enrolled passkey may also sign `activate` again to prove
-   itself). A slot whose page address the owner cannot serve a trusted copy
-   of cannot be verified: prefer page addresses the owner controls.
-4. Check the destinations, the recovery key, the proposer and executor, the
-   delays, and every sleeve's caps and tokens. Enrol at least two
-   destinations controlled independently (different keys, kept apart): after
-   lock down or an exit, destinations can no longer be added, and a vault
-   whose every destination is lost cannot pay the owner.
-5. Deposit nothing until the vault is active and steps 1 to 4 passed. If
-   anything is wrong, abandon the vault: exit to a configured destination if
-   that is the owner's, and create a new one. Also check the configuration
-   on a block explorer.
+What it proves: the passkey the setup names signed this setup and this
+creator, on the page address the setup names. It proves nothing about
+whose passkey that is, or whose wallet the creator is. The kit builds the
+setup from the enrolment code that the owner's own setup page shows, and
+the page shows the whole creator address before the owner signs. A
+dishonest kit or page could name its own passkey, or show a false creator;
+the owner's checks are in `docs/ARCHITECTURE.md` ("What must be trusted").
 
 ### Where a vault lives
 
-A vault's address is derived from SHA-256 of its starting configuration
-alone (`["vault", config_hash]`), and the configuration names every
-starting passkey. A vault at a given address can therefore only ever hold
-that configuration, activated by those passkeys: someone holding a stolen
-creation link (and its fee key) can create a vault of their own, but at
-another address. Anyone may create the owner's exact draft (it is the
-owner's configuration, and only the owner's passkeys can activate it), and
-SOL sent to the address beforehand does not block creation. A vault account
-is never closed, so an address once created is taken for good; a page that
-finds a vault account whose `configHash` equals its configuration's should
-treat it as already created and go on to activate (the `creator` shown is
-only who paid). Two vaults with
-identical configurations are the same vault: change any setting to get
-another.
+A vault's address is derived from the setup's hash (`["vault", setup
+hash]`), and the setup holds the configuration, the agent fee and a random
+salt. A vault at a given address can therefore only ever hold that setup.
+Only the helper can create it, with `open`, once. A vault account is never
+closed, so an address once used is taken for good.
 
 ### Network binding: one program id per network
 
-Creation carries no signature, so anyone can write the same configuration
-at the same address on another network where the same program id exists.
-The program cannot read which network it runs on: the vault stores a label
-(a genesis hash) that every passkey message includes, but a clone has the
-same label. So with the same program id, configuration and action counter
-on two networks, a passkey message signed for one is valid on the other.
-This is **not** harmless. Funds still go only to the owner's enrolled
-destinations, but an exit or a lock down signed on a test deployment would
-also be valid on the matching production vault, and both end trading there
-for good; any other action is replayed as signed.
+The program cannot read which network it runs on: the vault stores the
+label (a genesis hash) its setup names, and every passkey message includes
+it. If the same program id and helper key were used on two networks, the
+same setup could be opened on both, with the same label. With the same
+action counter, a passkey message signed for one would then be valid on the
+other. This is **not** harmless. Funds still go only to the creator, but
+an exit or a lock down signed on a test deployment would also be valid on
+the matching production vault, and both end trading there for good; any
+other action is replayed as signed.
 
 What removes it: the program is deployed under a different program id on
 each network, and every message names the program id. The client pins each
@@ -250,57 +204,24 @@ deployment that reuses a program id across networks, reopens the replay.
 
 ### Who can cancel or end what
 
-| Pending thing | Passkey (any enrolled) | Recovery key | Proposer | Anyone |
+| Pending thing | Passkey | Refund key | Proposer | Anyone |
 |---|---|---|---|---|
-| Deposit before opening (opened vaults only) | no (not enrolled yet) | no | no | helper only (`open`, once deposit `>= X`) |
-| Unconfirmed opened vault | setup's passkey (`confirm_creator` enrols it and activates the vault; there is no reject) | no | no | no |
-| Confirmed opened vault | `exit` to the creator at once | `close_to_source` at once (the creator can too); nothing can cancel it | no | no |
-| Settings change (`create_vault` only; opened vaults refuse all changes) | yes (`cancel_change`) | yes, except a change that replaces or removes the recovery key itself (`recovery_cancel_change`) | no | no |
-| All settings changes and the proposal (lock down, for good; an opened vault refuses it until its creator is confirmed) | yes (`lock_down`) | `create_vault` only (`recovery_lock_down`) | no | no |
-| Recovery exit (`create_vault` only: cannot start before a passkey activates) | cancel (`cancel_recovery_exit`, only passkey enrolled before it started) or replace (`exit`) | no | no | no |
-| Recovery switch of an exit in effect (`create_vault` only: `start_recovery_exit` while exiting) | cancel or replace (`exit`) | no | no | no |
-| Proposal | via lock down, and `exit` clears it | via lock down | yes (`cancel_proposal`) | it expires |
-| Exit in effect | no (a passkey may switch it to another enrolled destination at once) | no (`create_vault` only: it may schedule a delayed switch, above) | no | no |
+| Deposit before opening | no (not enrolled yet) | no | no | helper only (`open`, once deposit `>= X`) |
+| Unconfirmed vault | the setup's passkey (`confirm_creator` enrols it and activates the vault; there is no reject) | no | no | no |
+| Confirmed vault | `exit` to the creator at once | `close_to_source` at once (the creator can too); nothing can cancel it | no | no |
+| Proposal | via lock down, and `exit` clears it | via `close_to_source` | yes (`cancel_proposal`) | it expires |
+| Trading (lock down, for good; refused until the creator is confirmed) | yes (`lock_down`) | no | no | no |
+| Exit in effect | no (a passkey may switch it, but the creator is the only destination) | no | no | no |
 | Lock down in effect | no | no | no | no |
 
-`exit` also clears the proposal and any pending recovery exit
-(`state.rs::begin_exit`). The destination of a pending recovery exit cannot
-be removed until the exit is cancelled (`RecoveryState`), so a passkey that
-is too new to cancel the exit cannot end it that way either.
+`exit` and `close_to_source` also clear the proposal (`state.rs::begin_exit`).
 
-"Enrolled before" is an order, not a time: enrolment by a change and the
-start of a recovery exit each take the next number of the action counter
-(`Passkey::enrolled_seq`, `Vault::recovery_exit_seq`), so there is no
-same-second edge. Both also end any passkey message signed but not yet sent
-(the page signs again). A passkey added through a dishonest page cannot
-cancel the owner's recovery exit started before it was enrolled, and the recovery key can cancel its
-changes and lock down at once.
+### A thief holding only the refund key
 
-The recovery key cannot cancel a change that replaces or removes the
-recovery key itself (so a thief holding it cannot block its own
-replacement). The other side of that rule: if a hijacked passkey tap starts
-"replace the recovery key", the recovery key's only answer is
-`recovery_lock_down` before the delay ends, which cancels the change for
-good and leaves withdraw and exit working; any of the owner's passkeys can
-instead cancel it with `cancel_change` (`test/rereview2.test.mjs` [R2-9]).
-
-### A thief holding only the recovery key
-
-For an opened vault, the recovery key is the refund key. Before
-confirmation it can do nothing. After it, it can only call
-`close_to_source`: the vault closes at once and for good, and the sweeps
-pay only the confirmed creator. The table covers `create_vault` vaults.
-
-| The thief can | Effect | The owner's answer |
-|---|---|---|
-| start a recovery exit, or during an exit a switch | only to an enrolled destination after the delay | any passkey enrolled before it cancels it |
-| cancel the owner's settings changes | blocks new passkeys, destinations, roles, caps, sleeves | the owner's replacement of the recovery key cannot be cancelled by it: it applies after the delay and the stolen key is dead |
-| lock down | permanent: no trading or changes; also cancels the pending replacement of the key | exit (withdraw and exit keep working) |
-| move funds anywhere else | impossible | — |
-
-Worst case: for `create_vault`, a forced lock down, after which the owner
-exits and creates a new vault. For a confirmed opened vault, a forced close.
-In both, no funds leave except to the owner's destinations.
+Before confirmation, the refund key can do nothing. After it, it can only
+call `close_to_source`: the vault closes at once and for good, which stops
+trading, and the sweeps pay only the confirmed creator. Worst case: a
+forced close. No funds leave except to the creator.
 
 ### Design flaw found during the build (now covered)
 
@@ -314,23 +235,20 @@ that nothing else lets a sleeve's holdings leave through a swap beyond this.
 ## Bug classes to check deliberately
 
 - **State a consequence depends on.** Starting an exit signs "no exit in
-  effect"; switching one signs the current and the new destination; a
-  set-caps change signs the current caps as well as the new ones (refused
-  if they are no longer current), so "lower: at once" or "higher: after the
-  delay" follows from signed bytes. The build report lists the remaining
-  consequences a page reads from unsigned state.
+  effect"; switching one signs the current and the new destination. The
+  build report lists the remaining consequences a page reads from unsigned
+  state.
 - **Amounts in signed messages.** Every amount a passkey signs comes with
   its unit signed too: proposals carry both mints and their decimals;
-  withdraw carries the mint and its decimals (checked against the mint);
-  set-caps carries the sleeve's reserve mint (checked; the two reserves'
-  decimals are fixed). Starting and switching an exit are different
-  message kinds.
-- **Signer checks.** Proposer, executor and recovery key are compared with the
-  vault's stored keys *and* required to sign (`common.rs::require_signer`).
+  withdraw carries the mint and its decimals (checked against the mint).
+  Starting and switching an exit are different message kinds.
+- **Signer checks.** Proposer, executor, creator and refund key are compared
+  with the vault's stored keys *and* required to sign
+  (`common.rs::require_signer`); `open` requires the helper's signature.
   Passkey actions have no Solana signer: their authority is the secp256r1
   instruction directly before them. Check that every passkey instruction
-  calls `passkey::verify` (or `verify_by` for `activate`; creation is
-  unsigned and changes nothing but the new account) before changing anything, and that every passkey message
+  calls `passkey::verify` (or `verify_by` for `confirm_creator`, which
+  enrols the passkey it checks) before changing anything, and that every passkey message
   binds its kind and the action counter (`message.rs`; the build report has
   the table).
 - **Owner and derivation checks.** `state.rs::load_vault` checks writable,
@@ -369,33 +287,37 @@ that nothing else lets a sleeve's holdings leave through a swap beyond this.
   them would fake a delivery: check that no instruction can credit a sleeve
   account from vault funds during a swap.
 - **Replay.** The action counter in every passkey message; proposals carry a
-  sequence number; every message names the vault address, and `activate`
-  signs the configuration's hash, which the address is derived from. A captured passkey
+  sequence number; every message names the vault address, and
+  `confirm_creator` signs the setup's hash, which the address is derived
+  from. A captured passkey
   message is useless after any later passkey action, after its expiry, and on
   any other vault or program; on another network only through the
   one-program-id-per-network contract (see "Network binding").
-- **Queued changes.** A queued change must not apply after the state it was
-  signed against has moved: set caps re-checks its signed current caps at
-  apply (`ChangeStale`); a newer set-proposer, set-executor or set-recovery
-  replaces a queued one of the same kind; the other kinds are absolute or
-  re-checked at apply (the build report has the table).
+- **Account layout.** The vault account is one `#[repr(C)]` struct
+  (`state.rs`), 2,272 bytes. The client (`layout.js` `OFFSETS`), the kit and
+  the Internet Computer helper read it at fixed offsets, so check that they
+  agree with the struct (`unit-tests/layout_tests.rs`, and each part's
+  tests). A full position list or spending window must not write into the
+  next field.
 - **Runtime lamport rules.** `sweep_sol` moves the vault account's excess
   lamports directly, after its CPI (the runtime refuses a direct lamport
   change before a CPI that does not include the account).
 
 ## Transaction sizes and page addresses
 
-Every transaction must fit 1,232 bytes. `open` carries no page address and
-no signature: only listed tokens and the passkey's hashes count. The
-confirmation carries one passkey (a fixed 162 bytes) and its browser data,
-so it fits for every allowed page address (up to 96 characters), Chrome's
-random extra field included (`test/rereview-size.mjs` and
-`test/review-size.mjs` print the sizes).
+Every transaction must fit 1,232 bytes. `open` carries the whole setup, but
+no page address and no signature: the passkey is in it only as two hashes,
+so its size changes only with the number of listed tokens, and with a
+durable nonce. The confirmation carries one passkey (a fixed 162 bytes) and
+its browser data, so it fits for every allowed page address (up to 96
+characters), Chrome's random extra field included (`test/rereview-size.mjs`
+and `test/review-size.mjs` print the sizes).
 
 `open`, sent by the helper as the only signer and fee payer, measured by
-`test/measure.mjs` (the highest of 25 setups). The durable-nonce rows include
-the advance instruction, which comes first. `open` needs no compute-budget
-instruction: it stays well below the default 200,000-unit limit.
+`test/measure.mjs` (each row is the highest of 25 setups). The
+durable-nonce rows include the advance instruction, which comes first.
+`open` needs no compute-budget instruction: it stays well below the default
+200,000-unit limit.
 
 | `open` | Bytes |
 |---|---|
@@ -405,26 +327,25 @@ instruction: it stays well below the default 200,000-unit limit.
 | 8 listed tokens, durable nonce | 1,151 |
 | 8 listed tokens, durable nonce, compute-unit price | 1,195 |
 
-These are from `test/results/measurements.json`, measured at `ed59f96`. The
-highest use in that run was 58,590 compute units, against the default limit
-of 200,000. An earlier run saw 60,233. That is an observation, not a proven
-maximum: it changes with how many bumps each derived address needs.
+These sizes were the same before and after the vault account shrank to
+2,272 bytes. In six runs of `measure.mjs` on this version, the highest
+compute use of any `open` row was 78,041 units, against the default limit
+of 200,000. That is an observation, not a proven maximum: it changes with
+how many bumps each derived address needs, in steps of 1,500 units.
+`test/results/measurements.json` holds one run, and `docs/STATUS.md` has
+the before-and-after table.
 
 Eight tokens with a durable nonce have room for a compute-unit price and a
 compute-unit limit as well (1,203 bytes, measured once outside
-`measure.mjs`). `close_to_source` is 302 bytes and 1,956 compute units with a
+`measure.mjs`). `close_to_source` is 302 bytes and 1,824 compute units with a
 separate fee payer.
 
-| Configuration | Creation |
+| Confirmation (`confirm_creator`) | Bytes |
 |---|---|
-| 4 sleeves, no listed tokens, 4 destinations, 4 passkeys | 980 B |
-| 4 sleeves with 4 listed tokens each, 4 destinations, 4 passkeys | 1,492 B: too large, list tokens later |
-| 2 sleeves with 8 listed tokens each, 4 destinations, 4 passkeys | 1,392 B: too large, list tokens later |
-
-| Activation, 96-character page address | Bytes |
-|---|---|
-| without Chrome's extra field | 836 |
-| with it (about one approval in five) | 945 |
+| short page address (`https://vault.example`) | 761 |
+| 82-character page address, without Chrome's extra field | 822 |
+| 82-character page address, with it (about one approval in five) | 931 |
+| 96-character page address, with Chrome's extra field | 945 |
 
 Relying-party ids: the program requires a passkey's relying-party id to be
 its page address's host (`localhost` for `http://localhost[:port]`). A
@@ -460,8 +381,8 @@ clients that already break the specification.
 Tested: `unit-tests/review_variants.rs` (this table),
 `unit-tests/webauthn_tests.rs`, `unit-tests/webauthn_fuzz.rs`. Not yet seen:
 iOS Safari, Firefox and password-manager output on real devices. A client
-that rejects here cannot approve on that page; the second page or the
-recovery key remains.
+that rejects here cannot approve on that page; once the vault is on, the
+refund key can still close it to the source wallet.
 
 ## Out of scope
 
@@ -480,7 +401,7 @@ risk, use the second, which asks for the same work in the words of what it
 is: a pre-deployment correctness review of this project's own program.
 
 > You are reviewing a Solana program meant to become immutable and hold real
-> funds. It is in `programs/vault/` (Rust, Pinocchio, about 2,450 lines).
+> funds. It is in `programs/vault/` (Rust, Pinocchio, about 2,000 lines).
 > Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/`.
 > Your goal is to find any way to move funds anywhere other than an enrolled
 > destination or the input of an approved swap; to approve or execute
@@ -497,7 +418,7 @@ is: a pre-deployment correctness review of this project's own program.
 > may write new ones (README.md says how to run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, about 2,450 lines), before we make it
+> `programs/vault/` (Rust, Pinocchio, about 2,000 lines), before we make it
 > immutable. `programs/vault/REVIEW_GUIDE.md` states seven guarantees it must
 > uphold (destinations, approval, swap bounds, no reuse, caps, exit,
 > locked). Read the guide, then all of `programs/vault/src/`. For each

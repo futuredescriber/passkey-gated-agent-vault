@@ -5,14 +5,17 @@ move. A proposer records a proposal, the owner's passkey approves it, and an
 executor carries out a swap by "hand over, then check": the program sends
 exactly the approved input to the executor, any route runs, and the
 transaction is cancelled unless the sleeve received at least the approved
-minimum. The owner's passkey alone can withdraw to an enrolled destination,
-exit, lock down, and start or cancel delayed settings changes.
+minimum. The owner's passkey alone can withdraw to the vault's one payout
+wallet, exit to it and lock down.
 
-A vault is made in one of two ways. `open` makes one after an ordinary SOL
-transfer to its deposit address (see "Opening a vault from its first
-transfer"); its settings can never change. `create_vault` is the older way,
-kept for the inherited tests: its vaults accept settings changes, so it must
-never hold real money, and no product code uses it.
+Every vault is made by `open`, after an ordinary SOL transfer to its
+deposit address (see "Opening a vault from its first transfer"). It has one
+passkey, one sleeve (its reserve is wrapped SOL, with up to 8 listed tokens
+and 8 held positions) and one payout wallet: the wallet that sent first,
+once the passkey confirms it. Its settings can never change. The vault
+account is 2,272 bytes. The older `create_vault` vaults, settings changes,
+recovery exits and moves between sleeves were removed (their numbers are
+listed in `src/lib.rs` and `src/message.rs`, and are never used again).
 
 Pre-release. Not audited. Local networks only: nothing here has run on a
 public network. Read [REVIEW_GUIDE.md](REVIEW_GUIDE.md) for what it promises
@@ -173,11 +176,16 @@ one destination, is refused.
 These are devnet placeholders. Rent is read when the vault opens, and it
 differs between networks, so check it before choosing amounts:
 
-- At 5,080 lamports per byte (LiteSVM), the two accounts need 38,013,640
-  lamports, and X always leaves something to wrap.
-- At 6,960 (`solana-test-validator`), they need 52,081,680. If exactly X is
-  sent and the helper takes its full refund, the agent fee must be below
-  6,418,320, or `open` fails until more SOL arrives.
+- At 5,080 lamports per byte (LiteSVM, and mainnet on 2026-12-01), the
+  vault needs (2,272 + 128) × 5,080 = 12,192,000 lamports (0.012192 SOL),
+  and the two accounts together need 13,680,440.
+- At 6,960 (`solana-test-validator`), they need 18,743,280.
+
+In both, X always leaves something to wrap, even with the highest agent fee
+and the helper's full refund. Rent can change, so check it again before
+deploying. **The vault account's rent is never returned:** vault accounts
+are never closed, and closing a vault leaves the rent in its account (the
+token account's rent goes to the source wallet when a sweep closes it).
 
 After opening, the deposit address is empty. The network refuses a transfer
 that would leave it with less than the minimum for an account with no data:
@@ -199,7 +207,7 @@ three. The validator suite sends exactly that.
    does not work once an exit or a lock down is in effect, which an
    unconfirmed vault cannot have. There is no way to reject a creator. The
    vault cannot be locked down until the creator is confirmed, and then
-   only by the passkey. `activate` does not work on an opened vault.
+   only by the passkey.
 3. **`sweep_in`** (anyone, tag 23) wraps everything at the deposit address
    into sleeve 0, in every state. If sweeping an exit closed the token
    account, anyone can create it again first.
@@ -207,18 +215,22 @@ three. The validator suite sends exactly that.
    starts an exit to the creator at once, for good, on a confirmed vault
    that is not already exiting, also after a lock down. It takes no
    destination, and nothing can cancel it. The sweeps then pay only the
-   creator. On an opened vault, `start_recovery_exit` and
-   `recovery_lock_down` are refused, so this is the refund key's only power.
+   creator. This is the refund key's only power.
 
 Tags 22 (`refund`) and 25 (`reject_creator`) and passkey message kind 12
 were removed, and are never used again. **Nothing can take money back from
 a deposit address before `open`.** Money sent to an address whose setup
 `open` refuses, or that the helper never opens, is stuck. That includes an
-address made from a bare configuration, without the agent fee and the salt:
-anyone could use `create_vault` to make a vault at the matching vault
-address, and `sweep_in` would never work. Always run `decodeSetup` on the
-exact bytes you hash before you show or use a deposit address. The program
-cannot see history. Finding the first sender is the helper's job.
+address made from a bare configuration, without the agent fee and the salt.
+Always run `decodeSetup` on the exact bytes you hash before you show or use
+a deposit address. The program cannot see history. Finding the first sender
+is the helper's job.
+
+A setup whose passkey names a page address that no browser produces can
+still open: the setup holds only hashes, so the program cannot check the
+address until `confirm_creator`, which then always fails. That vault can
+never be turned on, and its money is stuck. Only the kit's setup rules
+(`packages/kit`) prevent such a setup. This is an accepted limit.
 
 The builders are `open`, `sweepIn`, `confirmCreator` and `closeToSource` in
 the client's `instructions`. `open` fits in one transaction even with eight
@@ -232,48 +244,23 @@ instruction must directly follow a secp256r1 precompile instruction in the
 same transaction; `assertionInstruction` in the client builds it from a
 WebAuthn assertion (it converts the DER signature to low-S, which the
 precompile requires). The challenge to ask the passkey for comes from
-`actionChallenge` (for `activate`: kind `MESSAGE.activate`, payload the vault's `configHash`; for `exit`: kind `exitKind(vault)`).
+`actionChallenge` (for `confirm_creator`: kind `MESSAGE.confirmCreator`;
+for `exit`: kind `exitKind(vault)`).
 
-The rest of this section describes `create_vault` vaults unless it says
-otherwise. A vault is created by `create_vault` at the address derived from its
-configuration's hash (`vaultAddress(programId, config)`), which writes the
-configuration unsigned (`encodeConfig` names every starting passkey by
-hashes of its page address and key, and refuses, as the program does, a
-configuration without a recovery key whose passkeys are not on two
-different page addresses), then `activate`, signed by each starting passkey
-on its own page over the configuration's hash. After the first activation
-withdraw and exit work; until every one has activated, the vault refuses
-proposals and settings changes; before any passkey has activated the
-recovery key cannot start an exit.
+Challenges need the endpoint's genesis hash (`actionChallenge({ …,
+genesisHash })`), and the program id must be pinned to that network in
+`DEPLOYMENTS` (one program id per network; placeholders until deployment).
+`programUpgradeState({ programId, programAccount, programDataAccount })`
+returns `final`, `upgradeable` or `unknown` (anything malformed), never
+throws; warn unless `final`.
 
-Activation proves each slot's passkey signed on the page address the slot
-names, not whose passkey it is: a dishonest setup page can put its own key
-in a slot or add a slot, and comparing configuration hashes between pages
-does not reveal it. Before any deposit, follow the setup procedure in
-REVIEW_GUIDE.md on a page copy you trust: check the bytes against the vault
-(`configMatchesVault`), show them decoded (`decodeConfig`, `slotMatches`),
-check the number of passkeys, that each enrolled public key is one your own
-device produced (an assertion checked against it on a trusted page copy),
-the destinations, the recovery key, the delays and the caps. A planted
-passkey could veto, cancel, lock down and approve dishonest proposals within
-the caps, but never pay a destination that is not enrolled.
-
-Enrol at least two destinations controlled independently: promise 6 (exit)
-begins at the first activation and needs one enrolled destination you still
-control, and none can be added after lock down or an exit.
-
-A vault account whose `configHash` equals yours means "already created: go
-on to activate"; its `creator` is only who paid, not an owner. A vault
-address, once created, is taken for good. `createVault` throws if the
-creation transaction would exceed 1,232 bytes (many listed tokens: list
-them later); activations always fit (see REVIEW_GUIDE.md). A configuration
-with one destination must set `singleDestinationOk`. Challenges need the
-endpoint's genesis hash (`actionChallenge({ …, genesisHash })`), and the
-program id must be pinned to that network in `DEPLOYMENTS` (one program id
-per network; placeholders until deployment). `programUpgradeState({
-programId, programAccount, programDataAccount })` returns `final`,
-`upgradeable` or `unknown` (anything malformed), never throws; warn unless
-`final`.
+The program, the client, the kit and the Internet Computer helper all
+refuse a vault account of any other length, including the 7,062 bytes of
+the earlier version. A bigger vault needs a new version, deployed as a new
+program. Never upgrade a program that holds vaults, or a helper that has
+saved state, in place to a different layout: no migration code exists.
+Local test networks, vaults and helper state from an earlier version must
+start again.
 
 A swap transaction is: `SyncNative` on any wrapped-SOL sleeve account of
 the swap (`instructions.syncNative`; the program refuses unsynced ones),
