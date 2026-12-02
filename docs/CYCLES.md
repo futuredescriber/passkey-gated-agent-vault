@@ -31,12 +31,12 @@ every number again before committing funds or locking a canister.
   Fueler prototype (Option C). Trades never invoke
   the helper, so taxing trades is unnecessary and would add on-chain complexity.
 
-## Measured local numbers (`canisters/helper`, 2026-12-02)
+## Measured local numbers (`canisters/helper`, 2026-12-02, Iteration 2)
 
 | Measurement | Value | Notes |
 |---|---|---|
-| Release Wasm size (`wasm32-unknown-unknown`, `opt-level = "z"`, LTO) | `1,635,605` bytes (~1.56 MiB) | Measured from `canisters/helper/scripts/build.sh` on 2026-12-02, on the files of the commit that recorded it (the fee recipient build). It was 1,632,631 at `98058e0` |
-| Compiled module SHA-256 (placeholder `VauLtProgram1111...`, public TEST recipient, 8-char groups) | `7c1e6fdb 207e0c7c 0ef59166 37691eaa 7bd258fa 8089cd5f b807cd6a 3b5f8e33` | Changes whenever code, `AGENT_VAULT_PROGRAM_ID` or `AGENT_VAULT_CYCLES_RECIPIENT` changes |
+| Release Wasm size (`wasm32-unknown-unknown`, `opt-level = "z"`, LTO, `--features test-keys`) | `1,697,370` bytes (~1.62 MiB) | Measured with `canisters/helper/scripts/build.sh --features test-keys` on 2026-12-02, on the helper code of `d8193d4` (the RPC split). It was 1,686,930 on `feat/unified-trunk` and 1,635,605 in the fee recipient build |
+| Compiled module SHA-256 (placeholder `VauLtProgram1111...`, public TEST recipient, 8-char groups) | `670bcdf0 6e82ef32 aa98d39a e1397396 1e191384 36813c84 1dcf8cf9 3efbf598` | Changes whenever code, `AGENT_VAULT_PROGRAM_ID` or `AGENT_VAULT_CYCLES_RECIPIENT` changes |
 | Default cycles floor (`LimitsConfig::default().cycles_floor`) | `2T` cycles | Enforced before every outcall and threshold signature while keeping `health()` / `status()` reachable |
 
 Real IC mainnet HTTPS outcall and SOL RPC cycle burns were **not** measured on
@@ -61,7 +61,7 @@ fiduciary subnet = `34/13` ≈ 2.62×).
 
 ### Rough idle and per-opening cost range
 
-- **Idle storage:** At ~1.56 MiB Wasm plus a few MiB of heap/stable state (~5
+- **Idle storage:** At ~1.62 MiB Wasm plus a few MiB of heap/stable state (~5
   MiB total), idle storage is roughly `0.05T` cycles/year on a 13-node subnet
   (a few cents/year) or `0.13T` cycles/year on a 34-node subnet, before timer
   and outcall traffic.

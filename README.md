@@ -31,11 +31,12 @@ Pre-release and unaudited. So far it has been tested only on local networks.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program and its tests |
+| `programs/vault` | The Solana program and its tests, including a seeded stateful fuzzer |
 | `packages/vault-client` | Instruction builders and account decoding |
 | `packages/kit` | The owner's command: builds a setup and checks the vault |
 | `packages/helper-script` | The local script helper, and the end-to-end test |
 | `canisters/helper` | The Internet Computer helper canister (PocketIC-tested locally) |
+| `canisters/fueler` | A prototype canister that would sell SOL for cycles (tested locally only, not deployed, and not connected to vaults) |
 | `test-vectors` | The first-sender rule, and test cases shared by every implementation |
 | `apps/approval-page` | The approval and setup pages |
 
@@ -47,6 +48,7 @@ only key that can open vaults, and `AGENT_VAULT_CYCLES_RECIPIENT`, the address
 `open` pays each vault's contribution to, and fails without either. The tests
 use a public test key that anyone can sign with and a public TEST recipient.
 **Never deploy a build made with either, not even on devnet.** The
-recipient is meant to be a separate canister's address. That canister is
-not built, and how its SOL would become cycles is undecided
-([Cycles](docs/CYCLES.md)).
+recipient is meant to be a separate canister's address. No such canister is
+deployed. A prototype, the Fueler (`canisters/fueler`), is built and tested
+locally only, and whether it, or another route, will turn that SOL into
+cycles is undecided ([Cycles](docs/CYCLES.md)).

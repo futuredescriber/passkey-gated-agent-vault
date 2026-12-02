@@ -34,6 +34,19 @@ There are no admin calls.
   never accepted as a creator, agent or refund key. If the program refuses
   `open` with error 56, a parked item says the recipient is probably not the
   one the program was built with.
+- **RPC error messages:** a JSON-RPC error's `message` (and integer `code`)
+  is kept in the error text, so a preflight refusal such as `custom program
+  error: 0x38` reaches the parked item's reason. It is cut to 200
+  characters, and any word holding a non-printable character or one of
+  `/ \ @ ? = & % #` is replaced by `[redacted]`, so URLs, query strings and
+  `key=value` credentials do not pass through. `error.data` (logs) and the
+  RPC's URL are never included. A bare secret with none of those
+  characters would still pass, so do not use an RPC that puts keys in its
+  error messages.
+- **Pure RPC logic:** parsing, signature-page checks, the dust
+  short-circuit, first-sender aggregation and the quorum rules are in
+  `src/rpc_pure.rs`, with no IC or network code, and `src/rpc.rs` only
+  sends requests. `tests/pure_rpc.rs` tests them on the host.
 - **Open-only signing:** threshold Ed25519 signing (`sign_with_schnorr`) accepts
   only an `OpenMessage` whose private bytes can be constructed solely as a
   tag-21 `open` transaction for the compiled program id (optionally preceded by

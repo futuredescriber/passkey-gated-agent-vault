@@ -134,8 +134,11 @@ jobs:
       - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --features test-keys
 
   helper-canister-unit:
-    # Host tests of the Internet Computer helper canister (pure_vectors, including
-    # compile-fail checks refusing public TEST keys without --features test-keys).
+    # Host tests of the Internet Computer helper canister: pure_vectors (including
+    # compile-fail checks refusing public TEST keys without --features test-keys)
+    # and pure_rpc (the JSON-RPC parsing, error sanitizing and quorum rules in
+    # src/rpc_pure.rs). The PocketIC tests need the PocketIC server; they are
+    # run locally (canisters/helper/README.md).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -153,3 +156,24 @@ jobs:
           AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
             AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
             cargo test --test pure_vectors --locked --features test-keys
+      - name: Pure JSON-RPC, quorum and error-sanitizing tests
+        run: |
+          AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+            AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
+            cargo test --test pure_rpc --locked --features test-keys
+
+  fueler-canister-unit:
+    # Pure Rust tests of the Fueler canister prototype (transaction bytes, price,
+    # rates, addresses, settings). Its PocketIC tests and LiteSVM vectors need
+    # the PocketIC server and the Solana toolchain; they are run locally
+    # (canisters/fueler/README.md).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: canisters/fueler
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test --test pure --locked

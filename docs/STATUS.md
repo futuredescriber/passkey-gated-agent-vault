@@ -18,6 +18,7 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Smaller vault: one passkey, one sleeve and one payout wallet. The older `create_vault` vaults, settings changes, recovery exits and moves between sleeves were removed, and the vault account shrank from 7,062 to 2,272 bytes | Built in `8482374` to `98058e0`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (a test guard that compared two empty byte ranges after the shrink) was fixed in `98058e0` and checked again. The whole-branch AI review (`1e56f6f` to `c434da0`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix then were fixed in `ab8a386`, which a scoped re-review found clean |
 | Fee recipient and stray tokens: `open` pays the contribution (now 0.003 SOL) to a cycles recipient fixed when the program is built, not to the helper; `sweep_stray` (tag 27) and `agent-vault sweep-stray` move tokens sent to a vault's addresses to its source wallet | Built in `876c3e9` to `9902c22`, and documented in the commit that added this line. Each step had its own AI review. The one important problem found (an Internet Computer helper test accepted either of two messages, so the check that the recipient is not the helper was never reached) was fixed in `9902c22` and checked again. The whole-branch AI review (`ab8a386` to `b1bfb30`) is done: it found 0 critical and 0 important problems. Its smaller findings to fix now were fixed in `51bff89`, apart from a compile-time check that the recipient is not the program's own address: the program's address is not known when it is built. **A scoped re-review of those fixes is pending** |
 | Fueler canister prototype (`canisters/fueler`): sells the tip jar's SOL for cycles and shares them | Built locally (`f87fcb4`) and tested only in PocketIC and LiteSVM, with mocked outside canisters. Each of its build tasks had an independent AI review, and the important problems found were fixed and checked again. The AI review of the whole branch (`1e56f6f` to `829aa2b`) was done: it found no critical problems and 2 important ones, which were fixed, with some of its smaller findings, in `f87fcb4`. A scoped re-review of those fixes is still to come. Unaudited and **not deployed**. Where it is meant to go is in [Architecture](ARCHITECTURE.md#2-where-it-is-meant-to-go-not-built); its limits and what is unproven are in its [README](../canisters/fueler/README.md) |
+| Iteration 2: a seeded stateful invariant fuzzer for the program (`20f7e7c`); the Internet Computer helper's pure RPC logic split out of `rpc.rs` into `rpc_pure.rs`, with RPC error messages now forwarded, shortened and with URL- and key-like words removed, so the error 56 hint in a parked reason works (`d8193d4`); CI and docs updated | Built and tested locally (results below). An independent AI review of `bab7092` to the docs commit is recorded under "Iteration 2 results". Not deployed |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -68,6 +69,45 @@ local-validator `--buffer` fix), these ran on 2026-12-02:
 - `apps/approval-page` `page.mjs check` (passed), unit tests (172 passed), and Playwright E2E in headless Chromium (72 passed).
 - `scripts/leak-gate.sh` (working tree and `--history 1e56f6f..HEAD`): exited 0.
 
+### Iteration 2 results
+
+On `feat/iteration-2`, on 2026-12-02, on the code of `d8193d4` (the
+commit after it changes only CI and documents). The program's source did
+not change in Iteration 2: its test build (82,072 bytes) has SHA-256
+`4d7ac9d0 f3f1ee5b 1b33ff1b 18be1b01 7d085441 5c48246d 80ebfad9 0eaefdcb`.
+
+- `programs/vault` Rust unit tests (`--release --locked --features
+  test-keys`): 38 passed. LiteSVM `npm test`: 246 passed (the 243 before,
+  plus the 3 fuzzer tests).
+- The stateful fuzzer, default seed 388818: 10,000 steps in 27.9 s,
+  22,921 vault checks, **0 broken invariants**; 222 vaults made, 196
+  opened, 172 confirmed, 66 locked down, 168 exiting (90 by
+  `close_to_source`), 24 where the helper named the wrong creator. Each of
+  the 16 instructions was both accepted and refused. A seed replays the
+  same trace. To check that it can find problems, three changed copies of
+  the program were built outside the repository, each with one check
+  removed (`sweep_stray`'s confirmation check, `withdraw`'s destination
+  check and `begin_swap`'s execution window); the fuzzer reported each
+  within 340 steps. It only explores what its generator produces (see the
+  [program's README](../programs/vault/README.md)): it is a test, not a
+  proof.
+- `canisters/helper` (`--features test-keys`): `pure_vectors` 13 passed,
+  the new `pure_rpc` 17 passed, PocketIC 16.1.0 17 passed (the new one
+  parks an item after a mocked preflight refusal with error 56, and checks
+  that the reason holds the hint and no URL, key, log or control
+  character), with zero `ic-cdk` panics and zero timer warnings. Release
+  Wasm 1,697,370 bytes. `rpc.rs` went from 1,220 to 501 lines; the new
+  `rpc_pure.rs` has 953.
+- `canisters/fueler` (unchanged): `pure` 25 passed, PocketIC 40 passed,
+  LiteSVM vectors 6 passed; release Wasm 2,203,709 bytes, the same SHA-256
+  as in its README.
+- `packages/vault-client` 25, `packages/kit` 389 and `packages/helper-script`
+  unit 35 passed.
+- `apps/approval-page`: `page.mjs check` passed, unit tests 172 passed.
+- Not run again in Iteration 2: the local-validator tests, the helper
+  script's end-to-end suite, the pages in Chromium and the mainnet-fork
+  tests. None of their code changed.
+
 The earlier `b1bfb30` / `51bff89` notes:
 The commit after `b1bfb30` (`51bff89`) fixed the
 whole-branch review's smaller findings: a compile-time check that the
@@ -98,9 +138,11 @@ exchange or a real price.
 
 GitHub's automatic checks (CI) last passed on `1479d25`, before the Internet
 Computer helper and the latest fixes. They include unit
-tests, page file checks and a check for private information. **They do not
-run the program's LiteSVM tests, or the browser, local-validator or
-end-to-end tests.**
+tests, page file checks and a check for private information. Iteration 2
+added the helper's `pure_rpc` tests and a `fueler-canister-unit` job (the
+Fueler's `pure` tests); nothing has been pushed, so these have not run on
+GitHub yet. **CI does not run the program's LiteSVM tests or fuzzer, the
+PocketIC tests, or the browser, local-validator or end-to-end tests.**
 
 ### Measurements
 
