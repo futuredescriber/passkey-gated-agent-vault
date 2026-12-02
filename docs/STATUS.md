@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-01. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-02. An unaudited prototype. Do not use it with real
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
@@ -13,10 +13,12 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Passkey pages | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which **has not been reviewed** |
 | Internet Computer helper | Built locally (`canisters/helper`). An independent AI review found 3 critical, 3 important and 3 minor problems (plus 2 regressions during the first fix round), all fixed and re-reviewed clean. Not deployed on the IC |
 | Fixes planned before a devnet test | Done in `707fdec`. Tested, but not reviewed |
-| Review of everything together, then a devnet test | Not started. Paused by the owner |
+| Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again. Smaller findings are still open |
+| Review of the whole strict version, then a devnet test | Not started |
 
 These were separate AI reviews of each part, not a human security audit.
-**Nobody independent has audited this code.**
+**Nobody independent has audited this code.** Nothing is locked, and nothing
+is formally verified.
 
 The three page problems could show the wrong result, but the review found no
 way for them to lose money. A slow check could replace the result, the page
@@ -31,31 +33,47 @@ later commit can change them, so run the tests again before relying on them.
 
 | Tests | Result | Commit |
 |---|---|---|
-| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 92 of 92, **over two runs** (see below) | `707fdec` |
-| Page unit tests | 185 of 185 | `707fdec` |
-| The helper's end-to-end tests on a local validator (part 2 of the demo) | 22 of 22 | `707fdec` |
-| Kit, helper and client unit tests | 297, 30 and 20 passed | `707fdec` |
-| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program, and the main flows on a local validator | 276 and 3 passed | `707fdec` |
-| Rust unit tests | 35 passed | `707fdec` |
-| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 9 of 9 | `707fdec` |
-| Internet Computer helper pure host tests (all 120 shared first-sender cases forward & reversed, fixed client vector, byte-for-byte `open` tx comparison with JS, RPC security checks & Candid interface check) | 5 of 5 | `707fdec` |
-| Full demo in one command | Part 1: 1 of 1. Part 2: 22 of 22 | `d31cdf6` |
+| Pages in headless Chromium, with a virtual passkey and a local Solana validator (includes part 1 of the demo) | 88 of 88 on the second run. The first run passed 87 (see below) | `ee8b635` |
+| Page unit tests, and the check that the page's copies and hash lists are up to date | 178 of 178, and passed | `ee8b635` |
+| The helper's end-to-end tests on a local validator (part 2 of the demo), run alone | 24 of 24, in 29 minutes | `ee8b635` |
+| Kit, script helper and client unit tests | 369, 32 and 23 passed | `ee8b635` |
+| All program tests in LiteSVM (a local simulator), including the kit's rules against the real program | 273 passed | `ee8b635` |
+| The main flows on a local validator | 3 passed | `ee8b635` |
+| Rust unit tests | 35 passed | `ee8b635` |
+| Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `ee8b635` |
+| Internet Computer helper host tests (all 120 shared first-sender cases forward and reversed, a fixed setup vector, byte-for-byte `open` comparison with JavaScript, the same setup and vault checks as the kit, RPC checks and the Candid interface) | 7 of 7 | `ee8b635` |
+| Full demo in one command (`agent-vault demo`) | Second run: part 1, 1 of 1, and part 2, 24 of 24. The first run failed one test (see below) | `ee8b635` |
 
-These results are from the files committed in `707fdec`, just before the
-commit. The full browser run passed 90 of 92. The other two tests failed
-because of a mistake in their shared test code: it replayed a saved answer
-for the wrong request. With that fixed, both passed in a second run. No page
-files changed between the two runs. There has not been one run in which all
-92 passed, and the one-command demo has not been run on this commit.
+All of these ran on the code of `ee8b635`. The commit that added these
+results changed only documents and one code comment, and that comment was
+already in place for every run. The LiteSVM tests also check some README
+files, and ran with the final documents in place, apart from this table.
 
-On the local validator, one opening was final 16.0 seconds after the owner
-sent, and the kit saw the vault open after 32.7 seconds. The helper's Wasm is
-1,632,581 bytes with a placeholder program address.
+Two tests failed once and passed when run again, with no file changed:
+
+- In the first browser run, `[RR approval] apply screen: not ready; a lying
+  clock says ready; the program refuses` (an older `create_vault` screen)
+  found its button turned off. The whole suite then passed 88 of 88.
+- In the first demo, the end-to-end test `[pending] while a transfer is not
+  final, …` timed out after 90 seconds waiting for the vault to open. It
+  passed in the helper's own full run, run alone, and in the second demo.
+
+Neither cause has been found. Both may depend on timing.
+
+On the local validator, one opening was final 16.0 to 16.6 seconds after the
+owner sent, and the kit saw the vault open after 33.5 to 34.2 seconds. The
+helper's Wasm is 1,632,632 bytes with a placeholder program address
+([Cycles](CYCLES.md) has its hash). Warnings seen: a note that
+`cargo-build-sbf` came with the Solana tools, and the deploy notice and
+PocketIC lines listed under "Before a devnet test".
 
 The helper's end-to-end tests cover someone else sending first, a fake deposit
-address, refunds, opening several vaults at once, and restarting the helper
-after it crashes. Some RPC failures are simulated, and the test names say
-which. The practice swap does not use an exchange or a real price.
+address, the removed refund and rejection being refused, opening several
+vaults at once, restarting the helper after it crashes, and `agent-vault
+close` after a lost passkey and after the source wallet closed a vault (with
+test code, because there is no tool for that). Some RPC failures are
+simulated, and the test names say which. The practice swap does not use an
+exchange or a real price.
 
 GitHub's automatic checks (CI) last passed on `1479d25`, before the Internet
 Computer helper and the latest fixes. They include unit
@@ -67,9 +85,10 @@ end-to-end tests.**
 
 - A real phone, passkey, wallet app or exchange, and any browser other than
   Chromium
-- Devnet or public RPCs. Checking a vault and testing its backup wallet both
-  need an RPC with enough history. The page also needs one that accepts
-  requests from a browser
+- Devnet or public RPC providers. Checking a vault needs an RPC with enough
+  history. The page also needs one that accepts requests from a browser.
+  `close` has not been run against public RPCs, whose nodes can be at
+  different slots: that is tested only with simulated RPCs
 - Whether ordinary wallet apps will send SOL to a deposit address
 - The complete local test suites on Linux or Node 20 (local runs used Node 26)
 - The demo's first-time browser download
@@ -78,82 +97,119 @@ end-to-end tests.**
   (PocketIC tests ran with real local threshold Ed25519 signing and mocked HTTP
   outcalls)
 - Real exchange routes since the new setup code was added
+- The typed `close` question together with the real program. The tests
+  against a real validator skip it with `--confirm-close`, and the question
+  itself is tested only with a simulated network
+- The first-sender rule after money has left a deposit address ("refunded").
+  No real transaction can do that any more, so only unit tests and the shared
+  cases cover it
+- Hostile traffic that floods a deposit address (see "Known limits")
+- Moving to this version from the older backup-wallet version (there is
+  nothing deployed to move)
 
 ## Known limits
+
+[Architecture](ARCHITECTURE.md) has the table of where money can get stuck or
+be lost, and the blocked setups. In short: there is no refund. Money sent
+before the vault is on is stuck if the helper never opens it, the passkey is
+lost, the wrong wallet was saved as the creator, or someone floods the deposit
+address. Once it is on, the vault pays only the source wallet, so a lost or
+stolen source wallet means lost money.
 
 **Script helper:** if two helpers start at the same moment and find an old lock
 file, both could start. A vault can still open only once, so this could waste
 a network fee.
 
+**Older setups and helper state.** A setup from the older backup-wallet
+version is refused everywhere, with a warning: if anything might have been
+sent to it, do not send again or move the file. Helper state saved by the
+older version is not moved to this one, and a script helper will not start
+with it. Anyone who kept local test state should check their old setups, then
+start with a new state file. No migration code is planned. Never upgrade a
+program in place while it still has backup-wallet vaults, and never upgrade
+an older helper canister in place to this version.
+
 **Missing tools.** The program supports these, but no tool outside the tests
 does them yet:
 
-- **Recovering with the backup wallet after opening.** Its delayed exit and
-  permanent lock-down need custom code. If the passkey or its page is lost,
-  an owner has no ready-made way to get the money out. Refunds before opening
-  work only with a test key file, not a real wallet.
-- **Moving later deposits into the vault (`sweep_in`).** This includes the
-  backup test. Until someone does this, that SOL cannot be traded or
-  withdrawn.
+- **Closing with the source wallet.** Only `agent-vault close`, which uses the
+  refund key, is built.
+- **Moving later deposits into a running vault (`sweep_in`).** Until someone
+  does this, that SOL cannot be traded or withdrawn. `close` moves it when it
+  closes the vault.
 - **Suggesting or carrying out trades.** The demo and tests use test code.
+
+**`agent-vault close`** has its exact rules and limits in the
+[kit's README](../packages/kit/README.md). The main ones:
+
+- It cannot tell whose wallet the creator is. Check the full source address
+  with a second RPC before typing `close`, and never close a vault whose
+  creator is not your wallet.
+- The refund key needs a little SOL for fees and rent. Anyone who has the key
+  can spend it.
+- A refused transaction is given up only after it expires, so runs can be
+  slow. A bad token that someone sends can stop `close` from ever finishing
+  with success, and so can too many token accounts. It does not see money
+  that arrives after its last check.
+- If RPC nodes disagree about what is final, it stops with an unclear result
+  instead of guessing. Running it again is always the next step.
 
 **Money could be at risk if:**
 
-- **The first transfer comes from an exchange.** If the owner confirms its
-  wallet, the vault could pay the exchange's wallet instead of theirs. Use a
-  wallet whose key only you hold, and not the backup wallet.
+- **The first transfer comes from an exchange, or a wallet the agent can
+  use.** If the owner turns on the vault, it pays that wallet.
 - **The owner approves a bad trade.** The limits do not cap how much value can
   be lost. Selling limits use what the tokens cost, not what they are worth
   now, so one bad sale can lose more than the limit for one trade.
 - **The older `create_vault` path is used.** Its settings changes make a known
-  theft possible.
+  theft possible. It must never hold real money.
 - **Any other token is sent to the deposit address.** It gets stuck.
-- **The backup wallet's key is stolen before the creator is confirmed.** The
-  thief can start a delayed exit to that wallet. If they also have the vault's
-  settings before it opens, they can take the first transfer. If the creator
-  is also wrong, neither confirming nor rejecting is safe.
-- **The backup wallet's address is false.** Its owner could see the test
-  transfer early and make the test turn green by sending a copy first.
-  Compare the full address.
+- **The refund key is stolen after the vault is on.** The thief can close the
+  vault and stop trading for good, and spend the key's SOL. The money still
+  goes only to the source wallet.
 - **The kit or owner's computer is hacked.** It could show a false deposit
   address. The first transfer could be lost, as could anything sent later to a
-  false address.
+  false address. It could also read the refund key or type `close`.
 - **The agent is hacked.** It can take some value from approved trades.
-- **The page is dishonest.** It can mislead the owner about what they sign.
-- **A refunded deposit address is used again.** Never do this. The kit and
-  helper refuse refunded addresses, but if someone sends the minimum again at
-  just the wrong moment, the helper could still open the vault with the old
-  sender as creator. The kit's check reports this as `stop`.
+- **The page is dishonest.** It can mislead the owner about what they sign,
+  including which wallet they turn on.
 
 **Setup could be blocked or misled if:**
 
-- **Someone sends many tiny transactions.** Over 5,000 before opening can stop
-  the checks from finding the first sender, or fewer if an RPC cannot give
-  block positions. **More than 50,000 in total can block the checks even after
-  opening.** The kit then gives no page links, and the setup page cannot
-  confirm or reject the creator. Before opening, the backup wallet can take
-  the money back. After that, see "Missing tools" above.
+- **Someone sends many tiny transactions.** Over 5,000 before opening (about
+  0.025 SOL in base fees) can stop the checks from finding the first sender,
+  or fewer if an RPC cannot give block positions. **More than 50,000 in total
+  (about 0.25 SOL) can block the checks even after opening.** The kit then
+  gives no page links, and the setup page cannot turn on the vault. **Nothing
+  can take the money back.** `close` and `refund-key` do not read the history,
+  so this cannot block them once the vault is on.
 - **An RPC is dishonest, or does not show a transaction.** The checks rely on
   it. If it is also missing older history, a dishonest kit could hide an
   earlier sender, so check the full creator address.
-- **The helper stops or refuses.** New vaults cannot open until it works again.
-  Before opening, the backup wallet can take the money back. Open vaults do
-  not need the helper.
+- **The helper stops or refuses.** New vaults cannot open until it works again,
+  and the money waits at the deposit address. Open vaults do not need the
+  helper.
 
 **Also:**
 
 - An RPC address typed into a page is saved in the browser's history as part
   of the page's link. Do not use one that contains a private API key.
-- A page does not remember a backup test after it is reloaded.
 
 ## Before a devnet test
 
-The planned fixes to the setup, recovery advice, connections, program and
-pages are in `707fdec`. Still to do:
+Still to do:
 
-- **Review:** an independent review of the whole project, including `707fdec`.
+- **Review:** an independent review of the whole strict version, from where
+  it left the earlier devnet branch.
 - **Final program file:** check which helper address it contains. Never deploy
   a build that uses the public test key. No file for devnet has been built yet.
+- **The deploy notice:** `solana program deploy` prints a notice about
+  recovering a buffer keypair in the local validator tests, even though they
+  pass. Find out why. Never save a recovery phrase in a log.
+- **The PocketIC warnings:** the passing upgrade test prints ic-cdk panic lines
+  and a timer error ("too many concurrent calls"). They were already there
+  before this version. Find out why, and check the LiteSVM and program build
+  logs for warnings too.
 
 These read-only checks were made on devnet on 2026-12-01. Nothing was
 deployed or sent. Check them again before deploying:
@@ -175,21 +231,22 @@ deployed or sent. Check them again before deploying:
 At least:
 
 - an independent human security review of the code and the whole setup
+- a fix for setups that many transactions can block, before and after
+  opening, tested with hostile traffic
+- a way to recover other tokens sent to the deposit address
 - recovery and moving to a new vault, practised with the helper and page offline
 - a way to check that the deployed program matches this code
-- a way to recover other tokens sent to the deposit address
-- tools for an owner's real backup wallet (refunds, recovery and lock-down),
-  and removing the test-only backup options
-- a tool that moves later deposits into the vault
-- a fix for checks that too many transactions can block after opening
+- a tool that moves later deposits into a running vault
 - removing or disabling the older `create_vault` path
+- when the kit makes the folder for refund keys, it must also write the
+  folder that holds it to disk (it does not yet)
 - a tiny, owner-only trial while updates are still possible, then locking the
   program, helper and pages, with each lock checked in public
 
 ## Still undecided
 
-- Whether the real version needs a backup wallet, and whether deposits from
-  other wallets should be returned
+- Whether deposits from other wallets should be returned
+- Whether the formal proofs must be finished before locking
 - How vault creation will pay for the Internet Computer helper, and who
   receives each contribution. **Decide before locking**
 - Whether proposals should be private
@@ -200,8 +257,9 @@ At least:
 
 ## What is next
 
-- when the owner resumes it: review the whole project together, fix what must
-  be fixed before devnet, then run the devnet test with throwaway keys and free
+- an independent review of the whole strict version, and fixes for what must
+  be fixed before devnet
+- then, if the owner approves, the devnet test with throwaway keys and free
   test SOL
 - prepare the code and docs for the first public release (after devnet)
 

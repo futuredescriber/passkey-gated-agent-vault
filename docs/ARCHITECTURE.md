@@ -18,14 +18,17 @@ withdraw. **The owner approves each trade with a passkey, and the program
 checks that approval itself.**
 
 A vault does not exist until its owner sends SOL to its address. No wallet
-connection is needed. Once the vault opens, its settings cannot change. The
-trading strategy stays outside this project, which is designed to plug into
-any trader. **No adapter for a specific trader exists yet.**
+connection is needed. Once the vault opens, its settings cannot change.
+**The wallet that sent first (the source wallet) is the only wallet the vault
+can ever pay**, and only after the owner's passkey confirms it. There is no
+backup wallet and no refund. The trading strategy stays outside this project,
+which is designed to plug into any trader. **No adapter for a specific trader
+exists yet.**
 
 **Not everything the program supports has a tool yet.** No tool outside the
-tests can start the backup wallet's recovery after opening, move later
-deposits into a vault, or suggest and carry out trades. The demo and tests do
-these with test code. The sections below say where this matters.
+tests can close a vault with the source wallet, move later deposits into a
+vault that is still running, or suggest and carry out trades. The demo and
+tests do these with test code. The sections below say where this matters.
 
 ---
 
@@ -36,12 +39,13 @@ these with test code. The sections below say where this matters.
 | Part | What it does | What it cannot do |
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
-| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, shows the deposit address and checks the vault | Approve trades or withdraw. Its only way to move money is a refund before opening, which works only with a test key file for now. Its `setup` command needs only the agent's public key |
+| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, and `close` uses it to close a confirmed vault | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Helper (script)** (`packages/helper-script`) | A local script that finds who sent first and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
 | **Helper (IC canister)** (`canisters/helper`) | A Rust Internet Computer canister that runs the same shared first-sender rule across multiple HTTPS RPCs and signs only tag-21 `open` transactions for its compiled program id with threshold Ed25519. Tested locally in PocketIC only; not deployed | Sign any instruction other than `open` for its compiled program, spend SOL contributions once locked, or run without cycles above its floor |
-| **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the sender for the owner to confirm or reject, and tests the backup wallet. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing |
+| **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the full source address, and one passkey tap turns the vault on. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet |
 | **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
-| **Backup wallet** | Recovers money, as described below | Approve trades, or choose any other wallet to pay |
+| **Refund key** | A key that the kit makes for each vault. Once the vault is on, it can close it at once, which pays the source wallet | Do anything before the vault is on, choose where money goes, approve, trade or lock down |
+| **Source wallet** | The wallet that sent first. Once the passkey confirms it, it is the only wallet the vault can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
 
 The kit and setup page use exact copies of the same checking code.
 `packages/vault-client` builds instructions and reads vault accounts.
@@ -51,7 +55,7 @@ The kit and setup page use exact copies of the same checking code.
 
 ```mermaid
 sequenceDiagram
-    actor Owner as Owner (phone + wallets)
+    actor Owner as Owner (phone + source wallet)
     participant Page as Setup page
     participant Kit
     participant Helper
@@ -59,20 +63,18 @@ sequenceDiagram
 
     Owner->>Page: 1. Make a passkey
     Page-->>Owner: Public passkey code
-    Owner->>Kit: 2. Passkey code, agent's public key, backup address
-    Kit-->>Owner: Deposit address and minimum
-    Owner->>Solana: 3. Send SOL from the main wallet
+    Owner->>Kit: 2. Passkey code and agent's public key
+    Kit-->>Owner: Saves a refund key, then shows the deposit address and minimum
+    Owner->>Solana: 3. Send the minimum from the source wallet
     Kit->>Helper: 4. Settings, once the transfer is final
     Helper->>Solana: Find the first sender, then open the vault
     Kit-->>Owner: 5. Page link containing the settings
     Owner->>Page: Open the link
     Page->>Solana: Check the vault and first sender
-    Page-->>Owner: Full creator and backup addresses
-    Owner->>Page: 6. Confirm or reject with the passkey
-    Page->>Solana: Send the signed decision
-    Page-->>Owner: 7. If confirmed: a random amount for the backup test
-    Owner->>Solana: Send it from the backup wallet
-    Page->>Solana: Check which wallet sent it first
+    Page-->>Owner: Full source address: "Is this the wallet you sent from?"
+    Owner->>Page: 6. "Turn on your vault", with one passkey tap
+    Page->>Solana: Send the signed confirmation
+    Owner->>Kit: 7. refund-key, once the vault is on
 ```
 
 This shows the order of the steps, not every read. The owner runs the kit.
@@ -92,25 +94,27 @@ should use different Solana connections (RPCs).
    sees it after the vault opens. Anyone who learns it could send first.
 3. **The first transfer opens the vault and pays for setup.** It must be one
    ordinary transfer of at least 0.06 SOL, a test amount that can still change.
-   Several smaller transfers do not add up. **Use a wallet whose key only you
-   hold, and not the backup wallet. Never send from an exchange:** if you
-   confirmed its wallet, the vault could pay the exchange's wallet instead of
-   yours. The transfer covers rent, the agent's starting
+   Several smaller transfers do not add up, and there is no refund. **Send only
+   the minimum until the vault is on. Withdrawals only go back to this wallet.
+   Use one you control and have backed up, not an exchange or a wallet the
+   agent can access.** The transfer covers rent, the agent's starting
    fee money, a capped refund to the helper and a fixed contribution to the
    helper's running costs. The rest becomes the vault's first deposit, held as
    wrapped SOL. The limits are in the
    [program's README](../programs/vault/README.md).
-4. **The sender is saved as the creator, but cannot be paid yet.** The program
-   cannot check who sent first. The kit and the page both check it, and the
-   passkey confirms or rejects that exact wallet.
-   **Confirming** makes it a payout wallet and turns the vault on.
-   **Rejecting** starts an exit to the backup wallet, and this is permanent.
-5. **The backup test** turns green only if the first transfer of that exact
-   amount comes from the saved backup wallet. The owner sends it to the
-   address saved from the kit. It proves only that this wallet can send.
+4. **The sender is saved as the creator, but cannot be paid yet.** Until the
+   vault is on, nothing can leave it. The program cannot check who sent first.
+   The kit and the page both check it. **"Turn on your vault"** is one passkey
+   tap that confirms that exact wallet, which then becomes the vault's only
+   payout wallet, for good. **If it is not the wallet you sent from, stop: do
+   not turn on the vault or send more. The money already sent cannot be
+   recovered.** There is no way to reject a wallet.
+5. **The refund key.** The kit made it during setup, and the settings hold
+   only its public address. Once the vault is on, `agent-vault refund-key`
+   shows it. Keep it off the agent's computer.
    **Before adding more money, make sure the kit says `confirmed` with no
-   problems, the page's backup test is green, and both full wallet addresses
-   are right. First read the warning below about later deposits.**
+   problems, and that the full source address is your own wallet. First read
+   the warning below about later deposits.**
 
 ### Trading
 
@@ -132,51 +136,94 @@ based on what those tokens cost. Those rules are in the
 
 ### Getting money out
 
-| When | Owner's passkey | Backup wallet |
+| When | Owner's passkey | Refund key or source wallet |
 |---|---|---|
-| **Before opening** | Not used | Refunds the deposit address to itself. It needs the full settings. Never use a refunded address again |
-| **Open, but the creator is not confirmed** | Confirm (turns the vault on), or reject (exit to the backup) | Starts a delayed exit to itself. Confirming before the delay ends cancels it |
-| **Creator confirmed** | Withdraws to the creator or backup wallet, or starts an exit to either at once. It can also lock the vault down for good | Starts a delayed exit to the creator. It can also lock the vault down **permanently**: no more trading, but withdrawals and exits still work |
+| **Before opening** | Not used | Nothing. Only `open` can move what is at the deposit address |
+| **Open, but not on** | Turns the vault on, which confirms the source wallet | Nothing. **Nothing can leave the vault** |
+| **On (source wallet confirmed)** | Withdraws to the source wallet, or closes the vault to it. It can also lock the vault down for good: no more trading, but withdrawals and closing still work | Closes the vault, which pays only the source wallet |
 
-The delay is set when the vault is made, and is at least 72 hours. After
-confirmation, a passkey cannot cancel the backup wallet's exit, but it can
-start its own exit, which replaces it. **Once an exit takes effect, the vault
-can never trade again.** Anyone can then send its tokens to the exit wallet (a
-"sweep"). The trade limits do not apply to withdrawals or exits.
+Closing is an exit to the source wallet. It takes effect at once, cannot be
+cancelled and has no delay. **Once a vault is closed, it can never trade
+again.** Anyone can then send its tokens to the source wallet (a "sweep").
+`agent-vault close` does all of this with the refund key, and the
+[kit's README](../packages/kit/README.md) has its rules and limits. The trade
+limits do not apply to withdrawals or closing.
 
-**The backup wallet's actions after opening have no tool yet.** The program
-supports its delayed exit and permanent lock-down, but only code such as the
-client library can use them. Until there is a tool, do not count on them if
-the passkey or its page is lost. Refunds before opening work only with a test
-key file, not a real wallet.
+**The refund key** only works once the vault is on, and can then only close
+it. Use a separate one for each vault: anyone who steals a shared key can
+close every confirmed vault that uses it, and anyone can see that those
+vaults share it. It is also a small Solana wallet that pays the closing fees.
+Add only a little SOL, and only when it is needed: anyone with the key can
+spend it, and `close` does not return what is left.
+
+**The source wallet can close a confirmed vault too, but no tool for that is
+built yet.** Only code such as the client library can do it.
 
 **Send SOL only.** Any other token sent to the deposit address gets stuck.
 
 **Later deposits use the same address, but do not enter the vault by
-themselves.** This includes the backup test. After opening, anyone can use
-`sweep_in` to move SOL from there into the vault, and only there. **No owner
-tool does this yet.** Until it happens, that SOL cannot be traded or
-withdrawn, so do not send extra deposits except as a test.
+themselves.** After opening, anyone can use `sweep_in` to move SOL from there
+into the vault, and only there. `agent-vault close` does this when it closes
+the vault, but **no owner tool does it while the vault keeps running.** Until
+it happens, that SOL cannot be traded or withdrawn, so do not send extra
+deposits except as a test.
+
+### Where money can get stuck or be lost
+
+These are accepted for test networks. The owner chose this design knowing
+that deposits can get stuck.
+
+| If this happens | Result |
+|---|---|
+| The helper never opens the vault | The deposit is stuck until a helper that can open it works again |
+| Someone sends the deposit address many transactions | The checks can stop working, and the money is stuck (see "Blocked setups" below) |
+| The passkey is lost before the vault is on | Everything in the vault is stuck |
+| The wrong wallet was saved as the creator (someone else sent first, an exchange was used, or an RPC gave false data) | **Do not turn on the vault.** Everything in it is stuck |
+| The owner turns on the vault with the wrong wallet | That wallet can take everything, now and later |
+| The source wallet is lost after the vault is on | Withdrawals and closing can only pay a wallet the owner cannot use |
+| The source wallet's key is stolen after the vault is on | The thief can take everything |
+
+The program cannot block or cap a transfer to the deposit address. That is
+why setup says to send only the minimum until the vault is on.
+
+**Blocked setups.** Without a backup wallet, nothing can take the money back
+if someone blocks a setup. Anyone who sees the first transfer can find the
+address. They gain nothing, but can trap someone else's money:
+
+- **Before opening,** the checks stop after more than 5,000 transactions,
+  which cost about 0.025 SOL in base fees. A large enough transaction might
+  also be more than the Internet Computer helper can read in one answer.
+  That is not tested.
+- **Before the vault is on,** more than 50,000 transactions (about 0.25 SOL)
+  stop the checks, so the page does not offer "Turn on your vault".
+
+An attacker only needs to watch Solana, not the helper. Today the kit asks
+the helper to open a vault only when `agent-vault status` runs, so an
+attacker who sees the first transfer can act before then. The
+[status page](STATUS.md) lists fixing both limits under "Before real money".
 
 ### What must be trusted
 
 - **The page.** A dishonest page could show one thing and ask the passkey to
-  sign another. The passkey works only at the exact page address where it was
-  made. If that address is lost, so is the use of the passkey. Only
-  the backup wallet's recovery above would be left, and it has no tool yet.
+  sign another, or show a false creator. The passkey works only at the exact
+  page address where it was made. If that address is lost, so is the use of
+  the passkey. If the vault is on, the refund key can still close it.
+  Before that, the money is stuck.
 - **The kit and the owner's computer.** They could show a false deposit
   address. The first transfer could then be lost, as could anything sent later
   to a false address. The owner must check the full creator address on the
-  page. The backup test can catch a false backup address, but someone who sees
-  the test transfer early could fake it by sending a copy first from a false
-  saved backup wallet. **Compare the full backup address too.**
+  page. Software that controls the owner's terminal can read the refund key
+  when `refund-key` shows it, or type `close`.
 - **The helper.** It could report a wrong sender for a new vault, or refuse to
   open one. The kit and the page look for a wrong sender. An open vault does
   not need the helper.
 - **The Solana connections (RPCs).** Each check relies on what its connection
   says. A dishonest one could invent history. The settings link also says how
   far back to check. A dishonest kit and a connection missing older history
-  could hide an earlier sender.
+  could hide an earlier sender. Neither `close` nor `refund-key` can tell whose
+  wallet the creator is: an RPC that lies could show the owner's own address,
+  and closing would still pay the real creator. **Check the full source
+  address with a second RPC before typing `close`.**
 - **The agent.** If hacked, it can take the difference between a fair price and
   the approved minimum, on each approved trade. If the owner also approves a
   bad proposal, such as one shown by a dishonest page, the loss can be much
@@ -196,6 +243,12 @@ after a delay that passkey can add a payout wallet. After another delay, the
 money can be sent there. Opened vaults refuse every settings change. The new
 setup flow never uses `create_vault`, but **this is one reason the program must
 never hold real money.**
+
+An earlier version of opened vaults had a backup wallet. That version was
+never deployed. The kit, pages and helpers refuse its setups with a warning
+not to send again. Never upgrade a program in place while it still has
+backup-wallet vaults, and never upgrade an older helper canister in place to
+this version.
 
 ---
 
@@ -219,6 +272,7 @@ never hold real money.**
   also leave a locked helper unable to spend the contributions it receives.
   **Both must be settled before locking.**
 - **Adapters for other traders.** None exist yet.
+- **Formal proofs.** After the strict version works on devnet, use Lean to prove the payout and first-sender rules. Not started.
 
 Together, these could let it run **without a central operator**. Today it
 depends on whoever runs the helper, hosts the pages and controls program
@@ -240,7 +294,8 @@ before real money.
 | **A small helper** | The owner's wallet sending the setup transaction | An ordinary transfer cannot run the program, so something else must open the vault | New vaults depend on it, but open ones do not |
 | **Passkey confirms the sender** | Trusting the helper's report | A wrong wallet cannot be paid unless the owner confirms it | One more check for the owner |
 | **Settings fixed after opening** | Changing settings after a delay | Removes that way to add passkeys or payout wallets | A change means a new vault and moving the money |
-| **A separate backup wallet, for now** | A recovery phrase made by the page | A fake page could show a working phrase and keep a copy | The owner must look after another wallet. If its key is stolen before confirmation, the money is at risk |
+| **Only the source wallet can be paid** | A backup wallet, or a recovery phrase made by the page | One payout wallet is simpler to check. A fake page could show a working phrase and keep a copy | Money can get stuck before the vault is on. A lost or stolen source wallet means lost money |
+| **Closing at once, with no delay** | A delayed exit that can be cancelled | With one payout wallet, a delay cannot send the money anywhere better | A stolen refund key can stop trading for good, though it cannot choose where the money goes |
 | **Approval for every trade, for now** | Giving the agent permission to trade alone | Each trade needs the owner's decision | It is slower, and there are no automatic stop-losses |
 | **Only vaults and approvals** | A full trading app | Any trader could use its own strategy | It needs an adapter before anyone can use it with their trader |
 
@@ -254,4 +309,4 @@ before real money.
   [helper](../packages/helper-script/README.md) and
   [pages](../apps/approval-page/README.md): how each part works and how to
   test it
-- [First-sender rule](../test-vectors/README.md): shared by the kit, page and helper
+- [First-sender rule](../test-vectors/README.md): shared by the kit, page and both helpers

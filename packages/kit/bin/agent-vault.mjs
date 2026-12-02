@@ -195,7 +195,9 @@ async function checkEarlierSetups(rpc, network) {
 
 /**
  * Saves the refund key, then reads it back and checks that it is this
- * setup's. Never replaces or removes a key file. Its errors are always this
+ * setup's. Never replaces a key file. The only file it removes is one it has
+ * just made and could not finish writing (`writeNew`). A key file that was
+ * written but reads back wrong is left in place. Its errors are always this
  * one: others could show the file's path.
  */
 function saveRefundKey(home, s, { text }) {

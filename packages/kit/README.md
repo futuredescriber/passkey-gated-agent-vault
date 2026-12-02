@@ -40,12 +40,18 @@ back to a test key.
   standard input. `--unattended` skips the questions. It is for tests only:
   it needs `AGENT_VAULT_TEST=1`, `--copy`, and devnet or a local network.
   That variable is not protection against software that already controls
-  your computer. After you type `yes`, `setup` first saves a new refund key
-  in `refund-keys` (0600, in a 0700 folder, never overwritten) and reads it
-  back. If that fails, it saves no setup and shows no address. Then it saves
-  the setup (0600, never overwritten) in two folders, reads both copies back
-  and runs its checks again. If it cannot save them, the key file stays.
-  Only then does it show the deposit address. The setup holds only the
+  your computer. After you type `yes`, `setup` does these in order, and
+  stops at the first that fails:
+  1. checks the earlier setups one last time;
+  2. saves a new refund key in `refund-keys` (0600, in a 0700 folder, never
+     overwritten), reads it back and checks that it is this setup's;
+  3. saves the setup (0600, never overwritten) in two folders and reads both
+     copies back. If this fails, the key file stays;
+  4. reads the setup back from its file and runs the deposit checks again.
+
+  It shows the deposit address only when all four have passed. If any step
+  fails, no address is shown. After step 4 fails, the setup stays saved, and
+  `status` can try again. The setup holds only the
   refund key's public address. Only `refund-key` ever shows the private
   key, and only at your terminal. The kit never prints the path of its
   file. **Withdrawals only go back to the wallet that sends first.** Use one
@@ -88,8 +94,9 @@ back to a test key.
   closed). The key file is read only after that check, and must match the
   setup. The key can only close the vault. It cannot choose where the money
   goes. Keep it off the agent's computer: software that controls your
-  terminal can see what it shows. The vault can only ever pay the wallet
-  shown. If that is not your own wallet, never use the key.
+  terminal can see what it shows, and the key stays in the terminal's
+  scrollback. The vault can only ever pay the wallet shown. If that is not
+  your own wallet, never use the key.
 - **`close`** is only for a confirmed vault. See "Closing a vault" below.
 - **`demo`** runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
@@ -106,12 +113,24 @@ back to a test key.
 
 `close` ends a confirmed vault for good, without its passkey or a helper,
 and moves what it holds to its source wallet (the creator your passkey
-confirmed). It cannot pay any other wallet.
+confirmed). It cannot pay any other wallet. Closing takes effect at once,
+cannot be cancelled and has no delay. The source wallet can also close a
+confirmed vault, but no tool for that is built yet.
 
-**It cannot check whose wallet that is.** Neither `close` nor `refund-key`
-reads transaction history, so nobody can block them by flooding an address.
-`close` shows the full address. If it is not your own wallet, stop, and
-never close the vault: everything would go to that wallet.
+**It cannot check whose wallet that is.** `close` shows the full address
+that its RPC reports. An RPC that lies could show your own address, and
+closing would still pay the real creator. **Check the full source address
+with a second RPC before you type `close`.** If it is not your own wallet,
+stop, and never close the vault: everything would go to that wallet.
+
+Neither `close` nor `refund-key` reads transaction history, so flooding an
+address's transaction history cannot block them. Too many token accounts,
+or bad ones, can still stop `close` from finishing (see "Known limits").
+
+**Use a separate refund key for each vault,** as `setup` does. Anyone who
+steals a shared key can close every confirmed vault that uses it, and anyone
+can see that those vaults share it. The key only works once the vault is
+confirmed, and can then only close it.
 
 ```bash
 node $kit close [--setup FILE] [--key-file FILE]
@@ -124,11 +143,17 @@ node $kit close [--setup FILE] [--key-file FILE]
   even with `--json`. `--confirm-close` skips that question. It is for tests
   only: it needs `AGENT_VAULT_TEST=1`, and devnet or a local network.
 - The refund key's address needs a little test SOL for the network fees
-  (0.000005 SOL for each transaction) and for the rent of new accounts
-  (about 0.002 SOL each). The rent goes into accounts that end up with the
-  source wallet, so it does not come back to the refund key. Before each
-  step, `close` checks that the key can pay for it, at today's rent, and
-  still keep the minimum that Solana requires (or exactly nothing).
+  (a fixed 5,000 lamports, 0.000005 SOL, for each transaction: it does not
+  read the fee from the network) and for the rent of new accounts (about
+  0.002 SOL each). The rent goes into accounts that end up with the source
+  wallet, so it does not come back to the refund key. Before each step,
+  `close` checks that the key can pay for it, at today's rent, and still
+  keep the minimum that Solana requires (or exactly nothing). Add only a
+  little SOL, and only when it is needed: anyone with the key can spend it,
+  and `close` does not return what is left.
+- Dust sent to the deposit address after a run can cost the key about
+  0.002 SOL on the next one, to create the wrapped-SOL account again. That
+  rent reaches the source wallet when the account is swept.
 - After closing the vault, it wraps SOL at the deposit address. Then it
   moves the vault's wrapped SOL (as SOL), its other SOL, the tokens in the
   setup and everything else, in that order. Each account has its own
@@ -149,10 +174,16 @@ node $kit close [--setup FILE] [--key-file FILE]
   reads show still holds money is in `left`, with the reason, even if it
   arrived during the run. `swept` lists the accounts that were moved. The
   vault account keeps its rent.
-- One RPC URL can be many nodes, some behind others. A transaction counts as
-  expired only if its status is missing at or after the slot of a final block
-  that is past its end. If the status stays behind for too long (at least
-  two minutes), the result is unclear.
+- One RPC URL can be many nodes, some behind others. `close` then stops with
+  an unclear result instead of guessing, and running it again is the answer.
+  A transaction counts as expired only if its status is missing at or after
+  the slot of a final block that is past its end. The status answer's slot is
+  a processed slot, so a node on an abandoned fork could still give a false
+  "expired". Even then, money goes only to the source wallet. After 120
+  status answers that are behind the final block (at least two minutes), the
+  result is unclear. Otherwise, it keeps waiting while the block height has
+  not passed the end, or while an up-to-date status has not become final.
+  None of this has been tested with public RPC providers.
 - `NOT CLOSED` (`closed: false`) means that nothing was sent. If the closing
   transaction was sent but the vault does not show as closed, the result is
   unclear, whatever happened to that transaction.
@@ -161,14 +192,22 @@ node $kit close [--setup FILE] [--key-file FILE]
   progress file. It reads the vault first, never closes it twice, and moves
   what is left. An already closed vault needs the same answer.
 
-Known limits: the rent of a new Token-2022 account is worked out for the
-smallest size (170 bytes). If a token needs more than the key has, that
-token is left. If an address has so many token accounts that the RPC cannot
-list them, `close` ends with an error, but only after it has tried the SOL,
-the wrapped SOL and the setup's tokens in their usual (associated) accounts.
-It does not move confidential Token-2022 balances. The last check does not
-include SOL sent to the address of a wrapped-SOL account that no longer
-exists.
+Known limits:
+
+- Runs can be slow, because a refused transaction is only given up once it
+  can no longer land.
+- A bad token that someone sends can stop `close` from ever exiting with 0.
+- The rent of a new Token-2022 account is worked out for the smallest size
+  (170 bytes). If a token needs more than the key has, that token is left.
+- If an address has so many token accounts that the RPC cannot list them,
+  `close` ends with an error, but only after it has tried the SOL, the
+  wrapped SOL and the setup's tokens in their usual (associated) accounts.
+- It does not move confidential Token-2022 balances.
+- The last check does not include SOL sent to the address of a wrapped-SOL
+  account that no longer exists, or money that arrives after that check.
+- Software that controls your terminal can read the key or type `close`.
+- The typed `close` question has been tested only with a simulated network.
+  The tests against a real validator skip it with `--confirm-close`.
 
 ## Before an address is shown
 

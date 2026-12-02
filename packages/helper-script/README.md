@@ -60,9 +60,12 @@ Both answer `{ address, state, reason }`.
 - **After a crash** it carries on from the saved state. The program also
   opens each setup only once.
 - **A damaged state file** stops it from starting and is left unchanged.
-  Starting with a new one is safe only once every RPC's finalized block height
-  is past the last valid block height of anything the old helper signed, and
-  a fresh finalized check shows that the vault still does not exist.
+  Start with a new one only once every RPC's finalized block height is past
+  the last valid block height of anything the old helper signed, and a fresh
+  finalized check shows that the vault still does not exist.
+- **State from the older backup-wallet version** is not moved to this one. A
+  helper will not start with it. If you kept local test state, check your old
+  setups first, then start with a new state file.
 
 | What the RPCs say | How it is used |
 |---|---|
@@ -83,10 +86,11 @@ does not hold up the others.
 Its refund is exactly its network fee (5,000 lamports). It adds no priority
 fee or compute-budget instruction, so on a busy network it may be slow.
 
-**Known limit:** the program cannot see history. If the backup wallet takes
-a refund and someone sends X again after the helper's last check, but before
-its transaction lands, the vault could open with the earlier sender as its
-creator. The kit's check then says `stop`.
+**Known limit:** the program cannot see history, and there is no refund. If
+the helper never opens a vault, or someone floods its deposit address with
+transactions, the money there is stuck (see `docs/STATUS.md`). The helper
+still drops an item whose history shows money leaving the address, although
+before opening nothing but `open` can do that now.
 
 ## Tests
 

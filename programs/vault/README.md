@@ -154,11 +154,14 @@ has anything on-chain until money arrives:
 - the vault, `["vault", setup hash]` (`setupVaultAddress`). It is also the
   vault's `configHash`. Never send money here.
 
-The configuration must have exactly one passkey, one destination (the backup
-wallet, which is also the recovery key, with `singleDestinationOk` set), and
-one strict sleeve whose reserve is wrapped SOL. The proposer and the executor
-must be the same agent key, which cannot be the backup wallet. The salt
-cannot be all zeros, and neither the agent nor the backup can be the helper.
+The configuration must have exactly one passkey, no destination (with
+`singleDestinationOk` set), a refund key (stored in the `recovery` field),
+and one strict sleeve whose reserve is wrapped SOL. The proposer and the
+executor must be the same agent key, which cannot be the refund key. The salt
+cannot be all zeros, and neither the agent nor the refund key can be the
+helper. The recovery delay must still be valid, but nothing on an opened
+vault uses it. A setup from the older version, with the backup wallet as its
+one destination, is refused.
 
 | Constant (`limits.rs`, lamports) | Value | Meaning |
 |---|---|---|
@@ -188,33 +191,38 @@ three. The validator suite sends exactly that.
    contribution. Everything left is wrapped into sleeve 0, and the deposit
    address ends at exactly 0. SOL already at the vault or token-account
    address only lowers the rent it pays. The wallet the helper names is saved
-   as `creatorWallet`, but it is not a destination yet.
+   as `creatorWallet`, but it is not a destination yet. Until it is
+   confirmed, nothing can leave the vault.
 2. **`confirm_creator`** (passkey, tag 24, kind 11) enrols the passkey, adds
-   the creator as the second destination, makes the vault active, and
-   clears any pending recovery exit. **`reject_creator`** (tag 25, kind 12)
-   enrols the passkey and starts an exit to the backup wallet at once, for
-   good. Both sign `payloads.creator({ setupHash, creator })`. Neither works
-   once an exit is in effect. The vault cannot be locked down, by the
-   passkey or the backup wallet, until the creator is confirmed.
-   `activate` does not work on an opened vault.
+   the creator as the vault's only destination, for good, and makes the
+   vault active. It signs `payloads.creator({ setupHash, creator })`. It
+   does not work once an exit or a lock down is in effect, which an
+   unconfirmed vault cannot have. There is no way to reject a creator. The
+   vault cannot be locked down until the creator is confirmed, and then
+   only by the passkey. `activate` does not work on an opened vault.
 3. **`sweep_in`** (anyone, tag 23) wraps everything at the deposit address
    into sleeve 0, in every state. If sweeping an exit closed the token
    account, anyone can create it again first.
+4. **`close_to_source`** (the creator or the refund key, tag 26, no data)
+   starts an exit to the creator at once, for good, on a confirmed vault
+   that is not already exiting, also after a lock down. It takes no
+   destination, and nothing can cancel it. The sweeps then pay only the
+   creator. On an opened vault, `start_recovery_exit` and
+   `recovery_lock_down` are refused, so this is the refund key's only power.
 
-Before the vault opens, **`refund`** (the backup wallet, tag 22) returns
-everything at the deposit address. It reads only the backup key from the
-setup, so it also works for setup bytes that `open` would refuse. **It does
-not cover an address made from a bare configuration**, without the agent fee
-and the salt: anyone could use `create_vault` to make a vault at the matching
-vault address. `refund` would then refuse, `sweep_in` would never work, and
-the money would be stuck. Always run `decodeSetup` on the exact bytes you
-hash before you show or use a deposit address. The program
-cannot see history: it would open a refunded address that received X again.
-Refusing that is the helper's job.
+Tags 22 (`refund`) and 25 (`reject_creator`) and passkey message kind 12
+were removed, and are never used again. **Nothing can take money back from
+a deposit address before `open`.** Money sent to an address whose setup
+`open` refuses, or that the helper never opens, is stuck. That includes an
+address made from a bare configuration, without the agent fee and the salt:
+anyone could use `create_vault` to make a vault at the matching vault
+address, and `sweep_in` would never work. Always run `decodeSetup` on the
+exact bytes you hash before you show or use a deposit address. The program
+cannot see history. Finding the first sender is the helper's job.
 
-The builders are `open`, `refund`, `sweepIn`, `confirmCreator` and
-`rejectCreator` in the client's `instructions`. `open` fits in one
-transaction even with eight listed tokens (sizes in REVIEW_GUIDE.md).
+The builders are `open`, `sweepIn`, `confirmCreator` and `closeToSource` in
+the client's `instructions`. `open` fits in one transaction even with eight
+listed tokens (sizes in REVIEW_GUIDE.md).
 
 ## Using the program
 

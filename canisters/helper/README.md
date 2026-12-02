@@ -35,9 +35,12 @@ There are no admin calls.
   saved into canister state before broadcasting (`sendTransaction`). Until
   every provider reports finalized `blockHeight > lastValidBlockHeight` and the
   vault still does not exist, only those exact signed bytes are re-sent.
-- **Upgrade safety:** `pre_upgrade` and `post_upgrade` persist full state in
+- **Upgrades:** `pre_upgrade` and `post_upgrade` persist full state in
   stable memory and clear transient in-flight locks so `queued`, `sent`, `done`
-  and `parked` items resume cleanly without double-signing.
+  and `parked` items resume without signing twice. State saved by the older
+  backup-wallet version cannot be read by this one: **never upgrade an older
+  canister in place to this version.** No migration code is planned. Setups
+  from that version are refused with the kit's warning.
 - **Abuse & cycles protection:** bad inputs are rejected before RPC outcalls;
   live rent (`getMinimumBalanceForRentExemption`) is verified before queuing;
   calls per minute, per-address cooldown, concurrent checks, queue size (500)
@@ -67,9 +70,11 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
 1. Install the `wasm32-unknown-unknown` target and the pinned PocketIC server
    binary in user space (e.g., `~/.local/bin/pocket-ic`).
 2. Run the pure host tests (all shared `test-vectors/first-sender.json` cases
-   forward and reversed, independent recomputation of Task 1's fixed client
-   vector, and byte-for-byte comparison of `open` instruction and signed
-   transaction bytes against `packages/vault-client` and `packages/kit`):
+   forward and reversed, a fixed setup vector worked out independently,
+   byte-for-byte comparison of `open` instruction and signed transaction bytes
+   against `packages/vault-client` and `packages/kit`, and the same setup and
+   vault checks as the kit). Like every build, they need
+   `AGENT_VAULT_PROGRAM_ID`, and fail without it:
 
    ```bash
    cd canisters/helper

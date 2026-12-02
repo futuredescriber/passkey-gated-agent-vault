@@ -26,8 +26,8 @@ every number again before committing funds or locking a canister.
 
 | Measurement | Value | Notes |
 |---|---|---|
-| Release Wasm size (`wasm32-unknown-unknown`, `opt-level = "z"`, LTO) | `1,632,581` bytes (~1.56 MiB) | Measured from `canisters/helper/scripts/build.sh` |
-| Compiled module SHA-256 (placeholder `VauLtProgram1111...`, 8-char groups) | `5bb26ba7 c53a1f51 d0bdc296 7c9fabee 17a674ad fd47b52c e1b22756 c8b60edf` | Changes whenever code or `AGENT_VAULT_PROGRAM_ID` changes |
+| Release Wasm size (`wasm32-unknown-unknown`, `opt-level = "z"`, LTO) | `1,632,632` bytes (~1.56 MiB) | Measured from `canisters/helper/scripts/build.sh` on the code of `ee8b635` |
+| Compiled module SHA-256 (placeholder `VauLtProgram1111...`, 8-char groups) | `fc974b68 66fc047b 963975ac 789f8a90 63796b6d 931ca478 35164ecf c4caf9b8` | Changes whenever code or `AGENT_VAULT_PROGRAM_ID` changes |
 | Default cycles floor (`LimitsConfig::default().cycles_floor`) | `2T` cycles | Enforced before every outcall and threshold signature while keeping `health()` / `status()` reachable |
 
 Real IC mainnet HTTPS outcall and SOL RPC cycle burns were **not** measured on

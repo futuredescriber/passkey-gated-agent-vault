@@ -33,8 +33,9 @@ cannot check who sent the first transfer. The helper reports it. A helper
 gone wrong can name any creator the list below allows, but that wallet is
 paid nothing until the setup's passkey signs the setup hash and that exact
 wallet. If the owner signs for a wrong wallet, withdrawals can go there. The
-helper can also refuse to open a vault. Before opening, the backup wallet can
-always take the money back.
+helper can also refuse to open a vault. Nothing can take the money back:
+until the creator is confirmed, nothing can leave the deposit address or the
+vault except through `open`'s fixed and capped costs.
 
 | Rule | Enforced in |
 |---|---|
@@ -42,17 +43,17 @@ always take the money back.
 | Each setup opens at most once. Vault accounts are never closed | `open` (`require_not_created`) |
 | The deposit address holds at least `X`, something is left to wrap after the costs, and it ends at exactly 0 | `open` |
 | The associated-token-account program call can charge the deposit address at most the token account's rent shortfall, and every lamport taken must land in sleeve 0's wrapped-SOL account | `open` |
-| The helper gets at most `HELPER_REFUND_CAP + CYCLES_CONTRIBUTION`. It cannot also be the agent (which is paid the agent fee) or the backup | `open`, `check_setup_shape` |
+| The setup has no destination and a refund key (the `recovery` field), which is not the agent | `config.rs::apply_starting_config` (`source_only`), `check_setup_shape` |
+| The helper gets at most `HELPER_REFUND_CAP + CYCLES_CONTRIBUTION`. It cannot also be the agent (which is paid the agent fee) or the refund key | `open`, `check_setup_shape` |
 | The agent gets exactly the setup's agent fee, within its range, at the setup's own agent address | `read_setup`, `open` |
-| The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the backup, the agent or the helper | `open` |
-| The creator is not a destination until confirmed, and cannot be confirmed after a rejection, a lock down or any exit | `decide`, `confirm_creator` |
-| The passkey is enrolled only by deciding about the creator: `activate` refuses | `decide`, `create.rs::activate` |
-| Confirming clears a pending recovery exit. One that is already due is in effect, so confirming is refused | `confirm_creator`, `decide` (`refresh_exit` comes first) |
-| The recovery key (the backup) can name only itself before confirmation, and only the creator after. This also covers switching an exit in effect | `exit.rs::start_recovery_exit` |
-| No passkey can cancel the recovery exit. A passkey's own exit replaces it at once | `exit.rs::cancel_recovery_exit`, `exit` |
-| `refund` works only before opening, only for the setup's backup, which must sign, and fails if there is nothing to send | `refund` |
+| The creator cannot be zero (also the system program), the deposit address, the vault, the sleeve authority, the refund key, the agent or the helper | `open` |
+| Before confirmation the vault has no destination, so nothing can leave it: `withdraw` and `exit` need a destination, sweeps need an exit, and nothing can start one | `confirm_creator`, `exit.rs`, `transfer.rs` |
+| Confirming adds the creator as the only destination. It is refused if an exit or a lock down is somehow in effect | `confirm_creator` (`refresh_exit` comes first) |
+| The passkey is enrolled only by confirming the creator: `activate` refuses | `confirm_creator`, `create.rs::activate` |
+| `close_to_source` works only on a confirmed opened vault that is not exiting, only for the creator or the refund key, which must sign, and always exits to `creator_wallet` | `exit.rs::close_to_source` |
+| The refund key has no other power: `start_recovery_exit` and `recovery_lock_down` give `VaultOpened`. `recovery_cancel_change` has nothing to cancel, because opened vaults have no pending changes | `exit.rs::start_recovery_exit`, `settings.rs` |
 | `sweep_in` can only move the deposit address's SOL into its own vault's sleeve 0, and never inside a swap | `sweep_in`, `swap.rs::require_finish_next` |
-| The vault cannot be locked down until the creator is confirmed, by the recovery key or a passkey. Only `lock` sets `locked_down`, so this covers both instructions and every state, including after a rejection. `decide` still refuses to confirm a locked-down vault, as a backstop | `settings.rs::lock`, `decide` |
+| The vault cannot be locked down until the creator is confirmed. Only `lock` sets `locked_down`, so this covers every state. `confirm_creator` still refuses to confirm a locked-down vault, as a backstop | `settings.rs::lock`, `confirm_creator` |
 | Settings never change: every `start_change` and `apply_change` is refused, whatever the vault's state | `settings.rs` |
 | `create_vault` cannot make a vault at a setup's address. A setup starts with a whole configuration, and the parser refuses the 40 bytes after it | `config.rs::apply_starting_config` (`finish`) |
 
@@ -78,28 +79,21 @@ account out.
 
 **Known limits, please consider them:**
 
-- A thief with only the backup key **before** confirmation can start the
-  recovery exit to the backup wallet, which they control. Starting it uses
-  one counter number, so it can make one signature already in flight fail.
-  It cannot be started again while it is pending, so the owner can sign
-  again. Confirming clears it, and the thief cannot block that with a lock
-  down or any other power of that key. The owner must confirm before the
-  recovery delay ends (at least 72 hours), and must not reject: both the
-  exit in effect and a rejection pay the stolen wallet. If the creator is
-  wrong as well, confirming is not safe either. Before opening, the thief
-  can take the whole deposit with `refund`. After confirmation, they can
-  only start a delayed exit to the creator, lock the vault down, or make
-  signatures in flight fail in the same way.
-- Once an exit is in effect, whether by rejection, the passkey or the backup
-  wallet, the creator cannot be confirmed.
-- The program cannot tell that an address was refunded. If X arrives again,
-  it would let the helper open it, and it counts the balance, not a single
-  transfer. The first-sender rule and refusing refunded addresses are the
-  helper's job.
+- **Money can get stuck.** There is no refund and no way to reject a
+  creator. If the helper never opens a vault, the passkey is lost before
+  confirmation, or the creator is wrong, what was sent stays where it is.
+- A thief with only the refund key can do nothing before confirmation.
+  After it, they can close the vault at once and for good, which stops
+  trading. The money still goes only to the creator.
+- `wrap_sol` can still move stray SOL at the sleeve address into the
+  sleeve's own wrapped-SOL account before confirmation. Nothing leaves the
+  vault.
+- The program counts the deposit address's balance, not a single transfer,
+  and cannot see history. The first-sender rule is the helper's job.
 - A setup that keeps the shape rules can still break another configuration
   rule, such as a delay out of range or a cap above the ceiling. The client
   does not check those when it encodes a setup. `open` refuses it, and its
-  deposit can only be refunded.
+  deposit is stuck.
 
 ## What the program promises
 
@@ -109,7 +103,7 @@ secp256r1 precompile and token programs), `unit-tests/` (host), `test/validator/
 and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 
 1. **Destinations.** Tokens leave a vault only in two ways: to a destination the owner's passkey enrolled, or as the input of a swap the owner's passkey approved. A new destination takes effect only after the vault's delay.
-   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/transfer.rs::execute_move` (between two sleeves of the same vault), and `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination). An opened vault's two destinations are the backup wallet, from its setup, and the creator, added by `confirm_creator`. Other destinations are added only by `ix/settings.rs::apply` after `start_change` and the delay (`config.rs::add_destination`).
+   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/transfer.rs::execute_move` (between two sleeves of the same vault), and `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination). An opened vault's only destination is the creator, added by `confirm_creator`. Other destinations are added only by `ix/settings.rs::apply` after `start_change` and the delay (`config.rs::add_destination`).
    - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `settings.test.mjs` "[P1][P2] a new passkey or destination…"; `attack.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination).
 
 2. **Approval.** Every swap was approved by an enrolled passkey, for that exact proposal, on that passkey's enrolled page address. The first passkeys are the ones the starting configuration names (by hashes of page address and key), each enrolled only by its own signature over the configuration's hash (`activate`); any later passkey takes effect only after the delay. Which keys the configuration names is whatever the setup page wrote: the owner checks that (setup procedure below), the program cannot.
@@ -258,12 +252,13 @@ deployment that reuses a program id across networks, reopens the replay.
 
 | Pending thing | Passkey (any enrolled) | Recovery key | Proposer | Anyone |
 |---|---|---|---|---|
-| Deposit before opening (opened vaults only) | no (not enrolled yet) | yes (`refund` to backup wallet) | no | helper only (`open`, once deposit `>= X`) |
-| Creator decision (unconfirmed opened vault) | setup's passkey (`confirm_creator` activates and cancels pending recovery exit; `reject_creator` starts immediate exit to backup) | no (may only start delayed recovery exit to itself; lock down refused) | no | no |
+| Deposit before opening (opened vaults only) | no (not enrolled yet) | no | no | helper only (`open`, once deposit `>= X`) |
+| Unconfirmed opened vault | setup's passkey (`confirm_creator` enrols it and activates the vault; there is no reject) | no | no | no |
+| Confirmed opened vault | `exit` to the creator at once | `close_to_source` at once (the creator can too); nothing can cancel it | no | no |
 | Settings change (`create_vault` only; opened vaults refuse all changes) | yes (`cancel_change`) | yes, except a change that replaces or removes the recovery key itself (`recovery_cancel_change`) | no | no |
-| All settings changes and the proposal (lock down, for good; an opened vault refuses both until its creator is confirmed) | yes (`lock_down`) | yes (`recovery_lock_down`) | no | no |
-| Recovery exit (`create_vault`: cannot start before a passkey activates; opened vault: before confirmation pays backup only, after confirmation pays creator only) | `create_vault`: cancel (`cancel_recovery_exit`, only passkey enrolled before it started) or replace (`exit`); opened vault: before confirmation `confirm_creator` cancels it (and `reject_creator` replaces it with an immediate exit to backup), after confirmation no passkey cancel (only replace via `exit`) | no | no | no |
-| Recovery switch of an exit in effect (`start_recovery_exit` while exiting; opened vault after confirmation: only to creator) | `create_vault`: cancel or replace (`exit`); opened vault: no passkey cancel, replace via `exit` | no | no | no |
+| All settings changes and the proposal (lock down, for good; an opened vault refuses it until its creator is confirmed) | yes (`lock_down`) | `create_vault` only (`recovery_lock_down`) | no | no |
+| Recovery exit (`create_vault` only: cannot start before a passkey activates) | cancel (`cancel_recovery_exit`, only passkey enrolled before it started) or replace (`exit`) | no | no | no |
+| Recovery switch of an exit in effect (`create_vault` only: `start_recovery_exit` while exiting) | cancel or replace (`exit`) | no | no | no |
 | Proposal | via lock down, and `exit` clears it | via lock down | yes (`cancel_proposal`) | it expires |
 | Exit in effect | no (a passkey may switch it to another enrolled destination at once) | no (it may schedule a delayed switch, above) | no | no |
 | Lock down in effect | no | no | no | no |
@@ -291,20 +286,21 @@ instead cancel it with `cancel_change` (`test/rereview2.test.mjs` [R2-9]).
 
 ### A thief holding only the recovery key
 
+For an opened vault, the recovery key is the refund key. Before
+confirmation it can do nothing. After it, it can only call
+`close_to_source`: the vault closes at once and for good, and the sweeps
+pay only the confirmed creator. The table covers `create_vault` vaults.
+
 | The thief can | Effect | The owner's answer |
 |---|---|---|
-| refund before opening (opened vaults, if they also have `S`) | takes the entire deposit at the deposit address to the backup wallet | never reuse a compromised backup wallet; keep `S` private before opening |
-| start a recovery exit before confirmation (opened vaults) | pays the backup wallet (which the thief controls) after the recovery delay; uses one action-counter number; cannot lock down | confirm the creator before the delay ends (cancels the exit); do NOT reject (rejecting also pays the backup) |
-| start a recovery exit, or during an exit a switch (`create_vault`, or opened vaults after confirmation) | `create_vault`: only to an enrolled destination after the delay; opened vault after confirmation: only to the confirmed creator | `create_vault`: any passkey enrolled before it cancels it; opened vault: passkey can start/switch exit at once (cannot cancel, but it only pays the creator) |
-| cancel the owner's settings changes (`create_vault` only) | blocks new passkeys, destinations, roles, caps, sleeves | the owner's replacement of the recovery key cannot be cancelled by it: it applies after the delay and the stolen key is dead |
-| lock down (`create_vault`, or opened vaults after confirmation) | permanent: no trading or changes; also cancels the pending replacement of the key | exit (withdraw and exit keep working) |
+| start a recovery exit, or during an exit a switch | only to an enrolled destination after the delay | any passkey enrolled before it cancels it |
+| cancel the owner's settings changes | blocks new passkeys, destinations, roles, caps, sleeves | the owner's replacement of the recovery key cannot be cancelled by it: it applies after the delay and the stolen key is dead |
+| lock down | permanent: no trading or changes; also cancels the pending replacement of the key | exit (withdraw and exit keep working) |
 | move funds anywhere else | impossible | — |
 
-Worst case: for `create_vault` or a confirmed opened vault, a forced lock down,
-after which the owner exits and creates a new vault (no funds leave except to
-the owner's destinations). Before confirmation on an opened vault, a thief
-holding the backup key can take the initial deposit unless the owner confirms
-before the recovery delay ends (see "Known limits" above).
+Worst case: for `create_vault`, a forced lock down, after which the owner
+exits and creates a new vault. For a confirmed opened vault, a forced close.
+In both, no funds leave except to the owner's destinations.
 
 ### Design flaw found during the build (now covered)
 
@@ -404,18 +400,21 @@ instruction: it stays well below the default 200,000-unit limit.
 
 | `open` | Bytes |
 |---|---|
-| 1 listed token, recent blockhash | 885 |
-| 1 listed token, durable nonce | 959 |
-| 8 listed tokens, recent blockhash | 1,109 |
-| 8 listed tokens, durable nonce | 1,183 |
-| 8 listed tokens, durable nonce, compute-unit price | 1,227 |
+| 1 listed token, recent blockhash | 853 |
+| 1 listed token, durable nonce | 927 |
+| 8 listed tokens, recent blockhash | 1,077 |
+| 8 listed tokens, durable nonce | 1,151 |
+| 8 listed tokens, durable nonce, compute-unit price | 1,195 |
 
-The highest use seen in any run so far was 60,233 compute units, against
-the default limit of 200,000. That is an observation, not a proven maximum:
-it changes with how many bumps each derived address needs.
+These are from `test/results/measurements.json`, measured at `ed59f96`. The
+highest use in that run was 58,590 compute units, against the default limit
+of 200,000. An earlier run saw 60,233. That is an observation, not a proven
+maximum: it changes with how many bumps each derived address needs.
 
-Eight tokens with a durable nonce have room for a compute-unit price, but
-not for a compute-unit limit as well (1,235 bytes).
+Eight tokens with a durable nonce have room for a compute-unit price and a
+compute-unit limit as well (1,203 bytes, measured once outside
+`measure.mjs`). `close_to_source` is 302 bytes and 1,956 compute units with a
+separate fee payer.
 
 | Configuration | Creation |
 |---|---|

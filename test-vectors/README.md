@@ -1,9 +1,12 @@
 # Shared test cases: who sent the first transfer?
 
 Every implementation of the first-sender rule must pass every case in
-`first-sender.json`. Today that is `packages/kit/src/first-sender.js`. All
-the transactions are made up. Addresses and signatures are placeholders with
-the right length (32 and 64 bytes).
+`first-sender.json`. Today there are two: `packages/kit/src/first-sender.js`
+(the script helper uses it, and the setup page carries an exact copy in
+`apps/approval-page/setup/kit/`) and the Internet Computer helper's Rust
+version, `canisters/helper/src/first_sender.rs`. All three run these cases
+in their tests. All the transactions are made up. Addresses and signatures
+are placeholders with the right length (32 and 64 bytes).
 
 ## The file
 
@@ -68,9 +71,12 @@ four bytes of their data.
 
    Then drop the failed transactions.
 2. **Refunded** means that money left the deposit address, whichever
-   instruction moved it. An instruction that only lists the address proves
-   nothing: anyone can list it, and some System instructions then succeed
-   without its signature. Look at every System instruction, top-level and
+   instruction moved it. The program no longer has a refund, and before
+   opening nothing but `open` can move money from a deposit address. The
+   rule still checks this, in case the data is wrong or that ever changes.
+   An instruction that only lists the address proves nothing: anyone can
+   list it, and some System instructions then succeed without its
+   signature. Look at every System instruction, top-level and
    inner, that lists the address:
    - **Number:** if it is not in the table below, or the data is too short to
      have one, the result is `unknown`.
@@ -151,7 +157,8 @@ four bytes of their data.
 - **A transfer whose source did not sign** cannot succeed on Solana. Seeing
   one means the data is wrong, so the result is `unknown`.
 - **The rule can name an address that can never be a creator**, such as the
-  backup wallet. `open` would refuse it, so the caller must check for this.
+  refund key or the agent. `open` would refuse it, so the caller must check
+  for this.
   The rule never moves on to the next sender.
 - **Transactions that share a slot with the opening** count if they come
   before it in the block. A transfer inside the opening transaction itself is
