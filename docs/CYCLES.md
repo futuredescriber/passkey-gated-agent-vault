@@ -1,7 +1,8 @@
 # Cycles and helper funding
 
 Last checked against primary sources: **2026-12-01**. **Pre-release design
-notes; nothing here is deployed, and no conversion code is built.** Prices,
+notes; nothing here is deployed. The only conversion code is a local
+prototype, the Fueler (Option C below).** Prices,
 exchange rates, subnet parameters and pool liquidity change over time—check
 every number again before committing funds or locking a canister.
 
@@ -19,7 +20,8 @@ every number again before committing funds or locking a canister.
   (such as an operator wallet or a separate upgradeable converter) instead of
   the helper's signing address. The devnet build is unchanged until that is
   decided.
-- **No conversion code and no fee on trades** are built. Trades never invoke
+- **No fee on trades** is built, and no conversion code apart from the
+  Fueler prototype (Option C). Trades never invoke
   the helper, so taxing trades is unnecessary and would add on-chain complexity.
 
 ## Measured local numbers (`canisters/helper`, 2026-12-01)
@@ -92,7 +94,7 @@ conversion/fee overhead):
 Real devnet/mainnet openings and retries must be measured before choosing the
 final `CYCLES_CONTRIBUTION`.
 
-## Options for SOL -> cycles (not built)
+## Options for SOL -> cycles (none deployed)
 
 No direct, canonical SOL-to-cycles or ckSOL-to-cycles protocol service was
 found on the Internet Computer as of 2026-12-01. The Cycles Minting Canister
@@ -132,6 +134,20 @@ External systems involved if ever automated:
   minter, DEX contract or fee rules could permanently break funding. Any future
   converter must therefore be a **separate, upgradeable canister** with zero
   signing authority over vaults.
+
+### Option C: The Fueler (a prototype, not deployed)
+
+A third way is built as a local prototype in `canisters/fueler`: a separate,
+upgradeable canister that controls a Solana "tip jar" address and sells the
+SOL there for cycles in a Dutch auction, with a floor from the Exchange Rate
+Canister. Keepers bring the cycles and earn a small discount, so there is no
+swap, bridge or liquidity pool. It has no power over vaults. It is
+unaudited, tested only in PocketIC and LiteSVM with mocked outside
+canisters, and nothing about real costs or keeper interest is known. Sending
+the contribution to the tip jar is separate work (the fee recipient branch),
+and that route is undecided. See the
+[Fueler README](../canisters/fueler/README.md) for how it works, its limits
+and what is unproven.
 
 ## Must be tested and decided before locking
 

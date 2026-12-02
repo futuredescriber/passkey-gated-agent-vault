@@ -3,8 +3,49 @@
 An Internet Computer canister that sells the SOL in its tip jar for cycles,
 in a Dutch auction with a floor set by the Exchange Rate Canister.
 
-**Pre-release prototype, not audited. Tested locally in PocketIC only.**
-Nothing here is deployed.
+**An unaudited prototype.** It has been tested only locally, in PocketIC
+(the canister, with mocked outside canisters) and LiteSVM (its transaction
+bytes). Nothing here is deployed, and it must not hold real money.
+
+## What it is and isn't
+
+- **What it is:** a separate canister that controls one Solana address, the
+  tip jar. When the tip jar holds enough SOL, it offers a lot of that SOL
+  for cycles, at a price that starts at the Exchange Rate Canister's fair
+  price and falls slowly towards a floor. Anyone (a "keeper") can buy a lot
+  by paying cycles, and names the Solana address the SOL goes to. The Fueler
+  then shares the cycles it has above its reserve with other canisters (the
+  passkey page and the helper, in that order) and keeps the rest.
+- **What it isn't:**
+  - It has no power over vaults. It signs only two kinds of System Program
+    message, both from its own keys: creating its nonce account, and
+    `AdvanceNonceAccount` followed by one `Transfer` from the tip jar. There
+    is no general signing call.
+  - It has no admin calls. Only installation and upgrade settings change
+    anything.
+  - It isn't a keeper. No keeper bot is built, and nothing here buys lots.
+  - It isn't connected to the vault yet. How the vault's contribution
+    reaches the tip jar is separate work, and undecided (see
+    [Cycles](../../docs/CYCLES.md)).
+
+## What's unproven
+
+Every test uses mocks of the outside canisters (`tests/mocks/`). None of
+these has been checked against the real thing:
+
+- **The SOL RPC canister's real behaviour:** its request and reply types
+  were written from its public interface, never called. A mismatch could
+  make calls fail, or hold a payout early.
+- **The Exchange Rate Canister's symbols:** the Fueler asks for `SOL`
+  (cryptocurrency) against `XDR` (fiat). Whether the real canister answers
+  that pair, with enough sources, is unchecked.
+- **The Cycles Ledger's replies:** the mock follows the order of the public
+  source (dfinity/cycles-ledger at commit `11c6deb`: duplicate check, then
+  allowance, then balance, then the burn), but the Fueler has never run
+  against the real ledger.
+- **Keeper interest:** whether anyone buys lots at a discount of at most 4%
+  (the default).
+- **Costs:** no cycle or SOL costs were measured on a real network.
 
 ## Interface (`fueler.did`)
 
@@ -20,6 +61,69 @@ The key name can't change on upgrade.
 | `lots(from, limit)` | query | Lots by id, at most 100 at a time, with each sale's payout and its signed attempts |
 | `buy(lot_id, destination, max_cycles)` | update | Pays with attached cycles: exactly the price is accepted, and the rest goes back |
 | `buy_with_cycles_ledger(lot_id, destination, max_cycles)` | update | Pays with `withdraw_from` on the Cycles Ledger, after the buyer's approval |
+
+## The price and floor
+
+- A lot is the tip jar's balance above `sol_reserve_lamports`, from
+  `min_lot_lamports` up to `max_lot_lamports`. One lot is open at a time,
+  and none opens while a sold lot is unpaid.
+- **Fair price:** cycles per SOL from the Exchange Rate Canister's SOL/XDR
+  rate (1T cycles = 1 XDR). The rate must be at most `rate_max_age_secs`
+  old and have at least `min_rate_sources` sources for each asset. An open
+  lot gets a new rate every `rate_refresh_secs`.
+- **Price:** `fair × (1 − discount(t))`, where
+  `discount(t) = max_discount × (1 − e^(−t/τ))` and `t` is the time since
+  the lot opened. It is worked out in whole-number maths and rounded up to
+  whole cycles. It starts at the fair price and only falls.
+- **Floor:** `fair × (1 − max_discount)`, from the newest saved rate. The
+  price never goes below it. `max_discount_bps` defaults to 400 (4%), and
+  the settings refuse more than 2,000 (20%).
+- Both ways to buy refuse if the saved rate is too old, so nothing sells at
+  the floor of an old rate. A lot nobody buys expires after `lot_ttl_secs`
+  and is offered again at a fresh rate, under a new lot number.
+
+## Buying
+
+Both ways check the lot and the price, and reserve or sell the lot, before
+the first `await`, so two buyers can never both get one lot. The amount
+comes from the lot, never from the caller. `destination` must be an
+Ed25519 curve point, and can't be the tip jar, the nonce account, or a
+built-in program or sysvar address.
+
+1. **`buy`, with cycles attached:** in one message, the Fueler checks that
+   the price is no more than `max_cycles` and no more than the attached
+   cycles, accepts exactly the price, and records the lot as sold to
+   `destination`. The rest of the attached cycles go back. A refusal accepts
+   nothing.
+2. **`buy_with_cycles_ledger`,** after the buyer has approved the Fueler on
+   the Cycles Ledger: the lot is reserved to the caller, and the request
+   (the amount, and a `created_at_time` the Fueler sets itself) is saved
+   before `withdraw_from` is called.
+   - `Ok`: sold.
+   - A definite error: the reservation is released.
+   - No answer (for example, a lost reply): the buyer gets `Pending`, the
+     lot stays reserved, and the identical request is sent again on later
+     ticks, within the ledger's 24-hour window.
+   - **A retry that gets `Duplicate` holds the lot** (`Stuck`). `Duplicate`
+     isn't proof of payment: the real ledger records the request before it
+     deposits, so a first request that was refunded after a failed deposit
+     also gives `Duplicate`. So do `TooOld` and `CreatedInFuture` on a
+     retry. See "Held lots" below.
+
+## The durable nonce
+
+Payouts use a durable nonce, so a signed payout stays valid until it is
+used, and retrying it can never pay twice.
+
+- The nonce account belongs to the `["nonce"]` key, with the tip jar as its
+  authority. It is created once, when the tip jar can pay its rent.
+- Every payout starts with `AdvanceNonceAccount` and uses the nonce's
+  current value as its blockhash. The Fueler signs at most one payout for
+  each nonce value, and saves the signed bytes before sending them.
+- Only the Fueler's own transactions can advance its nonce. If the nonce
+  has moved and the payout's status is a finalized failure, that attempt
+  failed and used the nonce, so the next attempt is signed with the new
+  value. The timer below has the details.
 
 ## What the timer does
 
@@ -154,6 +258,48 @@ Fix these before real money:
   bytes are checked in LiteSVM (`vectors/`). A mismatch could make calls
   fail, or hold a payout early.
 
+## Settings
+
+`Settings` is the install argument; an upgrade takes `opt Settings`, where
+`null` keeps the current ones. `key_name` can't change on upgrade, since the
+addresses come from it. Settings that would sell below a sane floor or stall
+the canister are refused (`Settings::into_config` in `src/state.rs`).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `key_name` | none (required) | The threshold Ed25519 key |
+| `cluster` | none (required) | `Mainnet`, `Devnet` or `Testnet`, passed to the SOL RPC canister |
+| `sol_rpc` | `tghme-zyaaa-aaaar-qarca-cai` | The SOL RPC canister |
+| `xrc` | `uf6dk-hyaaa-aaaaq-qaaaq-cai` | The Exchange Rate Canister |
+| `cycles_ledger` | `um5iw-rqaaa-aaaaq-qaaba-cai` | The Cycles Ledger |
+| `recipients` | none (required; may be empty) | Up to 8 canisters, in order (the passkey page, the helper, then the Fueler), each with its cap for one round |
+
+`limits` (all or none; `null` gives these defaults):
+
+| Limit | Default | Meaning |
+|---|---|---|
+| `min_lot_lamports` | 500,000,000 (0.5 SOL) | Smallest lot |
+| `max_lot_lamports` | 2,000,000,000 (2 SOL) | Largest lot |
+| `lot_ttl_secs` | 86,400 (24 h) | An unsold lot expires after this |
+| `sol_reserve_lamports` | 5,000,000 | Kept in the tip jar for its rent minimum and payout fees; must cover the rent minimum plus `payout_attempts` fees |
+| `max_discount_bps` | 400 (4%) | The deepest discount; at most 2,000 (20%) |
+| `tau_secs` | 21,600 (6 h) | How fast the discount grows |
+| `rate_refresh_secs` | 300 | A new rate for an open lot |
+| `rate_max_age_secs` | 600 | Oldest rate a sale accepts; at least `rate_refresh_secs` |
+| `min_rate_sources` | 3 | Sources needed for each asset |
+| `cycles_reserve` | 3T | Never shared; at least `cycles_floor` |
+| `cycles_floor` | 1T | Below it, no new outside calls |
+| `calls_per_minute` | 30 | Update calls for each caller |
+| `ledger_check_after_secs` | 300 | A Cycles Ledger reservation older than this is reported (never released by time) |
+| `payout_attempts` | 3 | Signed attempts before a payout is held |
+| `tick_secs` | 60 | The timer |
+| `idle_poll_secs` | 600 | Balance reads with no lot open |
+| `share_interval_secs` | 3,600 | A round of cycle sharing |
+
+Fixed in code, not settings: the 30-sends hold, the rent and fee constants,
+the 1B cycles kept for each `deposit_cycles` call, and the 5-minute resend
+window of the setup transaction.
+
 ## State versions
 
 The saved state has a version (`STATE_VERSION`, now 2). Version 2 added
@@ -168,6 +314,18 @@ The wasm is over 2 MiB, the limit of one install message. `scripts/build.sh`
 also writes `agent_vault_fueler_canister.wasm.gz` (about 0.45 MB), which the
 IC unpacks on install, and `…wasm.sha256`, the module hash a chunked install
 needs. The PocketIC tests install it both ways.
+
+Measured on 2026-12-02 with `scripts/build.sh`, on the canister code of
+`c51027c` (the commit that recorded it changed only documents and one test
+comment):
+
+| | |
+|---|---|
+| Release wasm | 2,197,902 bytes |
+| SHA-256 | `a032c516 f63c867b e1824812 d53dcf62 80fa5711 08976e9b 5ea6cd12 16b5df7e` |
+| Gzipped (`gzip -9 -n`) | 442,535 bytes |
+
+The hash changes with any change to the code or its dependencies.
 
 ## Build and test
 

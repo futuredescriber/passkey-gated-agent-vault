@@ -15,6 +15,7 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Fixes planned before a devnet test | Done in `707fdec`, and covered by the whole-branch AI review |
 | Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
 | AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Two of them are under "Before a devnet test" below |
+| Fueler canister prototype (`canisters/fueler`): sells the tip jar's SOL for cycles and shares them | Built locally on this branch and tested only in PocketIC and LiteSVM, with mocked outside canisters. Each of its build tasks had an independent AI review, and the important problems found were fixed and checked again. A review of the whole branch has not been done yet. Unaudited and **not deployed**. Where it is meant to go is in [Architecture](ARCHITECTURE.md#2-where-it-is-meant-to-go-not-built); its limits and what is unproven are in its [README](../canisters/fueler/README.md) |
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
@@ -44,12 +45,19 @@ later commit can change them, so run the tests again before relying on them.
 | The main flows on a local validator | 3 passed | `ee8b635` |
 | Rust unit tests | 35 passed | `ee8b635` |
 | Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `ee8b635` |
+| Fueler pure Rust tests (transaction bytes, price, rates, addresses, settings) | 23 of 23 | `c51027c` |
+| Fueler in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mock SOL RPC, Exchange Rate Canister and Cycles Ledger canisters), `--test-threads=1` | 39 of 39, in 383 s. The wasm is 2,197,902 bytes; its hash is in the README | `c51027c` |
+| Fueler transaction bytes against `@solana/kit` and the System Program in LiteSVM (`canisters/fueler/vectors`) | 6 of 6 | `c51027c` |
 
 `7ee825d` changed the kit, the pages, the shared setup cases and documents,
 but not the program or the Internet Computer helper, so the program and
 canister suites were not run again. They last ran on `ee8b635`, whose
 program and canister code is the same. The commit that added these results
 changed only this file.
+
+The Fueler results were run on the files of the commit that recorded
+them, whose canister code is that of `c51027c`: it changed only documents
+and one test comment.
 
 Tests that failed once and passed when run again, with no file changed:
 
@@ -107,6 +115,9 @@ end-to-end tests.**
   outcalls / subnet consensus, the IC SOL RPC canister, and real cycle spending
   (PocketIC tests ran with real local threshold Ed25519 signing and mocked HTTP
   outcalls)
+- The Fueler against the real SOL RPC canister, Exchange Rate Canister
+  (including its SOL and XDR symbols) or Cycles Ledger, any real cost, and
+  whether keepers would buy (see its [README](../canisters/fueler/README.md))
 - Real exchange routes since the new setup code was added
 - The typed `close` question together with the real program. The tests
   against a real validator skip it with `--confirm-close`, and the question
@@ -265,6 +276,7 @@ At least:
 - Whether the formal proofs must be finished before locking
 - How vault creation will pay for the Internet Computer helper, and who
   receives each contribution. **Decide before locking**
+- Whether the Fueler is used, and the route from vaults to its tip jar
 - Whether proposals should be private
 - How larger approvals could be checked separately from the page. **Decide
   before larger amounts**, and decide before locking if the program must

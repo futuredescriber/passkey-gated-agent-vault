@@ -274,6 +274,20 @@ or an older helper canister, to this version is not supported.
   is no automatic way to pay for them yet. The current helper address would
   also leave a locked helper unable to spend the contributions it receives.
   **Both must be settled before locking.**
+- **A Fueler canister that turns SOL into cycles.** A prototype is built in
+  `canisters/fueler`, tested locally only (PocketIC and LiteSVM, with
+  mocked outside canisters), unaudited and not deployed. It controls a
+  Solana "tip jar" address and sells the SOL there for cycles in a Dutch
+  auction with a floor from the Exchange Rate Canister, so that anyone who
+  brings cycles (a keeper) earns a small discount and nobody has to run a
+  converter. It then shares the cycles with the passkey page and helper
+  canisters. It cannot sign anything for vaults. How the pieces would
+  connect: the vault's contribution and tips go to the tip jar, and the
+  Fueler sells the tip jar's SOL for cycles. Sending the contribution to a
+  separate cycles recipient instead of the helper's address is separate
+  work (the fee recipient branch), not part of this branch, and **the
+  route from vaults to the tip jar is still undecided.** See the
+  [Fueler README](../canisters/fueler/README.md).
 - **Adapters for other traders.** None exist yet.
 - **Formal proofs.** After the strict version works on devnet, use Lean to prove the payout and first-sender rules. Not started.
   Proofs could not show that RPC data is true, that the first sender is the

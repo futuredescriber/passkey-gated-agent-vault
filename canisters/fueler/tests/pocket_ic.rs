@@ -1870,8 +1870,6 @@ fn a_missing_or_refusing_recipient_does_not_block_the_others() {
 
 // ------------------------------------------------------------- installation
 
-/// The wasm is over the 2 MiB limit of one install message. Both ways
-/// around it work: the gzipped copy, and a chunked install.
 /// An upgrade that skips `pre_upgrade` finds only the tombstone the last
 /// `post_upgrade` left, and is refused: the state of an earlier upgrade can
 /// never come back (with it, a paid lot could be signed again).
@@ -1945,6 +1943,8 @@ fn an_upgrade_that_skips_pre_upgrade_is_refused_and_normal_upgrades_still_work()
     assert!(matches!(env.finish_payout(lot3), PayoutStatus::Paid { .. }));
 }
 
+/// The wasm is over the 2 MiB limit of one install message. Both ways
+/// around it work: the gzipped copy, and a chunked install.
 #[test]
 fn the_wasm_installs_gzipped_and_in_chunks() {
     const LIMIT: usize = 2 * 1024 * 1024;
