@@ -256,10 +256,22 @@ test('all 8 listed tokens can be held at once', async () => {
   };
   const start = fixed();
   assert.deepEqual(start, { tokens, opened: true, creator: ctx.creator.address, confirmed: true });
-  // What lies after the sleeve's last position slot: the unused sleeves, then the rest of the account.
-  const after = V.OFFSETS.vault.sleeves + V.SIZES.sleeve;
-  const tail = () => Uint8Array.from(env.account(ctx.vault).data).slice(after, V.OFFSETS.vault.proposal);
-  const tailBefore = tail();
+  // The sleeve's last position slot ends where the proposal starts: there is
+  // no gap. What follows it (the proposal, the swap state and the reserve
+  // windows) must hold exactly what each trade leaves there.
+  assert.equal(V.OFFSETS.vault.sleeves + V.SIZES.sleeve, V.OFFSETS.vault.proposal);
+  const wsolWindow = V.RESERVE_ORDER.indexOf(V.WSOL_MINT);
+  const afterSleeve = (seq, spent) => {
+    const v = env.vault(ctx.vault);
+    const w = v.reserveWindows[wsolWindow];
+    const hour = BigInt(Math.floor(env.now() / 3600));
+    const bucket = Number(hour % BigInt(V.WINDOW_BUCKETS));
+    assert.deepEqual([v.proposal.state, v.proposal.seq, v.swap.open], [V.PROPOSAL_STATE.none, seq, false], 'the proposal and swap after the sleeve');
+    assert.deepEqual([w.hour, w.spent[bucket], w.spent.reduce((a, b) => a + b, 0n)], [hour, spent, spent], 'the reserve window after the sleeve');
+    assert.deepEqual(w.spent.filter((_, b) => b !== bucket), new Array(V.WINDOW_BUCKETS - 1).fill(0n));
+  };
+  const seq0 = env.vault(ctx.vault).proposalSeq;
+  let spent = 0n;
   const held = new Map();
   for (const [i, token] of tokens.entries()) {
     const n = BigInt(i + 1);
@@ -273,7 +285,8 @@ test('all 8 listed tokens can be held at once', async () => {
     assert.equal(positions.length, i + 1, `after buying token ${i + 1}`);
     assert.deepEqual(new Map(positions.map((p) => [p.mint, [p.units, p.cost]])), held);
     assert.deepEqual(fixed(), start);
-    assert.deepEqual(tail(), tailBefore, 'nothing written past the sleeve');
+    spent += 1_000_000n * n;
+    afterSleeve(seq0 + n, spent);
   }
   // All 8 slots are full: the eighth token sells, and its slot is freed.
   const eighth = tokens.at(-1);
@@ -283,7 +296,7 @@ test('all 8 listed tokens can be held at once', async () => {
   const positions = env.vault(ctx.vault).sleeves[0].positions;
   assert.deepEqual(new Map(positions.map((p) => [p.mint, [p.units, p.cost]])), held);
   assert.deepEqual(fixed(), start);
-  assert.deepEqual(tail(), tailBefore);
+  afterSleeve(seq0 + 9n, spent); // a sell counts in the sleeve's sell window, not the reserve's
 });
 
 for (const side of ['buys', 'sells']) {

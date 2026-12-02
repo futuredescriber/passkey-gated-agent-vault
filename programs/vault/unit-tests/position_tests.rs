@@ -105,3 +105,32 @@ fn property_sells_stay_within_the_cap_and_disposals_never_loosen_it() {
         }
     }
 }
+
+/// With one sleeve, the last position slot ends where the proposal starts.
+/// Filling all 8 slots through the real position functions, and the sleeve's
+/// windows through the real window, must leave every byte from the proposal
+/// to the end of the account as it was.
+#[test]
+fn a_full_sleeve_writes_nothing_past_its_last_position() {
+    use crate::limits::MAX_POSITIONS_PER_SLEEVE;
+    use core::mem::{offset_of, size_of};
+    let proposal = offset_of!(Vault, proposal);
+    assert_eq!(offset_of!(Vault, sleeves) + size_of::<Sleeve>(), proposal, "no gap after the sleeve");
+    let mut data = vec![0u8; VAULT_LEN];
+    data[proposal..].fill(0xa5);
+    let v = Vault::from_bytes_mut(&mut data).unwrap();
+    v.sleeve_count = 1;
+    let s = v.sleeve_mut(0).unwrap();
+    for i in 0..MAX_POSITIONS_PER_SLEEVE as u8 {
+        let mint = [10 + i; 32];
+        assert!(has_room(s, &mint));
+        record_buy(s, &mint, u64::MAX - 1, u64::MAX - 2).unwrap();
+        // The last bucket of both windows, in the hour that uses it.
+        let now = 24 * 3600 + i64::from(i) * 25 * 3600;
+        assert!(s.window.try_spend(now, u64::MAX, u64::MAX));
+        assert!(s.sell_window.try_spend(now, u64::MAX, u64::MAX));
+    }
+    assert!(!has_room(s, &[0xff; 32]));
+    assert_eq!(record_buy(s, &[0xff; 32], 1, 1), Err(VaultError::ListFull));
+    assert!(data[proposal..].iter().all(|&b| b == 0xa5), "a byte past the sleeve changed");
+}
