@@ -1,0 +1,20 @@
+[package]
+name = "fueler-mocks"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test-only mock SOL RPC, Exchange Rate Canister, Cycles Ledger and buyer canisters for the Fueler's PocketIC tests"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+candid = "=0.10.41"
+ic-cdk = "=0.20.3"
+ic-cdk-management-canister = "=0.2.0"
+serde = { version = "=1.0.228", features = ["derive"] }
+
+[profile.release]
+overflow-checks = true
+opt-level = "z"

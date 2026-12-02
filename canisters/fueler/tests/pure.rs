@@ -8,7 +8,11 @@ use agent_vault_fueler_canister::price::{
     floor_cycles, price_cycles, remaining_share, LAMPORTS_PER_SOL, SHARE_SCALE,
 };
 use agent_vault_fueler_canister::rate::{
-    fair_cycles_per_sol, Asset, AssetClass, ExchangeRate, ExchangeRateMetadata, RateProblem,
+    fair_cycles_per_sol, usable_fair_cycles_per_sol, Asset, AssetClass, ExchangeRate, ExchangeRateMetadata,
+    RateProblem, XRC_DECIMALS,
+};
+use agent_vault_fueler_canister::state::{
+    Limits, Settings, SolanaCluster, State, MAX_DISCOUNT_BPS_CAP, NS_PER_SEC,
 };
 use agent_vault_fueler_canister::tx::{compare_addresses, CreateNonceMessage, PayoutMessage};
 use curve25519_dalek::constants::ED25519_BASEPOINT_POINT;
@@ -518,4 +522,89 @@ fn rate_refused_when_old_short_of_sources_zero_or_wrong() {
     let mut r = good;
     r.quote_asset.class = AssetClass::Cryptocurrency;
     assert_eq!(fair_cycles_per_sol(&r, NOW, MAX_AGE, 3), Err(RateProblem::WrongAssets));
+}
+
+#[test]
+fn a_rate_with_other_decimals_than_the_xrcs_is_refused() {
+    assert_eq!(XRC_DECIMALS, 9);
+    let good = rate(150_000_000_000, 9);
+    assert_eq!(usable_fair_cycles_per_sol(&good, NOW, MAX_AGE, 3), Ok(150_000_000_000_000));
+    for d in [0u32, 8, 10, 12, 60, u32::MAX] {
+        assert_eq!(
+            usable_fair_cycles_per_sol(&rate(150_000_000_000, d), NOW, MAX_AGE, 3),
+            Err(RateProblem::WrongDecimals),
+            "{d} decimals"
+        );
+    }
+    // The other checks still apply.
+    let mut old = good;
+    old.timestamp = NOW - MAX_AGE - 1;
+    assert_eq!(usable_fair_cycles_per_sol(&old, NOW, MAX_AGE, 3), Err(RateProblem::Stale));
+}
+
+// ------------------------------------------------------------------ settings
+
+fn settings_with(limits: Limits) -> Settings {
+    Settings {
+        key_name: "test_key_1".into(),
+        cluster: SolanaCluster::Devnet,
+        sol_rpc: None,
+        xrc: None,
+        cycles_ledger: None,
+        recipients: vec![],
+        limits: Some(limits),
+    }
+}
+
+#[test]
+fn settings_refuse_a_discount_at_or_above_the_cap() {
+    assert_eq!(MAX_DISCOUNT_BPS_CAP, 2_000);
+    for bps in [0u32, 400, MAX_DISCOUNT_BPS_CAP] {
+        assert!(settings_with(Limits { max_discount_bps: bps, ..Limits::default() }).into_config().is_ok(), "{bps}");
+    }
+    for bps in [MAX_DISCOUNT_BPS_CAP + 1, 9_999, 10_000, 10_001, u32::MAX] {
+        let err = settings_with(Limits { max_discount_bps: bps, ..Limits::default() }).into_config().unwrap_err();
+        assert!(err.contains("max_discount_bps"), "{bps}: {err}");
+    }
+    // Defaults, and the outside canisters' default ids.
+    let c = settings_with(Limits::default()).into_config().unwrap();
+    assert_eq!(c.limits.max_discount_bps, 400);
+    assert_eq!(c.sol_rpc.to_text(), "tghme-zyaaa-aaaar-qarca-cai");
+    assert_eq!(c.xrc.to_text(), "uf6dk-hyaaa-aaaaq-qaaaq-cai");
+    assert_eq!(c.cycles_ledger.to_text(), "um5iw-rqaaa-aaaaq-qaaba-cai");
+    // A few other settings that would stall or misprice it.
+    for bad in [
+        Limits { tau_secs: 0, ..Limits::default() },
+        Limits { min_lot_lamports: 3_000_000_000, ..Limits::default() },
+        Limits { sol_reserve_lamports: 0, ..Limits::default() },
+        Limits { rate_max_age_secs: 60, ..Limits::default() },
+        Limits { cycles_floor: 4_000_000_000_000, ..Limits::default() },
+        Limits { min_rate_sources: 0, ..Limits::default() },
+    ] {
+        assert!(settings_with(bad.clone()).into_config().is_err(), "{bad:?}");
+    }
+    let mut no_key = settings_with(Limits::default());
+    no_key.key_name = " ".into();
+    assert!(no_key.into_config().is_err());
+}
+
+#[test]
+fn candid_file_matches_the_code() {
+    let file = std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fueler.did")).unwrap();
+    assert_eq!(file.trim(), agent_vault_fueler_canister::candid_interface().trim());
+}
+
+#[test]
+fn the_newest_rate_is_kept_and_one_from_the_future_never_sticks() {
+    let mut st = State::new(settings_with(Limits::default()).into_config().unwrap());
+    let now = NOW * NS_PER_SEC;
+    let at = |t: u64, r: u64| ExchangeRate { timestamp: t, ..rate(r, 9) };
+    st.save_rate(at(NOW - 60, 100_000_000_000), now);
+    st.save_rate(at(NOW - 120, 200_000_000_000), now);
+    assert_eq!(st.rate.as_ref().unwrap().rate, 100_000_000_000, "an older answer doesn't replace a newer one");
+    assert_eq!(st.fair_now(now), Ok(100_000_000_000_000));
+    st.save_rate(at(NOW + 3_600, 300_000_000_000), now);
+    assert!(st.fair_now(now).unwrap_err().contains("FromTheFuture"));
+    st.save_rate(at(NOW - 30, 110_000_000_000), now);
+    assert_eq!(st.fair_now(now), Ok(110_000_000_000_000), "a rate from the future is replaced");
 }

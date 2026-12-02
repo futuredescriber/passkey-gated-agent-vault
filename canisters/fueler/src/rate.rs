@@ -8,6 +8,11 @@
 use candid::CandidType;
 use serde::Deserialize;
 
+/// The `decimals` the Exchange Rate Canister uses for every rate. A rate
+/// with any other value is refused, so a changed or broken answer can't move
+/// the fair price (a very large value would make it 1 cycle).
+pub const XRC_DECIMALS: u32 = 9;
+
 /// Cycles bought by one XDR.
 pub const CYCLES_PER_XDR: u128 = 1_000_000_000_000;
 const CYCLES_PER_XDR_DIGITS: u32 = 12;
@@ -57,6 +62,22 @@ pub enum RateProblem {
     Stale,
     /// Fewer sources than required gave a rate for SOL or for XDR.
     TooFewSources,
+    /// `decimals` isn't the Exchange Rate Canister's `XRC_DECIMALS`.
+    WrongDecimals,
+}
+
+/// `fair_cycles_per_sol`, and also refuses a rate whose `decimals` isn't
+/// `XRC_DECIMALS`. The canister uses only this one.
+pub fn usable_fair_cycles_per_sol(
+    rate: &ExchangeRate,
+    now_secs: u64,
+    max_age_secs: u64,
+    min_sources: u64,
+) -> Result<u128, RateProblem> {
+    if rate.metadata.decimals != XRC_DECIMALS {
+        return Err(RateProblem::WrongDecimals);
+    }
+    fair_cycles_per_sol(rate, now_secs, max_age_secs, min_sources)
 }
 
 /// SOL's fair price in cycles per SOL, rounded up, if the rate is SOL/XDR,
