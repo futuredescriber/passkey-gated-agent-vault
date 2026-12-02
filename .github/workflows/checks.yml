@@ -132,3 +132,24 @@ jobs:
           grep "refusing to compile with the public TEST cycles recipient" build.log
       # The public TEST helper key and TEST recipient. A build with either must never be deployed.
       - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --features test-keys
+
+  helper-canister-unit:
+    # Host tests of the Internet Computer helper canister (pure_vectors, including
+    # compile-fail checks refusing public TEST keys without --features test-keys).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: canisters/helper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Host tests and compile-fail TEST-key guards
+        run: |
+          AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
+            AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
+            cargo test --test pure_vectors --locked --features test-keys

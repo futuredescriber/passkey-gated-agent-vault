@@ -29,9 +29,9 @@ refund. The trading strategy stays outside this project, which is designed to
 plug into any trader. **No adapter for a specific trader exists yet.**
 
 **Not everything the program supports has a tool yet.** No tool outside the
-tests can close a vault with the source wallet, move later deposits into a
-vault that is still running, or suggest and carry out trades. The demo and
-tests do these with test code. The sections below say where this matters.
+tests can close a vault with the source wallet, or suggest and carry out
+trades. The demo and tests do these with test code. The sections below say
+where this matters.
 
 ---
 
@@ -42,7 +42,7 @@ tests do these with test code. The sections below say where this matters.
 | Part | What it does | What it cannot do |
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
-| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, `close` uses it to close a confirmed vault, and `sweep-stray` uses it to pay the fees of moving tokens sent to the vault's addresses | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
+| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, `close` uses it to close a confirmed vault, `sweep-stray` uses it to pay the fees of moving tokens sent to the vault's addresses, and `sweep-in` wraps later SOL deposits at the deposit address into a confirmed running vault | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Helper (script)** (`packages/helper-script`) | A local script that finds who sent first and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
 | **Helper (IC canister)** (`canisters/helper`) | A Rust Internet Computer canister that runs the same shared first-sender rule across multiple HTTPS RPCs and signs only tag-21 `open` transactions for its compiled program id with threshold Ed25519. Tested locally in PocketIC only; not deployed | Sign any instruction other than `open` for its compiled program, or run without cycles above its floor. It receives only its network-fee refund: the contribution goes to the cycles recipient |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the full source address, and one passkey tap turns the vault on. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet |
@@ -177,10 +177,10 @@ stay for good.
 
 **Later deposits use the same address, but do not enter the vault by
 themselves.** After opening, anyone can use `sweep_in` to move SOL from there
-into the vault, and only there. `agent-vault close` does this when it closes
-the vault, but **no owner tool does it while the vault keeps running.** Until
-it happens, that SOL cannot be traded or withdrawn, so do not send extra
-deposits except as a test.
+into the vault, and only there. `agent-vault sweep-in` does this for a
+confirmed running vault (using a fee key or `agent.json`, never the refund
+key), and `agent-vault close` does it when closing the vault. Until swept in,
+that SOL cannot be traded or withdrawn.
 
 ### Where money can get stuck or be lost
 

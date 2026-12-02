@@ -53,35 +53,39 @@ review were tested again on their own commit (below the table).
 | Internet Computer helper in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mocked HTTPS RPC outcalls) | 10 of 10 | `b1bfb30` |
 | Full demo in one command (`agent-vault demo`) | Part 1, 1 of 1, and part 2 (all the helper's end-to-end tests), 25 of 25, in 40 minutes | `b1bfb30` |
 | `npm run measure` (compute units and sizes), six runs | Every transaction fits in 1,232 bytes, including `open` with 8 listed tokens and a compute-unit price. See "Measurements" below | `b1bfb30` |
-| Fueler pure Rust tests (transaction bytes, price, rates, addresses, settings) | 23 of 23 | `c51027c` |
-| Fueler in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mock SOL RPC, Exchange Rate Canister and Cycles Ledger canisters), `--test-threads=1` | 39 of 39, in 383 s. The wasm is 2,197,902 bytes; its hash is in the README | `c51027c` |
-| Fueler transaction bytes against `@solana/kit` and the System Program in LiteSVM (`canisters/fueler/vectors`) | 6 of 6 | `c51027c` |
+| Fueler pure Rust tests (transaction bytes, price, rates, addresses, settings) | 25 of 25 | `f87fcb4` |
+| Fueler in PocketIC 16.1.0 (compiled release Wasm, real local threshold Ed25519 signing, mock SOL RPC, Exchange Rate Canister and Cycles Ledger canisters), `--test-threads=1` | 40 of 40. The wasm is 2,203,709 bytes (443,453 gzipped); its hash is in the README | `f87fcb4` |
+| Fueler transaction bytes against `@solana/kit` and the System Program in LiteSVM (`canisters/fueler/vectors`) | 6 of 6 | `f87fcb4` |
 
-The commit after `b1bfb30` (the one that added this sentence) fixed the
+On `feat/unified-trunk` (unifying `feat/fee-recipient`, `feat/helper-hardening`,
+and `feat/fueler`, plus helper upgrade-safety guards, compile-time TEST-key
+rejection, pooled-RPC error-masking fix, `refund-key` wording fix, and
+local-validator `--buffer` fix), these ran on 2026-12-02:
+- `programs/vault` Rust unit tests (`--release --locked --features test-keys`): 38 passed; LiteSVM + build tests: 243 passed (`vault.so` 82,072 bytes); local validator tests: 3 passed with zero buffer recovery phrase notices.
+- `canisters/helper` host `pure_vectors` (`--features test-keys`): 13 passed (including compile-fail TEST-key guards); PocketIC 16.1.0: 16 passed with zero `ic-cdk` panics and zero timer warnings (release Wasm 1,686,930 bytes with placeholder program id and TEST recipient).
+- `canisters/fueler` host `pure`: 25 passed; PocketIC 16.1.0: 40 passed; LiteSVM vectors: 6 passed (release Wasm 2,203,709 bytes).
+- `packages/vault-client` (25 passed), `packages/kit` (389 passed, including `sweep-stray`, `sweep-in`, and pooled-RPC regression tests), `packages/helper-script` unit (35 passed), and 4 targeted `helper-script` local-validator E2E tests (`normal`, `sweep-stray`, `strict vault survives a lost passkey`, `nothing the helper prints`; full 25-test E2E suite was not re-run in full).
+- `apps/approval-page` `page.mjs check` (passed), unit tests (172 passed), and Playwright E2E in headless Chromium (72 passed).
+- `scripts/leak-gate.sh` (working tree and `--history 1e56f6f..HEAD`): exited 0.
+
+The earlier `b1bfb30` / `51bff89` notes:
+The commit after `b1bfb30` (`51bff89`) fixed the
 whole-branch review's smaller findings: a compile-time check that the
 cycles recipient is not the System Program's address, the same check in the
 kit, one `sweep_stray` test case, a comment and this file.
 Its test build of the program is byte for byte the same as `b1bfb30`'s (its
-SHA-256 was compared). On it, these ran again on 2026-12-02: the Rust unit
-tests (38 passed), all LiteSVM program tests including the build tests (243
-passed), the kit unit tests (383 passed), the page unit tests (172 of 172),
-the page copy and hash check (passed) and the pages in headless Chromium
-(72 of 72). The other rows above were not run again.
+SHA-256 was compared).
 
 The tests for the older `create_vault` vaults were removed with them, and
 each removal is recorded with its replacement test, where one was needed.
 The page test that failed about half the time (it changed one bit of a fresh
 refund key, which was often still a valid key) was fixed in `53bdf48`: it
 now changes the passkey's page-address hash, and passed in every run reported since.
-The Fueler results were run on `829aa2b`, whose canister code is that of
-`c51027c` (and updated in `f87fcb4`).
+The Fueler results above were re-verified on `feat/unified-trunk` (unchanged from `f87fcb4`).
 
-The deploy notice listed under "Before a devnet test" was seen again on the
-local validator, and the PocketIC lines listed there were seen again in the
-PocketIC suite. The other warning seen was a
-note that `cargo-build-sbf` came with the Solana tools. The helper's Wasm is
-1,635,605 bytes with a placeholder program address and the TEST recipient
-([Cycles](CYCLES.md) has its hash).
+The local-validator buffer recovery phrase notice and the PocketIC upgrade
+panic / timer warning lines have been fixed on `feat/unified-trunk`. The only
+remaining warning seen was the Solana CLI note about `cargo-build-sbf`.
 
 The helper's end-to-end tests cover someone else sending first, a fake deposit
 address, the removed refund and rejection being refused, opening several
@@ -190,8 +194,8 @@ account is still 2,272 bytes.
 - `sweep_stray` with a deployed transfer-hook program. The tests use
   Token-2022 mints that name a hook program: since `sweep_stray` passes no
   extra accounts, Token-2022 refuses before any hook could run
-- `sweep-stray` against public RPCs, and the recipient's canister, which is
-  not built
+- `sweep-stray` against public RPCs, and the cycles recipient's canister on a
+  live IC subnet (only the local Fueler prototype is built)
 
 ## Known limits
 
@@ -218,9 +222,12 @@ file, both could start. A vault can still open only once, so this could waste
 a network fee.
 
 **The helper's SOL.** Each opening repays the helper only its network-fee
-refund (10,000 lamports, two fees). The contribution goes to the cycles
-recipient, so a failed transaction costs the helper its own SOL. Its address
-needs a small balance to start (about 0.01 SOL), and can slowly drain.
+refund (`open_tx_fee(priority)`: 10,000 lamports — two base fees — when
+`priority_fee_micro_lamports` is 0, plus the bounded priority fee when
+configured, capped at `HELPER_REFUND_CAP` = 500,000 lamports). The
+contribution goes to the cycles recipient, so repeated failed transactions
+still cost the helper its own SOL. Its address needs a small balance to start
+(about 0.01 SOL), and can slowly drain.
 
 **Older setups and helper state from before the cycles recipient** are
 refused with a clear message, and are not moved. An Internet Computer helper
@@ -247,9 +254,6 @@ does them yet:
 
 - **Closing with the source wallet.** Only `agent-vault close`, which uses the
   refund key, is built.
-- **Moving later deposits into a running vault (`sweep_in`).** Until someone
-  does this, that SOL cannot be traded or withdrawn. `close` moves it when it
-  closes the vault.
 - **Suggesting or carrying out trades.** The demo and tests use test code.
 
 **`agent-vault close`** has its exact rules and limits in the
@@ -323,47 +327,35 @@ after any stop, and it lists what stayed.
 Still to do:
 
 - **Final program file:** check which helper and cycles recipient addresses
-  it contains. Never deploy a build that uses the public test key or the
-  public TEST recipient. A devnet build uses a new throwaway recipient,
-  whose key is kept outside the repository. No file for devnet has been
-  built yet.
-- **A build-time guard against TEST keys:** today only `build.sh` (which
-  writes only the test build folder) and the docs keep the public TEST
-  helper key and TEST recipient out of a deployable build. Add a guard that
-  refuses both in any deployable build of the program and the Internet
-  Computer helper.
-- **Merging with the helper-hardening branch:** both change
-  `canisters/helper/src/constants.rs`. That branch adds a
-  `SetComputeUnitPrice` instruction to `open`'s transaction and
-  `open_tx_fee()`, the fee the helper pays: up to about 205,000 lamports per
-  opening. Here the helper's refund is a fixed 10,000 lamports (`OPEN_FEE`),
-  and the contribution no longer goes to the helper. So when merging, the
-  refund must cover `open_tx_fee(priority)` (the program allows up to
-  `HELPER_REFUND_CAP`, 500,000), or every opening drains the helper. A price
-  instruction alone still fits (1,228 bytes); a price and a compute-unit
-  limit together do not (1,236 bytes, over the 1,232 limit). Any
-  compute-budget instruction must keep the cycles recipient as the 11th
-  account of `open` itself.
+  it contains. Default builds now refuse the public TEST helper key and TEST
+  recipient at compile time without `--features test-keys`. A devnet build
+  uses a new throwaway recipient, whose key is kept outside the repository.
+  No file for devnet has been built yet.
 - **Internet Computer helper state:** a canister with state version 1 (from
   before the cycles recipient) must be reinstalled, not upgraded. Nothing is
   deployed.
-- **The deploy notice:** `solana program deploy` prints a notice about
-  recovering a buffer keypair in the local validator tests, even though they
-  pass. Find out why. Never save a recovery phrase in a log.
-- **The PocketIC warnings:** the passing upgrade test prints ic-cdk panic lines
-  and a timer error ("too many concurrent calls"). They were already there
-  before this version. Find out why, and check the LiteSVM and program build
-  logs for warnings too.
-- **`close`'s error message:** when a refused transaction expires, `close`
-  reports the first simulation error it saw (`packages/kit/src/transaction.js`).
-  On pooled RPC nodes, that can be "Blockhash not found" from a node that is
-  behind, which hides a later program error. Only the message is affected:
-  not when `close` stops or what it sends. Fix it before devnet.
 - **A full AI review of the final code** of the program, kit, pages and
   helpers. The reviews so far each covered one change or one branch, not all
-  of the older code. The whole-branch AI reviews of the smaller vault and of
-  the fee recipient and stray-token build are done; **a scoped re-review of
-  the latter's fixes is pending.**
+  of the older code.
+
+Completed on `feat/unified-trunk`:
+
+- **Build-time guard against TEST keys:** `programs/vault` and
+  `canisters/helper` refuse both the public TEST helper key and TEST cycles
+  recipient at compile time unless `--features test-keys` is passed.
+- **Merged `feat/helper-hardening` and `feat/fueler`:** helper refund uses
+  `open_tx_fee(priority)` (capped at `HELPER_REFUND_CAP` = 500,000), `open`
+  keeps the cycles recipient as account #11 within the 1,232-byte limit, and
+  `canisters/helper` ported Fueler's `pre_upgrade` Stopped check and
+  `post_upgrade` stale-snapshot tombstone.
+- **Deploy notice fixed:** `programs/vault/test/validator/{run.sh,validator.test.mjs}`
+  pass explicit throwaway `--buffer` keypairs in `.local/validator/`,
+  eliminating the ephemeral 12-word recovery phrase notice.
+- **PocketIC warnings fixed:** on-demand one-shot timers and stopped upgrades
+  in `canisters/helper` run with zero `ic-cdk` panics and zero timer warnings.
+- **`close`'s error message fixed:** `packages/kit/src/transaction.js` no
+  longer latches onto `"Blockhash not found"` from a lagging pooled RPC node
+  ahead of a later simulation/program error.
 
 These read-only checks were made on devnet on 2026-12-01. Nothing was
 deployed or sent. Check them again before deploying:
@@ -391,11 +383,10 @@ At least:
   opening, tested with hostile traffic
 - `sweep-stray` run against real token mints on devnet (it is tested only
   on local networks)
-- the cycles recipient's canister built, its route to cycles chosen, and the
+- the cycles recipient's canister chosen, deployed and verified, and the
   program built with its address, before locking
 - recovery and moving to a new vault, practised with the helper and page offline
 - a way to check that the deployed program matches this code
-- a tool that moves later deposits into a running vault
 - a test that pastes a refund key into a closed vault's overview link
 - an fsync of the parent folder after the kit creates the `refund-keys`
   folder. The kit does not do this yet, so a crash just after setup could
@@ -406,8 +397,8 @@ At least:
 
 ## Before going public
 
-- `agent-vault refund-key` says "The vault can only ever pay this wallet".
-  That leaves out fees and the inputs of approved trades, so reword it.
+- Verify `agent-vault refund-key` wording (now updated to "Withdrawals and
+  closing can only pay this wallet") and all remaining docs before release.
 
 ## Still undecided
 

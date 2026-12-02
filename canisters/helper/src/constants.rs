@@ -4,6 +4,44 @@
 // `COMPILED_PROGRAM_ID` and `COMPILED_CYCLES_RECIPIENT`, from `build.rs`.
 include!(concat!(env!("OUT_DIR"), "/compiled_program.rs"));
 
+// Unbypassable compile-time backstop mirroring `programs/vault/src/limits.rs`:
+// even if `CARGO_FEATURE_TEST_KEYS` is spoofed in the environment so `build.rs`
+// does not panic, `rustc` itself refuses to compile with either public TEST key
+// unless `--features test-keys` is actually enabled.
+#[cfg(not(feature = "test-keys"))]
+const fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut i = 0;
+    while i < 32 {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+#[cfg(not(feature = "test-keys"))]
+const TEST_HELPER_KEY: [u8; 32] = [
+    187, 17, 163, 97, 22, 203, 177, 1, 180, 115, 84, 61, 239, 135, 165, 85,
+    3, 12, 73, 169, 60, 200, 70, 183, 27, 224, 159, 159, 108, 195, 77, 241,
+];
+#[cfg(not(feature = "test-keys"))]
+const TEST_CYCLES_RECIPIENT_KEY: [u8; 32] = [
+    6, 211, 237, 212, 153, 176, 126, 119, 63, 115, 245, 222, 52, 94, 4, 27,
+    233, 202, 98, 47, 160, 93, 234, 200, 142, 137, 233, 218, 177, 0, 0, 0,
+];
+#[cfg(not(feature = "test-keys"))]
+const _: () = assert!(
+    !same_key(&COMPILED_CYCLES_RECIPIENT, &TEST_CYCLES_RECIPIENT_KEY)
+        && !same_key(&COMPILED_PROGRAM_ID, &TEST_CYCLES_RECIPIENT_KEY),
+    "refusing to compile with the public TEST cycles recipient without `--features test-keys`"
+);
+#[cfg(not(feature = "test-keys"))]
+const _: () = assert!(
+    !same_key(&COMPILED_CYCLES_RECIPIENT, &TEST_HELPER_KEY)
+        && !same_key(&COMPILED_PROGRAM_ID, &TEST_HELPER_KEY),
+    "refusing to compile with the public TEST helper key without `--features test-keys`"
+);
+
 /// Minimum first transfer in lamports that opens a vault (`limits.rs::X`).
 pub const X: u64 = 60_000_000;
 /// Bounds of the agent's starting fee money (`limits.rs`).

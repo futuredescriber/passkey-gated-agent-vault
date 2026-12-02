@@ -8,9 +8,10 @@
 //! Security properties:
 //! - Can ONLY sign tag-21 `open` transactions for `COMPILED_PROGRAM_ID`.
 //! - Validates setup bytes before any RPC call.
-//! - Requires every configured RPC provider to agree on finalized history.
+//! - Requires the configured `min_agree` strict-majority quorum of RPC
+//!   providers to agree on finalized history.
 //! - Persists signed transaction bytes before broadcasting, and never signs
-//!   again until every provider confirms expiry and vault non-existence.
+//!   again until `min_agree` providers confirm expiry and vault non-existence.
 //! - Charges every threshold signature attempt against `max_openings_per_day`.
 //! - Refuses new work and every outcall/signature below `cycles_floor`.
 //! - Preserves full state across upgrades via stable memory.

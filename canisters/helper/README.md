@@ -16,7 +16,7 @@ There are no admin calls.
 
 | Method | Kind | What it does |
 |---|---|---|
-| `poke_open(setup: blob)` | update | Validates `setup` against the compiled vault program id before any RPC call, checks finalized history across every configured RPC provider, and queues the vault if every provider agrees on a valid first sender |
+| `poke_open(setup: blob)` | update | Validates `setup` against the compiled vault program id before any RPC call, checks finalized history across configured RPC providers, and queues the vault when the configured `min_agree` quorum agrees on a valid first sender |
 | `status(address: text)` | query | Returns `{ address, state, reason }` (`none`, `queued`, `sent`, `done`, `parked`, `busy`) |
 | `health()` | query | Reports cycles balance, cycles floor, helper SOL balance, completed openings, queue counts, helper address, compiled program id, network and daily opening count |
 
@@ -148,8 +148,9 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
 ## Design notes: recent blockhashes vs. durable nonces, and SOL RPC
 
 - **Recent blockhashes:** This build uses `getLatestBlockhash` (`confirmed`)
-  over non-replicated HTTPS outcalls across all configured RPC providers,
-  verifying that their `lastValidBlockHeight` values agree within 300 blocks.
+  over non-replicated HTTPS outcalls across configured RPC providers,
+  verifying that at least `min_agree` providers report `lastValidBlockHeight`
+  values agreeing within 300 blocks.
   Non-replicated outcalls avoid multi-node consensus jitter on fast-moving
   blockhashes while every finalized security check (`getMultipleAccounts`,
   `getSignaturesForAddress`, `getTransaction`, `getBlock`,
@@ -160,6 +161,7 @@ All crate versions are pinned exactly in `Cargo.toml` and `Cargo.lock`.
 - **Direct multi-provider HTTPS outcalls vs. SOL RPC canister:** This canister
   calls multiple independent HTTPS Solana RPC providers directly so it controls
   exact finalized pagination, `maxSupportedTransactionVersion: 255`,
-  `getFirstAvailableBlock`, and exact equality checks across providers. Before
+  `getFirstAvailableBlock`, and exact `min_agree` quorum equality checks across
+  providers. Before
   production deployment, using DFINITY's SOL RPC canister as a transport layer
   can be evaluated against its cycle overhead (see `docs/CYCLES.md`).

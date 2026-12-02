@@ -1233,3 +1233,100 @@ fn eight_token_open_with_priority_fee_and_durable_nonce_fits_1232_byte_limit() {
     );
     assert!(tx_len_both > MAX_TRANSACTION_BYTES);
 }
+
+#[test]
+fn default_build_refuses_public_test_keys_even_with_spoofed_env() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir.join("../..");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let target_dir = manifest_dir.join("target/compile-fail-check");
+
+    let run_node_script = |rel: &str| -> String {
+        let out = Command::new("node")
+            .arg(repo_root.join(rel))
+            .output()
+            .expect("run node test key helper");
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let test_helper = run_node_script("programs/vault/test/test-helper.mjs");
+    let test_recipient = run_node_script("programs/vault/test/test-recipient.mjs");
+    let non_test_program = "VauLtProgram1111111111111111111111111111111";
+    let non_test_recipient = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+    let cases = [
+        (
+            "TEST recipient as AGENT_VAULT_CYCLES_RECIPIENT",
+            non_test_program,
+            test_recipient.as_str(),
+            false,
+            "refusing to compile with the public TEST cycles recipient without `--features test-keys`",
+        ),
+        (
+            "TEST recipient as AGENT_VAULT_PROGRAM_ID",
+            test_recipient.as_str(),
+            non_test_recipient,
+            false,
+            "refusing to compile with the public TEST cycles recipient without `--features test-keys`",
+        ),
+        (
+            "TEST helper as AGENT_VAULT_CYCLES_RECIPIENT",
+            non_test_program,
+            test_helper.as_str(),
+            false,
+            "refusing to compile with the public TEST helper key without `--features test-keys`",
+        ),
+        (
+            "TEST helper as AGENT_VAULT_PROGRAM_ID",
+            test_helper.as_str(),
+            non_test_recipient,
+            false,
+            "refusing to compile with the public TEST helper key without `--features test-keys`",
+        ),
+        (
+            "spoofed CARGO_FEATURE_TEST_KEYS=1 with TEST recipient",
+            non_test_program,
+            test_recipient.as_str(),
+            true,
+            "refusing to compile with the public TEST cycles recipient without `--features test-keys`",
+        ),
+        (
+            "spoofed CARGO_FEATURE_TEST_KEYS=1 with TEST helper",
+            non_test_program,
+            test_helper.as_str(),
+            true,
+            "refusing to compile with the public TEST helper key without `--features test-keys`",
+        ),
+    ];
+
+    for (label, prog, recip, spoof_env, expected_err) in cases {
+        let mut cmd = Command::new(&cargo);
+        cmd.args(["check", "--lib", "--locked", "--offline"])
+            .current_dir(&manifest_dir)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .env("AGENT_VAULT_PROGRAM_ID", prog)
+            .env("AGENT_VAULT_CYCLES_RECIPIENT", recip);
+        if spoof_env {
+            cmd.env("CARGO_FEATURE_TEST_KEYS", "1");
+        } else {
+            cmd.env_remove("CARGO_FEATURE_TEST_KEYS");
+        }
+        let out = cmd.output().expect("run cargo check");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "{label}: expected compile failure without --features test-keys, but build succeeded"
+        );
+        assert!(
+            stderr.contains(expected_err),
+            "{label}: expected error containing {expected_err:?}, got:\n{stderr}"
+        );
+        if spoof_env {
+            // Confirm rustc's const assert in src/constants.rs caught the spoofed env var.
+            assert!(
+                stderr.contains("src/constants.rs"),
+                "{label}: expected rustc const-assert failure in src/constants.rs, got:\n{stderr}"
+            );
+        }
+    }
+}

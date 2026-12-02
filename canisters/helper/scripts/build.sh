@@ -15,6 +15,15 @@ for name in AGENT_VAULT_PROGRAM_ID AGENT_VAULT_CYCLES_RECIPIENT; do
   fi
 done
 
+for arg in "$@"; do
+  case "$arg" in
+    *test-keys*)
+      echo "WARNING: building the helper canister with --features test-keys (public TEST keys allowed): NEVER deploy this build" >&2
+      break
+      ;;
+  esac
+done
+
 export PATH="$HOME/.cargo/bin:$PATH"
 cargo build --target wasm32-unknown-unknown --release --locked --offline "$@"
 

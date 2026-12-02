@@ -149,18 +149,19 @@ SOL there for cycles in a Dutch auction, with a floor from the Exchange Rate
 Canister. Keepers bring the cycles and earn a small discount, so there is no
 swap, bridge or liquidity pool. It has no power over vaults. It is
 unaudited, tested only in PocketIC and LiteSVM with mocked outside
-canisters, and nothing about real costs or keeper interest is known. Sending
-the contribution to the tip jar is separate work (the fee recipient branch),
-and that route is undecided. See the
+canisters, and nothing about real costs or keeper interest is known. Whether
+the Fueler is used and how the vault's cycles contribution reaches its tip jar
+remain undecided. See the
 [Fueler README](../canisters/fueler/README.md) for how it works, its limits
 and what is unproven.
 
 ## Must be tested and decided before locking
 
 1. **Contribution recipient:** `CYCLES_CONTRIBUTION` now goes to a separate,
-   build-time recipient, not to the helper. Before locking, build the
-   recipient's canister, choose the route that turns its SOL into cycles, and
-   build the program with that canister's address.
+   build-time recipient, not to the helper. Before locking, choose the route
+   that turns its SOL into cycles (whether the Fueler prototype in
+   `canisters/fueler` or another option), deploy and verify the recipient
+   canister, and build the program with that canister's address.
 2. **Measured cycle burn:** Measure real cycle costs on the IC for normal
    openings, retries, disagreeing providers and spam bursts, then size
    `CYCLES_CONTRIBUTION`, `cycles_floor` and reserves accordingly.
