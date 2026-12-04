@@ -47,13 +47,27 @@ function readAccount(a) {
   return { owner: a.owner, executable: a.executable, lamports: lamports(a.lamports), data: fromBase64(a.data[0]) };
 }
 
-/** Several accounts (null if one does not exist), all read at the same finalized slot. */
+// A pooled endpoint may route each request to a different node. Keep the highest
+// finalized context for the lifetime of this RPC, including receipt-hint retries.
+const finalizedSlots = new WeakMap();
+
+/** Several accounts (null if one does not exist), all read at the same slot. */
 export async function getAccounts(rpc, addresses, options = {}) {
-  const r = await rpc('getMultipleAccounts', [addresses, { ...FINALIZED, encoding: 'base64', ...options }]);
+  const config = { ...FINALIZED, encoding: 'base64', ...options };
+  const finalized = config.commitment === 'finalized';
+  if (finalized && finalizedSlots.has(rpc)) {
+    config.minContextSlot = Math.max(finalizedSlots.get(rpc), config.minContextSlot ?? 0);
+  }
+  const r = await rpc('getMultipleAccounts', [addresses, config]);
   if (!isCount(r?.context?.slot) || !Array.isArray(r.value) || r.value.length !== addresses.length) {
     throw new RpcError('the RPC gave an unreadable list of accounts');
   }
-  return { slot: r.context.slot, accounts: r.value.map(readAccount) };
+  const slot = r.context.slot;
+  if (slot < (config.minContextSlot ?? 0) || (finalized && slot < (finalizedSlots.get(rpc) ?? 0))) {
+    throw new RpcError('the RPC returned a stale account context');
+  }
+  if (finalized) finalizedSlots.set(rpc, slot);
+  return { slot, accounts: r.value.map(readAccount) };
 }
 
 /** Nothing has been created here. Anyone can have sent lamports. */

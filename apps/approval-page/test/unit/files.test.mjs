@@ -45,7 +45,7 @@ test('the client library and the shared files are unchanged copies', () => {
 
 test('the setup page carries exact copies of the kit\'s checks, and only its client.js differs', () => {
   const kit = path.resolve(PAGES.setup, '../../../packages/kit/src');
-  assert.ok(['first-sender.js', 'history.js', 'check.js'].every((f) => KIT_SHARED.includes(f)));
+  assert.ok(['receipts.js', 'check.js'].every((f) => KIT_SHARED.includes(f)));
   for (const f of KIT_SHARED) assert.equal(read(PAGES.setup, `kit/${f}`), read(kit, f), f);
   assert.deepEqual(fs.readdirSync(path.join(PAGES.setup, 'kit')).sort(), [...KIT_SHARED, 'client.js'].sort());
   // Nothing from Node, and nothing outside the page.
@@ -65,7 +65,7 @@ test('page.mjs check notices a changed, missing or extra copy of the kit\'s file
     page('check');
     for (const breakIt of [
       () => fs.appendFileSync(path.join(kit, 'first-sender.js'), '\n'),
-      () => fs.rmSync(path.join(kit, 'history.js')),
+      () => fs.rmSync(path.join(kit, 'receipts.js')),
       () => fs.writeFileSync(path.join(kit, 'extra.js'), ''),
       () => fs.appendFileSync(path.join(root, 'packages/kit/src/check.js'), '\n'),
     ]) {

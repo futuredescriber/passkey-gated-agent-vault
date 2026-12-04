@@ -16,8 +16,8 @@ import { serve } from '../src/server.js';
 const ADDRESS = address('a deposit address');
 const opened = [];
 const fake = {
-  open: async (setup) => {
-    opened.push(setup);
+  open: async (setup, depositSignature) => {
+    opened.push([setup, depositSignature]);
     if (setup === 'bad') throw new BadRequest('this setup cannot be used: no');
     if (setup === 'boom') throw new Error('a secret detail');
     return { address: ADDRESS, state: setup === 'busy' ? 'busy' : 'queued', reason: null };
@@ -56,9 +56,9 @@ test('it listens only on 127.0.0.1', async () => {
 });
 
 test('open and status work, and every answer is plain JSON for local use only', async () => {
-  const a = await post(JSON.stringify({ setup: 'abc' }));
+  const a = await post(JSON.stringify({ setup: 'abc', deposit_signature: 'receipt' }));
   assert.deepEqual([a.status, a.json()], [200, { address: ADDRESS, state: 'queued', reason: null }]);
-  assert.equal(opened.at(-1), 'abc');
+  assert.deepEqual(opened.at(-1), ['abc', 'receipt']);
   const b = await request();
   assert.deepEqual([b.status, b.json()], [200, { address: ADDRESS, state: 'none', reason: null }]);
   assert.equal((await post('{"setup":"busy"}')).status, 503);
@@ -164,9 +164,14 @@ function config(over = {}) {
   };
 }
 
-test('the command needs every setting, and fills in none', async () => {
+test('the command requires the connection, key and state settings and accepts the legacy slot', async () => {
   const good = config();
-  for (const name of Object.keys(good)) {
+  const { historyFrom, ...required } = good;
+  const compatible = start(required);
+  await compatible.ready;
+  compatible.child.kill('SIGTERM');
+  assert.equal((await compatible.exited).code, 0);
+  for (const name of Object.keys(required)) {
     const { [name]: _, ...rest } = good;
     const r = await start(rest).exited;
     assert.equal(r.code, 1, name);

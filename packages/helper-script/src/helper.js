@@ -1,4 +1,4 @@
-// The helper: finds who sent the first transfer to a deposit address, and
+// The helper verifies the signer of the qualifying deposit and
 // opens the vault with that wallet as its creator.
 //
 // An item moves through these states. Each change is saved before the next
@@ -8,6 +8,7 @@
 //     ^        |
 //     +--------+  the transaction can never land, so it starts again
 //   queued or sent -> parked   after too many problems; keeps any transaction
+//   queued or sent -> opening-unknown   vault exists without a verified opening receipt
 //   parked -> queued or sent   when someone asks again, after a pause
 //
 // What stops it paying twice:
@@ -15,11 +16,11 @@
 //   blockhash expires, only those exact bytes are ever sent.
 // - A new transaction needs every source to show, at finalized, that the old
 //   one can no longer land, and that the vault did not exist then. After that,
-//   the whole history is checked again.
+//   the saved deposit receipt is checked again.
 // - The program opens each setup at most once.
 //
 // Two kinds of values come from the sources:
-// - Finalized facts (the vault, the first sender, a refund): every source must
+// - Finalized facts (the vault and qualifying deposit): every source must
 //   give the same answer. A difference, or a source that cannot answer, is
 //   retried, and then the item is parked.
 // - Values that change all the time (block heights, blockhashes) always differ
@@ -31,7 +32,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import { vaultProblem } from '../../kit/src/check.js';
-import { readFirstSender } from '../../kit/src/history.js';
+import { isSignature, readReceipts } from '../../kit/src/receipts.js';
 import { FINALIZED, WrongNetwork, checkNetwork, getAccounts, isCount, notCreated, plain } from '../../kit/src/rpc.js';
 import { OlderSetup, forbiddenCreators, readSetup, recipientAddress } from '../../kit/src/setup.js';
 import { privateDir, readPrivate, writeAtomic } from '../../kit/src/store.js';
@@ -45,7 +46,8 @@ import { buildTransaction, getBlockhash, sendBytes } from '../../kit/src/transac
  */
 export const OPEN_FEE = 10_000n;
 /** Version 1 named no cycles recipient: the program paid its contribution to the helper. */
-const VERSION = 2;
+const VERSION = 4;
+const UNKNOWN_OPENING = 'the vault is open, but its finalized opening receipt is unknown';
 /** The program's error when an account of `open` is not the setup's or the build's. The helper's only guess is the recipient. */
 const WRONG_ACCOUNT = /custom program error: 0x38\b/;
 const MAX_SETUP_TEXT = 2_000;
@@ -67,15 +69,6 @@ export class BadRequest extends Error {}
 /** Something that may work later. */
 class Retry extends Error {}
 
-/**
- * The only reasons of the kit's history reader that the API repeats, matched
- * whole. Its other reasons can hold an RPC provider's own words.
- */
-const HISTORY_REASONS = [
-  /^this RPC does not keep history from when the setup was made$/,
-  /^the deposit address has more transactions than this can check \(\d+\)$/,
-  /^the order of the transfers is not known, or the history contradicts itself$/,
-];
 
 export class Helper {
   #items = {};
@@ -88,18 +81,18 @@ export class Helper {
 
   /**
    * `rpcs` are functions as `createRpc` returns them, and all must agree.
-   * `historyFrom` is a slot from before anyone could have used the program.
+   * `historyFrom` is accepted for compatibility with older local configurations.
    * `cyclesRecipient` is the address the program was built with, which `open`
    * pays the cycles contribution to. Throws if the saved state is damaged or
    * belongs to another helper.
    */
   constructor({ rpcs, programId, network, historyFrom, key, cyclesRecipient, stateFile, limits = {}, now = Date.now, log = () => {} }) {
     if (!Array.isArray(rpcs) || rpcs.length === 0) throw new Error('the helper needs at least one RPC source');
-    if (!isCount(historyFrom)) throw new Error('historyFrom must be a slot');
+    if (historyFrom !== undefined && !isCount(historyFrom)) throw new Error('historyFrom must be a slot');
     for (const a of [programId, network]) V.addressBytes(a);
     recipientAddress(cyclesRecipient);
     if (cyclesRecipient === key.address) throw new Error('the cycles recipient cannot be the helper');
-    Object.assign(this, { rpcs, programId, network, historyFrom, key, cyclesRecipient, stateFile, now, log, limits: { ...LIMITS, ...limits } });
+    Object.assign(this, { rpcs, programId, network, key, cyclesRecipient, stateFile, now, log, limits: { ...LIMITS, ...limits } });
     privateDir(path.dirname(stateFile));
     if (fs.existsSync(stateFile)) this.#items = this.#load(readPrivate(stateFile));
     else this.#save({});
@@ -108,10 +101,14 @@ export class Helper {
   // ---------------------------------------------------------------- requests
 
   /** Asks for a setup's vault to be opened (its bytes in base64url). Returns the same as `status`. */
-  async open(text) {
+  async open(text, depositSignature) {
     const s = this.#read(text); // no network call before this
+    if (depositSignature !== undefined && !isSignature(depositSignature)) throw new BadRequest('invalid deposit signature');
     const item = this.#items[s.deposit];
     if (item) {
+      if (item.state === 'opening-unknown' && item.candidate && this.now() >= this.#time(s.deposit).next) {
+        this.#update(s.deposit, { state: 'queued', reason: null });
+      }
       if (item.state === 'parked' && this.now() >= this.#time(s.deposit).next) {
         this.#update(s.deposit, { state: item.tx ? 'sent' : 'queued', attempts: 0, reason: null });
         this.#timing.delete(s.deposit);
@@ -121,19 +118,20 @@ export class Helper {
     if (!this.#checks.has(s.deposit)) {
       const busy = this.#tooBusy(s.deposit);
       if (busy) return this.#answer(s.deposit, 'busy', busy);
-      this.#checks.set(s.deposit, this.#check(text, s).finally(() => this.#checks.delete(s.deposit)));
+      this.#checks.set(s.deposit, this.#check(text, s, depositSignature).finally(() => this.#checks.delete(s.deposit)));
     }
     return this.#checks.get(s.deposit);
   }
 
-  /** An address's state: none, queued, sent, done or parked, with a reason if there is one. */
+  /** An address's current state and any reason it has stopped. */
   status(address) {
     const item = this.#items[address];
     return this.#answer(address, item?.state ?? 'none', item?.reason ?? null);
   }
 
   #answer(address, state, reason) {
-    return { address, state, reason };
+    const item = this.#items[address];
+    return { address, state, reason, deposit_signature: item?.first ?? null, open_signature: item?.tx?.signature ?? item?.openSignature ?? null };
   }
 
   #read(text) {
@@ -165,20 +163,19 @@ export class Helper {
   }
 
   /** Checks a setup that is not stored. Only a "found" that every source agrees on is stored. */
-  async #check(text, s) {
+  async #check(text, s, depositSignature) {
     const { deposit } = s;
     let facts;
     try {
-      facts = await this.#facts(s);
+      facts = await this.#facts(s, depositSignature);
     } catch (e) {
       if (!(e instanceof Retry)) throw e;
       return this.#answer(deposit, 'none', e.message);
     }
     if (facts.vault?.problem) return this.#answer(deposit, 'none', facts.vault.problem);
-    if (facts.vault) return this.#answer(deposit, 'done', null);
-    if (facts.kind === 'refunded') return this.#answer(deposit, 'none', 'money was taken out of this deposit address, so it will never be opened');
+    if (facts.vault) return this.#answer(deposit, 'opening-unknown', UNKNOWN_OPENING);
     if (facts.kind !== 'found') return this.#answer(deposit, 'none', 'no single ordinary transfer that is large enough is final yet. If you already sent one, wait and do not send again');
-    if (forbiddenCreators(s).includes(facts.creator)) return this.#answer(deposit, 'none', 'the first sender cannot be the creator, so the vault can never open. Do not send more. There is no refund');
+    if (forbiddenCreators(s).includes(facts.creator)) return this.#answer(deposit, 'none', 'the qualifying deposit signer cannot be the creator, so the vault can never open. Do not send more. There is no refund');
     if (!this.#makeRoom()) return this.#answer(deposit, 'busy', 'there is no room for another vault');
     this.#update(deposit, { state: 'queued', setup: text, creator: facts.creator, first: facts.signature, attempts: 0, tx: null, reason: null });
     return this.status(deposit);
@@ -211,20 +208,20 @@ export class Helper {
 
   /** A vault that exists: its creator, or the problem with it. */
   #vault(account, s) {
-    const problem = account.owner === s.programId ? vaultProblem(account.data, s) : 'another program owns the account at the vault address';
+    const problem = !account.executable && account.owner === s.programId ? vaultProblem(account.data, s) : 'another program owns the account at the vault address';
     return problem ? { problem } : { creator: V.decodeVault(account.data).creatorWallet };
   }
 
-  /** The facts that decide, as every source agrees on them: the vault (null if not created), and the first sender. */
-  async #facts(s) {
-    const target = {
-      programId: s.programId, vault: s.vault, deposit: s.deposit, setup: s.bytes, historyFrom: this.historyFrom, minimum: V.X,
-    };
+  /** The vault and qualifying deposit, as agreed by every source. */
+  async #facts(s, depositSignature) {
     return this.#same(await this.#askAll(async (rpc) => {
-      const { vault, result, reason } = await readFirstSender(rpc, target);
+      const { vault, result, reason, balance } = await readReceipts(rpc, s, { depositSignature });
+      if (result.kind === 'found' && !vault) {
+        const rents = await Promise.all([V.VAULT_LEN, 165].map((n) => rpc('getMinimumBalanceForRentExemption', [n, FINALIZED])));
+        if (!rents.every(isCount) || balance <= BigInt(rents[0]) + BigInt(rents[1]) + s.agentFee + OPEN_FEE + V.CYCLES_CONTRIBUTION) throw new Retry('insufficient balance for opening costs');
+      }
       if (vault) return { vault: this.#vault(vault, s) };
       if (result.kind === 'unknown') {
-        if (HISTORY_REASONS.some((r) => r.test(reason))) throw new Retry(reason);
         throw new Error(reason);
       }
       // Other senders can still be arriving, and do not decide anything here.
@@ -303,7 +300,7 @@ export class Helper {
       return { vault: notCreated(account) ? null : this.#vault(account, s), expired: blockHeight > item.tx.lastValidBlockHeight };
     });
     const vault = this.#same(seen.map((x) => x.vault));
-    if (vault) return this.#finish(address, vault);
+    if (vault) return this.#finish(s, item, vault);
     if (!seen.every((x) => x.expired)) {
       await this.#send(item.tx.bytes, time);
       return this.limits.resendMs;
@@ -322,14 +319,10 @@ export class Helper {
 
   /** No transaction can still land. Check everything again, then sign, save and only then send one. */
   async #sign(address, item, s, time) {
-    const facts = await this.#facts(s);
-    if (facts.vault) return this.#finish(address, facts.vault);
-    if (facts.kind === 'refunded') {
-      this.#remove(address); // its history will always say so
-      this.log(`${address}: dropped, because it was refunded`);
-      return 0;
-    }
-    if (facts.kind !== 'found' || facts.creator !== item.creator || facts.signature !== item.first) throw new Retry('the history no longer shows the same first transfer');
+    const facts = await this.#facts(s, item.first);
+    if (facts.vault) return this.#finish(s, item, facts.vault);
+    if (item.candidate) throw new Retry('previously opened vault is unavailable');
+    if (facts.kind !== 'found' || facts.creator !== item.creator || facts.signature !== item.first) throw new Retry('the finalized deposit receipt no longer matches');
 
     const hashes = await this.#askAll(getBlockhash);
     const ends = hashes.map((h) => h.lastValidBlockHeight);
@@ -347,16 +340,30 @@ export class Helper {
     return this.limits.resendMs;
   }
 
-  /** Sends these exact bytes through every source. Whether it worked shows only in the vault. */
+  /** Sends these exact bytes through every source. Follow-up reads verify the opening. */
   async #send(bytes, time) {
     const results = await Promise.allSettled(this.rpcs.map((rpc) => sendBytes(rpc, Buffer.from(bytes, 'base64'))));
     const failed = results.filter((r) => r.status === 'rejected');
     time.sendError = failed.length === results.length ? plain(failed[0].reason.message) : null;
   }
 
-  #finish(address, vault) {
-    if (vault.problem) return this.#park(address, vault.problem);
-    this.#update(address, { state: 'done', tx: null, reason: null });
+  async #finish(s, item, vault) {
+    const address = s.deposit;
+    if (vault.problem || vault.creator !== item.creator) return this.#park(address, vault.problem ?? 'vault creator differs from deposit witness');
+    const candidate = item.tx?.signature ?? item.candidate;
+    const opening = candidate && this.#same(await this.#askAll(async (rpc) => {
+      const receipt = await readReceipts(rpc, s, { depositSignature: item.first, openSignature: candidate });
+      if (receipt.unknownOpening) return null;
+      if (receipt.result.kind !== 'found' || !receipt.vault) throw new Retry('could not verify the finalized opening and deposit receipts');
+      if (receipt.opening?.creator !== item.creator || receipt.result.creator !== item.creator ||
+          this.#vault(receipt.vault, s).creator !== item.creator) throw new Retry('opening receipt and vault contradict the deposit witness');
+      return receipt.opening;
+    }));
+    if (!opening) {
+      this.#update(address, { state: 'opening-unknown', reason: UNKNOWN_OPENING, tx: null, candidate, openSignature: null });
+      return this.limits.retryParkedMs;
+    }
+    this.#update(address, { state: 'done', openSignature: opening.signature, candidate: null, tx: null, reason: null });
     return 0;
   }
 
@@ -374,7 +381,7 @@ export class Helper {
   /** Finished items go first, then parked ones with no transaction that could still land. Neither loses anything. */
   #removable() {
     const all = Object.entries(this.#items);
-    return (all.find(([, i]) => i.state === 'done') ?? all.find(([, i]) => i.state === 'parked' && i.tx === null))?.[0];
+    return (all.find(([, i]) => i.state === 'done' || i.state === 'opening-unknown') ?? all.find(([, i]) => i.state === 'parked' && i.tx === null))?.[0];
   }
   #makeRoom() {
     if (Object.keys(this.#items).length < this.limits.maxStored) return true;
@@ -412,7 +419,7 @@ export class Helper {
       need(false);
     }
     if (saved?.version === 1) throw new Error(`the state file ${this.stateFile} was saved by an older helper, from before the cycles recipient. ${safely}`);
-    need(saved?.version === VERSION && saved.programId === this.programId && saved.network === this.network && saved.helper === this.key.address);
+    need([3, VERSION].includes(saved?.version) && saved.programId === this.programId && saved.network === this.network && saved.helper === this.key.address);
     need(saved.cyclesRecipient === this.cyclesRecipient);
     need(saved.items !== null && typeof saved.items === 'object');
     for (const [address, item] of Object.entries(saved.items)) {
@@ -423,9 +430,15 @@ export class Helper {
       } catch {
         need(false);
       }
-      need(s.deposit === address && typeof creator === 'string' && typeof first === 'string' && isCount(attempts));
+      need(s.deposit === address && typeof creator === 'string' && isSignature(first) && isCount(attempts));
       need(reason === null || typeof reason === 'string');
-      need({ queued: tx === null, done: tx === null, sent: !!tx, parked: tx !== undefined }[state] === true);
+      need({ queued: tx === null, done: tx === null, 'opening-unknown': tx === null, sent: !!tx, parked: tx !== undefined }[state] === true);
+      if (state === 'done' && saved.version === 3) {
+        // Version 3 could save a local signature solely from seeing the vault.
+        Object.assign(item, { state: 'opening-unknown', candidate: item.openSignature, openSignature: null, reason: UNKNOWN_OPENING });
+      }
+      need(item.state !== 'done' || isSignature(item.openSignature));
+      need(item.candidate == null || isSignature(item.candidate));
       if (tx) {
         need(typeof tx.bytes === 'string' && isCount(tx.lastValidBlockHeight));
         const bytes = Buffer.from(tx.bytes, 'base64');

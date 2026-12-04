@@ -341,7 +341,7 @@ test('before a deposit: the wrong network, a missing program, or a used address 
     }
   }
   // Whatever cannot be read, there is no address.
-  for (const method of ['getGenesisHash', 'getMultipleAccounts', 'getMinimumBalanceForRentExemption', 'getSignaturesForAddress', 'getFirstAvailableBlock']) {
+  for (const method of ['getGenesisHash', 'getMultipleAccounts', 'getMinimumBalanceForRentExemption', 'getSignaturesForAddress']) {
     for (const answer of [() => Promise.reject(new Error('down')), async () => null]) {
       const r = ready({ fake: { override: (m, p, next) => (m === method ? answer() : next()) } });
       await assert.rejects(r.check(), undefined, method);
@@ -349,7 +349,7 @@ test('before a deposit: the wrong network, a missing program, or a used address 
   }
   const pruned = ready();
   pruned.fake.getFirstAvailableBlock = () => pruned.fake.slot + 1;
-  await assert.rejects(pruned.check(), /history/);
+  await pruned.check(); // receipt verification needs no archive-floor probe
 });
 
 test('only devnet and local networks, and "local" means an RPC on this computer', () => {

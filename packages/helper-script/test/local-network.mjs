@@ -266,8 +266,8 @@ export class LocalNetwork {
   }
 
   /** Runs the kit's `status` until it reaches `state`. With a helper, the kit passes the setup on. */
-  status(owner, state, { helper, rpc } = {}) {
-    const args = ['status', ...(helper ? ['--helper-url', helper.url] : [])];
+  status(owner, state, { helper, rpc, depositSignature } = {}) {
+    const args = ['status', ...(depositSignature ? ['--deposit-signature', depositSignature] : []), ...(helper ? ['--helper-url', helper.url] : [])];
     return until(`status "${state}"`, async () => {
       const r = await this.kit(owner.home, args, rpc);
       return (Array.isArray(state) ? state : [state]).includes(r.state) ? r : null;

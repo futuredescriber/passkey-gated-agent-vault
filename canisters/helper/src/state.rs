@@ -6,8 +6,8 @@ use candid::CandidType;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Version 1 counted contributions paid to the helper, and named no cycles recipient.
-pub const STATE_VERSION: u32 = 2;
+/// Version 3 stores verified receipt locators and the SOL RPC canister configuration.
+pub const STATE_VERSION: u32 = 3;
 /// The version of the tombstone `post_upgrade` leaves in stable memory once
 /// it has restored the state from there. Never restored: an upgrade that
 /// skipped `pre_upgrade` would otherwise bring back that older state.
@@ -53,15 +53,11 @@ impl Default for LimitsConfig {
 
 #[derive(Clone, Debug, CandidType, Serialize, Deserialize)]
 pub struct InitArgs {
-    /// Solana genesis hash (devnet or local validator; mainnet and testnet are refused).
+    /// Solana genesis hash for the selected Devnet cluster.
     pub network: String,
-    /// Independent HTTPS Solana RPC endpoints.
-    pub rpc_urls: Vec<String>,
-    /// Minimum number of RPC endpoints that must return identical finalized facts (k-of-n quorum).
-    /// Defaults to `rpc_urls.len()` (all configured RPCs) when omitted.
-    pub min_agree: Option<u32>,
-    /// Slot from before the program was first deployed on this network.
-    pub history_from: u64,
+    pub sol_rpc: Option<candid::Principal>,
+    pub cluster: crate::outside::Cluster,
+    pub transaction_response_bytes: Option<u64>,
     /// Threshold Ed25519 key name (e.g., "dfx_test_key" locally, "test_key_1" or "key_1" on IC).
     pub key_name: String,
     /// Optional overrides for limits and cycles floor.
@@ -99,7 +95,8 @@ pub struct VaultItem {
     pub state: ItemState,
     pub setup: Vec<u8>,
     pub creator: String,
-    pub first_signature: String,
+    pub deposit_signature: String,
+    pub open_signature: Option<String>,
     pub attempts: u32,
     pub tx: Option<SavedTx>,
     pub reason: Option<String>,
@@ -116,6 +113,8 @@ pub struct StatusResponse {
     pub address: String,
     pub state: String,
     pub reason: Option<String>,
+    pub deposit_signature: Option<String>,
+    pub open_signature: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, CandidType, Serialize, Deserialize)]
@@ -143,9 +142,9 @@ pub struct PersistedState {
     pub program_id: String,
     pub cycles_recipient: String,
     pub network: String,
-    pub rpc_urls: Vec<String>,
-    pub min_agree: u32,
-    pub history_from: u64,
+    pub sol_rpc: candid::Principal,
+    pub cluster: crate::outside::Cluster,
+    pub transaction_response_bytes: u64,
     pub key_name: String,
     pub limits: LimitsConfig,
     pub helper_pubkey: Option<[u8; 32]>,
@@ -170,59 +169,20 @@ pub struct RuntimeState {
     pub next_timer: Option<(u64, ic_cdk_timers::TimerId)>,
 }
 
-pub fn validate_quorum(min_agree: u32, rpc_count: usize) -> Result<(), String> {
-    let n = u32::try_from(rpc_count).map_err(|_| "too many RPC URLs".to_string())?;
-    if n == 0 {
-        return Err("at least one RPC URL is required".to_string());
-    }
-    if min_agree == 0 || min_agree > n || min_agree.saturating_mul(2) <= n {
-        return Err(
-            "min_agree must be a strict majority of rpc_urls (more than half and at most all)"
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 impl PersistedState {
     pub fn from_init(args: InitArgs) -> Result<Self, String> {
-        decode_address(&args.network)?;
-        if args.network == MAINNET_GENESIS || args.network == TESTNET_GENESIS {
-            return Err("this devnet build refuses mainnet and testnet".to_string());
-        }
-        if args.rpc_urls.is_empty() {
-            return Err("at least one RPC URL is required".to_string());
-        }
-        let mut unique = BTreeSet::new();
-        for url in &args.rpc_urls {
-            if !url.starts_with("https://") {
-                return Err("every RPC URL must start with https://".to_string());
-            }
-            if !unique.insert(url.clone()) {
-                return Err("RPC URLs must be distinct".to_string());
-            }
-        }
-        let n = u32::try_from(args.rpc_urls.len()).map_err(|_| "too many RPC URLs".to_string())?;
-        let min_agree = args.min_agree.unwrap_or(n);
-        validate_quorum(min_agree, args.rpc_urls.len())?;
-        if args.key_name.trim().is_empty() {
-            return Err("key_name is required".to_string());
-        }
         let limits = args.limits.unwrap_or_default();
-        if limits.max_running == 0 || limits.max_stored == 0 {
-            return Err("max_running and max_stored must be positive".to_string());
-        }
-        if limits.priority_fee_micro_lamports > MAX_PRIORITY_FEE_MICRO_LAMPORTS {
-            return Err("priority_fee_micro_lamports exceeds ceiling".to_string());
-        }
-        Ok(Self {
+        let state = Self {
             version: STATE_VERSION,
             program_id: COMPILED_PROGRAM_ID_STR.to_string(),
             cycles_recipient: COMPILED_CYCLES_RECIPIENT_STR.to_string(),
             network: args.network,
-            rpc_urls: args.rpc_urls,
-            min_agree,
-            history_from: args.history_from,
+            sol_rpc: args.sol_rpc.unwrap_or_else(|| {
+                candid::Principal::from_text("tghme-zyaaa-aaaar-qarca-cai")
+                    .expect("SOL RPC principal")
+            }),
+            cluster: args.cluster,
+            transaction_response_bytes: args.transaction_response_bytes.unwrap_or(64 * 1024),
             key_name: args.key_name,
             limits,
             helper_pubkey: None,
@@ -235,7 +195,18 @@ impl PersistedState {
             day_window_start_ns: 0,
             openings_today: 0,
             last_checked_ns: BTreeMap::new(),
-        })
+        };
+        state.validate_after_upgrade()?;
+        Ok(state)
+    }
+
+    pub fn rpc(&self) -> crate::outside::Rpc {
+        crate::outside::Rpc {
+            id: self.sol_rpc,
+            cluster: self.cluster.clone(),
+            floor: self.limits.cycles_floor,
+            estimate: self.transaction_response_bytes,
+        }
     }
 
     /// What `post_upgrade` leaves in stable memory after restoring: no items,
@@ -246,9 +217,9 @@ impl PersistedState {
             program_id: self.program_id.clone(),
             cycles_recipient: self.cycles_recipient.clone(),
             network: self.network.clone(),
-            rpc_urls: self.rpc_urls.clone(),
-            min_agree: self.min_agree,
-            history_from: self.history_from,
+            sol_rpc: self.sol_rpc,
+            cluster: self.cluster.clone(),
+            transaction_response_bytes: self.transaction_response_bytes,
             key_name: self.key_name.clone(),
             limits: self.limits.clone(),
             helper_pubkey: None,
@@ -280,7 +251,21 @@ impl PersistedState {
         if self.cycles_recipient != COMPILED_CYCLES_RECIPIENT_STR {
             return Err("persisted state belongs to another cycles recipient".to_string());
         }
-        validate_quorum(self.min_agree, self.rpc_urls.len())?;
+        if self.network != DEVNET_GENESIS
+            || self.key_name.trim().is_empty()
+            || [
+                candid::Principal::anonymous(),
+                candid::Principal::management_canister(),
+            ]
+            .contains(&self.sol_rpc)
+            || !(16 * 1024..=crate::rpc::MAX_ESTIMATE).contains(&self.transaction_response_bytes)
+            || self.limits.max_running == 0
+            || self.limits.max_stored == 0
+            || self.limits.resend_secs == 0
+            || self.limits.poll_interval_secs == 0
+        {
+            return Err("invalid helper configuration".into());
+        }
         if self.limits.priority_fee_micro_lamports > MAX_PRIORITY_FEE_MICRO_LAMPORTS {
             return Err("priority_fee_micro_lamports exceeds ceiling".to_string());
         }
@@ -399,6 +384,19 @@ impl PersistedState {
     }
 }
 
+fn wrong_setup_account(error: &str) -> bool {
+    error.match_indices("custom program error: 0x38").any(|(at, code)| {
+        !error[at + code.len()..].starts_with(|c: char| c.is_ascii_hexdigit())
+    })
+}
+
+/// Keep the program diagnosis when a later resend of the same bytes fails or times out.
+pub fn record_resend_error(last: &mut Option<String>, error: Option<String>) {
+    if !last.as_deref().is_some_and(wrong_setup_account) {
+        *last = error;
+    }
+}
+
 /// The reason given when an item is parked after `attempts` transactions that
 /// never opened the vault. If the program refused the accounts of `open`
 /// (error 56, `WrongSetupAccount`), the likely cause is that this helper was
@@ -408,7 +406,7 @@ pub fn park_reason(attempts: u32, last_send_error: Option<&str>) -> String {
         Some(e) => format!("the vault did not open after {attempts} tries: {e}"),
         None => format!("the vault did not open after {attempts} tries"),
     };
-    if last_send_error.is_some_and(|e| e.contains("custom program error: 0x38")) {
+    if last_send_error.is_some_and(wrong_setup_account) {
         msg.push_str(". The vault program refused its accounts (error 56): this helper's cycles recipient (AGENT_VAULT_CYCLES_RECIPIENT) is probably not the one the program was built with");
     }
     msg

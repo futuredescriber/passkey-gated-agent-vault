@@ -75,7 +75,7 @@ test('normal: send, open, confirm, deposit, withdraw and exit', async () => {
   const final = Date.now();
   const checked = await net.status(owner, 'opened', { helper });
   console.log(`  local validator, from sending: final after ${((final - started) / 1000).toFixed(1)} s, and the kit saw it opened after ${((Date.now() - started) / 1000).toFixed(1)} s`);
-  assert.deepEqual([checked.creator, checked.otherSenders, checked.exits, checked.deposit], [wallet.address, [], [], null]);
+  assert.deepEqual([checked.creator, checked.otherSenders, checked.exits, checked.deposit], [wallet.address, null, [], null]);
   await net.openedOnce(s, wallet.address);
   const inVault = await wrapped(X, s);
   assert.equal(await net.tokens(wsol), inVault);
@@ -116,7 +116,7 @@ test('a sniper who knows the address sends first: the check names them, rejectin
   await sleep(1_000);
   await net.finalized(await pay(wallet, s.deposit));
   const checked = await net.status(owner, 'opened', { helper });
-  assert.deepEqual([checked.creator, checked.otherSenders], [sniper.address, [wallet.address]]);
+  assert.deepEqual([checked.creator, checked.otherSenders], [sniper.address, null]);
   assert.match(checked.instructions.join(), /If not, do not send more or turn on the vault\. There is no refund\./);
   await net.openedOnce(s, sniper.address);
 
@@ -146,7 +146,7 @@ test('a fake address, with the attacker forwarding the amount: the check never n
   await pay(attacker, owner.s.deposit); // which forwards exactly X to the real one
   const checked = await net.status(owner, 'opened', { helper });
   assert.equal(checked.creator, attacker.address);
-  assert.ok(![checked.creator, ...checked.otherSenders].includes(owner.wallet.address));
+  assert.ok(checked.creator !== owner.wallet.address && checked.otherSenders === null);
   await net.openedOnce(owner.s, attacker.address);
 });
 
@@ -166,7 +166,7 @@ test('[focus 3] a refund is refused, by the kit and by the program: the first se
   const second = await net.wallet('second sender');
   await net.finalized(await pay(second, s.deposit));
   const checked = await net.status(owner, 'opened', { helper });
-  assert.deepEqual([checked.creator, checked.otherSenders], [wallet.address, [second.address]]);
+  assert.deepEqual([checked.creator, checked.otherSenders], [wallet.address, null]);
   await net.openedOnce(s, wallet.address);
   // Nor once it is open.
   await net.fails([oldRefund(owner)], net.payer, 'InvalidInstruction', [refundKey]);
@@ -195,12 +195,12 @@ test('a transfer of X after opening, and its sweep, do not turn the check into "
   const stranger = await net.wallet('stranger');
   await net.finalized(await pay(stranger, owner.s.deposit));
   let r = await net.kit(owner.home, ['status']);
-  assert.deepEqual([r.state, r.creator, r.otherSenders], ['opened', owner.wallet.address, []]);
+  assert.deepEqual([r.state, r.creator, r.otherSenders], ['opened', owner.wallet.address, null]);
   await sweepIn(owner);
   assert.equal(await net.tokens(owner.wsol), (await wrapped(X, owner.s)) + X);
   await net.send(await net.decide(owner, r.creator, 'confirm'), net.payer);
   r = await net.status(owner, 'confirmed');
-  assert.deepEqual([r.creator, r.otherSenders], [owner.wallet.address, []]);
+  assert.deepEqual([r.creator, r.otherSenders], [owner.wallet.address, null]);
 });
 
 test('the removed recovery exit is refused, before and after the creator is confirmed', async () => {
@@ -426,7 +426,7 @@ test('[stranger] unsigned Assigns before and after the first transfer, final bef
   const history = await net.rpc('getSignaturesForAddress', [s.deposit, { commitment: 'finalized' }]);
   assert.deepEqual(history.map((e) => e.err), [null, null, null]);
   const checked = await net.status(owner, ['opened', 'stop'], { helper });
-  assert.deepEqual([checked.state, checked.creator, checked.otherSenders], ['opened', wallet.address, []], checked.reasons.join());
+  assert.deepEqual([checked.state, checked.creator, checked.otherSenders], ['opened', wallet.address, null], checked.reasons.join());
   await net.openedOnce(s, wallet.address);
 });
 
@@ -489,11 +489,11 @@ test('[pending] while a transfer is not final, nothing shows the address, says t
 
 // ---------------------------------------------------------------- Review Focus 4
 
-test('[focus 4] 1,010 tiny transfers push the first transfer off the first page: the same sender is found', async () => {
+test('[focus 4] a deposit signature still works after 1,010 tiny transfers', async () => {
   const helper = await net.startHelper();
   const owner = await net.owner();
   const { s, wallet } = owner;
-  await pay(wallet, s.deposit);
+  const depositSignature = await pay(wallet, s.deposit);
   const spammer = await net.wallet('spammer');
   let last;
   for (let n = 1; n <= 1010; n += 50) {
@@ -507,8 +507,8 @@ test('[focus 4] 1,010 tiny transfers push the first transfer off the first page:
   assert.equal(page.length, 1000);
   const first = await net.rpc('getSignaturesForAddress', [s.deposit, { commitment: 'finalized', limit: 1000, before: page.at(-1).signature }]);
   assert.equal(first.length, 11, 'the first transfer is on the second page');
-  const checked = await net.status(owner, 'opened', { helper });
-  assert.deepEqual([checked.creator, checked.otherSenders], [wallet.address, []]);
+  const checked = await net.status(owner, 'opened', { helper, depositSignature });
+  assert.deepEqual([checked.creator, checked.otherSenders], [wallet.address, null]);
   await net.openedOnce(s, wallet.address);
 });
 
@@ -533,12 +533,12 @@ test('[focus 4] two transfers of X in the same slot: the one earlier in the bloc
   const helper = await net.startHelper();
   const { owner, order } = await sameSlot();
   const checked = await net.status(owner, 'opened', { helper });
-  assert.deepEqual([checked.creator, checked.otherSenders], [order[0], [order[1]]]);
+  assert.deepEqual([checked.creator, checked.otherSenders], [order[0], null]);
   await net.openedOnce(owner.s, order[0]);
 });
 
-test('[simulated: the RPC gives no block positions] [focus 4] two real transfers in the same slot are never guessed at', async () => {
-  const { owner } = await sameSlot();
+test('[simulated: the RPC gives no block positions] [focus 4] the receipt pre-balance distinguishes two deposits even without block positions', async () => {
+  const { owner, order } = await sameSlot();
   const blind = await net.proxy(async (method, params, forward) => {
     if (method === 'getBlock') return undefined;
     const r = await forward();
@@ -546,11 +546,8 @@ test('[simulated: the RPC gives no block positions] [focus 4] two real transfers
     return r;
   });
   const helper = await net.startHelper({ rpc: [blind] });
-  const answer = await helper.open(owner);
-  assert.deepEqual([answer.state, /order/.test(answer.reason)], ['none', true], answer.reason);
-  const r = await net.kit(owner.home, ['status', '--helper-url', helper.url], blind);
-  assert.deepEqual([r.state, r.creator, r.helper], ['waiting', null, null]);
-  assert.equal(await net.account(owner.s.vault), null);
+  const checked = await net.status(owner, 'opened', { helper, rpc: blind });
+  assert.equal(checked.creator, order[0]); // deposit vs deposit needs no ordering proof
 });
 
 // ---------------------------------------------------------------- RPCs that are wrong
@@ -560,14 +557,13 @@ test('[simulated: one RPC has pruned its history] neither the kit nor the helper
   const { owner } = await openedOwner(good);
   const unopened = await net.owner();
   await net.finalized(await pay(unopened.wallet, unopened.s.deposit));
-  const slot = await net.rpc('getSlot', [{ commitment: 'finalized' }]);
-  const pruned = await net.proxy((method, params, forward) => (method === 'getFirstAvailableBlock' ? slot : forward()));
+  const pruned = await net.proxy((method, params, forward) => (method === 'getTransaction' ? null : forward()));
   assert.equal((await net.kit(owner.home, ['status'], pruned)).state, 'waiting');
   assert.equal((await net.kit(owner.home, ['status'])).state, 'opened');
   const helper = await net.startHelper({ rpc: [net.url, pruned] });
   const answer = await helper.open(unopened);
   assert.equal(answer.state, 'none');
-  assert.match(answer.reason, /does not keep history/);
+  assert.match(answer.reason, /could not be read/);
   assert.equal(await net.account(unopened.s.vault), null);
 });
 

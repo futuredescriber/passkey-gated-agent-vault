@@ -3,7 +3,8 @@
 Two static pages for the vault program (`programs/vault/`). They have no
 server, no framework, no build step and no third-party code. The vault
 program enforces its own rules for every action, whatever the pages say. It
-cannot check who sent the first transfer. The kit and the setup page both do.
+relies on the helper to identify the signer of the qualifying deposit. The kit
+and the setup page independently verify that signer's receipt.
 
 - **The approval page** (`site/`, served at `<origin>/`) is what an owner uses
   day to day. It approves a trade, withdraws, exits, locks down, and shows a
@@ -11,8 +12,8 @@ cannot check who sent the first transfer. The kit and the setup page both do.
   wallet, and its settings never change. This is the page meant to be
   published once and locked.
 - **The setup page** (`setup/`, served at `<origin>/setup/`) creates
-  passkeys. Once a first transfer has opened a vault, it checks it and shows
-  the wallet that sent first, and one passkey tap turns the vault on.
+  passkeys. Once the helper opens a vault, the page checks it and shows
+  the wallet that signed the qualifying deposit, and one passkey tap turns the vault on.
 
 Links that these pages made for the older `create_vault` vaults (settings
 changes, recovery exits, and the setup flow that created and activated
@@ -41,7 +42,7 @@ authenticator against a local validator. See `REAL_DEVICE_CHECKLIST.md`.
   screens for opened vaults),
   `recover-key.js` (the public key behind a passkey signature),
   `kit/` (below), plus identical copies of the shared files above.
-- `setup/kit/`: exact copies of the kit's `first-sender.js`, `history.js`,
+- `setup/kit/`: exact copies of the kit's `receipts.js`,
   `check.js`, `reads.js` and `setup-rules.js`, so the page and the kit apply
   the same checks. Only `client.js` there is the page's own: it says where
   the page's vault client is. Change the kit's files, never the copies.
@@ -132,7 +133,7 @@ Setup page (`<origin>/setup/#…`):
 | `do=` | parameters |
 |---|---|
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
-| `confirm` | `setup` (the setup's bytes, base64url), `from` (a slot), `rpc` and `fee` optional: checks an opened vault, and one passkey tap confirms the wallet that sent first and turns it on |
+| `confirm` | `setup` (the setup's bytes, base64url), `depositSig` and `openSig` (transaction signatures), `rpc` and `fee` optional: checks an opened vault, and one passkey tap confirms the wallet that signed the qualifying deposit and turns it on |
 | `check` | the same parameters: checks the vault again, with no passkey. It sends nothing and does not use `fee`, but passes it on in its links |
 
 `setup` was the older vaults' link, and is refused.
@@ -162,7 +163,7 @@ from the kit's, so that one endpoint cannot mislead both.
 time does this flow show, copy or link to a deposit address.** Only the kit shows
 it. If someone opens a link too early, the page sends its endpoint only the
 vault's address. Once the vault is open, the page works out the deposit
-address itself, and sends it to the endpoint to read its history.
+address itself, and checks the named deposit and opening receipts.
 
 Both links first check:
 
@@ -170,7 +171,7 @@ Both links first check:
   and that its passkey belongs to this page address;
 - that the endpoint is on the page's network and the vault exists;
 - everything in the kit's `checkVault`: the whole account against the setup,
-  the first sender, the creator, the helper that signed the opening, and any
+  the qualifying deposit signer, the creator, the helper that signed the opening, and any
   exit. A vault that is not on can have neither an exit nor a lock down. It
   reads finalized data. Transfers after the opening change nothing.
 
@@ -189,7 +190,7 @@ sent. The page shows the kit's whole warning: the owner may have sent money
 to it, and must not send again.
 
 **Turning on the vault.** The page shows the whole address of the wallet that
-sent first, the limits, and other senders, which warn but never block. Once
+signed the qualifying transfer and the limits. Other senders are not scanned. Once
 the vault is on, that wallet (the source wallet) is the only place it can
 send money, apart from trades the owner approves, which can still lose
 money. This can never change. Losing access to the wallet can mean losing
@@ -233,12 +234,7 @@ The overview's "Send everything" button moves what the vault itself holds. It
 needs only a fee key, but unlike `close`, it leaves SOL that is still at the
 deposit address.
 
-**What `from` can and cannot do.** `from` comes from the link, so it is not
-trusted. It only makes the page require that the endpoint keeps history back
-to that slot. It never leaves out a transaction. A dishonest kit could give a
-slot that is too late. With an endpoint that has deleted the earlier history,
-that could hide an earlier sender. The page has no slot of its own to check
-this with. **So compare every character of the creator with your wallet.**
+**Receipt verification.** Both signature hints are untrusted. The page verifies the exact finalized tag-21 opening against the setup, its PDAs, helper signer, creator and cycles recipient. It checks the finalized account and verifies the matching source's qualifying deposit. The transfer must have raised the balance by at least 0.06 SOL from below 0.06 SOL, with exactly one instruction touching the intake. Smaller transfers that together reach the threshold before a qualifying deposit strand the funds. The deposit must precede opening, with finalized block positions required for equal slots. Missing evidence prevents confirmation. Compare the entire creator address with your wallet.
 
 A setup whose passkey names a page address that no browser produces could
 still open, but could never be turned on: its money would be stuck. The

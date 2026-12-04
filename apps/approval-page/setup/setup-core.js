@@ -7,8 +7,8 @@ import { clean, isCanonicalOrigin } from './text.js';
 export const ACTIONS = {
   enrol: [[], []],
   // For a vault opened by its first transfer. Without `rpc`, the owner types an endpoint.
-  confirm: [['setup', 'from'], ['rpc', 'fee']],
-  check: [['setup', 'from'], ['rpc', 'fee']],
+  confirm: [['setup', 'depositSig', 'openSig'], ['rpc', 'fee']],
+  check: [['setup', 'depositSig', 'openSig'], ['rpc', 'fee']],
 };
 
 /** The link this page had for the older vault type (create a draft, then turn on each of its passkeys). It is refused (text.js `OLDER_VAULT`). */

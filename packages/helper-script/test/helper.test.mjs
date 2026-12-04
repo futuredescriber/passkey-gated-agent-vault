@@ -61,17 +61,20 @@ class Chain {
       return 'ok';
     }
     const item = this.items.find((i) => JSON.stringify(params).includes(i.s.deposit) || JSON.stringify(params).includes(i.s.vault)
-      || i.transactions.some((t) => t.signature === params[0]));
+      || i.opening?.signature === params[0] || i.transactions.some((t) => t.signature === params[0]));
     const isOpen = item && this.opened.has(item.s.deposit);
     const transactions = item?.transactions ?? [];
-    const held = transactions.reduce((n, t) => n + BigInt(t.balanceAfter) - BigInt(t.balanceBefore), 0n);
     return new FakeRpc({
       depositAddress: item?.s.deposit ?? address('nothing'), genesis: NETWORK, slot: this.height,
-      transactions: isOpen ? [...transactions, item.f.opening(500, held)] : transactions,
-      accounts: isOpen ? { [item.s.vault]: account(PROGRAM, item.f.vaultData()) } : {},
+      transactions: isOpen ? [...transactions, item.opening] : transactions,
+      accounts: isOpen ? { [item.s.vault]: account(PROGRAM, item.f.vaultData({ creator: transactions[0].signers[0] })) } : {},
     }).rpc(method, params);
   }
-  open(item) {
+  open(item, external = false) {
+    const held = item.transactions.reduce((n, t) => n + BigInt(t.balanceAfter) - BigInt(t.balanceBefore), 0n);
+    item.opening = item.f.opening(500, held, { creator: item.transactions[0].signers[0] });
+    const bytes = this.sent.findLast((sent) => Buffer.from(sent, 'base64').includes(Buffer.from(item.s.bytes)));
+    if (bytes && !external) item.opening.signature = signatureOf(bytes);
     this.opened.add(item.s.deposit);
   }
 }
@@ -140,15 +143,10 @@ test('a bad setup is refused before any network call', async () => {
 });
 
 test('only a finalized "found" enters the queue, and only if every source agrees', async () => {
-  const refundedItem = makeItem();
-  const [first] = refundedItem.transactions;
-  refundedItem.transactions.push({ ...first, signature: address('r') + address('r').slice(0, 43), slot: 101, signers: [refundKey], accounts: [refundKey, refundedItem.s.deposit, V.SYSTEM_PROGRAM], instructions: [{ ...first.instructions[0], accounts: [refundedItem.s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0' });
-  refundedItem.transactions.push(refundedItem.f.transfer(sniper, 102, 0n, X));
   const good = makeItem();
   const cases = {
     'nothing sent': [makeItem({ amount: 0n }), /large enough.*do not send again/],
     'too little': [makeItem({ amount: X - 1n }), /large enough.*do not send again/],
-    'refunded, then X again (focus 3)': [refundedItem, /taken out/],
     'the refund key sent first': [makeItem({ from: refundKey }), /cannot be the creator.*Do not send more\. There is no refund/],
     'the agent sent first': [makeItem({ from: agent }), /cannot be the creator.*Do not send more\. There is no refund/],
   };
@@ -158,7 +156,7 @@ test('only a finalized "found" enters the queue, and only if every source agrees
     const r = await h.helper.open(item.text);
     assert.equal(r.state, 'none', name);
     assert.match(r.reason, reason, name);
-    assert.deepEqual(h.helper.status(item.s.deposit), { address: item.s.deposit, state: 'none', reason: null }, name);
+    assert.deepEqual(h.helper.status(item.s.deposit), { address: item.s.deposit, state: 'none', reason: null, deposit_signature: null, open_signature: null }, name);
   }
   assert.deepEqual(h.state(), {});
   assert.equal((await h.helper.open(good.text)).state, 'queued');
@@ -170,7 +168,7 @@ test('only a finalized "found" enters the queue, and only if every source agrees
   const other = makeItem();
   const second = { ...other, transactions: [other.f.transfer(sniper, 99, 0n, X)] };
   const differs = {
-    pruned: [chain.source(), chain.source((m, p, next) => (m === 'getFirstAvailableBlock' ? 50 : next())), /keep history/],
+    pruned: [chain.source(), chain.source((m, p, next) => (m === 'getTransaction' ? null : next())), /could not be read/],
     down: [chain.source(), chain.source(() => Promise.reject(new Error('secret provider error /etc/key'))), /could not be read/],
     'a provider error that sounds like a reason of ours': [chain.source(), chain.source((m, p, next) => (m === 'getSignaturesForAddress' ? Promise.reject(new Error('block position: secret provider error /etc/key, too many, keep history')) : next())), /could not be read/],
     'another network': [chain.source(), chain.source((m, p, next) => (m === 'getGenesisHash' ? address('x') : next())), /another network/],
@@ -190,12 +188,13 @@ test('only a finalized "found" enters the queue, and only if every source agrees
   }
 });
 
-test('a vault that is already open is "done", and nothing is sent', async () => {
+test('an already open vault without a known receipt is reported explicitly', async () => {
   const item = makeItem();
   const chain = new Chain([item]);
   chain.open(item);
   const h = makeHelper([chain.source()]);
-  assert.equal((await h.helper.open(item.text)).state, 'done');
+  const status = await h.helper.open(item.text);
+  assert.deepEqual([status.state, status.open_signature], ['opening-unknown', null]);
   await h.step();
   assert.deepEqual([chain.sent, h.state()], [[], {}]);
 });
@@ -222,8 +221,45 @@ test('[focus 5] the signed bytes are saved before they are sent', async () => {
   chain.open(item);
   await h.step();
   assert.equal(h.helper.status(item.s.deposit).state, 'done');
+  assert.equal(h.helper.status(item.s.deposit).open_signature, item.opening.signature);
   await h.step();
   assert.equal(new Set(chain.sent).size, 1);
+});
+
+test('seeing a matching vault never certifies an absent, failed or unrelated local opening', async () => {
+  for (const kind of ['absent', 'failed', 'unrelated']) {
+    const item = makeItem();
+    const chain = new Chain([item]);
+    const h = makeHelper([chain.source()]);
+    await h.helper.open(item.text);
+    await h.step();
+    chain.open(item, kind === 'absent');
+    if (kind === 'failed') item.opening.succeeded = false;
+    if (kind === 'unrelated') item.opening.instructions[0].data = '00';
+    await h.step();
+    const result = h.helper.status(item.s.deposit);
+    assert.deepEqual([result.state, result.open_signature], ['opening-unknown', null], kind);
+    assert.equal(chain.sent.length, 1);
+  }
+});
+
+test('version 3 completions recheck their saved candidate before publishing it', async () => {
+  const item = makeItem();
+  const chain = new Chain([item]);
+  const h = makeHelper([chain.source()]);
+  await h.helper.open(item.text);
+  await h.step();
+  chain.open(item);
+  const before = JSON.parse(fs.readFileSync(h.stateFile));
+  before.version = 3;
+  Object.assign(before.items[item.s.deposit], { state: 'done', tx: null, openSignature: item.opening.signature });
+  fs.writeFileSync(h.stateFile, JSON.stringify(before));
+  const again = makeHelper([chain.source()], { stateFile: h.stateFile });
+  assert.equal(again.helper.status(item.s.deposit).open_signature, null);
+  await again.helper.open(item.text);
+  await again.step();
+  assert.equal(again.helper.status(item.s.deposit).open_signature, item.opening.signature);
+  assert.equal(chain.sent.length, 1);
 });
 
 test('[focus 5] if saving fails, nothing is sent', async () => {
@@ -359,7 +395,7 @@ test('the refund is two network fees, and the cycles recipient is fixed: never t
   // A first sender that is the recipient can never be the creator.
   const item = makeItem({ from: recipient });
   const r = await makeHelper([new Chain([item]).source()]).helper.open(item.text);
-  assert.deepEqual([r.state, r.reason], ['none', 'the first sender cannot be the creator, so the vault can never open. Do not send more. There is no refund']);
+  assert.deepEqual([r.state, r.reason], ['none', 'the qualifying deposit signer cannot be the creator, so the vault can never open. Do not send more. There is no refund']);
 });
 
 test('if the program refuses the opening with error 56, the parked item says the cycles recipient is probably wrong', async () => {
@@ -446,7 +482,7 @@ test('a parked item can be retried again only after a pause, and without any net
   assert.deepEqual(source.calls, []);
 });
 
-test('[focus 3] an item refunded while it waits is dropped and never signed; a changed history is never signed', async () => {
+test('a changed pre-balance or a contradictory current balance prevents signing', async () => {
   const item = makeItem();
   const chain = new Chain([item]);
   const h = makeHelper([chain.source()]);
@@ -457,8 +493,8 @@ test('[focus 3] an item refunded while it waits is dropped and never signed; a c
   assert.deepEqual([chain.hashes, h.helper.status(item.s.deposit).state], [0, 'queued']);
   item.transactions = [first, { ...first, signature: item.f.transfer(refundKey, 1, 0n, X).signature, slot: 101, signers: [refundKey], accounts: [refundKey, item.s.deposit, V.SYSTEM_PROGRAM], instructions: [{ ...first.instructions[0], accounts: [item.s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0' }];
   await h.step();
-  assert.deepEqual([chain.hashes, chain.sent, h.state()], [0, [], {}]);
-  assert.equal(h.helper.status(item.s.deposit).state, 'none');
+  assert.deepEqual([chain.hashes, chain.sent], [0, []]);
+  assert.equal(h.helper.status(item.s.deposit).state, 'queued');
 });
 
 test('an unexpected account at the vault address is parked, not "done"', async () => {
@@ -477,7 +513,7 @@ test('an unexpected account at the vault address is parked, not "done"', async (
   assert.equal(h.helper.status(item.s.deposit).state, 'parked');
 });
 
-test('an unconfirmed, confirmed or closed vault is "done"; any other payout address, refund key or exit is not', async () => {
+test('an externally opened vault requires its opening receipt in every vault state', async () => {
   const { vault: AT } = V.OFFSETS;
   const states = { unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } };
   const put = (at, ...parts) => (d) => d.set(V.concat(...parts), at);
@@ -499,7 +535,7 @@ test('an unconfirmed, confirmed or closed vault is "done"; any other payout addr
         return r;
       })]);
       const { state, reason } = await h.helper.open(item.text);
-      assert.deepEqual([state, reason], change === 'none' ? ['done', null] : ['none', 'the vault on Solana does not match this setup'], `${name}: ${change}`);
+      assert.deepEqual([state, reason], change === 'none' ? ['opening-unknown', 'the vault is open, but its finalized opening receipt is unknown'] : ['none', 'the vault on Solana does not match this setup'], `${name}: ${change}`);
       assert.deepEqual(chain.sent, []);
     }
   }
@@ -619,7 +655,7 @@ test('a restart carries on from the saved state', async () => {
   await h.step();
   fs.writeFileSync(`${h.stateFile}.tmp`, 'half a wri'); // a crash in the middle of a write
   const again = makeHelper([chain.source()], { stateFile: h.stateFile });
-  assert.deepEqual(items.map((i) => again.helper.status(i.s.deposit).state), ['done', 'sent']);
+  assert.deepEqual(items.map((i) => again.helper.status(i.s.deposit).state), ['opening-unknown', 'sent']);
 });
 
 test('a damaged state file, or another helper\'s, stops the helper instead of being replaced', async () => {
@@ -636,7 +672,7 @@ test('a damaged state file, or another helper\'s, stops the helper instead of be
   };
   const bad = {
     empty: '', 'cut short': good.slice(0, -10), 'another program': change((j) => (j.programId = address('x'))), 'another network': change((j) => (j.network = address('x'))),
-    'another helper': change((j) => (j.helper = owner)), 'another version': change((j) => (j.version = 3)), 'no items': change((j) => delete j.items),
+    'another helper': change((j) => (j.helper = owner)), 'another version': change((j) => (j.version = 2)), 'no items': change((j) => delete j.items),
     'another cycles recipient': change((j) => (j.cyclesRecipient = sniper)), 'no cycles recipient': change((j) => delete j.cyclesRecipient),
     'an unknown state': change((j, i) => (i.state = 'opened')), 'a bad setup': change((j, i) => (i.setup = 'AAAA')),
     'an item under another address': change((j, i) => ((j.items[owner] = i), delete j.items[item.s.deposit])),

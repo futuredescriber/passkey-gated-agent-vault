@@ -1,12 +1,6 @@
 # Shared test cases: who sent the first transfer?
 
-Every implementation of the first-sender rule must pass every case in
-`first-sender.json`. Today there are two: `packages/kit/src/first-sender.js`
-(the script helper uses it, and the setup page carries an exact copy in
-`apps/approval-page/setup/kit/`) and the Internet Computer helper's Rust
-version, `canisters/helper/src/first_sender.rs`. All three run these cases
-in their tests. All the transactions are made up. Addresses and signatures
-are placeholders with the right length (32 and 64 bytes).
+These synthetic vectors describe the historical address-history rule retained for regression tests of the original parser and frozen program. Current helper and client admission use the Policy 1 receipt checks documented in [the helper README](../canisters/helper/README.md). The tests for the current predicate are in `canisters/helper/tests/witness.rs` and `packages/kit/test/check.test.mjs`.
 
 ## The file
 

@@ -40,10 +40,10 @@ async function readSetup(request) {
   } catch {
     body = null;
   }
-  if (body === null || typeof body !== 'object' || Object.keys(body).join() !== 'setup' || typeof body.setup !== 'string') {
+  if (body === null || typeof body !== 'object' || Object.keys(body).some((k) => !['setup', 'deposit_signature'].includes(k)) || typeof body.setup !== 'string') {
     throw new Refused(400, 'send exactly {"setup": "..."}');
   }
-  return body.setup;
+  return [body.setup, body.deposit_signature];
 }
 
 async function answer(helper, request, port) {
@@ -56,7 +56,7 @@ async function answer(helper, request, port) {
   };
   if (request.url === '/open') {
     only('POST');
-    return helper.open(await readSetup(request));
+    return helper.open(...await readSetup(request));
   }
   const address = /^\/status\/([^/?#]+)$/.exec(request.url)?.[1];
   if (!address) throw new Refused(404, 'not found');

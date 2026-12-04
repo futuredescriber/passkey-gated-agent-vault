@@ -85,10 +85,6 @@ const SETUP = (v) => {
   if (V.base64urlEncode(b) !== v) throw new LinkError('it is not base64url');
   return b;
 };
-const SLOT = (v) => {
-  if (!/^(0|[1-9][0-9]{0,15})$/.test(v) || !Number.isSafeInteger(Number(v))) throw new LinkError('it is not a slot number');
-  return Number(v);
-};
 
 export function checkRpc(v) {
   let u;
@@ -105,7 +101,12 @@ export function checkRpc(v) {
 }
 export const rpcOrigin = (v) => new URL(v).origin;
 
-export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, seq: U64, amount: U64, setup: SETUP, from: SLOT };
+function receiptSignature(v) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(v) || V.base58Decode(v).length !== 64) throw new LinkError('a receipt needs a 64-byte base58 signature');
+  return v;
+}
+
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, seq: U64, amount: U64, setup: SETUP, depositSig: receiptSignature, openSig: receiptSignature };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).

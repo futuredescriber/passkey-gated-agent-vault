@@ -20,7 +20,7 @@ checks that approval itself.**
 A vault does not exist until its owner sends SOL to its address. No wallet
 connection is needed. Each vault has one passkey, one trading sleeve and one
 payout wallet. Once the vault opens, its settings cannot change.
-**The wallet that sent first (the source wallet) is the only wallet that
+**The wallet that signed the qualifying deposit (the source wallet) is the only wallet that
 withdrawals and closing can pay**, and only after the owner's passkey confirms
 it. (At opening, the agent's fee money, the helper's network-fee refund and
 a contribution towards running costs also leave, and so do the inputs of
@@ -43,17 +43,18 @@ where this matters.
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
 | **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, `close` uses it to close a confirmed vault, `sweep-stray` uses it to pay the fees of moving tokens sent to the vault's addresses, and `sweep-in` wraps later SOL deposits at the deposit address into a confirmed running vault | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
-| **Helper (script)** (`packages/helper-script`) | A local script that finds who sent first and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
-| **Helper (IC canister)** (`canisters/helper`) | A Rust Internet Computer canister that runs the same shared first-sender rule across multiple HTTPS RPCs and signs only tag-21 `open` transactions for its compiled program id with threshold Ed25519. Its JSON-RPC parsing and quorum rules are pure code with host tests (`src/rpc_pure.rs`). If the program refuses `open`, the RPC's error message reaches the parked item's reason, cut to 200 characters, with words holding a control character or one of `/ \ @ ? = & % #` replaced; bare tokens and hostnames are not removed. Tested locally in PocketIC only; not deployed | Sign any instruction other than `open` for its compiled program, or run without cycles above its floor. It receives only its network-fee refund: the contribution goes to the cycles recipient |
+| **Helper (script)** (`packages/helper-script`) | A local script that verifies the qualifying deposit and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
+| **Helper (IC canister)** (`canisters/helper`) | Verifies one finalized legacy or v0 deposit using SOL RPC v1.4.0 with a two-of-three threshold. Signs an 11-account tag-21 opening for its compiled program and recipient using threshold Ed25519. Returns both receipt signatures | Sign arbitrary transactions or spend past its cycle floor. The contribution goes to the cycles recipient |
 | **Fueler (IC canister prototype)** (`canisters/fueler`) | Controls a Solana "tip jar" address and sells the SOL there for cycles in a Dutch auction, then shares the cycles with other canisters. Tested locally only (PocketIC and LiteSVM, with mocked outside canisters); not deployed | Sign anything for vaults. Nothing connects vaults to it: `open` pays the cycles recipient fixed in the program's build, and whether that will be the Fueler's tip jar is undecided |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the full source address, and one passkey tap turns the vault on. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet |
 | **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Refund key** | A key that the kit makes for each vault. Once the vault is on, it can close it at once, which pays the source wallet | Do anything before the vault is on, choose where money goes, approve, trade or lock down |
-| **Source wallet** | The wallet that sent first. Once the passkey confirms it, it is the only wallet that withdrawals and closing can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
+| **Source wallet** | The wallet that signed the qualifying deposit. Once the passkey confirms it, it is the only wallet that withdrawals and closing can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
 
 The kit and setup page use exact copies of the same checking code.
 `packages/vault-client` builds instructions and reads vault accounts.
-`test-vectors` holds the first-sender rule and its shared test cases.
+`test-vectors/` preserves the earlier first-sender rule and its test cases
+for historical reference. The current checks verify the signer of the qualifying deposit.
 
 ### Opening a vault
 
@@ -71,10 +72,10 @@ sequenceDiagram
     Kit-->>Owner: Saves a refund key, then shows the deposit address and minimum
     Owner->>Solana: 3. Send the minimum from the source wallet
     Kit->>Helper: 4. Settings, once the transfer is final
-    Helper->>Solana: Find the first sender, then open the vault
+    Helper->>Solana: Verify the deposit receipt, then open the vault
     Kit-->>Owner: 5. Page link containing the settings
     Owner->>Page: Open the link
-    Page->>Solana: Check the vault and first sender
+    Page->>Solana: Check the vault, opening and deposit receipts
     Page-->>Owner: Full source address: "Is this the wallet you sent from?"
     Owner->>Page: 6. "Turn on your vault", with one passkey tap
     Page->>Solana: Send the signed confirmation
@@ -82,8 +83,8 @@ sequenceDiagram
 ```
 
 This shows the order of the steps, not every read. The owner runs the kit.
-`status` checks the vault, and gives the helper the settings once a first
-transfer is final. `links` then gives the page link. The kit and the page
+`status` checks the vault, and gives the helper the settings once a qualifying
+deposit is final. `links` then gives the page link. The kit and the page
 should use different Solana connections (RPCs).
 
 1. **Before the first transfer, nothing about the vault is on-chain.** The
@@ -96,9 +97,9 @@ should use different Solana connections (RPCs).
    the first transfer, and so can the wallet app and the services it uses. The
    helper and its RPCs see it once that transfer is final, and the page's RPC
    sees it after the vault opens. Anyone who learns it could send first.
-3. **The first transfer opens the vault and pays for setup.** It must be one
+3. **The qualifying deposit pays for setup. Its receipt lets the helper open the vault.** It must be one
    ordinary transfer of at least 0.06 SOL, a test amount that can still change.
-   Several smaller transfers do not add up, and there is no refund. **Send only
+   Its pre-balance must be below 0.06 SOL. Smaller transfers that cumulatively reach that threshold first strand the funds. There is no refund. **Send only
    the minimum until the vault is on. Withdrawals only go back to this wallet.
    Use one you control and have backed up, not an exchange or a wallet the
    agent can access.** The transfer covers rent, the agent's starting
@@ -109,7 +110,7 @@ should use different Solana connections (RPCs).
    deposit, held as wrapped SOL. The limits are in the
    [program's README](../programs/vault/README.md).
 4. **The sender is saved as the creator, but cannot be paid yet.** Until the
-   vault is on, nothing can leave it. The program cannot check who sent first.
+   vault is on, nothing can leave it. The program cannot check the qualifying deposit.
    The kit and the page both check it. **"Turn on your vault"** is one passkey
    tap that confirms that exact wallet, which then becomes the vault's only
    payout wallet, for good. **If it is not the wallet you sent from, stop: do
@@ -191,10 +192,10 @@ get stuck.
 | If this happens | Result |
 |---|---|
 | The helper never opens the vault | The deposit is stuck until a helper that can open it works again |
-| Someone sends the deposit address many transactions | The checks can stop working, and the money is stuck (see "Blocked setups" below) |
+| Smaller transfers bring the intake to 0.06 SOL before a qualifying deposit | The funds are stranded. Any later transfer starts at or above the threshold |
 | The passkey is lost before the vault is on | Everything in the vault is stuck |
 | The setup names a passkey page address that no browser produces | The vault opens, but can never be turned on. Everything in it is stuck. Only the kit's setup rules prevent this |
-| The wrong wallet was saved as the creator (someone else sent first, an exchange was used, or an RPC gave false data) | **Do not turn on the vault.** Everything in it is stuck |
+| The wrong wallet was saved as the creator (someone else signed the qualifying deposit, an exchange was used, or an RPC gave false data) | **Do not turn on the vault.** Everything in it is stuck |
 | The owner turns on the vault with the wrong wallet | That wallet can take everything, now and later |
 | The source wallet is lost after the vault is on | Withdrawals and closing can only pay a wallet the owner cannot use |
 | The source wallet's key is stolen after the vault is on | The thief can take everything |
@@ -208,21 +209,9 @@ account, and vault accounts are never closed, so closing a vault leaves that
 rent behind. For its 2,272 bytes, at mainnet's rate on 2026-12-01, that is
 (2,272 + 128) × 5,080 = 12,192,000 lamports (0.012192 SOL). Rent can change.
 
-**Blocked setups.** Without a backup wallet, nothing can take the money back
-if someone blocks a setup. Anyone who sees the first transfer can find the
-address. They gain nothing, but can trap someone else's money:
+**Policy 1 and receipt availability.** The qualifying transfer is the only instruction touching the intake, across top-level and inner instructions. Its signed source is static, its amount equals the intake balance increase, and its pre-balance is below the threshold. Other senders are not scanned. Missing metadata or contradictory accounts block admission. The IC helper reads the intake and vault together at a finalized slot at least as recent as the deposit.
 
-- **Before opening,** the checks stop after more than 5,000 transactions,
-  which cost about 0.025 SOL in base fees. A large enough transaction might
-  also be more than the Internet Computer helper can read in one answer.
-  That is not tested.
-- **Before the vault is on,** more than 50,000 transactions (about 0.25 SOL)
-  stop the checks, so the page does not offer "Turn on your vault".
-
-An attacker only needs to watch Solana, not the helper. Today the kit asks
-the helper to open a vault only when `agent-vault status` runs, so an
-attacker who sees the first transfer can act before then. The
-[status page](STATUS.md) lists fixing both limits under "Before real money".
+The kit can discover a candidate among 32 recent signatures before opening or accept the wallet receipt directly. After opening, both clients verify the two named finalized receipts, all tag-21 accounts and setup bytes, the creator and the finalized vault. The deposit must be in an earlier slot, or earlier in the same finalized block's signature order. An unavailable receipt or unavailable same-slot order blocks confirmation. No slot from a link can establish the time bound.
 
 ### What must be trusted
 
@@ -239,10 +228,7 @@ attacker who sees the first transfer can act before then. The
 - **The helper.** It could report a wrong sender for a new vault, or refuse to
   open one. The kit and the page look for a wrong sender. An open vault does
   not need the helper.
-- **The Solana connections (RPCs).** Each check relies on what its connection
-  says. A dishonest one could invent history. The settings link also says how
-  far back to check. A dishonest kit and a connection missing older history
-  could hide an earlier sender. Neither `close` nor `refund-key` can tell whose
+- **The Solana connections (RPCs).** Each check relies on finalized receipts and account data from its endpoint. A dishonest endpoint can fabricate them. Neither `close` nor `refund-key` can tell whose
   wallet the creator is: an RPC that lies could show the owner's own address,
   and closing would still pay the real creator. **Check the full source
   address with a second RPC before typing `close`.**
@@ -283,9 +269,9 @@ upgraded.
 **These are goals, not promises.** Some are still undecided.
 
 - **A deployed Internet Computer helper.** The canister (`canisters/helper`)
-  is built and tested locally in PocketIC against the shared first-sender cases,
+  is built and tested locally in PocketIC with a mock SOL RPC canister,
   but has not been deployed on the Internet Computer or tested with live IC
-  HTTPS outcalls yet. See [Cycles](CYCLES.md).
+  SOL RPC providers yet. See [Cycles](CYCLES.md).
 - **Pages at a permanent address.** The hosting is not decided. The address
   matters because a passkey works only there.
 - **Locked versions.** Once a version is stable, its program, helper and pages
@@ -310,8 +296,8 @@ upgraded.
   jar are still undecided.** See the
   [Fueler README](../canisters/fueler/README.md).
 - **Adapters for other traders.** None exist yet.
-- **Formal proofs.** After the strict version works on devnet, use Lean to prove the payout and first-sender rules. Not started.
-  Proofs could not show that RPC data is true, that the first sender is the
+- **Formal proofs.** After the strict version works on devnet, use Lean to prove the payout and qualifying-deposit rules. Not started.
+  Proofs could not show that RPC data is true, that the qualifying deposit signer is the
   owner, or that the helper keeps running. Those stay assumptions.
 
 Together, these could let it run **without a central operator**. Today it

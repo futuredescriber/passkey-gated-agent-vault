@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as V from '../../vault-client/src/index.js';
+import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
@@ -33,7 +34,7 @@ const USAGE = `Usage: agent-vault <command> [options]
                 --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
                 anything. With --json, pass --i-have-not-sent-anything if you have not.
-  status      check the vault using your own RPC   [--setup FILE] --rpc URL [--helper-url URL]
+  status      check the vault using your own RPC   [--setup FILE] --rpc URL [--helper-url URL | --helper-canister ID] [--deposit-signature SIG] [--open-signature SIG]
                 To see the deposit address again, only if you have not sent anything:
                 --show-address, or with --json: --i-have-not-sent-anything
   links       the pages to open                    [--page https://HOST] or [--setup FILE] --rpc URL
@@ -55,7 +56,7 @@ cyclesRecipient, network, rpc and helperUrl. An option given here is used
 instead of the one there.`;
 
 const HOME = process.env.AGENT_VAULT_HOME || path.join(os.homedir(), '.config', 'agent-vault', 'devnet');
-const FROM_CONFIG = ['programId', 'helper', 'cyclesRecipient', 'network', 'rpc', 'helperUrl'];
+const FROM_CONFIG = ['programId', 'helper', 'cyclesRecipient', 'network', 'rpc', 'helperUrl', 'helperCanister'];
 const flagOf = (name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 
 /** An option, or its value in config.json. Nothing else fills it in. */
@@ -195,9 +196,9 @@ async function checkEarlierSetups(rpc, network) {
     if (!notCreated(vault)) continue;
     const hasMoney = `an earlier setup has money at its deposit address, or a transfer on its way. Wait, and do not send again. Run "agent-vault status --setup ${file}". There is no refund`;
     if (finalizedDeposit !== null || newest !== null) throw new Error(hasMoney);
-    const { firstSender } = await checkVault({ rpc, setup: record, expectedHelper: record.helper, expectedRecipient: record.cyclesRecipient });
-    if (firstSender?.kind === 'found') throw new Error(hasMoney);
-    if (firstSender?.kind !== 'refunded') unsure = true;
+    const activity = await rpc('getSignaturesForAddress', [s.deposit, { commitment: 'finalized', limit: 1, minContextSlot: slot }]);
+    if (!Array.isArray(activity) || activity.some((entry) => entry?.err == null)) throw new Error(hasMoney);
+    unsure = true;
   }
   return unsure;
 }
@@ -316,16 +317,40 @@ function loadSetup(options) {
   const record = readRecord(file);
   const url = required(options, 'rpc');
   requireTestNetwork(record.network, [url]);
-  return { record, s: readSetup(record), rpc: createRpc(url) };
+  return { file, record, s: readSetup(record), rpc: createRpc(url) };
 }
 
 /** Asks the helper to open the vault. What it answers is only shown: nothing depends on it. */
-async function askHelper(url, bytes) {
+async function askHelper(options, s, depositSignature) {
+  const url = setting(options, 'helperUrl');
+  const canister = setting(options, 'helperCanister');
+  if (canister && url) throw new Error('choose one helper endpoint');
+  const statusOnly = !depositSignature;
+  if (canister) {
+    if (!/^[a-z2-7]+(?:-[a-z2-7]+)+$/.test(canister)) throw new Error('invalid helper canister principal');
+    const bytes = [...s.bytes].map((b) => '\\' + b.toString(16).padStart(2, '0')).join('');
+    const args = statusOnly ? `("${s.deposit}")` : `(blob "${bytes}", "${depositSignature}")`;
+    const did = path.resolve(import.meta.dirname, '../../../canisters/helper/helper.did');
+    const call = spawnSync('dfx', ['--identity', 'anonymous', 'canister', '--network', 'local', 'call', canister,
+      statusOnly ? 'status' : 'poke_open', args, '--candid', did, '--output', 'json'], { encoding: 'utf8', timeout: 120_000, maxBuffer: 65536 });
+    if (call.status !== 0) return { state: null, reason: 'local Candid helper call failed' };
+    try {
+      const json = JSON.parse(call.stdout);
+      const answer = Array.isArray(json) ? json[0] : json;
+      const opt = (v) => Array.isArray(v) ? v[0] : v;
+      if (typeof answer?.state !== 'string') throw new Error();
+      return { state: plain(answer.state), reason: opt(answer.reason) ? plain(opt(answer.reason)) : null,
+        deposit_signature: opt(answer.deposit_signature), open_signature: opt(answer.open_signature) };
+    } catch {
+      return { state: null, reason: 'local Candid helper returned an unreadable status' };
+    }
+  }
   if (!url) return { state: null, reason: 'no helper was asked: pass --helper-url, or put helperUrl in config.json' };
   if (checkUrl(url).protocol !== 'https:' && !isLoopback(url)) throw new Error('--helper-url must start with https://, or be on this computer');
   try {
-    const response = await fetch(new URL('/open', url), {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ setup: V.base64urlEncode(bytes) }),
+    const response = await fetch(new URL(statusOnly ? `/status/${s.deposit}` : '/open', url), {
+      ...(statusOnly ? {} : { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ setup: V.base64urlEncode(s.bytes), deposit_signature: depositSignature }) }),
       redirect: 'error', signal: AbortSignal.timeout(120_000),
     });
     const chunks = [];
@@ -334,7 +359,7 @@ async function askHelper(url, bytes) {
       if (chunks.reduce((n, c) => n + c.length, 0) > 4096) throw new Error();
     }
     const answer = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    return { state: plain(answer.state), reason: answer.reason ? plain(answer.reason) : null };
+    return { state: plain(answer.state), reason: answer.reason ? plain(answer.reason) : null, deposit_signature: answer.deposit_signature, open_signature: answer.open_signature };
   } catch {
     return { state: null, reason: 'the helper did not answer. Run "agent-vault status" again later' };
   }
@@ -363,17 +388,56 @@ async function showAddressAgain(options, rpc, s, r) {
   }
 }
 
+async function checkedSetup(options) {
+  const { record, s, rpc, file } = loadSetup(options);
+  for (const [field, flag] of [['depositSignature', 'deposit-signature'], ['openSignature', 'open-signature']]) {
+    const saved = `${file}.${field}`;
+    const hint = options[flag] ?? (fs.existsSync(saved) ? readPrivate(saved).trim() : undefined);
+    if (hint !== undefined && !isSignature(hint)) throw new Error(`invalid ${flag}`);
+    record[field] = hint;
+  }
+  const check = () => checkVault({ rpc, setup: record, expectedHelper: s.helper, expectedRecipient: s.cyclesRecipient });
+  let result = await check();
+  // Only ask for locators after our RPC sees a vault, to avoid revealing an unused intake.
+  if (result.state === 'waiting' && result.needsReceipts) {
+    const hints = await askHelper(options, s);
+    if (isSignature(hints.deposit_signature) && isSignature(hints.open_signature)) {
+      record.depositSignature ??= hints.deposit_signature;
+      record.openSignature ??= hints.open_signature;
+      result = await check();
+    }
+  }
+  for (const field of ['depositSignature', 'openSignature']) {
+    if (!(result.firstSender?.kind === 'found' && result.state !== 'stop') ||
+        (field === 'openSignature' && !['opened','confirmed'].includes(result.state))) continue;
+    const sig = result[field];
+    if (!isSignature(sig)) continue;
+    const dest = `${file}.${field}`;
+    if (!fs.existsSync(dest)) {
+      try {
+        writeNew(dest, sig + '\n');
+      } catch {
+        if (!fs.existsSync(dest)) {
+          console.warn(`Warning: could not cache the verified ${field} beside the setup file.`);
+          continue;
+        }
+      }
+    }
+    if (readPrivate(dest).trim() !== sig) throw new Error('saved receipt conflicts with finalized evidence');
+  }
+  return { record, s, rpc, result };
+}
+
 async function status(options) {
   if (options.json && options['show-address']) throw new Error(`with --json, use --${STATED} instead of --show-address`);
   if (!options.json && options[STATED]) throw new Error(`--${STATED} is only for --json. Use --show-address, and you are asked at the terminal`);
-  const { record, s, rpc } = loadSetup(options);
-  const { firstSender, ...result } = await checkVault({ rpc, setup: record, expectedHelper: record.helper, expectedRecipient: record.cyclesRecipient });
+  const { s, rpc, result: { firstSender, ...result } } = await checkedSetup(options);
   const r = { ...result, deposit: null, helper: null, instructions: result.state === 'waiting' ? [WAIT] : [] };
   const active = r.exits.length > 0;
   if (r.state === 'waiting' && firstSender?.kind === 'none') {
     await showAddressAgain(options, rpc, s, r);
   } else if (r.state === 'waiting' && firstSender?.kind === 'found') {
-    r.helper = await askHelper(setting(options, 'helperUrl'), record.bytes);
+    r.helper = await askHelper(options, s, firstSender.signature);
     r.instructions = ['Do not send again. Run "agent-vault status" again in a minute.'];
   } else if (r.state === 'opened') {
     r.instructions = ['Is the creator your own wallet, the one you sent from? If not, do not send more or turn on the vault. There is no refund.', 'If it is, still send nothing more until you have confirmed it.'];
@@ -394,8 +458,8 @@ async function status(options) {
     ...r,
     text: () => [
       meaning,
-      ...(r.creator ? [`Creator (who sent first): ${r.creator}`] : []),
-      ...(r.otherSenders.length ? [`Others also sent enough: ${r.otherSenders.join(', ')}`] : []),
+      ...(r.creator ? [`Creator (qualifying deposit signer): ${r.creator}`] : []),
+      'Other senders are not scanned.',
       ...r.exits.map((e) => `Exit ${e.state}: to ${e.destination}`),
       ...r.reasons.map((x) => `- ${x}`),
       ...(r.helper ? [`Helper: ${r.helper.state ?? 'not asked'}${r.helper.reason ? ` (${r.helper.reason})` : ''}`] : []),
@@ -560,13 +624,13 @@ async function links(options) {
   let reason = 'there is no saved setup yet';
   if (!origin || anySetup) {
     if (!anySetup) throw new Error('pass your page address with --page https://HOST');
-    const { record, s, rpc } = loadSetup(options);
+    const { record, s, result } = await checkedSetup(options);
     origin = parsePasskeyCode(record.passkeyCode).origin;
-    const { state } = await checkVault({ rpc, setup: record, expectedHelper: record.helper, expectedRecipient: record.cyclesRecipient });
+    const { state } = result;
     const action = { opened: 'confirm', confirmed: 'check' }[state];
     if (action) {
       // Never this kit's RPC (it can hold an API key), program or helper. The page has its own.
-      made[action] = `${origin}/setup/#${new URLSearchParams({ do: action, from: String(record.historyFrom), setup: V.base64urlEncode(s.bytes) })}`;
+      made[action] = `${origin}/setup/#${new URLSearchParams({ do: action, depositSig: result.depositSignature, openSig: result.openSignature, setup: V.base64urlEncode(s.bytes) })}`;
       reason = null;
     } else {
       reason = `there is no link for this vault until it is open and every check passes (it is now: ${state})${state === 'waiting' ? `. ${WAIT}` : ''}`;
@@ -613,8 +677,8 @@ const NETWORK_FLAGS = ['program-id', 'helper', 'cycles-recipient', 'network', 'r
 const COMMANDS = {
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
-  status: [status, ['setup', 'rpc', 'helper-url'], [STATED, 'show-address']],
-  links: [links, ['setup', 'rpc', 'page']],
+  status: [status, ['setup', 'rpc', 'helper-url', 'helper-canister', 'deposit-signature', 'open-signature'], [STATED, 'show-address']],
+  links: [links, ['setup', 'rpc', 'page', 'helper-url', 'helper-canister', 'deposit-signature', 'open-signature']],
   'refund-key': [refundKey, ['setup', 'rpc']],
   close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
   'sweep-stray': [strays, ['setup', 'rpc', 'key-file'], ['confirm-sweep']],

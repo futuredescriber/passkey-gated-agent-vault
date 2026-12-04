@@ -23,7 +23,7 @@ const reserveAmt = (units, mint) => (TOKENS[mint] ? amountOf(units, TOKENS[mint]
 /** A vault can pay only its source wallet, and only the owner knows whether that is theirs. */
 const withSourceWarning = (d) => ({ ...d, warnings: [...d.warnings, T.NOT_YOURS] });
 
-const INACTIVE = 'INACTIVE: it is not on yet. To turn it on, use the setup page (your kit has the link). It shows the wallet that sent first, and asks if it is the one you sent from. Send nothing until it is on.';
+const INACTIVE = 'INACTIVE: it is not on yet. To turn it on, use the setup page (your kit has the link). It shows the wallet that signed the qualifying deposit, and asks if it is the one you sent from. Send nothing until it is on.';
 
 /** A vault to act on: none until it is on, and none once it is closed. */
 async function loadForAction(rpc, address) {

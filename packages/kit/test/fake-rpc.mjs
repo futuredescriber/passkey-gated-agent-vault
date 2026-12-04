@@ -43,6 +43,7 @@ export function toRaw(t, depositAddress, lookedUp = []) {
     },
     meta: {
       err: t.succeeded ? null : { InstructionError: [0, { Custom: 1 }] },
+      status: t.succeeded ? { Ok: null } : { Err: { InstructionError: [0, { Custom: 1 }] } },
       fee: 5000,
       preBalances: balances(t.balanceBefore),
       postBalances: balances(t.balanceAfter),

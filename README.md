@@ -15,7 +15,7 @@ independently audited.
 ```mermaid
 flowchart LR
     W["Owner's source wallet"] -->|"1. first SOL transfer"| D["Deposit address"]
-    H["Helper<br/>(script or IC canister)"] -->|"2. reads the first sender, sends open"| P
+    H["Helper<br/>(script or IC canister)"] -->|"2. verifies deposit receipt, sends open"| P
     D --> P["Vault program<br/>(Solana)"]
     K["Owner's kit"] -.->|"checks the vault"| P
     O["Owner's passkey<br/>on the setup and approval pages"] -->|"3. turns the vault on; approves each trade"| P
@@ -51,7 +51,7 @@ the tests below, which is not proof):
   sign, which wallet they confirm, or the deposit address. The program never
   sees the browser's screen, and the kit, page and helper believe their RPCs.
 
-**Tests** (local runs on 2026-12-02 on `79f328a`; details in
+**Historical baseline tests** (local runs on 2026-12-02 on `79f328a`; details in
 [Status](docs/STATUS.md)):
 
 | Layer | Passed |
@@ -64,7 +64,7 @@ the tests below, which is not proof):
 | Fueler prototype: host tests, PocketIC, and transaction vectors in LiteSVM | 25, 40 and 6 |
 | Pages: unit tests, and end-to-end in headless Chromium with a local validator | 172, and 72 |
 
-Not run again for this release-hygiene change: the local-validator tests,
+For the receipt-based helper and client verification results, see [Status](docs/STATUS.md#policy-1-verification). Suites omitted from the earlier release-hygiene run included the local-validator tests,
 the script helper's end-to-end suite (last run in full, 25 of 25, on
 `b1bfb30`, before later helper and kit fixes) and the mainnet-fork tests.
 [Status](docs/STATUS.md) has their last results and everything not yet
@@ -82,10 +82,8 @@ tested.
 
 ## How it works
 
-- Nothing exists on-chain until the owner sends the first transfer. A helper
-  reads who sent it and opens the vault. The owner's kit checks the vault
-  without trusting the helper. The setup page checks it again, and there one
-  tap of the owner's passkey turns the vault on and confirms that wallet.
+- The helper opens the vault from a finalized deposit receipt. Policy 1 requires one ordinary signed transfer of at least 0.06 SOL into an intake that held less than 0.06 SOL. Other senders are not scanned. If smaller transfers together reach the threshold before a qualifying deposit, the funds are stranded.
+- The kit and setup page independently verify the finalized vault, its tag-21 opening and the earlier deposit. Keep both transaction signatures. The owner's passkey then confirms the source wallet.
 - That wallet (the source wallet) is then the only wallet that withdrawals
   and closing can pay. (At opening, the agent's fee money, the helper's
   network-fee refund and a contribution towards running costs also leave,

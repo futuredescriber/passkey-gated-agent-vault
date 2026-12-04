@@ -1,9 +1,9 @@
 // Is this the vault the setup describes, opened by the right helper for
-// whoever really sent first? This asks the owner's own RPC and believes
+// the signer of the qualifying deposit? This asks the owner's own RPC and believes
 // nothing the helper says.
 
 import * as V from './client.js';
-import { readFirstSender } from './history.js';
+import { readReceipts } from './receipts.js';
 import { WrongNetwork, checkNetwork, plain } from './reads.js';
 import { OlderSetup, WAIT, forbiddenCreators, readSetup, sol } from './setup-rules.js';
 
@@ -85,7 +85,7 @@ const STUCK_IN_VAULT = `${STUCK}. If it is already on, take nothing out: everyth
 
 /**
  * Checks a vault using only `rpc`. `setup` is a saved setup ({ network,
- * programId, bytes, historyFrom }), `expectedHelper` is the helper that
+ * programId, bytes, depositSignature, openSignature }), `expectedHelper` is the helper that
  * must have signed the opening transaction, and `expectedRecipient` is the
  * cycles recipient that the program was built with. The opening must name it
  * as its 11th account: the program checks the amount it pays. Returns { state, creator,
@@ -104,11 +104,10 @@ const STUCK_IN_VAULT = `${STUCK}. If it is already on, take nothing out: everyth
  * waiting, a transfer may be on its way, so nothing here gives the address or
  * says that nothing was sent. Each exit in `exits` has a state ("active"), a
  * destination (always the creator) and a deadline (always null, because an
- * exit takes effect at once). `firstSender` is what the finalized history
- * shows, and is null if it was not read.
+ * exit takes effect at once). `firstSender` describes the finalized deposit witness, and is null if it was not read.
  */
 export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient }, options) {
-  const out = { state: 'waiting', creator: null, deposit: null, reasons: [], otherSenders: [], exits: [], firstSender: null };
+  const out = { state: 'waiting', creator: null, deposit: null, reasons: [], otherSenders: null, exits: [], firstSender: null };
   const end = (state, ...reasons) => ({ ...out, state, reasons });
   let s;
   try {
@@ -122,16 +121,18 @@ export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient
   } catch (e) {
     return end(e instanceof WrongNetwork ? 'stop' : 'waiting', plain(e.message));
   }
-  const history = await readFirstSender(rpc, { programId: s.programId, vault: s.vault, deposit: s.deposit, setup: s.bytes, historyFrom: setup.historyFrom, minimum: V.X }, options);
+  const history = await readReceipts(rpc, s, setup);
   const { result, vault: account, opening } = history;
   if (account === undefined) return end('waiting', history.reason);
+  out.needsReceipts = !!account && !account.executable && account.owner === s.programId && (!setup.depositSignature || !setup.openSignature);
   out.firstSender = result;
   const found = result.kind === 'found' ? result : null;
-  out.otherSenders = found?.otherSenders ?? [];
+  out.depositSignature = found?.signature ?? null;
+  out.openSignature = null;
 
   let v = null;
   if (account !== null) {
-    if (account.owner !== s.programId) return end('stop', `the account at the vault address does not belong to the vault program. ${STUCK_IN_VAULT}`);
+    if (account.executable || account.owner !== s.programId) return end('stop', `the account at the vault address does not belong to the vault program. ${STUCK_IN_VAULT}`);
     const problem = vaultProblem(account.data, s);
     if (problem) return end('stop', `${problem}. ${STUCK_IN_VAULT}`);
     v = V.decodeVault(account.data);
@@ -143,28 +144,26 @@ export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient
     if (opening && opening.creator !== v.creatorWallet) return end('stop', `the opening transaction names another creator than the vault. ${STUCK_IN_VAULT}`);
   }
 
-  // The program cannot take money out of an address like this. The rule still checks, in case it ever does.
-  if (result.kind === 'refunded') {
-    return end('stop', v
-      ? `money was taken out of this deposit address before the vault opened, yet the vault is open. ${STUCK_IN_VAULT}. Never use this setup again`
-      : `money was taken out of this deposit address before the vault opened. ${STUCK}. Never use this setup again`);
+  if (result.kind === 'unknown') {
+    const mismatch = v && history.mismatch;
+    return mismatch ? end('stop', `${history.reason}. ${STUCK_IN_VAULT}`) : end('waiting', history.reason);
   }
-  if (result.kind === 'unknown') return end('waiting', history.reason);
   if (v === null) {
     if (!found) {
       return end('waiting', history.balance === 0n
         ? `No final transfer has been seen. ${WAIT}`
-        : `the deposit address holds ${sol(history.balance)}, but no single ordinary transfer of at least ${sol(V.X)} is final yet, so the vault cannot open. ${WAIT} ${STUCK}`);
+        : `the deposit address holds ${sol(history.balance)}, but no single ordinary transfer of at least ${sol(V.X)} is final yet with a pre-balance below 0.06 SOL. Split transfers that reach 0.06 SOL strand this setup. Supply the wallet receipt if discovery missed it. ${WAIT} ${STUCK}`);
     }
     if (forbiddenCreators(s).includes(found.creator)) {
-      return end('stop', `the first transfer came from ${found.creator}, which cannot be the creator, so the vault can never open. ${STUCK}`);
+      return end('stop', `the qualifying deposit came from ${found.creator}, which cannot be the creator, so the vault can never open. ${STUCK}`);
     }
-    return end('waiting', `the first transfer came from ${found.creator}, but the vault has not been opened yet`);
+    return end('waiting', `the qualifying deposit came from ${found.creator}, but the vault has not been opened yet`);
   }
+  if (found && forbiddenCreators(s).includes(found.creator)) return end('stop', `the source cannot be the creator. ${STUCK_IN_VAULT}`);
   if (!found) return end('stop', `the vault was opened, but no transfer before that counts as the first. ${STUCK_IN_VAULT}`);
-  if (found.creator !== v.creatorWallet) return end('stop', `the creator saved in the vault is not the first sender, ${found.creator}. ${STUCK_IN_VAULT}`);
+  if (found.creator !== v.creatorWallet) return end('stop', `the creator saved in the vault differs from the qualifying deposit signer, ${found.creator}. ${STUCK_IN_VAULT}`);
 
-  Object.assign(out, { creator: v.creatorWallet, deposit: s.deposit });
+  Object.assign(out, { creator: v.creatorWallet, deposit: s.deposit, openSignature: opening.signature });
   const reasons = out.exits.map((e) => `an exit to ${e.destination} is in effect. Do not send more money`);
   if (v.lockedDown) reasons.push('the vault is locked down, so it can no longer trade');
   return end(v.creatorConfirmed ? 'confirmed' : 'opened', ...reasons);

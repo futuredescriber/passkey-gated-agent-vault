@@ -27,14 +27,14 @@ export const DEFAULTS = Object.freeze({
   tokens: Object.freeze([]), // with none, the vault can never trade: see describeSetup
 });
 
-/** "This wallet" is the one that sends first, so it is always shown next to something that says so. */
+/** "This wallet" refers to the signer of the qualifying deposit. */
 export const SOURCE_WALLET = 'Withdrawals only go back to this wallet. Use one you control and have backed up, not an exchange or a wallet the agent can access.';
 export const SOL_ONLY = 'Send SOL only. Any other token sent to this address gets stuck.';
 /** All of X: a smaller transfer cannot open the vault, and there is no refund. */
 export const SEND_ONCE = 'Send 0.06 test SOL, once, from your own wallet. Add more only after the checks pass.';
 export const MINIMUM = `Until the vault is on (your passkey has confirmed this wallet), send only the minimum, ${sol(V.X)}. There is no refund: if the vault cannot open, or you cannot confirm this wallet, what you sent is stuck.`;
 
-export const SEND_ONLY_ONCE = 'Send only once. A transfer can take a few minutes to show in "agent-vault status". Until it does, wait: do not send again.';
+export const SEND_ONLY_ONCE = 'Send only once. A transfer can take a few minutes to show in "agent-vault status". Until it does, wait: do not send again. If smaller transfers together reach 0.06 SOL before a qualifying deposit, the funds are stranded. Other senders are not scanned.';
 
 // ---------------------------------------------------------------- passkey codes
 
@@ -115,7 +115,7 @@ export function describeSetup(s, passkey) {
     '    It must be the address the vault program was built with. If it is not, the vault cannot open.',
     `  Agent key, which can propose trades and carry out the ones you approve: ${s.agent}`,
     `  Agent's starting money for fees: ${sol(s.agentFee)}`,
-    '  Source wallet: whichever wallet sends first. The vault can pay it only after you confirm it with your passkey.',
+    '  Source wallet: the signer of the qualifying deposit. The vault can pay it only after you confirm it with your passkey.',
     `    ${SOURCE_WALLET}`,
     `    ${MINIMUM}`,
     `  Refund key: ${s.refundKey}`,
@@ -163,7 +163,6 @@ async function checkNoActivity(rpc, s, atLeast = {}) {
  *   a transfer that is not final yet;
  * - with today's rent and the helper's full refund, a first transfer of X
  *   leaves something to wrap, and the agent's fee money can create its account;
- * - the RPC keeps its history from now on, which the later checks need.
  */
 export async function checkBeforeDeposit(rpc, s) {
   await checkNetwork(rpc, s.network);
@@ -190,8 +189,6 @@ export async function checkBeforeDeposit(rpc, s) {
   }
   if (s.agentFee < emptyRent) throw new Error(`${WAIT} At today's rent, the agent's fee money is too little to create its account. Only if nothing was sent: make a new setup with more`);
 
-  const earliest = await rpc('getFirstAvailableBlock');
-  if (!isCount(earliest) || earliest > slot) throw new Error('this RPC does not keep the history that the checks need');
   await checkNoActivity(rpc, s, { minContextSlot: slot });
   return { slot, vaultRent, tokenRent, left, upgradeAuthority: program.upgradeAuthority };
 }

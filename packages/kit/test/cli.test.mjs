@@ -1139,6 +1139,24 @@ test('[pending] setup again: refused while an earlier address has money or canno
   await refused(/do not send again.*status --setup/s, 'finalized found history');
 });
 
+test('a failed mention with two absent accounts allows a new setup after the owner statement', async () => {
+  const w = await waitingSetup();
+  const reads = [];
+  w.n.fake.override = (method, params, next) => {
+    if (method === 'getSignaturesForAddress' && params[0] === w.s.deposit) {
+      return [{ signature: signature('failed'), err: 'AccountInUse', confirmationStatus: 'finalized' }];
+    }
+    if (method === 'getMultipleAccounts' && params[0].includes(w.s.deposit)) {
+      reads.push(params[1].commitment);
+      return { context: { slot: w.n.fake.slot }, value: [null, null] };
+    }
+    return next();
+  };
+  const r = await run([...setupArgs(w.n, tempDir(), ['--unattended', STATED]), '--json'], { env: w.env });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.deepEqual(reads.slice(0, 2), ['finalized', 'processed']);
+});
+
 test('[pending] setup again: needs the same statement unless every earlier setup is finished', async () => {
   const w = await waitingSetup();
   const again = (more = [], n = w.n, env = w.env) => run([...setupArgs(n, tempDir(), ['--unattended', ...more]), '--json'], { env });
@@ -1175,7 +1193,7 @@ test('[pending] setup again: needs the same statement unless every earlier setup
     } else {
       f.n.use({ depositAddress: f.s.deposit, transactions: [first, opening(105, V.X)], accounts: { [f.s.vault]: account(PROGRAM, vaultData()) } });
     }
-    assert.equal((await again([], f.n, f.env)).code, 0, finished);
+    assert.equal((await again([], f.n, f.env)).code, finished === 'opened' ? 0 : 1, finished);
   }
   // A saved file that cannot be read, or one for another network, cannot be ruled out.
   const damaged = home();
@@ -1252,7 +1270,7 @@ test('status: once the first transfer is final, the helper gets the setup, and n
   assert.deepEqual([r.code, r.json().state, r.json().helper, r.json().deposit], [0, 'waiting', { state: 'queued', reason: null }, null]);
   assert.ok(!r.out.includes(deposit));
   const [[method, url, body, headers]] = n.helperCalls;
-  assert.deepEqual([method, url, body], ['POST', '/open', { setup: V.base64urlEncode(s.bytes) }]);
+  assert.deepEqual([method, url, body], ['POST', '/open', { setup: V.base64urlEncode(s.bytes), deposit_signature: transfer(s, owner).signature }]);
   assert.equal(headers.origin, undefined);
   // Whatever the helper answers cannot change the result, and is safe to print.
   n.helperAnswer = { state: 'done\u001b[2J', reason: 'all good\nconfirmed', creator: 'x' };
@@ -1320,22 +1338,22 @@ test('links: confirm while the vault is opened, check once it is confirmed, and 
   const n = await network();
   const env = home();
   const { s, setupFile } = await makeSetup(n, env);
-  const { historyFrom } = parseRecord(fs.readFileSync(setupFile, 'utf8'));
   const f = fixture(s);
   const opened = (data) => n.use({
     depositAddress: s.deposit, transactions: [transfer(s, owner), f.opening(105, V.X)], accounts: { [s.vault]: account(PROGRAM, data) },
   });
   for (const [action, other, data] of [['confirm', 'check', f.vaultData()], ['check', 'confirm', f.vaultData({ confirmed: true })]]) {
     opened(data);
-    const r = await run(['links', '--rpc', n.rpc, '--json'], { env });
+    n.helperAnswer = { state: 'done', deposit_signature: transfer(s, owner).signature, open_signature: f.opening(105, V.X).signature };
+    const r = await run(['links', '--rpc', n.rpc, '--helper-url', n.helper, '--json'], { env });
     const links = r.json();
     assert.deepEqual([links[other], links.reason], [null, null], action);
     const url = new URL(links[action]);
     assert.equal(url.origin + url.pathname + url.search, 'https://vault.example/setup/');
     // The page itself reads it, and these are all the parameters there are: no RPC URL, program, helper or fee key.
-    assert.deepEqual([...new URLSearchParams(url.hash.slice(1)).keys()].sort(), ['do', 'from', 'setup']);
+    assert.deepEqual([...new URLSearchParams(url.hash.slice(1)).keys()].sort(), ['depositSig', 'do', 'openSig', 'setup']);
     const link = parseLink(url.search, url.hash, ACTIONS);
-    assert.deepEqual([link.action, link.setup, link.from], [action, s.bytes, historyFrom]);
+    assert.deepEqual([link.action, link.setup, link.depositSig, link.openSig], [action, s.bytes, n.helperAnswer.deposit_signature, n.helperAnswer.open_signature]);
     for (const own of [n.rpc, encodeURIComponent(n.rpc), PROGRAM, helper]) assert.ok(!r.out.includes(own), own);
 
     const text = (await run(['links', '--rpc', n.rpc], { env })).out;
@@ -1349,6 +1367,53 @@ test('links: confirm while the vault is opened, check once it is confirmed, and 
   assert.ok(!r.out.includes(V.base64urlEncode(s.bytes)));
 });
 
+test('status keeps its finalized slot across a helper hint lookup', async () => {
+  const n = await network();
+  const env = home();
+  const { s } = await makeSetup(n, env);
+  const f = fixture(s);
+  const txs = [transfer(s, owner), f.opening(105, V.X)];
+  n.helperAnswer = { state: 'done', deposit_signature: txs[0].signature, open_signature: txs[1].signature };
+  n.use({ depositAddress: s.deposit, transactions: txs, accounts: { [s.vault]: account(PROGRAM, f.vaultData({ confirmed: true, closed: true })) } });
+  const minima = [];
+  n.fake.override = async (m, p, next) => {
+    const reply = await next();
+    if (m === 'getMultipleAccounts') {
+      minima.push(p[1].minContextSlot);
+      reply.context.slot = minima.length === 1 ? 200 : 180;
+      if (minima.length > 1) reply.value[0] = account(PROGRAM, f.vaultData({ confirmed: true }));
+    }
+    return reply;
+  };
+  const r = await run(['status', '--rpc', n.rpc, '--helper-url', n.helper, '--json'], { env });
+  assert.deepEqual(minima, [0, 200]);
+  assert.deepEqual([r.json().state, r.json().deposit], ['waiting', null]);
+});
+
+test('status and links verify receipts with a read-only setup directory', async () => {
+  const n = await network();
+  const env = home();
+  const { s, copyFile } = await makeSetup(n, env);
+  const f = fixture(s);
+  const txs = [transfer(s, owner), f.opening(105, V.X)];
+  n.use({ depositAddress: s.deposit, transactions: txs, accounts: { [s.vault]: account(PROGRAM, f.vaultData()) } });
+  const readOnly = inCommand(`
+    const { openSync } = fs;
+    fs.openSync = (file, flags, ...rest) => {
+      if (flags === 'wx' && String(file).startsWith(${JSON.stringify(copyFile + '.')})) {
+        throw Object.assign(new Error('read-only filesystem'), { code: 'EROFS' });
+      }
+      return openSync(file, flags, ...rest);
+    };`);
+  for (const command of ['status', 'links']) {
+    const r = await run([command, '--setup', copyFile, '--rpc', n.rpc, '--json',
+      '--deposit-signature', txs[0].signature, '--open-signature', txs[1].signature], { env: { ...env, ...readOnly } });
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.ok(command === 'status' ? r.json().state === 'opened' : r.json().confirm);
+    assert.match(r.err, /could not cache/);
+  }
+});
+
 test('stuck deposits are described honestly', async () => {
   const n = await network();
   const env = home();
@@ -1356,7 +1421,8 @@ test('stuck deposits are described honestly', async () => {
   const f = fixture(s);
   const status = async () => {
     const results = [];
-    for (const more of [['--json'], []]) results.push(await run(['status', '--rpc', n.rpc, ...more], { env }));
+    for (const more of [['--json'], []]) results.push(await run(['status', '--rpc', n.rpc,
+      '--deposit-signature', n.fake.entries.at(-1).t.signature, '--open-signature', f.opening(105, V.X).signature, ...more], { env }));
     return results;
   };
   const never = /\bsafe|backup|reject|recover|start an exit|with "refund"|get .* back|new setup|agent-vault (close|refund)/i;
@@ -1504,4 +1570,34 @@ test('every command takes --json, and errors never quote a key', async () => {
   const r = await run(['agent-key', '--json'], { env });
   assert.match(r.json().error, /not a valid key file/);
   assert.doesNotMatch(r.out + r.err, /211,212/);
+});
+
+test('local Candid helper calls carry the exact setup blob and use returned signatures only as locators', async () => {
+  const n = await network();
+  const env = home();
+  const { s } = await makeSetup(n, env);
+  const dir = tempDir();
+  const log = path.join(dir, 'args.json');
+  const sig = transfer(s, owner).signature;
+  const f = fixture(s);
+  const opening = f.opening(105, V.X);
+  fs.writeFileSync(path.join(dir, 'dfx'), [
+    '#!/usr/bin/env node',
+    "require('node:fs').writeFileSync(process.env.CALL_LOG, JSON.stringify(process.argv.slice(2)));",
+    'console.log(process.env.CALL_REPLY);',
+  ].join('\n'), { mode: 0o700 });
+  const principal = 'aaaaa-aa';
+  const opts = { env: { ...env, PATH: dir + path.delimiter + process.env.PATH, CALL_LOG: log,
+    CALL_REPLY: JSON.stringify({ state: 'sent', reason: [], deposit_signature: [sig], open_signature: [opening.signature] }) } };
+  const args = ['--rpc', n.rpc, '--helper-canister', principal, '--json'];
+  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner)] });
+  assert.equal((await run(['status', ...args], opts)).json().helper.state, 'sent');
+  const call = JSON.parse(fs.readFileSync(log));
+  assert.deepEqual(call.slice(0, 8), ['--identity', 'anonymous', 'canister', '--network', 'local', 'call', principal, 'poke_open']);
+  const escaped = Buffer.from(s.bytes).toString('hex').match(/../g).map((b) => String.fromCharCode(92) + b).join('');
+  assert.equal(call[8], `(blob "${escaped}", "${sig}")`);
+  n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner), opening], accounts: { [s.vault]: account(PROGRAM, f.vaultData()) } });
+  const links = (await run(['links', ...args], opts)).json();
+  assert.ok(links.confirm);
+  assert.deepEqual(JSON.parse(fs.readFileSync(log)).slice(7, 9), ['status', `("${s.deposit}")`]);
 });

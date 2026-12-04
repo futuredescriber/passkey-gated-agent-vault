@@ -31,7 +31,11 @@ every number again before committing funds or locking a canister.
   Fueler prototype (Option C). Trades never invoke
   the helper, so taxing trades is unnecessary and would add on-chain complexity.
 
-## Measured local numbers (`canisters/helper`, 2026-12-02, Iteration 2)
+## Policy 1 helper
+
+The local test-key build is 2,021,208 bytes. Each SOL RPC v1.4.0 operation requests its method-specific quote and attaches the quoted amount to the paid call. Before each call, the helper checks that the full cost leaves the configured cycle floor intact, including transmission and response/callback reservations. The Devnet selector uses two-of-three consensus. A response-size rejection can trigger one larger estimate with a fresh quote. The helper verifies one deposit transaction, reads accounts and rents, and obtains a produced block before signing. Resends and status polling add calls. Receipt discovery by the kit consumes no helper cycles. PocketIC uses a mock SOL RPC canister, so these runs give no live per-opening cost.
+
+## Historical local numbers (`canisters/helper`, 2026-12-02, Iteration 2)
 
 | Measurement | Value | Notes |
 |---|---|---|
@@ -40,7 +44,7 @@ every number again before committing funds or locking a canister.
 | Default cycles floor (`LimitsConfig::default().cycles_floor`) | `2T` cycles | Enforced before every outcall and threshold signature while keeping `health()` / `status()` reachable |
 
 Real IC mainnet HTTPS outcall and SOL RPC cycle burns were **not** measured on
-mainnet; PocketIC runs locally with mocked HTTP outcalls.
+mainnet; that earlier PocketIC build used mocked HTTP outcalls.
 
 ## Documented IC cycle pricing (primary sources, checked 2026-12-01)
 
@@ -57,24 +61,12 @@ fiduciary subnet = `34/13` ≈ 2.62×).
 | Threshold Ed25519 signature (`sign_with_schnorr`) | `10B` cycles (`test_key_1`) | `26.15B` cycles (`key_1`) | [IC Threshold signatures fees](https://internetcomputer.org/docs/references/t-sigs-how-it-works#api-fees) |
 | Threshold Ed25519 public key (`schnorr_public_key`) | Free | Free | [IC Gas and cycles cost](https://internetcomputer.org/docs/building-apps/essentials/gas-cost) |
 | HTTPS outcalls (v2 pay-as-you-go) | Base + actual request/response bytes; max response 2 MB; unused cycles refunded | Scaled by `34/13` | [IC HTTPS outcalls](https://internetcomputer.org/docs/building-apps/network-features/using-http/https-outcalls/overview) |
-| SOL RPC canister (if used instead of direct outcalls) | `((base + size + processing) × providers)` per call; unused attached cycles refunded | Scaled by `34/13` | [IC SOL RPC canister docs](https://internetcomputer.org/docs/building-apps/chain-fusion/solana/using-sol-rpc) |
+| SOL RPC canister | `((base + size + processing) × providers)` per call; unused attached cycles refunded | Scaled by `34/13` | [IC SOL RPC canister docs](https://internetcomputer.org/docs/building-apps/chain-fusion/solana/using-sol-rpc) |
 
-### Rough idle and per-opening cost range
+### Funding the helper
 
-- **Idle storage:** At ~1.62 MiB Wasm plus a few MiB of heap/stable state (~5
-  MiB total), idle storage is roughly `0.05T` cycles/year on a 13-node subnet
-  (a few cents/year) or `0.13T` cycles/year on a 34-node subnet, before timer
-  and outcall traffic.
-- **Per vault opening:** One `key_1` Ed25519 signature costs `26.15B` cycles
-  (~$0.036). Each opening also makes several replicated JSON-RPC reads across
-  multiple providers (`getGenesisHash`, `getMultipleAccounts`,
-  `getSignaturesForAddress`, `getTransaction`, `getFirstAvailableBlock`,
-  `getEpochInfo`) plus non-replicated `getLatestBlockhash` and
-  `sendTransaction`. Depending on provider count, response size and retry
-  count, a clean opening falls roughly in the **$0.04 to $0.15** equivalent
-  range (`~30B` to `~110B` cycles). Spam bursts or large transaction histories
-  cost more, which is why the canister enforces per-minute rate limits,
-  per-address cooldowns, daily opening caps and a cycles floor.
+The cost of an opening depends on provider quotes, response sizes, signature cost, polling and retries. Include idle storage and failed admissions when measuring the contribution needed per completed opening.
+
 - **Freezing threshold & top-ups:** Anyone can top up cycles on a canister they
   do not control ([IC Cycles management](https://internetcomputer.org/docs/building-apps/canister-management/cycles-management)).
   If a canister hits zero cycles and runs past its `freezing_threshold`, the IC
@@ -89,14 +81,6 @@ For a target sustainable contribution per vault:
 ```text
 contribution_sol >= (opening_cycles_cost_usd + idle_share_usd) / (sol_usd * (1 - conversion_loss))
 ```
-
-Using the rough range above (e.g., SOL ≈ $73, 1T cycles ≈ $1.35, 6%–10%
-conversion/fee overhead):
-- At **$0.04** per opening: break-even is roughly **0.0006 SOL** (`600,000`
-  lamports)—covered by the current `0.003` SOL (`3,000,000` lamports)
-  placeholder.
-- At **$0.15** per opening: break-even is roughly **0.0022 SOL** (`2,200,000`
-  lamports)—also below the current `0.003` SOL placeholder.
 
 Real devnet/mainnet openings and retries must be measured before choosing the
 final `CYCLES_CONTRIBUTION`.

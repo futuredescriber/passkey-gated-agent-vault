@@ -77,7 +77,7 @@ back to a test key.
   was ever sent to it, keep the file, move it out of the `setups` folder,
   then run `setup` again.
 - **`status`** runs the check below. Once the first transfer is final, it
-  also gives the setup to the helper. It shows the deposit address once the
+  also gives the setup and verified deposit signature to the helper. Use `--deposit-signature SIG` for a wallet receipt. `--helper-url` selects the script helper and `--helper-canister ID` selects a local Candid helper through `dfx`. It shows the deposit address once the
   vault is `confirmed` with no exit in effect. Before that, it shows it only
   if you ask for it, every check in "Before an address is shown" passes
   again, and you state that you have not sent anything. The checks run again
@@ -91,7 +91,7 @@ back to a test key.
   check passes, it also gives a link for the setup page. While the vault is
   `opened`, that is `confirm`, where your passkey can confirm the creator.
   Once it is `confirmed`, it is `check`, which checks the vault again. The
-  links hold the setup and the slot it was made at. They never hold your RPC
+  links hold the setup and both receipt signatures. They never hold your RPC
   URL, program or helper: the page has its own program and helper, and asks
   for an RPC URL. Use a different RPC there, so one RPC cannot mislead both.
 - **`refund-key`** shows the vault's refund key, as a line that you can save
@@ -248,7 +248,7 @@ checks that:
 - at today's rent, with the helper's full refund and the 0.003 SOL cycles
   contribution, a first transfer of X leaves something to wrap, and the
   agent's fee money can create its account;
-- the RPC keeps history from now on.
+- the network matches the setup.
 
 If any of this cannot be checked, no address is shown. The checks look for
 activity at `processed` (accounts) and `confirmed` (transactions), first and
@@ -266,7 +266,7 @@ out, and `setup` says so before you decide. List tokens with `--token`.
 
 `checkVault({ rpc, setup, expectedHelper, expectedRecipient })` returns `state`, `creator`,
 `deposit`, `reasons`, `otherSenders`, `exits` and `firstSender`. `setup` is a
-saved setup: `{ network, programId, bytes, historyFrom }`.
+saved setup: `{ network, programId, bytes, depositSignature, openSignature }`.
 
 | State | Meaning |
 |---|---|
@@ -283,7 +283,7 @@ It checks that the program owns the vault. Every byte of the account must
 match the setup, except what normal use changes. The account must be 2,272
 bytes: any other size, such as the 7,062 bytes of an earlier version, is
 `stop`. The creator must be the
-first sender, and the expected helper must have signed the opening, which
+qualifying deposit signer, and the expected helper must have signed the opening, which
 must name the expected cycles recipient. If it names another, the state is
 `stop`, and it says the recipient is wrong (the program refuses such an
 opening with error 56, unless it was built with that recipient). Only a
@@ -294,16 +294,11 @@ deadline (always `null`, because it takes effect at once). Any other exit is
 is already on, take nothing out: everything goes to that creator. There is no
 refund.
 
-The first-sender rule and its transaction format are in
-`test-vectors/README.md`. The setup page carries exact copies of
-`first-sender.js`, `history.js`, `check.js`, `reads.js` and `setup-rules.js`
-(see `apps/approval-page/README.md`). After changing one, run
-`node apps/approval-page/scripts/page.mjs copy`, then `hashes`. These files
-must not use anything from Node. `src/history.js` reads the history at finalized. It uses
-`historyFrom`, the slot at which the setup was made, to tell whether the RPC
-has deleted any history it needs. It reads up to 50,000 signatures and 5,000
-transactions, and answers "unknown" beyond that. For an opened vault, it
-reads transactions only up to the opening.
+Policy 1 requires a single top-level ordinary System transfer from a static signer. It must be the only instruction touching the writable intake, increase its balance by the exact amount, transfer at least 0.06 SOL and start below that threshold. Other senders are not scanned (`otherSenders` is null). Subthreshold transfers that bring the intake to 0.06 SOL or more before a qualifying deposit strand the funds. There is no refund.
+
+Before opening, `status` can check up to 32 recent candidates, or use `--deposit-signature SIG`. After opening, `status` and `links` use the deposit and opening signatures. The helper can supply these locators. Both commands check the receipts independently at finalized commitment. Supply `--open-signature SIG` if the helper no longer holds it. Successfully verified signatures are saved in adjacent `.depositSignature` and `.openSignature` files. Keep them with the setup.
+
+The opening must contain the expected tag-21 instruction, exact setup and accounts, helper signer, recipient and creator. The deposit must be strictly earlier. Equal slots require the signatures in that order in the finalized block. The setup page ships copies of the checks and verifies both receipts on its own endpoint. Run `node apps/approval-page/scripts/page.mjs copy`, then `hashes`, after editing the shared modules.
 
 ## Tests
 

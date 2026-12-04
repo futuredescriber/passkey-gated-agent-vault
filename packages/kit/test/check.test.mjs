@@ -28,7 +28,7 @@ async function check({ data, owner: program = PROGRAM, transactions = [opening(1
     depositAddress: s.deposit, transactions, genesis: NETWORK, override, time,
     accounts: { ...(data ? { [s.vault]: account(program, data) } : {}), ...accounts },
   });
-  return checkVault({ rpc: fake.rpc, setup: use, expectedHelper, expectedRecipient });
+  return checkVault({ rpc: fake.rpc, setup: { ...use, ...(data ? { depositSignature: transactions.find((t) => t.instructions[0]?.program === V.SYSTEM_PROGRAM)?.signature ?? first.signature, openSignature: transactions.find((t) => t.instructions[0]?.data.startsWith('15'))?.signature ?? opening(105, X).signature } : {}) }, expectedHelper, expectedRecipient });
 }
 const stop = async (options, reason, label = '') => {
   const r = await check(options);
@@ -55,41 +55,32 @@ test('waiting: nothing sent, too little sent, and the transfer found but not ope
 
 test('opened and confirmed', async () => {
   let r = await check({ data: vaultData() });
-  assert.deepEqual([r.state, r.creator, r.deposit, r.reasons, r.otherSenders, r.exits], ['opened', owner, s.deposit, [], [], []]);
+  assert.deepEqual([r.state, r.creator, r.deposit, r.reasons, r.otherSenders, r.exits], ['opened', owner, s.deposit, [], null, []]);
   r = await check({ data: vaultData({ confirmed: true }) });
   assert.deepEqual([r.state, r.creator, r.deposit, r.reasons], ['confirmed', owner, s.deposit, []]);
 });
 
-test('a sniper who sent first is the creator, and the owner is among the other senders', async () => {
+test('a sniper who sent first is the creator, and other senders are not scanned', async () => {
   const transactions = [transfer(sniper, 100, 0n, X), transfer(owner, 101, X, X), opening(105, 2n * X, { creator: sniper })];
   const r = await check({ data: vaultData({ creator: sniper }), transactions });
-  assert.deepEqual([r.state, r.creator, r.otherSenders], ['opened', sniper, [owner]]);
+  assert.deepEqual([r.state, r.creator, r.otherSenders], ['opened', sniper, null]);
   // A helper that names the second sender instead is caught.
   transactions[2] = opening(105, 2n * X);
-  await stop({ data: vaultData(), transactions }, /is not the first sender/);
+  await stop({ data: vaultData(), transactions }, /differs from the qualifying deposit signer/);
 });
 
 test('a transfer of X and a sweep after opening are not a refund', async () => {
   const sweep = { ...opening(107, X), signature: signature('sweep'), instructions: [{ program: PROGRAM, accounts: [s.vault, s.deposit], data: '17' }] };
   const r = await check({ data: vaultData(), transactions: [first, opening(105, X), transfer(sniper, 106, 0n, X), sweep] });
-  assert.deepEqual([r.state, r.otherSenders], ['opened', []]);
+  assert.deepEqual([r.state, r.otherSenders], ['opened', null]);
 });
 
 test('stop: the wrong creator, helper or history', async () => {
-  await stop({ data: vaultData({ creator: sniper }), transactions: [first, opening(105, X, { creator: sniper })] }, /is not the first sender/);
+  await stop({ data: vaultData({ creator: sniper }), transactions: [first, opening(105, X, { creator: sniper })] }, /differs from the qualifying deposit signer/);
   await stop({ data: vaultData({ creator: sniper }), transactions: [first, opening(105, X)] }, /opening transaction names another creator/);
   await stop({ data: vaultData(), transactions: [first, opening(105, X, { by: other })] }, /another helper/);
   await stop({ data: vaultData(), expectedHelper: other }, /another helper/);
-  await stop({ data: vaultData(), transactions: [transfer(owner, 100, 0n, X - 1n), opening(105, X - 1n)] }, /no transfer/);
-  const refund = {
-    ...first, signature: signature('refund'), slot: 101, signers: [refundKey], accounts: [refundKey, s.deposit, PROGRAM, V.SYSTEM_PROGRAM],
-    instructions: [{ program: PROGRAM, accounts: [refundKey, s.deposit], data: '16' }],
-    innerInstructions: [{ outer: 0, ...ix(owner, X), accounts: [s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0',
-  };
-  await stop({ transactions: [first, refund] }, /taken out/);
-  const again = [first, refund, transfer(owner, 102, 0n, X)];
-  await stop({ transactions: again }, /taken out/);
-  for (const confirmed of [false, true]) await stop({ data: vaultData({ confirmed }), transactions: [...again, opening(105, X)] }, /taken out.*yet the vault is open/);
+  await stop({ data: vaultData(), transactions: [transfer(owner, 100, 0n, X - 1n), opening(105, X - 1n)] }, /strictly precede/);
   // Nothing can open these, so waiting would never end.
   for (const bad of [refundKey, agent, helper, recipient]) await stop({ transactions: [transfer(bad, 100, 0n, X)] }, /cannot be the creator/);
 });
@@ -97,7 +88,7 @@ test('stop: the wrong creator, helper or history', async () => {
 test('stop: a vault opened with another cycles recipient, or with none', async () => {
   // The program refuses any other recipient, so this means another program, or the wrong recipient here.
   for (const confirmed of [false, true]) {
-    await stop({ data: vaultData({ confirmed }), transactions: [first, opening(105, X, { recipient: other })] }, /another cycles recipient.*check the cycles recipient/);
+    await stop({ data: vaultData({ confirmed }), transactions: [first, opening(105, X, { recipient: other })] }, /another cycles recipient.*[Cc]heck the cycles recipient/);
     await stop({ data: vaultData({ confirmed }), expectedRecipient: other }, /another cycles recipient/);
     await stop({ data: vaultData({ confirmed }), transactions: [first, opening(105, X, { recipient: null })] }, /another cycles recipient/);
   }
@@ -112,7 +103,7 @@ test('stop: the wrong network, program or setup', async () => {
   await stop({ data: vaultData(), owner: other }, /does not belong/);
   await stop({ setup: { ...setup, bytes: V.instructions.decodeSetup(bytes).config } }, /./);
   await stop({ expectedHelper: null }, /helper is missing/);
-  await stop({ setup: undefined }, /./);
+  await stop({ setup: {} }, /./);
 });
 
 test('stop: any byte of the vault that differs from the setup', async () => {
@@ -263,7 +254,7 @@ test('strict checks match the vault', async () => {
   assert.equal(locked.state, 'confirmed');
   assert.match(locked.reasons.join(), /locked down/);
   // It is also shown while the history cannot be read.
-  const unread = await check({ data: vaultData(states.closed), override: (m, p, next) => (m === 'getFirstAvailableBlock' ? Promise.reject(new Error('down')) : next()) });
+  const unread = await check({ data: vaultData(states.closed), override: (m, p, next) => (m === 'getTransaction' ? Promise.reject(new Error('down')) : next()) });
   assert.deepEqual([unread.state, unread.exits], ['waiting', [{ state: 'active', destination: owner, deadline: null }]]);
 });
 
@@ -273,18 +264,11 @@ test('old setups stop clearly', async () => {
 });
 
 test('stuck deposits are described honestly', async () => {
-  const taken = {
-    ...first, signature: signature('taken'), slot: 101, signers: [refundKey], accounts: [refundKey, s.deposit, PROGRAM, V.SYSTEM_PROGRAM],
-    instructions: [{ program: PROGRAM, accounts: [refundKey, s.deposit], data: '16' }],
-    innerInstructions: [{ outer: 0, ...ix(owner, X), accounts: [s.deposit, refundKey] }], balanceBefore: String(X), balanceAfter: '0',
-  };
   const bySniper = { transactions: [first, opening(105, X, { creator: sniper })] };
   const tooSmall = { transactions: [transfer(owner, 100, 0n, X - 1n), opening(105, X - 1n)] };
-  const emptied = { transactions: [first, taken, transfer(owner, 102, 0n, X), opening(105, X)] };
   const cases = {
     'too little arrived': { transactions: [transfer(owner, 100, 0n, X - 1n)] },
     'a sender that cannot be the creator': { transactions: [transfer(agent, 100, 0n, X)] },
-    'money was taken out, not opened': { transactions: [first, taken] },
   };
   // In an open vault, whether the wrong creator is not confirmed yet or already is. In the last four, the kit cannot tell who it should be.
   for (const [name, options] of Object.entries({ unconfirmed: {}, confirmed: { confirmed: true }, closed: { confirmed: true, closed: true } })) {
@@ -295,7 +279,6 @@ test('stuck deposits are described honestly', async () => {
       [`${name}: opened by another helper`]: { data, transactions: [first, opening(105, X, { by: other })] },
       [`${name}: opened with another cycles recipient`]: { data, transactions: [first, opening(105, X, { recipient: other })] },
       [`${name}: no transfer counts as the first`]: { data, ...tooSmall },
-      [`${name}: money was taken out`]: { data, ...emptied },
       [`${name}: another program's vault`]: { data, owner: other },
       [`${name}: another vault than the setup's`]: { data: vaultData({ ...options, change: (d) => (d[AT.recovery] ^= 1) }) },
     });
@@ -314,7 +297,7 @@ test('stuck deposits are described honestly', async () => {
 
 test('waiting, and never more, whenever something is missing', async () => {
   for (const data of [vaultData(), vaultData({ confirmed: true })]) {
-    for (const method of ['getGenesisHash', 'getMultipleAccounts', 'getSignaturesForAddress', 'getTransaction', 'getFirstAvailableBlock']) {
+    for (const method of ['getGenesisHash', 'getMultipleAccounts', 'getTransaction']) {
       for (const answer of [() => Promise.reject(new Error('down')), async () => null, async () => ({}), async () => 'x']) {
         const r = await check({ data, override: (m, p, next) => (m === method ? answer() : next()) });
         const wrongNetwork = method === 'getGenesisHash' && (await answer().catch(() => null)) === 'x';
@@ -324,7 +307,112 @@ test('waiting, and never more, whenever something is missing', async () => {
     }
   }
   assert.equal((await check({ data: vaultData(), transactions: [first] })).state, 'waiting', 'the opening transaction is missing');
-  const late = { ...transfer(sniper, 100, X, X), index: null };
-  const r = await check({ data: vaultData(), transactions: [{ ...first, index: null }, late, opening(105, 2n * X)] });
-  assert.equal(r.state, 'waiting', 'same slot, order unknown');
+  const r = await check({ data: vaultData(), transactions: [{ ...first, slot: 105, index: null }, opening(105, X)] });
+  assert.equal(r.state, 'stop', 'same-slot receipt order must be proven');
+});
+
+test('two receipts, with a finalized block order required only for a shared slot', async () => {
+  const deposit = { ...first, slot: 105, index: 1 };
+  const opened = { ...opening(105, X), index: 2 };
+  const seen = [];
+  const inspect = (m, p, next) => { seen.push([m, p]); return next(); };
+  const run = (txs, override = inspect) => check({ data: vaultData(), transactions: txs, override });
+  assert.equal((await run([deposit, opened])).state, 'opened');
+  assert.equal(seen.filter(([m]) => m === 'getTransaction').length, 2);
+  assert.equal(seen.filter(([m]) => m === 'getBlock').length, 1);
+  assert.ok(!seen.some(([m]) => ['getFirstAvailableBlock', 'getSignaturesForAddress'].includes(m)));
+  assert.equal((await run([{ ...deposit, index: 3 }, opened])).state, 'stop');
+  assert.equal((await run([{ ...deposit, slot: 106 }, opened])).state, 'stop');
+  assert.equal((await run([{ ...deposit, balanceBefore: String(X), balanceAfter: String(2n*X) }, opened])).state, 'stop');
+  const replaced = structuredClone(opened);
+  replaced.instructions[0].accounts[4] = s.vault;
+  assert.equal((await run([deposit, replaced])).state, 'stop');
+  assert.equal((await run([deposit, opened], async (m, p, next) => {
+    const raw = await next();
+    if (m === 'getTransaction' && p[0] === deposit.signature) raw.meta.innerInstructions = null;
+    return raw;
+  })).state, 'waiting');
+});
+
+test('an older running account cannot replace an observed closed vault', async () => {
+  let reads = 0;
+  const r = await check({ data: vaultData({ confirmed: true, closed: true }), override: async (m, p, next) => {
+    const reply = await next();
+    if (m === 'getMultipleAccounts') {
+      if (++reads === 1) reply.context.slot = 200;
+      else {
+        assert.equal(p[1].minContextSlot, 200);
+        reply.context.slot = 180;
+        reply.value[0] = account(PROGRAM, vaultData({ confirmed: true }));
+      }
+    }
+    return reply;
+  } });
+  assert.equal(reads, 2);
+  assert.equal(r.state, 'waiting');
+  assert.match(r.reasons.join(), /stale/);
+  assert.equal(r.exits[0].state, 'active');
+});
+
+test('deposit and opening receipts must agree on successful metadata', async () => {
+  for (const signature of [first.signature, opening(105, X).signature]) {
+    for (const status of [{ Err: 'AccountInUse' }, { Ok: null, Err: null }, {}, null]) {
+      const result = await check({ data: vaultData(), override: async (m, p, next) => {
+        const r = await next();
+        if (m === 'getTransaction' && p[0] === signature) r.meta.status = status;
+        return r;
+      } });
+      assert.equal(result.state, 'waiting');
+      assert.equal(result.openSignature, null);
+    }
+  }
+});
+
+test('a v0 loaded intake qualifies and a lookup address cannot supply the signing source', async () => {
+  const deposit = { ...first, version: 0 };
+  const override = async (method, params, next) => {
+    const r = await next();
+    if (method === 'getTransaction' && params[0] === first.signature) {
+      // Move the intake to a writable lookup without changing the transfer.
+      const { message } = r.transaction;
+      const [source, intake, system] = message.accountKeys;
+      message.accountKeys = [source, system];
+      message.addressTableLookups = [{ accountKey: address('lookup'), writableIndexes: [4], readonlyIndexes: [] }];
+      r.meta.loadedAddresses = { writable: [intake], readonly: [] };
+      for (const balances of [r.meta.preBalances, r.meta.postBalances]) [balances[1], balances[2]] = [balances[2], balances[1]];
+      message.instructions[0].programIdIndex = 1;
+      message.instructions[0].accounts = [0, 2];
+    }
+    return r;
+  };
+  const run = (alter) => check({ data: vaultData(), transactions: [deposit, opening(105, X)],
+    override: async (m, p, next) => {
+      const r = await override(m, p, next);
+      if (m === 'getTransaction' && p[0] === deposit.signature) alter(r);
+      return r;
+    } });
+  assert.equal((await run(() => {})).state, 'opened');
+  for (const alter of [
+    (r) => { r.transaction.message.accountKeys[0] = '2'.repeat(1000); },
+    (r) => { r.meta.loadedAddresses.writable[0] = '1'.repeat(31); },
+    (r) => { r.transaction.message.addressTableLookups[0].accountKey = '0'.repeat(44); },
+    (r) => {
+      // Two static and one writable key leave room for only 253 more entries.
+      const indices = Array.from({ length: 254 }, (_, i) => i);
+      Object.defineProperty(indices, 0, { get() { throw new Error('traversed an oversized lookup'); } });
+      r.transaction.message.addressTableLookups[0].readonlyIndexes = indices;
+    },
+  ]) {
+    assert.match((await run(alter)).reasons.join(), /malformed or unavailable finalized receipt/);
+  }
+  assert.equal((await run((r) => {
+    r.transaction.message.addressTableLookups[0].writableIndexes.push(5);
+    r.meta.loadedAddresses.writable.push(other);
+    r.meta.preBalances.push(1);
+    r.meta.postBalances.push(1);
+    r.transaction.message.instructions[0].accounts = [3, 2];
+  })).state, 'stop');
+  assert.equal((await run((r) => {
+    r.meta.innerInstructions = [{ index: 0, instructions: [{ programIdIndex: 2, accounts: [], data: '' }] }];
+  })).state, 'stop');
 });

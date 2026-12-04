@@ -42,15 +42,15 @@ const openAs = (o, creator) =>
 /** A vault whose setup the real kit made, with this device's passkey. */
 async function openedVault({ send = (o) => pay(o.wallet, o.s.deposit), creator = (o) => o.wallet.address, after = async () => {} } = {}) {
   const o = await net.owner({ passkeyCode: code });
-  await send(o);
-  await openAs(o, creator(o));
+  o.depositSig = await send(o);
+  o.openSig = await openAs(o, creator(o));
   await after(o);
   return o;
 }
 
 /** The kit's own link, with an endpoint and (unless null) a fee key added. */
 async function kitLink(o, action, { rpc = RPC, feeSecret = fee.b58 } = {}) {
-  const links = await net.kit(o.home, ['links']);
+  const links = await net.kit(o.home, ['links', '--deposit-signature', o.depositSig, '--open-signature', o.openSig]);
   assert.ok(links[action], JSON.stringify(links));
   return withParams(links[action], { rpc, fee: feeSecret });
 }
@@ -89,22 +89,14 @@ test.before(async () => {
     sniped: {
       send: async (o) => {
         o.sniper = await net.wallet('sniper');
-        await pay(o.sniper, o.s.deposit);
+        const sig = await pay(o.sniper, o.s.deposit);
         await sleep(1_000);
         await pay(o.wallet, o.s.deposit);
+        return sig;
       },
       creator: (o) => o.sniper.address,
     },
     lied: { creator: (o) => (o.liar = net.key('liar').address) },
-    sameSlot: {
-      send: async (o) => {
-        o.other = await net.wallet('other');
-        const slotOf = async (x) => (await net.rpc('getTransaction', [x, { commitment: 'confirmed', encoding: 'json', maxSupportedTransactionVersion: 0 }])).slot;
-        const signatures = await Promise.all([o.wallet, o.other].map((w) => net.submit([transfer(w.address, o.s.deposit, X)], w)));
-        for (const x of signatures) assert.deepEqual(await net.landed(x), { err: null });
-        o.sameSlot = (await slotOf(signatures[0])) === (await slotOf(signatures[1]));
-      },
-    },
     open: {}, changes: {}, changesLater: {}, changesHeld: {}, lost: {}, stale: {},
     heldSlow: {}, heldTimeout: {}, notSent: {}, cancelled: {}, earlyTurnOn: {},
     closedByPasskey: {}, closedByRefundKey: {}, closedBySource: {},
@@ -218,7 +210,8 @@ test('before the vault opens, no request, link, storage or page content holds an
   const o = await net.owner({ passkeyCode: S.enrolmentCode(passkey) });
   const links = async () => seen.push(JSON.stringify(await net.kit(o.home, ['links'])));
   await links();
-  await net.finalized(await pay(o.wallet, o.s.deposit));
+  o.depositSig = await pay(o.wallet, o.s.deposit);
+  await net.finalized(o.depositSig);
   await links();
   // The pages the owner could open now, while the kit and the helper wait.
   for (const url of [`${ORIGIN_A}/setup/#do=enrol`, `${ORIGIN_A}/`, `${ORIGIN_A}/setup/`]) {
@@ -232,7 +225,7 @@ test('before the vault opens, no request, link, storage or page content holds an
 
   // Someone builds the link too early. The page gets the setup, but sends only
   // the vault's address to its endpoint, and shows and stores none of the rest.
-  const early = `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'confirm', setup: o.text, from: '0', rpc: RPC })}`;
+  const early = `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'confirm', setup: o.text, depositSig: o.depositSig, openSig: o.openSig ?? o.depositSig, rpc: RPC })}`;
   d.sent.length = 0;
   d.shown.length = 0;
   assert.match(await refused(early, 'error', d.page), /not open/);
@@ -241,7 +234,8 @@ test('before the vault opens, no request, link, storage or page content holds an
   assertAbsent([await d.page.locator('main').innerHTML(), ...d.sent.map((r) => r.replace(/#\S*/, '')), ...d.shown].join('\n'), rest, 'a link opened too early');
 
   // Once it is open, the search does find the refund key's address on the page.
-  await net.finalized(await openAs(o, o.wallet.address));
+  o.openSig = await openAs(o, o.wallet.address);
+  await net.finalized(o.openSig);
   assert.equal(await open(d.page, await kitLink(o, 'confirm')), 'ready');
   assert.throws(() => assertAbsent(d.shown.join('\n'), { 'the refund key\'s address': V.addressBytes(o.s.refundKey) }, 'the page'));
 });
@@ -285,7 +279,7 @@ test('links: the page address must be the passkey\'s, and nothing else in a link
   const before = sent();
   for (const extra of [
     { program: PROGRAM_ID }, { helper: TEST_HELPER_ADDRESS }, { cyclesRecipient: TEST_RECIPIENT_ADDRESS }, { recipient: TEST_RECIPIENT_ADDRESS }, { genesis: net.network }, { network: net.network }, { amount: '1' }, { vault: o.s.vault },
-    { from: null }, { from: '' }, { from: '-1' }, { from: '1.5' }, { from: '01' }, { from: 'x' }, { from: '9007199254740993' },
+    { depositSig: null }, { openSig: null }, { depositSig: '' }, { openSig: 'x' }, { from: '1' },
     { setup: null }, { setup: 'AAAA!' },
   ]) {
     for (const action of ['confirm', 'check']) {
@@ -345,7 +339,7 @@ test('a helper that names someone other than the first sender is caught', async 
   const o = vaults.lied;
   assert.equal((await net.vault(o.s)).creatorWallet, o.liar);
   const why = await refused(await earlyLink(o), 'check-stop');
-  assert.ok(why.includes(`creator saved in the vault is not the first sender, ${o.wallet.address}. Do not send more or turn on the vault. There is no refund.`), why);
+  assert.ok(why.includes(`creator saved in the vault differs from the qualifying deposit signer, ${o.wallet.address}. Do not send more or turn on the vault. There is no refund.`), why);
   assert.ok(why.includes('take nothing out'), why);
   assert.deepEqual(await controls(A.page), ['check-reload'], 'there is nothing else to do');
 });
@@ -375,8 +369,8 @@ test('[simulated: the page trusts another cycles recipient] a vault opened with 
 
 /** The same link as the kit's, for vaults that the kit itself refuses to make one for. */
 async function earlyLink(o) {
-  assert.deepEqual([(await net.kit(o.home, ['links'])).confirm], [null], 'the kit gives no link');
-  return `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'confirm', setup: o.text, from: '0', rpc: RPC, fee: fee.b58 })}`;
+  assert.deepEqual([(await net.kit(o.home, ['links', '--deposit-signature', o.depositSig, '--open-signature', o.openSig])).confirm], [null], 'the kit gives no link');
+  return `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'confirm', setup: o.text, depositSig: o.depositSig, openSig: o.openSig ?? o.depositSig, rpc: RPC, fee: fee.b58 })}`;
 }
 
 test('[simulated: faulty endpoints] anything unknown, unreadable, changed or from another network keeps the button off', async () => {
@@ -389,10 +383,9 @@ test('[simulated: faulty endpoints] anything unknown, unreadable, changed or fro
   };
   const other = V.toAddress(V.sha256(V.utf8('another network')));
   const cases = [
-    ['pruned history', answer('getFirstAvailableBlock', () => 2 ** 40), 'check-waiting', /does not keep history/],
-    ['no transactions listed', answer('getSignaturesForAddress', () => []), 'check-waiting', /opening transaction cannot be found/],
-    ['a transaction missing', answer('getTransaction', () => null), 'check-waiting', /no longer has a transaction/],
-    ['a list that is not final', answer('getSignaturesForAddress', (l) => l.map((e) => ({ ...e, confirmationStatus: 'confirmed' }))), 'check-waiting', /list/],
+    ['missing metadata', answer('getTransaction', (t) => ({ ...t, meta: null })), 'check-waiting', /receipt/],
+    ['a transaction missing', answer('getTransaction', () => null), 'check-waiting', /receipt/],
+    ['missing inner instructions', answer('getTransaction', (t) => ({ ...t, meta: { ...t.meta, innerInstructions: null } })), 'check-waiting', /receipt/],
     ['another network', answer('getGenesisHash', () => other), 'wrong-network', /not the network this vault lives on/],
     ['an endpoint that stops answering', down('getTransaction'), 'check-waiting', /^The network endpoint could not be reached/],
     ['an endpoint that is down', down('getGenesisHash'), 'failed', /could not be reached/],
@@ -428,21 +421,17 @@ test('[simulated: faulty endpoints] anything unknown, unreadable, changed or fro
   assert.equal(await open(A.page, url), 'ready');
 });
 
-test('[simulated: the endpoint gives no block positions] two first transfers in the same slot are never guessed at', async (t) => {
-  const o = vaults.sameSlot;
-  if (!o.sameSlot) return t.skip('the two transfers did not land in the same slot this time (the kit\'s end-to-end test always covers this)');
+test('[simulated: missing block positions] same-slot deposit and opening require block order', async () => {
+  const o = vaults.open;
+  const url = await kitLink(o, 'confirm', { rpc: PROXY });
   tamper.call = async (method, params, forward) => {
     if (method === 'getBlock') return null;
-    const r = await forward();
-    if (method === 'getTransaction' && r) delete r.transactionIndex;
-    return r;
+    const raw = await forward();
+    if (method === 'getTransaction') raw.slot = 100;
+    return raw;
   };
-  try {
-    const url = `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'confirm', setup: o.text, from: '0', rpc: PROXY })}`;
-    assert.match(await refused(url, 'check-waiting'), /order|contradicts itself/);
-  } finally {
-    tamper.call = null;
-  }
+  try { assert.match(await refused(url, 'check-stop'), /strictly precede/); }
+  finally { tamper.call = null; }
 });
 
 test('another passkey is refused, and nothing is sent', async () => {
@@ -466,7 +455,6 @@ test('[simulated: only the part of the endpoint\'s answer that the check needs] 
   // In the kit's own reads, the vault is not open, and this one small transfer is all the deposit address ever got.
   const notOpen = async (method, params, forward) => {
     const r = await forward();
-    if (method === 'getSignaturesForAddress') return r.filter((e) => e.signature === only);
     if (method === 'getTransaction' && r) {
       const at = r.transaction.message.accountKeys.indexOf(o.s.deposit);
       r.meta.preBalances[at] = 0;
@@ -657,8 +645,9 @@ test('wrong wallet means stop: the page shows who really sent first, says to sto
     const words = await textOf(page, 'main');
     assert.ok(words.includes('Is this the wallet you sent from?') && words.includes(o.sniper.address), words);
     assert.ok(words.includes(WRONG_WALLET), words);
-    // The other sender is a warning. It blocks nothing.
-    assert.ok(/WARNING: [^\n]*also sent/.test(words) && words.includes(o.wallet.address), words);
+    // Only the witnessed sender is displayed.
+    assert.match(words, /Other senders are not scanned/);
+    assert.ok(!words.includes(o.wallet.address));
     assert.doesNotMatch(words, /reject|backup|take (it|the money) back|agent-vault close/i);
     assert.deepEqual(await controls(page), allowed);
     if (action === 'confirm') {
@@ -1223,7 +1212,7 @@ test('closed strict vault is clear: closed by its passkey, refund key or source 
   for (const o of [closedByPasskey, closedByRefundKey, closedBySource]) {
     const v = await net.vault(o.s);
     assert.deepEqual([v.exiting, v.exitDestination], [true, o.wallet.address]);
-    const setupLink = `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'check', setup: o.text, from: '0', rpc: RPC })}`;
+    const setupLink = `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'check', setup: o.text, depositSig: o.depositSig, openSig: o.openSig ?? o.depositSig, rpc: RPC })}`;
     for (const action of ['check', 'confirm']) {
       assert.equal(await open(page, withParams(setupLink, { do: action })), 'check-closed', await textOf(page, 'main'));
       clear(await textOf(page, '#check'), o);

@@ -35,7 +35,7 @@ const PAGE_KIT = path.join(SETUP, 'kit');
  * the kit apply the same checks. Only client.js there is the page's own: it
  * says where the page's vault client is.
  */
-export const KIT_SHARED = ['check.js', 'first-sender.js', 'history.js', 'reads.js', 'setup-rules.js'];
+export const KIT_SHARED = ['check.js', 'receipts.js', 'reads.js', 'setup-rules.js'];
 export const hashFile = (page) => path.join(APP, `${page}.PAGE_HASHES`);
 
 /** Every file under a page directory, as sorted paths relative to it with "/" separators. */

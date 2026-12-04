@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs the helper: helper.mjs --config FILE (see README.md). Every setting
+// Runs the helper: helper.mjs --config FILE (see README.md). Required settings
 // must be in the file. Nothing is filled in, and no key is ever made or
 // printed.
 
@@ -31,6 +31,7 @@ function readConfig(file) {
     throw new Error(`${file} is not valid JSON`); // never quoted: an RPC URL can hold a key
   }
   for (const [name, ok] of Object.entries(SETTINGS)) {
+    if (name === 'historyFrom' && config?.[name] === undefined) continue;
     if (config?.[name] === undefined) throw new Error(`${name} is missing from ${file}`);
     if (!ok(config[name])) throw new Error(`${name} in ${file} is not valid`);
   }

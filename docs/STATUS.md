@@ -1,8 +1,24 @@
 # Status
 
-**Last updated: 2026-12-02. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-03. An unaudited prototype. Do not use it with real
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
+
+## Policy 1 verification
+
+Local results after the independent review fixes, on the uncommitted `feat/witness-helper` worktree based on `8be14a5`. The vault program had an empty diff against `main`.
+
+| Check | Result |
+|---|---|
+| Helper release Wasm, test-key feature | 2,021,208 bytes. Build emitted the TEST-key warning |
+| Helper host tests | 10 signing, configuration and interface vectors plus 6 witness/configuration tests passed. The vectors include six expected compile failures for public TEST keys and spoofed feature flags |
+| Helper in PocketIC 16.1.0, with the SOL RPC v1.4.0 mock | 8 passed, with zero panics and zero timer warnings. Regressions cover full call cost, typed size retries, admission release after timeout, resending saved bytes after upgrade, and retaining error 56 |
+| Vault client and local script helper | 25 and 37 passed. The script tests cover receipt verification and rechecking version 3 completions |
+| Kit | 382 non-TTY tests passed. The 15 CLI cases that exercise a terminal were excluded |
+| Approval and setup pages | 51 unit tests passed. Both page hash lists and shared code copies matched. Historical address-history vectors now run in the kit only |
+| Leak gate | 210 of 210 self-tests passed. The working-tree check passed |
+
+The Candid CLI handoff was tested with a stand-in for `dfx`. PocketIC exercised the helper Wasm, local threshold signing and a mock SOL RPC canister. The live service and its costs remain untested. The validator and Playwright suites, the kit's terminal cases, and checks on the eventual commits were outside this verification run.
 
 ## What is done
 
@@ -11,7 +27,7 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 | Vault program and client | Built. An AI review found no critical or important problems. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which the whole-branch AI review below covered |
 | Kit and script helper | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which the whole-branch AI review below covered |
 | Passkey pages | Built. An AI review found three important problems, which were fixed and checked again. The smaller findings that had to be fixed before devnet were fixed in `707fdec`, which the whole-branch AI review below covered |
-| Internet Computer helper | Built locally (`canisters/helper`). An independent AI review found 3 critical, 3 important and 3 minor problems (plus 2 regressions during the first fix round), all fixed and re-reviewed clean. Not deployed on the IC |
+| Original Internet Computer helper, before Policy 1 | Built locally (`canisters/helper`). An independent AI review found 3 critical, 3 important and 3 minor problems (plus 2 regressions during the first fix round), all fixed and re-reviewed clean. Not deployed on the IC |
 | Fixes planned before a devnet test | Done in `707fdec`, and covered by the whole-branch AI review |
 | Strict source-wallet version: no backup wallet or refund, "Turn on your vault", the refund key, `agent-vault refund-key` and `close` | Built in `ed59f96` to `ee8b635`. Each part had its own AI review. The important problems found were fixed and checked again |
 | AI review of the whole branch (`5f9e1a0` to `c9ab244`: the strict version and `707fdec`) | Done. It found no critical or important problems. The smaller findings it marked for fixing before merging or before devnet were fixed in `7ee825d`. Its other smaller findings are left for later. Three of them are under "Before a devnet test" below |
@@ -267,7 +283,7 @@ account is still 2,272 bytes.
 - A real phone, passkey, wallet app or exchange, and any browser other than
   Chromium
 - Devnet or public RPC providers. Checking a vault needs an RPC with enough
-  history. The page also needs one that accepts requests from a browser.
+  receipt retention. The page also needs one that accepts requests from a browser.
   `close` has not been run against public RPCs, whose nodes can be at
   different slots: that is tested only with simulated RPCs
 - Whether ordinary wallet apps will send SOL to a deposit address
@@ -275,8 +291,7 @@ account is still 2,272 bytes.
 - The demo's first-time browser download
 - The Internet Computer helper deployed on a live IC subnet, real IC HTTPS
   outcalls / subnet consensus, the IC SOL RPC canister, and real cycle spending
-  (PocketIC tests ran with real local threshold Ed25519 signing and mocked HTTP
-  outcalls)
+  (PocketIC tests ran with real local threshold Ed25519 signing and a mock SOL RPC canister)
 - The Fueler against the real SOL RPC canister, Exchange Rate Canister
   (including its SOL and XDR symbols) or Cycles Ledger, any real cost, and
   whether keepers would buy (see its [README](../canisters/fueler/README.md))
@@ -304,8 +319,7 @@ account is still 2,272 bytes.
 [Architecture](ARCHITECTURE.md) has the table of where money can get stuck or
 be lost, and the blocked setups. In short: there is no refund. Money sent
 before the vault is on is stuck if the helper never opens it, the passkey is
-lost, the wrong wallet was saved as the creator, or someone floods the deposit
-address. Once it is on, the vault pays only the source wallet, so a lost or
+lost, the wrong wallet was saved as the creator, or subthreshold deposits reach 0.06 SOL before a qualifying transfer. Once it is on, the vault pays only the source wallet, so a lost or
 stolen source wallet means lost money.
 
 **A passkey page address that no browser produces.** A setup whose passkey
@@ -405,16 +419,8 @@ after any stop, and it lists what stayed.
 
 **Setup could be blocked or misled if:**
 
-- **Someone sends many tiny transactions.** Over 5,000 before opening (about
-  0.025 SOL in base fees) can stop the checks from finding the first sender,
-  or fewer if an RPC cannot give block positions. **More than 50,000 in total
-  (about 0.25 SOL) can block the checks even after opening.** The kit then
-  gives no page links, and the setup page cannot turn on the vault. **Nothing
-  can take the money back.** `close` and `refund-key` do not read the history,
-  so this cannot block them once the vault is on.
-- **An RPC is dishonest, or does not show a transaction.** The checks rely on
-  it. If it is also missing older history, a dishonest kit could hide an
-  earlier sender, so check the full creator address.
+- **Cumulative subthreshold deposits.** A qualifying deposit must start below 0.06 SOL and transfer at least 0.06 SOL in one ordinary signed transfer. If smaller transfers reach the threshold first, the funds are stranded. Other senders are not scanned.
+- **Missing or dishonest RPC results.** The kit and page need the named finalized deposit and opening receipts. A same-slot pair also needs their order in the finalized block. Losing the signatures after helper eviction or losing access to either receipt can prevent confirmation. A dishonest endpoint can misrepresent the evidence.
 - **The helper stops or refuses.** New vaults cannot open until it works again,
   and the money waits at the deposit address. Open vaults do not need the
   helper.
@@ -433,9 +439,7 @@ Still to do:
   recipient at compile time without `--features test-keys`. A devnet build
   uses a new throwaway recipient, whose key is kept outside the repository.
   No file for devnet has been built yet.
-- **Internet Computer helper state:** a canister with state version 1 (from
-  before the cycles recipient) must be reinstalled, not upgraded. Nothing is
-  deployed.
+- **Internet Computer helper state.** Policy 1 requires state version 3. Earlier versions have no migration. Nothing is deployed.
 - **A full AI review of the final code** of the program, kit, pages and
   helpers. The reviews so far each covered one change or one branch, not all
   of the older code.
@@ -481,8 +485,7 @@ deployed or sent. Check them again before deploying:
 At least:
 
 - an independent human security review of the code and the whole setup
-- a fix for setups that many transactions can block, before and after
-  opening, tested with hostile traffic
+- exercise receipt availability, bounded admission and cumulative-subthreshold stranding under realistic traffic
 - `sweep-stray` run against real token mints on devnet (it is tested only
   on local networks)
 - the cycles recipient's canister chosen, deployed and verified, and the

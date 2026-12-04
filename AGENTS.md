@@ -10,8 +10,8 @@ vault" is a working name; commands and settings still say "agent-vault".
 
 A Solana vault designed for any AI trading agent to plug into. No adapter
 for a specific agent exists yet, and nothing is deployed. The vault does not
-exist until its owner sends to its address: a helper reads who sent that
-first transfer and opens the vault, and the owner's passkey confirms the
+exist until its owner funds its address. A helper verifies the signer of the
+qualifying deposit and opens the vault, and the owner's passkey confirms the
 wallet and approves every trade. Agents can propose and execute approved
 trades, but not approve them. Keep trading strategies and analysts out of
 this repository.

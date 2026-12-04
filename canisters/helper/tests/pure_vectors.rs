@@ -1,39 +1,10 @@
 use agent_vault_helper_canister::constants::*;
-use agent_vault_helper_canister::first_sender::{
-    before_opening, first_sender, FirstSenderResult, OpeningTarget, TransactionRecord,
-};
 use agent_vault_helper_canister::setup::{
     check_vault_account, intake_address, parse_setup, setup_vault_address, sha256,
 };
 use agent_vault_helper_canister::tx::{build_open_instruction, serialize_legacy_message, OpenMessage};
-use serde::Deserialize;
-use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-
-#[derive(Deserialize)]
-struct VectorFile {
-    #[serde(rename = "depositAddress")]
-    deposit_address: String,
-    minimum: String,
-    cases: Vec<VectorCase>,
-}
-
-#[derive(Deserialize)]
-struct VectorOpening {
-    program: String,
-    vault: String,
-    setup: String,
-}
-
-#[derive(Deserialize)]
-struct VectorCase {
-    name: String,
-    minimum: Option<String>,
-    opening: Option<VectorOpening>,
-    transactions: Vec<serde_json::Value>,
-    expected: serde_json::Value,
-}
 
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -46,86 +17,6 @@ fn hex_decode(s: &str) -> Vec<u8> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).unwrap())
         .collect()
-}
-
-fn to_json_value(r: &FirstSenderResult) -> serde_json::Value {
-    match r {
-        FirstSenderResult::None => serde_json::json!({ "kind": "none" }),
-        FirstSenderResult::Unknown => serde_json::json!({ "kind": "unknown" }),
-        FirstSenderResult::Refunded => serde_json::json!({ "kind": "refunded" }),
-        FirstSenderResult::Found {
-            creator,
-            signature,
-            slot,
-            other_senders,
-        } => serde_json::json!({
-            "kind": "found",
-            "creator": creator,
-            "signature": signature,
-            "slot": slot,
-            "otherSenders": other_senders,
-        }),
-    }
-}
-
-#[test]
-fn all_shared_first_sender_vectors_match_forward_and_reversed() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test-vectors/first-sender.json");
-    let raw = fs::read_to_string(&path).expect("read first-sender.json");
-    let vf: VectorFile = serde_json::from_str(&raw).expect("parse first-sender.json");
-    assert_eq!(vf.cases.len(), 120, "expected all shared cases");
-
-    let default_min: u64 = vf.minimum.parse().unwrap();
-    for c in &vf.cases {
-        let min: u64 = c
-            .minimum
-            .as_deref()
-            .map(|s| s.parse().unwrap())
-            .unwrap_or(default_min);
-
-        let parsed_txs: Vec<Option<TransactionRecord>> = c
-            .transactions
-            .iter()
-            .map(|v| serde_json::from_value::<TransactionRecord>(v.clone()).ok())
-            .collect();
-
-        let result = if let Some(ref op) = c.opening {
-            let target = OpeningTarget {
-                program: &op.program,
-                vault: &op.vault,
-                setup_hex: &op.setup,
-            };
-            match before_opening(&vf.deposit_address, &parsed_txs, &target) {
-                Some(m) => {
-                    let wrapped: Vec<Option<TransactionRecord>> =
-                        m.transactions.into_iter().map(Some).collect();
-                    first_sender(&vf.deposit_address, &wrapped, min)
-                }
-                None => FirstSenderResult::Unknown,
-            }
-        } else {
-            first_sender(&vf.deposit_address, &parsed_txs, min)
-        };
-        assert_eq!(
-            to_json_value(&result),
-            c.expected,
-            "forward case failed: {}",
-            c.name
-        );
-
-        if c.opening.is_none() {
-            let mut rev = parsed_txs.clone();
-            rev.reverse();
-            let rev_result = first_sender(&vf.deposit_address, &rev, min);
-            assert_eq!(
-                to_json_value(&rev_result),
-                c.expected,
-                "reversed case failed: {}",
-                c.name
-            );
-        }
-    }
 }
 
 #[test]
@@ -754,134 +645,12 @@ process.stdout.write(JSON.stringify({ cases: vaults.map((hex) => ok(V.hexDecode(
 }
 
 #[test]
-fn rpc_parsing_security_checks_and_transforms() {
-    use agent_vault_helper_canister::ic::{normalize_body, TransformKind};
-    use agent_vault_helper_canister::rpc::{
-        base58_to_hex, convert_rpc_transaction, not_created, parse_account, SigEntry,
-        MAX_IX_DATA_BASE58,
-    };
-
-    // M2: reject oversized base58 instruction data before quadratic decode.
-    let huge = "1".repeat(MAX_IX_DATA_BASE58 + 1);
-    assert!(base58_to_hex(&huge).is_err());
-    assert_eq!(base58_to_hex("").unwrap(), "");
-
-    // I2: parse_account requires boolean executable, and not_created rejects executable accounts.
-    let missing_exec = serde_json::json!({
-        "owner": SYSTEM_PROGRAM_STR,
-        "lamports": 100,
-        "data": ["", "base64"]
-    });
-    assert!(parse_account(&missing_exec).is_err());
-    let exec_acc = parse_account(&serde_json::json!({
-        "owner": SYSTEM_PROGRAM_STR,
-        "lamports": 100,
-        "executable": true,
-        "data": ["", "base64"]
-    }))
-    .unwrap();
-    assert!(!not_created(&exec_acc));
-
-    // I1 & I2: reject missing version, malformed addressTableLookups, and out-of-range indices.
-    let dep = "Deposit111111111111111111111111111111111111";
-    let entry = SigEntry {
-        signature: "SigAaxx11111111111111111111111111111111111111111111111111111111111111111111111111111111".into(),
-        slot: 100,
-        err_is_null: true,
-    };
-    let no_version = serde_json::json!({
-        "slot": 100,
-        "transaction": {
-            "signatures": [entry.signature],
-            "message": {
-                "header": { "numRequiredSignatures": 1 },
-                "accountKeys": [dep, SYSTEM_PROGRAM_STR],
-                "instructions": []
-            }
-        },
-        "meta": { "err": null, "preBalances": [0, 1], "postBalances": [0, 1], "innerInstructions": [] }
-    });
-    assert!(convert_rpc_transaction(&no_version, &entry, dep).is_err());
-
-    let bad_lookups = serde_json::json!({
-        "slot": 100,
-        "version": 0,
-        "transaction": {
-            "signatures": [entry.signature],
-            "message": {
-                "header": { "numRequiredSignatures": 1 },
-                "accountKeys": [dep, SYSTEM_PROGRAM_STR],
-                "addressTableLookups": "not-an-array",
-                "instructions": []
-            }
-        },
-        "meta": {
-            "err": null,
-            "loadedAddresses": { "writable": [], "readonly": [] },
-            "preBalances": [0, 1],
-            "postBalances": [0, 1],
-            "innerInstructions": []
-        }
-    });
-    assert!(convert_rpc_transaction(&bad_lookups, &entry, dep).is_err());
-
-    let overflow_ix_idx = serde_json::json!({
-        "slot": 100,
-        "version": "legacy",
-        "transaction": {
-            "signatures": [entry.signature],
-            "message": {
-                "header": { "numRequiredSignatures": 1 },
-                "accountKeys": [dep, SYSTEM_PROGRAM_STR],
-                "instructions": [{ "programIdIndex": 4294967296u64, "accounts": [], "data": "" }]
-            }
-        },
-        "meta": { "err": null, "preBalances": [0, 1], "postBalances": [0, 1], "innerInstructions": [] }
-    });
-    assert!(convert_rpc_transaction(&overflow_ix_idx, &entry, dep).is_err());
-
-    // C3: deterministic response transforms normalize fast-moving fields conservatively.
-    let epoch_in = serde_json::to_vec(&serde_json::json!({
-        "jsonrpc": "2.0", "id": 1,
-        "result": { "absoluteSlot": 255, "blockHeight": 250, "slotIndex": 123, "transactionCount": 999 }
-    }))
-    .unwrap();
-    let epoch_out: serde_json::Value =
-        serde_json::from_slice(&normalize_body(TransformKind::EpochBucketed, epoch_in)).unwrap();
-    assert_eq!(epoch_out["result"]["absoluteSlot"], 224);
-    assert_eq!(epoch_out["result"]["blockHeight"], 224);
-    assert!(epoch_out["result"].get("slotIndex").is_none());
-
-    let favail_in = serde_json::to_vec(&serde_json::json!({
-        "jsonrpc": "2.0", "id": 1, "result": 1001
-    }))
-    .unwrap();
-    let favail_out: serde_json::Value =
-        serde_json::from_slice(&normalize_body(TransformKind::FirstAvailableCeil, favail_in))
-            .unwrap();
-    assert_eq!(favail_out["result"], 2000);
-}
-
-#[test]
 fn candid_interface_matches_helper_did() {
+    use candid_parser::utils::{service_equal, CandidSource};
     let generated = agent_vault_helper_canister::candid_interface();
     let did_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("helper.did");
-    let committed = fs::read_to_string(&did_path).expect("read helper.did");
-    // Verify both parse cleanly and export the exact same service methods (no hidden admin methods).
-    for expected in [
-        "poke_open",
-        "status",
-        "health",
-        "min_agree",
-        "priority_fee_micro_lamports",
-    ] {
-        assert!(generated.contains(expected), "generated candid missing {expected}");
-        assert!(committed.contains(expected), "helper.did missing {expected}");
-    }
-    assert!(
-        !generated.contains("transform_http_response"),
-        "hidden transform query must not appear in public candid interface"
-    );
+    service_equal(CandidSource::Text(&generated), CandidSource::File(&did_path))
+        .expect("generated service and installation signatures must equal helper.did");
 }
 
 #[test]
@@ -909,22 +678,22 @@ fn the_cycles_recipient_is_fixed_at_build_time_and_can_never_be_the_creator_or_t
     // Error 56 when the vault never opened: the reason names the recipient. Other errors do not.
     let wrong = park_reason(5, Some("Transaction simulation failed: Error processing Instruction 0: custom program error: 0x38"));
     assert!(wrong.contains("did not open after 5 tries") && wrong.contains("cycles recipient"), "{wrong}");
-    for other in [park_reason(5, None), park_reason(5, Some("custom program error: 0x31"))] {
+    for other in [park_reason(5, None), park_reason(5, Some("custom program error: 0x380")), park_reason(5, Some("custom program error: 0x31"))] {
         assert!(!other.contains("cycles recipient"), "{other}");
     }
 
     // State saved before the recipient (version 1), or for another one, is refused after an upgrade.
     let mut state = PersistedState::from_init(InitArgs {
         network: DEVNET_GENESIS.to_string(),
-        rpc_urls: vec!["https://rpc.example".to_string()],
-        min_agree: None,
-        history_from: 0,
+        sol_rpc: None,
+        cluster: agent_vault_helper_canister::outside::Cluster::Devnet,
+        transaction_response_bytes: None,
         key_name: "dfx_test_key".to_string(),
         limits: None,
     })
     .unwrap();
     assert_eq!((state.version, state.cycles_recipient.as_str()), (STATE_VERSION, COMPILED_CYCLES_RECIPIENT_STR));
-    assert_eq!(STATE_VERSION, 2);
+    assert_eq!(STATE_VERSION, 3);
     state.validate_after_upgrade().unwrap();
     state.version = 1;
     assert!(state.validate_after_upgrade().is_err());
@@ -944,161 +713,6 @@ fn the_cycles_recipient_is_fixed_at_build_time_and_can_never_be_the_creator_or_t
     let health = serde_json::to_value(state.health(0)).unwrap();
     assert_eq!(health["sol_balance_lamports"], 7);
     assert!(health.get("contributions_received_lamports").is_none());
-}
-
-#[test]
-fn k_of_n_quorum_validation_and_resolution_fail_closed() {
-    use agent_vault_helper_canister::rpc::{
-        resolve_blockhash_quorum, resolve_follow_quorum, resolve_quorum, BlockhashInfo,
-        FollowCheck, VaultFact,
-    };
-    use agent_vault_helper_canister::state::{validate_quorum, InitArgs, LimitsConfig, PersistedState};
-
-    // Strict-majority quorum validation.
-    assert!(validate_quorum(1, 1).is_ok());
-    assert!(validate_quorum(0, 1).is_err());
-    assert!(validate_quorum(2, 1).is_err());
-    assert!(validate_quorum(2, 2).is_ok());
-    assert!(validate_quorum(1, 2).is_err()); // never allow 1-of-2
-    assert!(validate_quorum(2, 3).is_ok());
-    assert!(validate_quorum(3, 3).is_ok());
-    assert!(validate_quorum(1, 3).is_err());
-    assert!(validate_quorum(4, 3).is_err());
-    assert!(validate_quorum(3, 5).is_ok());
-    assert!(validate_quorum(2, 5).is_err());
-
-    // Default min_agree when omitted equals rpc_urls.len().
-    let init_2 = PersistedState::from_init(InitArgs {
-        network: DEVNET_GENESIS.to_string(),
-        rpc_urls: vec!["https://a.example".into(), "https://b.example".into()],
-        min_agree: None,
-        history_from: 1,
-        key_name: "test_key_1".into(),
-        limits: None,
-    })
-    .unwrap();
-    assert_eq!(init_2.min_agree, 2);
-
-    // Reject 1-of-2 and reject priority fee above ceiling in from_init.
-    assert!(PersistedState::from_init(InitArgs {
-        network: DEVNET_GENESIS.to_string(),
-        rpc_urls: vec!["https://a.example".into(), "https://b.example".into()],
-        min_agree: Some(1),
-        history_from: 1,
-        key_name: "test_key_1".into(),
-        limits: None,
-    })
-    .is_err());
-    let mut bad_limits = LimitsConfig::default();
-    bad_limits.priority_fee_micro_lamports = MAX_PRIORITY_FEE_MICRO_LAMPORTS + 1;
-    assert!(PersistedState::from_init(InitArgs {
-        network: DEVNET_GENESIS.to_string(),
-        rpc_urls: vec!["https://a.example".into(), "https://b.example".into()],
-        min_agree: None,
-        history_from: 1,
-        key_name: "test_key_1".into(),
-        limits: Some(bad_limits),
-    })
-    .is_err());
-
-    // resolve_quorum: 2-of-3 tolerates 1 dead or 1 disagreeing RPC.
-    assert_eq!(
-        resolve_quorum(vec![Err("dead".into()), Ok(42u64), Ok(42u64)], 2),
-        Ok(42)
-    );
-    assert_eq!(
-        resolve_quorum(vec![Ok(7u64), Ok(42u64), Ok(42u64)], 2),
-        Ok(42)
-    );
-    // 3-of-5 tolerates 2 dead/disagreeing RPCs.
-    assert_eq!(
-        resolve_quorum(
-            vec![Err("pruned".into()), Ok(9u64), Ok(1u64), Ok(9u64), Ok(9u64)],
-            3
-        ),
-        Ok(9)
-    );
-    // Fails closed when fewer than min_agree return identical values.
-    assert!(resolve_quorum::<u64>(vec![Ok(1), Ok(2), Ok(3)], 2)
-        .unwrap_err()
-        .contains("do not agree"));
-    assert!(resolve_quorum::<u64>(vec![Ok(1), Ok(2), Err("dead".into())], 2)
-        .unwrap_err()
-        .contains("do not agree"));
-    assert_eq!(
-        resolve_quorum::<u64>(vec![Err("timeout".into()), Err("pruned".into()), Ok(1)], 2)
-            .unwrap_err(),
-        "timeout"
-    );
-    // Defensive tie check even if non-majority min_agree is passed.
-    assert!(resolve_quorum::<u64>(vec![Ok(1), Ok(2)], 1)
-        .unwrap_err()
-        .contains("do not agree"));
-
-    // resolve_follow_quorum: expiry requires >= min_agree confirming BOTH None AND expired.
-    assert_eq!(
-        resolve_follow_quorum(vec![Err("dead".into()), Ok((None, true)), Ok((None, true))], 2),
-        Ok(FollowCheck {
-            vault: None,
-            expired: true,
-        })
-    );
-    assert_eq!(
-        resolve_follow_quorum(vec![Err("dead".into()), Ok((None, true)), Ok((None, false))], 2),
-        Ok(FollowCheck {
-            vault: None,
-            expired: false,
-        })
-    );
-    let vf = VaultFact::Valid { creator: [0x11; 32] };
-    assert_eq!(
-        resolve_follow_quorum(
-            vec![Ok((Some(vf.clone()), false)), Err("dead".into()), Ok((Some(vf.clone()), true))],
-            2
-        ),
-        Ok(FollowCheck {
-            vault: Some(vf),
-            expired: false,
-        })
-    );
-    assert!(resolve_follow_quorum(
-        vec![
-            Ok((Some(VaultFact::Valid { creator: [1; 32] }), false)),
-            Ok((None, true)),
-            Err("dead".into()),
-        ],
-        2
-    )
-    .unwrap_err()
-    .contains("do not agree"));
-
-    // resolve_blockhash_quorum: tolerates 1 dead or 1 stale outlier in 2-of-3, rejects wide spread.
-    let bh = |b: u8, h: u64| BlockhashInfo {
-        blockhash: [b; 32],
-        last_valid_block_height: h,
-    };
-    let ok_2of3 = resolve_blockhash_quorum(
-        vec![Ok(bh(1, 100)), Ok(bh(2, 1_000)), Ok(bh(3, 1_050))],
-        2,
-        0,
-    )
-    .unwrap();
-    assert_eq!(ok_2of3.blockhash, [2; 32]);
-    assert_eq!(ok_2of3.last_valid_block_height, 1_050);
-    let ok_2of3_rot = resolve_blockhash_quorum(
-        vec![Ok(bh(1, 100)), Ok(bh(2, 1_000)), Ok(bh(3, 1_050))],
-        2,
-        1,
-    )
-    .unwrap();
-    assert_eq!(ok_2of3_rot.blockhash, [3; 32]);
-    assert!(resolve_blockhash_quorum(
-        vec![Ok(bh(1, 100)), Ok(bh(2, 500)), Ok(bh(3, 900))],
-        2,
-        0,
-    )
-    .unwrap_err()
-    .contains("too far apart"));
 }
 
 #[test]

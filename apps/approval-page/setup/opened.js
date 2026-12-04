@@ -1,9 +1,8 @@
-// Vaults opened by their first transfer. `confirm` shows the wallet that sent
-// first, and one passkey tap turns the vault on: it adds the passkey to the
-// vault and confirms that wallet. `check` only reads: the same checks again.
+// `confirm` shows the signer of the qualifying deposit. One passkey tap adds
+// the passkey to the vault and confirms that wallet. `check` repeats the reads.
 //
 // Both run the kit's own checks (kit/) over this page's endpoint. The link
-// gives the setup and a slot. The program, its network and the helper come
+// gives the setup and receipt signatures. The program, its network and the helper come
 // from config.js. This page works out the deposit address to read Solana,
 // but never shows, copies or links to it: only the kit shows it.
 
@@ -12,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { CYCLES_RECIPIENT, DEPLOYMENTS, HELPER, PROGRAM_ID } from './config.js';
 import { checkVault, vaultProblem } from './kit/check.js';
-import { notCreated } from './kit/reads.js';
+import { getAccounts, notCreated } from './kit/reads.js';
 import { OlderSetup, readSetup, sol } from './kit/setup-rules.js';
 import { recoverP256 } from './recover-key.js';
 import { $, NotChecked, REFUND_KEY_IN_LINK, Stop, checkNetwork, el, endpointProblem, li, loadVault, programLine, runAction, setState, show } from './ui.js';
@@ -63,18 +62,18 @@ export async function openedVault({ link, rpc, feeKey }, s) {
   if (feeKey?.address === s.refundKey) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
   // First, at finalized and owned by this program, so that nothing else from the setup is sent before the vault is open and final.
   checkNetwork(await N.genesisHash(rpc));
-  const [account] = await N.getAccounts(rpc, [s.vault], { commitment: 'finalized' });
-  if (notCreated(account)) throw new Stop('The vault in this link is not open yet, or the link is wrong. If you already sent, wait and do not send again. Get a new link with "agent-vault links".');
-  if (account.owner !== PROGRAM_ID) throw new Stop("The account at this vault's address does not belong to this page's program.");
-
-  // The kit's code puts an error's own words in its reasons.
+  // Use the same reader for the initial privacy check, receipt verification and refreshes.
   const read = (...call) => rpc(...call).catch((e) => {
     throw e instanceof N.RpcError ? new Error(endpointProblem(e)) : e;
   });
+  const { accounts: [account] } = await getAccounts(read, [s.vault]);
+  if (notCreated(account)) throw new Stop('The vault in this link is not open yet, or the link is wrong. If you already sent, wait and do not send again. Get a new link with "agent-vault links".');
+  if (account.owner !== PROGRAM_ID) throw new Stop("The account at this vault's address does not belong to this page's program.");
+
   const check = async () => {
     const readAt = Date.now();
     return { readAt, ...(await checkVault({
-      rpc: read, setup: { network: s.network, programId: PROGRAM_ID, bytes: s.bytes, historyFrom: link.from }, expectedHelper: HELPER, expectedRecipient: CYCLES_RECIPIENT,
+      rpc: read, setup: { network: s.network, programId: PROGRAM_ID, bytes: s.bytes, depositSignature: link.depositSig, openSignature: link.openSig }, expectedHelper: HELPER, expectedRecipient: CYCLES_RECIPIENT,
     })) };
   };
   const result = await check();
@@ -109,7 +108,7 @@ const settingLines = (s, v) => {
 };
 
 const warningLines = (r) => [
-  ...(r.otherSenders.length ? [`WARNING: these wallets also sent enough before the vault opened: ${r.otherSenders.join(', ')}. The wallet that counts is the one that sent first.`] : []),
+  ...(['opened', 'confirmed'].includes(r.state) ? ['Policy 1 checks one deposit receipt. Other senders are not scanned. If smaller transfers together reach 0.06 SOL before a qualifying deposit, the funds are stranded.'] : []),
   ...r.reasons.map(asSentence),
 ];
 
@@ -161,12 +160,12 @@ function turnOn({ rpc, feeKey }, s, check, result) {
     payload: () => V.payloads.creator({ setupHash: V.setupHash(s.bytes), creator }),
     describe: (state, payload) => describeTurnOn(s, state.v, payload),
     signed: (state) => [
-      ['Vault', state.address], ['Setup hash', V.hexEncode(V.setupHash(s.bytes))], ['Wallet that sent first', creator],
+      ['Vault', state.address], ['Setup hash', V.hexEncode(V.setupHash(s.bytes))], ['Wallet that sent the qualifying deposit', creator],
       ['Network (genesis hash)', T.networkParts(state.v.network)], ['Vault program', PROGRAM_ID], ['Action number', T.groupDigits(String(state.v.actionCounter))],
     ],
     facts: (state) => [
       programLine(state.program),
-      [`This page read the history itself, through ${T.clean(T.rpcOrigin(rpc.url), 120)}. The helper that opened the vault, and the cycles recipient it paid, are the ones fixed in this page: ${HELPER} and ${CYCLES_RECIPIENT}.`],
+      [`This page verified the deposit and opening receipts itself, through ${T.clean(T.rpcOrigin(rpc.url), 120)}. The helper that opened the vault, and the cycles recipient it paid, are the ones fixed in this page: ${HELPER} and ${CYCLES_RECIPIENT}.`],
     ],
     // The setup holds only a hash of the passkey, so its key comes from the signature itself.
     passkeys: (_, { signature, message }) => recoverP256(signature, message)
@@ -210,7 +209,7 @@ async function showCheck({ link, rpc }, s, r) {
   ];
   if (matches && !changing) {
     parts.push(
-      el('h3', {}, state === 'opened' ? QUESTION : 'The wallet that sent first'), el('p', { id: 'check-creator', class: 'addr big' }, r.creator),
+      el('h3', {}, state === 'opened' ? QUESTION : 'The wallet that sent the qualifying deposit'), el('p', { id: 'check-creator', class: 'addr big' }, r.creator),
       ...({
         opened: [el('p', { class: 'warn' }, T.WRONG_WALLET)],
         confirmed: [el('p', { class: 'warn' }, T.NOT_YOURS), el('p', {}, T.SEE_REFUND_KEY)],
