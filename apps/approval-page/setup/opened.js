@@ -4,7 +4,7 @@
 // Both run the kit's own checks (kit/) over this page's endpoint. The link
 // gives the setup and receipt signatures. The program, its network and the helper come
 // from config.js. This page works out the deposit address to read Solana,
-// but never shows, copies or links to it: only the kit shows it.
+// but keeps it off the post-deposit screens.
 
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';

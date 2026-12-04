@@ -4,6 +4,16 @@
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
+## First-deposit phone check
+
+On base `d033f1c`, the Kit suite passed 398 tests and the approval-page suite
+passed 51 unit tests. Chromium with a virtual WebAuthn authenticator derived
+the same intake as the Kit, refused another credential on the same origin,
+rejected malformed settings and a different program, and made no network
+request during review. An independent QR decoder recovered the settings text
+and the payment address from sample QR matrices. Physical phone scanning and
+a devnet funding run remain untested for this change.
+
 ## Pre-devnet kit and documentation checks
 
 Local checks on the working tree based on `819fd3f` passed for the vault

@@ -128,7 +128,8 @@ test('agent-key: only the public key is shown, and a second run keeps the same k
 test('setup: nothing but the agent\'s public key is needed; both files are saved and the address is checked', async () => {
   const n = await network();
   const env = home();
-  const { deposit, setupFile, copyFile, instructions, s } = await makeSetup(n, env);
+  const { deposit, phoneSettings, setupFile, copyFile, instructions, s } = await makeSetup(n, env);
+  assert.equal(phoneSettings, ['vault-settings-v1', s.programId, s.helper, s.cyclesRecipient, V.base64urlEncode(s.bytes)].join('.'));
   assert.equal(deposit, s.deposit);
   assert.equal(s.agent, agent);
   assert.ok(!fs.existsSync(path.join(env.AGENT_VAULT_HOME, 'agent.json')), 'no agent key on this computer');

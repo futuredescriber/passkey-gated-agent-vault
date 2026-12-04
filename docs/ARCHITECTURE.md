@@ -75,6 +75,8 @@ sequenceDiagram
     Page-->>Owner: Public passkey code
     Owner->>Kit: 2. Passkey code and agent's public key
     Kit-->>Owner: Saves a refund key, then shows the deposit address and minimum
+    Owner->>Page: Paste the Kit settings code into the phone’s open enrolment tab
+    Page-->>Owner: Check the enrolled passkey locally, review settings, display intake QR
     Owner->>Solana: 3. Send the minimum from the source wallet
     Kit->>Helper: 4. Settings, once the transfer is final
     Helper->>Solana: Verify the deposit receipt, then open the vault
@@ -96,8 +98,13 @@ should use different Solana connections (RPCs).
    settings and a random value (the salt) are hashed together. The vault and
    deposit addresses come from that hash, so changing anything gives different
    addresses. Both are program-derived addresses, which have no private key.
-2. **Only the kit shows the deposit address.** The page gets no settings until
-   the vault is open, and the setup flow described here never shows that address.
+2. **The phone can independently derive the deposit address.** Keep the enrolment
+   tab open and scan the Kit settings QR as text. Paste it there to check the
+   exact setup against the phone’s enrolled credential and deployment pins.
+   Review the agent, refund address and limits, then compare the destination
+   in the signing wallet with the phone. The phone makes no RPC request for
+   this check. Any scanner or clipboard service receiving the settings can
+   derive the address, so keep the handoff private.
    **It isn't secret from every service:** the kit's RPC sees it even before
    the first transfer, and so can the wallet app and the services it uses. The
    helper and its RPCs see it once that transfer is final, and the page's RPC

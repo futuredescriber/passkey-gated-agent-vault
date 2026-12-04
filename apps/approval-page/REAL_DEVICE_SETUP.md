@@ -120,8 +120,10 @@ id, helper, cycles recipient and devnet network from steps 1 and 2, plus its RPC
    https://<origin>` prints the passkey page. Open it on the phone, make the
    passkey, and copy the enrolment code.
 2. `agent-vault setup` with that code and `--token` for the test token. Check
-   the limits and the tokens, and keep both copies of the setup. Save the
-   deposit address it shows: only the kit ever shows it. Run this on your own
+   the limits and the tokens, and keep both copies of the setup. On the phone,
+   scan the Kit settings QR as text and paste it into the still-open enrolment
+   tab. Review the agent, refund key and caps, then show the payment QR.
+   Compare the full recipient in your wallet with the phone. Run the Kit on your own
    computer, not the agent's: it also saves the refund key.
 3. Send 0.06 test SOL **once** from the owner's test wallet to that address.
    **Send SOL only.** Any other token stays at that address until the

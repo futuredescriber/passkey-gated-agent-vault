@@ -6,6 +6,7 @@
   "description": "The vault's approval page: a static page (site/) and its tests. The page itself has no dependencies; Playwright is for the end-to-end tests only.",
   "scripts": {
     "test": "TZ=UTC node --test test/unit/*.test.mjs",
+    "test:phone": "node --test test/phone/*.test.mjs",
     "test:e2e": "test/e2e/run.sh",
     "hashes": "node scripts/page.mjs hashes",
     "check": "node scripts/page.mjs check",

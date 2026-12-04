@@ -9,6 +9,9 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
+import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT } from './config.js';
+import { encode } from './qr.js';
+import { sol } from './kit/setup-rules.js';
 import { openedVault, readLinkSetup } from './opened.js';
 import { $, Stop, el, fail, setState, show, showWhere, stop } from './ui.js';
 
@@ -51,6 +54,7 @@ function showEnrol() {
       $('enrol-code').textContent = code;
       $('enrol-key').textContent = `Public key: ${hex(pubkey)}. Page address: ${location.origin}.`;
       $('enrol-done').hidden = false;
+      bindFundingReview({ pubkey, rpIdHash, origin: location.origin });
       $('enrol-copy').addEventListener('click', () => navigator.clipboard.writeText(code).then(() => ($('enrol-copy').textContent = 'Copied'), () => getSelection().selectAllChildren($('enrol-code'))));
       setState('enrolled');
     }).catch(() => {
@@ -60,6 +64,60 @@ function showEnrol() {
     });
   });
   setState('ready');
+}
+
+function bindFundingReview(passkey) {
+  const input = $('fund-settings');
+  let reviewed;
+  function reset() {
+    reviewed = null;
+    $('fund-review').hidden = true;
+    $('fund-payment').hidden = true;
+    $('fund-message').textContent = '';
+  }
+  input.addEventListener('input', reset);
+  $('fund-read').addEventListener('click', () => {
+    reset();
+    try {
+      const parts = input.value.trim().split('.');
+      if (parts.length !== 5 || parts[0] !== 'vault-settings-v1' ||
+          parts[1] !== PROGRAM_ID || parts[2] !== HELPER || parts[3] !== CYCLES_RECIPIENT)
+        throw new Error('Expected settings for this page’s pinned program, helper and cycles recipient.');
+      const bytes = V.base64urlDecode(parts[4]);
+      if (V.base64urlEncode(bytes) !== parts[4]) throw new Error('Incomplete settings code.');
+      const s = readLinkSetup({ setup: bytes });
+      if (!V.instructions.slotMatches(s.config.passkeys[0], passkey))
+        throw new Error('These settings use a different passkey from the one you just created.');
+      const [sleeve] = s.config.sleeves;
+      $('fund-values').textContent = [
+        'Passkey matches this enrolment.',
+        `Network genesis: ${s.network}`, `Program: ${s.programId}`,
+        `Agent: ${s.agent}`, `Refund key: ${s.refundKey}`,
+        `Agent fee: ${sol(s.agentFee)}`, `Per trade: ${sol(sleeve.perTradeCap)}`,
+        `Per 24 hours: ${sol(sleeve.dayCap)}`, `Execution window: ${s.config.executionWindow} seconds`,
+        `Trade tokens: ${sleeve.tokens.join(', ') || 'none (this vault can never trade)'}`,
+      ].join('\n');
+      reviewed = s;
+      $('fund-review').hidden = false;
+    } catch (err) {
+      $('fund-message').textContent = err.message;
+    }
+  });
+  $('fund-show').addEventListener('click', () => {
+    if (!reviewed) return;
+    const qr = encode(reviewed.deposit, { border: 4, ecc: 'M' });
+    const canvas = $('fund-qr');
+    canvas.width = canvas.height = qr.size * 6;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'black';
+    qr.data.forEach((row, y) => row.forEach((dark, x) => {
+      if (dark) ctx.fillRect(x * 6, y * 6, 6, 6);
+    }));
+    $('fund-address').textContent = reviewed.deposit;
+    $('fund-payment').hidden = false;
+  });
 }
 
 // ---------------------------------------------------------------- start

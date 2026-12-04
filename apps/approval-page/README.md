@@ -159,9 +159,10 @@ from the kit's, so that one endpoint cannot mislead both.
 
 ## Opened vaults
 
-**Before a vault opens, the page has no setup, so it knows no address. At no
-time does this flow show, copy or link to a deposit address.** Only the kit shows
-it. If someone opens a link too early, the page sends its endpoint only the
+During enrolment, the owner can paste Kit settings into the same tab to
+check the passkey and derive a first-payment QR locally. Refreshing the tab
+discards that enrolment reference. The separate confirm and check screens
+keep the intake address off screen. If someone opens a link too early, the page sends its endpoint only the
 vault's address. Once the vault is open, the page works out the deposit
 address itself, and checks the named deposit and opening receipts.
 
@@ -283,6 +284,7 @@ wallet is the check that remains.
 ```bash
 cd apps/approval-page
 npm test                 # unit tests: Node only, a few seconds
+npm run test:phone       # Chromium, virtual passkey, local fixtures, no validator
 test/e2e/run.sh          # end to end: about 14 minutes
 test/e2e/run.sh test/e2e/open.test.mjs     # one file: opened vaults
 test/e2e/run.sh test/e2e/demo.test.mjs     # the local demo: setup to a practice swap

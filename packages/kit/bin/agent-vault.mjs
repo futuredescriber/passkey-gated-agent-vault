@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { renderUnicodeCompact } from '../../../apps/approval-page/setup/qr.js';
 import * as V from '../../vault-client/src/index.js';
 import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
@@ -299,12 +300,31 @@ async function setup(options) {
   }
   return {
     deposit: saved.deposit,
+    phoneSettings: phoneSettings(saved),
     instructions: FIRST_TRANSFER,
     setupFile,
     copyFile,
     settings,
-    text: (r) => `${terminal ? '' : `${settings.join('\n')}\n\n`}Saved in:\n  ${r.setupFile}\n  ${r.copyFile}\n\nDeposit address: ${r.deposit}\n${r.instructions.join('\n')}\n\nAfter sending, run "agent-vault status". Do not send again, even if it does not show your transfer yet.`,
+    text: (r) => `${terminal ? '' : `${settings.join('\n')}\n\n`}Saved in:\n  ${r.setupFile}\n  ${r.copyFile}\n\n${phoneInstructions(r.phoneSettings)}\nDeposit address: ${r.deposit}\n${r.instructions.join('\n')}\n\nAfter sending, run "agent-vault status". Do not send again, even if it does not show your transfer yet.`,
   };
+}
+
+/** Public deployment pins plus the exact bytes read back from the saved setup. */
+function phoneSettings(s) {
+  return ['vault-settings-v1', s.programId, s.helper, s.cyclesRecipient, V.base64urlEncode(s.bytes)].join('.');
+}
+
+function phoneInstructions(code) {
+  const lines = ['Paste this settings code into the phone tab where you just created the passkey. Keep it private.', code];
+  if (process.stdout.isTTY) {
+    const rows = renderUnicodeCompact(code, { border: 4 }).split('\n');
+    if (rows[0].length <= process.stdout.columns) {
+      lines.push('Or scan the QR as text:', ...rows.map(row => `\x1b[97;40m${row}\x1b[0m`));
+    } else {
+      lines.push(`For a scannable QR, use a terminal at least ${rows[0].length} columns wide when displaying the address.`);
+    }
+  }
+  return lines.join('\n');
 }
 
 /** The saved setup that `--setup` names, or the only one there is. */
@@ -385,7 +405,7 @@ async function showAddressAgain(options, rpc, s, r) {
     }
     requireStatement(options, openTerminal, 'No final transfer has been seen, but one could still be on its way.');
     await checkBeforeDeposit(rpc, s);
-    Object.assign(r, { deposit: s.deposit, instructions: FIRST_TRANSFER });
+    Object.assign(r, { deposit: s.deposit, phoneSettings: phoneSettings(s), instructions: FIRST_TRANSFER });
   } catch (e) {
     r.reasons.push(`the deposit address is not shown: ${e.message}`);
   }
@@ -467,6 +487,7 @@ async function status(options) {
       ...r.reasons.map((x) => `- ${x}`),
       ...(r.helper ? [`Helper: ${r.helper.state ?? 'not asked'}${r.helper.reason ? ` (${r.helper.reason})` : ''}`] : []),
       ...(r.deposit ? [`Deposit address: ${r.deposit}`] : []),
+      ...(r.phoneSettings ? [phoneInstructions(r.phoneSettings)] : []),
       ...r.instructions,
     ].join('\n'),
   };

@@ -141,6 +141,12 @@ back to a test key.
   Rust. The first time, it installs the page's test packages and downloads
   its own headless browser.
 
+For a phone cross-check, leave the original passkey enrolment tab open.
+After setup, scan the settings QR as text and paste the code there. JSON
+output provides the same code in `phoneSettings`. Review the phone's settings
+and compare its locally derived address with the full recipient in your wallet.
+Keep the code private. It reveals the intake before funding.
+
 **Send SOL only.** Tokens sent to the deposit address, or to the vault's own
 address, stay there until the vault is confirmed. Then `sweep-stray` can move
 most of them to the source wallet, never anywhere else.
