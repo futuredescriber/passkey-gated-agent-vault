@@ -70,6 +70,8 @@ the script helper's end-to-end suite (last run in full, 25 of 25, on
 [Status](docs/STATUS.md) has their last results and everything not yet
 tested.
 
+A machine-checked Lean 4 specification models the vault, receipt helper and fueler at `943fd3f`. Its payout proof covers an adversarial helper and its concrete trace reaches confirmation, swap settlement, withdrawal and close. The proofs apply to the model. Compilers, Solana runtime and CPIs, RPCs and browser UI are outside their scope. This prototype remains unaudited. [Specification and trust boundaries](formal/README.md)
+
 ## Read next
 
 - **[Architecture](docs/ARCHITECTURE.md):** how it works today, where it is

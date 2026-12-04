@@ -1,8 +1,14 @@
 # Status
 
-**Last updated: 2026-12-03. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-04. An unaudited prototype. Do not use it with real
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
+
+## Lean 4 specification
+
+Local verification on 2026-12-04 covered the uncommitted `feat/lean-formal` specification against production sources at `943fd3f`. Lean 4.24.0 checked **41 public claims** in `Blueprint.certified`. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
+
+The payout proof assumes authentic passkey evidence for the committed setup. Receipt uniqueness assumes a consistent finalized history and a nondecreasing unopened intake. The fueler landing bound assumes final failures and single-use nonces. The proofs cover model transitions and arithmetic. They do not verify the Rust-to-model translation, compilers, Solana runtime or CPIs, IC execution, RPCs, cryptography or browser UI. The prototype remains unaudited.
 
 ## Policy 1 verification
 
@@ -39,7 +45,7 @@ The Candid CLI handoff was tested with a stand-in for `dfx`. PocketIC exercised 
 | Devnet test | Not started |
 
 These were AI reviews, not a human security audit. **Nobody independent has
-audited this code.** Nothing is locked, and nothing is formally verified.
+audited this code.** Nothing is locked. The production Rust implementation has not been formally verified.
 
 The three page problems could show the wrong result, but the review found no
 way for them to lose money. A slow check could replace the result, the page

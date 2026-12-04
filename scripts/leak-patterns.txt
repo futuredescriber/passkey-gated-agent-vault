@@ -95,6 +95,8 @@ GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL
 # Not addresses: base58-looking runs inside the full commit SHAs that pin
 # GitHub Actions in .github/workflows (actions/setup-node v7.1.0).
 949feb2413d6458794dcd2491c4babbbce
+# Exact run in the official elan v4.5.0 Linux x86_64 archive SHA-256.
+3339c5a69adbb24ffa6ca747eb6bd5e4
 # Vault program: the secp256r1 verifier, the instructions sysvar, the
 # upgradeable loader and the lookup-table program; mints used by its
 # mainnet-fork tests: WIF, a pump.fun Token-2022 token, PYUSD

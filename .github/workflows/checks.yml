@@ -12,6 +12,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  formal-lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: formal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install elan and the repository toolchain
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+            -o "$RUNNER_TEMP/elan.tar.gz"
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  $RUNNER_TEMP/elan.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP" elan-init
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          if ! command -v rg >/dev/null; then
+            cd "$RUNNER_TEMP"
+            apt-get download ripgrep
+            dpkg-deb -x ripgrep_*.deb ripgrep
+            echo "$RUNNER_TEMP/ripgrep/usr/bin" >> "$GITHUB_PATH"
+          fi
+      - run: lake build
+      - name: Check proof sources
+        run: |
+          if rg -n --hidden --glob '*.lean' --glob '!.lake/**' '\b(sorry|admit|sorryAx)\b' .; then
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - run: lake env lean -DwarningAsError=true AxiomsCheck.lean
+
   leak-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
