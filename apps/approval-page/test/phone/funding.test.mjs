@@ -18,7 +18,8 @@ test('enrolled phone derives the intake offline and clears it for a different sa
       hasUserVerification: true, isUserVerified: true,
     } });
     const origin = PASSKEY.origin;
-    const network = KEYS.other;
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    let network = KEYS.other;
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       assert.equal(url.origin, origin);
@@ -47,12 +48,21 @@ test('enrolled phone derives the intake offline and clears it for a different sa
         await page.locator('#fund-show').click();
         assert.equal(await page.locator('#fund-address').textContent(), readSetup({ ...setup, bytes }).deposit);
         assert.equal(await page.locator('#fund-qr').isVisible(), true);
+        const address = readSetup({ ...setup, bytes }).deposit;
+        await page.locator('#fund-copy').click();
+        await page.getByText('Deposit address copied.').waitFor();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), address);
+        await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+        await page.locator('#fund-copy').click();
+        assert.equal(await page.evaluate(() => getSelection().toString()), address);
         for (const bad of [payload.replace(PROGRAM_ID, KEYS.other), payload + '.extra', payload.slice(0, -12)]) {
           await page.locator('#fund-settings').fill(bad);
           await page.locator('#fund-read').click();
           assert.ok(await page.locator('#fund-message').textContent());
           assert.equal(await page.locator('#fund-review').isVisible(), false);
           assert.equal(await page.locator('#fund-payment').isVisible(), false);
+          assert.equal(await page.locator('#fund-address').textContent(), '');
+          assert.equal(await page.locator('#fund-copy-status').textContent(), '');
         }
       } else {
         assert.match(await page.locator('#fund-message').textContent(), /different passkey/);
@@ -60,6 +70,16 @@ test('enrolled phone derives the intake offline and clears it for a different sa
       }
     }
     assert.deepEqual(requests, []);
+    for (network of ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']) {
+      await page.reload();
+      await page.locator('#enrol-go').click();
+      await page.locator('#enrol-done').waitFor();
+      const bytes = buildSetup({ network, agent: setup.agent, refundKey: setup.refundKey, helper: setup.helper, cyclesRecipient: setup.cyclesRecipient, passkeyCode: await page.locator('#enrol-code').textContent() });
+      await page.locator('#fund-settings').fill(['vault-settings-v1', PROGRAM_ID, setup.helper, setup.cyclesRecipient, V.base64urlEncode(bytes)].join('.'));
+      await page.locator('#fund-read').click();
+      assert.match(await page.locator('#fund-message').textContent(), /require devnet or a local test network/);
+      assert.equal(await page.locator('#fund-payment').isVisible(), false);
+    }
   } finally {
     await browser.close();
   }

@@ -122,7 +122,8 @@ id, helper, cycles recipient and devnet network from steps 1 and 2, plus its RPC
 2. `agent-vault setup` with that code and `--token` for the test token. Check
    the limits and the tokens, and keep both copies of the setup. On the phone,
    scan the Kit settings QR as text and paste it into the still-open enrolment
-   tab. Review the agent, refund key and caps, then show the payment QR.
+   tab. Review the agent, refund key and caps, then show the deposit address.
+   Tap **Copy deposit address** or scan the payment QR and select devnet in the wallet.
    Compare the full recipient in your wallet with the phone. Run the Kit on your own
    computer, not the agent's: it also saves the refund key.
 3. Send 0.06 test SOL **once** from the owner's test wallet to that address.

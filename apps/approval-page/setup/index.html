@@ -47,13 +47,17 @@
     <p id="fund-message" role="status"></p>
     <div id="fund-review" hidden>
       <div class="outside"><pre id="fund-values" class="addr"></pre></div>
-      <p>Compare the agent and refund addresses with your own records and review the limits. This phone checked the passkey. The Kit checked the network and deposit history when it produced the code.</p>
-      <button id="fund-show" type="button">I reviewed the settings and have sent nothing. Show payment QR</button>
+      <p>Compare the agent and refund addresses with your own records and review the limits. This phone matched your passkey and derived the address offline. It cannot tell who produced the code or whether a deposit is pending. Continue only if the Kit just completed its pre-deposit checks for this setup and you have sent nothing.</p>
+      <button id="fund-show" type="button">I reviewed the settings and have sent nothing. Show deposit address</button>
     </div>
     <div id="fund-payment" hidden>
-      <p>Send 0.06 test SOL once from your own backed-up wallet. Compare the full recipient in the signing wallet with this address. If anyone sends first, your deposit can be stranded. After sending, wait for confirmation and never retry this QR.</p>
+      <p>Select the matching test network in your wallet before paying. The address alone does not select the network or amount.</p>
+      <p id="fund-network" class="addr"></p>
+      <p>Send 0.06 test SOL once from your own backed-up wallet. This wallet becomes the permanent payout address when you confirm it. Compare the full recipient in the signing wallet with this address. If anyone sends first, your deposit can be stranded. After sending, wait for confirmation before adding funds.</p>
       <canvas id="fund-qr" aria-label="First deposit address QR"></canvas>
       <p id="fund-address" class="addr"></p>
+      <button id="fund-copy" type="button">Copy deposit address</button>
+      <p id="fund-copy-status" role="status"></p>
     </div>
   </div>
 </section>

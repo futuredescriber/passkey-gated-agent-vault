@@ -6,6 +6,13 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 
 ## First-deposit phone check
 
+On base `349daa0`, Chromium verified that copying placed the full derived
+address on the clipboard, that an unavailable clipboard selected the address
+for manual copying, and that editing the settings cleared the address and
+copy feedback. Separate enrolments on pages pinned to mainnet and public
+testnet both refused to show a payment address. The approval-page suite
+passed all 51 unit tests.
+
 On base `d033f1c`, the Kit suite passed 398 tests and the approval-page suite
 passed 51 unit tests. Chromium with a virtual WebAuthn authenticator derived
 the same intake as the Kit, refused another credential on the same origin,

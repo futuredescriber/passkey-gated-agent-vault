@@ -9,7 +9,7 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
-import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT } from './config.js';
+import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT, NETWORKS } from './config.js';
 import { encode } from './qr.js';
 import { sol } from './kit/setup-rules.js';
 import { openedVault, readLinkSetup } from './opened.js';
@@ -73,9 +73,23 @@ function bindFundingReview(passkey) {
     reviewed = null;
     $('fund-review').hidden = true;
     $('fund-payment').hidden = true;
+    $('fund-address').textContent = '';
+    $('fund-copy-status').textContent = '';
     $('fund-message').textContent = '';
   }
   input.addEventListener('input', reset);
+  $('fund-copy').addEventListener('click', async () => {
+    const setup = reviewed;
+    if (!setup || $('fund-payment').hidden) return;
+    try {
+      await navigator.clipboard.writeText(setup.deposit);
+      if (reviewed === setup) $('fund-copy-status').textContent = 'Deposit address copied.';
+    } catch {
+      if (reviewed !== setup) return;
+      window.getSelection()?.selectAllChildren($('fund-address'));
+      $('fund-copy-status').textContent = 'Use your device’s Copy command on the address above.';
+    }
+  });
   $('fund-read').addEventListener('click', () => {
     reset();
     try {
@@ -86,6 +100,8 @@ function bindFundingReview(passkey) {
       const bytes = V.base64urlDecode(parts[4]);
       if (V.base64urlEncode(bytes) !== parts[4]) throw new Error('Incomplete settings code.');
       const s = readLinkSetup({ setup: bytes });
+      if (['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY'].includes(s.network))
+        throw new Error('First deposits in this prototype require devnet or a local test network.');
       if (!V.instructions.slotMatches(s.config.passkeys[0], passkey))
         throw new Error('These settings use a different passkey from the one you just created.');
       const [sleeve] = s.config.sleeves;
@@ -116,6 +132,7 @@ function bindFundingReview(passkey) {
       if (dark) ctx.fillRect(x * 6, y * 6, 6, 6);
     }));
     $('fund-address').textContent = reviewed.deposit;
+    $('fund-network').textContent = `${NETWORKS[reviewed.network] ?? 'Local test network'} (genesis ${reviewed.network})`;
     $('fund-payment').hidden = false;
   });
 }
