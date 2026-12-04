@@ -57,8 +57,13 @@ export function vaultProblem(data, s) {
   }
   if (v.exiting) put(AT.exitDestination, creator);
   put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
-  put(AT.sleeves + SLEEVE.strict, V.u8(1), V.u8(sleeve.tokens.length), V.u8(s.sleeveBump));
-  put(AT.sleeves + SLEEVE.tokens, ...sleeve.tokens.map(V.addressBytes));
+  if (v.sleeves.length !== 1) return problem;
+  const tokens = confirmed && sleeve.expandable ? v.sleeves[0].tokens : sleeve.tokens;
+  if (tokens.length > 8 || new Set(tokens).size !== tokens.length ||
+      tokens.includes(V.WSOL_MINT) || tokens.includes(V.SYSTEM_PROGRAM) ||
+      sleeve.tokens.some((mint, i) => tokens[i] !== mint)) return problem;
+  put(AT.sleeves + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(tokens.length), V.u8(s.sleeveBump));
+  put(AT.sleeves + SLEEVE.tokens, ...tokens.map(V.addressBytes));
   put(AT.opened, V.u8(1));
   put(AT.creatorConfirmed, V.u8(confirmed));
   keep(AT.creatorWallet, AT.creatorConfirmed);

@@ -9,13 +9,14 @@ const M = V.MESSAGE;
 const isZero = (b) => b.every((x) => x === 0);
 
 /** Every message kind needs a typed word before the passkey prompt, except a trade approval. */
-export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown];
+export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken];
 
 /** The approval page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
   approve: [['rpc', 'vault', 'seq'], ['fee']],
   withdraw: [['rpc', 'vault', 'mint', 'amount', 'to'], ['fee']],
   exit: [['rpc', 'vault'], ['fee', 'to']],
+  addtoken: [['rpc', 'vault', 'mint'], ['fee']],
   lockdown: [['rpc', 'vault'], ['fee']],
   overview: [['rpc', 'vault'], ['fee']],
 };
@@ -138,6 +139,13 @@ export function describeExit(kind, payload) {
     );
   }
   throw new Error('not an exit kind');
+}
+
+export function describeAddToken(payload) {
+  if (payload.length !== 32) throw new Error('bad mint address');
+  return action(M.addToken, 'ADD TRADE TOKEN', 'ADD',
+    [`Permanently add mint ${V.toAddress(payload)} to this vault’s trade list.`],
+    ['Future trades in this mint require their own approval. This action moves no funds.']);
 }
 
 export function describeLockDown(payload) {

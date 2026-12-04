@@ -61,7 +61,7 @@ fn check_setup_shape(v: &Vault) -> ProgramResult {
     require!(v.unproven_count == 1, VaultError::BadConfig);
     // No destination, and a refund key (stored as the recovery key).
     require!(v.destination_count == 0 && v.has_recovery == 1, VaultError::BadConfig);
-    require!(v.sleeve_count == 1 && v.sleeves[0].strict == 1, VaultError::BadConfig);
+    require!(v.sleeve_count == 1 && matches!(v.sleeves[0].strict, 1 | 2), VaultError::BadConfig);
     require!(&v.sleeves[0].reserve_mint == WSOL_MINT.as_array(), VaultError::BadConfig);
     // One agent key, which must not hold the refund key's power.
     require!(v.proposer == v.executor && v.proposer != [0; 32], VaultError::BadConfig);

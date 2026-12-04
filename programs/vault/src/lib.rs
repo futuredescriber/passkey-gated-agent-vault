@@ -69,6 +69,7 @@ pub const TAG_SWEEP_IN: u8 = 23;
 pub const TAG_CONFIRM_CREATOR: u8 = 24;
 pub const TAG_CLOSE_TO_SOURCE: u8 = 26;
 pub const TAG_SWEEP_STRAY: u8 = 27;
+pub const TAG_ADD_TOKEN: u8 = 28;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
@@ -103,6 +104,7 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
         TAG_EXIT => exit::exit(program_id, accounts, rest),
         TAG_SWEEP => exit::sweep(program_id, accounts, rest),
         TAG_SWEEP_SOL => exit::sweep_sol(program_id, accounts, rest),
+        TAG_ADD_TOKEN => settings::add_token(program_id, accounts, rest),
         TAG_LOCK_DOWN => settings::lock_down(program_id, accounts, rest),
         TAG_WRAP_SOL => housekeeping::wrap_sol(program_id, accounts, rest),
         TAG_OPEN => open::open(program_id, accounts, rest),

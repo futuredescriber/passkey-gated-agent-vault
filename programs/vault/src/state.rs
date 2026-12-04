@@ -116,6 +116,7 @@ pub struct Sleeve {
     /// Sells of the last 25 hours, by hour (purchase cost of the units sold).
     pub sell_window: Window,
     /// 1: trades only `tokens`. 0: trades any token that passes the token checks.
+    /// Opening accepts 1 (fixed) or 2 (passkey-expandable). Both enforce membership.
     pub strict: u8,
     pub token_count: u8,
     /// Bump of the sleeve's program address.

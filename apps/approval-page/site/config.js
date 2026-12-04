@@ -47,6 +47,8 @@ export const CYCLES_RECIPIENT = '11111111111111111111111111111111';
  * none (a withdrawal).
  */
 export const TOKENS = {
+  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: { symbol: 'USDT', decimals: 6 },
+  JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN: { symbol: 'JUP', decimals: 6 },
   EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { symbol: 'USDC', decimals: 6 },
   So11111111111111111111111111111111111111112: { symbol: 'SOL', decimals: 9 },
 };

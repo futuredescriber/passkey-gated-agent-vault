@@ -148,8 +148,12 @@ should use different Solana connections (RPCs).
    the whole transaction is cancelled.
 
 Each vault has one sleeve: its money is held as wrapped SOL, and it has a
-fixed list of up to 8 tokens it can trade. It can hold up to 8 bought
-tokens at once. **With none listed, it can never trade.** There are limits
+list of up to 8 tokens it can trade. At creation the owner chooses a permanent
+list mode. Fixed is the default and applies to existing vaults. Expandable lets
+the confirmed owner approve one additional mint at a time with the passkey.
+Enrollment checks the mint and consumes one slot. It leaves the trade caps and
+approval requirement in force. Lockdown and exit disable enrollment.
+An empty fixed vault can never trade. There are limits
 per trade and per rolling 24 hours. A vault can
 sell only tokens it bought and still holds, and sells have their own limits
 based on what those tokens cost. Those rules are in the
@@ -307,6 +311,11 @@ upgraded.
   it, whether it is used at all, and the final route from vaults to its tip
   jar are still undecided.** See the
   [Fueler README](../canisters/fueler/README.md).
+- **Optional token discovery.** A helper operator could configure additional token
+  directories for its picker. Owners could select sources for suggestions or paste
+  a mint directly. The setup commits to the selected mint addresses. Changes in a
+  directory would require fresh owner approval to add a mint to an existing vault.
+  The bundled local demo choices work without any directory or market-cap feed.
 - **Adapters for other traders.** None exist yet.
 - **Implementation verification and review.** Lean 4 checks 41 model-level
   theorems, including payout and qualifying-deposit rules. Rust-to-model
@@ -333,7 +342,7 @@ before real money.
 | **First transfer opens the vault** | Connecting a wallet and paying a separate setup fee | Setup starts with an ordinary transfer | Someone who learns the address could send first, so the owner must check the sender |
 | **A small helper** | The owner's wallet sending the setup transaction | An ordinary transfer cannot run the program, so something else must open the vault | New vaults depend on it, but open ones do not |
 | **Passkey confirms the sender** | Trusting the helper's report | A wrong wallet cannot be paid unless the owner confirms it | One more check for the owner |
-| **Settings fixed after opening** | Changing settings after a delay | Removes that way to add passkeys or payout wallets | A change means a new vault and moving the money |
+| **Passkeys, payout wallet, caps and token-list mode fixed after opening** | Changing settings after a delay | Removes that way to add passkeys or payout wallets | A change means a new vault and moving the money |
 | **Only the source wallet can be paid** | A backup wallet, or a recovery phrase made by the page | One payout wallet is simpler to check. A fake page could show a working phrase and keep a copy | Money can get stuck before the vault is on. A lost or stolen source wallet means lost money |
 | **Closing at once, with no delay** | A delayed exit that can be cancelled | With one payout wallet, a delay cannot send the money anywhere better | A stolen refund key can stop trading for good, though it cannot choose where the money goes |
 | **Approval for every trade, for now** | Giving the agent permission to trade alone | Each trade needs the owner's decision | It is slower, and there are no automatic stop-losses |

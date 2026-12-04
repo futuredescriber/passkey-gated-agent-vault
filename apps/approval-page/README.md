@@ -9,7 +9,8 @@ and the setup page independently verify that signer's receipt.
 - **The approval page** (`site/`, served at `<origin>/`) is what an owner uses
   day to day. It approves a trade, withdraws, exits, locks down, and shows a
   read-only overview. Every vault has one passkey, one sleeve and one payout
-  wallet, and its settings never change. This is the page meant to be
+  wallet. Owners who select an expandable list at creation can approve an
+  additional trade mint here. This is the page meant to be
   published once and locked.
 - **The setup page** (`setup/`, served at `<origin>/setup/`) creates
   passkeys. Once the helper opens a vault, the page checks it and shows
@@ -259,8 +260,8 @@ approve one of them by habit.
 one action other than the one shown. If that action is a swap, the cost is
 one swap inside the caps. A withdrawal or an exit can pay only the source
 wallet. A lock down or an exit moves no funds elsewhere, but is permanent:
-the owner would then make a new vault. Settings can never change, so no
-page can add a passkey or a payout wallet.
+the owner would then make a new vault. An expandable vault permits a signed mint enrollment.
+The program fixes the passkey and payout wallet in both list modes.
 
 **"One swap inside the caps" does not limit how much value can be lost.**
 Selling limits use what the tokens cost, not what they are worth now. One bad

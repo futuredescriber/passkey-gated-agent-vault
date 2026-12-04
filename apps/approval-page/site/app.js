@@ -205,6 +205,29 @@ const SCREENS = {
     });
   },
 
+  async addtoken({ link, rpc, feeKey }) {
+    return runAction({ rpc, feeKey }, {
+      verb: 'Add token with passkey',
+      load: async () => {
+        const s = await loadForAction(rpc, link.vault);
+        refuseIfStopped(s.v, 'adding tokens');
+        const sleeve = s.v.sleeves[0];
+        if (!sleeve.expandable) throw new Stop('This vault has a fixed token list.');
+        if (sleeve.tokens.includes(link.mint) || sleeve.reserveMint === link.mint) throw new Stop('This token is already included.');
+        if (sleeve.tokens.length >= 8) throw new Stop('All eight token slots are filled.');
+        return s;
+      },
+      payload: () => V.addressBytes(link.mint),
+      describe: (s, payload) => C.describeAddToken(payload),
+      signed: (s) => signedFacts(s),
+      facts: commonFacts,
+      passkeys: vaultPasskeys,
+      build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, approval }) }),
+      landed: (a) => a.v.sleeves[0].tokens.includes(link.mint),
+      after: async () => 'the token is listed. Each trade still requires approval.',
+    });
+  },
+
   async lockdown({ link, rpc, feeKey }) {
     return runAction({ rpc, feeKey }, {
       verb: 'Lock down with passkey',
@@ -252,6 +275,7 @@ const SCREENS = {
           li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' per 24 hours']),
           li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
           li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(sl.dayCap, r)], { 'data-k': 'sell-window' }),
+          li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
           li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
           ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),
           ...holdings[i].map((h) => li(['Holds ', ...amountOf(h.amount, decimals[h.mint], h.mint), ` (${h.mint}) in account ${h.address}${h.frozen ? ' (FROZEN by its issuer)' : ''}`], { 'data-k': 'balance', 'data-mint': h.mint })),
@@ -342,9 +366,15 @@ function sweepBox(rpc, s, getFee, known) {
 
 function showStart() {
   show('start');
+  $('manual-do').addEventListener('change', () => {
+    const adding = $('manual-do').value === 'addtoken';
+    $('manual-mint').hidden = !adding;
+    $('manual-mint').required = adding;
+    document.querySelector('label[for="manual-mint"]').hidden = !adding;
+  });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
-    location.hash = new URLSearchParams({ do: $('manual-do').value, rpc: $('manual-rpc').value.trim(), vault: $('manual-vault').value.trim() }).toString();
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), rpc: $('manual-rpc').value.trim(), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
 }

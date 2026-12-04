@@ -38,11 +38,11 @@ export const MIN_HELLO = 1_000_000n;
 // `activate`, `refund` and `reject_creator`).
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
-  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27,
+  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27, addToken: 28,
 };
 
 /** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9 or 12: they were removed. */
-export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, confirmCreator: 11 };
+export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, confirmCreator: 11, addToken: 13 };
 
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
 /** Never reuse kind 2: it was a move between sleeves, which was removed. */
@@ -136,7 +136,8 @@ export function decodeVault(data) {
       windowHour: readU64(d, o + S.window),
       window: decodeWindow(d, o + S.window).spent,
       sellWindow: decodeWindow(d, o + S.sellWindow),
-      strict: d[o + S.strict] === 1,
+      strict: [1, 2].includes(d[o + S.strict]),
+      ...(d[o + S.strict] === 2 && { expandable: true }),
       bump: d[o + S.bump],
       tokens,
       positions,

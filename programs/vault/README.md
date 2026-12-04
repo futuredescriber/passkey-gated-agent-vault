@@ -299,6 +299,14 @@ three. The validator suite sends exactly that.
    sleeve's accounts, the vault's data or the deposit address's SOL.
    `agent-vault sweep-stray` (`packages/kit`) does this for every account.
 
+6. **`add_token`** (passkey, tag 28, kind 13) appends one mint when the
+   creation-time strict byte is 2. A value of 1 fixes the starting list.
+   Accounts are the writable vault, read-only mint and instructions sysvar.
+   Data after the tag is the approval header and clientDataJSON. The signed
+   payload is the mint address. The instruction checks the mint with the same
+   extension rules used for trades and refuses enrollment before confirmation,
+   after lockdown or exit, or when all eight slots are occupied.
+
 Tags 22 (`refund`) and 25 (`reject_creator`) and passkey message kind 12
 were removed, and are never used again. **Nothing can take money back from
 a deposit address before `open`.** Money sent to an address whose setup

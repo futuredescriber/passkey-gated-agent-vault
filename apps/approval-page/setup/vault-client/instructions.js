@@ -40,7 +40,7 @@ export const passkeySlot = (p) => ({ originHash: sha256(utf8(p.origin)), wireHas
  *   written as `passkeySlot`; a setup has one, which joins when it confirms the creator.
  * destinations: none (`encodeSetup`): the confirmed creator becomes the only one.
  * singleDestinationOk: required (true).
- * sleeves: [{ reserveMint, perTradeCap, dayCap, strict, tokens: [mint] }]
+ * sleeves: [{ reserveMint, perTradeCap, dayCap, strict, expandable?, tokens: [mint] }]
  * Throws, as the program refuses, without a recovery key unless the
  * passkeys are on at least two different page addresses (`check: false`
  * skips this, for tests of the program's own refusal).
@@ -65,7 +65,7 @@ export function encodeConfig(c, { check = true } = {}) {
   parts.push(u8(c.sleeves.length));
   for (const s of c.sleeves) {
     const tokens = s.tokens ?? [];
-    parts.push(addressBytes(s.reserveMint), u64(s.perTradeCap), u64(s.dayCap), u8(s.strict ? 1 : 0), u8(tokens.length));
+    parts.push(addressBytes(s.reserveMint), u64(s.perTradeCap), u64(s.dayCap), u8(s.expandable === true ? 2 : s.strict ? 1 : 0), u8(tokens.length));
     parts.push(...tokens.map(addressBytes));
   }
   return concat(...parts);
@@ -91,8 +91,8 @@ export function decodeConfig(bytes) {
   const passkeys = Array.from({ length: n8() }, () => ({ originHash: take(32), wireHash: take(32) }));
   const destinations = Array.from({ length: n8() }, addr);
   const sleeves = Array.from({ length: n8() }, () => {
-    const reserveMint = addr(), perTradeCap = n64(), dayCap = n64(), strict = n8() === 1;
-    return { reserveMint, perTradeCap, dayCap, strict, tokens: Array.from({ length: n8() }, addr) };
+    const reserveMint = addr(), perTradeCap = n64(), dayCap = n64(), mode = n8();
+    return { reserveMint, perTradeCap, dayCap, strict: mode === 1 || mode === 2, ...(mode === 2 && { expandable: true }), tokens: Array.from({ length: n8() }, addr) };
   });
   if (o !== bytes.length) throw new Error('trailing bytes after the configuration');
   const recovery = recoveryBytes.some((b) => b !== 0) ? toAddress(recoveryBytes) : null;
@@ -273,6 +273,9 @@ export function withdraw({ programId, vault, mint, tokenProgram = TOKEN_PROGRAM,
 
 export const exit = ({ programId, vault, destination, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.exit), approvalHead(approval), addressBytes(destination), approval.clientDataJSON);
+
+export const addToken = ({ programId, vault, mint, approval }) =>
+  ix(programId, [rw(vault), ro(mint), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.addToken), approvalHead(approval), approval.clientDataJSON);
 
 export const lockDown = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.lockDown), approvalHead(approval), approval.clientDataJSON);

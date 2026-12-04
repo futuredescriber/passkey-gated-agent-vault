@@ -13,7 +13,7 @@
 //!                                         | SHA-256 of its wire bytes (32)
 //! | destination count (u8) | destination wallets (32 each)
 //! | sleeve count (u8) | per sleeve: reserve mint (32) | per-trade cap (u64) | 24-hour cap (u64)
-//!                       | strict (u8) | token count (u8) | token mints (32 each)
+//!                       | strict (u8: 1 fixed, 2 expandable) | token count (u8) | token mints (32 each)
 //! ```
 
 use crate::bytes::Reader;
@@ -134,7 +134,7 @@ pub fn add_sleeve(
 ) -> Result<(), ProgramError> {
     let n = v.sleeve_count as usize;
     require!(n < MAX_SLEEVES, VaultError::ListFull);
-    require!(strict <= 1, VaultError::BadConfig);
+    require!(strict <= 2, VaultError::BadConfig);
     check_caps(v, &reserve_mint, per_trade, day_cap)?;
     let (_, bump) = pda::find_sleeve_address(program_id, vault_key, n as u8);
     let s = &mut v.sleeves[n];

@@ -4,10 +4,43 @@
 // compromised agent can do", [BOTH] "what both together can do".
 
 import test from 'node:test';
+import { readSetup } from '../../../packages/kit/src/setup.js';
+import { vaultProblem } from '../../../packages/kit/src/check.js';
 import assert from 'node:assert/strict';
 import {
-  Env, ORIGIN, PROGRAM_ID, RP_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newPasskey, propose, swapIxs,
+  Env, ORIGIN, PROGRAM_ID, RECIPIENT, RP_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newPasskey, passkeyAction, propose, swapIxs,
 } from './harness.mjs';
+
+test('only an opted-in active vault can append the exact owner-approved mint', async () => {
+  const env = await Env.create();
+  const mint = await env.createMint();
+  const other = await env.createMint();
+  const fixed = await confirmedVault(env);
+  const add = (ctx, signed = mint, actual = mint) => passkeyAction(ctx, {
+    kind: V.MESSAGE.addToken, payload: V.addressBytes(signed),
+    build: (approval) => V.instructions.addToken({ programId: PROGRAM_ID, vault: ctx.vault, mint: actual, approval }),
+  });
+  await env.fails(add(fixed), [], 'BadConfig');
+  const ctx = await confirmedVault(env, { settings: { sleeves: [{ ...fixed.config.sleeves[0], expandable: true }] } });
+  await env.fails(add(ctx, other), [], 'ClientDataRejected');
+  const proposal = propose(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, amount: 1n });
+  await env.fails([proposal], [ctx.proposer], 'TokenNotListed');
+  const approval = add(ctx);
+  await env.ok(approval);
+  const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: RECIPIENT, bytes: ctx.setup });
+  assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), setup), null);
+  assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, [mint]);
+  await env.ok([proposal], [ctx.proposer]);
+  await env.fails(add(ctx), [], 'BadConfig');
+  await env.ok(act.lockDown(ctx));
+  await env.fails(add(ctx, other, other), [], 'LockedDown');
+  const full = await confirmedVault(env, { settings: { sleeves: [{
+    ...fixed.config.sleeves[0], expandable: true, tokens: Array.from({ length: 8 }, (_, i) => V.toAddress(new Uint8Array(32).fill(i + 1))),
+  }] } });
+  await env.fails(add(full), [], 'ListFull');
+  await env.ok(act.exit(full));
+  await env.fails(add(full), [], 'LockedDown');
+});
 
 // ---------------------------------------------------------------- on opened vaults
 // A vault made by `open` has no settings changes (open.test.mjs), so these

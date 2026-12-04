@@ -353,7 +353,12 @@ fn old_setups_and_bad_refund_keys_are_refused_as_the_kit_refuses_them() {
         s[at..at + 32].fill(0);
         s
     };
+    let mut expandable = good.clone();
+    // The final sleeve has one mint, followed by the fee and salt.
+    let mode_at = expandable.len() - 40 - 32 - 2;
+    expandable[mode_at] = 2;
     let cases = [
+        ("expandable", expandable, None),
         ("strict", good.clone(), None),
         ("another refund key", with_key(&third), None),
         ("the older version", older, Some(OLDER_SETUP)),

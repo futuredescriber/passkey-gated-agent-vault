@@ -332,8 +332,8 @@ export function signedAction(ctx, { kind, payload, build, passkey = ctx.passkeys
  * creator (`ctx.creator`) as its source wallet. The agent (`ctx.proposer`,
  * also `ctx.executor`) has SOL for its fees.
  */
-export async function confirmedVault(passkey, { tokens = [], amount = 1_000_000_000n } = {}) {
-  const ctx = await H.openedVault(env, { amount, tokens, passkey, agent: await env.keypair(), settings: { network: V.addressBytes(localGenesis) } });
+export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n } = {}) {
+  const ctx = await H.openedVault(env, { amount, tokens, passkey, agent: await env.keypair(), settings: { network: V.addressBytes(localGenesis), ...(sleeves && { sleeves }) } });
   const payload = V.payloads.creator({ setupHash: env.vault(ctx.vault).configHash, creator: ctx.creator.address });
   await env.ok(signedAction(ctx, {
     kind: V.MESSAGE.confirmCreator, payload,

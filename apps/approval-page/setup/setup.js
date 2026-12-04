@@ -9,7 +9,7 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
-import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT, NETWORKS } from './config.js';
+import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT, NETWORKS, TOKENS } from './config.js';
 import { encode } from './qr.js';
 import { sol } from './kit/setup-rules.js';
 import { openedVault, readLinkSetup } from './opened.js';
@@ -111,7 +111,8 @@ function bindFundingReview(passkey) {
         `Agent: ${s.agent}`, `Refund key: ${s.refundKey}`,
         `Agent fee: ${sol(s.agentFee)}`, `Per trade: ${sol(sleeve.perTradeCap)}`,
         `Per 24 hours: ${sol(sleeve.dayCap)}`, `Execution window: ${s.config.executionWindow} seconds`,
-        `Trade tokens: ${sleeve.tokens.join(', ') || 'none (this vault can never trade)'}`,
+        `Token list: ${sleeve.expandable ? 'expandable by passkey' : 'fixed permanently'}`,
+        `Trade tokens: ${sleeve.tokens.map((mint) => TOKENS[mint] ? `${TOKENS[mint].symbol} (${mint})` : mint).join(', ') || (sleeve.expandable ? 'none yet' : 'none (this vault can never trade)')}`,
       ].join('\n');
       reviewed = s;
       $('fund-review').hidden = false;

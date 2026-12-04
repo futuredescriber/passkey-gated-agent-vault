@@ -34,6 +34,9 @@ for k in deployer mint-authority; do
 done
 # USDC's mint address, recreated locally with the test mint authority.
 node "$prog/test/validator/usdc-account.mjs" "$(solana-keygen pubkey "$local_dir/mint-authority.json")" > "$local_dir/usdc.json"
+test_authority=$(solana-keygen pubkey "$local_dir/mint-authority.json")
+node "$prog/test/validator/usdc-account.mjs" "$test_authority" Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB > "$local_dir/usdt.json"
+node "$prog/test/validator/usdc-account.mjs" "$test_authority" JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN > "$local_dir/jup.json"
 program_id=$(cd "$app" && node --input-type=module -e "import('./site/config.js').then((m) => console.log(m.PROGRAM_ID))")
 
 # The program is loaded upgradeable, with the test deployer as its upgrade
@@ -43,6 +46,8 @@ solana-test-validator --reset --quiet --ledger "$local_dir/ledger" --limit-ledge
   --bind-address 127.0.0.1 --rpc-port "$port" \
   --faucet-port $((port + 1)) --gossip-port $((port + 2)) --dynamic-port-range $((port + 3))-$((port + 50)) \
   --upgradeable-program "$program_id" "$program_so" "$local_dir/deployer.json" \
+  --account Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB "$local_dir/usdt.json" \
+  --account JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN "$local_dir/jup.json" \
   --account EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v "$local_dir/usdc.json" > "$local_dir/validator.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2> /dev/null || true' EXIT

@@ -49,6 +49,24 @@ function full(options) {
   return chain;
 }
 
+test('close reads appended mints even if the RPC account listing omits one', async () => {
+  const s = readSetup({
+    programId: setup.programId, helper: setup.helper, cyclesRecipient: setup.cyclesRecipient,
+    bytes: buildSetup({ network: setup.network, agent: KEYS.agent, refundKey: key.address, helper: KEYS.helper,
+      cyclesRecipient: KEYS.recipient, passkeyCode: CODE, tokens: [LISTED], expandable: true }),
+  });
+  const chain = new FakeChain(s);
+  const data = chain.accounts.get(s.vault).data;
+  const offset = V.OFFSETS.vault.sleeves;
+  data[offset + V.OFFSETS.sleeve.tokenCount] = 2;
+  data.set(V.addressBytes(JUNK), offset + V.OFFSETS.sleeve.tokens + 32);
+  chain.token(JUNK, 7n);
+  chain.getTokenAccountsByOwner = () => ({ context: { slot: chain.slot }, value: [] });
+  const result = await closeVault({ rpc: chain.rpc, setup: s, key }, { pollMs: 1 });
+  assert.deepEqual(result.left, []);
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeve, JUNK)} close`));
+});
+
 test('close moves SOL, wrapped SOL and both kinds of token, in order, and only to the source wallet', async () => {
   const chain = full();
   const other = chain.token(JUNK, 5n, { at: address('not associated') });

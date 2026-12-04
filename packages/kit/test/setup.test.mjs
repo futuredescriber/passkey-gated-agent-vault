@@ -221,7 +221,7 @@ test('every fixed setting is shown, with a plain warning when no token can be tr
   const text = describe({ tokens, perTradeCap: 1_234_567n, dayCap: 1_000_000_000n, agentFee: 1_000_001n });
   for (const part of [
     NETWORK, PROGRAM, HELPER, AGENT, REFUND, RECIPIENT, SOURCE_WALLET, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
-    '0.001234567 SOL', '1 SOL', '0.001000001 SOL', '3 days', '2 minutes', 'can never be changed',
+    '0.001234567 SOL', '1 SOL', '0.001000001 SOL', '3 days', '2 minutes', 'fixed permanently',
   ]) assert.ok(text.includes(part), part);
   assert.doesNotMatch(text, /NEVER TRADE|backup wallet/i);
   assert.ok(text.includes(`Cycles recipient, paid ${'0.003 SOL'} when the vault opens: ${RECIPIENT}`), text);

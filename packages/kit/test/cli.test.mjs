@@ -217,8 +217,10 @@ test('setup: the decision comes only from the terminal, after every setting and 
     assert.match(no.json().error, /nothing was saved/);
     assert.deepEqual(fs.readdirSync(env.AGENT_VAULT_HOME), [], 'and no key');
   }
-  const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Type yes', 'yes']] });
+  const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Local demo pairs', 'usdc,jup'], ['Token list mode', 'expandable'], ['Type yes', 'yes']] });
   assert.equal(where.code, 0, where.out + where.err);
+  assert.match(where.out + where.err, /expandable by passkey/);
+  assert.match(where.out + where.err, /JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/);
 });
 
 /** Loads `code` into the command before it starts. It can change Node's own functions there. */
@@ -1170,7 +1172,7 @@ test('[pending] setup again: needs the same statement unless every earlier setup
   const fresh = await waitingSetup();
   const env = { AGENT_VAULT_HOME: fresh.env.AGENT_VAULT_HOME };
   const args = () => setupArgs(fresh.n, tempDir());
-  const rest = [['Type yes', 'yes']];
+  const rest = [['Local demo pairs', ''], ['Token list mode', 'fixed'], ['Type yes', 'yes']];
   for (const answer of ['', 'yes', '\u0004']) {
     r = await run(args(), { env, pty: [['Type exactly', answer]] });
     assert.equal(r.code, 1, JSON.stringify(answer));

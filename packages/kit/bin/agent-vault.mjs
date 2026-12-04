@@ -30,7 +30,7 @@ const USAGE = `Usage: agent-vault <command> [options]
   agent-key   make the agent's key and show its public key
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
-                [--token MINT]... [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
+                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
                 --program-id ID --helper ADDRESS --cycles-recipient ADDRESS
                 --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
@@ -259,8 +259,22 @@ async function setup(options) {
   let { copy } = options;
   if (terminal) copy ??= terminal.ask('Where should the second copy of the setup go? Choose a folder that will still be there if you lose this one: ');
 
+  const starters = { usdc: V.USDC_MINT, usdt: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', jup: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' };
+  const selection = options['starter-pairs'] ?? (terminal && !options.json && network !== DEVNET
+    ? terminal.ask('Local demo pairs against SOL (usdc, usdt, jup). Enter comma-separated choices or leave empty: ').trim() : '');
+  if (selection && network === DEVNET) throw new Error('Starter pairs use local demo mints. Use --token with a devnet mint.');
+  const tokens = [...(options.token ?? DEFAULTS.tokens)];
+  for (const name of selection ? selection.toLowerCase().split(',') : []) {
+    const symbol = name.trim();
+    if (!Object.hasOwn(starters, symbol)) throw new Error('Choose usdc, usdt or jup for --starter-pairs.');
+    tokens.push(starters[symbol]);
+  }
+  const mode = options['token-list'] ?? (terminal && !options.json
+    ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed');
+  if (!['fixed', 'expandable'].includes(mode)) throw new Error('Choose fixed or expandable for --token-list.');
+
   const refundKey = newKey(); // only in memory until the owner says yes
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, ...amounts, tokens: options.token ?? DEFAULTS.tokens });
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable' });
   const s = readSetup({ programId, helper, cyclesRecipient, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
@@ -701,7 +715,7 @@ const NETWORK_FLAGS = ['program-id', 'helper', 'cycles-recipient', 'network', 'r
 const HELPER_FLAGS = ['helper-url', 'helper-canister', 'helper-network', 'deposit-signature', 'open-signature'];
 const COMMANDS = {
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],
   links: [links, ['setup', 'rpc', 'page', ...HELPER_FLAGS]],
   'refund-key': [refundKey, ['setup', 'rpc']],

@@ -86,7 +86,7 @@ test('old action links stop before the passkey', () => {
   }
   // An unknown action is still refused as before, and the actions that remain are read as before.
   assert.throws(() => parse('', hash({ do: 'changes', rpc: RPC, vault: VAULT })), (e) => e.message === 'The link names no action this page knows.');
-  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['approve', 'exit', 'lockdown', 'overview', 'withdraw']);
+  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['addtoken', 'approve', 'exit', 'lockdown', 'overview', 'withdraw']);
 });
 
 test('outside text: control, right-to-left, zero-width and look-alike characters are escaped; length capped', () => {
@@ -212,7 +212,7 @@ test('lock down: permanent, said in one sentence', () => {
 });
 
 test('every kind but a trade approval needs the typed step; the kind is the signed message kind', () => {
-  assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown].sort());
+  assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken].sort());
   assert.equal(C.describeApprove(proposalBytes(), { now: T0 }).confirmWord, null);
 });
 

@@ -7,6 +7,6 @@ d.set(V.addressBytes(process.argv[2]), 4);
 d[44] = 6;
 d[45] = 1;
 console.log(JSON.stringify({
-  pubkey: V.USDC_MINT,
+  pubkey: process.argv[3] ?? V.USDC_MINT,
   account: { lamports: 1_461_600, data: [Buffer.from(d).toString('base64'), 'base64'], owner: V.TOKEN_PROGRAM, executable: false, rentEpoch: 0, space: 82 },
 }));

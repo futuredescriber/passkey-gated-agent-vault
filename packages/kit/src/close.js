@@ -314,7 +314,13 @@ export async function closeVault({ rpc: ask, setup: s, key }, { agreed, notes = 
     closed = true;
 
     // A fixed number of accounts, whatever anyone sends.
-    const { tokens } = s.config.sleeves[0];
+    let { tokens } = s.config.sleeves[0];
+    if (s.config.sleeves[0].expandable) {
+      // An enrollment can land between the initial read and close. Read after exit.
+      const final = await readConfirmedVault(rpc, s);
+      if (!final.exiting || final.vault.exitDestination !== destination) throw new Error('the vault no longer shows the confirmed exit');
+      tokens = final.vault.sleeves[0].tokens;
+    }
     const known = [
       { address: wsol, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM },
       ...tokens.flatMap((mint) => [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].map((tokenProgram) => (

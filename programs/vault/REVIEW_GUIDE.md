@@ -27,7 +27,7 @@ deposit address comes first, then the helper calls `open`. README.md
 describes the steps. Every vault has one passkey, one sleeve (its reserve
 is wrapped SOL, with up to 8 listed tokens and 8 held positions) and, once
 its passkey confirms the creator, one destination: the creator. Its
-settings never change. The account is 2,272 bytes, and `Vault::opened` is
+creation-time mode fixes the starting list or permits passkey-authorized appends. The account is 2,272 bytes, and `Vault::opened` is
 always 1. The older `create_vault` vaults, settings changes, recovery exits
 and moves between sleeves were removed. Their instruction numbers and
 message kinds are refused, and never used again (`lib.rs`, `message.rs`).
@@ -64,7 +64,7 @@ vault except through `open`'s fixed and capped costs.
 | `sweep_in` can only move the deposit address's SOL into its own vault's sleeve 0, and never inside a swap | `sweep_in`, `swap.rs::require_finish_next` |
 | `sweep_stray` (tag 27, anyone) works only on a confirmed vault, also while it exits or is locked down. It moves the whole balance of one token account whose owner field is this vault's deposit address or its vault address, and only to the confirmed creator's associated token account for that mint and token program. Closing pays only the creator, and unwraps classic wrapped SOL. The token program must be the mint's owner. A sleeve's accounts, the vault's data and the deposit address's SOL are never touched | `stray.rs::sweep_stray`, `token.rs::check_destination_account` |
 | The vault cannot be locked down until the creator is confirmed. Only `lock` sets `locked_down`, so this covers every state. `confirm_creator` still refuses to confirm a locked-down vault, as a backstop | `settings.rs::lock`, `confirm_creator` |
-| Settings never change: the settings-change instructions were removed, and their numbers are refused as unknown | `lib.rs` |
+| List mode, caps, passkey and payout wallet stay fixed. Only mode 2 accepts a passkey-signed mint append, on a confirmed active vault with room in its list | `settings.rs::add_token`, `config.rs::add_token`, `settings.test.mjs` |
 
 **SOL sent early.** Anyone can send SOL to the vault, sleeve or token-account
 address before `open`, or create the token account, which is a

@@ -167,7 +167,7 @@ test('pages don\'t use removed actions', () => {
 });
 
 test('pages never ask for the refund key: only known fields, no wallet connection, and nothing that signs with it', () => {
-  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-rpc', 'manual-vault', 'to-'], setup: ['confirm', 'endpoint-rpc', 'fee-key', 'fund-settings'] };
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'to-'], setup: ['confirm', 'endpoint-rpc', 'fee-key', 'fund-settings'] };
   for (const [page, dir] of Object.entries(PAGES)) {
     const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');

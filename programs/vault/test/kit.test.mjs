@@ -40,6 +40,7 @@ const kitAccepts = (ctx) => {
 const tokens = Array.from({ length: 9 }, key);
 const DAY = H.DAY;
 const accepted = {
+  'expandable strict list': { settings: { sleeves: sleeve({ expandable: true }) } },
   'smallest delays and window': { settings: { settingsDelay: DAY, recoveryDelay: 3 * DAY, executionWindow: 30 } },
   'largest delays and window': { settings: { settingsDelay: 30 * DAY, recoveryDelay: 90 * DAY, executionWindow: 600 } },
   'largest caps': { settings: { sleeves: sleeve({ perTradeCap: 250_000_000n, dayCap: 1_250_000_000n }) } },
@@ -95,14 +96,14 @@ for (const [name, options] of Object.entries(refused)) {
   });
 }
 
-test('[kit] both refuse a flag that is neither 0 nor 1, and the helper as agent or refund key', async () => {
+test('[kit] both refuse an unknown flag value, and the helper as agent or refund key', async () => {
   const ctx = await H.newSetup(env);
   const strictAt = ctx.setup.length - 40 - 2;
   const flags = { 'single destination accepted': 4 * 32 + 3 * 8, strict: strictAt };
   for (const [name, at] of Object.entries(flags)) {
     assert.equal(ctx.setup[at], 1, name);
     const setup = ctx.setup.slice();
-    setup[at] = 2;
+    setup[at] = 3;
     await both({ ...ctx, setup }, name);
   }
   const { helper } = ctx;

@@ -29,6 +29,7 @@ pub struct ParsedSetup {
     pub passkey_slot: PasskeySlot,
     pub per_trade_cap: u64,
     pub day_cap: u64,
+    pub expandable: bool,
     pub tokens: Vec<[u8; 32]>,
     pub agent_fee: u64,
     pub salt: [u8; 32],
@@ -238,7 +239,7 @@ pub fn parse_setup(
     if reserve_mint != wsol_mint() {
         return Err("sleeve reserve must be wrapped SOL".to_string());
     }
-    if strict != 1 {
+    if !matches!(strict, 1 | 2) {
         return Err("sleeve must be strict".to_string());
     }
     if token_count > MAX_TOKENS_PER_SLEEVE {
@@ -314,6 +315,7 @@ pub fn parse_setup(
         },
         per_trade_cap,
         day_cap,
+        expandable: strict == 2,
         tokens,
         agent_fee,
         salt,
@@ -445,12 +447,29 @@ pub fn check_vault_account(
     want[AT_SLEEVES..AT_SLEEVES + 32].copy_from_slice(&wsol_mint());
     want[AT_SLEEVES + 32..AT_SLEEVES + 40].copy_from_slice(&s.per_trade_cap.to_le_bytes());
     want[AT_SLEEVES + 40..AT_SLEEVES + 48].copy_from_slice(&s.day_cap.to_le_bytes());
-    want[AT_SLEEVES + SLEEVE_STRICT] = 1;
+    want[AT_SLEEVES + SLEEVE_STRICT] = if s.expandable { 2 } else { 1 };
     want[AT_SLEEVES + SLEEVE_STRICT + 1] = s.tokens.len() as u8;
     want[AT_SLEEVES + SLEEVE_STRICT + 2] = s.sleeve_bump;
     for (i, t) in s.tokens.iter().enumerate() {
         let at = AT_SLEEVES + SLEEVE_TOKENS + i * 32;
         want[at..at + 32].copy_from_slice(t);
+    }
+    if confirmed && s.expandable {
+        let count = data[AT_SLEEVES + SLEEVE_STRICT + 1] as usize;
+        if !(s.tokens.len()..=MAX_TOKENS_PER_SLEEVE).contains(&count) {
+            return Err(problem());
+        }
+        let mut listed = s.tokens.clone();
+        for i in s.tokens.len()..count {
+            let at = AT_SLEEVES + SLEEVE_TOKENS + i * 32;
+            let mint: [u8; 32] = data[at..at + 32].try_into().map_err(|_| problem())?;
+            if mint == [0; 32] || mint == wsol_mint() || listed.contains(&mint) {
+                return Err(problem());
+            }
+            listed.push(mint);
+            want[at..at + 32].copy_from_slice(&mint);
+        }
+        want[AT_SLEEVES + SLEEVE_STRICT + 1] = count as u8;
     }
     want[AT_OPENED] = 1;
     want[AT_CREATOR_WALLET..AT_CREATOR_CONFIRMED + 1]

@@ -4,6 +4,15 @@
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
+## Token list modes
+
+The local demo offers three starting SOL pairs and a creation-time choice of
+fixed or passkey-expandable lists. The browser enrollment test exercised a
+virtual passkey against the local validator and checked the enrolled mint on
+chain. LiteSVM covered fixed-mode refusal, signed mint binding, list membership,
+duplicate refusal and lockdown. The Lean certificate below covers the earlier
+program revision. Enrollment has no formal proof or independent audit.
+
 ## First-deposit phone check
 
 On base `349daa0`, Chromium verified that copying placed the full derived

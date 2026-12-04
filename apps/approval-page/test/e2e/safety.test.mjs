@@ -35,6 +35,16 @@ test.before(async () => {
 });
 test.after(teardown);
 
+test('owner reviews and enrolls a mint with a separate passkey action', async () => {
+  const ctx = await confirmedVault(pkA, { sleeves: [{ reserveMint: WSOL, perTradeCap: 10_000_000n,
+    dayCap: 50_000_000n, strict: true, expandable: true, tokens: [] }] });
+  const address = link(PORT_A, { do: 'addtoken', rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 });
+  assert.equal(await open(A.page, address), 'ready');
+  assert.ok((await textOf(A.page, '#sentence')).includes(token));
+  assert.equal(await confirmAndGo(A.page, 'ADD'), 'done');
+  assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, [token]);
+});
+
 async function clearProposal(ctx) {
   if (env.vault(ctx.vault).proposal.state !== V.PROPOSAL_STATE.none) {
     await env.ok([V.instructions.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]);

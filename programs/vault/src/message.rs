@@ -34,6 +34,8 @@ pub const KIND_LOCK_DOWN: u8 = 6;
 pub const KIND_SWITCH_EXIT: u8 = 10;
 /// payload: the setup's SHA-256 (32) | the creator wallet (32). Confirms the creator.
 pub const KIND_CONFIRM_CREATOR: u8 = 11;
+/// Permanently append the signed 32-byte mint to an expandable sleeve.
+pub const KIND_ADD_TOKEN: u8 = 13;
 // Never reuse kind 12, which rejected the creator and was removed.
 
 pub fn challenge(

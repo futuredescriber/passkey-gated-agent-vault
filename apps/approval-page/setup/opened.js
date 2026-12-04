@@ -99,11 +99,11 @@ const settingLines = (s, v) => {
     `Most that one trade can spend: ${sol(sleeve.perTradeCap)}`,
     `Most that trades can spend in 24 hours: ${sol(sleeve.dayCap)}`,
     `An approved trade must be carried out within: ${T.duration(s.config.executionWindow)}`,
-    sleeve.tokens.length ? `Tokens it can trade: ${sleeve.tokens.join(', ')}` : 'Tokens it can trade: none. This vault can never trade. It can only hold SOL and pay it out.',
+    sleeve.expandable ? `Starting trade tokens: ${sleeve.tokens.join(', ') || 'none'}` : sleeve.tokens.length ? `Tokens it can trade: ${sleeve.tokens.join(', ')}` : 'Tokens it can trade: none. This vault can never trade. It can only hold SOL and pay it out.',
     `Agent key: ${s.agent} (it can propose trades, and carry out the ones you approve)`,
     `Agent's starting money for fees: ${sol(s.agentFee)}`,
     `Vault address: ${s.vault} (do not send money to this address)`,
-    'These settings can never change.',
+    sleeve.expandable ? 'The passkey can permanently add trade mints up to eight in total.' : 'These settings can never change.',
   ];
 };
 

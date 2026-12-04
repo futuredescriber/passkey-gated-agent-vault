@@ -21,10 +21,11 @@ export const DEFAULTS = Object.freeze({
   perTradeCap: 10_000_000n, // 0.01 SOL
   dayCap: 50_000_000n, // 0.05 SOL
   agentFee: V.DEFAULT_AGENT_FEE,
-  settingsDelay: DAY, // required, but an opened vault's settings can never change
+  settingsDelay: DAY, // required wire field
   recoveryDelay: 3n * DAY,
   executionWindow: 120n,
-  tokens: Object.freeze([]), // with none, the vault can never trade: see describeSetup
+  expandable: false,
+  tokens: Object.freeze([]), // fixed vaults need a starting mint to trade
 });
 
 /** "This wallet" refers to the signer of the qualifying deposit. */
@@ -90,7 +91,7 @@ export function buildSetup({ network, agent, refundKey, helper, cyclesRecipient,
     passkeys: [parsePasskeyCode(passkeyCode)],
     destinations: [], // once confirmed, the creator is the only one
     singleDestinationOk: true,
-    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: set.perTradeCap, dayCap: set.dayCap, strict: true, tokens: set.tokens }],
+    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: set.perTradeCap, dayCap: set.dayCap, strict: true, expandable: set.expandable, tokens: set.tokens }],
   });
   return I.encodeSetup({ config, agentFee: set.agentFee, salt: new Uint8Array(crypto.randomBytes(32)) });
 }
@@ -107,7 +108,7 @@ export function duration(seconds) {
 export function describeSetup(s, passkey) {
   const [sleeve] = s.config.sleeves;
   return [
-    'These settings can never be changed once money arrives:',
+    'Review these settings before funding:',
     `  Network (genesis hash): ${s.network}`,
     `  Vault program: ${s.programId}`,
     `  Helper, the only key that can open the vault: ${s.helper}`,
@@ -127,11 +128,13 @@ export function describeSetup(s, passkey) {
     `  Most that one trade can spend: ${sol(sleeve.perTradeCap)}`,
     `  Most that trades can spend in 24 hours: ${sol(sleeve.dayCap)}`,
     `  An approved trade must be carried out within: ${duration(s.config.executionWindow)}`,
+    `  Token list: ${sleeve.expandable ? 'expandable by passkey, up to eight' : 'fixed permanently'}`,
     ...(sleeve.tokens.length
-      ? ['  The only tokens it can trade:', ...sleeve.tokens.map((t) => `    ${t}`)]
+      ? ['  Starting trade tokens:', ...sleeve.tokens.map((t) => `    ${t}`)]
+      : sleeve.expandable ? ['  No starting tokens. The passkey can add one before trading.']
       : ['  Tokens it can trade: none. THIS VAULT CAN NEVER TRADE. It can only hold SOL and pay it out.',
         '    Tokens cannot be added later. To trade, stop now and list them with --token.']),
-    `  Settings delay: ${duration(s.config.settingsDelay)} (required, but not used: these settings never change)`,
+    `  Settings delay: ${duration(s.config.settingsDelay)} (unused for token enrollment)`,
     `  Recovery delay: ${duration(s.config.recoveryDelay)} (required, but not used: closing the vault takes effect at once)`,
   ];
 }

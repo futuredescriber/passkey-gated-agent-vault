@@ -45,7 +45,7 @@ export function fixture(s) {
     if (confirmed) put(AT.destinations, V.addressBytes(creator));
     if (closed) put(AT.exitDestination, V.addressBytes(creator));
     put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
-    put(AT.sleeves + SLEEVE_AT.strict, V.u8(1), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, 0)[1]), ...sleeve.tokens.map(V.addressBytes));
+    put(AT.sleeves + SLEEVE_AT.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, 0)[1]), ...sleeve.tokens.map(V.addressBytes));
     put(AT.opened, V.u8(1), V.addressBytes(creator), V.u8(confirmed ? 1 : 0));
     change(d);
     return d;

@@ -18,6 +18,13 @@ node $kit status           # after sending
 node $kit sweep-stray      # once confirmed: tokens sent to the deposit or vault address
 ```
 
+For the local demo, choose SOL pairs interactively or pass `--starter-pairs usdc,usdt,jup`
+with any subset. The local approval-page validator provides test mints at those
+addresses. On devnet use `--token MINT` with the intended devnet addresses.
+Choose `--token-list fixed` (default) or `--token-list expandable` at creation.
+To enroll another mint in an expandable vault, open the approval page, choose
+**Add trade token**, and review the full mint address before signing.
+
 **Send only once.** A transfer can take a few minutes to become final and
 show in `status`. If you already sent, wait and do not send again. Not seeing
 a transfer proves nothing.
@@ -275,8 +282,7 @@ transfer, and it cannot show a transfer that the network has not seen yet.
 The defaults (`DEFAULTS` in `src/setup.js`) are for devnet: 0.01 SOL per
 trade, 0.05 SOL per 24 hours, 0.005 SOL for the agent's fees, a 3-day recovery
 delay (required, but not used), 2 minutes to carry out an approved trade, and
-no tokens. An opened vault's settings can never change. **With no tokens
-listed, the vault opens but can never trade.** It can only hold SOL and pay it
+an empty fixed list. **A fixed vault with no listed tokens can never trade.** It can only hold SOL and pay it
 out, and `setup` says so before you decide. List tokens with `--token`.
 
 ## The check (`checkVault`)
