@@ -45,7 +45,10 @@ Out of scope:
 
 ## What has and has not been checked
 
-The code has had AI-assisted reviews directed by the owner. It has not had
-an independent human security audit, and nothing is formally verified.
+The code has had AI-assisted reviews directed by the owner. Lean 4 checks
+41 theorems about the vault, helper and fueler models in [formal/](formal/README.md).
+Correspondence between the models and production code remains unproved.
+The production Rust and JavaScript implementation, compilers, Solana runtime
+and CPIs, RPCs and browser UI remain unverified and unaudited within this project.
 [docs/STATUS.md](docs/STATUS.md) lists what was tested, on which commit, and
 what was not tested.

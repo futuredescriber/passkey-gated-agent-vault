@@ -34,10 +34,11 @@ const USAGE = `Usage: agent-vault <command> [options]
                 --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
                 anything. With --json, pass --i-have-not-sent-anything if you have not.
-  status      check the vault using your own RPC   [--setup FILE] --rpc URL [--helper-url URL | --helper-canister ID] [--deposit-signature SIG] [--open-signature SIG]
+  status      check the vault using your own RPC   [--setup FILE] --rpc URL [--helper-url URL | --helper-canister ID [--helper-network local|ic]] [--deposit-signature SIG] [--open-signature SIG]
                 To see the deposit address again, only if you have not sent anything:
                 --show-address, or with --json: --i-have-not-sent-anything
   links       the pages to open                    [--page https://HOST] or [--setup FILE] --rpc URL
+                Accepts the same helper and receipt options as status.
   refund-key  show the vault's refund key, only at your terminal and only once the vault
               is confirmed   [--setup FILE] --rpc URL   (--json is refused)
   close       close a confirmed vault for good, and move everything in it to its source
@@ -52,11 +53,12 @@ const USAGE = `Usage: agent-vault <command> [options]
 
 Every other command takes --json. Files are kept in ~/.config/agent-vault/devnet,
 or in AGENT_VAULT_HOME. Its config.json can hold programId, helper,
-cyclesRecipient, network, rpc and helperUrl. An option given here is used
+cyclesRecipient, network, rpc, helperUrl, helperCanister and helperNetwork
+(local by default). An option given here is used
 instead of the one there.`;
 
 const HOME = process.env.AGENT_VAULT_HOME || path.join(os.homedir(), '.config', 'agent-vault', 'devnet');
-const FROM_CONFIG = ['programId', 'helper', 'cyclesRecipient', 'network', 'rpc', 'helperUrl', 'helperCanister'];
+const FROM_CONFIG = ['programId', 'helper', 'cyclesRecipient', 'network', 'rpc', 'helperUrl', 'helperCanister', 'helperNetwork'];
 const flagOf = (name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 
 /** An option, or its value in config.json. Nothing else fills it in. */
@@ -331,9 +333,10 @@ async function askHelper(options, s, depositSignature) {
     const bytes = [...s.bytes].map((b) => '\\' + b.toString(16).padStart(2, '0')).join('');
     const args = statusOnly ? `("${s.deposit}")` : `(blob "${bytes}", "${depositSignature}")`;
     const did = path.resolve(import.meta.dirname, '../../../canisters/helper/helper.did');
-    const call = spawnSync('dfx', ['--identity', 'anonymous', 'canister', '--network', 'local', 'call', canister,
+    const network = options['helper-network'];
+    const call = spawnSync('dfx', ['--identity', 'anonymous', 'canister', '--network', network, 'call', canister,
       statusOnly ? 'status' : 'poke_open', args, '--candid', did, '--output', 'json'], { encoding: 'utf8', timeout: 120_000, maxBuffer: 65536 });
-    if (call.status !== 0) return { state: null, reason: 'local Candid helper call failed' };
+    if (call.status !== 0) return { state: null, reason: `${network} Candid helper call failed` };
     try {
       const json = JSON.parse(call.stdout);
       const answer = Array.isArray(json) ? json[0] : json;
@@ -342,7 +345,7 @@ async function askHelper(options, s, depositSignature) {
       return { state: plain(answer.state), reason: opt(answer.reason) ? plain(opt(answer.reason)) : null,
         deposit_signature: opt(answer.deposit_signature), open_signature: opt(answer.open_signature) };
     } catch {
-      return { state: null, reason: 'local Candid helper returned an unreadable status' };
+      return { state: null, reason: `${network} Candid helper returned an unreadable status` };
     }
   }
   if (!url) return { state: null, reason: 'no helper was asked: pass --helper-url, or put helperUrl in config.json' };
@@ -612,8 +615,8 @@ async function sweepIn(options) {
   return {
     ...result,
     text: () => (result.swept
-      ? `SWEPT IN: moved ${sol(BigInt(result.amount))} from ${result.deposit} into the vault's wrapped-SOL account (${result.wsol}).\nTransaction: ${result.signature}`
-      : `NOTHING TO MOVE: the deposit address ${result.deposit} holds 0 SOL.`),
+      ? `Sweep-in finalized. Before sending, the kit observed ${sol(BigInt(result.observedDepositLamports))} at ${result.deposit}. The program wraps whatever is there at execution into ${result.wsol}.\nTransaction: ${result.signature}`
+      : `No transaction sent. The kit observed 0 SOL at ${result.deposit}.`),
   };
 }
 
@@ -674,11 +677,12 @@ function demo(options) {
 // ---------------------------------------------------------------- arguments and output
 
 const NETWORK_FLAGS = ['program-id', 'helper', 'cycles-recipient', 'network', 'rpc'];
+const HELPER_FLAGS = ['helper-url', 'helper-canister', 'helper-network', 'deposit-signature', 'open-signature'];
 const COMMANDS = {
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
-  status: [status, ['setup', 'rpc', 'helper-url', 'helper-canister', 'deposit-signature', 'open-signature'], [STATED, 'show-address']],
-  links: [links, ['setup', 'rpc', 'page', 'helper-url', 'helper-canister', 'deposit-signature', 'open-signature']],
+  status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],
+  links: [links, ['setup', 'rpc', 'page', ...HELPER_FLAGS]],
   'refund-key': [refundKey, ['setup', 'rpc']],
   close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
   'sweep-stray': [strays, ['setup', 'rpc', 'key-file'], ['confirm-sweep']],
@@ -701,6 +705,11 @@ try {
   for (const f of switches) options[f] = { type: 'boolean' };
   for (const f of flags) options[f] = { type: 'string', ...(f === 'token' ? { multiple: true } : {}) };
   const { values } = parseArgs({ args, options, strict: true, allowPositionals: false });
+  if (flags.includes('helper-network')) {
+    const network = setting(values, 'helperNetwork') ?? 'local';
+    if (!['local', 'ic'].includes(network)) throw new Error('--helper-network must be local or ic');
+    values['helper-network'] = network;
+  }
   const { text, ...result } = await command(values);
   console.log(json ? JSON.stringify(result) : text(result));
 } catch (e) {

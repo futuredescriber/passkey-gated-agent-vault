@@ -107,7 +107,7 @@ A machine-checked Lean 4 specification models the vault, receipt helper and fuel
 | `packages/helper-script` | The local script helper, and the end-to-end test |
 | `canisters/helper` | The Internet Computer helper canister (PocketIC-tested locally) |
 | `canisters/fueler` | A prototype canister that would sell SOL for cycles (tested locally only, not deployed, and not connected to vaults) |
-| `test-vectors` | The first-sender rule, and test cases shared by every implementation |
+| `test-vectors` | Historical test cases for the first-sender rule that preceded Policy 1 |
 | `apps/approval-page` | The approval and setup pages |
 
 See each folder's README for how to build and test it, and `AGENTS.md` before

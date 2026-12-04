@@ -53,7 +53,7 @@ test('sweep-in wraps later SOL deposits into a confirmed running vault without r
   const r = await sweepInVault({ rpc: chain.rpc, setup, key: feeKey }, { pollMs: 1 });
 
   assert.equal(r.swept, true);
-  assert.equal(r.amount, '25000000');
+  assert.equal(r.observedDepositLamports, '25000000');
   assert.equal(r.vault, setup.vault);
   assert.equal(r.deposit, setup.deposit);
   assert.equal(r.wsol, chain.wsol);
@@ -77,10 +77,24 @@ test('sweep-in wraps later SOL deposits into a confirmed running vault without r
     wsol: chain.wsol,
     destination: SOURCE,
     swept: false,
-    amount: '0',
+    observedDepositLamports: '0',
     signature: null,
   });
   assert.equal(chain.count('sendTransaction'), callsBefore);
+});
+
+test('sweep-in reports the observed balance even if it changes before execution', async () => {
+  for (const atExecution of [0n, 35_000_000n]) {
+    const chain = runningChain({ deposit: 25_000_000n, wsolAmount: 0n });
+    chain.override = (method, params, next) => {
+      if (method === 'sendTransaction') chain.give(setup.deposit, atExecution - chain.lamports(setup.deposit));
+      return next();
+    };
+    const result = await sweepInVault({ rpc: chain.rpc, setup, key: feeKey }, { pollMs: 1 });
+    assert.equal(result.swept, true);
+    assert.equal(result.observedDepositLamports, '25000000');
+    assert.equal(chain.tokens(chain.wsol), atExecution);
+  }
 });
 
 test('sweep-in creates the wSOL account idempotently if missing', async () => {
@@ -89,7 +103,7 @@ test('sweep-in creates the wSOL account idempotently if missing', async () => {
   const r = await sweepInVault({ rpc: chain.rpc, setup, key: feeKey }, { pollMs: 1 });
 
   assert.equal(r.swept, true);
-  assert.equal(r.amount, '15000000');
+  assert.equal(r.observedDepositLamports, '15000000');
   assert.deepEqual(chain.sent, [`create ${chain.wsol}`, 'sweepIn']);
   assert.equal(chain.lamports(setup.deposit), 0n);
   assert.equal(chain.tokens(chain.wsol), 15_000_000n);

@@ -29,13 +29,13 @@ left, and `sweep-stray` only if nothing is left. Any error exits with code 1.
 
 Files are kept in `~/.config/agent-vault/devnet` (or `AGENT_VAULT_HOME`),
 which must be private (0700). Its `config.json` (0600) can hold `programId`,
-`helper`, `cyclesRecipient`, `network` (`devnet` or a genesis hash), `rpc`
-and `helperUrl`. `cyclesRecipient` (or `--cycles-recipient`) must be the
+`helper`, `cyclesRecipient`, `network` (`devnet` or a genesis hash), `rpc`,
+`helperUrl`, `helperCanister` and `helperNetwork`. `cyclesRecipient` (or `--cycles-recipient`) must be the
 address the vault program was built with: `open` pays it 0.003 SOL of the
 first transfer. It is saved in each setup, and can never be the creator, the
 agent, the refund key or the helper. A setup saved before setups named it is
 refused, with what to do.
-Whatever is in neither that file nor an option is an error. Nothing falls
+Supply required settings in the file or on the command line. Nothing falls
 back to a test key.
 
 - **`agent-key`** makes the agent's key in a 0600 file, never replaces it,
@@ -60,7 +60,7 @@ back to a test key.
   `status` can try again. The setup holds only the
   refund key's public address. Only `refund-key` ever shows the private
   key, and only at your terminal. The kit never prints the path of its
-  file. **Withdrawals only go back to the wallet that sends first.** Use one
+  file. **Withdrawals only go back to the wallet that signs the qualifying deposit.** Use one
   you control and have backed up, not an exchange or a wallet the agent can
   access. Until the vault is on (confirmed), send only the minimum, 0.06 SOL.
   There is no refund. Until the
@@ -76,8 +76,15 @@ back to a test key.
   run `setup` again: you could pay twice. Only if you are sure that nothing
   was ever sent to it, keep the file, move it out of the `setups` folder,
   then run `setup` again.
-- **`status`** runs the check below. Once the first transfer is final, it
-  also gives the setup and verified deposit signature to the helper. Use `--deposit-signature SIG` for a wallet receipt. `--helper-url` selects the script helper and `--helper-canister ID` selects a local Candid helper through `dfx`. It shows the deposit address once the
+- **`status`** runs the check below. Once the qualifying deposit is final, it
+  also gives the setup and verified deposit signature to the helper. Use
+  `--deposit-signature SIG` for a wallet receipt. For both `status` and
+  `links`, choose `--helper-url URL` for the script helper or
+  `--helper-canister ID` for a Candid helper through `dfx`. With a canister,
+  `--helper-network local|ic` selects the dfx network and defaults to `local`.
+  For example, `--helper-canister ID --helper-network ic` calls that ID on
+  the Internet Computer. The Solana network still comes from the setup.
+  The kit shows the deposit address once the
   vault is `confirmed` with no exit in effect. Before that, it shows it only
   if you ask for it, every check in "Before an address is shown" passes
   again, and you state that you have not sent anything. The checks run again
@@ -120,7 +127,11 @@ back to a test key.
   unconfirmed, closed, or mismatched vaults (closed vaults use `close`), refuses
   the vault's refund key as fee payer, and uses `--key-file FILE` (0600) or
   `agent.json` to pay the 5,000-lamport network fee. It does not read
-  transaction history, so flooded history cannot block it.
+  transaction history, so flooded history cannot block it. In JSON,
+  `observedDepositLamports` is the deposit balance sampled before sending.
+  A zero sample skips the transaction. `swept: true` means the transaction
+  finalized. Another deposit or sweep can change the balance the program
+  wraps at execution, even to zero.
 - **`demo`** runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
   the real pages with a virtual passkey, from a new passkey to an approved

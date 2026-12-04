@@ -4,15 +4,27 @@
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
+## Pre-devnet kit and documentation checks
+
+Local checks on the working tree based on `819fd3f` passed for the vault
+client (25), script helper (37), approval-page file checks and UTC unit tests
+(51), and kit (383 non-TTY tests). The kit tests used a stand-in for `dfx`
+and covered intake balances changing before sweep execution. The working-tree
+leak gate and all 210 leak-gate self-tests passed. The 15 terminal cases and
+the real-device devnet run remain pending for these changes.
+
 ## Lean 4 specification
 
-Local verification on 2026-12-04 covered the uncommitted `feat/lean-formal` specification against production sources at `943fd3f`. Lean 4.24.0 checked **41 public claims** in `Blueprint.certified`. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
+The specification landed on `main` at `819fd3f` and models production sources at `943fd3f`. In local verification before commit on 2026-12-04, Lean 4.24.0 checked **41 public theorems** in `Blueprint.certified`. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
 
 The payout proof assumes authentic passkey evidence for the committed setup. Receipt uniqueness assumes a consistent finalized history and a nondecreasing unopened intake. The fueler landing bound assumes final failures and single-use nonces. The proofs cover model transitions and arithmetic. They do not verify the Rust-to-model translation, compilers, Solana runtime or CPIs, IC execution, RPCs, cryptography or browser UI. The prototype remains unaudited.
 
 ## Policy 1 verification
 
-Local results after the independent review fixes, on the uncommitted `feat/witness-helper` worktree based on `8be14a5`. The vault program had an empty diff against `main`.
+`main` includes the Policy 1 qualifying-deposit witness and the IC helper's
+`sol-rpc-canister` v1.4.0 adapter at `943fd3f`. These local checks ran before
+that commit, after the review fixes on base `8be14a5`. The vault program did
+not change in that commit.
 
 | Check | Result |
 |---|---|
@@ -218,13 +230,12 @@ on a real validator. Some RPC failures are
 simulated, and the test names say which. The practice swap does not use an
 exchange or a real price.
 
-GitHub's automatic checks (CI) last passed on `1479d25`, before the Internet
-Computer helper and the latest fixes. They include unit
-tests, page file checks and a check for private information. Iteration 2
-added the helper's `pure_rpc` tests and a `fueler-canister-unit` job (the
-Fueler's `pure` tests); nothing has been pushed, so these have not run on
-GitHub yet. **CI does not run the program's LiteSVM tests or fuzzer, the
-PocketIC tests, or the browser, local-validator or end-to-end tests.**
+The [CI workflow](../.github/workflows/checks.yml) is live on private
+`origin/main` at `819fd3f` for pushes and pull requests. It includes
+JavaScript unit tests, page file checks, Rust host tests for the vault and
+both canisters, the leak gate and the Lean build and axiom checks. LiteSVM,
+the fuzzer, PocketIC, browser and local-validator end-to-end suites run
+separately.
 
 ### Measurements
 
@@ -305,9 +316,6 @@ account is still 2,272 bytes.
 - The typed `close` question together with the real program. The tests
   against a real validator skip it with `--confirm-close`, and the question
   itself is tested only with a simulated network
-- The first-sender rule after money has left a deposit address ("refunded").
-  No real transaction can do that any more, so only unit tests and the shared
-  cases cover it
 - Hostile traffic that floods a deposit address (see "Known limits")
 - Moving to this version from the older backup-wallet version, or from the
   7,062-byte version (there is nothing deployed to move, and no migration
@@ -403,7 +411,7 @@ after any stop, and it lists what stayed.
 
 **Money could be at risk if:**
 
-- **The first transfer comes from an exchange, or a wallet the agent can
+- **The qualifying deposit comes from an exchange, or a wallet the agent can
   use.** If the owner turns on the vault, it pays that wallet.
 - **The owner approves a bad trade.** The limits do not cap how much value can
   be lost. Selling limits use what the tokens cost, not what they are worth
@@ -450,7 +458,7 @@ Still to do:
   helpers. The reviews so far each covered one change or one branch, not all
   of the older code.
 
-Completed on `feat/unified-trunk`:
+Earlier changes now on `main` include the following.
 
 - **Build-time guard against TEST keys:** `programs/vault` and
   `canisters/helper` refuse both the public TEST helper key and TEST cycles
@@ -519,7 +527,8 @@ At least:
 ## Still undecided
 
 - Whether deposits from other wallets should be returned
-- Whether the formal proofs must be finished before locking
+- What further proof of correspondence between the model and implementation
+  is required before locking
 - How vault creation will pay for the Internet Computer helper. Each
   contribution now goes to a cycles recipient fixed in the build, meant to
   be a separate canister's address. Whether the Fueler is used, the route
@@ -535,13 +544,9 @@ At least:
 
 - a scoped re-review of the fixes from the fee recipient and stray-token
   build's whole-branch AI review, and one of the Fueler's review fixes
-- the owner decides whether to merge this line of work into `main`: the
-  strict version, the smaller vault, the fee recipient, the Fueler and the
-  helper hardening are combined on `feat/unified-trunk`, which Iterations 2
-  and 3 build on
 - the full AI review of the final code, before devnet
-- then, if the owner approves, the devnet test with throwaway keys and free
-  test SOL
+- then, if the owner approves, the pending [real-device devnet run](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
+  with throwaway keys and free test SOL
 - a public release, when the owner decides (Iteration 3 prepared the
   licence, security policy and docs; the order of devnet and publishing is
   the owner's call)

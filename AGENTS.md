@@ -36,9 +36,10 @@ code or tests, trust the code and tests, and report the difference.
   owner decides otherwise.
 - Fresh history only. Code arrives as cleaned copies: never copy `.git` data,
   merge, or cherry-pick from another repository.
-- Nothing personal: no owner names, local account names, assistant names,
-  hostnames, chat or user ids, personal wallet addresses, `/Users/<name>`
-  paths, secrets or tokens, or private plans and reviews.
+- Nothing personal: no owner names (except the owner's public attribution in
+  `LICENSE`), local account names, assistant names, hostnames, chat or user
+  ids, personal wallet addresses, `/Users/<name>` paths, secrets or tokens, or
+  private plans and reviews.
 - Commit with a GitHub noreply email, and with `TZ=UTC` set.
 - Never commit key files. Throwaway devnet keys live outside the repository.
 - Keep to the scope the owner has approved; ask before adding a feature.

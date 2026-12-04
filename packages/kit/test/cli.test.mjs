@@ -1514,7 +1514,7 @@ test('sweep-in wraps later SOL deposits into a confirmed running vault and refus
     wsol: emptyChain.wsol,
     destination: owner,
     swept: false,
-    amount: '0',
+    observedDepositLamports: '0',
     signature: null,
   });
   assert.equal(emptyChain.count('sendTransaction'), 0);
@@ -1528,7 +1528,7 @@ test('sweep-in wraps later SOL deposits into a confirmed running vault and refus
   assert.equal(r.code, 0, r.out + r.err);
   const out = r.json();
   assert.equal(out.swept, true);
-  assert.equal(out.amount, '30000000');
+  assert.equal(out.observedDepositLamports, '30000000');
   assert.equal(out.deposit, s.deposit);
   assert.equal(out.wsol, chain.wsol);
   assert.ok(typeof out.signature === 'string' && out.signature.length > 20);
@@ -1542,7 +1542,8 @@ test('sweep-in wraps later SOL deposits into a confirmed running vault and refus
   chain.give(s.deposit, 5_000_000n);
   const text = await command('sweep-in', []);
   assert.equal(text.code, 0, text.out + text.err);
-  assert.match(text.out, /SWEPT IN: moved 0\.005 SOL/);
+  assert.match(text.out, /Sweep-in finalized\. Before sending, the kit observed 0\.005 SOL/);
+  assert.match(text.out, /wraps whatever is there at execution/);
   assert.equal(chain.tokens(chain.wsol), 45_000_000n);
 
   // Refuses the vault's refund key as fee payer.
@@ -1572,7 +1573,7 @@ test('every command takes --json, and errors never quote a key', async () => {
   assert.doesNotMatch(r.out + r.err, /211,212/);
 });
 
-test('local Candid helper calls carry the exact setup blob and use returned signatures only as locators', async () => {
+test('Candid helper calls select the network, carry the exact setup blob and use signatures only as locators', async () => {
   const n = await network();
   const env = home();
   const { s } = await makeSetup(n, env);
@@ -1596,8 +1597,20 @@ test('local Candid helper calls carry the exact setup blob and use returned sign
   assert.deepEqual(call.slice(0, 8), ['--identity', 'anonymous', 'canister', '--network', 'local', 'call', principal, 'poke_open']);
   const escaped = Buffer.from(s.bytes).toString('hex').match(/../g).map((b) => String.fromCharCode(92) + b).join('');
   assert.equal(call[8], `(blob "${escaped}", "${sig}")`);
+  fs.unlinkSync(log);
+  const config = path.join(env.AGENT_VAULT_HOME, 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ helperNetwork: 'unknown' }), { mode: 0o600 });
+  for (const extra of [[], ['--helper-network', 'devnet'], ['--helper-network', '']]) {
+    const rejected = await run(['status', ...args, ...extra], opts);
+    assert.equal(rejected.code, 1);
+    assert.match(rejected.json().error, /--helper-network must be local or ic/);
+    assert.equal(fs.existsSync(log), false);
+  }
+  assert.equal((await run(['status', ...args, '--helper-network', 'ic'], opts)).json().helper.state, 'sent');
+  assert.deepEqual(JSON.parse(fs.readFileSync(log)).slice(3, 8), ['--network', 'ic', 'call', principal, 'poke_open']);
+  fs.writeFileSync(config, JSON.stringify({ helperNetwork: 'ic' }));
   n.use({ depositAddress: s.deposit, transactions: [transfer(s, owner), opening], accounts: { [s.vault]: account(PROGRAM, f.vaultData()) } });
   const links = (await run(['links', ...args], opts)).json();
   assert.ok(links.confirm);
-  assert.deepEqual(JSON.parse(fs.readFileSync(log)).slice(7, 9), ['status', `("${s.deposit}")`]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(log)).slice(3, 9), ['--network', 'ic', 'call', principal, 'status', `("${s.deposit}")`]);
 });

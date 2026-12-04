@@ -44,12 +44,17 @@ where this matters.
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
 | **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, `close` uses it to close a confirmed vault, `sweep-stray` uses it to pay the fees of moving tokens sent to the vault's addresses, and `sweep-in` wraps later SOL deposits at the deposit address into a confirmed running vault | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Helper (script)** (`packages/helper-script`) | A local script that verifies the qualifying deposit and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
-| **Helper (IC canister)** (`canisters/helper`) | Verifies one finalized legacy or v0 deposit using SOL RPC v1.4.0 with a two-of-three threshold. Signs an 11-account tag-21 opening for its compiled program and recipient using threshold Ed25519. Returns both receipt signatures | Sign arbitrary transactions or spend past its cycle floor. The contribution goes to the cycles recipient |
+| **Helper (IC canister)** (`canisters/helper`) | Verifies one finalized legacy or v0 deposit using SOL RPC v1.4.0 with a two-of-three threshold. Signs an 11-account tag-21 opening for its compiled program and recipient using threshold Ed25519. Returns both receipt signatures | Sign arbitrary transactions or redirect the contribution from the cycles recipient |
 | **Fueler (IC canister prototype)** (`canisters/fueler`) | Controls a Solana "tip jar" address and sells the SOL there for cycles in a Dutch auction, then shares the cycles with other canisters. Tested locally only (PocketIC and LiteSVM, with mocked outside canisters); not deployed | Sign anything for vaults. Nothing connects vaults to it: `open` pays the cycles recipient fixed in the program's build, and whether that will be the Fueler's tip jar is undecided |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the full source address, and one passkey tap turns the vault on. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet |
 | **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Refund key** | A key that the kit makes for each vault. Once the vault is on, it can close it at once, which pays the source wallet | Do anything before the vault is on, choose where money goes, approve, trade or lock down |
 | **Source wallet** | The wallet that signed the qualifying deposit. Once the passkey confirms it, it is the only wallet that withdrawals and closing can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
+
+Before a SOL RPC adapter call, the helper checks that subtracting the full
+`Call::get_cost()` from its cycle balance leaves at least the configured floor.
+For threshold signing it subtracts `cost_sign_with_schnorr`. The threshold
+public-key lookup has no full-call-cost check.
 
 The kit and setup page use exact copies of the same checking code.
 `packages/vault-client` builds instructions and reads vault accounts.
@@ -296,9 +301,11 @@ upgraded.
   jar are still undecided.** See the
   [Fueler README](../canisters/fueler/README.md).
 - **Adapters for other traders.** None exist yet.
-- **Formal proofs.** After the strict version works on devnet, use Lean to prove the payout and qualifying-deposit rules. Not started.
-  Proofs could not show that RPC data is true, that the qualifying deposit signer is the
-  owner, or that the helper keeps running. Those stay assumptions.
+- **Implementation verification and review.** Lean 4 checks 41 model-level
+  theorems, including payout and qualifying-deposit rules. Rust-to-model
+  correspondence remains unproved, and an independent human audit is still
+  open. RPC accuracy, the owner's control of the deposit signer and helper
+  availability remain assumptions. [Model and proof scope](../formal/README.md)
 
 Together, these could let it run **without a central operator**. Today it
 depends on whoever runs the helper, hosts the pages and controls program
@@ -335,4 +342,4 @@ before real money.
   [helper](../packages/helper-script/README.md) and
   [pages](../apps/approval-page/README.md): how each part works and how to
   test it
-- [First-sender rule](../test-vectors/README.md): shared by the kit, page and both helpers
+- [Historical first-sender rule and test cases](../test-vectors/README.md)

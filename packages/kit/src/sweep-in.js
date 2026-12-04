@@ -31,9 +31,9 @@ export async function readRunningVault(rpc, s) {
  * sleeve 0's wrapped-SOL account. Refuses unconfirmed, closed, or mismatched
  * vaults, and refuses the vault's refund key as the fee payer.
  *
- * Returns `{ vault, deposit, wsol, destination, swept, amount, signature }`.
- * If the deposit address holds 0 lamports, sends nothing and returns
- * `swept: false, amount: '0', signature: null`.
+ * observedDepositLamports is the balance sampled before sending. A zero
+ * sample skips the transaction. swept means the transaction finalized. The
+ * program wraps the balance it finds at execution, which may have changed.
  */
 export async function sweepInVault({ rpc, setup: s, key }, { pollMs } = {}) {
   const { vault } = await readRunningVault(rpc, s);
@@ -44,15 +44,15 @@ export async function sweepInVault({ rpc, setup: s, key }, { pollMs } = {}) {
   const { accounts: [deposit, wsolAccount, payer] } = await getAccounts(rpc, [s.deposit, wsol, key.address]);
   if (!notCreated(deposit)) throw new Error('the deposit address is not a plain SOL account');
 
-  const amount = deposit?.lamports ?? 0n;
-  if (amount === 0n) {
+  const observedDepositLamports = deposit?.lamports ?? 0n;
+  if (observedDepositLamports === 0n) {
     return {
       vault: s.vault,
       deposit: s.deposit,
       wsol,
       destination: vault.creatorWallet,
       swept: false,
-      amount: '0',
+      observedDepositLamports: '0',
       signature: null,
     };
   }
@@ -98,7 +98,7 @@ export async function sweepInVault({ rpc, setup: s, key }, { pollMs } = {}) {
       wsol,
       destination: vault.creatorWallet,
       swept: true,
-      amount: String(amount),
+      observedDepositLamports: String(observedDepositLamports),
       signature: transaction.signature,
     };
   }
