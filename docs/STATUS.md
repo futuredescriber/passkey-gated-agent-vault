@@ -5,8 +5,8 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
 The [verifiable setup roadmap](VERIFIABLE-SETUP.md) is a design proposal
-for independent review. Its atomic opening flow, verifier and receipts
-are proposed work.
+for independent review. Its wallet-funded opening, release bundle and
+verifier are not built.
 
 ## Token list modes
 
@@ -576,7 +576,10 @@ At least:
 - How larger approvals could be checked separately from the page. **Decide
   before larger amounts**, and decide before locking if the program must
   support it
-- Where the pages will be hosted
+- Which address the pages use on the Internet Computer: the canister's own
+  or a custom domain. Passkeys stay bound to it
+- Whether to add a wallet-funded opening, in one or two transactions, and
+  whether to keep the receipt path beside it ([roadmap](VERIFIABLE-SETUP.md))
 
 ## What is next
 

@@ -1,54 +1,85 @@
 # Roadmap for independently verifiable vault setup
 
-Design proposal for independent review. Baseline: `cdce6fc`. No public deployment exists. The first milestone is a reproducible local example.
+A design proposal for independent review. None of it is built. Baseline: `cdce6fc`. Nothing is deployed. The pages, the helper and the Fueler will run on the Internet Computer.
 
-## The experience to aim for
+## Goal
 
-An agent sends an invitation in the user's usual chat. A different agent can examine the release without connecting a wallet, paying a fee, contacting the inviter, or disclosing who might use it. The user's wallet can then answer a narrower question before signing: “Will these exact instructions open my vault with this deposit, these costs, this agent, my passkey, and my wallet as the permanent payout address?”
+An agent sends a setup invitation in the owner's usual chat. Another agent can check the release without a wallet, a payment, contact with the sender or revealing who will use it. Before signing, the owner can check: "Does this exact transaction open my vault with these settings, costs, agent and passkey, and pay out only to my wallet?"
 
-The first use needs an independent trust anchor. For a prototype, distribute a release fingerprint with the owner's kit through a channel the owner already trusts. For a one-tap experience, a wallet could ship the same fingerprint and its own checker. A known, saved canister origin also works under the assumption that the browser and verifying gateway deliver the certified page. A first-time visitor following a chat link alone cannot distinguish the genuine page's badge from a copy. An invitation should contain proposed settings and a release identifier. Its sender gets no power to choose what counts as a trusted release.
+The first check needs a trust anchor from outside the invitation: the release fingerprint in the kit, obtained through a channel the owner already trusts. Later, a saved canister origin also works, assuming the Internet Computer gateway delivers the certified page. An invitation carries only proposed settings and a release identifier, so its sender cannot choose which release is trusted.
 
-## One claim to carry through the whole system
+## Decide first: a wallet-funded opening
 
-Start with this proposed invariant: for every reachable vault state, each withdrawal, outward sweep and close pays the wallet that signed initialization, including after a mint is enrolled and trades settle. Check the beneficiary of token accounts as well as the recipient of SOL. State opening allocations and their caps separately. Each trade can spend only its approved input and must settle at or above its signed minimum. Enrolling a mint gives no spending permission of its own. A poor exchange rate, a worthless asset, or an unavailable service can still cause loss or prevent exit.
+Today the helper verifies an ordinary deposit and opens the vault, and the passkey confirms the sender. If the owner's wallet signed the opening instead, the program would see the payout wallet directly. Those vaults would need no helper and no deposit-receipt rules, and could not strand small deposits or record a wrong creator. This reverses a choice in [Architecture](ARCHITECTURE.md#3-why-it-works-this-way), so the owner decides it before any proof or verifier work. Exchange withdrawals and wallets that can only send ordinary transfers cannot use it.
 
-Today the helper opens from a qualifying deposit receipt and the passkey confirms the proposed source wallet. Lean at `943fd3f` traces modeled payouts back to that confirmation. The current code also supports fixed and passkey-expandable mint lists. Those enrollment paths postdate the model. Neither the model nor a successful reproducible build establishes that the deployed executable satisfies the theorem. [Current proof and assumptions](../formal/README.md) · [Enrollment status](STATUS.md#token-list-modes)
+- **A · One transaction.** The wallet signs the opening and funding, and a passkey proof in the same transaction confirms the setup. A setup whose passkey does not work never receives money. It probably does not fit: `open` is 886 bytes with one token and 1,228 with eight, the passkey proof adds about 460 (`confirm_creator` is 761, `close_to_source` 302), and the limit is 1,232. Address lookup tables shorten only account addresses. Measure this first.
+- **B · Two transactions.** The wallet signs the opening and funding, then the existing `confirm_creator` passkey tap follows. Nothing can leave the vault in between, as today. A passkey that does not work strands the deposit, which the phone's enrolment check already guards against. It should fit about as well as today's `open`.
 
-For connected wallets, prototype a single atomic create-and-fund transaction. Take the payout address from a required funding signer. Bind the enrollment proof to that signer, the intended passkey and origin, the derived vault, network, program, agent, configuration and one-time setup challenge. Check the binding and initialize and fund the account in the same transaction. Verify that failure leaves no vault deposit, while accounting separately for network fees. Test wallet and passkey support, transaction size and compute budget before committing to this path. Exchange withdrawals and wallets capable only of ordinary transfers cannot use it. Compare the existing receipt path separately, including its pre-activation stranding risk.
+In both, the settings, including the starter tokens and token-list mode, are fixed at opening: the vault's address is derived from them, and the passkey's confirmation signs their hash. Under an expandable list, each later mint still needs its own passkey approval. Also decide whether to keep the receipt path. Keeping both doubles the opening code to prove and review.
 
-## Package a release anyone can examine
+## The claim
 
-Publish one versioned manifest with a deterministic encoding and a content hash. Include source revision, build inputs and tool versions, executable and frontend asset hashes, network and program IDs, canister IDs, exact passkey origin, configuration and dependencies that can affect each claim. Include a claim index mapping plain-language statements to theorem names, assumptions, implementation entry points, test cases, and pinned source and Git history links. Make the bundle mirrorable and include enough build inputs to replay the checks if the original host disappears.
+For every reachable vault state, each withdrawal, outward sweep and close pays only the confirmed payout wallet, including after mint enrollments and trades. This covers SOL recipients and the owners of token accounts. The confirmed wallet is the deposit signer the passkey confirmed (receipt path) or the wallet that signed the opening (wallet path).
 
-The public verifier should be usable independently of the setup page. Specify its inputs and output format so another implementation can check the bundle. Read the IC module identity, controllers, certified assets and relevant configuration, including remaining asset-write permissions. Read the Solana executable, program owner and upgrade authority on the intended network. Record how chain observations were authenticated, their block or certified time, and remaining gateway and RPC assumptions. A locked module can still serve mutable state. Identify every field that affects the signing page or its target. A new release gets a new fingerprint and an explicit opt-in. Test how existing owners retain access to the exact origin their passkeys require.
+Stated separately:
 
-| Indicator | Evidence required | Where it belongs |
+- opening allocations and their caps: agent float, cycles contribution and, on the receipt path only, a helper refund of at most 500,000 lamports
+- each trade spends only its approved input and settles at or above its signed minimum
+- enrolling a mint grants no spending of its own
+
+Bad prices, worthless tokens and unavailable services can still cause loss or block an exit.
+
+The [Lean model](../formal/README.md) covers the receipt path at `943fd3f`. [Enrollment](STATUS.md#token-list-modes) and the wallet path came later and are not covered. The model is a hand transcription of the Rust, so neither it nor a reproducible build shows that the deployed program satisfies the claim.
+
+## Wallet-path design
+
+- The funding wallet is a required signer of the opening, and the program records it as the creator.
+- The opening pays the agent float and cycles contribution from that wallet. There is no helper refund.
+- Variant A's passkey proof reuses the existing passkey message (network, program, vault, kind, counter, expiry) with a new kind whose payload is the setup hash and funding wallet, as for `confirm_creator`. The vault address already commits to the settings and salt and can be created only once, so no separate challenge is needed.
+- Through the instructions sysvar it already reads, the program rejects any top-level instruction besides compute budget, the secp256r1 check and the opening. An added transfer then fails instead of relying on someone to notice it. Some wallets append their own instructions, so test the wallets this must support.
+
+## Release bundle and verifier
+
+**Manifest.** One versioned file with a deterministic encoding, whose content hash is the release fingerprint. It lists:
+
+- the source revision, lockfiles and build container digest
+- the program hash, canister module hashes and page asset hashes (from the `PAGE_HASHES` files)
+- the network, program ID, canister IDs and exact passkey origin
+- a claim index linking each plain-language claim to its theorem, assumptions, source entry points and tests
+
+**Verifier.** It runs apart from the setup page, with documented inputs and output so another implementation can check a bundle. It uses `solana-verify` to rebuild and compare the on-chain program, canister status for module hashes and controllers, and certified asset hashes against `PAGE_HASHES`. It reads the program's upgrade authority, each canister's controllers, any remaining asset-write permission and every setting that affects the signing page or its target, because a locked module can still serve changeable state. It records which RPC or gateway answered, and at what slot or certified time. A new release gets a new fingerprint and an explicit opt-in. Passkeys work only at their original origin, so test that existing owners keep access to it.
+
+| Indicator | Evidence required | Shown in |
 | --- | --- | --- |
-| Release matched | Independently pinned fingerprint and successful checks of code, assets, configuration and authorities | Trusted kit or wallet |
-| Setup checked for this wallet | Full decoded transaction, all instructions and accounts, expected signer, enrollment, amounts and fees match the user's settings | Signing wallet, immediately before approval |
-| Vault active | Finalized account owned by the intended program, with the expected credential, payout wallet and settings | Wallet or independently opened kit |
+| Release matched | A pinned fingerprint, and passing checks of code, assets, configuration and authorities | Kit |
+| Transaction checked | The full decoded transaction matches the settings, signer, amounts and fees | Kit, just before signing |
+| Vault active | A finalized account owned by the program, with the expected passkey, payout wallet and settings | Kit or page |
 
-Bind the middle result to the exact serialized transaction message. A change requires a fresh check. If a generic wallet cannot bind the check to what it signs, label the result “kit checked proposed transaction” in the kit. Suppress the wallet-level indicator. Include an inspectable reason for a failure, stale reading or skipped check.
+The transaction check is bound to the exact serialized message, and any change needs a fresh check. The invitation's author, often the agent, chose the settings, so the kit shows the ones that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values outside the release defaults. Each failure, stale reading or skipped check gives its reason.
 
-## Make repeated verification cheap and understandable
+## Cheap repeat checks
 
-Separate work by what can change. A release-level run rebuilds the artifacts and checks the proofs. A subsequent agent can reuse locally verified artifacts keyed by their complete inputs, including checker and toolchain versions, or explicitly choose to rely on a named witness. A setup-level run checks the invitation and exact transaction. A finalization run checks this vault's live state. Never reuse a cached observation of mutable state as a current reading. An agent should be able to describe each result in one sentence and drill down to the assumptions, command and evidence.
+- **Release:** rebuild and replay the proofs. Reuse a result only when all its inputs match, including tool versions.
+- **Setup:** check one invitation and its exact transaction.
+- **Live:** read this vault's state. Never reuse a cached reading.
 
-Keep Lean as the baseline. First tighten the theorem statement, cover enrollment and inventory every path that can debit the vault. Then compare the cost of closing the implementation gap for one payout path using a Rust-oriented verifier or a translation with a checked correspondence argument. Compare the property each approach actually establishes, trusted components, reproducibility, diagnostics, and maintenance after one realistic code change. A shorter proof or a faster model check alone says little about coverage of the executable.
+Each result fits in one sentence, with its command, evidence and assumptions one step away. Measure the wall time of cold and warm release checks and of a setup check, on a stated machine.
 
-Measure cold rebuild and proof replay, warm independent checks, live deployment checks and per-invitation checks separately. Record wall time, peak memory, downloaded bytes, RPC calls, and any fees on a documented reference machine. Publish raw results with the release. Set budgets after the baseline. As a comprehension test, ask an independent agent to identify the payout rule, exceptions, assumptions and first failing check from the bundle alone. Require examples with a stale model and a changed deployment as well as a passing example.
+## Milestones
 
-## Leave a receipt others can verify
+0. **Owner decision.** Measure variant A's size. Choose A or B, and whether to keep the receipt path.
+1. **Model the current code.** Re-freeze the Lean model at the chosen design. Add enrollment and the wallet path, list every path that can debit the vault, and trace a close through model, Rust and build. Done when the certificate passes and the remaining gaps are written down.
+2. **Wallet path on a local validator.** Try a substituted origin, changed passkey, wrong network, swapped signer, extra instruction, replay, and a mint addition followed by a close. Done when each is refused or pays only the confirmed wallet, and real wallets' signing screens are recorded.
+3. **Bundle and verifier.** Done when the check passes the real release and fails a changed payout wallet, a changed asset and an added controller.
+4. **Independent agent.** From the bundle alone and with no cache, it rebuilds, names the payout rule with its exceptions and assumptions, repeats a warm check, and catches a stale model and a changed deployment.
 
-Start with a portable, optional signed report. Include the release fingerprint, claim and checker versions, command or run profile, evidence digests, chain observations, per-check outcomes, and whether the signer reran, reused, or skipped each check. Link to replayable inputs and record which conclusions still depend on manual review. Anyone can hash a report. A signature additionally attributes the statement to a key. Neither proves the signer actually ran an honest checker. Two signatures may even belong to the same operator.
+## Deferred
 
-Keep release receipts shareable and instance receipts private by default. Release receipts need no wallet address, passkey identifier or invitation. Exporting one should require no on-chain write. If public discoverability is useful, allow voluntary publication to a mirrored, append-only log. Inclusion can establish that a particular statement existed by a witnessed checkpoint. It does not establish its truth. Keep verification usable if the log vanishes.
+- Signed verification receipts, a public log, hardware attestation and succinct proofs, until a reviewer needs evidence that local replay cannot give.
+- Comparing Rust-oriented verifiers with Lean, until milestone 1 shows whether the Rust-to-model gap is the largest remaining risk.
+- Detailed benchmarks (memory, download size, RPC calls) and budgets.
 
-If reviewers need stronger evidence, specify the missing claim first. A fresh challenge can bind an attestation to a request. Hardware attestation could identify a measured checker under hardware trust assumptions. A succinct computation proof could establish a specified computation over committed inputs, while chain input authenticity still needs its own check. Benchmark either only if independent replay is materially too costly or there is a concrete need for execution evidence. No verification receipt should authorize spending or override a local failure.
+## Open questions
 
-## Milestones and questions for the reviewer
-
-1. **Reproduce one claim locally.** Trace a close through the model, Rust and build. Produce a passing report and a failing one for a changed payout recipient. Enumerate the gaps between the theorem, implementation and executable.
-2. **Exercise the setup boundary.** Prototype atomic opening on a local validator. Try a substituted origin, changed credential, wrong network, swapped signer, extra transfer, replay, mutable frontend configuration and a legitimate mint addition followed by close. Verify rollback and record what the actual signing surface shows.
-3. **Hand the bundle to an independent agent.** Have it rebuild with no verifier cache, inspect the history for the claim, repeat a warm check and explain the differences. Have it validate a signed receipt, then detect a receipt for a different release, stale chain evidence and an honestly signed report that omitted a required check.
-4. **Decide from the results.** Can a wallet enforce the check at signing time? Which existing receipt-based use cases justify maintaining two opening paths? Which proof tool closes the highest-impact gap at acceptable cost? What value would a public receipt add over local replay? Record unresolved assumptions before proposing any deployment or irreversible lock.
+- Can any wallet show the kit's transaction check at signing time? Standard wallets do not run third-party checkers, so the kit is the check for now.
+- Which origin will passkeys use: the canister's own address or a custom domain? Passkeys stay bound to it for good, and a custom domain adds DNS to the trust chain.

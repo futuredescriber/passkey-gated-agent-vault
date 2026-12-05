@@ -288,8 +288,10 @@ upgraded.
   is built and tested locally in PocketIC with a mock SOL RPC canister,
   but has not been deployed on the Internet Computer or tested with live IC
   SOL RPC providers yet. See [Cycles](CYCLES.md).
-- **Pages at a permanent address.** The hosting is not decided. The address
-  matters because a passkey works only there.
+- **Pages at a permanent address.** The pages will be hosted on the Internet
+  Computer. Whether passkeys use the canister's own address or a custom
+  domain is not decided. The address matters because a passkey works only
+  there.
 - **Locked versions.** Once a version is stable, its program, helper and pages
   could be locked so nobody can change them. A change would then mean a new
   version, with people choosing whether to move their money. Until then, the
@@ -317,9 +319,10 @@ upgraded.
   directory would require fresh owner approval to add a mint to an existing vault.
   The bundled local demo choices work without any directory or market-cap feed.
 - **Adapters for other traders.** None exist yet.
-- **Independently verifiable setup.** Explore one-link invitations, verification
-  at signing time, inexpensive proof replay and optional signed verification
-  receipts. [Proposed design and review milestones](VERIFIABLE-SETUP.md)
+- **Independently verifiable setup.** One-link invitations, a release bundle
+  that anyone can check, a kit check of the exact opening transaction, and
+  possibly an opening signed by the owner's wallet instead of the helper.
+  [Proposed design and milestones](VERIFIABLE-SETUP.md)
 - **Implementation verification and review.** Lean 4 checks 41 model-level
   theorems, including payout and qualifying-deposit rules. Rust-to-model
   correspondence remains unproved, and an independent human audit is still
