@@ -4,6 +4,10 @@
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
+The [verifiable setup roadmap](VERIFIABLE-SETUP.md) is a design proposal
+for independent review. Its atomic opening flow, verifier and receipts
+are proposed work.
+
 ## Token list modes
 
 The local demo offers three starting SOL pairs and a creation-time choice of

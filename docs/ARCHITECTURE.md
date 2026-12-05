@@ -317,6 +317,9 @@ upgraded.
   directory would require fresh owner approval to add a mint to an existing vault.
   The bundled local demo choices work without any directory or market-cap feed.
 - **Adapters for other traders.** None exist yet.
+- **Independently verifiable setup.** Explore one-link invitations, verification
+  at signing time, inexpensive proof replay and optional signed verification
+  receipts. [Proposed design and review milestones](VERIFIABLE-SETUP.md)
 - **Implementation verification and review.** Lean 4 checks 41 model-level
   theorems, including payout and qualifying-deposit rules. Rust-to-model
   correspondence remains unproved, and an independent human audit is still
