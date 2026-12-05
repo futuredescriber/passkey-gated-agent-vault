@@ -8,7 +8,7 @@ import { readSetup } from '../../../packages/kit/src/setup.js';
 import { vaultProblem } from '../../../packages/kit/src/check.js';
 import assert from 'node:assert/strict';
 import {
-  Env, ORIGIN, PROGRAM_ID, RECIPIENT, RP_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newPasskey, passkeyAction, propose, swapIxs,
+  Env, ORIGIN, PROGRAM_ID, RECIPIENT, RP_ID, V, act, approvedSwap, confirmedVault, openedVault, ext, fundSleeve, newPasskey, passkeyAction, propose, swapIxs,
 } from './harness.mjs';
 
 test('only an opted-in active vault can append the exact owner-approved mint', async () => {
@@ -21,16 +21,32 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
     build: (approval) => V.instructions.addToken({ programId: PROGRAM_ID, vault: ctx.vault, mint: actual, approval }),
   });
   await env.fails(add(fixed), [], 'BadConfig');
-  const ctx = await confirmedVault(env, { settings: { sleeves: [{ ...fixed.config.sleeves[0], expandable: true }] } });
+  const ctx = await openedVault(env, { settings: { sleeves: [{ ...fixed.config.sleeves[0], expandable: true }] } });
+  await env.fails(add(ctx), [], 'BadConfig');
+  await env.ok(act.confirmCreator(ctx));
+  const unsupported = await env.createMint({ program: V.TOKEN_2022_PROGRAM, extensions: [ext.nonTransferable()] });
+  await env.fails(add(ctx, unsupported, unsupported), [], 'RefusedToken');
   await env.fails(add(ctx, other), [], 'ClientDataRejected');
   const proposal = propose(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, amount: 1n });
   await env.fails([proposal], [ctx.proposer], 'TokenNotListed');
   const approval = add(ctx);
   await env.ok(approval);
+  env.advance(1);
+  await env.fails(approval, [], 'ClientDataRejected');
   const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: RECIPIENT, bytes: ctx.setup });
   assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), setup), null);
   assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, [mint]);
+  const overCap = ctx.config.sleeves[0].perTradeCap + 1n;
+  await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, amount: overCap })], [ctx.proposer], 'TradeCap');
   await env.ok([proposal], [ctx.proposer]);
+  assert.equal(env.vault(ctx.vault).proposal.state, V.PROPOSAL_STATE.pending);
+  await fundSleeve(ctx, 0, mint, 0n);
+  await env.ata(ctx.executor.address, V.WSOL_MINT);
+  await env.mintTo(mint, await env.ata(ctx.executor.address, mint), 1n);
+  const swap = swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, deliver: 1n });
+  await env.fails(swap, [ctx.executor], 'WrongProposalState', { feePayer: ctx.executor });
+  await env.ok(act.approve(ctx));
+  await env.ok(swap, [ctx.executor], { feePayer: ctx.executor });
   await env.fails(add(ctx), [], 'BadConfig');
   await env.ok(act.lockDown(ctx));
   await env.fails(add(ctx, other, other), [], 'LockedDown');

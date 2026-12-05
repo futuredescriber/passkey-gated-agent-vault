@@ -295,7 +295,7 @@ const SCREENS = {
       list([
         [`Proposer: ${v.proposer}`], [`Executor: ${v.executor}`],
         [`Refund key (public address): ${v.recovery}. ${T.openedRecoveryPowers(v)}`],
-        [`Settings can never change; approved proposals must be carried out within ${T.duration(v.executionWindow)}.`],
+        [`The spending caps and payout wallet are fixed. Approved proposals must be carried out within ${T.duration(v.executionWindow)}.`],
         ...v.passkeys.map((k, i) => [`Passkey ${i + 1}: ${V.hexEncode(k.pubkey)} on page address ${T.originText(k.origin)}`]),
         ...v.destinations.map((d) => [`Source wallet: ${d}. ${T.SOURCE_LIMITS}`]),
         ...v.reserveWindows.map((w) => ['Bought across all sleeves in the last 24 hours: ', ...reserveAmt(C.windowUsed(w, now), w.mint)]),

@@ -217,6 +217,18 @@ test('setup: the decision comes only from the terminal, after every setting and 
     assert.match(no.json().error, /nothing was saved/);
     assert.deepEqual(fs.readdirSync(env.AGENT_VAULT_HOME), [], 'and no key');
   }
+  const mint = new Uint8Array(82);
+  mint[44] = 6;
+  mint[45] = 1;
+  const jup = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+  const picked = ['--starter-pairs', 'usdc,jup', '--unattended', '--json'];
+  for (const invalid of [null, account(SYSTEM, mint), account(V.TOKEN_PROGRAM, new Uint8Array(82))]) {
+    n.use({ accounts: { [V.USDC_MINT]: account(V.TOKEN_PROGRAM, mint), [jup]: invalid } });
+    const rejected = await run(setupArgs(n, tempDir(), picked), { env: home() });
+    assert.match(rejected.json().error, /Starter mint .* unavailable or incompatible/);
+    assert.equal(rejected.json().deposit, undefined);
+  }
+  n.use({ accounts: { [V.USDC_MINT]: account(V.TOKEN_PROGRAM, mint), [jup]: account(V.TOKEN_PROGRAM, mint) } });
   const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Local demo pairs', 'usdc,jup'], ['Token list mode', 'expandable'], ['Type yes', 'yes']] });
   assert.equal(where.code, 0, where.out + where.err);
   assert.match(where.out + where.err, /expandable by passkey/);
@@ -229,6 +241,29 @@ function inCommand(code) {
   fs.writeFileSync(file, `import fs from 'node:fs';\nimport crypto from 'node:crypto';\n${code}\n`);
   return { NODE_OPTIONS: `--import=${pathToFileURL(file)}` };
 }
+test('demo passes its starter pairs and list mode to the local practice swap', async () => {
+  const record = path.join(tempDir(), 'demo-options');
+  const env = inCommand(`
+    import cp from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    cp.spawnSync = (cmd, args, options) => {
+      if (cmd === 'bash') fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify([
+        options.env.VAULT_DEMO_PAIRS, options.env.VAULT_DEMO_MODE,
+      ]));
+      return { status: 0 };
+    };
+    syncBuiltinESMExports();
+  `);
+  for (const [flags, expected] of [
+    [[], ['usdc,usdt,jup', 'fixed']],
+    [['--starter-pairs', 'jup,usdt', '--token-list', 'expandable'], ['jup,usdt', 'expandable']],
+  ]) {
+    const result = await run(['demo', '--json', ...flags], { env });
+    assert.equal(result.code, 0, result.err);
+    assert.deepEqual(JSON.parse(fs.readFileSync(record, 'utf8')), expected);
+  }
+});
+
 const setupsIn = (env) => {
   const folder = path.join(env.AGENT_VAULT_HOME, 'setups');
   return fs.existsSync(folder) ? fs.readdirSync(folder) : [];

@@ -245,7 +245,7 @@ export class LocalNetwork {
    * `refundKeyFile` is where the kit saved its refund key. `passkeyCode` is
    * a code from a page, used instead of a new software passkey.
    */
-  async owner({ token, passkeyCode } = {}) {
+  async owner({ token, passkeyCode, starterPairs, tokenList } = {}) {
     const home = this.folder('home');
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
     const passkey = { privateKey, pubkey: V.compressP256(new Uint8Array(publicKey.export({ format: 'der', type: 'spki' }))), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
@@ -255,6 +255,7 @@ export class LocalNetwork {
     const setupArgs = () => [
       'setup', '--agent-pubkey', agent, '--passkey-code', code, '--copy', this.folder('copy'), '--unattended',
       '--program-id', this.program, '--helper', this.helper, '--cycles-recipient', this.recipient, '--network', this.network, ...(token ? ['--token', token] : []),
+      ...(starterPairs !== undefined ? ['--starter-pairs', starterPairs] : []), ...(tokenList ? ['--token-list', tokenList] : []),
     ];
     const made = await this.kit(home, setupArgs());
     assert.ok(made.deposit, JSON.stringify(made));

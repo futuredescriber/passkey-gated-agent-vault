@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-04. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-05. An unaudited prototype. Do not use it with real
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
@@ -10,7 +10,15 @@ The local demo offers three starting SOL pairs and a creation-time choice of
 fixed or passkey-expandable lists. The browser enrollment test exercised a
 virtual passkey against the local validator and checked the enrolled mint on
 chain. LiteSVM covered fixed-mode refusal, signed mint binding, list membership,
-duplicate refusal and lockdown. The Lean certificate below covers the earlier
+duplicate refusal and lockdown. Follow-up tests on base `2bc8c66` exercised
+refusal before confirmation, replay refusal and unsupported Token-2022 mints.
+A newly listed mint still required a separate approval for execution and an
+above-cap buy was refused. Helper account vectors checked valid appends and
+rejected a changed starting mint, a duplicate, a zero mint, the reserve mint,
+an oversized list and a pre-confirmation append. The local browser demo
+completed a SOL/JUP trade from a two-mint expandable setup and a SOL/USDC
+trade from the default three-mint fixed setup. The kit checks
+named starter mints on the selected local network before showing a deposit address. The Lean certificate below covers the earlier
 program revision. Enrollment has no formal proof or independent audit.
 
 ## First-deposit phone check

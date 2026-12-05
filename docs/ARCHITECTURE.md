@@ -19,7 +19,7 @@ checks that approval itself.**
 
 A vault does not exist until its owner sends SOL to its address. No wallet
 connection is needed. Each vault has one passkey, one trading sleeve and one
-payout wallet. Once the vault opens, its settings cannot change.
+payout wallet. Opening fixes the spending caps and token-list mode. Only an expandable vault permits later passkey-approved mint additions.
 **The wallet that signed the qualifying deposit (the source wallet) is the only wallet that
 withdrawals and closing can pay**, and only after the owner's passkey confirms
 it. (At opening, the agent's fee money, the helper's network-fee refund and

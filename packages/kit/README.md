@@ -139,7 +139,9 @@ back to a test key.
   A zero sample skips the transaction. `swept: true` means the transaction
   finalized. Another deposit or sweep can change the balance the program
   wraps at execution, even to zero.
-- **`demo`** runs two tests, each on a new local network with throwaway keys.
+- **`demo`** starts with SOL pairs against USDC, USDT and JUP in a fixed vault.
+  Use `demo --starter-pairs jup,usdt --token-list expandable` to select another
+  list and mode. The first selected mint is used for the practice trade. It runs two tests, each on a new local network with throwaway keys.
   It never connects to devnet or mainnet. The first (about 2 minutes) uses
   the real pages with a virtual passkey, from a new passkey to an approved
   practice swap (see `apps/approval-page/README.md`). The second (about 30

@@ -33,10 +33,17 @@ test('demo: from a new passkey to an approved practice swap', { timeout: 600_000
   step('1. Make a passkey on the setup page.');
   const passkeyCode = S.enrolmentCode(await enrol(device, PORT_A));
 
-  step('2. The kit makes the setup, and shows the deposit address. It lists one token to trade.');
-  const token = await env.createMint({ decimals: 6 });
-  const owner = await net.owner({ token, passkeyCode });
+  step('2. The kit makes the setup, and shows the deposit address.');
+  const starterPairs = process.env.VAULT_DEMO_PAIRS ?? 'usdc,usdt,jup';
+  const tokenList = process.env.VAULT_DEMO_MODE ?? 'fixed';
+  const owner = await net.owner({ starterPairs, tokenList, passkeyCode });
   const { s, wallet } = owner;
+  const [sleeve] = s.config.sleeves;
+  const [token] = sleeve.tokens;
+  const symbols = starterPairs.split(',').map((symbol) => symbol.trim().toUpperCase());
+  assert.equal(sleeve.tokens.length, symbols.length);
+  assert.equal(!!sleeve.expandable, tokenList === 'expandable');
+  step(`   ${tokenList} token list: ${symbols.join(', ')}. Practice pair: SOL/${symbols[0]}.`);
 
   step('3. Send the first transfer, and the helper opens the vault for whoever sent it.');
   await pay(wallet, s.deposit, V.X);
@@ -73,7 +80,7 @@ test('demo: from a new passkey to an approved practice swap', { timeout: 600_000
   const spend = 5_000_000n; // 0.005 SOL
   const proposal = await propose(vault, { inputMint: V.WSOL_MINT, outputMint: token, amount: spend, minOut: 2_000_000n });
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: s.vault, seq: proposal.seq, fee: fee.b58 })), 'ready', await textOf(page, 'main'));
-  assert.match(await textOf(page, '#sentence'), /sell exactly 0\.005 SOL for at least 2\.00 of an unlisted token/);
+  assert.ok((await textOf(page, '#sentence')).includes(`sell exactly 0.005 SOL for at least 2.00 ${symbols[0]}`));
   assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
 
   step('8. The agent carries out the approved swap.');
@@ -91,6 +98,10 @@ test('demo: from a new passkey to an approved practice swap', { timeout: 600_000
   step('9. The kit and the page still accept the vault.');
   assert.equal((await net.status(owner, ['confirmed', 'stop'])).state, 'confirmed');
   assert.equal(await open(page, `${check}&${new URLSearchParams({ rpc: RPC })}`), 'check-confirmed');
+  assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: s.vault })), 'ready');
+  const overview = await textOf(page, '#overview');
+  assert.ok(overview.includes(`Token list: ${tokenList === 'expandable' ? 'expandable by passkey' : 'fixed'}`));
+  assert.ok(overview.includes('The spending caps and payout wallet are fixed.'));
   assert.deepEqual([...new Set(device.requests.map(hostOf))].sort(), [ORIGIN_A, hostOf(RPC)].sort());
   assert.deepEqual([device.csp, device.errors], [[], []]);
 });

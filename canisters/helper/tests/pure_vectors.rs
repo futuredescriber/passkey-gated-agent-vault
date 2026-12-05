@@ -464,7 +464,7 @@ fn vault_checks_cover_unconfirmed_confirmed_and_closed_vaults_as_the_kit_does() 
     let creator = [0x33; 32];
     let other = [0x77; 32];
     // "traded": confirmed, after a proposal, an approval and a buy.
-    let vault = |state: &str| {
+    let make_vault = |state: &str, sample: &Sample, s: &agent_vault_helper_canister::setup::ParsedSetup| {
         let confirmed = state != "unconfirmed";
         let on = u8::from(confirmed);
         let mut d = vec![0u8; VAULT_LEN];
@@ -492,7 +492,7 @@ fn vault_checks_cover_unconfirmed_confirmed_and_closed_vaults_as_the_kit_does() 
         put(AT_SLEEVES, &wsol_mint());
         put(AT_SLEEVES + 32, &s.per_trade_cap.to_le_bytes());
         put(AT_SLEEVES + 40, &s.day_cap.to_le_bytes());
-        put(AT_SLEEVES + SLEEVE_STRICT, &[1, s.tokens.len() as u8, s.sleeve_bump]);
+        put(AT_SLEEVES + SLEEVE_STRICT, &[if s.expandable { 2 } else { 1 }, s.tokens.len() as u8, s.sleeve_bump]);
         for (i, t) in s.tokens.iter().enumerate() {
             put(AT_SLEEVES + SLEEVE_TOKENS + 32 * i, t);
         }
@@ -518,6 +518,32 @@ fn vault_checks_cover_unconfirmed_confirmed_and_closed_vaults_as_the_kit_does() 
         put(AT_CREATOR_CONFIRMED, &[on]);
         d
     };
+
+    let vault = |state: &str| make_vault(state, &sample, &s);
+
+    // One starting token. A confirmed expandable vault can add a distinct suffix.
+    let mut expandable = strict_sample();
+    let mode_at = expandable.setup.len() - 40 - 32 - 2;
+    expandable.setup[mode_at] = 2;
+    let parsed = parse_setup(&expandable.setup, &COMPILED_PROGRAM_ID, &expandable.helper).unwrap();
+    let initial = parsed.tokens[0];
+    for (state, first, appended, count, valid) in [
+        ("confirmed", initial, other, 2, true),
+        ("exiting", initial, other, 2, true),
+        ("unconfirmed", initial, other, 2, false),
+        ("confirmed", initial, initial, 2, false),
+        ("confirmed", other, initial, 2, false),
+        ("confirmed", initial, wsol_mint(), 2, false),
+        ("confirmed", initial, [0; 32], 2, false),
+        ("confirmed", initial, other, 9, false),
+    ] {
+        let mut data = make_vault(state, &expandable, &parsed);
+        let at = AT_SLEEVES + SLEEVE_TOKENS;
+        data[at..at + 32].copy_from_slice(&first);
+        data[at + 32..at + 64].copy_from_slice(&appended);
+        data[AT_SLEEVES + SLEEVE_STRICT + 1] = count;
+        assert_eq!(check_vault_account(&COMPILED_PROGRAM_ID, &data, &parsed).is_ok(), valid, "{state}, count {count}");
+    }
 
     let refund_key = sample.refund_key;
     let states = ["unconfirmed", "confirmed", "traded", "locked down", "exiting"];

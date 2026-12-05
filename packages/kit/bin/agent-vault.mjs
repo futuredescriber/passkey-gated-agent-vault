@@ -50,7 +50,7 @@ const USAGE = `Usage: agent-vault <command> [options]
                 [--setup FILE] --rpc URL [--key-file FILE]
   sweep-in    wrap later SOL deposits at the deposit address into a confirmed running vault
                 [--setup FILE] --rpc URL [--key-file FILE]   (FILE: a fee key, or uses agent.json)
-  demo        run the whole flow on a local network
+  demo        run the whole flow on a local network [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable]
 
 Every other command takes --json. Files are kept in ~/.config/agent-vault/devnet,
 or in AGENT_VAULT_HOME. Its config.json can hold programId, helper,
@@ -224,6 +224,23 @@ function saveRefundKey(home, s, { text }) {
   }
 }
 
+function starterMints(selection) {
+  const starters = { usdc: V.USDC_MINT, usdt: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', jup: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' };
+  if (!selection) return [];
+  const mints = selection.toLowerCase().split(',').map((name) => {
+    const symbol = name.trim();
+    if (!Object.hasOwn(starters, symbol)) throw new Error('Choose usdc, usdt or jup for --starter-pairs.');
+    return starters[symbol];
+  });
+  if (new Set(mints).size !== mints.length) throw new Error('Choose each starter pair only once.');
+  return mints;
+}
+
+function tokenListMode(mode) {
+  if (!['fixed', 'expandable'].includes(mode)) throw new Error('Choose fixed or expandable for --token-list.');
+  return mode;
+}
+
 async function setup(options) {
   // For tests only: no questions. This comes before anything else is read or done.
   const { unattended } = options;
@@ -259,19 +276,24 @@ async function setup(options) {
   let { copy } = options;
   if (terminal) copy ??= terminal.ask('Where should the second copy of the setup go? Choose a folder that will still be there if you lose this one: ');
 
-  const starters = { usdc: V.USDC_MINT, usdt: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', jup: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' };
   const selection = options['starter-pairs'] ?? (terminal && !options.json && network !== DEVNET
     ? terminal.ask('Local demo pairs against SOL (usdc, usdt, jup). Enter comma-separated choices or leave empty: ').trim() : '');
   if (selection && network === DEVNET) throw new Error('Starter pairs use local demo mints. Use --token with a devnet mint.');
   const tokens = [...(options.token ?? DEFAULTS.tokens)];
-  for (const name of selection ? selection.toLowerCase().split(',') : []) {
-    const symbol = name.trim();
-    if (!Object.hasOwn(starters, symbol)) throw new Error('Choose usdc, usdt or jup for --starter-pairs.');
-    tokens.push(starters[symbol]);
+  const namedMints = starterMints(selection);
+  if (namedMints.length) {
+    const { accounts } = await getAccounts(rpc, namedMints);
+    accounts.forEach((mint, i) => {
+      // All three pinned local fixtures are initialized six-decimal classic SPL mints.
+      if (!mint || mint.executable || mint.owner !== V.TOKEN_PROGRAM || mint.data.length !== 82 ||
+          mint.data[45] !== 1 || mint.data[44] !== 6) {
+        throw new Error(`Starter mint ${namedMints[i]} is unavailable or incompatible on this local network. Choose another pair.`);
+      }
+    });
+    tokens.push(...namedMints);
   }
-  const mode = options['token-list'] ?? (terminal && !options.json
-    ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed');
-  if (!['fixed', 'expandable'].includes(mode)) throw new Error('Choose fixed or expandable for --token-list.');
+  const mode = tokenListMode(options['token-list'] ?? (terminal && !options.json
+    ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed'));
 
   const refundKey = newKey(); // only in memory until the owner says yes
   const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable' });
@@ -690,12 +712,16 @@ async function links(options) {
 }
 
 function demo(options) {
+  const selection = options['starter-pairs'] ?? 'usdc,usdt,jup';
+  if (!starterMints(selection).length) throw new Error('The practice swap needs at least one starter pair.');
+  const mode = tokenListMode(options['token-list'] ?? 'fixed');
   const root = path.resolve(import.meta.dirname, '../../..');
   const page = path.join(root, 'apps/approval-page/test/e2e');
   const tools = ['.local/share/solana/install/active_release/bin', '.cargo/bin'].map((d) => path.join(os.homedir(), d));
   const run = (command, args) => {
     const { status: code, error } = spawnSync(command, args, {
-      stdio: options.json ? 'ignore' : 'inherit', env: { ...process.env, PATH: [...tools, process.env.PATH].join(path.delimiter) },
+      stdio: options.json ? 'ignore' : 'inherit',
+      env: { ...process.env, VAULT_DEMO_PAIRS: selection, VAULT_DEMO_MODE: mode, PATH: [...tools, process.env.PATH].join(path.delimiter) },
     });
     if (error || code !== 0) throw new Error('the local demo failed. It needs the Solana tools, Rust and a browser: see packages/kit/README.md');
   };
@@ -722,7 +748,7 @@ const COMMANDS = {
   close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
   'sweep-stray': [strays, ['setup', 'rpc', 'key-file'], ['confirm-sweep']],
   'sweep-in': [sweepIn, ['setup', 'rpc', 'key-file']],
-  demo: [demo, []],
+  demo: [demo, ['starter-pairs', 'token-list']],
 };
 
 const [name, ...args] = process.argv.slice(2);

@@ -546,7 +546,7 @@ function checkVaultState(w, vr, before, after) {
   if (acc.lamports() < w.vaultRent) fail('(e)', `vault ${vr.id} holds ${acc.lamports()}, below its rent ${w.vaultRent}`);
   const v = after.vaults.get(vr.id);
   const p = before.vaults.get(vr.id);
-  // (d) settings never change after open; the passkey and destination never change after confirmation.
+  // (d) this generator creates fixed-list vaults. Their settings never change after open; the passkey and destination never change after confirmation.
   if (frozenAtOpen(v) !== vr.frozenOpen) fail('(d)', `vault ${vr.id}'s settings changed after open`);
   if (v.creatorConfirmed) {
     vr.frozenConfirm ??= frozenAtConfirm(v);

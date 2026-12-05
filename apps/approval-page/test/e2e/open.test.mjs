@@ -1162,7 +1162,7 @@ test('the approval page: before a vault is on it takes no action, and afterwards
   const overview = await textOf(page, '#overview');
   assert.ok(overview.includes(`Refund key (public address): ${on.s.refundKey}. ${REFUND_KEY}`), overview);
   assert.ok(overview.includes(`Source wallet: ${on.wallet.address}.`), overview);
-  assert.match(overview, /Settings can never change; approved proposals must be carried out within 2 minutes/);
+  assert.match(overview, /The spending caps and payout wallet are fixed\. Approved proposals must be carried out within 2 minutes/);
   assert.doesNotMatch(overview, /backup|recovery|delay|cancel|pending settings|days|Destination 1/i);
   // Links to recovery and settings actions are for the older vault type, before or after the vault is on.
   for (const o of [off, on]) {
