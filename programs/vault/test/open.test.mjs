@@ -12,6 +12,7 @@ import {
   DAY, E, Env, ORIGIN, PROGRAM_ID, RECIPIENT, T0, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newPasskey, newSetup, openIx, openedVault, propose,
   sendOpen, swapIxs, systemTransfer,
 } from './harness.mjs';
+import { lookupTable, walletProof } from './wallet-opening.mjs';
 import { ADD_DESTINATION, ADD_PASSKEY, OLD, REMOVED_KINDS, REMOVED_PROPOSAL_KIND, REMOVED_TAGS, changeData, everyRemoved } from './removed.mjs';
 
 const I = V.instructions;
@@ -894,9 +895,9 @@ test('before confirmation nothing can leave', async () => {
   const strayBefore = strayState();
   const before = stateOf(ctx);
   const tried = new Set();
-  const attempt = async (ixs, signers, code) => {
+  const attempt = async (ixs, signers, code, options) => {
     for (const ix of ixs) if (ix.programAddress === PROGRAM_ID) tried.add(ix.data[0]);
-    if (code) await env.fails(ixs, signers, code);
+    if (code) await env.fails(ixs, signers, code, options);
     else await env.ok(ixs, signers);
     assert.deepEqual(stateOf(ctx), before, `tags ${ixs.map((ix) => ix.data[0])}`);
   };
@@ -948,6 +949,10 @@ test('before confirmation nothing can leave', async () => {
     await attempt(act.confirmCreator(ctx, { creator: ctx.refundKey.address }), [], 'ClientDataRejected');
     await attempt(oldRejectIxs(ctx), [], 'InvalidInstruction');
   }
+  const walletIxs = walletProof(ctx);
+  await attempt(walletIxs, [ctx.creator], 'AccountInUse', { tables: await lookupTable(env, walletIxs) });
+  await attempt([I.addToken({ ...base, mint: token, approval: { signer: 0, expiresAt: env.now() + 60,
+    clientDataJSON: V.utf8('{}') } })], [], 'BadConfig');
   // Every instruction was tried, with every removed number, except the one that may move SOL.
   const all = [...Object.values(V.TAG), ...REMOVED_TAGS].filter((tag) => tag !== V.TAG.sweepIn);
   assert.deepEqual([...tried].sort((a, b) => a - b), all.sort((a, b) => a - b));

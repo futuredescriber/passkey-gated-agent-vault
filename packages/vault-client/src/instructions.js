@@ -9,7 +9,7 @@ import {
   setupVaultAddress, sleeveAddress,
 } from './addresses.js';
 import { addressBytes, concat, equalBytes, i64, readI64, readU64, sha256, toAddress, u16, u64, u8, utf8 } from './bytes.js';
-import { AGENT_FEE_CAP, HELPER_REFUND_CAP, MIN_AGENT_FEE, TAG } from './layout.js';
+import { AGENT_FEE_CAP, HELPER_REFUND_CAP, MIN_AGENT_FEE, MAX_WALLET_STARTER_TOKENS, X, TAG } from './layout.js';
 
 const ro = (address) => ({ address, signer: false, writable: false });
 const rw = (address) => ({ address, signer: false, writable: true });
@@ -185,6 +185,27 @@ export function open({ programId, helper, cyclesRecipient, creator, helperRefund
     ],
     u8(TAG.open), addressBytes(creator), u64(helperRefund), setup,
   );
+}
+
+/** Open and fund directly. helper and cyclesRecipient are deployment pins. */
+export function walletOpen({ programId, wallet, helper, cyclesRecipient, setup, amount, passkey, approval }, { check = true } = {}) {
+  const { proposer, recovery, sleeves, passkeys } = decodeConfig(setup.subarray(0, -SETUP_TAIL_LEN));
+  const [vault] = setupVaultAddress(programId, setup);
+  const [sleeve] = sleeveAddress(programId, vault, 0);
+  if (check) {
+    decodeSetup(setup);
+    if (!helper || !cyclesRecipient || helper === cyclesRecipient ||
+        [helper, cyclesRecipient].some(role => role === recovery || role === proposer)) throw new Error('invalid deployment roles');
+    if ([SYSTEM_PROGRAM, intakeAddress(programId, setup)[0], vault, sleeve, recovery, proposer, helper, cyclesRecipient].includes(wallet))
+      throw new Error('invalid funding wallet');
+    if (amount < X || amount > 0xffffffffffffffffn) throw new Error('funding amount outside opening limits');
+    if (!slotMatches(passkeys[0], passkey)) throw new Error('passkey differs from setup');
+    if (sleeves[0].tokens.length > MAX_WALLET_STARTER_TOKENS) throw new Error('wallet opening permits at most five starter tokens');
+  }
+  return ix(programId, [
+    signer(wallet, true), rw(vault), ro(sleeve), rw(associatedTokenAddress(sleeve, WSOL_MINT)), ro(WSOL_MINT),
+    rw(proposer), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM), rw(cyclesRecipient), ro(INSTRUCTIONS_SYSVAR),
+  ], u8(TAG.walletOpen), u64(amount), u16(setup.length), setup, i64(approval.expiresAt), passkeyWire(passkey), approval.clientDataJSON);
 }
 
 /** `sweep_in` (anyone): wraps everything at an opened vault's deposit address into the vault. */

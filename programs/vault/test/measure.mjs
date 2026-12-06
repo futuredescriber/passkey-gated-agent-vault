@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Env, PROGRAM_ID, PROGRAM_SO, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newSetup, openIx, openedVault, propose, swapIxs, systemTransfer } from './harness.mjs';
 
+import { sendWalletOpen } from './wallet-opening.mjs';
+
 const I = V.instructions;
 const rows = [];
 const add = (name, r, note = '') => {
@@ -43,6 +45,17 @@ for (const n of [1, V.MAX_TOKENS_PER_SLEEVE]) {
 }
 add(`open (${V.MAX_TOKENS_PER_SLEEVE} listed tokens, durable nonce, compute-unit price)`,
   await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; a compute-unit limit as well would not fit (open.test.mjs)');
+
+for (const count of [1, V.MAX_WALLET_STARTER_TOKENS]) {
+  let highest;
+  for (let i = 0; i < OPENS; i++) {
+    const tokens = await Promise.all(Array.from({ length: count }, async () => (await env.keypair(0)).address));
+    const result = await sendWalletOpen(await newSetup(env, { tokens }));
+    if (result.err) throw new Error(result.logs.join('\n'));
+    if (!highest || result.cu > highest.cu) highest = result;
+  }
+  add(`wallet_open (${count} listed, v0 lookup table)`, highest, openNote);
+}
 
 const opened = await openedVault(env);
 await env.ok([systemTransfer(env.payer.address, opened.intake, V.X)]);

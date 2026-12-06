@@ -175,7 +175,7 @@ pub fn intake_transfer_sol(
 }
 
 /// System `Transfer` (2). `signers` is empty when `from` signed the transaction itself.
-fn transfer_sol(from: &AccountView, to: &AccountView, lamports: u64, signers: &[Signer]) -> ProgramResult {
+pub fn transfer_sol(from: &AccountView, to: &AccountView, lamports: u64, signers: &[Signer]) -> ProgramResult {
     let mut data = [0u8; 12];
     data[0] = 2;
     data[4..12].copy_from_slice(&lamports.to_le_bytes());
@@ -196,7 +196,7 @@ pub fn create_wsol_account(
     wsol_mint: &AccountView,
     system_program: &AccountView,
     token_program: &AccountView,
-    seeds: &IntakeSeeds,
+    signers: &[Signer],
 ) -> ProgramResult {
     let (system, token) = (Address::new_from_array(SYSTEM_PROGRAM), Address::new_from_array(TOKEN_PROGRAM));
     let accounts = [
@@ -208,11 +208,10 @@ pub fn create_wsol_account(
         InstructionAccount::readonly(&token),
     ];
     let ix = InstructionView { program_id: &ATA_PROGRAM, data: &[1], accounts: &accounts };
-    let s = seeds.seeds();
     invoke_signed(
         &ix,
         &[intake, wsol_account, sleeve, wsol_mint, system_program, token_program],
-        &[Signer::from(&s)],
+        signers,
     )
 }
 

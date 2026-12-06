@@ -32,7 +32,7 @@ use crate::state::{load_vault, Passkey, Vault, VAULT_LEN, VAULT_TAG};
 use crate::token::{read_sleeve_account, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use crate::{pda, require, Key};
 use pinocchio::{
-    cpi::Seed,
+    cpi::{Seed, Signer},
     error::ProgramError,
     sysvars::{rent::Rent, Sysvar},
     AccountView, Address, ProgramResult,
@@ -122,6 +122,28 @@ pub fn enrol_starting_passkey(v: &mut Vault, mut passkey: Passkey) -> Result<boo
     Ok(true)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn initialize(program_id: &Address, v: &mut Vault, vault_key: Key, vault_bump: u8,
+    setup_hash: Key, config: &[u8], payer: Key, intake: Key,
+    agent: &AccountView, sleeve: &AccountView, creator: Key) -> ProgramResult {
+    v.tag = VAULT_TAG;
+    v.bump = vault_bump;
+    v.creator = payer;
+    v.config_hash = setup_hash;
+    apply_starting_config(program_id, &vault_key, v, config)?;
+    check_setup_shape(v)?;
+    require!(key(agent) == v.proposer, VaultError::WrongSetupAccount);
+    sleeve_authority(program_id, &vault_key, v, 0, sleeve)?;
+    // Zero is also the system program. The creator becomes a destination
+    // once confirmed, so it must not be one of the vault's own addresses,
+    // nor a key with another role.
+    let forbidden = [[0; 32], intake, vault_key, key(sleeve), v.recovery, v.proposer, HELPER, CYCLES_RECIPIENT];
+    require!(!forbidden.contains(&creator), VaultError::BadCreator);
+    v.opened = 1;
+    v.creator_wallet = creator;
+    Ok(())
+}
+
 /// `open` (helper): creates a setup's vault, paid for by its deposit address.
 ///
 /// The deposit address must hold at least `X`. It pays, in this order: the
@@ -178,26 +200,12 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     {
         let mut data = vault_acc.try_borrow_mut()?;
         let v = Vault::from_bytes_mut(&mut data)?;
-        v.tag = VAULT_TAG;
-        v.bump = vault_bump;
-        v.creator = key(intake);
-        v.config_hash = setup_hash;
-        apply_starting_config(program_id, &vault_key, v, config)?;
-        check_setup_shape(v)?;
-        require!(key(agent) == v.proposer, VaultError::WrongSetupAccount);
-        sleeve_authority(program_id, &vault_key, v, 0, sleeve)?;
-        // Zero is also the system program. The creator becomes a destination
-        // once confirmed, so it must not be one of the vault's own addresses,
-        // nor a key with another role.
-        let forbidden = [[0; 32], key(intake), vault_key, key(sleeve), v.recovery, v.proposer, HELPER, CYCLES_RECIPIENT];
-        require!(!forbidden.contains(&creator), VaultError::BadCreator);
-        v.opened = 1;
-        v.creator_wallet = creator;
+        initialize(program_id, v, vault_key, vault_bump, setup_hash, config, key(intake), key(intake), agent, sleeve, creator)?;
     }
 
     let intake_before = intake.lamports();
     let wsol_before = wsol_account.lamports();
-    create_wsol_account(intake, wsol_account, sleeve, wsol_mint, system, token_program, &intake_seeds)?;
+    create_wsol_account(intake, wsol_account, sleeve, wsol_mint, system, token_program, &[Signer::from(&intake_seeds.seeds())])?;
     // Limit what the associated-token program can charge the deposit address to
     // the token account's rent shortfall, and check that every lamport taken
     // landed in the wrapped-SOL account.
@@ -273,15 +281,98 @@ pub fn confirm_creator(program_id: &Address, accounts: &mut [AccountView], data:
     // (`settings.rs::lock`).
     require!(v.exiting == 0, VaultError::Exiting);
     require!(v.locked_down == 0, VaultError::LockedDown);
+    activate(program_id, &vault_key, &mut v, instructions, now, KIND_CONFIRM_CREATOR, expires_at, passkey, client_data)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn activate(program_id: &Address, vault_key: &Key, v: &mut Vault, instructions: &AccountView,
+    now: i64, kind: u8, expires_at: i64, passkey: Passkey, client_data: &[u8]) -> ProgramResult {
     let creator = v.creator_wallet;
     let mut payload = [0u8; 64];
     payload[..32].copy_from_slice(&v.config_hash);
     payload[32..].copy_from_slice(&creator);
-    verify_by(program_id, &vault_key, &mut v, instructions, now, KIND_CONFIRM_CREATOR, &passkey, expires_at, client_data, &payload)?;
-    require!(enrol_starting_passkey(&mut v, passkey)?, VaultError::WrongPasskey);
-    add_destination(&mut v, creator)?;
-    check_way_out(&v)?;
+    verify_by(program_id, vault_key, v, instructions, now, kind, &passkey, expires_at, client_data, &payload)?;
+    require!(enrol_starting_passkey(v, passkey)?, VaultError::WrongPasskey);
+    add_destination(v, creator)?;
+    check_way_out(v)?;
     v.creator_confirmed = 1;
     v.active = 1;
     Ok(())
+}
+
+/// Only the current opening, its preceding verification, and budget instructions.
+fn wallet_transaction(instructions: &AccountView) -> ProgramResult {
+    use pinocchio::sysvars::instructions::{Instructions, INSTRUCTIONS_ID};
+    const BUDGET: Address = solana_address::address!("ComputeBudget111111111111111111111111111111");
+    require!(instructions.address() == &INSTRUCTIONS_ID, VaultError::WrongProgramAccount);
+    let ixs = Instructions::try_from(instructions)?;
+    let current = ixs.load_current_index() as usize;
+    require!(current > 0, VaultError::BadPrecompile);
+    for index in 0..ixs.num_instructions() {
+        if index == current { continue; } // dispatcher already checked stack height and tag
+        let ix = ixs.load_instruction_at(index)?;
+        if index + 1 == current {
+            require!(ix.get_program_id().as_array() == &crate::webauthn::SECP256R1_PROGRAM, VaultError::BadPrecompile);
+        } else {
+            require!(ix.get_program_id() == &BUDGET, VaultError::InvalidInstruction);
+        }
+    }
+    Ok(())
+}
+
+/// Wallet (signer), vault, sleeve, wrapped ATA, native mint, agent, System,
+/// Token, ATA program, cycles recipient, instructions sysvar. The wallet
+/// spends exactly amount, including both rent shortfalls.
+pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    use crate::cpi::transfer_sol;
+    let [wallet, vault, sleeve, wsol, mint, agent, system, token, ata, recipient, instructions] = accounts else {
+        return Err(VaultError::WrongAccountCount.into());
+    };
+    require_signer(wallet)?;
+    for a in [&*wallet, &*vault, &*wsol, &*agent, &*recipient] { require_writable(a)?; }
+    require_key(recipient, &CYCLES_RECIPIENT)?;
+    require_key(mint, WSOL_MINT.as_array())?;
+    require_key(system, &SYSTEM_PROGRAM)?;
+    require_key(token, &TOKEN_PROGRAM)?;
+    require_key(ata, ATA_PROGRAM.as_array())?;
+    wallet_transaction(instructions)?;
+
+    let mut r = Reader::new(data);
+    let amount = r.u64()?;
+    require!(amount >= X, VaultError::DepositTooSmall);
+    let len = r.u16()? as usize;
+    let setup = r.take(len)?;
+    let (config, agent_fee) = read_setup(setup)?;
+    let (expiry, passkey, client_data) = read_activation(r.rest())?;
+    let hash = hashv(&[setup]).to_bytes();
+    let (vault_key, bump) = pda::find_vault_address(program_id, &hash);
+    require_key(vault, &vault_key)?;
+    require_not_created(vault)?;
+    let (intake, _) = pda::find_intake_address(program_id, &hash);
+    let rent = Rent::get()?;
+    let before = wallet.lamports();
+    let bump_bytes = [bump];
+    let seeds = [Seed::from(b"vault"), Seed::from(&hash), Seed::from(&bump_bytes)];
+    create_vault_account(wallet, &[], vault, program_id, VAULT_LEN, rent.try_minimum_balance(VAULT_LEN)?, &seeds)?;
+    {
+        let mut bytes = vault.try_borrow_mut()?;
+        let v = Vault::from_bytes_mut(&mut bytes)?;
+        initialize(program_id, v, vault_key, bump, hash, config, key(wallet), intake, agent, sleeve, key(wallet))?;
+        require!(v.sleeves[0].token_count <= 5, VaultError::ListFull);
+        activate(program_id, &vault_key, v, instructions, now()?, crate::message::KIND_WALLET_OPEN, expiry, passkey, client_data)?;
+    }
+    let ata_before = wsol.lamports();
+    let payer_before = wallet.lamports();
+    create_wsol_account(wallet, wsol, sleeve, mint, system, token, &[])?;
+    let charged = payer_before.checked_sub(wallet.lamports()).ok_or(VaultError::Overflow)?;
+    require!(charged <= rent.try_minimum_balance(TOKEN_ACCOUNT_LEN)?.saturating_sub(ata_before), VaultError::WrongProgramAccount);
+    require!(wsol.lamports().saturating_sub(ata_before) >= charged, VaultError::WrongProgramAccount);
+    check_wsol_account(wsol, &key(sleeve))?;
+    let costs = before.checked_sub(wallet.lamports()).and_then(|r| r.checked_add(agent_fee))
+        .and_then(|n| n.checked_add(CYCLES_CONTRIBUTION)).ok_or(VaultError::Overflow)?;
+    require!(amount > costs, VaultError::DepositTooSmall);
+    transfer_sol(wallet, agent, agent_fee, &[])?;
+    transfer_sol(wallet, recipient, CYCLES_CONTRIBUTION, &[])?;
+    transfer_sol(wallet, wsol, amount - costs, &[])?;
+    sync_native(token, wsol)
 }

@@ -11,6 +11,7 @@ export const MAX_DESTINATIONS = 1;
 export const MAX_SLEEVES = 1;
 export const MAX_TOKENS_PER_SLEEVE = 8;
 export const MAX_POSITIONS_PER_SLEEVE = 8;
+export const MAX_WALLET_STARTER_TOKENS = 5;
 export const MAX_ORIGIN_LEN = 96;
 /** A passkey as signed and sent in instructions (its stored form adds proven and enrolledSeq). */
 export const PASSKEY_WIRE_LEN = 162;
@@ -38,11 +39,11 @@ export const MIN_HELLO = 1_000_000n;
 // `activate`, `refund` and `reject_creator`).
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
-  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27, addToken: 28,
+  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29,
 };
 
 /** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9 or 12: they were removed. */
-export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, confirmCreator: 11, addToken: 13 };
+export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, confirmCreator: 11, addToken: 13, walletOpen: 14 };
 
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
 /** Never reuse kind 2: it was a move between sleeves, which was removed. */

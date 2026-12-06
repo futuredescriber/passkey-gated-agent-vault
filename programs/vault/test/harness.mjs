@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import * as kit from '@solana/kit';
 import { LiteSVM } from 'litesvm';
 import {
   address,
@@ -194,7 +195,7 @@ export class Env {
    * `createNonce`), the transaction uses that durable nonce instead of a
    * recent blockhash, so its first instruction advances the nonce.
    */
-  async send(ixs, signers = [], { feePayer = this.payer, nonce = null } = {}) {
+  async send(ixs, signers = [], { feePayer = this.payer, nonce = null, tables } = {}) {
     let lifetime = await this.lifetime();
     if (nonce) {
       lifetime = { ...lifetime, blockhash: this.nonceValue(nonce) };
@@ -206,7 +207,8 @@ export class Env {
       (m) => Object.freeze({ ...m, lifetimeConstraint: lifetime }),
       (m) => appendTransactionMessageInstructions(ixs.map(V.toKitInstruction), m),
     );
-    const tx = compileTransaction(msg);
+    const compress = kit['compressTransactionMessage' + 'UsingAddressLookupTables'];
+    const tx = compileTransaction(tables ? compress(msg, tables) : msg);
     // Sign with the given keys that the transaction needs (a test may drop a signer flag).
     const needed = new Set([feePayer.address, ...ixs.flatMap((ix) => ix.accounts.filter((a) => a.signer).map((a) => a.address))]);
     const keyPairs = [feePayer, ...signers]
