@@ -6,6 +6,28 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 
 The [verifiable setup roadmap](VERIFIABLE-SETUP.md) says what is built and what is planned for one-link setup.
 
+## Eight-token wallet opening
+
+At `3f01bb7`, a signed opening with eight starter mints took 924 bytes at the
+short test origin and 946 at the 43-byte canister origin. Chrome's extra field
+and two compute-budget instructions brought the canister case to 1,107 bytes.
+Each additional mint added two bytes. The local validator used 44,767 compute
+units for that opening. The funding wallet received the closing payout.
+
+| Check | Result |
+|---|---|
+| Rust host, `cargo test --release --features test-keys` | 38 passed |
+| LiteSVM, `npm test` | 251 passed. The fuzzer ran 10,000 steps and checked 23,560 vault states or flows. |
+| Local validator, `npm run test:validator -- --preload` | 5 passed |
+| Vault client, `npm test` | 26 passed |
+| Kit, `npm test` | 405 passed, including the eight-mint opening and release checks without a local build. |
+| `node measure-wallet.mjs` and `npm run measure` | 8 list sizes and 27 instruction measurements. At the short origin, eight starters used at most 62,259 compute units in 25 LiteSVM openings. |
+| Lean, `lake clean && lake build` | 19 jobs passed |
+| Lean placeholder scan and axiom check | Zero placeholders. Only the three allowed axioms. |
+
+Both shipped pages match their hash files. The page-copy check reports four
+stale files because each page still carries the earlier client.
+
 ## Local release and opening checks
 
 All three suites passed at `90fa642`.

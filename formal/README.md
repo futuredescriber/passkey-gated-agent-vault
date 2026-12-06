@@ -1,6 +1,6 @@
 # Lean 4 specification
 
-Lean 4.24.0 checks a hand-written model of the production sources at `02fbace`. The main result is that every beneficiary of a modeled withdrawal or outward sweep is the wallet named in an earlier kind-11 confirmation or the signer of an earlier kind-14 wallet opening. The helper can nominate a different creator, ask for any refund, submit executor actions, repeat requests or withhold them. To produce a payout it still needs a confirmation under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
+Lean 4.24.0 checks a hand-written model of the production sources at `3f01bb7`. The main result is that every beneficiary of a modeled withdrawal or outward sweep is the wallet named in an earlier kind-11 confirmation or the signer of an earlier kind-14 wallet opening. The helper can nominate a different creator, ask for any refund, submit executor actions, repeat requests or withhold them. To produce a payout it still needs a confirmation under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
 
 [Blueprint.lean](Blueprint.lean) certifies **45 public theorems** against independently written proposition types. Four are shared accounting or upgrade results, 21 concern the vault, seven the helper, 12 the fueler and one their adversarial composition. The count excludes private lemmas and the aggregate theorem itself.
 
@@ -60,38 +60,38 @@ The build and axiom check must exit 0. The scan must print nothing and exit 1. T
 
 Tags 8 and 26 set the exit target. Rust dispatches 26 to `close_to_source`, which selects the saved creator. Later sweeps check the exit address and token-account owner before the Token or System CPI. In the model, `exit_target` traces that address to its signed confirmation and `payout_to_confirmed_wallet` covers the actual beneficiaries. The local test build executes this sequence in LiteSVM. The certificate has no binary hash or compiler-refinement premise. Network fees lie outside the modeled transfers.
 
-## Source correspondence at `02fbace`
+## Source correspondence at `3f01bb7`
 
 Paths and line numbers are relative to the repository root. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
 
 | Check or operation | Production source | Lean specification or proof |
 |---|---|---|
-| Wire dispatch. The model assumes top-level execution. Rust checks stack height | `programs/vault/src/lib.rs:92` | `formal/Vault/Model.lean:170` |
-| 1 · record proposal | `programs/vault/src/ix/proposal.rs:39` | `formal/Vault/Model.lean:220` |
-| 2 · cancel proposal | `programs/vault/src/ix/proposal.rs:110` | `formal/Vault/Model.lean:225` |
-| 3 · approve | `programs/vault/src/ix/proposal.rs:128` | `formal/Vault/Model.lean:226` |
-| 4 · begin swap and require matching finish | `programs/vault/src/ix/swap.rs:68` | `formal/Vault/Model.lean:228` |
-| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:144` | `formal/Vault/Model.lean:206` |
-| 7 · withdraw | `programs/vault/src/ix/transfer.rs:27` | `formal/Vault/Model.lean:235` |
-| 8 · start or switch exit | `programs/vault/src/ix/exit.rs:35` | `formal/Vault/Model.lean:237` |
-| 11 · sweep tokens or close account | `programs/vault/src/ix/exit.rs:94` | `formal/Vault/Model.lean:241` |
-| 12 · sweep sleeve SOL and vault excess | `programs/vault/src/ix/exit.rs:140` | `formal/Vault/Model.lean:242` |
-| 13 · lock down | `programs/vault/src/ix/settings.rs:42` | `formal/Vault/Model.lean:246` |
-| 17 · wrap sleeve SOL | `programs/vault/src/ix/housekeeping.rs:21` | `formal/Vault/Model.lean:247` |
-| 21 · open and allocate intake | `programs/vault/src/ix/open.rs:164` | `formal/Vault/Model.lean:296` |
-| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:238` | `formal/Vault/Model.lean:248` |
-| 24 · confirm creator | `programs/vault/src/ix/open.rs:270` | `formal/Vault/Model.lean:218` |
-| 26 · close to source | `programs/vault/src/ix/exit.rs:66` | `formal/Vault/Model.lean:239` |
-| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:47` | `formal/Vault/Model.lean:243` |
-| 28 · enroll a mint | `programs/vault/src/ix/settings.rs:20`, `programs/vault/src/config.rs:154` | `formal/Vault/Model.lean:216`, `formal/Vault/Safety.lean:206` |
-| 29 · wallet opening, funding and immediate activation | `programs/vault/src/ix/open.rs:326`, `programs/vault/src/ix/open.rs:288` | `formal/Vault/Model.lean:213`, `formal/Vault/Safety.lean:189` |
-| Setup commitment, role exclusions and fee limits | `programs/vault/src/ix/open.rs:60`, `programs/vault/src/config.rs:194`, `programs/vault/src/limits.rs:107–115` | `formal/Vault/Model.lean:183` |
-| Counter and signature domain | `programs/vault/src/passkey.rs:71` | `formal/Vault/Model.lean:130` |
-| Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/src/state.rs:167` | `formal/Vault/Model.lean:54` |
+| Wire dispatch. The model assumes top-level execution. Rust checks stack height | `programs/vault/src/lib.rs:92` | `formal/Vault/Model.lean:171` |
+| 1 · record proposal | `programs/vault/src/ix/proposal.rs:39` | `formal/Vault/Model.lean:225` |
+| 2 · cancel proposal | `programs/vault/src/ix/proposal.rs:110` | `formal/Vault/Model.lean:230` |
+| 3 · approve | `programs/vault/src/ix/proposal.rs:128` | `formal/Vault/Model.lean:231` |
+| 4 · begin swap and require matching finish | `programs/vault/src/ix/swap.rs:68` | `formal/Vault/Model.lean:233` |
+| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:144` | `formal/Vault/Model.lean:207` |
+| 7 · withdraw | `programs/vault/src/ix/transfer.rs:27` | `formal/Vault/Model.lean:240` |
+| 8 · start or switch exit | `programs/vault/src/ix/exit.rs:35` | `formal/Vault/Model.lean:242` |
+| 11 · sweep tokens or close account | `programs/vault/src/ix/exit.rs:94` | `formal/Vault/Model.lean:246` |
+| 12 · sweep sleeve SOL and vault excess | `programs/vault/src/ix/exit.rs:140` | `formal/Vault/Model.lean:247` |
+| 13 · lock down | `programs/vault/src/ix/settings.rs:42` | `formal/Vault/Model.lean:251` |
+| 17 · wrap sleeve SOL | `programs/vault/src/ix/housekeeping.rs:21` | `formal/Vault/Model.lean:252` |
+| 21 · open and allocate intake | `programs/vault/src/ix/open.rs:164` | `formal/Vault/Model.lean:301` |
+| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:238` | `formal/Vault/Model.lean:253` |
+| 24 · confirm creator | `programs/vault/src/ix/open.rs:270` | `formal/Vault/Model.lean:223` |
+| 26 · close to source | `programs/vault/src/ix/exit.rs:66` | `formal/Vault/Model.lean:244` |
+| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:47` | `formal/Vault/Model.lean:248` |
+| 28 · check and enroll a new mint | `programs/vault/src/ix/settings.rs:20`, `programs/vault/src/config.rs:154` | `formal/Vault/Model.lean:221`, `formal/Vault/Safety.lean:206` |
+| 29 · restore the setup from the starter mint accounts and check each mint before funding | `programs/vault/src/ix/open.rs:343`, `programs/vault/src/token.rs:71` | `formal/Vault/Model.lean:217`, `formal/Vault/Safety.lean:189` |
+| Setup commitment, role exclusions and fee limits | `programs/vault/src/ix/open.rs:60`, `programs/vault/src/config.rs:194`, `programs/vault/src/limits.rs:107–115` | `formal/Vault/Model.lean:184` |
+| Counter and signature domain | `programs/vault/src/passkey.rs:71` | `formal/Vault/Model.lean:131` |
+| Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/src/state.rs:167` | `formal/Vault/Model.lean:55` |
 | Post-open configuration and credential | `programs/vault/src/ix/open.rs:113` | `formal/Vault/Safety.lean:263` |
-| Precompile evidence and kind-11 or kind-14 binding | `programs/vault/src/ix/open.rs:294` | `formal/Vault/Safety.lean:6` |
-| First following vault instruction | `programs/vault/src/ix/swap.rs:36` | `formal/Vault/Model.lean:228` |
-| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88` | `formal/Vault/Model.lean:287` |
+| Kind 14 takes the key from the precompile and the origin from clientDataJSON. Kinds 11 and 14 check the signed wallet and committed credential. | `programs/vault/src/ix/open.rs:313`, `programs/vault/src/ix/open.rs:365`, `programs/vault/src/ix/open.rs:294` | `formal/Vault/Safety.lean:6` |
+| First following vault instruction | `programs/vault/src/ix/swap.rs:36` | `formal/Vault/Model.lean:233` |
+| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88` | `formal/Vault/Model.lean:292` |
 | Signed creator and starting credential under arbitrary submission | `programs/vault/src/ix/open.rs:294-295` | `formal/Composition/Helper.lean:23` |
 | One decoded receipt | `canisters/helper/src/witness.rs:92` | `formal/Helper/Policy.lean:28` |
 | Balance consistency and checked opening costs | `canisters/helper/src/witness.rs:234` | `formal/Helper/Policy.lean:68` |
