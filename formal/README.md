@@ -1,6 +1,6 @@
 # Lean 4 specification
 
-Lean 4.24.0 checks a hand-written model of the production sources at `dd7b02d`. The main result is that every beneficiary of a modeled withdrawal or outward sweep is the wallet named in an earlier kind-11 confirmation or the signer of an earlier kind-14 wallet opening. The helper can nominate a different creator, ask for any refund, submit executor actions, repeat requests or withhold them. To produce a payout it still needs a confirmation under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
+Lean 4.24.0 checks a hand-written model of the production sources at `02fbace`. The main result is that every beneficiary of a modeled withdrawal or outward sweep is the wallet named in an earlier kind-11 confirmation or the signer of an earlier kind-14 wallet opening. The helper can nominate a different creator, ask for any refund, submit executor actions, repeat requests or withhold them. To produce a payout it still needs a confirmation under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
 
 [Blueprint.lean](Blueprint.lean) certifies **45 public theorems** against independently written proposition types. Four are shared accounting or upgrade results, 21 concern the vault, seven the helper, 12 the fueler and one their adversarial composition. The count excludes private lemmas and the aggregate theorem itself.
 
@@ -60,7 +60,7 @@ The build and axiom check must exit 0. The scan must print nothing and exit 1. T
 
 Tags 8 and 26 set the exit target. Rust dispatches 26 to `close_to_source`, which selects the saved creator. Later sweeps check the exit address and token-account owner before the Token or System CPI. In the model, `exit_target` traces that address to its signed confirmation and `payout_to_confirmed_wallet` covers the actual beneficiaries. The local test build executes this sequence in LiteSVM. The certificate has no binary hash or compiler-refinement premise. Network fees lie outside the modeled transfers.
 
-## Source correspondence at `dd7b02d`
+## Source correspondence at `02fbace`
 
 Paths and line numbers are relative to the repository root. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
 

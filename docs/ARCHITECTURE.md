@@ -327,13 +327,15 @@ upgraded.
   a mint directly. The setup commits to the selected mint addresses. Changes in a
   directory would require fresh owner approval to add a mint to an existing vault.
   The bundled local demo choices work without any directory or market-cap feed.
-- **Adapters for other traders.** None exist yet.
+- **Adapters for other traders.** None exist yet. The first planned one is a
+  Hermes plugin, listed in the Hermes plugin catalog, that prepares setup
+  invitations and proposes and executes approved trades.
 - **Independently verifiable setup.** One-link invitations, a release bundle
-  that anyone can check, a kit check of the exact opening transaction, and
-  possibly an opening signed by the owner's wallet instead of the helper.
-  [Proposed design and milestones](VERIFIABLE-SETUP.md)
-- **Implementation verification and review.** Lean 4 checks 41 model-level
-  theorems, including payout and qualifying-deposit rules. Rust-to-model
+  that anyone can check, and a kit check of the exact wallet-opening
+  transaction. [Proposed design and milestones](VERIFIABLE-SETUP.md)
+- **Implementation verification and review.** Lean 4 checks 45 model-level
+  theorems, including payout rules for both openings, token additions and
+  qualifying-deposit rules. Rust-to-model
   correspondence remains unproved, and an independent human audit is still
   open. RPC accuracy, the owner's control of the deposit signer and helper
   availability remain assumptions. [Model and proof scope](../formal/README.md)

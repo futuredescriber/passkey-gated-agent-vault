@@ -10,23 +10,23 @@ Hermes plugin, release bundle and verifier are not.
 
 ## Wallet-funded opening
 
-Program and client revision `dd7b02d` adds wallet opening (tag 29, passkey
+Program and client revision `02fbace` adds wallet opening (tag 29, passkey
 kind 14) alongside the receipt path. The wallet signs the opening and
 funds exactly the chosen amount. The passkey confirms the setup and that
 signer in the same transaction. The kit and both pages still use receipts.
 See the [roadmap](VERIFIABLE-SETUP.md) for the remaining release work.
 
-| Check at `dd7b02d` unless noted | Result |
+| Check at `02fbace` unless noted | Result |
 |---|---|
 | Rust host, release with test keys | 38 passed |
 | Test SBF builds | Vault and route-test program built successfully |
 | LiteSVM, `npm test` | 251 passed, including three wallet-opening tests. The default fuzzer ran 10,000 steps, checked 23,415 vault states or flows, and accepted and refused all 18 instruction tags. |
 | Focused LiteSVM and sizing | `node --test wallet-opening.test.mjs` passed all 3 cases. `FUZZ_STEPS=600 node fuzz.mjs` completed 1,492 checks with zero violations. `node measure-wallet.mjs` serialized all 8 starter counts, and `npm run measure` completed 27 measurements. |
-| Local validator with the program preloaded at genesis (`e6c614e`) | 4 passed. The new case creates and extends a lookup table, checks its contents, and opens a five-starter vault using the resolved table. |
+| Local validator with the program preloaded at genesis (`7247017`) | 4 passed. The new case creates and extends a lookup table, checks its contents, and opens a five-starter vault using the resolved table. |
 | Client, kit, helper unit, approval-page unit | 26, 400, 37 and 51 passed respectively |
-| Script helper on a local validator (`d9c61f3`) | All 25 passed in one 39-minute run with `npm run test:e2e`. The first full run passed 23. The forwarding case timed out and the parked-item fixture injected its fault during admission. Both passed on a focused rerun after the fixture waited for durable queuing. |
+| Script helper on a local validator (`5dc0f07`) | All 25 passed in one 39-minute run with `npm run test:e2e`. The first full run passed 23. The forwarding case timed out and the parked-item fixture injected its fault during admission. Both passed on a focused rerun after the fixture waited for durable queuing. |
 | Phone enrollment, Chromium virtual authenticator | 1 passed |
-| Approval-page Chromium and local-validator end-to-end (`e6c614e`) | 73 passed. The expired-proposal fixture gives the proposal ten seconds to land and waits for on-chain expiry before checking the page. |
+| Approval-page Chromium and local-validator end-to-end (`7247017`) | 73 passed. The expired-proposal fixture gives the proposal ten seconds to land and waits for on-chain expiry before checking the page. |
 | Page copy and hash check | Both shipped directories matched their source copies and hash files |
 
 The refusal tests checked account balances, account creation and the signer's
@@ -80,7 +80,7 @@ the real-device devnet run remain pending for these changes.
 
 ## Lean 4 specification
 
-At proof revision `9f4aa4d`, Lean 4.24.0 checked **45 public theorems** in `Blueprint.certified` against the hand-written model frozen at program revision `dd7b02d`. A funded wallet-opening witness enrolls a mint and closes to the signer. The payout theorem covers arbitrary histories through either opening. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
+At proof revision `5effbe0`, Lean 4.24.0 checked **45 public theorems** in `Blueprint.certified` against the hand-written model frozen at program revision `02fbace`. A funded wallet-opening witness enrolls a mint and closes to the signer. The payout theorem covers arbitrary histories through either opening. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
 
 The payout proof assumes authentic passkey evidence for the committed setup. Receipt uniqueness assumes a consistent finalized history and a nondecreasing unopened intake. The fueler landing bound assumes final failures and single-use nonces. The proofs cover model transitions and arithmetic. They do not verify the Rust-to-model translation, compilers, Solana runtime or CPIs, IC execution, RPCs, cryptography or browser UI. The prototype remains unaudited.
 
@@ -304,7 +304,7 @@ separately.
 
 ### Measurements
 
-Wallet opening at `dd7b02d`. The wallet signed as fee payer. The table covered all ten nonsigner addresses. The assertion used `https://vault.example` with the harness's short client data and no compute-budget instructions. LiteSVM maxima are over 25 random setups for each executable row.
+Wallet opening at `02fbace`. The wallet signed as fee payer. The table covered all ten nonsigner addresses. The assertion used `https://vault.example` with the harness's short client data and no compute-budget instructions. LiteSVM maxima are over 25 random setups for each executable row.
 
 | Starter tokens | Signed legacy bytes | Signed v0 + ALT bytes | Highest CU |
 |---:|---:|---:|---:|
@@ -317,7 +317,7 @@ Wallet opening at `dd7b02d`. The wallet signed as fee payer. The table covered a
 | 7 | 1,568 | 1,294 | Exceeds packet limit |
 | 8 | 1,600 | 1,326 | Exceeds packet limit |
 
-The five-starter transaction on the local validator used 39,488 CU at `e6c614e` (one setup). The test binary measured 90,488 bytes. The vault still occupies 2,272 bytes. Additional assertion bytes or incomplete table coverage can make even a permitted starter count too large. See [the program README](../programs/vault/README.md#opening-directly-from-a-wallet) for the client check.
+The five-starter transaction on the local validator used 39,488 CU at `7247017` (one setup). The test binary measured 90,488 bytes. The vault still occupies 2,272 bytes. Additional assertion bytes or incomplete table coverage can make even a permitted starter count too large. See [the program README](../programs/vault/README.md#opening-directly-from-a-wallet) for the client check.
 
 **Historical receipt-path measurements**
 
