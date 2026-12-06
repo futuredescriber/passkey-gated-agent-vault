@@ -15,6 +15,7 @@ import { renderUnicodeCompact } from '../../../apps/approval-page/setup/qr.js';
 import * as V from '../../vault-client/src/index.js';
 import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
+import { verifyRelease } from '../src/release.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
@@ -28,6 +29,8 @@ import { privateDir, readPrivate, writeBoth, writeNew } from '../src/store.js';
 const USAGE = `Usage: agent-vault <command> [options]
 
   agent-key   make the agent's key and show its public key
+  verify-release  check the pinned manifest, program, upgrade authority and pages
+                --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
@@ -739,7 +742,24 @@ function demo(options) {
 
 const NETWORK_FLAGS = ['program-id', 'helper', 'cycles-recipient', 'network', 'rpc'];
 const HELPER_FLAGS = ['helper-url', 'helper-canister', 'helper-network', 'deposit-signature', 'open-signature'];
+const RELEASE_FLAGS = ['manifest', 'fingerprint', 'page-url', 'rpc'];
+const jsonFile = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+async function releaseCommand(options) {
+  const url = required(options, 'rpc');
+  const rpc = createRpc(url);
+  const manifest = jsonFile(required(options, 'manifest'));
+  const fingerprint = required(options, 'fingerprint');
+  const report = await verifyRelease({ manifest, fingerprint, url, rpc, pageUrl: options['page-url'] });
+  if (report.checks.some(c => c.status === 'failed')) process.exitCode = 1;
+  return { ...report, text: r => [
+    `RPC ${r.rpc}  Slot ${r.slot ?? 'unavailable'}  Time ${r.time}`,
+    ...r.checks.map(c => `${c.name} ${c.status} — ${c.reason}`),
+  ].join('\n') };
+}
+
 const COMMANDS = {
+  'verify-release': [releaseCommand, RELEASE_FLAGS],
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],
