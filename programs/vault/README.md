@@ -349,8 +349,8 @@ address until `confirm_creator`, which then always fails. That vault can
 never be turned on, and its money is stuck. Only the kit's setup rules
 (`packages/kit`) prevent such a setup. This is an accepted limit.
 
-The builders are `open`, `sweepIn`, `confirmCreator`, `closeToSource` and
-`sweepStray` in the client's `instructions`. `open` fits in one transaction even with eight
+The builders are `open`, `sweepIn`, `confirmCreator`, `closeToSource`,
+`sweepStray` and `addToken` in the client's `instructions`. `open` fits in one transaction even with eight
 listed tokens (sizes in REVIEW_GUIDE.md).
 
 ## Using the program

@@ -2,7 +2,7 @@
 
 This program is meant to be locked (its upgrade authority removed) once
 reviewed. It is
-small on purpose: about 2,000 lines of Rust without comments or blank lines,
+small on purpose: about 2,300 lines of Rust without comments or blank lines,
 one account type, no framework macros, and every account an instruction
 takes is checked in the instruction's own handler. Please try to break it.
 Two separate AI reviews have been through the older code once, and some
@@ -228,7 +228,7 @@ deployment that reuses a program id across networks, reopens the replay.
 
 | Pending thing | Passkey | Refund key | Proposer | Anyone |
 |---|---|---|---|---|
-| Deposit before opening | no (not enrolled yet) | no | no | helper only (`open`, once deposit `>= X`) |
+| Deposit before opening | no for receipt deposits (`wallet_open`, tag 29, takes the funding wallet and passkey directly without using the deposit address) | no | no | helper only (`open`, once deposit `>= X`) |
 | Unconfirmed vault | the setup's passkey (`confirm_creator` enrols it and activates the vault; there is no reject) | no | no | no |
 | Confirmed vault | `exit` to the creator at once | `close_to_source` at once (the creator can too); nothing can cancel it | no | no |
 | Proposal | via lock down, and `exit` clears it | via `close_to_source` | yes (`cancel_proposal`) | it expires |
@@ -342,10 +342,10 @@ durable-nonce rows include the advance instruction, which comes first.
 
 | `open` | Bytes |
 |---|---|
-| 1 listed token, recent blockhash | 853 |
-| 1 listed token, durable nonce | 927 |
-| 8 listed tokens, recent blockhash | 1,077 |
-| 8 listed tokens, durable nonce | 1,151 |
+| 1 listed token, recent blockhash | 886 |
+| 1 listed token, durable nonce | 960 |
+| 8 listed tokens, recent blockhash | 1,110 |
+| 8 listed tokens, durable nonce | 1,184 |
 | 8 listed tokens, durable nonce, compute-unit price | 1,228 |
 
 The cycles recipient, `open`'s 11th account, added 33 bytes to every row.
@@ -429,7 +429,7 @@ risk, use the second, which asks for the same work in the words of what it
 is: a pre-deployment correctness review of this project's own program.
 
 > You are reviewing a Solana program meant to be locked (no upgrade authority)
-> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, about 2,000 lines).
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, about 2,300 lines).
 > Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/`.
 > Your goal is to find any way to move funds anywhere other than an enrolled
 > destination or the input of an approved swap; to approve or execute
@@ -446,7 +446,7 @@ is: a pre-deployment correctness review of this project's own program.
 > may write new ones (README.md says how to run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, about 2,000 lines), before we lock it
+> `programs/vault/` (Rust, Pinocchio, about 2,300 lines), before we lock it
 > (remove its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven guarantees it must
 > uphold (destinations, approval, swap bounds, no reuse, caps, exit,
 > locked). Read the guide, then all of `programs/vault/src/`. For each

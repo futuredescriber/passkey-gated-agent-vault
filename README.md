@@ -51,26 +51,24 @@ the tests below, which is not proof):
   sign, which wallet they confirm, or the deposit address. The program never
   sees the browser's screen, and the kit, page and helper believe their RPCs.
 
-**Historical baseline tests** (local runs on 2026-12-02 on `79f328a`; details in
+**Latest recorded local test runs** (details and per-run caveats in
 [Status](docs/STATUS.md)):
 
-| Layer | Passed |
-|---|---|
-| Program: Rust unit tests | 38 |
-| Program: instruction tests in LiteSVM, including the fuzzer's tests | 246 |
-| Program: seeded stateful fuzzer, default seed | 10,000 steps, 23,434 vault checks, 0 broken invariants |
-| Client, kit and script helper unit tests | 25, 389 and 35 |
-| Internet Computer helper: host tests, and PocketIC | 13 + 17, and 17 (0 `ic-cdk` panics or timer warnings) |
-| Fueler prototype: host tests, PocketIC, and transaction vectors in LiteSVM | 25, 40 and 6 |
-| Pages: unit tests, and end-to-end in headless Chromium with a local validator | 172, and 72 |
+| Layer | Passed | Recorded on |
+|---|---|---|
+| Program: Rust unit tests | 38 | working tree of `8bd0ca1` (merged at `f1d4192`) |
+| Program: instruction tests in LiteSVM and build tests | 252 | working tree of `8bd0ca1` (merged at `f1d4192`) |
+| Program: seeded stateful fuzzer, default seed 388818 | 10,000 steps, 22,961 vault checks, 0 broken invariants | `0205c7b`–`135dd0b` |
+| Program: local validator (preloaded) | 5 (simulated owner terminal) | working tree of `8bd0ca1` (merged at `f1d4192`) |
+| Client, kit and script helper unit tests | 26, 415 (simulated terminal; 402 native / 13 sandbox-blocked), and 37 | `8bd0ca1` (client/kit), `0205c7b`–`135dd0b` (helper) |
+| Internet Computer helper (Policy 1): host tests, and PocketIC (SOL RPC v1.4.0 mock) | 10 + 6, and 8 (0 panics or timer warnings) | `943fd3f` |
+| Fueler prototype: host tests, PocketIC, and transaction vectors in LiteSVM | 25, 40 and 6 | `79f328a` |
+| Pages: unit tests + copy/hash check, and Chromium/local-validator E2E | 51, and 73 | `8bd0ca1` (unit; Chromium blocked by sandbox), `7247017` (E2E) |
+| Script helper: end-to-end on a local validator | 25 of 25 | `5dc0f07` |
 
-For the receipt-based helper and client verification results, see [Status](docs/STATUS.md#policy-1-verification). Suites omitted from the earlier release-hygiene run included the local-validator tests,
-the script helper's end-to-end suite (last run in full, 25 of 25, on
-`b1bfb30`, before later helper and kit fixes) and the mainnet-fork tests.
-[Status](docs/STATUS.md) has their last results and everything not yet
-tested.
+For the receipt-based helper and client verification results, see [Status](docs/STATUS.md#policy-1-verification). The script helper's end-to-end suite was last run in full (25 of 25) on `5dc0f07`; browser end-to-end tests were blocked by the sandbox on the `8bd0ca1` working tree and last passed (73 of 73) on `7247017`. [Status](docs/STATUS.md) has the mainnet-fork tests' last results and everything not yet tested.
 
-A machine-checked Lean 4 specification models the vault, receipt helper and fueler at `943fd3f`. Its payout proof covers an adversarial helper and its concrete trace reaches confirmation, swap settlement, withdrawal and close. The proofs apply to the model. Compilers, Solana runtime and CPIs, RPCs and browser UI are outside their scope. This prototype remains unaudited. [Specification and trust boundaries](formal/README.md)
+A machine-checked Lean 4 specification models the vault, receipt helper and fueler at `f1d4192` (`fa2fd62`), checking 45 public theorems covering both opening paths (receipt and direct wallet opening), mint enrollment, ATA rent shortfall bounds, receipt Policy 1, the fueler, and adversarial helper composition. Its payout proof covers an adversarial helper and its concrete trace reaches confirmation, swap settlement, withdrawal and close. The proofs apply to the model. Compilers, Solana runtime and CPIs, RPCs and browser UI are outside their scope. This prototype remains unaudited. [Specification and trust boundaries](formal/README.md)
 
 ## Read next
 
@@ -78,18 +76,20 @@ A machine-checked Lean 4 specification models the vault, receipt helper and fuel
   meant to go, and why it works this way.
 - **[Status](docs/STATUS.md):** what has been tested, known limits and what is
   next.
+- **[Verifiable setup](docs/VERIFIABLE-SETUP.md):** wallet-funded opening,
+  release manifests, opening checks and remaining milestones.
 - **[Cycles](docs/CYCLES.md):** measured canister size, documented Internet
   Computer cycle costs and helper funding options.
 - **[Security](SECURITY.md):** how to report a problem, and what is in scope.
 
 ## How it works
 
-- The helper opens the vault from a finalized deposit receipt. Policy 1 requires one ordinary signed transfer of at least 0.06 SOL into an intake that held less than 0.06 SOL. Other senders are not scanned. If smaller transfers together reach the threshold before a qualifying deposit, the funds are stranded.
-- The kit and setup page independently verify the finalized vault, its tag-21 opening and the earlier deposit. Keep both transaction signatures. The owner's passkey then confirms the source wallet.
+- **Receipt opening (helper):** The helper opens the vault from a finalized deposit receipt. Policy 1 requires one ordinary signed transfer of at least 0.06 SOL into an intake that held less than 0.06 SOL. Other senders are not scanned. If smaller transfers together reach the threshold before a qualifying deposit, the funds are stranded. The kit and setup page independently verify the finalized vault, its tag-21 opening and the earlier deposit. Keep both transaction signatures. The owner's passkey then confirms the source wallet.
+- **Direct wallet-signed opening (`wallet_open`, tag 29):** The funding wallet and owner's passkey can also open, fund and activate a wallet-mode vault in one transaction (supported by the program, client and kit; the phone/passkey pages still use the receipt path). The funding signer becomes the confirmed source wallet at opening.
 - That wallet (the source wallet) is then the only wallet that withdrawals
   and closing can pay. (At opening, the agent's fee money, the helper's
-  network-fee refund and a contribution towards running costs also leave,
-  and so do the inputs of approved trades.)
+  network-fee refund on receipt openings and a contribution towards running
+  costs also leave, and so do the inputs of approved trades.)
   There is no backup wallet and no refund: money sent before the vault is on
   can get stuck. A refund key, made by the kit, can only close a vault that
   is on, which pays the source wallet.
@@ -107,6 +107,8 @@ A machine-checked Lean 4 specification models the vault, receipt helper and fuel
 | `packages/helper-script` | The local script helper, and the end-to-end test |
 | `canisters/helper` | The Internet Computer helper canister (PocketIC-tested locally) |
 | `canisters/fueler` | A prototype canister that would sell SOL for cycles (tested locally only, not deployed, and not connected to vaults) |
+| `formal` | Machine-checked Lean 4 specification (45 public theorems) |
+| `scripts` | Repository leak gate and release-manifest helper |
 | `test-vectors` | Historical test cases for the first-sender rule that preceded Policy 1 |
 | `apps/approval-page` | The approval and setup pages |
 

@@ -17,7 +17,7 @@ trades and carries out the approved ones, but it cannot approve trades or
 withdraw. **The owner approves each trade with a passkey, and the program
 checks that approval itself.**
 
-A vault opens when the owner funds it. The kit and pages use an ordinary transfer and a helper receipt. The program and client also support a wallet-signed opening that funds and activates the vault in one transaction. Each vault has one passkey, one trading sleeve and one
+A vault opens when the owner funds it. The kit and pages support an ordinary transfer and a helper receipt, and the program, client and kit also support direct wallet-signed opening (`--opening-mode wallet`, `prepare-table`, `check-opening`, and tag-29 verification in `status`, `refund-key` and `close`) that funds and activates the vault in one transaction. The phone/passkey pages still use the receipt path. Each vault has one passkey, one trading sleeve and one
 payout wallet. Opening fixes the spending caps and token-list mode. Only an expandable vault permits later passkey-approved mint additions.
 **The funding wallet (the qualifying deposit signer or the direct opening signer) is the only wallet that
 withdrawals and closing can pay**, and only after the owner's passkey confirms
@@ -41,7 +41,7 @@ where this matters.
 | Part | What it does | What it cannot do |
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action | See who sent an earlier transfer |
-| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds the settings, saves the vault's refund key, shows the deposit address and checks the vault. `refund-key` shows that key, `close` uses it to close a confirmed vault, `sweep-stray` uses it to pay the fees of moving tokens sent to the vault's addresses, and `sweep-in` wraps later SOL deposits at the deposit address into a confirmed running vault | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
+| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds receipt or wallet-mode (`--opening-mode wallet`) settings, saves the vault's refund key, shows the deposit address and checks the vault. `verify-release` checks a release manifest, `prepare-table` creates a setup's lookup table and `check-opening` verifies a wallet-opening transaction before signing. `refund-key` shows that key, `close` uses it to close a confirmed vault, `sweep-stray` uses it to pay the fees of moving tokens sent to the vault's addresses, and `sweep-in` wraps later SOL deposits at the deposit address into a confirmed running vault | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Helper (script)** (`packages/helper-script`) | A local script that verifies the qualifying deposit and opens the vault. It only accepts requests from its own computer, and needs the private key for the helper address built into the program | Move money once a vault is open, or make any wallet a destination. It can report the wrong sender or refuse to open a vault |
 | **Helper (IC canister)** (`canisters/helper`) | Verifies one finalized legacy or v0 deposit using SOL RPC v1.4.0 with a two-of-three threshold. Signs an 11-account tag-21 opening for its compiled program and recipient using threshold Ed25519. Returns both receipt signatures | Sign arbitrary transactions or redirect the contribution from the cycles recipient |
 | **Fueler (IC canister prototype)** (`canisters/fueler`) | Controls a Solana "tip jar" address and sells the SOL there for cycles in a Dutch auction, then shares the cycles with other canisters. Tested locally only (PocketIC and LiteSVM, with mocked outside canisters); not deployed | Sign anything for vaults. Nothing connects vaults to it: `open` pays the cycles recipient fixed in the program's build, and whether that will be the Fueler's tip jar is undecided |
@@ -330,9 +330,11 @@ upgraded.
 - **Adapters for other traders.** None exist yet. The first planned one is a
   Hermes plugin, listed in the Hermes plugin catalog, that prepares setup
   invitations and proposes and executes approved trades.
-- **Independently verifiable setup.** One-link invitations, a release bundle
-  that anyone can check, and a kit check of the exact wallet-opening
-  transaction. [Proposed design and milestones](VERIFIABLE-SETUP.md)
+- **Independently verifiable setup.** One-link chat invitations, a Hermes plugin
+  that prepares them, wallet-signing handoff on real devices, a reproducible
+  build container and an independent agent verifier (Milestones 4–5). Local
+  release and opening checks are already built in the kit.
+  [Proposed design and milestones](VERIFIABLE-SETUP.md)
 - **Implementation verification and review.** Lean 4 checks 45 model-level
   theorems, including payout rules for both openings, token additions and
   qualifying-deposit rules. Rust-to-model

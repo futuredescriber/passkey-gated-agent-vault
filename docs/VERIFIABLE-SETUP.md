@@ -99,7 +99,7 @@ One local demo at the candidate pin, with throwaway keys and test funds. Some ro
 | Run | Expected observation | Today |
 | --- | --- | --- |
 | Valid opening and close | The wallet opening activates the vault, and closing pays the funding wallet. Show recipients and balance changes | `wallet-opening.test.mjs` |
-| Changed invitation | The owner's kit refuses a changed agent key, passkey or setting before the wallet is asked to sign | Milestone 3 |
+| Changed invitation | The owner's kit refuses a changed agent key, passkey or setting before the wallet is asked to sign | `packages/kit/test/opening.test.mjs`, `packages/kit/test/release.test.mjs` |
 | Proof for another wallet | A passkey proof made for one wallet, in a transaction signed by another, is refused by the program | `wallet-opening.test.mjs` |
 | Closing proceeds sent elsewhere | Sweeping a closed vault to any wallet but the funding wallet is refused, and nothing moves | `wallet-opening.test.mjs` |
 | The cited theorem | Its name, revision and assumptions, which parts of the run it covers, and where Rust correspondence still relies on review | `formal/README.md` |

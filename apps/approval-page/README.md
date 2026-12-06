@@ -42,6 +42,7 @@ authenticator against a local validator. See `REAL_DEVICE_CHECKLIST.md`.
   links), `setup-core.js` (links and enrolment codes), `opened.js` (the
   screens for opened vaults),
   `recover-key.js` (the public key behind a passkey signature),
+  `qr.js` (vendored `uqr` 0.1.2 QR encoder for displaying the intake address),
   `kit/` (below), plus identical copies of the shared files above.
 - `setup/kit/`: exact copies of the kit's `receipts.js`,
   `check.js`, `reads.js` and `setup-rules.js`, so the page and the kit apply
@@ -123,6 +124,7 @@ Approval page (`<origin>/#…`):
 | `approve` | `rpc`, `vault`, `seq` (proposal number), `fee` optional |
 | `withdraw` | `rpc`, `vault`, `mint`, `amount` (base units), `to`, `fee` optional |
 | `exit` | `rpc`, `vault`, `to` optional (only the source wallet), `fee` optional. Refused once an exit is in effect |
+| `addtoken` | `rpc`, `vault`, `mint`, `fee` optional (adds one trade mint to a confirmed expandable vault) |
 | `lockdown` | `rpc`, `vault`, `fee` optional |
 | `overview` | `rpc`, `vault`, `fee` optional (used to sweep after an exit) |
 

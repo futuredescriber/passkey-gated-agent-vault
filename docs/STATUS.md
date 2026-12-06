@@ -8,7 +8,7 @@ The [verifiable setup roadmap](VERIFIABLE-SETUP.md) says what is built and what 
 
 ## Opening preflight, release verification and table retries
 
-Results below use the working tree based on `8bd0ca1`. The opening checker quotes the exact v0 message, enforces a 500,000-lamport default network fee ceiling, and reports funding plus fee, rent and expected wrapped SOL. It reads the vault, wallet, wrapped account, clock, table and starter mints together. Table preparation saves the setup hash, candidate and signature before sending. Release generation checks page copies, hashes, deployment pins and checkout cleanliness. Local-validator fixtures carry an explicit label. Hosted verification checks both navigation routes at the pinned origin.
+Results below were recorded on the working tree based on `8bd0ca1`, which is now committed and merged to `main` at `f1d4192` (via `6938993` and `fa2fd62`). The opening checker quotes the exact v0 message, enforces a 500,000-lamport default network fee ceiling, and reports funding plus fee, rent and expected wrapped SOL. It reads the vault, wallet, wrapped account, clock, table and starter mints together. Table preparation saves the setup hash, candidate and signature before sending. Release generation checks page copies, hashes, deployment pins and checkout cleanliness. Local-validator fixtures carry an explicit label. Hosted verification checks both navigation routes at the pinned origin.
 
 The test SBF build measured 92,760 bytes. The current LiteSVM measurement runner wrote 27 rows. With the short origin, one- and eight-mint v0 openings measured 910 and 924 bytes. For eight mints the canister origin, Chrome field and two budget instructions measured 1,107 bytes. The short-origin legacy sizes were 1,215 bytes for one mint and 1,248 for two. [Measurements](../programs/vault/test/results/measurements.json)
 
@@ -145,7 +145,7 @@ the real-device devnet run remain pending for these changes.
 
 ## Lean 4 specification
 
-At proof revision `5effbe0`, Lean 4.24.0 checked **45 public theorems** in `Blueprint.certified` against the hand-written model frozen at program revision `02fbace`. A funded wallet-opening witness enrolls a mint and closes to the signer. The payout theorem covers arbitrary histories through either opening. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
+At proof revision `5effbe0`, Lean 4.24.0 checked **45 public theorems** in `Blueprint.certified` against the hand-written model frozen at program revision `02fbace`. Later revisions `3f01bb7`, `0205c7b` and `fa2fd62` (merged in `f1d4192`) extended the model with starter-mint and opening-mode guards and ATA rent shortfall bounds for both opening paths, still checking 45 public theorems (see the top section above for the latest run). A funded wallet-opening witness enrolls a mint and closes to the signer. The payout theorem covers arbitrary histories through either opening. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
 
 The payout proof assumes authentic passkey evidence for the committed setup. Receipt uniqueness assumes a consistent finalized history and a nondecreasing unopened intake. The fueler landing bound assumes final failures and single-use nonces. The proofs cover model transitions and arithmetic. They do not verify the Rust-to-model translation, compilers, Solana runtime or CPIs, IC execution, RPCs, cryptography or browser UI. The prototype remains unaudited.
 
@@ -654,7 +654,9 @@ At least:
 - the cycles recipient's canister chosen, deployed and verified, and the
   program built with its address, before locking
 - recovery and moving to a new vault, practised with the helper and page offline
-- a way to check that the deployed program matches this code
+- reproducible source-to-binary build verification (`agent-vault verify-release`
+  now checks on-chain program bytes against a built program file, while
+  reproducible source-to-binary verification remains open)
 - a test that pastes a refund key into a closed vault's overview link
 - an fsync of the parent folder after the kit creates the `refund-keys`
   folder. The kit does not do this yet, so a crash just after setup could
