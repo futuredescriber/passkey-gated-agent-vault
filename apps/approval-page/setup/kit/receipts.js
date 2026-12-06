@@ -10,7 +10,7 @@ export const isSignature = (s) => typeof s === 'string' && /^[1-9A-HJ-NP-Za-km-z
   && V.base58Decode(s).length === 64 && V.base58Encode(V.base58Decode(s)) === s;
 
 class UnavailableReceipt extends Error {}
-async function transaction(rpc, signature, intake) {
+async function transaction(rpc, signature, balanceAccount) {
   need(isSignature(signature), 'a canonical transaction signature is required');
   const t = await rpc('getTransaction', [signature, { ...config, encoding: 'json' }]);
   if (t === null || t?.meta?.err != null) throw new UnavailableReceipt('unavailable or failed finalized receipt');
@@ -44,8 +44,8 @@ async function transaction(rpc, signature, intake) {
   valid(new Set(keys).size === keys.length && keys.every(validKey));
   const writable = new Set(keys.filter((_, i) => i < n - rs || (i >= n && i < stat.length - ru)
     || (i >= stat.length && i < stat.length + loaded.writable.length)));
-  const d = keys.indexOf(intake);
-  valid(writable.has(intake));
+  const d = keys.indexOf(balanceAccount);
+  valid(writable.has(balanceAccount));
   valid(meta.preBalances.length === keys.length && meta.postBalances.length === keys.length);
   const resolve = (ix, inner) => {
     valid(isCount(ix.programIdIndex) && ix.programIdIndex < (inner ? keys.length : stat.length) && (inner || ix.programIdIndex !== 0));
@@ -78,6 +78,47 @@ function depositWitness(t, intake) {
 
 class ReceiptMismatch extends Error {}
 function matchReceipt(ok, message) { if (!ok) throw new ReceiptMismatch(message); }
+
+function walletOpeningReceipt(t, s) {
+  const budget = 'ComputeBudget111111111111111111111111111111';
+  const actions = t.instructions.filter(ix => ix.program !== budget);
+  const [verify, ix] = actions;
+  matchReceipt(actions.length === 2 && verify.program === V.SECP256R1_PROGRAM && verify.accounts.length === 0 &&
+    ix.program === s.programId && t.instructions[t.instructions.indexOf(ix) - 1] === verify,
+    'expected the passkey verification immediately before the wallet opening');
+  const [wallet] = ix.accounts;
+  matchReceipt(t.signers.includes(wallet), 'the funding wallet did not sign the opening');
+  matchReceipt(typeof ix.data === 'string' && ix.data.length <= 1683, 'invalid wallet opening data');
+  const data = V.base58Decode(ix.data);
+  matchReceipt(data.length >= 19 && data[0] === V.TAG.walletOpen, 'invalid tag-29 opening');
+  const amount = V.readU64(data, 1);
+  const end = 11 + data[9] + (data[10] << 8);
+  matchReceipt(amount >= V.X && end + 8 < data.length, 'invalid wallet opening amount or proof length');
+  matchReceipt(typeof verify.data === 'string' && verify.data.length <= 1683, 'invalid passkey instruction data');
+  const pre = V.base58Decode(verify.data);
+  matchReceipt(pre.length >= 113 + 69, 'incomplete opening passkey assertion');
+  const publicKey = pre.subarray(16, 49), message = pre.subarray(113);
+  const canonical = V.secp256r1Instruction({ publicKey, signature: pre.subarray(49, 113), message });
+  const client = data.subarray(end + 8);
+  let assertion;
+  try { assertion = JSON.parse(new TextDecoder().decode(client)); } catch { /* rejected below */ }
+  const expiresAt = V.readI64(data, end);
+  const challenge = V.challenge({ network: s.config.network, programId: s.programId, vault: s.vault,
+    kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt, payload: V.payloads.creator({ setupHash: V.setupHash(s.bytes), creator: wallet }) });
+  matchReceipt(V.equalBytes(pre, canonical.data) && V.equalBytes(message.subarray(-32), V.sha256(client)) &&
+    assertion?.type === 'webauthn.get' && assertion.challenge === V.challengeText(challenge) &&
+    typeof assertion.origin === 'string' && V.instructions.slotMatches(s.config.passkeys[0],
+      { pubkey: publicKey, rpIdHash: message.subarray(0, 32), origin: assertion.origin }),
+    'wallet opening proof differs from the enrolled passkey or challenge');
+  // A successful finalized tag 29 checked the signature, expiry and exact passkey
+  // challenge on-chain. Rebuild its compact setup and account list from local settings.
+  const expected = V.instructions.walletOpen({ ...s, wallet, setup: s.bytes, amount,
+    approval: { expiresAt, clientDataJSON: client } }, { check: false });
+  matchReceipt(V.equalBytes(data, expected.data) && ix.accounts.length === expected.accounts.length &&
+    expected.accounts.every((a, i) => a.address === ix.accounts[i] && (!a.writable || t.writable.has(a.address))),
+    'wallet opening accounts or setup differ');
+  return { signature: t.signature, slot: t.slot, recipient: s.cyclesRecipient, creator: wallet };
+}
 
 function openingReceipt(t, s) {
   const matches = t.instructions.filter((ix) => ix.program === s.programId);
@@ -118,6 +159,16 @@ export async function readReceipts(rpc, s, hints = {}) {
     };
     await read(0);
     const opened = out.vault !== null;
+    if (s.openingMode === 'wallet') {
+      if (opened) {
+        need(isSignature(hints.openSignature), 'the finalized wallet opening signature is needed (--open-signature)');
+        out.opening = walletOpeningReceipt(await transaction(rpc, hints.openSignature, s.vault), s);
+        await read(out.opening.slot);
+        need(out.vault && !out.vault.executable, 'missing finalized vault account');
+      }
+      out.result = { kind: opened ? 'wallet' : 'none' };
+      return out;
+    }
     let signatures;
     if (opened || hints.depositSignature) {
       need(isSignature(hints.depositSignature), 'the verified deposit signature is needed');

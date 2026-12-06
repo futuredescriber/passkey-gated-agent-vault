@@ -41,6 +41,8 @@ export function vaultProblem(data, s) {
   if (!v.opened || Math.max(data[AT.exiting], data[AT.lockedDown]) > (confirmed ? 1 : 0)) return problem;
   const passkey = data.subarray(AT.passkeys, AT.passkeys + PASSKEY.proven);
   const creator = data.subarray(AT.creatorWallet, AT.creatorConfirmed);
+  const direct = s.openingMode === 'wallet';
+  if (direct && (!confirmed || v.actionCounter === 0n || forbiddenCreators(s).includes(v.creatorWallet))) return problem;
   if (confirmed && !isPasskey(passkey, slot)) return problem;
 
   const want = new Uint8Array(V.VAULT_LEN);
@@ -49,7 +51,7 @@ export function vaultProblem(data, s) {
   put(AT.tag, V.utf8(V.VAULT_TAG), V.u8(s.vaultBump));
   put(AT.passkeyCount, ...[confirmed, confirmed, 1, 1, confirmed, !confirmed].map(V.u8)); // up to unprovenCount
   if (!confirmed) put(AT.unproven, V.sha256(slot.originHash, slot.wireHash));
-  put(AT.configHash, V.setupHash(s.bytes), V.addressBytes(s.deposit), s.config.network, ...[s.agent, s.agent, s.refundKey].map(V.addressBytes));
+  put(AT.configHash, V.setupHash(s.bytes), direct ? creator : V.addressBytes(s.deposit), s.config.network, ...[s.agent, s.agent, s.refundKey].map(V.addressBytes));
   put(AT.settingsDelay, V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
   if (confirmed) {
     put(AT.passkeys, passkey, V.u8(1), V.u64(0));
@@ -129,8 +131,8 @@ export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient
   const history = await readReceipts(rpc, s, setup);
   const { result, vault: account, opening } = history;
   if (account === undefined) return end('waiting', history.reason);
-  out.needsReceipts = !!account && !account.executable && account.owner === s.programId && (!setup.depositSignature || !setup.openSignature);
-  out.firstSender = result;
+  out.needsReceipts = s.openingMode === 'receipt' && !!account && !account.executable && account.owner === s.programId && (!setup.depositSignature || !setup.openSignature);
+  out.firstSender = s.openingMode === 'receipt' ? result : null;
   const found = result.kind === 'found' ? result : null;
   out.depositSignature = found?.signature ?? null;
   out.openSignature = null;
@@ -142,7 +144,7 @@ export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient
     if (problem) return end('stop', `${problem}. ${STUCK_IN_VAULT}`);
     v = V.decodeVault(account.data);
     if (v.exiting) out.exits = [{ state: 'active', destination: v.exitDestination, deadline: null }];
-    if (opening && opening.helper !== expectedHelper) return end('stop', `the vault was opened by another helper than the expected one. ${STUCK_IN_VAULT}`);
+    if (s.openingMode === 'receipt' && opening && opening.helper !== expectedHelper) return end('stop', `the vault was opened by another helper than the expected one. ${STUCK_IN_VAULT}`);
     if (opening && opening.recipient !== expectedRecipient) {
       return end('stop', `the vault was opened with another cycles recipient than the expected one, ${expectedRecipient}. If that is not the one the vault program was built with, check the cycles recipient given here. ${STUCK_IN_VAULT}`);
     }
@@ -153,6 +155,7 @@ export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient
     const mismatch = v && history.mismatch;
     return mismatch ? end('stop', `${history.reason}. ${STUCK_IN_VAULT}`) : end('waiting', history.reason);
   }
+  if (s.openingMode === 'wallet' && !v) return end('waiting', 'the wallet opening has not finalized yet');
   if (v === null) {
     if (!found) {
       return end('waiting', history.balance === 0n
@@ -165,8 +168,8 @@ export async function checkVault({ rpc, setup, expectedHelper, expectedRecipient
     return end('waiting', `the qualifying deposit came from ${found.creator}, but the vault has not been opened yet`);
   }
   if (found && forbiddenCreators(s).includes(found.creator)) return end('stop', `the source cannot be the creator. ${STUCK_IN_VAULT}`);
-  if (!found) return end('stop', `the vault was opened, but no transfer before that counts as the first. ${STUCK_IN_VAULT}`);
-  if (found.creator !== v.creatorWallet) return end('stop', `the creator saved in the vault differs from the qualifying deposit signer, ${found.creator}. ${STUCK_IN_VAULT}`);
+  if (s.openingMode === 'receipt' && !found) return end('stop', `the vault was opened, but no transfer before that counts as the first. ${STUCK_IN_VAULT}`);
+  if (found && found.creator !== v.creatorWallet) return end('stop', `the creator saved in the vault differs from the qualifying deposit signer, ${found.creator}. ${STUCK_IN_VAULT}`);
 
   Object.assign(out, { creator: v.creatorWallet, deposit: s.deposit, openSignature: opening.signature });
   const reasons = out.exits.map((e) => `an exit to ${e.destination} is in effect. Do not send more money`);

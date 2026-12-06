@@ -68,7 +68,7 @@ float and the fixed cycles contribution from the signer, wraps the remainder
 and records the signer as the only payout wallet. The intake and helper receive
 no opening funds. On a local validator, the kit checks the pinned release,
 reads the agent's lookup table and checks the exact message the wallet signs.
-The phone page still uses the receipt flow and cannot make this opening proof.
+The owner supplies the enrollment code separately from the invitation and proof. After opening, the kit checks the finalized tag-29 transaction against the setup and the recorded funding wallet before reporting confirmation, showing the refund key or closing. The phone page still uses the receipt flow and cannot make this opening proof.
 
 ### Opening from a deposit receipt
 

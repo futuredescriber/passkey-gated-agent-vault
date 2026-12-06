@@ -6,7 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import { SYSVAR_SLOT_HASHES_ADDRESS } from '@solana/sysvars';
@@ -110,7 +110,7 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const file = name => path.join(home, name + '.json');
   const run = (script, args) => execFileSync(process.execPath, [path.join(root, script), ...args],
-    { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home } }).trim();
+    { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home, AGENT_VAULT_TEST: '1' } }).trim();
   const cli = (...args) => JSON.parse(run('packages/kit/bin/agent-vault.mjs', [...args, '--json']));
   const agent = cli('agent-key').publicKey;
   await env.fund(agent, 10_000_000n);
@@ -123,8 +123,17 @@ test('[validator] the kit checks the release and opening, and closing pays the w
     '--upgrade-authority', authority, '--helper', ctx.helper.address, '--cycles-recipient', H.RECIPIENT, '--origin', H.ORIGIN]);
   const release = ['--manifest', file('release'), '--fingerprint', pin, '--rpc', RPC];
   assert.deepEqual(cli('verify-release', ...release).checks.map(c => c.status), Array(4).fill('passed'));
-  const settings = ['vault-settings-v1', PROGRAM, ctx.helper.address, H.RECIPIENT, V.base64urlEncode(ctx.setup)].join('.');
-  const invitation = { release: pin, settings };
+  const owner = ctx.passkeys[0];
+  const passkeyCode = 'vault-passkey:' + V.base64urlEncode(V.concat(owner.pubkey, owner.rpIdHash, V.utf8(owner.origin)));
+  const made = cli('setup', '--opening-mode', 'wallet', '--unattended', '--copy', file('backup'),
+    '--network', network, '--rpc', RPC, '--program-id', PROGRAM, '--helper', ctx.helper.address,
+    '--cycles-recipient', H.RECIPIENT, '--agent-pubkey', agent, '--passkey-code', passkeyCode,
+    ...tokens.flatMap(mint => ['--token', mint]));
+  assert.equal(made.deposit, undefined);
+  const invitation = { release: pin, settings: made.invitationSettings };
+  const setup = V.base64urlDecode(invitation.settings.split('.').at(-1));
+  const [vaultAddress] = V.setupVaultAddress(PROGRAM, setup);
+  const [sleeve] = V.sleeveAddress(PROGRAM, vaultAddress, 0);
   const write = (name, value) => fs.writeFileSync(file(name), JSON.stringify(value));
   write('invitation', invitation);
   const before = env.lamports(agent);
@@ -133,12 +142,10 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   write('invitation', invitation);
   const expiresAt = env.now() + 300;
   const wallet = ctx.creator.address;
-  const challenge = V.challenge({ network: V.addressBytes(network), programId: PROGRAM, vault: ctx.vault,
-    kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(ctx.setup), creator: wallet }) });
+  const challenge = V.challenge({ network: V.addressBytes(network), programId: PROGRAM, vault: vaultAddress,
+    kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(setup), creator: wallet }) });
   const proof = H.assert_(ctx.passkeys[0], challenge);
   write('proof', { expiresAt, clientDataJSON: Buffer.from(proof.clientDataJSON).toString(), secp256r1: Buffer.from(proof.precompile.data).toString('base64') });
-  const owner = ctx.passkeys[0];
-  const passkeyCode = 'vault-passkey:' + V.base64urlEncode(V.concat(owner.pubkey, owner.rpIdHash, V.utf8(owner.origin)));
   const args = ['check-opening', ...release, '--passkey-code', passkeyCode, '--invitation', file('invitation'), '--amount', String(V.X), '--wallet', wallet, '--proof', file('proof')];
   const report = cli(...args);
   assert.deepEqual(report.checks.map(c => c.status), Array(5).fill('passed'));
@@ -150,13 +157,29 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const signed = await kit.signTransaction([ctx.creator.keyPair], unsigned);
   const result = await env.submit(signed, kit.getTransactionEncoder().encode(signed).length);
   assert.equal(result.err, null, result.logs.join('\n'));
-  const vault = env.vault(ctx.vault);
-  assert.deepEqual([vault.active, vault.creatorConfirmed, vault.destinations], [true, true, [wallet]]);
-  await env.ok([V.instructions.closeToSource({ programId: PROGRAM, vault: ctx.vault, authority: wallet })], [ctx.creator]);
-  const balance = env.lamports(wallet), payout = env.lamports(ctx.wsol);
+  const sig = kit.getSignatureFromTransaction(signed);
+  for (let i = 0; i < 120 && env.rpc('getSignatureStatuses', [[sig]]).value[0]?.confirmationStatus !== 'finalized'; i++) await sleep(250);
+  const saved = ['--setup', made.setupFile, '--rpc', RPC];
+  assert.equal(cli('status', ...saved).state, 'waiting');
+  const state = cli('status', ...saved, '--open-signature', sig);
+  assert.deepEqual([state.state, state.creator, state.depositSignature, state.openSignature], ['confirmed', wallet, null, sig]);
+  assert.equal(cli('status', ...saved).state, 'confirmed');
+  await env.fund(report.settings.refundKey, 5_000_000n);
+  for (let i = 0; i < 120 && env.rpc('getBalance', [report.settings.refundKey, { commitment: 'finalized' }]).value < 5_000_000; i++) await sleep(250);
+  const balance = env.lamports(wallet), payout = env.lamports(V.associatedTokenAddress(sleeve, V.WSOL_MINT));
+  const closed = cli('close', ...saved, '--confirm-close');
+  assert.deepEqual([closed.closed, closed.destination, closed.left], [true, wallet, []]);
   assert.ok(payout > 0n);
-  await env.ok([V.instructions.sweep({ programId: PROGRAM, vault: ctx.vault, sleeveIndex: 0, account: ctx.wsol, mint: V.WSOL_MINT, destination: wallet })]);
   assert.equal(env.lamports(wallet) - balance, payout);
+  const shown = spawnSync('python3', [path.join(root, 'packages/kit/test/in-terminal.py'), '[]',
+    process.execPath, path.join(root, 'packages/kit/bin/agent-vault.mjs'), 'refund-key', ...saved],
+    { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home } });
+  assert.equal(shown.status, 0, 'refund-key must succeed at the owner terminal');
+  assert.ok(shown.stderr.includes(wallet) && shown.stderr.includes(report.settings.refundKey));
+  const keyLine = shown.stderr.split(/\r?\n/).find(line => /^\[[\d,]+\]$/.test(line));
+  assert.ok(keyLine && V.toAddress(Uint8Array.from(JSON.parse(keyLine)).slice(32)) === report.settings.refundKey,
+    'the terminal displayed the matching test refund key');
+  assert.match(shown.stdout, /shown only at your terminal/);
 });
 
 test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit, a withdrawal and a close; a pre-funded setup is closed too', async () => {

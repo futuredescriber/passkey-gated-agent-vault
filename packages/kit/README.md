@@ -133,8 +133,7 @@ back to a test key.
   confirmed, running vault's wrapped-SOL account (using `sweep_in`). It refuses
   unconfirmed, closed, or mismatched vaults (closed vaults use `close`), refuses
   the vault's refund key as fee payer, and uses `--key-file FILE` (0600) or
-  `agent.json` to pay the 5,000-lamport network fee. It does not read
-  transaction history, so flooded history cannot block it. In JSON,
+  `agent.json` to pay the 5,000-lamport network fee. For receipt setups it needs only account reads. In JSON,
   `observedDepositLamports` is the deposit balance sampled before sending.
   A zero sample skips the transaction. `swept: true` means the transaction
   finalized. Another deposit or sweep can change the balance the program
@@ -198,8 +197,7 @@ closing would still pay the real creator. **Check the full source address
 with a second RPC before you type `close`.** If it is not your own wallet,
 stop, and never close the vault: everything would go to that wallet.
 
-Neither `close` nor `refund-key` reads transaction history, so flooding an
-address's transaction history cannot block them. Too many token accounts,
+Receipt-path recovery uses finalized account state. For wallet openings, `status`, `refund-key` and `close` verify the named finalized tag-29 transaction and match its signer to the confirmed payer and payout wallet. Pass `--open-signature SIG` or keep the verified signature cached by `status`. No deposit signature or helper is needed. Too many token accounts,
 or bad ones, can still stop `close` from finishing (see "Known limits").
 
 **Give each vault its own refund key,** as `setup` does. A key used by

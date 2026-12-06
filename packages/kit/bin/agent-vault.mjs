@@ -50,10 +50,10 @@ const USAGE = `Usage: agent-vault <command> [options]
   links       the pages to open                    [--page https://HOST] or [--setup FILE] --rpc URL
                 Accepts the same helper and receipt options as status.
   refund-key  show the vault's refund key, only at your terminal and only once the vault
-              is confirmed   [--setup FILE] --rpc URL   (--json is refused)
+              is confirmed   [--setup FILE] --rpc URL [--open-signature SIG]   (--json is refused)
   close       close a confirmed vault for good, and move everything in it to its source
               wallet. Never do this if that is not your own wallet.
-                [--setup FILE] --rpc URL [--key-file FILE]   (FILE: your own copy of the refund key)
+                [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]   (FILE: your own copy of the refund key)
   sweep-stray move tokens sent to a confirmed vault's deposit address or its own address to
               its source wallet. Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE]
@@ -377,6 +377,13 @@ function phoneInstructions(code) {
   return lines.join('\n');
 }
 
+function receiptHint(file, field, options, flag) {
+  const cache = `${file}.${field}`;
+  const signature = options[flag] ?? (fs.existsSync(cache) ? readPrivate(cache).trim() : undefined);
+  if (signature !== undefined && !isSignature(signature)) throw new Error(`invalid ${flag}`);
+  return signature;
+}
+
 /** The saved setup that `--setup` names, or the only one there is. */
 function loadSetup(options) {
   let file = options.setup;
@@ -389,7 +396,11 @@ function loadSetup(options) {
   const record = readRecord(file);
   const url = required(options, 'rpc');
   requireTestNetwork(record.network, [url]);
-  return { file, record, s: readSetup(record), rpc: createRpc(url) };
+  const s = readSetup(record);
+  if (s.openingMode === 'wallet') {
+    s.openSignature = receiptHint(file, 'openSignature', options, 'open-signature');
+  }
+  return { file, record, s, rpc: createRpc(url) };
 }
 
 /** Asks the helper to open the vault. What it answers is only shown: nothing depends on it. */
@@ -463,11 +474,11 @@ async function showAddressAgain(options, rpc, s, r) {
 
 async function checkedSetup(options) {
   const { record, s, rpc, file } = loadSetup(options);
-  for (const [field, flag] of [['depositSignature', 'deposit-signature'], ['openSignature', 'open-signature']]) {
-    const saved = `${file}.${field}`;
-    const hint = options[flag] ?? (fs.existsSync(saved) ? readPrivate(saved).trim() : undefined);
-    if (hint !== undefined && !isSignature(hint)) throw new Error(`invalid ${flag}`);
-    record[field] = hint;
+  if (s.openingMode === 'wallet') {
+    record.openSignature = s.openSignature;
+  } else {
+    record.openSignature = receiptHint(file, 'openSignature', options, 'open-signature');
+    record.depositSignature = receiptHint(file, 'depositSignature', options, 'deposit-signature');
   }
   const check = () => checkVault({ rpc, setup: record, expectedHelper: s.helper, expectedRecipient: s.cyclesRecipient });
   let result = await check();
@@ -481,8 +492,8 @@ async function checkedSetup(options) {
     }
   }
   for (const field of ['depositSignature', 'openSignature']) {
-    if (!(result.firstSender?.kind === 'found' && result.state !== 'stop') ||
-        (field === 'openSignature' && !['opened','confirmed'].includes(result.state))) continue;
+    if (field === 'depositSignature' && (result.firstSender?.kind !== 'found' || result.state === 'stop')) continue;
+    if (field === 'openSignature' && !['opened', 'confirmed'].includes(result.state)) continue;
     const sig = result[field];
     if (!isSignature(sig)) continue;
     const dest = `${file}.${field}`;
@@ -507,7 +518,9 @@ async function status(options) {
   const { s, rpc, result: { firstSender, ...result } } = await checkedSetup(options);
   const r = { ...result, deposit: null, helper: null, instructions: result.state === 'waiting' ? [WAIT] : [] };
   const active = r.exits.length > 0;
-  if (r.state === 'waiting' && firstSender?.kind === 'none') {
+  if (r.state === 'waiting' && s.openingMode === 'wallet') {
+    r.instructions = ['Check status with the signature of the wallet opening.'];
+  } else if (r.state === 'waiting' && firstSender?.kind === 'none') {
     await showAddressAgain(options, rpc, s, r);
   } else if (r.state === 'waiting' && firstSender?.kind === 'found') {
     r.helper = await askHelper(options, s, firstSender.signature);
@@ -702,7 +715,9 @@ async function links(options) {
     origin = parsePasskeyCode(record.passkeyCode).origin;
     const { state } = result;
     const action = { opened: 'confirm', confirmed: 'check' }[state];
-    if (action) {
+    if (s.openingMode === 'wallet') {
+      reason = 'Use status to check this wallet opening. The setup page uses deposit receipts.';
+    } else if (action) {
       // Never this kit's RPC (it can hold an API key), program or helper. The page has its own.
       made[action] = `${origin}/setup/#${new URLSearchParams({ do: action, depositSig: result.depositSignature, openSig: result.openSignature, setup: V.base64urlEncode(s.bytes) })}`;
       reason = null;
@@ -807,8 +822,8 @@ const COMMANDS = {
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'opening-mode', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],
   links: [links, ['setup', 'rpc', 'page', ...HELPER_FLAGS]],
-  'refund-key': [refundKey, ['setup', 'rpc']],
-  close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
+  'refund-key': [refundKey, ['setup', 'rpc', 'open-signature']],
+  close: [close, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-close']],
   'sweep-stray': [strays, ['setup', 'rpc', 'key-file'], ['confirm-sweep']],
   'sweep-in': [sweepIn, ['setup', 'rpc', 'key-file']],
   demo: [demo, ['starter-pairs', 'token-list']],
