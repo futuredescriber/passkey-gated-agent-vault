@@ -7,7 +7,8 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 The [verifiable setup roadmap](VERIFIABLE-SETUP.md) is a design proposal
 for independent review. Its wallet-funded opening, release bundle and
 verifier are not built. The plan now describes a proposed Hermes catalog
-integration and a local experiment for an independent reviewer.
+integration, a local experiment for an independent reviewer, and a possible
+grant-funded second adapter to test portability.
 
 ## Token list modes
 

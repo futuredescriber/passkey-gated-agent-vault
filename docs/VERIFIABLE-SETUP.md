@@ -10,6 +10,8 @@ The first check needs a trust anchor from outside the invitation: the release fi
 
 ## First integration target: the Hermes plugin catalog
 
+Keep the vault usable by anyone building an agent integration. Hermes gives the prototype an initial audience, a distribution channel with commit pins, and a place to invite independent reproduction. Reviewers may choose to run the vault checks and share their findings. Catalog admission alone establishes no result about the payout logic.
+
 The intended request is “Install the agent vault plugin and set up a vault for me.” Any general-purpose Hermes agent could use it. The plugin gives the agent tools to prepare an invitation, propose supported actions and execute approvals. The [owner's kit](../packages/kit/README.md) is currently a standalone command. Its checks are the starting point for the verifier. Installing the plugin grants no spending authority. The prototype supports approved swaps; other payment types would need their own authorization rules.
 
 1. **Install by catalog name.** Ship the release fingerprint and verifier source in the exact plugin commit pinned by the catalog. An owner who trusts that distribution gets the expected fingerprint independently of the chat invitation. A plugin update that changes the fingerprint goes through a new catalog pin. Record both the plugin commit and vault release fingerprint so a reviewer can identify the pair.
@@ -99,6 +101,14 @@ Each result fits in one sentence, with its command, evidence and assumptions one
 5. **Hermes catalog candidate.** Validate the plugin at its candidate pin. Have someone outside the project reproduce the valid close and both wrong-recipient cases from that pin, then explain which component rejected each change. Give the catalog reviewer the same command and evidence when submission is authorized.
 
 ## Deferred
+
+### Possible grant milestone: a second agent platform
+
+A grant could pay an independent implementer to build and document a second adapter and reproduce the payout experiment. Choose the platform with an interested maintainer. Keep installation, tool registration and chat delivery specific to each host. Specify the invitation format, release fingerprint, verifier inputs and results, and passing and failing fixtures once. Each adapter must explain how its user obtains the expected fingerprint independently of the invitation. The owner keeps the same signing flow and the Solana program enforces the same rules.
+
+Deliver the adapter source, a short integration guide, and a reproducible run report. On a clean machine without Hermes, the implementer should be able to check the same release, send an invitation, complete a local setup and close, and reproduce both wrong-recipient rejections above. Record the revisions, commands, outcomes and any places the guide depended on Hermes. This gives funders a concrete measure of portability and leaves the next platform a working example. Platform selection, funding and external review remain open.
+
+### Other deferred work
 
 - Signed verification receipts, a public log, hardware attestation and succinct proofs, until a reviewer needs evidence that local replay cannot give.
 - Comparing Rust-oriented verifiers with Lean, until milestone 1 shows whether the Rust-to-model gap is the largest remaining risk.
