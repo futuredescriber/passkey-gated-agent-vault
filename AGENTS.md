@@ -30,6 +30,23 @@ code or tests, trust the code and tests, and report the difference.
   instead of repeating them.
 - `SECURITY.md` says how to report a problem. `LICENSE` is MIT.
 
+## Layout and checks
+
+- Top-level areas: `programs/vault`, `packages/vault-client` (no folder README;
+  run `npm test`), `packages/kit`, `packages/helper-script`, `canisters/helper`,
+  `canisters/fueler`, `apps/approval-page`, and `formal`. `test-vectors/`
+  preserves the historical first-sender rule and is not current Policy 1.
+- `.github/workflows/checks.yml` has the fast baseline commands (JS unit tests,
+  page file checks, Rust host tests, leak gate, and Lean 4 checks). Run the
+  relevant checks for every area you change. Heavy suites (LiteSVM, fuzzer,
+  PocketIC, Playwright, local validator) are documented in each folder's README.
+- `apps/approval-page` ships copies of shared checking/client code and
+  `PAGE_HASHES`. After changing `packages/vault-client`, `packages/kit`
+  verification logic, or `apps/approval-page`, run `node scripts/page.mjs check`
+  in `apps/approval-page`.
+- `formal/` holds a Lean 4 model of a pinned revision (`formal/README.md`).
+  Never claim its proofs cover unmodeled Rust or JS changes.
+
 ## Rules
 
 - Never change the GitHub repository's visibility. It stays private until the
@@ -43,7 +60,8 @@ code or tests, trust the code and tests, and report the difference.
 - Commit with a GitHub noreply email, and with `TZ=UTC` set.
 - Never commit key files. Throwaway devnet keys live outside the repository.
 - Keep to the scope the owner has approved; ask before adding a feature.
-- Every commit message ends with the committing agent's trailer.
+- Every commit message ends with a `Co-Authored-By:` trailer for the
+  committing agent.
 
 ## Limits for agents
 
@@ -51,6 +69,8 @@ code or tests, trust the code and tests, and report the difference.
   mainnet transactions and no real money. Creating an Internet Computer
   canister, buying cycles, or hosting a page publicly each needs the owner's
   approval first.
+- Never deploy a build compiled with `--features test-keys` or the public TEST
+  helper/recipient keys, not even on devnet.
 - The program must never hold real money as it is: it is unaudited,
   nothing is locked yet, and `docs/STATUS.md` lists what must happen first.
 - No `sudo`, no system services, no one's API keys. Do not read `.env` or key
@@ -65,5 +85,9 @@ code or tests, trust the code and tests, and report the difference.
   load `~/.config/agent-vault/leak-patterns-private.txt` when it exists. That
   file is never committed.
 - Run `scripts/leak-gate.sh` and `scripts/leak-gate.sh --history` before
-  pushing. Never weaken a pattern to get a commit through, and never use
-  `--no-verify`.
+  pushing (set `LEAK_GATE_EXTRA=~/.config/agent-vault/leak-patterns-private.txt`
+  when that file exists, as manual runs do not source `.githooks/leak-gate-env.sh`).
+  Never weaken a pattern to get a commit through, and never use `--no-verify`.
+- The leak gate flags any 32+ character base58 string not in
+  `scripts/leak-patterns.txt`'s `[allow]` list; in new tests and docs, use
+  readable `...111111111111` placeholders rather than random base58 addresses.
