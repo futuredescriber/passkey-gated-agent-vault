@@ -119,7 +119,7 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
   const ctx = await H.newSetup(env, { openingMode: 'wallet', agent: { address: agent }, tokens, settings: { network: V.addressBytes(network) } });
   const authority = (await keyFile(path.join(LOCAL, 'deployer.json'))).address;
-  const pin = run('scripts/release-manifest.mjs', ['--out', file('release'), '--program-id', PROGRAM, '--network', network,
+  const pin = run('scripts/release-manifest.mjs', ['--local-validator', '--allow-dirty', '--out', file('release'), '--program-id', PROGRAM, '--network', network,
     '--upgrade-authority', authority, '--helper', ctx.helper.address, '--cycles-recipient', H.RECIPIENT, '--origin', H.ORIGIN]);
   const release = ['--manifest', file('release'), '--fingerprint', pin, '--rpc', RPC];
   assert.deepEqual(cli('verify-release', ...release).checks.map(c => c.status), Array(4).fill('passed'));
@@ -139,6 +139,9 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const before = env.lamports(agent);
   Object.assign(invitation, cli('prepare-table', '--invitation', file('invitation'), '--rpc', RPC));
   assert.ok(env.lamports(agent) < before);
+  const afterRent = env.lamports(agent);
+  assert.equal(cli('prepare-table', '--invitation', file('invitation'), '--rpc', RPC).lookupTable, invitation.lookupTable);
+  assert.equal(env.lamports(agent), afterRent);
   write('invitation', invitation);
   const expiresAt = env.now() + 300;
   const wallet = ctx.creator.address;
@@ -149,16 +152,30 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const args = ['check-opening', ...release, '--passkey-code', passkeyCode, '--invitation', file('invitation'), '--amount', String(V.X), '--wallet', wallet, '--proof', file('proof')];
   const report = cli(...args);
   assert.deepEqual(report.checks.map(c => c.status), Array(5).fill('passed'));
+  assert.equal(BigInt(report.settings.totalDebit), V.X + BigInt(report.settings.networkFee));
   const messageBytes = Buffer.from(report.unsignedMessage, 'base64');
   const unsigned = { messageBytes, signatures: { [wallet]: null } };
   const supplied = cli(...args, '--transaction', kit.getBase64EncodedWireTransaction(unsigned));
   assert.equal(supplied.unsignedMessage, report.unsignedMessage);
   assert.deepEqual(supplied.settings.starterTokens, tokens);
+  const refuse = (...extra) => {
+    const result = spawnSync(process.execPath, [path.join(root, 'packages/kit/bin/agent-vault.mjs'), ...args, ...extra, '--json'],
+      { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home } });
+    assert.equal(result.status, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.unsignedMessage, undefined);
+    return report.checks.at(-1).reason;
+  };
+  assert.match(refuse('--max-network-fee', '0'), /Network fee/);
+  const beforeDebit = env.lamports(wallet);
   const signed = await kit.signTransaction([ctx.creator.keyPair], unsigned);
   const result = await env.submit(signed, kit.getTransactionEncoder().encode(signed).length);
   assert.equal(result.err, null, result.logs.join('\n'));
   const sig = kit.getSignatureFromTransaction(signed);
   for (let i = 0; i < 120 && env.rpc('getSignatureStatuses', [[sig]]).value[0]?.confirmationStatus !== 'finalized'; i++) await sleep(250);
+  assert.equal(beforeDebit - env.lamports(wallet), BigInt(report.settings.totalDebit));
+  assert.equal(env.balance(V.associatedTokenAddress(sleeve, V.WSOL_MINT)), BigInt(report.settings.wrappedRemainder));
+  assert.match(refuse(), /vault address already exists/);
   const saved = ['--setup', made.setupFile, '--rpc', RPC];
   assert.equal(cli('status', ...saved).state, 'waiting');
   const state = cli('status', ...saved, '--open-signature', sig);

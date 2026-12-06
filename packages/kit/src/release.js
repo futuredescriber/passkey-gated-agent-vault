@@ -17,22 +17,32 @@ export function expect(label, wanted, found) {
   if (wanted !== found) throw new Error(`${label} expected ${wanted}, found ${found}`);
 }
 
-async function checkPages(pages, root, pageUrl) {
+async function checkPages({ pages, origin }, root, pageUrl) {
   const files = Object.entries(pages);
-  if (!files.length) throw new Error('Expected page files, found none');
+  for (const index of ['site/index.html', 'setup/index.html'])
+    if (!Object.hasOwn(pages, index)) throw new Error(`Missing page hash for ${index}`);
+  let hosted;
+  if (pageUrl !== undefined) {
+    hosted = checkUrl(pageUrl);
+    expect('Hosted page origin', origin, hosted.origin);
+    expect('Hosted page URL', hosted.origin + '/', hosted.href);
+  }
+  const fetchHash = async (route, digest) => {
+    const response = await fetch(new URL(route, hosted), { redirect: 'error', signal: AbortSignal.timeout(20_000) });
+    expect(route + ' HTTP status', 200, response.status);
+    expect(route, digest, hash(Buffer.from(await response.arrayBuffer())));
+  };
   for (const [file, digest] of files) {
     if (!/^(site|setup)\/(?:[\w-]+\/)*[\w.-]+$/.test(file) || file.endsWith('/..'))
       throw new Error(`Expected a page file under site or setup, found ${plain(file)}`);
-    let bytes;
-    if (pageUrl) {
-      const url = new URL(file.replace(/^site\//, ''), checkUrl(pageUrl.replace(/\/?$/, '/')));
-      const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20_000) });
-      expect(file + ' HTTP status', 200, response.status);
-      bytes = Buffer.from(await response.arrayBuffer());
-    } else bytes = readFileSync(path.join(root, 'apps/approval-page', file));
-    expect(file, digest, hash(bytes));
+    if (hosted) await fetchHash('/' + file.replace(/^site\//, ''), digest);
+    else expect(file, digest, hash(readFileSync(path.join(root, 'apps/approval-page', file))));
   }
-  return `${files.length} page files match`;
+  if (hosted) {
+    await fetchHash('/', pages['site/index.html']);
+    await fetchHash('/setup/', pages['setup/index.html']);
+  }
+  return `${files.length} files match${hosted ? ' including both navigation routes' : ''}`;
 }
 
 export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, root = ROOT }) {
@@ -53,7 +63,8 @@ export async function verifyRelease({ manifest, readError, fingerprint, rpc, url
   const untrusted = checks[0].status === 'failed' && 'Could not verify the fingerprint';
   let state;
   await run('program', async () => {
-    requireTestNetwork(manifest.network, [url]);
+    const network = requireTestNetwork(manifest.network, [url]);
+    if (manifest.bundle === 'local-validator') expect('Local fixture network', 'local', network);
     await checkNetwork(rpc, manifest.network);
     const ids = [manifest.programId, V.programDataAddress(manifest.programId)];
     const read = await getAccounts(rpc, ids);
@@ -73,6 +84,12 @@ export async function verifyRelease({ manifest, readError, fingerprint, rpc, url
     expect('Upgrade authority', manifest.upgradeAuthority, state.upgradeAuthority);
     return state.upgradeAuthority || 'The program is locked';
   }, untrusted || ((!state || state.state === 'unknown') && 'Could not read the program authority'));
-  await run('pages', () => checkPages(manifest.pages, root, pageUrl), untrusted);
+  await run('pages', () => checkPages(manifest, root, pageUrl), untrusted);
+  const pages = checks.at(-1);
+  if (!untrusted) pages.reason = `${pageUrl === undefined ? 'Checkout' : 'Hosted origin ' + checkUrlForReport(pageUrl)}: ${pages.reason}`;
   return { rpc: checkUrl(url).origin, slot, time: new Date().toISOString(), checks };
+}
+
+function checkUrlForReport(value) {
+  return URL.canParse(value) ? new URL(value).origin : '(invalid URL)';
 }

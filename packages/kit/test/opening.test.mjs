@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { encodeV0Message } from '../src/transaction.js';
 import { buildSetup } from '../src/setup.js';
-import { checkOpening, invitationSetup } from '../src/opening.js';
+import { checkOpening, invitationSetup, prepareTable } from '../src/opening.js';
+import { newKey, parseKeyFile } from '../src/keys.js';
+import { tempDir } from './temp.mjs';
 import * as V from '../src/client.js';
 import { KEYS, passkeyCode } from './sample.mjs';
 import { FakeRpc, address, account } from './fake-rpc.mjs';
 const tokens = Array.from({ length: 8 }, (_, i) => address('trade mint ' + i));
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 
-function fixture() {
+function fixture(agent = KEYS.agent) {
   const chain = new FakeRpc({});
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const origin = 'https://rrkah-fqaaa-aaaaa-aaaaq-cai.icp0.io', wallet = KEYS.owner;
@@ -19,7 +23,7 @@ function fixture() {
   const manifest = { programId: address('local vault'), network: chain.genesis, helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
     origin: passkey.origin, defaults: { agentFee: 0, perTradeCap: 1, dayCap: 2 } };
   const makeSettings = () => {
-    const bytes = buildSetup({ openingMode: 'wallet', network: manifest.network, agent: KEYS.agent, refundKey: KEYS.refundKey, helper: KEYS.helper,
+    const bytes = buildSetup({ openingMode: 'wallet', network: manifest.network, agent, refundKey: KEYS.refundKey, helper: KEYS.helper,
       cyclesRecipient: KEYS.recipient, passkeyCode: passkeyCode(passkey), expandable: true, tokens });
     return ['vault-settings-v1', manifest.programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(bytes)].join('.');
   };
@@ -38,10 +42,16 @@ function fixture() {
   const header = Buffer.alloc(56);
   header[0] = 1;
   header.fill(255, 4, 12);
+  header[21] = 1;
+  header.set(V.addressBytes(agent), 22);
   chain.accounts[invitation.lookupTable] = account('AddressLookupTab1e1111111111111111111111111', V.concat(header, ...addresses.map(V.addressBytes)));
+  const mint = Buffer.alloc(82);
+  mint[45] = 1;
+  for (const token of tokens) chain.accounts[token] = account(V.TOKEN_PROGRAM, mint);
+  chain.accounts[wallet] = account(V.SYSTEM_PROGRAM, [], Number(V.X) + 1_000_000);
   const lifetime = { blockhash: address('blockhash'), lastValidBlockHeight: 500 };
   chain.getLatestBlockhash = () => ({ value: lifetime });
-  chain.getFeeForMessage = () => ({ value: 10000 });
+  chain.getFeeForMessage = () => ({ context: { slot: chain.slot }, value: 10000 });
   const wire = ({ budget = [], opening: open = opening } = {}) => b64(V.concat(V.u8(1), new Uint8Array(64),
     encodeV0Message({ payer: wallet, table: invitation.lookupTable, addresses, instructions: [...budget, precompile, open], ...lifetime })));
   const run = (changes = {}) => checkOpening({ rpc: chain.rpc, manifest, fingerprint: 'pin', invitation, passkeyCode: passkeyCode(passkey), proof, wallet, amount: V.X, ...changes });
@@ -57,9 +67,150 @@ test('a supplied transaction returns its exact message and shows each cap above 
   assert.equal(result.settings.payoutWallet, f.wallet);
   assert.equal(result.settings.listMode, 'expandable');
   assert.equal(result.settings.networkFee, '10000');
+  assert.equal(result.settings.totalDebit, String(V.X + 10000n));
+  assert.equal(result.settings.preflightSlot, f.chain.slot);
+  assert.equal(result.settings.wrappedRemainder, String(V.X - BigInt(result.settings.agentFee) - V.CYCLES_CONTRIBUTION
+    - BigInt(f.chain.getMinimumBalanceForRentExemption(V.VAULT_LEN)) - BigInt(f.chain.getMinimumBalanceForRentExemption(165))));
   assert.deepEqual(result.settings.starterTokens, tokens);
   assert.equal(result.warnings.length, 3);
   assert.equal(f.chain.count('getLatestBlockhash'), 1);
+});
+
+test('an oversized priority fee is refused on the exact wire message before signing', async () => {
+  const f = fixture();
+  const price = { programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [], data: V.concat(V.u8(3), V.u64(5_000_000)) };
+  const transaction = f.wire({ budget: [price] });
+  f.chain.getFeeForMessage = (message, config) => {
+    assert.equal(message, b64(Buffer.from(transaction, 'base64').subarray(65)));
+    assert.equal(config.minContextSlot, f.chain.slot);
+    return { context: { slot: f.chain.slot }, value: 600_000 };
+  };
+  await assert.rejects(f.run({ transaction }), /Network fee 600000 exceeds the limit of 500000/);
+  assert.equal((await f.run({ transaction, maxNetworkFee: 600_000n })).settings.totalDebit, String(V.X + 600_000n));
+});
+
+test('preflight checks the vault, payer, and each starter mint in one finalized snapshot', async () => {
+  const f = fixture();
+  const { vault } = invitationSetup(f.invitation.settings);
+  f.chain.accounts[vault] = account(address('vault program'));
+  await assert.rejects(f.run(), /vault address already exists/);
+  delete f.chain.accounts[vault];
+  f.chain.accounts[f.wallet].lamports = Number(V.X) + 9999;
+  await assert.rejects(f.run(), /below the total debit/);
+  f.chain.accounts[f.wallet].lamports++;
+  const extended = Buffer.alloc(172);
+  extended[45] = extended[165] = 1;
+  extended.writeUInt16LE(18, 166);
+  extended.writeUInt16LE(2, 168);
+  f.chain.accounts[tokens[7]] = account(V.TOKEN_2022_PROGRAM, extended);
+  assert.ok((await f.run()).unsignedMessage);
+  const [ids, config] = f.chain.calls.find(([method]) => method === 'getMultipleAccounts')[1];
+  assert.equal(config.commitment, 'finalized');
+  for (const id of [vault, f.wallet, ...tokens]) assert.ok(ids.includes(id));
+  extended.writeUInt16LE(14, 166);
+  for (const bad of [null, account(V.SYSTEM_PROGRAM, extended), account(V.TOKEN_PROGRAM, Buffer.alloc(82)),
+    account(V.TOKEN_PROGRAM, extended), account(V.TOKEN_2022_PROGRAM, extended)]) {
+    f.chain.accounts[tokens[7]] = bad;
+    await assert.rejects(f.run(), /Missing or invalid starter mint/);
+  }
+});
+
+test('the wrapped remainder accounts for a prefunded or already initialized wrapped SOL account', async () => {
+  const f = fixture();
+  const { sleeve } = invitationSetup(f.invitation.settings);
+  const ata = V.associatedTokenAddress(sleeve, V.WSOL_MINT);
+  const base = (await f.run()).settings;
+  f.chain.accounts[ata] = account(V.SYSTEM_PROGRAM, [], 500_000);
+  const prefunded = (await f.run()).settings;
+  assert.equal(BigInt(prefunded.ataRentCharge), BigInt(base.tokenRent) - 500_000n);
+  assert.equal(BigInt(prefunded.wrappedRemainder), BigInt(base.wrappedRemainder) + 500_000n);
+  const data = Buffer.alloc(165);
+  data.set(V.addressBytes(V.WSOL_MINT));
+  data.set(V.addressBytes(sleeve), 32);
+  data[108] = data[109] = 1;
+  data.writeBigUInt64LE(BigInt(base.tokenRent), 113);
+  f.chain.accounts[ata] = account(V.TOKEN_PROGRAM, data, Number(base.tokenRent));
+  assert.equal((await f.run()).settings.ataRentCharge, '0');
+  data[108] = 2;
+  f.chain.accounts[ata] = account(V.TOKEN_PROGRAM, data);
+  await assert.rejects(f.run(), /Invalid wrapped SOL account/);
+});
+
+function tableFixture() {
+  const agent = parseKeyFile(newKey().text, 'test');
+  const f = fixture(agent.address), chain = f.chain, stateDir = tempDir();
+  const table = V.findProgramAddress([V.addressBytes(agent.address), V.u64(chain.slot)], 'AddressLookupTab1e1111111111111111111111111')[0];
+  chain.getSlot = () => chain.slot;
+  chain.getEpochInfo = () => ({ absoluteSlot: chain.slot, blockHeight: 100 });
+  chain.getSignatureStatuses = () => ({ context: { slot: chain.slot }, value: [null] });
+  const run = (settings = f.invitation.settings, lookupTable) => prepareTable({ settings, lookupTable, agent, rpc: chain.rpc, url: 'http://localhost', stateDir });
+  return { ...f, table, stateDir, prepare: run };
+}
+
+test('prepare-table records the signature before send, resumes the same transaction and reuses its table', async () => {
+  const f = tableFixture();
+  let bytes, record;
+  f.chain.sendTransaction = wire => {
+    const file = fs.readdirSync(f.stateDir).find(name => name.endsWith('.json'));
+    record = JSON.parse(fs.readFileSync(path.join(f.stateDir, file)));
+    assert.equal(record.table, f.table);
+    assert.equal(record.setupHash, crypto.createHash('sha256').update(invitationSetup(f.invitation.settings).bytes).digest('hex'));
+    assert.equal(record.signature, V.base58Encode(Buffer.from(wire, 'base64').subarray(1, 65)));
+    bytes = wire;
+    f.chain.getEpochInfo = () => { throw new Error('connection lost'); };
+    return record.signature;
+  };
+  await assert.rejects(f.prepare(), /connection lost/);
+  f.chain.slot++;
+  f.chain.getEpochInfo = () => ({ absoluteSlot: f.chain.slot, blockHeight: 101 });
+  f.chain.sendTransaction = wire => {
+    assert.equal(wire, bytes);
+    f.chain.accounts[f.table] = f.chain.accounts[f.invitation.lookupTable];
+    f.chain.getSignatureStatuses = () => ({ context: { slot: f.chain.slot }, value: [{ confirmationStatus: 'finalized', err: null }] });
+    return record.signature;
+  };
+  assert.equal(await f.prepare(), f.table);
+  assert.equal(await f.prepare(), f.table);
+  assert.equal(f.chain.count('sendTransaction'), 2);
+  assert.equal(f.chain.count('getLatestBlockhash'), 1);
+});
+
+test('a same-slot table collision cannot append addresses or charge rent', async () => {
+  const f = tableFixture();
+  assert.equal(await f.prepare(undefined, f.invitation.lookupTable), f.invitation.lookupTable);
+  await assert.rejects(f.prepare(undefined, f.table), /invitation lookup table is unavailable/);
+  assert.equal(f.chain.count('getLatestBlockhash'), 0);
+  f.chain.accounts[f.table] = f.chain.accounts[f.invitation.lookupTable];
+  await assert.rejects(f.prepare(f.makeSettings()), /Occupied table addresses/);
+  assert.equal(await f.prepare(), f.table);
+  assert.equal(f.chain.count('sendTransaction'), 0);
+});
+
+test('concurrent setups reserve the agent slot before the first submission', async () => {
+  const f = tableFixture();
+  f.chain.getEpochInfo = () => { throw new Error('offline'); };
+  const results = await Promise.allSettled([f.prepare(), f.prepare(f.makeSettings())]);
+  assert.deepEqual(results.map(r => r.reason.message).sort(), ['Table slot is reserved by another setup. Retry at the next finalized slot', 'offline']);
+  assert.equal(fs.readdirSync(f.stateDir).filter(n => n.endsWith('.json')).length, 1);
+  assert.equal(f.chain.count('sendTransaction'), 0);
+});
+
+test('a definitively expired absent attempt can move to a fresh slot', async () => {
+  const f = tableFixture();
+  f.chain.getEpochInfo = () => ({ absoluteSlot: f.chain.slot, blockHeight: 501 });
+  await assert.rejects(f.prepare(), /expired/);
+  f.chain.slot++;
+  f.chain.getLatestBlockhash = () => ({ value: { blockhash: address('new blockhash'), lastValidBlockHeight: 650 } });
+  const next = V.findProgramAddress([V.addressBytes(invitationSetup(f.invitation.settings).agent), V.u64(f.chain.slot)],
+    'AddressLookupTab1e1111111111111111111111111')[0];
+  f.chain.sendTransaction = wire => {
+    f.chain.accounts[next] = f.chain.accounts[f.invitation.lookupTable];
+    f.chain.getSignatureStatuses = () => ({ context: { slot: f.chain.slot }, value: [{ confirmationStatus: 'finalized', err: null }] });
+    return V.base58Encode(Buffer.from(wire, 'base64').subarray(1, 65));
+  };
+  assert.equal(await f.prepare(), next);
+  assert.notEqual(next, f.table);
+  assert.equal(f.chain.count('sendTransaction'), 1);
 });
 
 test('one owner enrollment accepts only its own invitation and proof', async () => {

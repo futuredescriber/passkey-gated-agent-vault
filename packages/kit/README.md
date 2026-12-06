@@ -162,19 +162,20 @@ most of them to the source wallet, never anywhere else.
 ## Check a local release and wallet opening
 
 To write the manifest from the local test build and print its fingerprint, run
-`node scripts/release-manifest.mjs --out release.json --network GENESIS_HASH --program-id ID --upgrade-authority ADDRESS --helper ADDRESS --cycles-recipient ADDRESS --origin ORIGIN`
-from the repository root. Use `null` for a locked program. Get the fingerprint from a source you trust outside the invitation.
+`node scripts/release-manifest.mjs --local-validator --out release.json --network GENESIS_HASH --program-id ID --upgrade-authority ADDRESS --helper ADDRESS --cycles-recipient ADDRESS --origin ORIGIN`
+from the repository root. This labels the test-key binary and permits the checkout pages to retain their placeholder pins. Add `--allow-dirty` for local fixtures with uncommitted inputs. An ordinary release requires a clean checkout, deployment-matched page pins and the program in `programs/vault/target/deploy/`. Every bundle checks page copies and hash lists. Use `null` for a locked program. Get the fingerprint from a source you trust outside the invitation.
 
 - `verify-release --manifest FILE --fingerprint HEX` checks the fingerprint, program bytes, upgrade authority and page files.
   It reads the program from the chain, so you do not need to build it.
-  Pass `--page-url URL` to read the pages from a server. Set your RPC in the kit config or pass `--rpc URL`.
+  Pass the manifest origin as `--page-url URL` to check the hosted files and both navigation routes. The report identifies its source. Set your RPC in the kit config or pass `--rpc URL`.
 - Use `setup --opening-mode wallet` to save the refund key and produce the invitation settings. Existing setups default to receipt opening.
 - `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the opening accounts and starter mints.
-  It reads only `release` and `settings` from the invitation. Add the printed address as `lookupTable` before sending the invitation.
+  Add the printed address as `lookupTable` before sending the invitation. An invitation that already names a table reuses it after checking its authority, contents and activation. Keep the agent's table state directory (by default `tables/` in the kit home, configurable with `--state-dir DIR`) and use the same directory for concurrent calls and retries. It saves the setup hash, table address and signed transaction identity before submission. Rerunning resumes the saved attempt or reuses the matching active table. An occupied slot can be retried at the next finalized slot.
 Use the code saved directly from the owner's enrollment page. The invitation and proof may come from another party.
 
 - `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof FILE`
   checks the release, builds the opening and reads back its bytes. Add `--transaction BASE64` to check a supplied transaction.
+  The default maximum network fee is 500,000 lamports. Set `--max-network-fee LAMPORTS` to choose another ceiling. The report includes the funding amount, exact message fee, total debit, preflight slot, rent and expected wrapped remainder. Account balances can change before signing.
 
 Write the invitation as `{"release":"<fingerprint>","settings":"<kit settings code>","lookupTable":"<address>"}`.
 The proof is JSON with `expiresAt` (Unix seconds), `clientDataJSON` (the exact browser text)

@@ -3,8 +3,13 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { canonical, hash, ROOT } from '../packages/kit/src/release.js';
+import { canonical, expect, hash, ROOT } from '../packages/kit/src/release.js';
 import { DEFAULTS } from '../packages/kit/src/setup.js';
+import { checkUrl } from '../packages/kit/src/rpc.js';
+import { SYSTEM_PROGRAM } from '../packages/kit/src/client.js';
+import * as page from '../apps/approval-page/site/config.js';
+import { TEST_HELPER_ADDRESS } from '../programs/vault/test/test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from '../programs/vault/test/test-recipient.mjs';
 
 const flags = ['out', 'network', 'program-id', 'upgrade-authority', 'helper', 'cycles-recipient', 'origin'];
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trimEnd();
@@ -14,8 +19,29 @@ const claim = (claim, theorem, test) => ({
 });
 
 try {
-  const { values } = parseArgs({ options: Object.fromEntries(flags.map(f => [f, { type: 'string' }])) });
+  const { values } = parseArgs({ options: { ...Object.fromEntries(flags.map(f => [f, { type: 'string' }])),
+    'local-validator': { type: 'boolean' }, 'allow-dirty': { type: 'boolean' } } });
   for (const f of flags) if (!values[f]) throw new Error(`Expected --${f}, found no value`);
+  const local = values['local-validator'];
+  if (values['allow-dirty'] && !local) throw new Error('--allow-dirty requires --local-validator');
+  const dirty = Boolean(git('status', '--porcelain', '--untracked-files=all'));
+  if (dirty && !values['allow-dirty']) throw new Error('A release needs a clean checkout');
+  expect('Passkey origin', checkUrl(values.origin).origin, values.origin);
+  // Includes both config.js copies, the shared client and kit files, and both hash lists.
+  execFileSync(process.execPath, [path.join(ROOT, 'apps/approval-page/scripts/page.mjs'), 'check'], { stdio: 'inherit' });
+  if (local) {
+    expect('Test build helper', TEST_HELPER_ADDRESS, values.helper);
+    expect('Test build cycles recipient', TEST_RECIPIENT_ADDRESS, values['cycles-recipient']);
+  } else {
+    expect('Page program', values['program-id'], page.PROGRAM_ID);
+    expect('Page network', values.network, page.PINNED_GENESIS);
+    expect('Page deployment', values.network, page.DEPLOYMENTS[page.PROGRAM_ID]);
+    expect('Page helper', values.helper, page.HELPER);
+    expect('Page cycles recipient', values['cycles-recipient'], page.CYCLES_RECIPIENT);
+    if ([page.HELPER, page.CYCLES_RECIPIENT, page.PINNED_GENESIS].includes(SYSTEM_PROGRAM) ||
+        page.HELPER === page.CYCLES_RECIPIENT || page.HELPER === TEST_HELPER_ADDRESS || page.CYCLES_RECIPIENT === TEST_RECIPIENT_ADDRESS)
+      throw new Error('Release pages require deployment pins for a non-test build');
+  }
   const pages = {};
   for (const dir of ['site', 'setup']) {
     for (const line of read('apps/approval-page/' + dir + '.PAGE_HASHES').toString().trimEnd().split('\n')) {
@@ -24,8 +50,9 @@ try {
     }
   }
   const locks = git('ls-files', '*Cargo.lock', '*package-lock.json', '*lake-manifest.json').split('\n');
-  const program = read('programs/vault/target/test-build/deploy/vault.so');
+  const program = read(`programs/vault/target/${local ? 'test-build/' : ''}deploy/vault.so`);
   const manifest = {
+    bundle: local ? 'local-validator' : 'release', dirty,
     revision: git('rev-parse', 'HEAD'), lockfiles: Object.fromEntries(locks.map(f => [f, hash(read(f))])),
     network: values.network, programId: values['program-id'], programHash: hash(program), programLength: program.length,
     upgradeAuthority: values['upgrade-authority'] === 'null' ? null : values['upgrade-authority'],
@@ -39,7 +66,8 @@ try {
       claim('Adding a mint spends nothing.', 'enrollment_no_spend', 'wallet-opening'),
     ],
     canisterIds: null, moduleHashes: null, controllers: null, buildContainer: null,
-    note: 'No canisters are deployed. There is no reproducible build container yet.',
+    note: local ? 'Local validator test-key binary. Page deployment pins may differ from the validator.'
+      : 'No canisters are deployed. There is no reproducible build container yet.',
   };
   const bytes = canonical(manifest);
   writeFileSync(values.out, bytes);

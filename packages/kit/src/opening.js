@@ -1,16 +1,20 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as V from './client.js';
 import { expect, hash } from './release.js';
-import { CLOCK, FINALIZED, checkNetwork, getAccounts, lamports, requireTestNetwork } from './rpc.js';
+import { CLOCK, FINALIZED, checkNetwork, getAccounts, getRent, isCount, lamports, notCreated, readTokenAccount, requireTestNetwork } from './rpc.js';
 import { parsePasskeyCode } from './setup.js';
 import { forbiddenCreators, readSetup, signingAddress } from './setup-rules.js';
-import { buildTransaction, decodeV0Message, encodeV0Message, getBlockhash, sendBytes } from './transaction.js';
+import { kitHome, privateDir, readPrivate, writeOnce } from './store.js';
+import { buildTransaction, decodeV0Message, encodeV0Message, getBlockhash, sendAndFinalize } from './transaction.js';
 
 const TABLE = 'AddressLookupTab1e1111111111111111111111111';
 const BUDGET = 'ComputeBudget111111111111111111111111111111';
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 const maxU64 = (1n << 64n) - 1n;
+export const DEFAULT_MAX_NETWORK_FEE = 500_000n;
 
 export function invitationSetup(settings) {
   if (typeof settings !== 'string') throw new Error(`Expected a settings code, found ${typeof settings}`);
@@ -31,46 +35,85 @@ function fixedAccounts(s) {
     V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM, V.ATA_PROGRAM, s.cyclesRecipient, V.INSTRUCTIONS_SYSVAR];
 }
 
-function readTable(account, slot) {
+function readTable(account) {
   expect('Lookup table owner', TABLE, account?.owner);
   expect('Executable lookup table', false, account.executable);
   const data = Buffer.from(account.data);
   if (data.length < 56 || (data.length - 56) % 32) throw new Error(`Expected a 56-byte table header and whole addresses, found ${data.length} bytes`);
   expect('Lookup table type', 1, data.readUInt32LE());
   expect('Active table deactivation slot', maxU64, data.readBigUInt64LE(4));
-  const extendedAt = data.readBigUInt64LE(12);
-  if (extendedAt >= slot) throw new Error(`Expected a slot after table extension at ${extendedAt}, found ${slot}`);
   const addresses = [];
   for (let at = 56; at < data.length; at += 32) addresses.push(V.toAddress(data.subarray(at, at + 32)));
   return addresses;
 }
 
-export async function prepareTable({ settings, agent, rpc, url }) {
+export async function prepareTable({ settings, lookupTable, agent, rpc, url, stateDir = path.join(kitHome(), 'tables') }) {
   const s = invitationSetup(settings);
   requireTestNetwork(s.network, [url]);
   await checkNetwork(rpc, s.network);
   expect('Table payer', s.agent, agent.address);
-  const slot = await rpc('getSlot', [FINALIZED]);
+  const addresses = [...fixedAccounts(s), ...s.config.sleeves[0].tokens];
+  const setupHash = hash(s.bytes);
+  const dir = privateDir(stateDir);
+  async function existing(table, minContextSlot) {
+    for (let i = 0; i < 30; i++) {
+      const { accounts: [account], slot } = await getAccounts(rpc, [table], { minContextSlot });
+      if (!account) return false;
+      expect('Occupied table addresses', addresses.join(), readTable(account).join());
+      expect('Table authority present', 1, account.data[21]);
+      expect('Table authority', agent.address, V.toAddress(account.data.slice(22, 54)));
+      if (V.readU64(account.data, 12) < slot) return true;
+      await sleep(400);
+    }
+    throw new Error('Lookup table extension is still warming up. Retry prepare-table');
+  }
+  if (lookupTable !== undefined) {
+    V.addressBytes(lookupTable);
+    if (await existing(lookupTable, 0)) return lookupTable;
+    throw new Error('The invitation lookup table is unavailable');
+  }
+  for (let attempt = 0; ; attempt++) {
+    const file = path.join(dir, `${s.network}-${s.vault}-${attempt}.json`);
+    const fresh = !fs.existsSync(file);
+    if (fresh) {
+      const slot = await rpc('getSlot', [FINALIZED]);
+      const lifetime = await getBlockhash(rpc);
+      const candidate = tableTransaction(s, agent, addresses, slot, lifetime);
+      if (await existing(candidate.table, slot)) return candidate.table; // reuse exact match or reject occupied address
+      // Two invitations paid by the same agent can derive the same address in one slot.
+      const reservation = path.join(dir, `${s.network}-${candidate.table}.slot`);
+      writeOnce(reservation, s.vault);
+      if (readPrivate(reservation) !== s.vault) throw new Error('Table slot is reserved by another setup. Retry at the next finalized slot');
+      writeOnce(file, JSON.stringify({ setupHash, slot, ...lifetime, table: candidate.table, signature: candidate.signature }));
+    }
+    const saved = JSON.parse(readPrivate(file));
+    expect('Saved setup hash', setupHash, saved.setupHash);
+    if (!isCount(saved.slot) || !isCount(saved.lastValidBlockHeight)) throw new Error('Invalid lookup table lifetime in saved state');
+    const tx = tableTransaction(s, agent, addresses, saved.slot, saved);
+    expect('Saved table', tx.table, saved.table);
+    expect('Saved table transaction', tx.signature, saved.signature);
+    if (await existing(tx.table, saved.slot)) return tx.table;
+    const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: saved.lastValidBlockHeight });
+    const final = await rpc('getEpochInfo', [FINALIZED]);
+    if (!isCount(final.absoluteSlot) || !isCount(final.blockHeight) ||
+        (result.state === 'expired' && final.blockHeight <= saved.lastValidBlockHeight))
+      throw new Error('Finalized table context is behind transaction expiry. Retry prepare-table');
+    if (await existing(tx.table, final.absoluteSlot)) return tx.table;
+    if (result.state === 'finalized') throw new Error(`Finalized table ${tx.table} is unavailable`);
+    if (fresh) throw new Error(`Table transaction ${tx.signature} ${result.state}. Retry prepare-table`);
+    // Only replace an absent attempt whose final failure or expiry is known.
+  }
+}
+
+function tableTransaction(s, agent, addresses, slot, lifetime) {
   const [table, bump] = V.findProgramAddress([V.addressBytes(s.agent), V.u64(slot)], TABLE);
   const accounts = [{ address: table, writable: true }, { address: s.agent, signer: true },
     { address: s.agent, signer: true, writable: true }, { address: V.SYSTEM_PROGRAM }];
-  const addresses = [...fixedAccounts(s), ...s.config.sleeves[0].tokens];
   const instructions = [V.concat(new Uint8Array(4), V.u64(slot), V.u8(bump)),
     V.concat(Uint8Array.of(2, 0, 0, 0), V.u64(addresses.length), ...addresses.map(V.addressBytes))]
     .map(data => ({ programAddress: TABLE, accounts, data }));
-  const lifetime = await getBlockhash(rpc);
   const tx = buildTransaction({ payer: agent, instructions, ...lifetime });
-  expect('Table transaction signature', tx.signature, await sendBytes(rpc, tx.bytes));
-  for (;;) {
-    const { accounts: [account], slot: readAt } = await getAccounts(rpc, [table]);
-    if (account && readAt > V.readU64(account.data, 12)) {
-      expect('Table addresses', addresses.join(), readTable(account, readAt).join());
-      return table;
-    }
-    if (await rpc('getBlockHeight', [FINALIZED]) > lifetime.lastValidBlockHeight)
-      throw new Error(`Expected a usable table at ${table}, found none before the transaction expired`);
-    await sleep(400);
-  }
+  return { ...tx, table };
 }
 
 function fromBase64(label, value) {
@@ -145,7 +188,25 @@ function decode(wire, wallet, table, addresses) {
   return { message, instructions };
 }
 
-export async function checkOpening({ manifest, fingerprint, invitation, passkeyCode, wallet, amount, proof, transaction, rpc }) {
+// Mirror token::check_mint_data's base layout and Token-2022 extension allowlist.
+function checkStarterMint(account, address) {
+  const invalid = new Error(`Missing or invalid starter mint ${address}`);
+  if (!account || account.executable || ![V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].includes(account.owner)) throw invalid;
+  const data = Buffer.from(account.data);
+  if (data[45] !== 1) throw invalid;
+  if (data.length === 82) return;
+  if (account.owner !== V.TOKEN_2022_PROGRAM || data[165] !== 1) throw invalid;
+  for (let at = 166; at + 4 <= data.length;) {
+    const kind = data.readUInt16LE(at);
+    if (kind === 0) break;
+    if (kind < 18 || kind > 23) throw invalid;
+    at += 4 + data.readUInt16LE(at + 2);
+    if (at > data.length) throw invalid;
+  }
+}
+
+export async function checkOpening({ manifest, fingerprint, invitation, passkeyCode, wallet, amount,
+  maxNetworkFee = DEFAULT_MAX_NETWORK_FEE, proof, transaction, rpc }) {
   expect('Invitation release', fingerprint, invitation.release);
   const s = invitationSetup(invitation.settings);
   const owner = parsePasskeyCode(passkeyCode);
@@ -156,8 +217,11 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   const sleeve = s.config.sleeves[0];
   if (amount < V.X || amount > maxU64) throw new Error(`Expected ${V.X} to ${maxU64} lamports, found ${amount}`);
   const table = invitation.lookupTable;
-  const { accounts: [account, clock], slot } = await getAccounts(rpc, [table, CLOCK]);
-  const addresses = readTable(account, slot);
+  const wrapped = V.associatedTokenAddress(s.sleeve, V.WSOL_MINT);
+  const { accounts: [account, clock, vault, payer, ata, ...starters], slot } =
+    await getAccounts(rpc, [table, CLOCK, s.vault, wallet, wrapped, ...sleeve.tokens]);
+  const addresses = readTable(account);
+  if (V.readU64(account.data, 12) >= slot) throw new Error('Lookup table extension is not active yet');
   expect('Clock account size', 40, clock?.data.length);
   const now = Number(V.readI64(clock.data, 32));
   if (!Number.isSafeInteger(proof.expiresAt) || proof.expiresAt < now || proof.expiresAt > now + V.MAX_PASSKEY_MESSAGE_TTL_SECS)
@@ -211,15 +275,42 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   const challenge = V.challenge({ network: s.config.network, programId: s.programId, vault: s.vault, kind: V.MESSAGE.walletOpen,
     actionCounter: 0n, expiresAt: proof.expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(s.bytes), creator: wallet }) });
   checkProof(verify.data, signedClient, passkey, challenge);
+  if (!notCreated(vault)) throw new Error('The vault address already exists');
+  starters.forEach((mint, i) => checkStarterMint(mint, sleeve.tokens[i]));
+  if (!notCreated(payer)) throw new Error('Funding wallet must be a system account with no data');
   const unsignedMessage = b64(message);
   const fee = await rpc('getFeeForMessage', [unsignedMessage, { commitment: 'confirmed', minContextSlot: slot }]);
+  if (!isCount(fee.context?.slot) || fee.context.slot < slot) throw new Error('Stale or missing fee context');
   if (fee.value === null) throw new Error('Expected a fee for a current blockhash, found an expired or unknown message');
+  if (typeof maxNetworkFee !== 'bigint' || maxNetworkFee < 0n || maxNetworkFee > maxU64) throw new Error('Invalid maximum network fee');
+  const networkFee = lamports(fee.value), totalDebit = amount + networkFee;
+  if (networkFee > maxNetworkFee) throw new Error(`Network fee ${networkFee} exceeds the limit of ${maxNetworkFee} lamports`);
+  if ((payer?.lamports ?? 0n) < totalDebit) throw new Error(`Funding wallet balance is below the total debit of ${totalDebit} lamports`);
+  const rentAt = { ...FINALIZED, minContextSlot: slot };
+  const [vaultRent, tokenRent] = await Promise.all([getRent(rpc, V.VAULT_LEN, rentAt), getRent(rpc, 165, rentAt)]);
+  const vaultHeld = vault?.lamports ?? 0n;
+  const vaultRentCharge = vaultRent > vaultHeld ? vaultRent - vaultHeld : 0n;
+  let ataRentCharge = 0n;
+  if (notCreated(ata)) {
+    const held = ata?.lamports ?? 0n;
+    ataRentCharge = tokenRent > held ? tokenRent - held : 0n;
+  } else {
+    const token = readTokenAccount(ata, s.sleeve);
+    const data = Buffer.from(ata.data);
+    if (token.tokenProgram !== V.TOKEN_PROGRAM || token.mint !== V.WSOL_MINT || data[108] !== 1 ||
+        data.readUInt32LE(72) !== 0 || data.readUInt32LE(109) !== 1 || data.readUInt32LE(129) !== 0)
+      throw new Error('Invalid wrapped SOL account');
+  }
+  const wrappedRemainder = amount - vaultRentCharge - ataRentCharge - s.agentFee - V.CYCLES_CONTRIBUTION;
+  if (wrappedRemainder <= 0n) throw new Error('Opening costs leave no wrapped SOL remainder');
   const limits = { agentFee: Number(s.agentFee), perTradeCap: Number(sleeve.perTradeCap), dayCap: Number(sleeve.dayCap) };
   const warnings = Object.entries(limits).filter(([k, v]) => v > manifest.defaults[k])
     .map(([k, v]) => `${k} is ${v} lamports. The release default is ${manifest.defaults[k]}.`);
   const settings = { vault: s.vault, sleeve: s.sleeve, agent: s.agent, refundKey: s.refundKey, payoutWallet: wallet, passkey: b64(passkey.pubkey),
     origin: passkey.origin, listMode: sleeve.expandable ? 'expandable' : 'fixed', starterTokens: sleeve.tokens, ...limits,
     amount: String(amount), cyclesContribution: String(V.CYCLES_CONTRIBUTION), cyclesRecipient: s.cyclesRecipient,
-    executionWindowSeconds: Number(s.config.executionWindow), proofExpiresAt: proof.expiresAt, networkFee: String(lamports(fee.value)), budget };
+    executionWindowSeconds: Number(s.config.executionWindow), proofExpiresAt: proof.expiresAt, budget,
+    networkFee: String(networkFee), totalDebit: String(totalDebit), maxNetworkFee: String(maxNetworkFee), preflightSlot: slot,
+    vaultRent: String(vaultRent), tokenRent: String(tokenRent), ataRentCharge: String(ataRentCharge), wrappedRemainder: String(wrappedRemainder) };
   return { settings, warnings, unsignedMessage };
 }

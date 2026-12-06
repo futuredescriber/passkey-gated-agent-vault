@@ -25,7 +25,7 @@ import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, isLoopback, not
 import {
   DEFAULTS, MINIMUM, OlderSetup, SEND_ONCE, SEND_ONLY_ONCE, SOL_ONLY, SOURCE_WALLET, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
 } from '../src/setup.js';
-import { privateDir, readPrivate, writeBoth, writeNew } from '../src/store.js';
+import { kitHome, privateDir, readPrivate, writeBoth, writeNew } from '../src/store.js';
 
 const USAGE = `Usage: agent-vault <command> [options]
 
@@ -33,10 +33,10 @@ const USAGE = `Usage: agent-vault <command> [options]
   verify-release  check the pinned manifest, program, upgrade authority and pages
                 --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]
   prepare-table   use the agent key to create the setup's address table
-                --invitation FILE [--rpc URL]
+                --invitation FILE [--state-dir DIR] [--rpc URL]
   check-opening   check the release and the exact message the funding wallet signs
                 --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS
-                --amount LAMPORTS --passkey-code CODE --proof FILE [--transaction BASE64] [--rpc URL]
+                --amount LAMPORTS --passkey-code CODE --proof FILE [--max-network-fee LAMPORTS] [--transaction BASE64] [--rpc URL]
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--opening-mode receipt|wallet] [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
@@ -67,7 +67,7 @@ cyclesRecipient, network, rpc, helperUrl, helperCanister and helperNetwork
 (local by default). An option given here is used
 instead of the one there.`;
 
-const HOME = process.env.AGENT_VAULT_HOME || path.join(os.homedir(), '.config', 'agent-vault', 'devnet');
+const HOME = kitHome();
 const FROM_CONFIG = ['programId', 'helper', 'cyclesRecipient', 'network', 'rpc', 'helperUrl', 'helperCanister', 'helperNetwork'];
 const flagOf = (name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 
@@ -789,9 +789,11 @@ async function releaseCommand(options) {
     try {
       const amount = required(options, 'amount');
       if (!/^\d+$/.test(amount)) throw new Error(`Expected a whole number of lamports, found ${plain(amount)}`);
+      const maximum = options['max-network-fee'];
+      if (maximum !== undefined && !/^\d+$/.test(maximum)) throw new Error('--max-network-fee must be a whole number of lamports');
       Object.assign(report, await checkOpening({ manifest, fingerprint, rpc, invitation: jsonFile(required(options, 'invitation')),
         passkeyCode: required(options, 'passkeyCode'), wallet: required(options, 'wallet'), amount: BigInt(amount), proof: jsonFile(required(options, 'proof')),
-        transaction: options.transaction }));
+        maxNetworkFee: maximum === undefined ? undefined : BigInt(maximum), transaction: options.transaction }));
       report.checks.push({ name: 'opening', status: 'passed', reason: 'The message matches the owner enrollment, invitation, wallet, amount and proof' });
     } catch (e) {
       report.checks.push({ name: 'opening', status: 'failed', reason: plain(e.message) });
@@ -809,15 +811,17 @@ async function releaseCommand(options) {
 
 async function tableCommand(options) {
   const url = required(options, 'rpc');
-  const { settings } = jsonFile(required(options, 'invitation'));
-  const lookupTable = await prepareTable({ rpc: createRpc(url), url, settings, agent: readKeyFile(path.join(HOME, 'agent.json')) });
+  const invitation = jsonFile(required(options, 'invitation'));
+  const lookupTable = await prepareTable({ rpc: createRpc(url), url, settings: invitation.settings, lookupTable: invitation.lookupTable,
+    agent: readKeyFile(path.join(HOME, 'agent.json')),
+    stateDir: options['state-dir'] });
   return { lookupTable, text: r => r.lookupTable };
 }
 
 const COMMANDS = {
   'verify-release': [releaseCommand, RELEASE_FLAGS],
-  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'passkey-code', 'proof', 'transaction']],
-  'prepare-table': [tableCommand, ['invitation', 'rpc']],
+  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction']],
+  'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir']],
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'opening-mode', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],
