@@ -34,6 +34,7 @@ structure Claims : Prop where
         s.confirmed = false →
           Vault.Step env s e z →
             (∀ (o : Vault.Opening), e ≠ Vault.Event.opening o) →
+            (∀ o t, e ≠ Vault.Event.walletOpen o t) →
             e.wallet = none ∧
             e.executed = none ∧
             ∀ (m : Spec.Move),
@@ -59,25 +60,52 @@ structure Claims : Prop where
             ⟨env.deployment.intake, env.deployment.cyclesRecipient, 3000000⟩,
             ⟨env.deployment.intake, env.deployment.wrapped, rest⟩]
 
+  wallet_allocations :
+    ∀ {env : Vault.Env} {s : Vault.State} {o : Vault.Opening} {t : Vault.Ticket} {z : Vault.State},
+      Vault.Step env s (.walletOpen o t) z →
+      o.signer = o.candidate ∧ o.cfg = env.deployment.committedSetup ∧ o.refund = 0 ∧
+      1000000 ≤ o.float ∧ o.float ≤ 10000000 ∧ 0 < Vault.wrapAmount o ∧
+      Vault.wrapAmount o + o.vaultRentCharge + o.ataRentCharge + o.float + 3000000 = o.held ∧
+      Vault.moves env.deployment (.walletOpen o t) =
+        [⟨o.signer, env.deployment.vault, o.vaultRentCharge⟩, ⟨o.signer, env.deployment.wrapped, o.ataRentCharge⟩,
+         ⟨o.signer, o.cfg.agent, o.float⟩, ⟨o.signer, env.deployment.cyclesRecipient, 3000000⟩,
+         ⟨o.signer, env.deployment.wrapped, Vault.wrapAmount o⟩]
+
+  enrollment_no_spend :
+    ∀ {env : Vault.Env} {s : Vault.State} {m : Spec.Address} {t : Vault.Ticket} {z : Vault.State},
+      Vault.Step env s (.enroll m t) z →
+      ∃ now, Vault.Active s ∧ s.cfg.expandable = true ∧ Vault.verify env.deployment env.signed s now 13 t (.addMint m) ∧
+        z.listed = s.listed ++ [m] ∧ z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
+        z.slot = s.slot ∧ z.destinations = s.destinations ∧ z.cfg = s.cfg
+
   enrolled_origin :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State},
-      Vault.Reach env hist s → ∀ (w : Vault.Key), w ∈ s.destinations → w = s.creator ∧ (∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
+      Vault.Reach env hist s → ∀ (w : Vault.Key), w ∈ s.destinations → w = s.creator ∧ (((∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
             env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
-            11, t, .confirm s.cfg.hash w⟩ ∧ s.cfg = env.deployment.committedSetup)
+            11, t, .confirm s.cfg.hash w⟩) ∨
+            (∃ o t, Vault.Event.walletOpen o t ∈ hist ∧ o.signer = w ∧ o.cfg = s.cfg ∧
+              env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
+              14, t, .confirm s.cfg.hash w⟩)) ∧ s.cfg = env.deployment.committedSetup)
 
   payout_to_confirmed_wallet :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {e : Vault.Event}
       {z : Vault.State} {w : Spec.Address},
       Vault.Reach env hist s →
-        Vault.Step env s e z → w ∈ Vault.beneficiaries env.deployment e → w = s.creator ∧ (∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
+        Vault.Step env s e z → w ∈ Vault.beneficiaries env.deployment e → w = s.creator ∧ (((∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
             env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
-            11, t, .confirm s.cfg.hash w⟩ ∧ s.cfg = env.deployment.committedSetup)
+            11, t, .confirm s.cfg.hash w⟩) ∨
+            (∃ o t, Vault.Event.walletOpen o t ∈ hist ∧ o.signer = w ∧ o.cfg = s.cfg ∧
+              env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
+              14, t, .confirm s.cfg.hash w⟩)) ∧ s.cfg = env.deployment.committedSetup)
 
   exit_target :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {w : Spec.Address},
-      Vault.Reach env hist s → s.exitTo = some w → w = s.creator ∧ (∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
+      Vault.Reach env hist s → s.exitTo = some w → w = s.creator ∧ (((∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
             env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
-            11, t, .confirm s.cfg.hash w⟩ ∧ s.cfg = env.deployment.committedSetup)
+            11, t, .confirm s.cfg.hash w⟩) ∨
+            (∃ o t, Vault.Event.walletOpen o t ∈ hist ∧ o.signer = w ∧ o.cfg = s.cfg ∧
+              env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
+              14, t, .confirm s.cfg.hash w⟩)) ∧ s.cfg = env.deployment.committedSetup)
 
   withdrawal_authorized :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {w : Vault.Withdrawal}
@@ -160,6 +188,16 @@ structure Claims : Prop where
           z.lamports = Spec.applyMoves s.lamports [⟨a, b, n⟩] ∧
             Vault.moves env.deployment (Vault.Event.sweepIn a b n) =
             [⟨env.deployment.intake, env.deployment.wrapped, n⟩]
+
+  wrap_scope :
+    ∀ {env : Vault.Env} {s : Vault.State} {a b n : Nat} {z : Vault.State},
+      Vault.Step env s (.wrap a b n) z →
+      s.opened ∧ Vault.moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeve, env.deployment.wrapped, n⟩]
+
+  wallet_enrollment_reachable :
+    ∃ (world : Vault.Env) (o : Vault.Opening) (z : Vault.State),
+      Vault.Reach world [.close o.signer, .enroll 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
+      z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed = [12,13] ∧ z.counter = 2
 
   positive_reachability :
     ∃ z,
@@ -308,9 +346,12 @@ structure Claims : Prop where
       Composition.Interaction env strategy hist s →
         strategy hist s e →
           Vault.Step env s e z →
-            w ∈ Vault.beneficiaries env.deployment e → w = s.creator ∧ (∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
+            w ∈ Vault.beneficiaries env.deployment e → w = s.creator ∧ (((∃ t, Vault.Event.confirm w s.cfg.credential t ∈ hist ∧
             env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
-            11, t, .confirm s.cfg.hash w⟩ ∧ s.cfg = env.deployment.committedSetup)
+            11, t, .confirm s.cfg.hash w⟩) ∨
+            (∃ o t, Vault.Event.walletOpen o t ∈ hist ∧ o.signer = w ∧ o.cfg = s.cfg ∧
+              env.signed s.cfg.credential ⟨s.cfg.network, env.deployment.program, env.deployment.vault,
+              14, t, .confirm s.cfg.hash w⟩)) ∧ s.cfg = env.deployment.committedSetup)
 
 theorem certified : Claims where
   net_all := @Spec.net_all
@@ -319,6 +360,8 @@ theorem certified : Claims where
   consumes := @Spec.consumes
   preconfirm_no_outflow := @Vault.preconfirm_no_outflow
   open_allocations := @Vault.open_allocations
+  wallet_allocations := @Vault.wallet_allocations
+  enrollment_no_spend := @Vault.enrollment_no_spend
   enrolled_origin := @Vault.enrolled_origin
   payout_to_confirmed_wallet := @Vault.payout_to_confirmed_wallet
   exit_target := @Vault.exit_target
@@ -332,6 +375,8 @@ theorem certified : Claims where
   lamports_conserved := @Vault.lamports_conserved
   stray_scope := @Vault.stray_scope
   sweep_in_scope := @Vault.sweep_in_scope
+  wrap_scope := @Vault.wrap_scope
+  wallet_enrollment_reachable := Vault.wallet_enrollment_reachable
   positive_reachability := @Vault.positive_reachability
   overdraw_rejected := @Vault.overdraw_rejected
   witness_unique_first_sender := @Helper.witness_unique_first_sender

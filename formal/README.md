@@ -1,8 +1,8 @@
 # Lean 4 specification
 
-Lean 4.24.0 checks a hand-written model of the production sources at `943fd3f`. The main result is that every beneficiary of a modeled withdrawal or outward sweep was named in an earlier kind-11 passkey confirmation. The helper can nominate a different creator, ask for any refund, submit executor actions, repeat requests or withhold them. To produce a payout it still needs a confirmation under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
+Lean 4.24.0 checks a hand-written model of the production sources at `dd7b02d`. The main result is that every beneficiary of a modeled withdrawal or outward sweep is the wallet named in an earlier kind-11 confirmation or the signer of an earlier kind-14 wallet opening. The helper can nominate a different creator, ask for any refund, submit executor actions, repeat requests or withhold them. To produce a payout it still needs a confirmation under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
 
-[Blueprint.lean](Blueprint.lean) certifies **41 public theorems** against independently written proposition types. Four are shared accounting or upgrade results, 17 concern the vault, seven the helper, 12 the fueler and one their adversarial composition. The count excludes private lemmas and the aggregate theorem itself.
+[Blueprint.lean](Blueprint.lean) certifies **45 public theorems** against independently written proposition types. Four are shared accounting or upgrade results, 21 concern the vault, seven the helper, 12 the fueler and one their adversarial composition. The count excludes private lemmas and the aggregate theorem itself.
 
 ## Verification
 
@@ -24,7 +24,8 @@ The build and axiom check must exit 0. The scan must print nothing and exit 1. T
 
 ## What the proofs establish
 
-- **Vault.** `Step` checks authorization, balances and swap sequencing before applying `after`. Reachable histories start with an unopened vault and record accepted instruction steps newest first. Opening starts with an empty destination list. Only a signed creator confirmation inserts the creator. Induction over the history gives a matching earlier signature for every enrolled wallet. A payout proof takes the history *before* the payout. It traces the checked token-account owner or direct SOL recipient back to the one successful confirmation. Unconfirmed wrapping and intake sweeping have only internal destinations. Opening pays rent and agent float, credits at most 500,000 lamports in total to the helper and exactly 3,000,000 to the distinct cycles recipient, and wraps the positive remainder.
+- **Vault.** `Step` checks authorization, balances and swap sequencing before applying `after`. Reachable histories start with an unopened vault and record accepted instruction steps newest first. Receipt opening starts with an empty destination list. Kind 11 confirms the helper-reported wallet. Wallet opening checks kind 14 under the committed credential and enrolls its funding signer as the sole destination in the same step. Induction over the history gives a matching earlier signature for every enrolled wallet. A payout proof takes the history *before* the payout. It traces the checked token-account owner or direct SOL recipient back to the one successful confirmation. Unconfirmed wrapping and intake sweeping have only internal destinations. Receipt opening pays rent and agent float, credits at most 500,000 lamports in total to the helper and exactly 3,000,000 to the distinct cycles recipient, and wraps the positive remainder.
+- **Mint enrollment.** A kind-13 approval binds the mint, vault, credential, network, counter and expiry. The guard requires an active expandable vault, a free slot and a new nonzero, non-reserve mint. The step appends that mint and consumes one counter. It preserves both ledgers, the proposal slot, destinations and committed configuration. Proposing a trade checks list membership. The wallet witness funds a vault, enrolls a mint and closes to the signer, reaching counter two.
 - **Authorization.** Each accepted passkey message binds the credential, network, program, vault, action kind, counter, expiry and typed payload. Approval signs the recorded proposal including its sequence. The replay proofs give duplicate-free counter and executed-sequence lists for arbitrary reachable histories. Begin saves the vault and token account identities and both token balances, debits the approved input and requires a matching tag 5 as the next vault instruction. While the snapshot is open, only finish can follow. Finish accounts for the external route delivery, checks both balance deltas against the snapshot and clears it. A trace ending at begin represents an instruction prefix within the Solana transaction. Transaction rollback belongs to the runtime.
 - **Concrete execution.** The witness supplies three specific signed messages and reaches tags `21, 24, 1, 3, 4, 5, 7, 26`. The modeled swap spends 1,000 units and receives 65 against a minimum of 60. The withdrawal pays 20 output units to the confirmed wallet. The refund key then starts an exit to that wallet. The trace ends at action counter 3 and proposal sequence 1, with 45 output units in the vault and 20 at the wallet. A separate proof at the pre-withdrawal state rejects every amount above 65, including 66 and `2^64`, for every signature relation.
 - **Policy 1.** A qualifying receipt has precisely one top-level signed System transfer touching the intake, no inner touch, a permissible static signer, a sub-threshold pre-balance and an exact increase of at least the threshold. Monotonicity and linkage of pre-opening balances imply that *every earlier post-balance* was below threshold. Two valid pre-opening witnesses must therefore have the same transaction position and sender. A separate client theorem excludes a deposit after opening even when a later intake sweep has returned its pre-balance to zero.
@@ -37,7 +38,7 @@ The build and axiom check must exit 0. The scan must print nothing and exit 1. T
 |---|---|---|
 | Source correspondence | Manual transcription of selected checks and effects at the frozen revision. Lean's kernel checks the propositions about those definitions. | Rust-to-Lean refinement, compilers, build artifacts, deployed binaries and an independent audit. |
 | Vault identity and owner | One fixed deployment and setup per run. The recipient is nonzero and differs from the helper, and recovery is nonzero. For gross opening credits, the deployment models the helper and recipient as distinct from the vault and wrapped-token account. These last address separations are assumptions about the chosen deployment. The setup hash stands for all committed settings, including fields that the model never inspects. Credential identity includes key, origin and relying-party binding. | Collision resistance, PDA derivation, passkey ceremony, WebAuthn parsing, secp256r1 verification, browser UI and owner intent. The signature relation is evidence supplied by the environment. |
-| Solana execution | Inputs include incorrect authorities, targets, counters, expiries, proposals, snapshots and instruction order. Unknown or malformed instructions have no committed step. `runtimeOK` can reject any submission. All safety proofs quantify over it. The concrete witness sets that predicate to true for its ideal environment. | Solana runtime and rollback, instruction decoding, signer and account metas, ATA derivation, rent computation, token extensions, position/window/cap implementations, CPI success, and external swap routes. |
+| Solana execution | Inputs include incorrect authorities, targets, counters, expiries, proposals, snapshots and instruction order. Unknown or malformed instructions have no committed step. `runtimeOK` can reject any submission. All safety proofs quantify over it. The concrete witness sets that predicate to true for its ideal environment. | Solana runtime and rollback, instruction decoding, signer and account metas, instructions-sysvar allowlist, address lookup tables, packet size, ATA derivation, rent computation, token extensions, position/window/cap implementations, CPI success, and external swap routes. |
 | Accounting | Integer balances indexed by address. Each modeled lamport movement debits one key and credits another. Every transition updates the state ledger. Induction equates the final and initial sums on every duplicate-free list covering the endpoints of each move in the run. Funded transfers check available units and u64 bounds. The environment supplies initial balances and the modeled route source supplies its output. Token-account destinations can be projected to the checked beneficiary. A native withdrawal transfers wrapped SOL to the destination token account, projected to its owner. A closing native sweep returns the entire token account balance in lamports, including its rent. | Solvency, runtime lamport changes outside the modeled vault effects, token pricing, and exchange-rate or min-out adequacy. Deposits from unrelated transactions between vault instructions and derivation of the initial balances are outside the trace. |
 | IC helper and receipt order | Decoded finalized legacy/v0 observations, complete metadata, correct address resolution, truthful two-of-three SOL RPC v1.4.0 results and a joint finalized account read requested with `minContextSlot = receipt.slot`. The provider must honor that minimum. Rust consumes the returned accounts, and the modeled context slot represents the slot from which the provider served them. The unopened monotonicity hypothesis excludes intervening intake debits. Same-slot indices require unique positions in the same finalized block. | Wire parser, cryptographic signatures, RPC truth/availability, consensus and the clients' block lookup. The IC helper uses pre-open admission. Post-open receipt ordering belongs to the kit and setup page. |
 | Cost and upgrades | One guarded call uses its full reported cost and current balance. Stable save/restore succeeds atomically or traps. The payload projection abstracts canister-specific clearing of items, lots and keys. Helper version 3 and fueler version 2 both consume a snapshot with version `2^32 - 1`. | Future IC charges, unrelated cycle consumption, IC execution and quiescence, Candid serialization, stable-memory implementation and upgrades to different code. |
@@ -45,37 +46,53 @@ The build and axiom check must exit 0. The scan must print nothing and exit 1. T
 | Payout landing | One lot, persisted attempts, signed transaction identity and saved bytes. `ChainLaws` states that a finalized failure cannot land successfully and that successful executions consuming the same durable nonce have the same landing ID. | Solana nonce processing, signature status, RPCs, IC scheduling, ledger truth and any guarantee of eventual payment. |
 | Adversarial composition | Strategy controls submissions as a function of committed history and current state. The theorem uses the vault transition relation and the fixed setup signature evidence. It has no helper-honesty premise. | Availability, identifying the historical depositor when evidence is fabricated, or preventing an owner from signing the wrong wallet. |
 
-## Source correspondence at `943fd3f`
+## Debit instructions and their proofs
+
+| Tag | Source and destination | Certified result |
+|---|---|---|
+| 21 | Intake pays vault and token-account rent, agent float, helper refund and cycles contribution, then wraps the remainder | `open_allocations` |
+| 29 | Funding signer pays both rent shortfalls, agent float and the fixed cycles contribution, then wraps the remainder | `wallet_allocations` |
+| 4 and 5 | Begin debits the sleeve and hands the approved input to the executor. Finish checks the output delivered by the external route | `begin_authorized`, `swap_authorized`, `executed_proposals_unique` |
+| 7 | Sleeve withdrawal to a token account owned by the confirmed wallet | `withdrawal_authorized`, `payout_to_confirmed_wallet` |
+| 11 and 12 | Exit sweep pays tokens, token-account rent, unwrapped SOL, sleeve SOL or vault excess to the selected wallet | `exit_target`, `payout_to_confirmed_wallet` |
+| 17 and 23 | Sleeve SOL or intake SOL moves into the sleeve's wrapped account | `wrap_scope`, `sweep_in_scope` |
+| 27 | Stray tokens and closed-account lamports at either authority go to the confirmed wallet | `stray_scope`, `payout_to_confirmed_wallet` |
+
+Tags 8 and 26 set the exit target. Rust dispatches 26 to `close_to_source`, which selects the saved creator. Later sweeps check the exit address and token-account owner before the Token or System CPI. In the model, `exit_target` traces that address to its signed confirmation and `payout_to_confirmed_wallet` covers the actual beneficiaries. The local test build executes this sequence in LiteSVM. The certificate has no binary hash or compiler-refinement premise. Network fees lie outside the modeled transfers.
+
+## Source correspondence at `dd7b02d`
 
 Paths and line numbers are relative to the repository root. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
 
 | Check or operation | Production source | Lean specification or proof |
 |---|---|---|
-| Wire dispatch. The model assumes top-level execution. Rust checks stack height | `programs/vault/src/lib.rs:91` | `formal/Vault/Model.lean:164` |
-| 1 · record proposal | `programs/vault/src/ix/proposal.rs:39` | `formal/Vault/Model.lean:207` |
-| 2 · cancel proposal | `programs/vault/src/ix/proposal.rs:110` | `formal/Vault/Model.lean:211` |
-| 3 · approve | `programs/vault/src/ix/proposal.rs:128` | `formal/Vault/Model.lean:212` |
-| 4 · begin swap and require matching finish | `programs/vault/src/ix/swap.rs:68` | `formal/Vault/Model.lean:214` |
-| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:144` | `formal/Vault/Model.lean:198` |
-| 7 · withdraw | `programs/vault/src/ix/transfer.rs:27` | `formal/Vault/Model.lean:221` |
-| 8 · start or switch exit | `programs/vault/src/ix/exit.rs:35` | `formal/Vault/Model.lean:223` |
-| 11 · sweep tokens or close account | `programs/vault/src/ix/exit.rs:94` | `formal/Vault/Model.lean:227` |
-| 12 · sweep sleeve SOL and vault excess | `programs/vault/src/ix/exit.rs:140` | `formal/Vault/Model.lean:228` |
-| 13 · lock down | `programs/vault/src/ix/settings.rs:24` | `formal/Vault/Model.lean:232` |
-| 17 · wrap sleeve SOL | `programs/vault/src/ix/housekeeping.rs:21` | `formal/Vault/Model.lean:233` |
-| 21 · open and allocate intake | `programs/vault/src/ix/open.rs:142` | `formal/Vault/Model.lean:279` |
-| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:230` | `formal/Vault/Model.lean:234` |
-| 24 · confirm creator | `programs/vault/src/ix/open.rs:262` | `formal/Vault/Model.lean:205` |
-| 26 · close to source | `programs/vault/src/ix/exit.rs:66` | `formal/Vault/Model.lean:225` |
-| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:47` | `formal/Vault/Model.lean:229` |
-| Setup commitment, role exclusions and fee limits | `programs/vault/src/ix/open.rs:63`, `programs/vault/src/config.rs:200`, `programs/vault/src/limits.rs:78–80` | `formal/Vault/Model.lean:176` |
-| Counter and signature domain | `programs/vault/src/passkey.rs:71` | `formal/Vault/Model.lean:126` |
-| Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/src/state.rs:169` | `formal/Vault/Model.lean:52` |
-| Post-open configuration and credential | `programs/vault/src/ix/open.rs:113` | `formal/Vault/Safety.lean:227` |
-| Precompile evidence and kind-11 binding | `programs/vault/src/ix/open.rs:280` | `formal/Vault/Safety.lean:6` |
-| First following vault instruction | `programs/vault/src/ix/swap.rs:36` | `formal/Vault/Model.lean:214` |
-| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88` | `formal/Vault/Model.lean:270` |
-| Signed creator and starting credential under arbitrary submission | `programs/vault/src/ix/open.rs:280-281` | `formal/Composition/Helper.lean:23` |
+| Wire dispatch. The model assumes top-level execution. Rust checks stack height | `programs/vault/src/lib.rs:92` | `formal/Vault/Model.lean:170` |
+| 1 · record proposal | `programs/vault/src/ix/proposal.rs:39` | `formal/Vault/Model.lean:220` |
+| 2 · cancel proposal | `programs/vault/src/ix/proposal.rs:110` | `formal/Vault/Model.lean:225` |
+| 3 · approve | `programs/vault/src/ix/proposal.rs:128` | `formal/Vault/Model.lean:226` |
+| 4 · begin swap and require matching finish | `programs/vault/src/ix/swap.rs:68` | `formal/Vault/Model.lean:228` |
+| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:144` | `formal/Vault/Model.lean:206` |
+| 7 · withdraw | `programs/vault/src/ix/transfer.rs:27` | `formal/Vault/Model.lean:235` |
+| 8 · start or switch exit | `programs/vault/src/ix/exit.rs:35` | `formal/Vault/Model.lean:237` |
+| 11 · sweep tokens or close account | `programs/vault/src/ix/exit.rs:94` | `formal/Vault/Model.lean:241` |
+| 12 · sweep sleeve SOL and vault excess | `programs/vault/src/ix/exit.rs:140` | `formal/Vault/Model.lean:242` |
+| 13 · lock down | `programs/vault/src/ix/settings.rs:42` | `formal/Vault/Model.lean:246` |
+| 17 · wrap sleeve SOL | `programs/vault/src/ix/housekeeping.rs:21` | `formal/Vault/Model.lean:247` |
+| 21 · open and allocate intake | `programs/vault/src/ix/open.rs:164` | `formal/Vault/Model.lean:296` |
+| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:238` | `formal/Vault/Model.lean:248` |
+| 24 · confirm creator | `programs/vault/src/ix/open.rs:270` | `formal/Vault/Model.lean:218` |
+| 26 · close to source | `programs/vault/src/ix/exit.rs:66` | `formal/Vault/Model.lean:239` |
+| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:47` | `formal/Vault/Model.lean:243` |
+| 28 · enroll a mint | `programs/vault/src/ix/settings.rs:20`, `programs/vault/src/config.rs:154` | `formal/Vault/Model.lean:216`, `formal/Vault/Safety.lean:206` |
+| 29 · wallet opening, funding and immediate activation | `programs/vault/src/ix/open.rs:326`, `programs/vault/src/ix/open.rs:288` | `formal/Vault/Model.lean:213`, `formal/Vault/Safety.lean:189` |
+| Setup commitment, role exclusions and fee limits | `programs/vault/src/ix/open.rs:60`, `programs/vault/src/config.rs:194`, `programs/vault/src/limits.rs:107–115` | `formal/Vault/Model.lean:183` |
+| Counter and signature domain | `programs/vault/src/passkey.rs:71` | `formal/Vault/Model.lean:130` |
+| Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/src/state.rs:167` | `formal/Vault/Model.lean:54` |
+| Post-open configuration and credential | `programs/vault/src/ix/open.rs:113` | `formal/Vault/Safety.lean:263` |
+| Precompile evidence and kind-11 or kind-14 binding | `programs/vault/src/ix/open.rs:294` | `formal/Vault/Safety.lean:6` |
+| First following vault instruction | `programs/vault/src/ix/swap.rs:36` | `formal/Vault/Model.lean:228` |
+| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88` | `formal/Vault/Model.lean:287` |
+| Signed creator and starting credential under arbitrary submission | `programs/vault/src/ix/open.rs:294-295` | `formal/Composition/Helper.lean:23` |
 | One decoded receipt | `canisters/helper/src/witness.rs:92` | `formal/Helper/Policy.lean:28` |
 | Balance consistency and checked opening costs | `canisters/helper/src/witness.rs:234` | `formal/Helper/Policy.lean:68` |
 | Finalized deposit and joint account read | `canisters/helper/src/rpc.rs:42`, `canisters/helper/src/rpc.rs:110` | `formal/Helper/Policy.lean:40` |

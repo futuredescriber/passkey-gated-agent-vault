@@ -11,6 +11,8 @@ structure Config where
   agent : Address := 0
   recovery : Address := 0
   window : Nat := 0
+  expandable : Bool := false
+  starterTokens : List Address := []
   deriving DecidableEq, Repr, Inhabited
 
 abbrev Key := Address
@@ -70,6 +72,7 @@ structure Withdrawal where
 
 inductive Payload
   | confirm (hash wallet : Nat)
+  | addMint (mint : Address)
   | approve (proposal : Proposal)
   | withdraw (request : Withdrawal)
   | exit (target : Address) (current : Option Address)
@@ -111,6 +114,7 @@ structure State where
   cfg : Config := {}
   creator : Address := 0
   destinations : List Key := []
+  listed : List Address := []
   confirmed : Bool := false
   locked : Bool := false
   exitTo : Option Address := none
@@ -141,6 +145,8 @@ structure Sweep where
   deriving DecidableEq, Repr
 
 inductive Event
+  | walletOpen (o : Opening) (t : Ticket)
+  | enroll (mint : Address) (t : Ticket)
   | opening (o : Opening)
   | confirm (wallet key : Nat) (t : Ticket)
   | record (signer : Address) (p : Proposal)
@@ -162,6 +168,7 @@ inductive Event
   deriving DecidableEq, Repr
 
 def Event.tags : Event → List Nat
+  | .walletOpen .. => [29] | .enroll .. => [28]
   | .opening _ => [21] | .confirm .. => [24] | .record .. => [1] | .cancel _ => [2]
   | .approve .. => [3] | .beginSwap .. => [4] | .finishSwap .. => [5] | .withdraw .. => [7] | .exit .. => [8]
   | .close _ => [26] | .sweep _ => [11] | .sweepSol .. => [12] | .stray .. => [27]
@@ -173,8 +180,8 @@ def free (s : State) (now : Int) : Prop :=
   | .pending q => now > q.approveBy
   | .approved _ atTime => now > min (2^63-1) (atTime + s.cfg.window)
 
-structure openingOK (d : Deployment) (o : Opening) : Prop where
-  signer : o.signer = d.helper
+structure openingOK (d : Deployment) (o : Opening) (payer : Address := d.helper) : Prop where
+  signer : o.signer = payer
   recipient : o.recipient = d.cyclesRecipient
   candidate : o.candidate ∉ [0, d.intake, d.vault, d.sleeve, o.cfg.recovery, o.cfg.agent, d.helper, d.cyclesRecipient]
   floatMin : 1000000 ≤ o.float
@@ -187,6 +194,7 @@ structure openingOK (d : Deployment) (o : Opening) : Prop where
   agentFloat : o.float = d.committedFloat
   agent : o.cfg.agent ∉ [0, o.cfg.recovery, d.helper, d.cyclesRecipient]
   recovery : o.cfg.recovery ∉ [0, d.helper, d.cyclesRecipient]
+  listBound : o.cfg.starterTokens.length ≤ 8
 
 def tokenTarget (d : Deployment) (w : Sweep) : Prop :=
   w.tokens > 0 → ¬(w.close = true ∧ w.mint = d.nativeMint) → w.ataOwner = w.wallet
@@ -202,12 +210,18 @@ def Settles (s : State) (p : Proposal) (a : SwapAccounts) (received : Nat) : Pro
 
 def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event → Prop
   | .opening o => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧ openingOK d o
+  | .walletOpen o t => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧
+      openingOK d o o.candidate ∧ o.refund = 0 ∧ o.cfg.starterTokens.length ≤ 5 ∧
+      verify d sig { s with cfg := o.cfg } now 14 t (.confirm o.cfg.hash o.signer)
+  | .enroll mint t => Active s ∧ s.cfg.expandable ∧ mint ≠ 0 ∧ mint ≠ d.nativeMint ∧
+      mint ∉ s.listed ∧ s.listed.length < 8 ∧ verify d sig s now 13 t (.addMint mint)
   | .confirm w key t => s.opened ∧ !s.confirmed ∧ !s.locked ∧ s.exitTo = none ∧
       w = s.creator ∧ key = s.cfg.credential ∧ verify d sig s now 11 t (.confirm s.cfg.hash w)
   | .record signer p => Active s ∧ signer = s.cfg.agent ∧ free s now ∧
       p.seq = s.seq+1 ∧ p.seq ≤ max64 ∧ p.amount > 0 ∧ p.minOut > 0 ∧
       p.input ≠ p.output ∧ (p.input = d.nativeMint ∨ p.output = d.nativeMint) ∧
-      p.amount ≤ max64 ∧ p.minOut ≤ max64 ∧ p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800
+      p.amount ≤ max64 ∧ p.minOut ≤ max64 ∧ p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800 ∧
+      (if p.input = d.nativeMint then p.output else p.input) ∈ s.listed
   | .cancel signer => s.opened ∧ signer = s.cfg.agent ∧ s.slot ≠ .empty
   | .approve p t => Active s ∧ s.slot = .pending p ∧ now ≤ p.approveBy ∧
       verify d sig s now 2 t (.approve p)
@@ -235,7 +249,10 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
   | .invalid _ => False
 
 def controlAfter (now : Int) (s : State) : Event → State
-  | .opening o => { opened := true, cfg := o.cfg, creator := o.candidate, destinations := [] }
+  | .opening o => { opened := true, cfg := o.cfg, creator := o.candidate, listed := o.cfg.starterTokens }
+  | .walletOpen o _ => { opened := true, cfg := o.cfg, creator := o.signer, listed := o.cfg.starterTokens,
+                         confirmed := true, counter := s.counter + 1, destinations := [o.signer] }
+  | .enroll m _ => { s with listed := s.listed ++ [m], counter := s.counter+1 }
   | .confirm .. => { s with confirmed := true, destinations := s.creator :: s.destinations, counter := s.counter+1 }
   | .record _ p => { s with seq := p.seq, slot := .pending p }
   | .beginSwap _ p a _ => { s with swap := some (snapshot s p a) }
@@ -249,7 +266,7 @@ def controlAfter (now : Int) (s : State) : Event → State
   | _ => s
 
 def Event.counterUsed : Event → Option Nat
-  | .confirm _ _ t | .approve _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
+  | .walletOpen _ t | .enroll _ t | .confirm _ _ t | .approve _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
   | _ => none
 def Event.executed : Event → Option Nat
   | .finishSwap p .. => some p.seq
@@ -288,6 +305,8 @@ def sweepMoves (d : Deployment) (w : Sweep) : List Move :=
     (if w.mint = d.nativeMint then w.tokens else 0) + (if w.close then w.rent else 0)⟩]
 
 def moves (d : Deployment) : Event → List Move
+  | .walletOpen o _ => [⟨o.signer, d.vault, o.vaultRentCharge⟩, ⟨o.signer, d.wrapped, o.ataRentCharge⟩,
+      ⟨o.signer, o.cfg.agent, o.float⟩, ⟨o.signer, o.recipient, 3000000⟩, ⟨o.signer, d.wrapped, wrapAmount o⟩]
   | .opening o => allocation d o
   | .sweepIn a b n | .wrap a b n => [⟨a,b,n⟩]
   | .beginSwap signer p a _ =>
@@ -317,7 +336,7 @@ def tokenTransfer (d : Deployment) : Event → Option (Address × Move)
   | _ => none
 
 def wrappedCredit (d : Deployment) : Event → Option (Address × Nat)
-  | .opening o => some (d.wrapped, wrapAmount o)
+  | .walletOpen o _ | .opening o => some (d.wrapped, wrapAmount o)
   | .sweepIn _ b n | .wrap _ b n => some (b, n)
   | _ => none
 
@@ -341,6 +360,8 @@ def balancesOK (d : Deployment) (s : State) (e : Event) : Prop :=
     | none => True) ∧
   match e with
   | .beginSwap _ p a _ => 0 ≤ s.tokens p.output a.output ∧ s.tokens p.output a.output ≤ max64
+  | .walletOpen o _ => o.held ≤ s.lamports o.signer ∧
+      o.vaultRentCharge = d.vaultRent - (s.lamports d.vault).toNat
   | .opening o => s.lamports d.intake = o.held ∧
       o.vaultRentCharge = d.vaultRent - (s.lamports d.vault).toNat
   | .sweepIn a _ n | .wrap a _ n => s.lamports a = n
