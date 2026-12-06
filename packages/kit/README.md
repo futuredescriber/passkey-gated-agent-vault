@@ -172,7 +172,9 @@ from the repository root. Use `null` for a locked program. Get the fingerprint f
 - Use `setup --opening-mode wallet` to save the refund key and produce the invitation settings. Existing setups default to receipt opening.
 - `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the opening accounts and starter mints.
   It reads only `release` and `settings` from the invitation. Add the printed address as `lookupTable` before sending the invitation.
-- `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --proof FILE`
+Use the code saved directly from the owner's enrollment page. The invitation and proof may come from another party.
+
+- `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof FILE`
   checks the release, builds the opening and reads back its bytes. Add `--transaction BASE64` to check a supplied transaction.
 
 Write the invitation as `{"release":"<fingerprint>","settings":"<kit settings code>","lookupTable":"<address>"}`.

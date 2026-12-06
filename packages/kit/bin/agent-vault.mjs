@@ -36,7 +36,7 @@ const USAGE = `Usage: agent-vault <command> [options]
                 --invitation FILE [--rpc URL]
   check-opening   check the release and the exact message the funding wallet signs
                 --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS
-                --amount LAMPORTS --proof FILE [--transaction BASE64] [--rpc URL]
+                --amount LAMPORTS --passkey-code CODE --proof FILE [--transaction BASE64] [--rpc URL]
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--opening-mode receipt|wallet] [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
@@ -775,9 +775,9 @@ async function releaseCommand(options) {
       const amount = required(options, 'amount');
       if (!/^\d+$/.test(amount)) throw new Error(`Expected a whole number of lamports, found ${plain(amount)}`);
       Object.assign(report, await checkOpening({ manifest, fingerprint, rpc, invitation: jsonFile(required(options, 'invitation')),
-        wallet: required(options, 'wallet'), amount: BigInt(amount), proof: jsonFile(required(options, 'proof')),
+        passkeyCode: required(options, 'passkeyCode'), wallet: required(options, 'wallet'), amount: BigInt(amount), proof: jsonFile(required(options, 'proof')),
         transaction: options.transaction }));
-      report.checks.push({ name: 'opening', status: 'passed', reason: 'The message matches the invitation, wallet, amount and proof' });
+      report.checks.push({ name: 'opening', status: 'passed', reason: 'The message matches the owner enrollment, invitation, wallet, amount and proof' });
     } catch (e) {
       report.checks.push({ name: 'opening', status: 'failed', reason: plain(e.message) });
     }
@@ -801,7 +801,7 @@ async function tableCommand(options) {
 
 const COMMANDS = {
   'verify-release': [releaseCommand, RELEASE_FLAGS],
-  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'proof', 'transaction']],
+  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'passkey-code', 'proof', 'transaction']],
   'prepare-table': [tableCommand, ['invitation', 'rpc']],
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'opening-mode', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],

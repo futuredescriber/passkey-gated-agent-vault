@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import * as V from './client.js';
 import { expect, hash } from './release.js';
 import { CLOCK, FINALIZED, checkNetwork, getAccounts, lamports, requireTestNetwork } from './rpc.js';
+import { parsePasskeyCode } from './setup.js';
 import { forbiddenCreators, readSetup, signingAddress } from './setup-rules.js';
 import { buildTransaction, decodeV0Message, encodeV0Message, getBlockhash, sendBytes } from './transaction.js';
 
@@ -144,9 +145,11 @@ function decode(wire, wallet, table, addresses) {
   return { message, instructions };
 }
 
-export async function checkOpening({ manifest, fingerprint, invitation, wallet, amount, proof, transaction, rpc }) {
+export async function checkOpening({ manifest, fingerprint, invitation, passkeyCode, wallet, amount, proof, transaction, rpc }) {
   expect('Invitation release', fingerprint, invitation.release);
   const s = invitationSetup(invitation.settings);
+  const owner = parsePasskeyCode(passkeyCode);
+  expect('Owner enrollment', true, V.instructions.slotMatches(s.config.passkeys[0], owner));
   for (const key of ['programId', 'network', 'helper', 'cyclesRecipient']) expect(key, manifest[key], s[key]);
   signingAddress(wallet, 'Funding wallet');
   if (forbiddenCreators(s).includes(wallet)) throw new Error(`Expected a separate funding wallet, found ${wallet} in the setup`);

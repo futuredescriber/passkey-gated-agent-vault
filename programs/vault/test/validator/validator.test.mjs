@@ -137,7 +137,9 @@ test('[validator] the kit checks the release and opening, and closing pays the w
     kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(ctx.setup), creator: wallet }) });
   const proof = H.assert_(ctx.passkeys[0], challenge);
   write('proof', { expiresAt, clientDataJSON: Buffer.from(proof.clientDataJSON).toString(), secp256r1: Buffer.from(proof.precompile.data).toString('base64') });
-  const args = ['check-opening', ...release, '--invitation', file('invitation'), '--amount', String(V.X), '--wallet', wallet, '--proof', file('proof')];
+  const owner = ctx.passkeys[0];
+  const passkeyCode = 'vault-passkey:' + V.base64urlEncode(V.concat(owner.pubkey, owner.rpIdHash, V.utf8(owner.origin)));
+  const args = ['check-opening', ...release, '--passkey-code', passkeyCode, '--invitation', file('invitation'), '--amount', String(V.X), '--wallet', wallet, '--proof', file('proof')];
   const report = cli(...args);
   assert.deepEqual(report.checks.map(c => c.status), Array(5).fill('passed'));
   const messageBytes = Buffer.from(report.unsignedMessage, 'base64');

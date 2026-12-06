@@ -44,8 +44,8 @@ function fixture() {
   chain.getFeeForMessage = () => ({ value: 10000 });
   const wire = ({ budget = [], opening: open = opening } = {}) => b64(V.concat(V.u8(1), new Uint8Array(64),
     encodeV0Message({ payer: wallet, table: invitation.lookupTable, addresses, instructions: [...budget, precompile, open], ...lifetime })));
-  const run = (changes = {}) => checkOpening({ rpc: chain.rpc, manifest, fingerprint: 'pin', invitation, proof, wallet, amount: V.X, ...changes });
-  return { run, wire, opening, precompile, invitation, makeSettings, chain, wallet, proof };
+  const run = (changes = {}) => checkOpening({ rpc: chain.rpc, manifest, fingerprint: 'pin', invitation, passkeyCode: passkeyCode(passkey), proof, wallet, amount: V.X, ...changes });
+  return { run, wire, ownerCode: passkeyCode(passkey), opening, precompile, invitation, makeSettings, chain, wallet, proof };
 }
 
 test('a supplied transaction returns its exact message and shows each cap above the release default', async () => {
@@ -60,6 +60,15 @@ test('a supplied transaction returns its exact message and shows each cap above 
   assert.deepEqual(result.settings.starterTokens, tokens);
   assert.equal(result.warnings.length, 3);
   assert.equal(f.chain.count('getLatestBlockhash'), 1);
+});
+
+test('one owner enrollment accepts only its own invitation and proof', async () => {
+  const owner = fixture(), other = fixture();
+  for (const f of [owner, other]) assert.ok((await f.run()).unsignedMessage);
+  for (const transaction of [undefined, other.wire()]) {
+    await assert.rejects(other.run({ passkeyCode: owner.ownerCode, transaction }), /Owner enrollment expected/);
+    await assert.rejects(other.run({ passkeyCode: undefined, transaction }), /not a passkey code/);
+  }
 });
 
 test('a different signer, settings, amount, proof or instruction cannot produce a checked message', async () => {

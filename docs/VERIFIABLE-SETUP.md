@@ -74,7 +74,7 @@ Canister IDs, module hashes and controllers join the manifest when the canisters
 
 The report names the RPC, the slot it read at and the wall time. Each run reads the chain fresh.
 
-**Opening check.** `agent-vault check-opening` takes an invitation, the funding wallet, the amount and the passkey proof. An invitation is a small JSON file: the release fingerprint, the settings code the kit already uses, and the lookup table's address. The command runs the release check, builds the tag 29 transaction with the existing client, and then checks it like any transaction it did not build. It also accepts `--transaction BASE64` from someone else. The check:
+**Opening check.** `agent-vault check-opening` takes the owner’s independently saved enrollment code, an invitation, the funding wallet, the amount and the passkey proof. It matches the enrollment to the committed slot before producing a signable message. An invitation is a small JSON file: the release fingerprint, the settings code the kit already uses, and the lookup table's address. The command runs the release check, builds the tag 29 transaction with the existing client, and then checks it like any transaction it did not build. It also accepts `--transaction BASE64` from someone else. The check:
 
 - resolves the lookup table from the chain
 - decodes every instruction and account
