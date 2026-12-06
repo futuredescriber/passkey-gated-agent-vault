@@ -17,7 +17,7 @@
 //! - Until the vault is opened, only `open` can move what is at the deposit
 //!   address, so money sent to an address whose setup `open` refuses is stuck.
 //!
-//! Setup: configuration (`config.rs`) | agent fee (u64) | salt (32).
+//! Setup: configuration (`config.rs`) | agent fee (7 bytes LE) | opening mode (0 receipt, 29 wallet) | salt (32).
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -44,10 +44,14 @@ const SETUP_TAIL_LEN: usize = 8 + 32;
 
 /// Splits a setup into its configuration and agent fee, and checks the fee
 /// and the salt. `check_setup_shape` checks the configuration once it is read.
-fn read_setup(setup: &[u8]) -> Result<(&[u8], u64), ProgramError> {
+fn read_setup(setup: &[u8], opening_mode: u8) -> Result<(&[u8], u64), ProgramError> {
     let mut r = Reader::new(setup);
     let config = r.take(setup.len().saturating_sub(SETUP_TAIL_LEN))?;
-    let agent_fee = r.u64()?;
+    // The high fee byte was zero in every valid receipt setup. It is part of both PDA seeds.
+    let mut fee = r.array::<8>()?;
+    require!(fee[7] == opening_mode, VaultError::BadConfig);
+    fee[7] = 0;
+    let agent_fee = u64::from_le_bytes(fee);
     let salt: [u8; 32] = r.array()?;
     r.finish()?;
     require!((MIN_AGENT_FEE..=AGENT_FEE_CAP).contains(&agent_fee), VaultError::BadConfig);
@@ -182,7 +186,7 @@ pub fn open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let helper_refund = r.u64()?;
     let setup = r.rest();
     require!(helper_refund <= HELPER_REFUND_CAP, VaultError::HelperRefundTooLarge);
-    let (config, agent_fee) = read_setup(setup)?;
+    let (config, agent_fee) = read_setup(setup, 0)?;
 
     let setup_hash = hashv(&[setup]).to_bytes();
     let (vault_key, vault_bump) = pda::find_vault_address(program_id, &setup_hash);
@@ -359,7 +363,7 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     }
     w.put(&compact[PREFIX..]);
     w.done();
-    let (config, agent_fee) = read_setup(setup)?;
+    let (config, agent_fee) = read_setup(setup, crate::TAG_WALLET_OPEN)?;
     let expiry = r.i64()?;
     let client_data = r.rest();
     let origin = crate::webauthn::client_origin(client_data)?;

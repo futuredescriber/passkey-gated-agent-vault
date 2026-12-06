@@ -72,7 +72,7 @@ test('[validator] an opened vault: propose, approve with a passkey, swap, withdr
 test('[validator] wallet opening uses a warmed lookup table and funds the confirmed vault in one packet', async () => {
   const tokens = [];
   for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
-  const ctx = await H.newSetup(env, { tokens, passkey: H.newPasskey(PAGE_ORIGIN) });
+  const ctx = await H.newSetup(env, { openingMode: 'wallet', tokens, passkey: H.newPasskey(PAGE_ORIGIN) });
   const [precompile, opening] = walletProof(ctx, { assertion: chrome });
   const program = 'AddressLookupTab1e1111111111111111111111111';
   const addresses = opening.accounts.filter(a => !a.signer).map(a => a.address);
@@ -117,7 +117,7 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const network = env.rpc('getGenesisHash');
   const tokens = [];
   for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
-  const ctx = await H.newSetup(env, { agent: { address: agent }, tokens, settings: { network: V.addressBytes(network) } });
+  const ctx = await H.newSetup(env, { openingMode: 'wallet', agent: { address: agent }, tokens, settings: { network: V.addressBytes(network) } });
   const authority = (await keyFile(path.join(LOCAL, 'deployer.json'))).address;
   const pin = run('scripts/release-manifest.mjs', ['--out', file('release'), '--program-id', PROGRAM, '--network', network,
     '--upgrade-authority', authority, '--helper', ctx.helper.address, '--cycles-recipient', H.RECIPIENT, '--origin', H.ORIGIN]);

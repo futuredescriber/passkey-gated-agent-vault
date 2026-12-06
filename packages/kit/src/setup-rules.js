@@ -82,7 +82,7 @@ export function readSetup({ programId, helper, cyclesRecipient, bytes }) {
   V.addressBytes(programId);
   signingAddress(helper, 'the helper');
   recipientAddress(cyclesRecipient);
-  const { config: encoded, agentFee } = I.decodeSetup(bytes); // the setup's shape, as the program checks it
+  const { config: encoded, agentFee, openingMode } = I.decodeSetup(bytes); // the setup's shape, as the program checks it
   const config = I.decodeConfig(encoded);
   const [sleeve] = config.sleeves;
   const within = (value, name) => value >= LIMITS[`MIN_${name}`] && value <= LIMITS[`MAX_${name}`];
@@ -106,7 +106,7 @@ export function readSetup({ programId, helper, cyclesRecipient, bytes }) {
   const [deposit] = V.intakeAddress(programId, bytes);
   const [sleeveAddress, sleeveBump] = V.sleeveAddress(programId, vault, 0);
   return {
-    programId, helper, cyclesRecipient, bytes, config, agentFee, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
+    programId, helper, cyclesRecipient, bytes, config, agentFee, openingMode, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
     network: V.toAddress(config.network), agent: config.proposer, refundKey: config.recovery,
   };
 }

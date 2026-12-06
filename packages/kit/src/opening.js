@@ -20,7 +20,9 @@ export function invitationSetup(settings) {
   const bytes = V.base64urlDecode(encoded);
   expect('Settings encoding', encoded, V.base64urlEncode(bytes));
   if (helper === cyclesRecipient) throw new Error(`Expected separate helper and cycles recipient, found ${helper} for both`);
-  return readSetup({ programId, helper, cyclesRecipient, bytes });
+  const setup = readSetup({ programId, helper, cyclesRecipient, bytes });
+  expect('Invitation opening mode', 'wallet', setup.openingMode);
+  return setup;
 }
 
 function fixedAccounts(s) {

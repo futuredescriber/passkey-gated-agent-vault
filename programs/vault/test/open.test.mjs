@@ -949,8 +949,8 @@ test('before confirmation nothing can leave', async () => {
     await attempt(act.confirmCreator(ctx, { creator: ctx.refundKey.address }), [], 'ClientDataRejected');
     await attempt(oldRejectIxs(ctx), [], 'InvalidInstruction');
   }
-  const walletIxs = walletProof(ctx);
-  await attempt(walletIxs, [ctx.creator], 'AccountInUse', { tables: await lookupTable(env, walletIxs) });
+  const walletIxs = walletProof(ctx, { check: false });
+  await attempt(walletIxs, [ctx.creator], 'BadConfig', { tables: await lookupTable(env, walletIxs) });
   await attempt([I.addToken({ ...base, mint: token, approval: { signer: 0, expiresAt: env.now() + 60,
     clientDataJSON: V.utf8('{}') } })], [], 'BadConfig');
   // Every instruction was tried, with every removed number, except the one that may move SOL.

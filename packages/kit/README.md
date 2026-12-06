@@ -169,6 +169,7 @@ from the repository root. Use `null` for a locked program. Get the fingerprint f
 - `verify-release --manifest FILE --fingerprint HEX` checks the fingerprint, program bytes, upgrade authority and page files.
   It reads the program from the chain, so you do not need to build it.
   Pass `--page-url URL` to read the pages from a server. Set your RPC in the kit config or pass `--rpc URL`.
+- Use `setup --opening-mode wallet` to save the refund key and produce the invitation settings. Existing setups default to receipt opening.
 - `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the opening accounts and starter mints.
   It reads only `release` and `settings` from the invitation. Add the printed address as `lookupTable` before sending the invitation.
 - `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --proof FILE`

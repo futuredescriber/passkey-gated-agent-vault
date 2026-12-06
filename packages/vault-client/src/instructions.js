@@ -139,21 +139,28 @@ function checkSetup({ config, agentFee, salt }) {
 }
 
 /**
- * Encodes a setup: config (from `encodeConfig`) | agent fee (u64) | salt (32).
+ * Encodes a setup: config | agent fee (7 bytes LE) | opening mode (0 receipt, 29 wallet) | salt (32).
  * Throws on a shape the program refuses (`check: false` skips this, for
  * tests of the program's own refusal).
  */
-export function encodeSetup({ config, agentFee, salt }, { check = true } = {}) {
+export function encodeSetup({ config, agentFee, salt, openingMode = 'receipt' }, { check = true } = {}) {
   if (!(config instanceof Uint8Array)) throw new Error('encodeSetup needs the encoded configuration (encodeConfig)');
   if (check) checkSetup({ config, agentFee: BigInt(agentFee), salt });
-  return concat(config, u64(agentFee), salt);
+  if (!['receipt', 'wallet'].includes(openingMode)) throw new Error('unknown opening mode');
+  const fee = u64(agentFee);
+  if (fee[7] !== 0) throw new Error('agent fee exceeds the setup field');
+  fee[7] = openingMode === 'wallet' ? TAG.walletOpen : 0;
+  return concat(config, fee, salt);
 }
 
-/** Splits setup bytes into { config, agentFee, salt } (see `decodeConfig`). Throws on a wrong shape. */
+/** Splits setup bytes into { config, agentFee, openingMode, salt } (see `decodeConfig`). Throws on a wrong shape. */
 export function decodeSetup(bytes) {
   const end = bytes.length - SETUP_TAIL_LEN;
   if (end < 0) throw new Error('setup too short');
-  const setup = { config: bytes.slice(0, end), agentFee: readU64(bytes, end), salt: bytes.slice(end + 8) };
+  const mode = bytes[end + 7];
+  if (mode !== 0 && mode !== TAG.walletOpen) throw new Error('unknown opening mode');
+  const fee = concat(bytes.subarray(end, end + 7), u8(0));
+  const setup = { openingMode: mode === 0 ? 'receipt' : 'wallet', config: bytes.slice(0, end), agentFee: readU64(fee, 0), salt: bytes.slice(end + 8) };
   checkSetup(setup);
   return setup;
 }
@@ -171,7 +178,7 @@ export function open({ programId, helper, cyclesRecipient, creator, helperRefund
   const [intake] = intakeAddress(programId, setup);
   const [sleeve] = sleeveAddress(programId, vault, 0);
   if (check) {
-    decodeSetup(setup);
+    if (decodeSetup(setup).openingMode !== 'receipt') throw new Error('receipt opening requires receipt settings');
     if (helper === agent || helper === refundKey) throw new Error('the helper cannot be the agent or the refund key');
     if ([helper, agent, refundKey].includes(cyclesRecipient)) throw new Error('the cycles recipient cannot be the helper, the agent or the refund key');
     if (helperRefund < 0n || helperRefund > HELPER_REFUND_CAP) throw new Error(`the helper's refund must be 0 to ${HELPER_REFUND_CAP} lamports`);
@@ -193,7 +200,7 @@ export function walletOpen({ programId, wallet, helper, cyclesRecipient, setup, 
   const [vault] = setupVaultAddress(programId, setup);
   const [sleeve] = sleeveAddress(programId, vault, 0);
   if (check) {
-    decodeSetup(setup);
+    if (decodeSetup(setup).openingMode !== 'wallet') throw new Error('wallet opening requires wallet settings');
     if (!helper || !cyclesRecipient || helper === cyclesRecipient ||
         [helper, cyclesRecipient].some(role => role === recovery || role === proposer)) throw new Error('invalid deployment roles');
     if ([SYSTEM_PROGRAM, intakeAddress(programId, setup)[0], vault, sleeve, recovery, proposer, helper, cyclesRecipient].includes(wallet))

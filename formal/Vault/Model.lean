@@ -4,6 +4,8 @@ namespace Vault
 open Spec
 
 /-- Addresses are symbolic. Blob ids denote exact byte strings modulo equality. -/
+inductive OpeningMode | receipt | wallet deriving DecidableEq, Repr, Inhabited
+
 structure Config where
   hash : Nat := 0
   network : Nat := 0
@@ -13,6 +15,7 @@ structure Config where
   window : Nat := 0
   expandable : Bool := false
   starterTokens : List Address := []
+  openingMode : OpeningMode := .receipt
   deriving DecidableEq, Repr, Inhabited
 
 abbrev Key := Address
@@ -181,7 +184,8 @@ def free (s : State) (now : Int) : Prop :=
   | .pending q => now > q.approveBy
   | .approved _ atTime => now > min (2^63-1) (atTime + s.cfg.window)
 
-structure openingOK (d : Deployment) (o : Opening) (payer : Address := d.helper) : Prop where
+structure openingOK (d : Deployment) (o : Opening) (payer : Address := d.helper) (mode : OpeningMode := .receipt) : Prop where
+  path : d.committedSetup.openingMode = mode
   signer : o.signer = payer
   recipient : o.recipient = d.cyclesRecipient
   candidate : o.candidate ∉ [0, d.intake, d.vault, d.sleeve, o.cfg.recovery, o.cfg.agent, d.helper, d.cyclesRecipient]
@@ -215,7 +219,7 @@ def canListMint (d : Deployment) (mint : Address) : Bool :=
 def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event → Prop
   | .opening o => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧ openingOK d o
   | .walletOpen o t => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧
-      openingOK d o o.candidate ∧ o.refund = 0 ∧
+      openingOK d o o.candidate .wallet ∧ o.refund = 0 ∧
       (o.cfg.starterTokens.Nodup ∧ o.cfg.starterTokens.all (canListMint d)) ∧
       verify d sig { s with cfg := o.cfg } now 14 t (.confirm o.cfg.hash o.signer)
   | .enroll mint t => Active s ∧ s.cfg.expandable ∧ canListMint d mint ∧

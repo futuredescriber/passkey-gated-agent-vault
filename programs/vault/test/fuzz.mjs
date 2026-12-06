@@ -366,7 +366,8 @@ class World {
     vr.expectedTokens = [this.TOK];
     const settings = { sleeves: [{ reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n,
       strict: true, expandable: n % 2 === 0, tokens: vr.expectedTokens }] };
-    Object.assign(vr, setupOf({ settings, agentFee, salt, passkey: vr.passkey, agent: vr.agent, refundKey: vr.refundKey }));
+    vr.openingMode = n % 3 === 0 ? 'wallet' : 'receipt';
+    Object.assign(vr, setupOf({ openingMode: vr.openingMode, settings, agentFee, salt, passkey: vr.passkey, agent: vr.agent, refundKey: vr.refundKey }));
     vr.tokAta = this.ata(vr.sleeve, this.TOK);
     vr.usdcAta = this.ata(vr.sleeve, USDC_MINT);
     vr.strays = []; // { kind: 0|1, owner, account, mint }
@@ -655,7 +656,7 @@ const ACTIONS = {
     if (swapped) ixs[1].accounts[11] = ro(w.T22);
     const table = await keyFrom(w.seed, `lookup table ${vr.id}`);
     const tables = await lookupTable(w.env, ixs, table.address);
-    const mustFail = vr.opened ? 'already opened' : vr.badSetup || (swapped ? 'different starter mint' : amount < V.X ? 'below minimum' : null);
+    const mustFail = vr.openingMode !== 'wallet' ? 'receipt mode' : vr.opened ? 'already opened' : vr.badSetup || (swapped ? 'different starter mint' : amount < V.X ? 'below minimum' : null);
     // A separate fee payer lets the flow invariant check the exact wallet debit.
     const result = await w.step(vr, 'wallet_open', { ixs, signers: [vr.creator], tables, mustFail,
       open: { walletAmount: amount, agentFee: vr.agentFee } });
@@ -703,7 +704,7 @@ const ACTIONS = {
     if (variant === 'refund over cap') (refund = V.HELPER_REFUND_CAP + r.big(1n, 1_000_000n)), (mustFail = 'the helper refund is capped');
     if (variant === 'forbidden creator') (creator = r.pick([vr.agent.address, vr.refundKey.address, vr.intake, vr.vault, vr.sleeve, w.helper.address, RECIPIENT])), (mustFail = 'the creator cannot hold another role');
     if (variant === 'helper names an adversary') creator = r.pick(w.adversaries).address;
-    mustFail ??= vr.opened ? 'already opened' : vr.badSetup ? `bad setup: ${vr.badSetup}` : intakeBefore < V.X ? 'the deposit is below X' : null;
+    mustFail ??= vr.openingMode !== 'receipt' ? 'wallet mode' : vr.opened ? 'already opened' : vr.badSetup ? `bad setup: ${vr.badSetup}` : intakeBefore < V.X ? 'the deposit is below X' : null;
     const ixs = [B.open(vr, { helper: helper.address, recipient, creator, refund })];
     const feePayer = helper === w.helper ? w.helper : w.env.payer;
     const helperBefore = w.lam(w.helper.address);

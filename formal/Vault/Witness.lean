@@ -3,7 +3,7 @@ import Vault.Model
 namespace Vault
 open Spec
 namespace Example
-def cfg : Config := ⟨100, 1, 42, 9, 10, 60, false, [12]⟩
+def cfg : Config := ⟨100, 1, 42, 9, 10, 60, false, [12], .receipt⟩
 def deployment : Deployment := ⟨1, 2, 3, 4, 5, 6, 7, 8, cfg, 1000000, 6000000, (· + 1), (fun m => m == 12 || m == 13),
   by decide, by decide, by decide, by decide⟩
 def opening : Opening := ⟨cfg, 11, 6, 7, 1000000, 10000, 60000000, 6000000, 800000⟩
@@ -91,14 +91,14 @@ theorem wallet_enrollment_reachable :
     ∃ (world : Env) (o : Opening) (z : State),
       Reach world [.close o.signer, .enroll 13 t1, .walletOpen o t0] z ∧
       z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed = [12,13] ∧ z.counter = 2 := by
-  let config := { cfg with expandable := true }
+  let config := { cfg with hash := 101, expandable := true, openingMode := .wallet }
   let d := { deployment with committedSetup := config }
   let o := { opening with cfg := config, signer := 11, refund := 0 }
   let world : Env := { env with
     deployment := d
     initialLamports := fun a => if a = 11 then 60000000 else 0
     signed := fun k m => k = config.credential ∧ m ∈
-      [⟨1,1,2,14,t0,.confirm 100 11⟩, ⟨1,1,2,13,t1,.addMint 13⟩] }
+      [⟨1,1,2,14,t0,.confirm 101 11⟩, ⟨1,1,2,13,t1,.addMint 13⟩] }
   let a := after d 0 (initial world) (.walletOpen o t0)
   let b := after d 1 a (.enroll 13 t1)
   have openingStep : Step world (initial world) (.walletOpen o t0) a :=

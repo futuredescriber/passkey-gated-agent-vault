@@ -9,8 +9,7 @@ minimum. The owner's passkey alone can withdraw to the vault's one payout
 wallet, exit to it and lock down.
 
 A vault can open from a qualifying transfer and helper receipt, or directly
-from a wallet signature and passkey in one transaction. Both paths produce
-the same address from the same setup. Each vault holds one passkey, one
+from a wallet signature and passkey in one transaction. The setup commits to one of these paths, giving each a distinct vault and intake. Each vault holds one passkey, one
 wrapped-SOL sleeve, up to eight listed tokens and eight positions. Only the
 confirmed funding wallet can receive withdrawals and closing proceeds.
 The vault account is 2,272 bytes. The older `create_vault` vaults, settings changes,
@@ -241,8 +240,8 @@ Run `node test/measure-wallet.mjs` for signed sizes.
 
 ## Opening a vault from its first transfer
 
-A **setup** is `configuration | agent fee (u64) | salt (32)` (`encodeSetup`,
-`decodeSetup`). Its SHA-256, the setup hash, gives two addresses. Neither
+A **setup** is `configuration | agent fee (7 bytes LE) | opening mode (1 byte) | salt (32)` (`encodeSetup`,
+`decodeSetup`). Mode 0 preserves receipt setups byte for byte. Mode 29 requires the funding wallet. Its SHA-256, the setup hash, gives two addresses. Neither
 has anything on-chain until money arrives:
 
 - the deposit address, `["intake", setup hash]` (`intakeAddress`): where the

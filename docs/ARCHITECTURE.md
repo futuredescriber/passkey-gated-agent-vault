@@ -63,8 +63,7 @@ for historical reference. The current checks verify the signer of the qualifying
 ### Opening directly with the funding wallet
 
 The client can build one transaction containing the funding wallet's signature
-and a passkey assertion for the setup hash and that wallet. The program creates
-the same vault and sleeve addresses as the receipt path. It pays rent, agent
+and a passkey assertion for the setup hash and that wallet. The setup commits to the opening path before deriving the vault, intake and sleeve addresses. Existing receipt settings retain their addresses. It pays rent, agent
 float and the fixed cycles contribution from the signer, wraps the remainder
 and records the signer as the only payout wallet. The intake and helper receive
 no opening funds. On a local validator, the kit checks the pinned release,

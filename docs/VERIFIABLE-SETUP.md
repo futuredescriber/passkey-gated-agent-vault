@@ -27,7 +27,7 @@ The intended request is "Install the agent vault plugin and set up a vault for m
 
 ## Wallet-funded opening
 
-Tag 29 opens and funds the vault in one transaction. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14). The program rejects any other top-level instruction besides compute budget and the secp256r1 check, and records the signer as the only payout wallet. The receipt path (tags 21 and 24) still works, and serves exchange withdrawals and wallets that can only send ordinary transfers. Both paths derive the same vault from the same settings. The kit can check a wallet opening. The pages still use receipts.
+Tag 29 opens and funds the vault in one transaction. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14). The program rejects any other top-level instruction besides compute budget and the secp256r1 check, and records the signer as the only payout wallet. The receipt path (tags 21 and 24) still works, and serves exchange withdrawals and wallets that can only send ordinary transfers. Wallet settings commit to tag 29 and derive a separate vault and intake. The kit can check a wallet opening. The pages still use receipts.
 
 | Starter tokens | Short origin | 43-byte canister origin | Canister origin, Chrome extra field and two budget instructions |
 | ---: | ---: | ---: | ---: |

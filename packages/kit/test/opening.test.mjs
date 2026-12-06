@@ -19,7 +19,7 @@ function fixture() {
   const manifest = { programId: address('local vault'), network: chain.genesis, helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
     origin: passkey.origin, defaults: { agentFee: 0, perTradeCap: 1, dayCap: 2 } };
   const makeSettings = () => {
-    const bytes = buildSetup({ network: manifest.network, agent: KEYS.agent, refundKey: KEYS.refundKey, helper: KEYS.helper,
+    const bytes = buildSetup({ openingMode: 'wallet', network: manifest.network, agent: KEYS.agent, refundKey: KEYS.refundKey, helper: KEYS.helper,
       cyclesRecipient: KEYS.recipient, passkeyCode: passkeyCode(passkey), expandable: true, tokens });
     return ['vault-settings-v1', manifest.programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(bytes)].join('.');
   };

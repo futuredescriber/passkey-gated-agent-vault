@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as kit from '@solana/kit';
 import { Env, PROGRAM_ID, RECIPIENT, V, act, approvedSwap, ext, fundSleeve, newPasskey, newSetup,
-  passkeyAction, swapIxs, systemTransfer } from './harness.mjs';
+  openIx, passkeyAction, swapIxs, systemTransfer } from './harness.mjs';
 import { budget, chrome, PAGE_ORIGIN, lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
 import { decodeV0Message, encodeV0Message } from '../../../packages/kit/src/transaction.js';
 
@@ -10,11 +10,36 @@ const I = V.instructions;
 const price = { programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [],
   data: V.concat(V.u8(3), V.u64(0n)) };
 
+test('funded intake and vault addresses are exclusive to the committed opening path', async () => {
+  const env = await Env.create();
+  const salt = new Uint8Array(32).fill(17);
+  const receipt = await newSetup(env, { salt });
+  const wallet = await newSetup(env, { openingMode: 'wallet', salt, passkey: receipt.passkeys[0],
+    agent: receipt.agent, refundKey: receipt.refundKey });
+  assert.notEqual(wallet.intake, receipt.intake);
+  assert.notEqual(wallet.vault, receipt.vault);
+  for (const ctx of [receipt, wallet]) {
+    await env.ok([systemTransfer(ctx.creator.address, ctx.intake, V.X)], [ctx.creator]);
+  }
+  const direct = walletProof(receipt, { signer: wallet.creator, check: false });
+  await env.fails(direct, [], 'BadConfig', { feePayer: wallet.creator, tables: await lookupTable(env, direct) });
+  await env.fails([openIx(wallet, { creator: receipt.creator.address })], [], 'BadConfig', { feePayer: wallet.helper });
+  for (const ctx of [receipt, wallet]) {
+    assert.equal(env.lamports(ctx.intake), V.X);
+    assert.equal(env.account(ctx.vault), null);
+  }
+  assert.equal((await sendWalletOpen(wallet)).err, null);
+  assert.equal(env.lamports(receipt.intake), V.X);
+  await env.ok([openIx(receipt)], [], { feePayer: receipt.helper });
+  assert.equal(env.vault(receipt.vault).creatorWallet, receipt.creator.address);
+  assert.equal(env.vault(wallet.vault).creatorWallet, wallet.creator.address);
+});
+
 test('wallet opening rejects mismatched assertions, instruction lists and amounts atomically', async () => {
   const env = await Env.create();
-  const ctx = await newSetup(env);
+  const ctx = await newSetup(env, { openingMode: 'wallet' });
   const other = await env.keypair();
-  const otherSetup = await newSetup(env, { passkey: ctx.passkeys[0] });
+  const otherSetup = await newSetup(env, { openingMode: 'wallet', passkey: ctx.passkeys[0] });
   const transfer = systemTransfer(ctx.creator.address, other.address, V.X);
   const regular = walletProof(ctx);
   for (const [label, ixs, signer, error] of [
@@ -49,7 +74,7 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
     [[other.address], 'RefusedToken'], [[mint, mint], 'BadConfig'], [[V.SYSTEM_PROGRAM], 'BadConfig'],
     [[V.WSOL_MINT], 'BadConfig'], [[unsupported], 'RefusedToken'], [[mint], 'WrongProgramAccount'],
   ]) {
-    const c = await newSetup(env, { tokens });
+    const c = await newSetup(env, { openingMode: 'wallet', tokens });
     const ixs = walletProof(c);
     const tables = await lookupTable(env, ixs);
     if (error === 'WrongProgramAccount') {
@@ -80,7 +105,7 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
 test('wallet opening, enrollment, approved swap, withdrawal and close pay the funding wallet', async () => {
   const env = await Env.create();
   const mint = await env.createMint();
-  const ctx = await newSetup(env, { agent: await env.keypair(), settings: { sleeves: [{
+  const ctx = await newSetup(env, { openingMode: 'wallet', agent: await env.keypair(), settings: { sleeves: [{
     reserveMint: V.WSOL_MINT, perTradeCap: V.X, dayCap: 2n * V.X, strict: true, expandable: true, tokens: [],
   }] } });
   const wallet = ctx.creator.address;
@@ -122,7 +147,7 @@ test('eight starter mints fit at the page origin with Chrome fields and budget, 
   const env = await Env.create();
   const tokens = [await env.createMint({ program: V.TOKEN_2022_PROGRAM })];
   while (tokens.length < 8) tokens.push(await env.createMint());
-  const ctx = await newSetup(env, { tokens, passkey: newPasskey(PAGE_ORIGIN) });
+  const ctx = await newSetup(env, { openingMode: 'wallet', tokens, passkey: newPasskey(PAGE_ORIGIN) });
   assert.equal(PAGE_ORIGIN.length, 43);
   const r = await sendWalletOpen(ctx, chrome, budget);
   assert.equal(r.err, null, r.logs.join('\n'));

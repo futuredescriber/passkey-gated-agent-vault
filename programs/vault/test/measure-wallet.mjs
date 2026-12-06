@@ -13,7 +13,7 @@ for (let n = 1; n <= 8; n++) {
   for (const [origin, version, assertion, budgets] of [
     [ORIGIN, 'legacy', {}, []], [ORIGIN, 0, {}, []], [PAGE_ORIGIN, 0, {}, []], [PAGE_ORIGIN, 0, chrome, budget],
   ]) {
-    const setup = setupOf({ tokens: mints.slice(0, n), agent, refundKey, passkey: newPasskey(origin) });
+    const setup = setupOf({ openingMode: 'wallet', tokens: mints.slice(0, n), agent, refundKey, passkey: newPasskey(origin) });
     const [precompile, opening] = walletProof({ ...setup, creator, helper, env: { now: () => 1800000000 } }, { assertion });
     let tx;
     if (version === 'legacy') {

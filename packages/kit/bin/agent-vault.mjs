@@ -39,7 +39,7 @@ const USAGE = `Usage: agent-vault <command> [options]
                 --amount LAMPORTS --proof FILE [--transaction BASE64] [--rpc URL]
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
-                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
+                [--opening-mode receipt|wallet] [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
                 --program-id ID --helper ADDRESS --cycles-recipient ADDRESS
                 --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
@@ -305,13 +305,13 @@ async function setup(options) {
     ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed'));
 
   const refundKey = newKey(); // only in memory until the owner says yes
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable' });
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, openingMode: options['opening-mode'], ...amounts, tokens, expandable: mode === 'expandable' });
   const s = readSetup({ programId, helper, cyclesRecipient, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
     ...describeSetup(s, passkey),
     `At today's rent, opening the vault costs ${sol(V.X - costs.left)} of the first ${sol(V.X)}, so at least ${sol(costs.left)} of it goes into the vault.`,
-    `That includes ${sol(V.CYCLES_CONTRIBUTION)} for the cycles recipient, and up to ${sol(V.HELPER_REFUND_CAP)} for the helper's network fees.`,
+    `That includes ${sol(V.CYCLES_CONTRIBUTION)} for the cycles recipient${s.openingMode === 'receipt' ? `, and up to ${sol(V.HELPER_REFUND_CAP)} for the helper's network fees` : ''}.`,
     costs.upgradeAuthority
       ? `WARNING: ${costs.upgradeAuthority} can still change the vault program. That is only acceptable with test money.`
       : 'The vault program can no longer be changed.',
@@ -319,7 +319,7 @@ async function setup(options) {
   ];
   if (terminal) {
     terminal.show(`\n${settings.join('\n')}\n`);
-    if (terminal.ask('Type yes to save this setup and see its deposit address: ') !== 'yes') throw new Error('you did not type yes, so nothing was saved');
+    if (terminal.ask('Type yes to save this setup: ') !== 'yes') throw new Error('you did not type yes, so nothing was saved');
   }
 
   // Again, because time may have passed at the prompts. The owner's answer does not cover anything new.
@@ -342,6 +342,11 @@ async function setup(options) {
     await checkBeforeDeposit(rpc, saved);
   } catch (e) {
     throw new Error(`the setup was saved, but a check failed, so its address is not shown: ${e.message}. To try again, run "agent-vault status"`);
+  }
+  if (saved.openingMode === 'wallet') {
+    const invitationSettings = phoneSettings(saved);
+    return { setupFile, copyFile, invitationSettings, settings,
+      text: () => `Saved in:\n  ${setupFile}\n  ${copyFile}\nWallet-opening invitation settings:\n${invitationSettings}` };
   }
   return {
     deposit: saved.deposit,
@@ -799,7 +804,7 @@ const COMMANDS = {
   'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'proof', 'transaction']],
   'prepare-table': [tableCommand, ['invitation', 'rpc']],
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'opening-mode', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],
   links: [links, ['setup', 'rpc', 'page', ...HELPER_FLAGS]],
   'refund-key': [refundKey, ['setup', 'rpc']],

@@ -46,6 +46,7 @@ export function readLinkSetup(link) {
   let s;
   try {
     s = readSetup({ programId: PROGRAM_ID, helper: HELPER, cyclesRecipient: CYCLES_RECIPIENT, bytes: link.setup });
+    if (s.openingMode !== 'receipt') throw new Error('This page requires receipt-opening settings.');
   } catch (e) {
     // The kit's own words, too long for `clean`. The end says what to do if money may have been sent.
     if (e instanceof OlderSetup) throw new Stop(`The setup in this link cannot be used: ${e.message}.`, 'bad-link');

@@ -5,8 +5,8 @@ e3b41abc adf591ad 4de202a4 545aca46 c8538892 02667a1a 4b31f1d7 df766254  index.h
 d2277f8b 75d7e3a5 1ba6cf24 b8821fcb 0f6e9401 9a660c24 57184333 9f154b7e  kit/client.js
 fede210b 970f5b58 ef6a20fc 38277d21 d85ba417 4c36b903 43e7d0a3 54de5536  kit/reads.js
 c7f75e22 8829e7e4 3288565b 0fda98b2 c2247fd6 6aa89eb5 99d38136 590e021a  kit/receipts.js
-cf6dc742 90809a44 dc1b3abc 83ddae11 ca85c247 6f69ca22 05e214bf 91e774d7  kit/setup-rules.js
-f3fa0cc1 103fb14a e52b6cc9 645cf1f9 920a17a4 4d4ef839 7caf2a94 646a795a  opened.js
+a9cb5e89 d3aed15a a48c9eb8 ba9d4b81 3d8811ec 28e4cf30 5b81d169 01097351  kit/setup-rules.js
+e175bada 2f61d202 3ddf39a2 022d78ff f14d928c cd6aeb9d 2849abb3 fdda1888  opened.js
 61082e0e 02f402c0 d1b8c381 ef08a278 66810eca e8309766 0b5aa321 f2cf63f3  qr.js
 d46dd5f7 ba62657e 080d2638 38289f10 62e5d1f2 555f3d9c 6e50740b 6bb9b0cd  recover-key.js
 9a8453f8 e29e9a72 05180cd3 5c275257 a2cd987b 3b688987 bda16838 4e988853  setup-core.js
@@ -17,7 +17,7 @@ a4094e45 6f4eb726 7fab3c29 11b273a3 be7439bb ff0787e9 b3f5a003 ff900487  style.c
 0dcdf110 52d98c8b a8300c5f 8842c2ba c20f75fa 5db3488d 950515bf 78cdabd4  vault-client/addresses.js
 325f6bd1 0127216f 3d13093d 4d424e88 3e450b81 dcdb11a8 838d4bc4 a91e53dd  vault-client/bytes.js
 b83e3150 acbe87c0 60757b8e 678a6a48 0cb2c719 c57c0f31 07ee3be4 18f159fd  vault-client/index.js
-58910587 dfc35af9 0bcb2eed 746b9da5 38df75fe 7b2dfcae 0b0f9b46 803bffeb  vault-client/instructions.js
+9cc7e13d aec4145b 36e2b3f1 078e9e7b 2e8ee432 95b02f1c 1474a507 cfd4ffed  vault-client/instructions.js
 838d945d 0bd01e0c c2a97a7b 0c2f1137 b3c3cb04 2de9e5b5 25012af5 b3568025  vault-client/layout.js
 80ecdfa2 3e5f9c6d 19491add 6b6c3ba2 bfc2e9db b22dcdf8 ae3cbe74 a15ec9ef  vault-client/message.js
 949a1857 0f884ed9 26f5ab28 00bf761c ff8b109f 88766ea0 1ab8fd95 4548e7fe  vault-client/webauthn.js

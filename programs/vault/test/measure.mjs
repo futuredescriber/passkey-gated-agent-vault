@@ -52,7 +52,7 @@ for (const count of [1, V.MAX_TOKENS_PER_SLEEVE]) {
   let highest;
   for (let i = 0; i < OPENS; i++) {
     const tokens = starterMints.slice(0, count);
-    const result = await sendWalletOpen(await newSetup(env, { tokens }));
+    const result = await sendWalletOpen(await newSetup(env, { tokens, openingMode: 'wallet' }));
     if (result.err) throw new Error(result.logs.join('\n'));
     if (!highest || result.cu > highest.cu) highest = result;
   }
