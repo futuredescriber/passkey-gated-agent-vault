@@ -8,6 +8,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+import { SYSVAR_SLOT_HASHES_ADDRESS } from '@solana/sysvars';
+import * as kit from '@solana/kit';
+import { walletProof } from '../wallet-opening.mjs';
 import * as H from '../harness.mjs';
 import { RpcEnv, keyFile, rpcCall, sleep } from '../rpc-env.mjs';
 import { OLD } from '../removed.mjs';
@@ -63,6 +66,40 @@ test('[validator] an opened vault: propose, approve with a passkey, swap, withdr
   const all = env.lamports(treasury);
   await env.ok([sweep(treasury, V.WSOL_MINT)]);
   assert.equal(env.lamports(ctx.creator.address) - before, all);
+});
+
+test('[validator] wallet opening uses a warmed lookup table and funds the confirmed vault in one packet', async () => {
+  const tokens = await Promise.all(Array.from({ length: 5 }, async () => (await env.keypair(0)).address));
+  const ctx = await H.newSetup(env, { tokens });
+  const [precompile, opening] = walletProof(ctx);
+  const program = 'AddressLookupTab1e1111111111111111111111111';
+  const addresses = opening.accounts.filter(a => !a.signer).map(a => a.address);
+  const hashes = env.account(SYSVAR_SLOT_HASHES_ADDRESS).data;
+  assert.ok(V.readU64(hashes, 0) > 0n);
+  const slot = V.readU64(hashes, 8); // newest actual entry, including across skipped slots
+  const authority = env.payer.address;
+  const [table, bump] = V.findProgramAddress([V.addressBytes(authority), V.u64(slot)], program);
+  const accounts = [{ address: table, writable: true, signer: false },
+    { address: authority, writable: false, signer: true }, { address: authority, writable: true, signer: true },
+    { address: V.SYSTEM_PROGRAM, writable: false, signer: false }];
+  const create = { programAddress: program, accounts, data: V.concat(new Uint8Array(4), V.u64(slot), V.u8(bump)) };
+  const extend = { programAddress: program, accounts, data: V.concat(Uint8Array.of(2, 0, 0, 0),
+    V.u64(addresses.length), ...addresses.map(V.addressBytes)) };
+  await env.ok([create, extend]);
+  const data = env.account(table).data;
+  assert.deepEqual(new Uint8Array(data.subarray(56)), V.concat(...addresses.map(V.addressBytes)));
+  const extendedAt = V.readU64(data, 12);
+  for (let i = 0; i < 100 && BigInt(env.rpc('getSlot', [{ commitment: 'confirmed' }])) <= extendedAt; i++) await sleep(100);
+  const tx = V.walletOpenTransaction(kit, { precompile, opening, tables: { [table]: addresses }, lifetime: await env.lifetime() });
+  const signed = await kit.signTransaction([ctx.creator.keyPair], tx);
+  const bytes = kit.getTransactionEncoder().encode(signed).length;
+  const result = await env.submit(signed, bytes);
+  assert.equal(result.err, null, result.logs.join('\n'));
+  assert.equal(bytes, 1230);
+  const v = env.vault(ctx.vault);
+  assert.deepEqual([v.active, v.creatorConfirmed, v.destinations, v.sleeves[0].tokens], [true, true, [ctx.creator.address], tokens]);
+  assert.equal(env.balance(ctx.wsol), V.X - env.rent(V.VAULT_LEN) - env.rent(165) - ctx.agentFee - V.CYCLES_CONTRIBUTION);
+  console.log(`  wallet_open (5 starters, v0): ${bytes} bytes, ${result.cu} CU`);
 });
 
 test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit, a withdrawal and a close; a pre-funded setup is closed too', async () => {
