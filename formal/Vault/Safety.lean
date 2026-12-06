@@ -169,6 +169,7 @@ private theorem remaining_intake (ok : openingOK d o) :
   omega
 
 theorem open_allocations (step : Step env s (.opening o) z) :
+    o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
     1000000 ≤ o.float ∧ o.float ≤ 10000000 ∧ o.refund ≤ 500000 ∧
     credits env.deployment.helper (allocation env.deployment o) ≤ 500000 ∧
     credits env.deployment.cyclesRecipient (allocation env.deployment o) = 3000000 ∧
@@ -180,13 +181,14 @@ theorem open_allocations (step : Step env s (.opening o) z) :
          ⟨env.deployment.intake, env.deployment.helper, o.refund⟩,
          ⟨env.deployment.intake, env.deployment.cyclesRecipient, 3000000⟩,
          ⟨env.deployment.intake, env.deployment.wrapped, rest⟩] := by
-  cases step with | commit _ g _ _ _ =>
+  cases step with | commit _ g _ balance _ =>
     have ok := g.2
-    refine ⟨ok.floatMin, ok.floatMax, ok.refundCap, by rw [helper_credit ok]; exact ok.refundCap,
+    refine ⟨balance.2.2.2.2.2, ok.floatMin, ok.floatMax, ok.refundCap, by rw [helper_credit ok]; exact ok.refundCap,
       recipient_credit ok, wrapAmount o, (remaining_intake ok).1, (remaining_intake ok).2, ?_⟩
     simp only [moves, allocation, ok.signer, ok.recipient]
 
 theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
+    o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
     o.signer = o.candidate ∧ o.cfg = env.deployment.committedSetup ∧ o.refund = 0 ∧
     1000000 ≤ o.float ∧ o.float ≤ 10000000 ∧ 0 < wrapAmount o ∧
     wrapAmount o + o.vaultRentCharge + o.ataRentCharge + o.float + 3000000 = o.held ∧
@@ -194,11 +196,11 @@ theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
       [⟨o.signer, env.deployment.vault, o.vaultRentCharge⟩, ⟨o.signer, env.deployment.wrapped, o.ataRentCharge⟩,
        ⟨o.signer, o.cfg.agent, o.float⟩, ⟨o.signer, env.deployment.cyclesRecipient, 3000000⟩,
        ⟨o.signer, env.deployment.wrapped, wrapAmount o⟩] := by
-  cases step with | commit _ g _ _ _ =>
+  cases step with | commit _ g _ balance _ =>
     have ok := g.2.1
     have refund := g.2.2.1
     have enough := ok.enough
-    refine ⟨ok.signer, ok.setup, refund, ok.floatMin, ok.floatMax, ?_, ?_, ?_⟩
+    refine ⟨balance.2.2.2.2.2, ok.signer, ok.setup, refund, ok.floatMin, ok.floatMax, ?_, ?_, ?_⟩
     · unfold wrapAmount; omega
     · unfold wrapAmount; omega
     · simp [moves, ok.recipient]

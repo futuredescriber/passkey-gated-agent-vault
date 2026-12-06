@@ -32,6 +32,7 @@ structure Deployment where
   committedSetup : Config
   committedFloat : Nat
   vaultRent : Nat
+  ataRent : Nat
   sleeveToken : Address → Address
   supportedMint : Address → Bool  -- result of read_mint on the supplied account
 
@@ -370,9 +371,11 @@ def balancesOK (d : Deployment) (s : State) (e : Event) : Prop :=
   match e with
   | .beginSwap _ p a _ => 0 ≤ s.tokens p.output a.output ∧ s.tokens p.output a.output ≤ max64
   | .walletOpen o _ => o.held ≤ s.lamports o.signer ∧
-      o.vaultRentCharge = d.vaultRent - (s.lamports d.vault).toNat
+      o.vaultRentCharge = d.vaultRent - (s.lamports d.vault).toNat ∧
+      o.ataRentCharge ≤ d.ataRent - (s.lamports d.wrapped).toNat
   | .opening o => s.lamports d.intake = o.held ∧
-      o.vaultRentCharge = d.vaultRent - (s.lamports d.vault).toNat
+      o.vaultRentCharge = d.vaultRent - (s.lamports d.vault).toNat ∧
+      o.ataRentCharge ≤ d.ataRent - (s.lamports d.wrapped).toNat
   | .sweepIn a _ n | .wrap a _ n => s.lamports a = n
   | .sweepSol _ held excess => s.lamports d.sleeve = held ∧
       excess = (s.lamports d.vault).toNat - d.vaultRent

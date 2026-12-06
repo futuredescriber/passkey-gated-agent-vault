@@ -4,7 +4,7 @@ namespace Vault
 open Spec
 namespace Example
 def cfg : Config := ⟨100, 1, 42, 9, 10, 60, false, [12], .receipt⟩
-def deployment : Deployment := ⟨1, 2, 3, 4, 5, 6, 7, 8, cfg, 1000000, 6000000, (· + 1), (fun m => m == 12 || m == 13),
+def deployment : Deployment := ⟨1, 2, 3, 4, 5, 6, 7, 8, cfg, 1000000, 6000000, 800000, (· + 1), (fun m => m == 12 || m == 13),
   by decide, by decide, by decide, by decide⟩
 def opening : Opening := ⟨cfg, 11, 6, 7, 1000000, 10000, 60000000, 6000000, 800000⟩
 def proposal : Proposal := ⟨1, 8, 12, 9, 6, 1000, 60, 1, 50⟩

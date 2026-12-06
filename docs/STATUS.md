@@ -6,6 +6,22 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 
 The [verifiable setup roadmap](VERIFIABLE-SETUP.md) says what is built and what is planned for one-link setup.
 
+## Opening preflight, release verification and table retries
+
+Results below use the working tree based on `8bd0ca1`. The opening checker quotes the exact v0 message, enforces a 500,000-lamport default network fee ceiling, and reports funding plus fee, rent and expected wrapped SOL. It reads the vault, wallet, wrapped account, clock, table and starter mints together. Table preparation saves the setup hash, candidate and signature before sending. Release generation checks page copies, hashes, deployment pins and checkout cleanliness. Local-validator fixtures carry an explicit label. Hosted verification checks both navigation routes at the pinned origin.
+
+The test SBF build measured 92,760 bytes. The current LiteSVM measurement runner wrote 27 rows. With the short origin, one- and eight-mint v0 openings measured 910 and 924 bytes. For eight mints the canister origin, Chrome field and two budget instructions measured 1,107 bytes. The short-origin legacy sizes were 1,215 bytes for one mint and 1,248 for two. [Measurements](../programs/vault/test/results/measurements.json)
+
+The clean Lean build passed all 19 jobs. Both certified allocation theorems now bound the ATA charge by its rent shortfall. The placeholder scan returned no matches. The axiom check reported only `propext`, `Classical.choice` and `Quot.sound`.
+
+| Check on this working tree | Result |
+|---|---|
+| Kit | 415 passed with a simulated owner terminal. With native terminal access, 402 passed and 13 terminal-dependent tests failed under sandbox restrictions. |
+| Vault client, Rust host and LiteSVM | 26 client, 38 Rust and 252 LiteSVM/build tests passed. |
+| Local validator, preloaded program | All 5 passed with the simulated owner terminal. The kit's predicted total debit and wrapped remainder matched the executed transaction. Reusing the table preserved the agent balance. The earlier native-terminal run passed 4 and failed at refund-key display. |
+| Approval pages | 51 unit tests and the copy/hash check passed. The sandbox denied Chromium's Mach port at startup in the phone test and all 73 browser end-to-end tests. Browser behavior remains unverified on this working tree. |
+| Leak checks | The tracked tree and branch history passed. The all-refs scan reported 76 existing address-pattern matches outside this branch. |
+
 ## Opening paths and recovery
 
 Receipt setups retain their original bytes and addresses at `0205c7b`. Wallet setups commit to a separate opening mode. At `61a2f0b`, the opening checker requires the owner's independently obtained enrollment code. At `135dd0b`, the kit verifies the funding signer and finalized wallet opening before reporting confirmation or releasing the refund key. The local validator exercised `setup`, `check-opening`, `status`, `close` and `refund-key` on the same wallet-funded vault and checked the closing payout.
@@ -421,8 +437,8 @@ The largest `open` (8 tokens, a durable nonce and a compute-unit price) is
 once outside `measure.mjs`; `open.test.mjs` checks all three against the
 limit. `sweep_stray` from the deposit address
 finds that address's bump again, so it varies most: 13,745 to 22,745 units
-for the highest of each run. `test/results/measurements.json` holds the
-sixth run. The program file grew from 77,752 to 82,072 bytes. The vault
+for the highest of each run. These figures describe the historical six-run
+comparison. The program file grew from 77,752 to 82,072 bytes. The vault
 account is still 2,272 bytes.
 
 

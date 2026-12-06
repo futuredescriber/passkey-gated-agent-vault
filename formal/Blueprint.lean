@@ -44,6 +44,7 @@ structure Claims : Prop where
   open_allocations :
     ∀ {env : Vault.Env} {s : Vault.State} {o : Vault.Opening} {z : Vault.State},
       Vault.Step env s (Vault.Event.opening o) z →
+        o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
         1000000 ≤ o.float ∧
           o.float ≤ 10000000 ∧
             o.refund ≤ 500000 ∧
@@ -63,6 +64,7 @@ structure Claims : Prop where
   wallet_allocations :
     ∀ {env : Vault.Env} {s : Vault.State} {o : Vault.Opening} {t : Vault.Ticket} {z : Vault.State},
       Vault.Step env s (.walletOpen o t) z →
+      o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
       o.signer = o.candidate ∧ o.cfg = env.deployment.committedSetup ∧ o.refund = 0 ∧
       1000000 ≤ o.float ∧ o.float ≤ 10000000 ∧ 0 < Vault.wrapAmount o ∧
       Vault.wrapAmount o + o.vaultRentCharge + o.ataRentCharge + o.float + 3000000 = o.held ∧

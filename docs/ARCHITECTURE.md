@@ -67,7 +67,7 @@ and a passkey assertion for the setup hash and that wallet. The setup commits to
 float and the fixed cycles contribution from the signer, wraps the remainder
 and records the signer as the only payout wallet. The intake and helper receive
 no opening funds. On a local validator, the kit checks the pinned release,
-reads the agent's lookup table and checks the exact message the wallet signs.
+reads the agent's lookup table and checks the exact message the wallet signs. It reads the vault, starter mints, payer and wrapped-SOL account together at a finalized slot, checks that the payer can cover funding plus the quoted fee, and enforces the owner's network fee ceiling. Table preparation saves the setup, candidate address and transaction identity before submission so retries can reuse the table.
 The owner supplies the enrollment code separately from the invitation and proof. After opening, the kit checks the finalized tag-29 transaction against the setup and the recorded funding wallet before reporting confirmation, showing the refund key or closing. The phone page still uses the receipt flow and cannot make this opening proof.
 
 ### Opening from a deposit receipt

@@ -1,6 +1,6 @@
 # Roadmap for independently verifiable vault setup
 
-The wallet-funded opening is built alongside the receipt opening (program and client at `02fbace`). The release manifest and the kit's release and opening checks work on a local validator. The Hermes plugin is a proposal. Nothing is deployed. The pages, the helper and the Fueler will run on the Internet Computer.
+The wallet-funded opening is built alongside the receipt opening. Revision `3f01bb7` added eight-mint openings and `0205c7b` bound the opening path to the setup. The release manifest and the kit's release and opening checks work on a local validator. The Hermes plugin is a proposal. Nothing is deployed. The pages, the helper and the Fueler will run on the Internet Computer.
 
 ## Goal
 
@@ -13,7 +13,7 @@ The first check needs a trust anchor from outside the invitation: a release fing
 The intended request is "Install the agent vault plugin and set up a vault for me." The plugin gives any Hermes agent tools to prepare an invitation, propose trades and execute approved ones. Installing it grants no spending authority: the owner's passkey approves every action, and the prototype supports approved swaps only. The [owner's kit](../packages/kit/README.md) is a standalone command today. Its checks are the starting point for the verifier.
 
 1. **Install by catalog name.** The catalog pins an exact commit, and the plugin carries the release fingerprint and verifier source at that commit. An owner who trusts the catalog gets the fingerprint independently of the chat. A new fingerprint arrives only through a new catalog pin, since listed plugins may not update themselves. Record the plugin commit and release fingerprint as a pair.
-2. **Prepare the invitation.** On the owner's request, the plugin builds the proposed settings with the agent's public key and checks the release and setup origin. It then creates the setup's address lookup table, paid by the agent key, and sends the invitation. The table is required: the one-transaction opening fits only when the table also holds the setup's own addresses (see [below](#wallet-funded-opening)). The release check reads the chain fresh each time. A failed check returns its reason and withholds the link. The tool returns at once, without waiting for the owner.
+2. **Prepare the invitation.** On the owner's request, the plugin builds the proposed settings with the agent's public key and checks the release and setup origin. It then creates the setup's address lookup table, paid by the agent key, and sends the invitation. The kit requires a v0 transaction using this table. The release check reads the chain fresh each time. A failed check returns its reason and withholds the link. The tool returns at once, without waiting for the owner.
 3. **Check and sign on the owner's side.** The agent's own check cannot catch a link swapped later in the chat. A kit the owner trusts, not the agent's copy, derives the vault, resolves the lookup table and checks the exact message: the funding signer as payout wallet, the passkey binding, the settings and the costs. Then the passkey signs the proof and the wallet signs the transaction. The program checks every account itself, so a wrong table entry makes the opening fail rather than redirect money.
 4. **Read back the result.** The kit checks the finalized vault against the approved setup. The agent can relay the result, and anyone can reproduce it without trusting the chat. The agent then deactivates and closes the table to recover its rent.
 
@@ -35,27 +35,27 @@ Tag 29 opens and funds the vault in one transaction. The funding wallet signs, a
 | 5 | 918 | 940 | 1,101 |
 | 8 | 924 | 946 | 1,107 |
 
-These are signed v0 sizes in bytes with the opening accounts and starter mints in one lookup table. All eight fit under the 1,232-byte limit. Run `node programs/vault/test/measure-wallet.mjs` for every count.
+These are signed v0 sizes in bytes with the opening accounts and starter mints in one lookup table. The packet limit is 1,232 bytes. A legacy transaction with one mint, a short origin and no extra fields fits at 1,215 bytes. A second mint takes it to 1,248 bytes. The 43-byte canister origin or Chrome's extra field also puts the one-mint legacy opening over the limit. Run `node programs/vault/test/measure-wallet.mjs` for every count.
 
 ## The claim
 
-For every reachable vault state, each withdrawal, outward sweep and close pays only the confirmed payout wallet, including after mint enrollments and trades. This covers SOL recipients and the owners of token accounts. The confirmed wallet is the deposit signer the passkey confirmed (receipt path) or the wallet that signed the opening (wallet path).
+For every reachable model state, withdrawals and outward sweeps, including those after closing, pay only the confirmed wallet. This covers SOL recipients and token-account owners after mint enrollments and trades. On the wallet path the passkey authorizes the funding signer. On the receipt path the passkey confirms the helper's nominated wallet. Identifying that wallet as the historical deposit signer requires truthful finalized receipt evidence and the clients' receipt checks.
 
 Stated separately:
 
-- opening allocations and their caps: agent float, cycles contribution and, on the receipt path only, a helper refund of at most 500,000 lamports
+- opening allocations, including agent float, the cycles contribution and a receipt-path helper refund of at most 500,000 lamports. The wrapped-SOL account rent charge is bounded by its rent minimum less its pre-opening balance, floored at zero. The model takes the network rent minimum as an input.
 - each trade spends only its approved input and settles at or above its signed minimum
 - enrolling a mint grants no spending of its own
 
 Bad prices, worthless tokens and unavailable services can still cause loss or block an exit.
 
-The [Lean model](../formal/README.md) covers both openings and enrollment at `02fbace`. It is a hand transcription of the Rust, so neither it nor a reproducible build shows that the deployed program satisfies the claim.
+Proof revision `5effbe0` covered both opening paths and enrollment. Revisions `3f01bb7` and `0205c7b` added starter-mint and opening-mode guards. The current allocation theorems also certify the ATA rent bound for both paths. The model is a hand transcription of Rust. Source correspondence and binary verification remain separate work. [Proofs and assumptions](../formal/README.md)
 
 ## Release bundle and verifier
 
 **Manifest.** One JSON file. Its fingerprint is the SHA-256 of its canonical form: keys sorted, no whitespace, UTF-8. A maintainer script writes it from a built checkout. It lists:
 
-- the source revision and the SHA-256 of each lockfile
+- the source revision, bundle type, checkout cleanliness and the SHA-256 of each lockfile
 - the network, program ID and the SHA-256 of the built program file
 - the expected upgrade authority (`null` once the program is locked)
 - the helper and cycles recipient addresses, and the exact passkey origin
@@ -70,7 +70,7 @@ Canister IDs, module hashes and controllers join the manifest when the canisters
 1. the manifest's fingerprint equals the one the owner pinned
 2. the on-chain program equals the built program file (the program data, with its header removed and trailing zero padding ignored)
 3. the program's upgrade authority equals the manifest's
-4. the page files equal the manifest's hashes, read from the checkout, or fetched from `--page-url` when given
+4. the page files equal the manifest's hashes. The report names the checkout or hosted origin. Hosted checks require the manifest's origin and also hash the navigation responses at `/` and `/setup/` against their respective index files.
 
 The report names the RPC, the slot it read at and the wall time. Each run reads the chain fresh.
 
@@ -80,6 +80,7 @@ The report names the RPC, the slot it read at and the wall time. Each run reads 
 - decodes every instruction and account
 - requires exactly the compute budget, secp256r1 and tag 29 instructions, the expected vault, sleeve and accounts, the funding wallet as signer and fee payer, and the invitation's settings and amount
 - shows the settings that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values above the release defaults
+- checks the vault address is unused, validates the starter mint accounts and reads the payer and wrapped-SOL account in the same finalized snapshot. It reports that slot, estimated rent and wrapped remainder, quotes the exact message fee, applies the owner's fee ceiling and checks that the wallet covers funding plus fees.
 
 It prints the unsigned message for a wallet to sign, and a report. The check is bound to those exact bytes, so any change needs a fresh check. `agent-vault prepare-table` creates and fills a setup's lookup table, paid by the agent key. The Hermes plugin will call it later.
 
