@@ -8,12 +8,12 @@ transaction is cancelled unless the sleeve received at least the approved
 minimum. The owner's passkey alone can withdraw to the vault's one payout
 wallet, exit to it and lock down.
 
-Every vault is made by `open`, after an ordinary SOL transfer to its
-deposit address (see "Opening a vault from its first transfer"). It has one
-passkey, one sleeve (its reserve is wrapped SOL, with up to 8 listed tokens
-and 8 held positions) and one payout wallet: the wallet that sent first,
-once the passkey confirms it. Its settings can never change. The vault
-account is 2,272 bytes. The older `create_vault` vaults, settings changes,
+A vault can open from a qualifying transfer and helper receipt, or directly
+from a wallet signature and passkey in one transaction. Both paths produce
+the same address from the same setup. Each vault holds one passkey, one
+wrapped-SOL sleeve, up to eight listed tokens and eight positions. Only the
+confirmed funding wallet can receive withdrawals and closing proceeds.
+The vault account is 2,272 bytes. The older `create_vault` vaults, settings changes,
 recovery exits and moves between sleeves were removed (their numbers are
 listed in `src/lib.rs` and `src/message.rs`, and are never used again).
 
@@ -117,7 +117,7 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    `npm test` includes the stateful fuzzer (below), which adds about 40 s.
 
    **Fuzzer** (`test/fuzz.mjs`, `test/fuzz.test.mjs`). It sends random
-   sequences of all 16 instructions to the test build in LiteSVM, from up to
+   sequences of all 18 instructions to the test build in LiteSVM, from up to
    three vaults at a time, at every stage: before opening, opened, confirmed,
    locked down, exiting. Each step is valid or adversarial: the wrong signer,
    a destination that is not the source wallet, a passkey approval that is
@@ -145,7 +145,7 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
      refused by the vault or the passkey precompile, not by the runtime or
      a token program, or the run fails;
    - (d) the settings `open` fixes, and the passkey and destination
-     `confirm_creator` fixes, never change;
+     confirmation fixes, never change. The token list must match the starters plus exactly the authorized additions;
    - (e) lock down, exit and confirmation never go back; the vault account is
      never closed and keeps its rent; lamports are conserved across every
      account the fuzzer knows, apart from the network fee;
@@ -180,7 +180,7 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    TEST recipient):
 
    ```bash
-   (cd test && npm run test:validator)
+   (cd test && npm run test:validator -- --preload)  # load the test build at local genesis
    ```
 
 8. Real Jupiter routes on a local mainnet fork (about 3 minutes per case;
@@ -210,6 +210,41 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    ```bash
    (cd test && npm run measure)
    ```
+
+## Opening directly from a wallet
+
+`wallet_open` (29) creates an active vault. The funding wallet signs and the
+setup passkey signs kind 14 at counter zero. Its payload is the 32-byte setup
+hash followed by the wallet's 32-byte address. The passkey binds the committed settings and wallet. The wallet signs the full transaction, including the exact lamport amount.
+A successful opening consumes the first counter and enrolls the signer as
+the only destination. An existing vault at that address makes opening fail.
+
+Wire data after the tag is `amount:u64 | setup_length:u16 | setup |
+expiry:i64 | passkey:162 bytes | clientDataJSON`. Integers are little-endian.
+The eleven accounts in order are the writable wallet signer, writable vault,
+sleeve, writable wrapped-SOL ATA, native mint, writable agent, System, Token,
+ATA program, writable cycles recipient and instructions sysvar. Funding must
+be at least `X`. Only the two rent shortfalls, agent float and fixed cycles
+contribution are deducted from the chosen amount. The rest is wrapped.
+Previously deposited intake SOL stays at the intake. The network fee is
+separate and still applies to a failed instruction.
+
+Use `instructions.walletOpen` with the canonical setup and deployment pins.
+Construct the challenge with `actionChallenge`, the setup network, derived
+vault, counter zero, `MESSAGE.walletOpen` and `payloads.creator`. Pass the
+browser's precompile instruction, opening, blockhash lifetime, and RPC table
+contents to `walletOpenTransaction(kit, { precompile, opening, lifetime, tables })`.
+It returns the unsigned v0 transaction after measuring its full wire length.
+The caller supplies an existing usable table. For maximum compression a
+single table includes all ten nonsigner account addresses, including this
+vault, sleeve, ATA and agent. A deployment-wide table alone may cover fewer.
+
+Five starter mints fit with the short harness assertion. Browser-added
+fields, a longer origin, extra budget instructions or a partial table can
+reduce that number. The runtime packet limit is 1,232 bytes. The program
+and builder cap this opening at five starters. Expandable vaults can later
+enroll up to eight total. Run `node test/measure-wallet.mjs` from this folder
+for signed legacy and v0 lengths for lists of one through eight.
 
 ## Opening a vault from its first transfer
 

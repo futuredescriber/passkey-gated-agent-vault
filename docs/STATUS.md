@@ -5,9 +5,36 @@ money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
 The [verifiable setup roadmap](VERIFIABLE-SETUP.md) is a design proposal
-for independent review. Its wallet-funded opening, release bundle and
-verifier are not built. The plan now describes a proposed Hermes catalog
-integration and a local experiment for an independent reviewer.
+for independent review. Its wallet-funded opening is built (below). Its
+Hermes plugin, release bundle and verifier are not.
+
+## Wallet-funded opening
+
+Program and client revision `dd7b02d` adds wallet opening (tag 29, passkey
+kind 14) alongside the receipt path. The wallet signs the opening and
+funds exactly the chosen amount. The passkey confirms the setup and that
+signer in the same transaction. The kit and both pages still use receipts.
+See the [roadmap](VERIFIABLE-SETUP.md) for the remaining release work.
+
+| Check at `dd7b02d` unless noted | Result |
+|---|---|
+| Rust host, release with test keys | 38 passed |
+| Test SBF builds | Vault and route-test program built successfully |
+| LiteSVM, `npm test` | 251 passed, including three wallet-opening tests. The default fuzzer ran 10,000 steps, checked 23,415 vault states or flows, and accepted and refused all 18 instruction tags. |
+| Focused LiteSVM and sizing | `node --test wallet-opening.test.mjs` passed all 3 cases. `FUZZ_STEPS=600 node fuzz.mjs` completed 1,492 checks with zero violations. `node measure-wallet.mjs` serialized all 8 starter counts, and `npm run measure` completed 27 measurements. |
+| Local validator with the program preloaded at genesis (`e6c614e`) | 4 passed. The new case creates and extends a lookup table, checks its contents, and opens a five-starter vault using the resolved table. |
+| Client, kit, helper unit, approval-page unit | 26, 400, 37 and 51 passed respectively |
+| Script helper on a local validator (`d9c61f3`) | All 25 passed in one 39-minute run with `npm run test:e2e`. The first full run passed 23. The forwarding case timed out and the parked-item fixture injected its fault during admission. Both passed on a focused rerun after the fixture waited for durable queuing. |
+| Phone enrollment, Chromium virtual authenticator | 1 passed |
+| Approval-page Chromium and local-validator end-to-end (`e6c614e`) | 73 passed. The expired-proposal fixture gives the proposal ten seconds to land and waits for on-chain expiry before checking the page. |
+| Page copy and hash check | Both shipped directories matched their source copies and hash files |
+
+The refusal tests checked account balances, account creation and the signer's
+fee after a changed origin, credential, network, signer or setup, a sub-minimum
+amount, extra instructions, and an insufficient balance at the final transfer.
+Repeating the opening left the existing vault unchanged. In the successful
+expandable case a new mint was approved, bought, partly withdrawn and swept on
+close. The signer received the token balance and account lamports.
 
 ## Token list modes
 
@@ -23,8 +50,7 @@ rejected a changed starting mint, a duplicate, a zero mint, the reserve mint,
 an oversized list and a pre-confirmation append. The local browser demo
 completed a SOL/JUP trade from a two-mint expandable setup and a SOL/USDC
 trade from the default three-mint fixed setup. The kit checks
-named starter mints on the selected local network before showing a deposit address. The Lean certificate below covers the earlier
-program revision. Enrollment has no formal proof or independent audit.
+named starter mints on the selected local network before showing a deposit address. The current certificate includes enrollment in the modeled histories. Independent audit remains outstanding.
 
 ## First-deposit phone check
 
@@ -54,7 +80,7 @@ the real-device devnet run remain pending for these changes.
 
 ## Lean 4 specification
 
-The specification landed on `main` at `819fd3f` and models production sources at `943fd3f`. In local verification before commit on 2026-12-04, Lean 4.24.0 checked **41 public theorems** in `Blueprint.certified`. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
+At proof revision `9f4aa4d`, Lean 4.24.0 checked **45 public theorems** in `Blueprint.certified` against the hand-written model frozen at program revision `dd7b02d`. A funded wallet-opening witness enrolls a mint and closes to the signer. The payout theorem covers arbitrary histories through either opening. A funded eight-instruction witness opens and confirms a vault, records and approves a proposal, spends 1,000 units at begin, receives 65 at finish, withdraws 20 and closes to the source. The model rejects withdrawals above 65 at settlement. The clean build completed without warnings. The certificate passed the axiom allowlist and the source scan found zero proof placeholders. The `formal-lean` workflow job runs the same checks. [Claims, source correspondence and verification commands](../formal/README.md)
 
 The payout proof assumes authentic passkey evidence for the committed setup. Receipt uniqueness assumes a consistent finalized history and a nondecreasing unopened intake. The fueler landing bound assumes final failures and single-use nonces. The proofs cover model transitions and arithmetic. They do not verify the Rust-to-model translation, compilers, Solana runtime or CPIs, IC execution, RPCs, cryptography or browser UI. The prototype remains unaudited.
 
@@ -278,6 +304,23 @@ separately.
 
 ### Measurements
 
+Wallet opening at `dd7b02d`. The wallet signed as fee payer. The table covered all ten nonsigner addresses. The assertion used `https://vault.example` with the harness's short client data and no compute-budget instructions. LiteSVM maxima are over 25 random setups for each executable row.
+
+| Starter tokens | Signed legacy bytes | Signed v0 + ALT bytes | Highest CU |
+|---:|---:|---:|---:|
+| 1 | 1,376 | 1,102 | 55,584 |
+| 2 | 1,408 | 1,134 | Size only |
+| 3 | 1,440 | 1,166 | Size only |
+| 4 | 1,472 | 1,198 | Size only |
+| 5 | 1,504 | 1,230 | 54,494 |
+| 6 | 1,536 | 1,262 | Exceeds packet limit |
+| 7 | 1,568 | 1,294 | Exceeds packet limit |
+| 8 | 1,600 | 1,326 | Exceeds packet limit |
+
+The five-starter transaction on the local validator used 39,488 CU at `e6c614e` (one setup). The test binary measured 90,488 bytes. The vault still occupies 2,272 bytes. Additional assertion bytes or incomplete table coverage can make even a permitted starter count too large. See [the program README](../programs/vault/README.md#opening-directly-from-a-wallet) for the client check.
+
+**Historical receipt-path measurements**
+
 Compute units (CU) change between runs in steps of 1,500. The cause is
 probably the number of tries each derived address needs (`measure.mjs`), which
 depends on each run's random keys.
@@ -336,6 +379,8 @@ account is still 2,272 bytes.
 
 ## Not tested
 
+Wallet opening has used software test signers and a local lookup table. Physical passkeys and real wallet signing screens, wallet-specific appended instructions, public networks, and independent Rust-to-Lean or source-to-binary verification remain untested for this path.
+
 - A real phone, passkey, wallet app or exchange, and any browser other than
   Chromium
 - Devnet or public RPC providers. Checking a vault needs an RPC with enough
@@ -370,13 +415,13 @@ account is still 2,272 bytes.
 ## Known limits
 
 [Architecture](ARCHITECTURE.md) has the table of where money can get stuck or
-be lost, and the blocked setups. In short: there is no refund. Money sent
-before the vault is on is stuck if the helper never opens it, the passkey is
+be lost, and the blocked setups. Money sent to the receipt-path deposit
+address is stuck if the helper never opens it, the passkey is
 lost, the wrong wallet was saved as the creator, or subthreshold deposits reach 0.06 SOL before a qualifying transfer. Once it is on, the vault pays only the source wallet, so a lost or
 stolen source wallet means lost money.
 
-**A passkey page address that no browser produces.** A setup whose passkey
-names such an address can still open, because the setup holds only hashes.
+**A passkey page address that no browser produces.** On the receipt path a
+setup whose passkey names such an address can still open, because the setup holds only hashes.
 The vault can then never be turned on, and its money is stuck. Only the
 kit's setup rules prevent such a setup. This is accepted, like the other
 ways a first deposit can get stuck.
@@ -390,7 +435,7 @@ For 2,272 bytes at mainnet's rate on 2026-12-01 it is
 file, both could start. A vault can still open only once, so this could waste
 a network fee.
 
-**The helper's SOL.** Each opening repays the helper only its network-fee
+**The helper's SOL.** Each receipt opening repays the helper only its network-fee
 refund (`open_tx_fee(priority)`: 10,000 lamports — two base fees — when
 `priority_fee_micro_lamports` is 0, plus the bounded priority fee when
 configured, capped at `HELPER_REFUND_CAP` = 500,000 lamports). The
@@ -474,9 +519,9 @@ after any stop, and it lists what stayed.
 
 - **Cumulative subthreshold deposits.** A qualifying deposit must start below 0.06 SOL and transfer at least 0.06 SOL in one ordinary signed transfer. If smaller transfers reach the threshold first, the funds are stranded. Other senders are not scanned.
 - **Missing or dishonest RPC results.** The kit and page need the named finalized deposit and opening receipts. A same-slot pair also needs their order in the finalized block. Losing the signatures after helper eviction or losing access to either receipt can prevent confirmation. A dishonest endpoint can misrepresent the evidence.
-- **The helper stops or refuses.** New vaults cannot open until it works again,
-  and the money waits at the deposit address. Open vaults do not need the
-  helper.
+- **The helper stops or refuses.** Receipt openings wait for the helper
+  and the money stays at the deposit address. Direct wallet openings and
+  active vaults operate independently of the helper.
 
 **Also:**
 
@@ -579,8 +624,8 @@ At least:
   support it
 - Which address the pages use on the Internet Computer: the canister's own
   or a custom domain. Passkeys stay bound to it
-- Whether to add a wallet-funded opening, in one or two transactions, and
-  whether to keep the receipt path beside it ([roadmap](VERIFIABLE-SETUP.md))
+- Which wallet apps and versions to use for the signing-screen checks on
+  direct wallet openings ([roadmap](VERIFIABLE-SETUP.md))
 
 ## What is next
 

@@ -1,6 +1,6 @@
 # Roadmap for independently verifiable vault setup
 
-A design proposal for independent review. None of it is built. Baseline: `cdce6fc`. Nothing is deployed. The pages, the helper and the Fueler will run on the Internet Computer.
+The owner selected one-transaction wallet funding and retained receipt opening. Program and client implementation at `dd7b02d`. The release bundle and verifier remain proposals. Nothing is deployed.
 
 ## Goal
 
@@ -32,14 +32,11 @@ Provide one local demo at the proposed catalog pin, using throwaway keys and tes
 
 Export a small, unsigned run report with the pin, release fingerprint, commands, fixtures, observed outcomes and skipped checks. Keep project CI results and a reviewer's own rerun distinguishable. A reviewer can voluntarily share their report or link to their run. Catalog admission, a local integration test and proof replay each supply evidence for a different claim. Signing or logging reports remains deferred.
 
-## Decide first: a wallet-funded opening
+## Wallet-funded opening decision
 
-Today the helper verifies an ordinary deposit and opens the vault, and the passkey confirms the sender. If the owner's wallet signed the opening instead, the program would see the payout wallet directly. Those vaults would need no helper and no deposit-receipt rules, and could not strand small deposits or record a wrong creator. This reverses a choice in [Architecture](ARCHITECTURE.md#3-why-it-works-this-way), so the owner decides it before any proof or verifier work. Exchange withdrawals and wallets that can only send ordinary transfers cannot use it.
+Variant A measures 1,376 bytes with one starter token and 1,600 with eight in legacy format. With a single lookup table covering all ten nonsigner accounts the signed v0 packets measure 1,102 and 1,326 bytes. At the 1,232-byte limit, five fit at 1,230 bytes and six require 1,262. These measurements use the short test origin and assertion. The client checks the actual table coverage and browser bytes before wallet signing. The wire measurements can be repeated offline with `node programs/vault/test/measure-wallet.mjs`.
 
-- **A · One transaction.** The wallet signs the opening and funding, and a passkey proof in the same transaction confirms the setup. A setup whose passkey does not work never receives money. It probably does not fit: `open` is 886 bytes with one token and 1,228 with eight, the passkey proof adds about 460 (`confirm_creator` is 761, `close_to_source` 302), and the limit is 1,232. Address lookup tables shorten only account addresses. Measure this first.
-- **B · Two transactions.** The wallet signs the opening and funding, then the existing `confirm_creator` passkey tap follows. Nothing can leave the vault in between, as today. A passkey that does not work strands the deposit, which the phone's enrolment check already guards against. It should fit about as well as today's `open`.
-
-In both, the settings, including the starter tokens and token-list mode, are fixed at opening: the vault's address is derived from them, and the passkey's confirmation signs their hash. Under an expandable list, each later mint still needs its own passkey approval. Also decide whether to keep the receipt path. Keeping both doubles the opening code to prove and review.
+Tag 29 implements variant A alongside helper `open` and `confirm_creator`. Both paths commit to identical settings. Existing kit, pages and IC flows still use the receipt path. A wallet that can only send ordinary transfers can use that path.
 
 ## The claim
 
@@ -53,7 +50,7 @@ Stated separately:
 
 Bad prices, worthless tokens and unavailable services can still cause loss or block an exit.
 
-The [Lean model](../formal/README.md) covers the receipt path at `943fd3f`. [Enrollment](STATUS.md#token-list-modes) and the wallet path came later and are not covered. The model is a hand transcription of the Rust, so neither it nor a reproducible build shows that the deployed program satisfies the claim.
+The [Lean model](../formal/README.md) covers both openings and enrollment at program revision `dd7b02d`. Its source-correspondence table maps the hand transcription and lists the remaining assumptions.
 
 ## Wallet-path design
 
@@ -79,7 +76,7 @@ The [Lean model](../formal/README.md) covers the receipt path at `943fd3f`. [Enr
 | Transaction checked | The full decoded transaction matches the settings, signer, amounts and fees | Kit, just before signing |
 | Vault active | A finalized account owned by the program, with the expected passkey, payout wallet and settings | Kit or page |
 
-The transaction check is bound to the exact serialized message, and any change needs a fresh check. The invitation's author, often the agent, chose the settings, so the kit shows the ones that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values outside the release defaults. Each failure, stale reading or skipped check gives its reason.
+The proposed transaction check is bound to the exact serialized message, and any change needs a fresh check. The invitation's author, often the agent, chose the settings, so the kit shows the ones that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values outside the release defaults. Each failure, stale reading or skipped check gives its reason.
 
 ## Cheap repeat checks
 
@@ -91,9 +88,9 @@ Each result fits in one sentence, with its command, evidence and assumptions one
 
 ## Milestones
 
-0. **Owner decision.** Measure variant A's size. Choose A or B, and whether to keep the receipt path.
-1. **Model the current code.** Re-freeze the Lean model at the chosen design. Add enrollment and the wallet path, list every path that can debit the vault, and trace a close through model, Rust and build. Done when the certificate passes and the remaining gaps are written down.
-2. **Wallet path on a local validator.** Try a substituted origin, changed passkey, wrong network, swapped signer, extra instruction, replay, and a mint addition followed by a close. Done when each is refused or pays only the confirmed wallet, and real wallets' signing screens are recorded.
+0. **Complete.** Variant A passed the v0 size gate. The receipt path stays available.
+1. **Complete.** The certificate covers both openings, mint enrollment, the payout beneficiary and the debit paths. See the [proofs and assumptions](../formal/README.md).
+2. **Local program tests complete.** LiteSVM exercised origin, credential, network, signer, extra instructions, replay, minimum funding, rollback, enrollment and the full trading and close sequence. A local validator also executed a five-starter wallet opening with a newly populated lookup table. Real wallet signing screens remain unrecorded.
 3. **Bundle and verifier.** Done when the check passes the real release and fails a changed payout wallet, a changed asset and an added controller.
 4. **Independent agent.** From the bundle alone and with no cache, it rebuilds, names the payout rule with its exceptions and assumptions, repeats a warm check, and catches a stale model and a changed deployment.
 5. **Hermes catalog candidate.** Validate the plugin at its candidate pin. Have someone outside the project reproduce the valid close and both wrong-recipient cases from that pin, then explain which component rejected each change. Give the catalog reviewer the same command and evidence when submission is authorized.
@@ -106,5 +103,5 @@ Each result fits in one sentence, with its command, evidence and assumptions one
 
 ## Open questions
 
-- Can any wallet show the kit's transaction check at signing time? Standard wallets do not run third-party checkers, so the kit is the check for now.
+- Which wallet apps and versions should the signing-screen tests cover? Can any of them show the proposed kit transaction check at signing time?
 - Which origin will passkeys use: the canister's own address or a custom domain? Passkeys stay bound to it for good, and a custom domain adds DNS to the trust chain.

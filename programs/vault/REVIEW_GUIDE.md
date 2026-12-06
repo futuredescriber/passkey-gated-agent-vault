@@ -22,8 +22,7 @@ fat LTO, overflow checks on.
 
 ## How a vault is made
 
-`ix/open.rs` is the only way to make a vault: an ordinary SOL transfer to a
-deposit address comes first, then the helper calls `open`. README.md
+`ix/open.rs` is the only way to make a vault: the helper calls `open` after a qualifying transfer or the funding wallet signs `wallet_open` with a passkey proof. README.md
 describes the steps. Every vault has one passkey, one sleeve (its reserve
 is wrapped SOL, with up to 8 listed tokens and 8 held positions) and, once
 its passkey confirms the creator, one destination: the creator. Its
@@ -35,7 +34,7 @@ Please attack this first. It has had AI reviews, but no human security
 audit. Its tests are in `test/open.test.mjs`, with one end-to-end flow in
 `test/validator/`.
 
-**Who has to be trusted.** A program cannot read earlier transactions, so it
+**Receipt opening.** A program cannot read earlier transactions, so it
 cannot check who sent the first transfer. The helper reports it. A helper
 gone wrong can name any creator the list below allows, but that wallet is
 paid nothing until the setup's passkey signs the setup hash and that exact
@@ -46,7 +45,7 @@ vault except through `open`'s fixed and capped costs.
 
 | Rule | Enforced in |
 |---|---|
-| Only `HELPER`, fixed at build time, can open. The build fails if it is unset or not a valid address; there is no default | `limits.rs::HELPER`, `open` |
+| Only `HELPER`, fixed at build time, can call tag 21. The build fails if it is unset or not a valid address; there is no default | `limits.rs::HELPER`, `open` |
 | Each setup opens at most once. Vault accounts are never closed | `open` (`require_not_created`) |
 | A setup has exactly one passkey and one strict wrapped-SOL sleeve, no destination, and a refund key (the `recovery` field), which is not the agent | `config.rs::apply_starting_config` (`ListFull` above one passkey or sleeve), `check_setup_shape` |
 | Only an account of exactly 2,272 bytes, with the vault tag, at its derived address, loads as a vault. A 7,062-byte account from the earlier version is refused | `state.rs::load_vault`, `open` (`require_not_created`) |
@@ -76,10 +75,7 @@ initialised and not frozen, and has no delegate or close authority
 `wrap_sol` or `sweep_sol` handles the sleeve's, and `sweep_sol` the vault
 account's during an exit.
 
-**Calls.** `open` makes the program's only call to the
-associated-token-account program, with the deposit address's signature. That
-program creates the token account and takes the rent from the deposit
-address; `open` checks afterwards that the deposit address lost no more than
+**Calls.** Both openings call the associated-token program. The receipt path signs for the deposit address and the wallet path uses the wallet signer. The associated-token program creates the token account and charges its payer. Both openings check that the payer lost at most
 the token account's rent shortfall and that every lamport taken landed in
 sleeve 0's wrapped-SOL account. All of the deposit address's other payments
 are System `Transfer`s. The new instructions never change lamports directly,
@@ -132,12 +128,12 @@ secp256r1 precompile and token programs), `unit-tests/` (host), `test/validator/
 and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 
 1. **Destinations.** Tokens leave a vault only in two ways: to a destination the owner's passkey enrolled, or as the input of a swap the owner's passkey approved. A new destination takes effect only after the vault's delay.
-   - This version: the only destination is the creator, added by `confirm_creator`. No destination can be added later, so the delay never applies.
-   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination) and `ix/stray.rs::sweep_stray` (from the deposit address or vault address, to the confirmed creator's associated account). `config.rs::add_destination` is called only by `confirm_creator`, and by `apply_starting_config`, which then refuses any destination.
+   - Both `confirm_creator` and `wallet_open` enroll the creator as the sole destination. The destination set is then fixed for the life of the vault.
+   - Enforced: the only signed token transfers are in `cpi.rs`, called from `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the approved input), `ix/transfer.rs::withdraw` (to the associated account of an enrolled destination), `ix/exit.rs::sweep` / `sweep_sol` (to the exit destination) and `ix/stray.rs::sweep_stray` (from the deposit address or vault address, to the confirmed creator's associated account). Both openings reach `add_destination` through the same passkey activation checks. Starting configuration checks require zero destinations.
    - Attacked: `exit.test.mjs` "[P1] withdraw…", "[I7] withdraw refuses…", "[P6] sweep checks…"; `open.test.mjs` "confirmation adds only the source wallet", "before confirmation nothing can leave"; `route-program-attacks.test.mjs` "[C1][INV1] ATTACK (a)…"; `accounts.test.mjs` (every substituted destination); `stray.test.mjs` (sleeve accounts, other vaults' accounts, every wrong destination, before confirmation).
 
 2. **Approval.** Every swap was approved by an enrolled passkey, for that exact proposal, on that passkey's enrolled page address. The first passkeys are the ones the starting configuration names (by hashes of page address and key), each enrolled only by its own signature over the configuration's hash (`activate`); any later passkey takes effect only after the delay. Which keys the configuration names is whatever the setup page wrote: the owner checks that (setup procedure below), the program cannot.
-   - This version: the setup names one passkey. `confirm_creator` enrols it only with its own signature over the setup's hash and the creator (message kind 11). No passkey can be added later. What the owner must check is under "What confirmation proves" below.
+   - This version: the setup names one passkey. `confirm_creator` enrols it only with its own signature over the setup's hash and the creator (message kind 11). Wallet opening uses the same activation with kind 14 and the transaction signer. No passkey can be added later. What the owner must check is under "What confirmation proves" below.
    - Enforced: `passkey.rs::verify` / `verify_by` / `check_signature` (precompile directly before, fixed layout, enrolled key, rpIdHash, UP and UV flags, clientDataJSON hash) and `webauthn.rs::check_client_data` (type, exact challenge, exact origin, `crossOrigin` false or absent, no `topOrigin`); `ix/proposal.rs::approve` signs `Proposal::signed_bytes`; `ix/open.rs::confirm_creator` enrols the passkey only on the page address its slot names (`config.rs::slot_commitment`, `open.rs::enrol_starting_passkey`; the vault is inactive until then); page addresses must be canonical and the relying-party id must be the page address's host (`config.rs::check_origin`, `check_passkey`); one proposal per vault (`ix/proposal.rs::slot_free`).
    - Attacked: `webauthn.test.mjs` (all); `open.test.mjs` "confirm_creator enrols the passkey…", "a confirmation cannot be sent as another instruction…", "no passkey can be enrolled early…"; `proposal.test.mjs` "[P2][approval-page iii]…", "[P2][BC-flag] one proposal per vault…"; `unit-tests/webauthn_tests.rs`, `unit-tests/webauthn_fuzz.rs`.
 
@@ -163,6 +159,20 @@ and `test/fork/`. Test names carry tags: `[P1]`..`[P7]` the promises.
 7. **Locked.** Once the program is made final, nobody can change it. The page checks this on-chain and warns when it is not yet true.
    - Enforced by the runtime (upgrade authority `None`); the client library reads it: `packages/vault-client/src/index.js::programUpgradeState`.
    - Attacked: `test/validator/validator.test.mjs` "[P7]…" (deploys, checks not final, makes final, checks final, a redeploy fails).
+
+### Wallet opening review
+
+Tag 29 spends from a transaction signer. The vault address commits to the
+unchanged setup, and the kind-14 payload binds that hash and signer. The
+dispatcher requires top-level execution. `wallet_transaction` walks every
+instruction and permits only the current opening, its immediately preceding
+secp256r1 verification and Compute Budget instructions. `activate` checks
+the signature, starting slot and way out, then saves the sole destination.
+The wallet pays the rent shortfalls and fixed allocations. The transaction
+can fail after a transfer CPI. The local regression checks that all account
+changes roll back and only the network fee is charged. The wallet, agent,
+cycles recipient, intake, vault and wrapped account are checked independently.
+See [wallet opening tests](test/wallet-opening.test.mjs).
 
 ### What confirmation proves
 
@@ -190,7 +200,7 @@ the owner's checks are in `docs/ARCHITECTURE.md` ("What must be trusted").
 A vault's address is derived from the setup's hash (`["vault", setup
 hash]`), and the setup holds the configuration, the agent fee and a random
 salt. A vault at a given address can therefore only ever hold that setup.
-Only the helper can create it, with `open`, once. A vault account is never
+Either opening path can create it once. A vault account is never
 closed, so an address once used is taken for good.
 
 ### Network binding: one program id per network
