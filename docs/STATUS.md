@@ -1,10 +1,26 @@
 # Status
 
-**Last updated: 2026-12-05. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-06. An unaudited prototype. Do not use it with real
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
 The [verifiable setup roadmap](VERIFIABLE-SETUP.md) says what is built and what is planned for one-link setup.
+
+## Opening paths and recovery
+
+Receipt setups retain their original bytes and addresses at `0205c7b`. Wallet setups commit to a separate opening mode. At `61a2f0b`, the opening checker requires the owner's independently obtained enrollment code. At `135dd0b`, the kit verifies the funding signer and finalized wallet opening before reporting confirmation or releasing the refund key. The local validator exercised `setup`, `check-opening`, `status`, `close` and `refund-key` on the same wallet-funded vault and checked the closing payout.
+
+| Check | Result |
+|---|---|
+| Rust host and test SBF build | 38 tests passed. Rebuilt the test program. |
+| LiteSVM and build tests | 252 passed, including both cross-path refusals. Fuzz seed 388818 ran 10,000 steps with 22,961 vault checks and zero violations. |
+| Local validator, preloaded program | 5 passed. Eight starter mints used 1,107 bytes. The refund-key CLI used a simulated terminal for display. |
+| Vault client and script helper | 26 client tests and 37 helper tests passed. |
+| Kit | 407 passed with a simulated terminal. With the native terminal, 394 passed and 13 failed because the sandbox denied access to the controlling terminal. |
+| Approval pages | 51 unit tests passed. Regenerated the client and kit copies and both hash lists. The copy and hash check passed. |
+| Lean | Clean build passed all 19 jobs. The placeholder scan found no matches. The certificate used only `propext`, `Classical.choice` and `Quot.sound`. |
+
+For the next local run, regenerate wallet-opening invitations and lookup tables from wallet-mode settings and pin a manifest for the rebuilt program and pages. Retain the enrollment code separately and save the wallet opening signature with the setup. The earlier prototype's direct openings used receipt-format settings and have no migration. Real-terminal recovery and physical wallet/passkey signing remain to be checked on this revision.
 
 ## Eight-token wallet opening
 
