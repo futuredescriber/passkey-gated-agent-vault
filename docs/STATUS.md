@@ -4,16 +4,26 @@
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
-The [verifiable setup roadmap](VERIFIABLE-SETUP.md) is a design proposal
-for independent review. Its wallet-funded opening is built (below). Its
-Hermes plugin, release bundle and verifier are not.
+## Local release and opening checks
+
+All three suites passed at `90fa642`.
+
+| Directory | Command | Passed | Failed |
+|---|---|---:|---:|
+| `packages/kit` | `npm test` | 405 | 0 |
+| `packages/vault-client` | `npm test` | 26 | 0 |
+| `programs/vault/test` | `npm run test:validator -- --preload` | 5 | 0 |
+
+The kit checked both a locally built transaction and a supplied copy. The test
+wallet signed the printed message, opened the vault and received the closing payout.
+The proof came from a test passkey. Real wallet signing screens remain untested.
 
 ## Wallet-funded opening
 
 Program and client revision `02fbace` adds wallet opening (tag 29, passkey
 kind 14) alongside the receipt path. The wallet signs the opening and
 funds exactly the chosen amount. The passkey confirms the setup and that
-signer in the same transaction. The kit and both pages still use receipts.
+signer in the same transaction. At that revision the kit and both pages used receipts.
 See the [roadmap](VERIFIABLE-SETUP.md) for the remaining release work.
 
 | Check at `02fbace` unless noted | Result |

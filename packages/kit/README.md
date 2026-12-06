@@ -160,6 +160,27 @@ Keep the code private. It reveals the intake before funding.
 address, stay there until the vault is confirmed. Then `sweep-stray` can move
 most of them to the source wallet, never anywhere else.
 
+## Check a local release and wallet opening
+
+Use the local test build. To write its manifest and print its fingerprint, run
+`node scripts/release-manifest.mjs --out release.json --network GENESIS_HASH --program-id ID --upgrade-authority ADDRESS --origin ORIGIN`
+from the repository root. Use `null` for a locked program. Get the fingerprint from a source you trust outside the invitation.
+
+- `verify-release --manifest FILE --fingerprint HEX` checks the fingerprint, program bytes, upgrade authority and page files.
+  Pass `--page-url URL` to read the pages from a server. Set your RPC in the kit config or pass `--rpc URL`.
+- `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the setup's ten addresses.
+  Start the invitation with the release and settings. Put the printed address in `lookupTable` before sending it.
+- `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --proof FILE`
+  checks the release, builds the opening and reads back its bytes. Add `--transaction BASE64` to check a supplied transaction.
+  This command uses the transaction tools in `programs/vault/test`. Run `npm ci` there first with Node 20.18 or later.
+
+Write the invitation as `{"release":"<fingerprint>","settings":"<kit settings code>","lookupTable":"<address>"}`.
+The proof is JSON with `expiresAt` (Unix seconds), `clientDataJSON` (the exact browser text)
+and `secp256r1` (base64 instruction data). The local test supplies this proof.
+
+If a check fails, correct the reported mismatch and run it again. Before signing, review the payout wallet, fees, caps and tokens.
+Decode the printed base64 message and sign those exact bytes.
+
 ## Closing a vault
 
 `close` ends a confirmed vault for good, without its passkey or a helper,

@@ -67,8 +67,9 @@ and a passkey assertion for the setup hash and that wallet. The program creates
 the same vault and sleeve addresses as the receipt path. It pays rent, agent
 float and the fixed cycles contribution from the signer, wraps the remainder
 and records the signer as the only payout wallet. The intake and helper receive
-no opening funds. Local tests cover the library entry point. The kit and pages
-still guide owners through the receipt flow below.
+no opening funds. On a local validator, the kit checks the pinned release,
+reads the agent's lookup table and checks the exact message the wallet signs.
+The phone page still uses the receipt flow and cannot make this opening proof.
 
 ### Opening from a deposit receipt
 
