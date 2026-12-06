@@ -4,6 +4,8 @@
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works.
 
+The [verifiable setup roadmap](VERIFIABLE-SETUP.md) says what is built and what is planned for one-link setup.
+
 ## Local release and opening checks
 
 All three suites passed at `90fa642`.
@@ -23,7 +25,7 @@ The proof came from a test passkey. Real wallet signing screens remain untested.
 Program and client revision `02fbace` adds wallet opening (tag 29, passkey
 kind 14) alongside the receipt path. The wallet signs the opening and
 funds exactly the chosen amount. The passkey confirms the setup and that
-signer in the same transaction. At that revision the kit and both pages used receipts.
+signer in the same transaction. The pages still use receipts.
 See the [roadmap](VERIFIABLE-SETUP.md) for the remaining release work.
 
 | Check at `02fbace` unless noted | Result |

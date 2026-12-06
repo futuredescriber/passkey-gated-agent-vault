@@ -1,6 +1,6 @@
 # Roadmap for independently verifiable vault setup
 
-The wallet-funded opening is built alongside the receipt opening (program and client at `02fbace`). The Hermes plugin, release bundle and verifier are proposals. Nothing is deployed. The pages, the helper and the Fueler will run on the Internet Computer.
+The wallet-funded opening is built alongside the receipt opening (program and client at `02fbace`). The release manifest and the kit's release and opening checks work on a local validator. The Hermes plugin is a proposal. Nothing is deployed. The pages, the helper and the Fueler will run on the Internet Computer.
 
 ## Goal
 

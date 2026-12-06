@@ -169,7 +169,7 @@ from the repository root. Use `null` for a locked program. Get the fingerprint f
 - `verify-release --manifest FILE --fingerprint HEX` checks the fingerprint, program bytes, upgrade authority and page files.
   Pass `--page-url URL` to read the pages from a server. Set your RPC in the kit config or pass `--rpc URL`.
 - `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the setup's ten addresses.
-  Start the invitation with the release and settings. Put the printed address in `lookupTable` before sending it.
+  It reads only `release` and `settings` from the invitation. Add the printed address as `lookupTable` before sending the invitation.
 - `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --proof FILE`
   checks the release, builds the opening and reads back its bytes. Add `--transaction BASE64` to check a supplied transaction.
   This command uses the transaction tools in `programs/vault/test`. Run `npm ci` there first with Node 20.18 or later.
@@ -179,7 +179,7 @@ The proof is JSON with `expiresAt` (Unix seconds), `clientDataJSON` (the exact b
 and `secp256r1` (base64 instruction data). The local test supplies this proof.
 
 If a check fails, correct the reported mismatch and run it again. Before signing, review the payout wallet, fees, caps and tokens.
-Decode the printed base64 message and sign those exact bytes.
+The wallet must sign exactly the printed message. Handing it to a real wallet is not built yet.
 
 ## Closing a vault
 
