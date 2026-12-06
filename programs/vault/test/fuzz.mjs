@@ -45,6 +45,8 @@ import {
   webauthnAssert,
 } from './harness.mjs';
 
+import { lookupTable, walletProof } from './wallet-opening.mjs';
+
 const I = V.instructions;
 const { TOKEN_PROGRAM, TOKEN_2022_PROGRAM, SYSTEM_PROGRAM, ATA_PROGRAM, INSTRUCTIONS_SYSVAR, SECP256R1_PROGRAM, WSOL_MINT, USDC_MINT } = V;
 const { u8, u64, concat, addressBytes } = V;
@@ -194,7 +196,7 @@ const frozenAtOpen = (v) => s({
   bump: v.bump, hasRecovery: v.hasRecovery, configHash: v.configHash, creator: v.creator, opened: v.opened, creatorWallet: v.creatorWallet,
   network: v.network, proposer: v.proposer, executor: v.executor, recovery: v.recovery, settingsDelay: v.settingsDelay,
   recoveryDelay: v.recoveryDelay, executionWindow: v.executionWindow,
-  sleeves: v.sleeves.map((x) => ({ reserveMint: x.reserveMint, perTradeCap: x.perTradeCap, dayCap: x.dayCap, strict: x.strict, bump: x.bump, tokens: x.tokens })),
+  sleeves: v.sleeves.map((x) => ({ reserveMint: x.reserveMint, perTradeCap: x.perTradeCap, dayCap: x.dayCap, strict: x.strict, expandable: x.expandable, bump: x.bump })),
 });
 /** The part `confirm_creator` fixes for good. */
 const frozenAtConfirm = (v) => s({ passkeys: v.passkeys.map((p) => ({ pubkey: p.pubkey, rpIdHash: p.rpIdHash, origin: p.origin })), destinations: v.destinations });
@@ -210,6 +212,13 @@ export function checkVaultFlow({ kind, confirmedBefore, dv, dc, swap, open }) {
   const g = (o, k) => o[k] ?? 0n;
   if (kind === 'external') {
     for (const k of comps) if (g(dv, k) < 0n) fail('(a/b)', `an outside step took ${-g(dv, k)} ${k} from the vault`);
+    return;
+  }
+  if (open?.walletAmount !== undefined) {
+    const amount = open.walletAmount;
+    if (g(dc, 'lamports') !== -amount || g(dv, 'lamports') !== amount - open.agentFee - V.CYCLES_CONTRIBUTION)
+      fail('(a)', 'wallet opening allocation differs from the signed funding');
+    for (const k of comps) if (k !== 'lamports' && (g(dc, k) || g(dv, k))) fail('(a)', 'wallet opening moved tokens');
     return;
   }
   if (open) {
@@ -354,7 +363,11 @@ class World {
     vr.badSetup = r.weighted([[null, 30], ['agent fee too low', 1], ['agent fee too high', 1], ['zero salt', 1]]);
     const agentFee = vr.badSetup === 'agent fee too low' ? V.MIN_AGENT_FEE - 1n : vr.badSetup === 'agent fee too high' ? V.AGENT_FEE_CAP + 1n : r.big(V.MIN_AGENT_FEE, V.AGENT_FEE_CAP);
     const salt = vr.badSetup === 'zero salt' ? new Uint8Array(32) : seedBytes(this.seed, `vault ${n} salt`);
-    Object.assign(vr, setupOf({ tokens: [this.TOK], agentFee, salt, passkey: vr.passkey, agent: vr.agent, refundKey: vr.refundKey }));
+    vr.expectedTokens = [this.TOK];
+    const settings = { sleeves: [{ reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n,
+      strict: true, expandable: n % 2 === 0, tokens: vr.expectedTokens }] };
+    vr.openingMode = n % 3 === 0 ? 'wallet' : 'receipt';
+    Object.assign(vr, setupOf({ openingMode: vr.openingMode, settings, agentFee, salt, passkey: vr.passkey, agent: vr.agent, refundKey: vr.refundKey }));
     vr.tokAta = this.ata(vr.sleeve, this.TOK);
     vr.usdcAta = this.ata(vr.sleeve, USDC_MINT);
     vr.strays = []; // { kind: 0|1, owner, account, mint }
@@ -442,7 +455,7 @@ class World {
    * `kind` is 'vault' (an instruction of the program), or 'external' (money
    * arriving from outside, which may never take anything out of a vault).
    */
-  async step(vr, label, { ixs, signers = [], feePayer = this.env.payer, mustFail = null, refusers = REFUSERS, kind = 'vault', open = null, swapOf = null, airdrop = null }) {
+  async step(vr, label, { ixs, signers = [], feePayer = this.env.payer, mustFail = null, refusers = REFUSERS, kind = 'vault', open = null, swapOf = null, airdrop = null, tables }) {
     const before = this.snapshot();
     let r;
     if (airdrop) {
@@ -450,7 +463,7 @@ class World {
       const failed = !res || typeof res.err === 'function';
       r = { ok: !failed, err: failed ? 'airdrop refused' : null, code: null, logs: [] };
     } else {
-      r = await this.env.send(ixs, signers, { feePayer });
+      r = await this.env.send(ixs, signers, { feePayer, tables });
     }
     const after = this.snapshot();
     // Every instruction of the program in the transaction counts (a swap is begin and finish, maybe approve).
@@ -546,7 +559,8 @@ function checkVaultState(w, vr, before, after) {
   if (acc.lamports() < w.vaultRent) fail('(e)', `vault ${vr.id} holds ${acc.lamports()}, below its rent ${w.vaultRent}`);
   const v = after.vaults.get(vr.id);
   const p = before.vaults.get(vr.id);
-  // (d) this generator creates fixed-list vaults. Their settings never change after open; the passkey and destination never change after confirmation.
+  if (s(v.sleeves[0].tokens) !== s(vr.expectedTokens)) fail('(d)', 'token list differs from initial list plus approved additions');
+  // (d) Their settings never change after open; the passkey and destination never change after confirmation.
   if (frozenAtOpen(v) !== vr.frozenOpen) fail('(d)', `vault ${vr.id}'s settings changed after open`);
   if (v.creatorConfirmed) {
     vr.frozenConfirm ??= frozenAtConfirm(v);
@@ -634,6 +648,42 @@ async function passkeyStep(w, vr, label, variant, ixs, { mustFail = null, ...ext
 }
 
 const ACTIONS = {
+  async walletOpen(w, vr) {
+    const ctx = { ...vr, env: w.env, helper: w.helper };
+    const amount = w.r.chance(0.2) ? V.X - 1n : V.X;
+    const ixs = walletProof(ctx, { amount, check: false });
+    const swapped = w.r.chance(0.2);
+    if (swapped) ixs[1].accounts[11] = ro(w.T22);
+    const table = await keyFrom(w.seed, `lookup table ${vr.id}`);
+    const tables = await lookupTable(w.env, ixs, table.address);
+    const mustFail = vr.openingMode !== 'wallet' ? 'receipt mode' : vr.opened ? 'already opened' : vr.badSetup || (swapped ? 'different starter mint' : amount < V.X ? 'below minimum' : null);
+    // A separate fee payer lets the flow invariant check the exact wallet debit.
+    const result = await w.step(vr, 'wallet_open', { ixs, signers: [vr.creator], tables, mustFail,
+      open: { walletAmount: amount, agentFee: vr.agentFee } });
+    if (result.r.ok) {
+      vr.opened = true;
+      vr.stage = 'confirmed';
+      vr.frozenOpen = frozenAtOpen(w.vaultOf(vr));
+      const v = w.vaultOf(vr);
+      if (!v.creatorConfirmed || v.creatorWallet !== vr.creator.address || v.actionCounter !== 1n)
+        fail('(d)', 'wallet opening did not confirm its signer');
+      w.stats.vaults.opened++;
+      w.stats.vaults.confirmed++;
+    }
+  },
+
+  async enroll(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const v = w.vaultOf(vr);
+    const mint = w.T22;
+    const variant = w.r.chance(0.8) ? 'valid' : 'expired';
+    const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.addToken, payload: addressBytes(mint), variant,
+      build: approval => I.addToken({ programId: PROGRAM_ID, vault: vr.vault, mint, approval }) });
+    const allowed = v.creatorConfirmed && !v.lockedDown && !v.exiting && v.sleeves[0].expandable && !vr.expectedTokens.includes(mint);
+    const result = await passkeyStep(w, vr, 'add_token', variant, ixs, { mustFail: allowed ? null : 'list cannot be extended' });
+    if (result?.r.ok) vr.expectedTokens.push(mint);
+  },
+
   async deposit(w, vr) {
     const r = w.r;
     const amount = r.weighted([[r.big(V.X, V.X + 1_500_000_000n), 8], [r.big(V.MIN_HELLO, V.X - 1n), 1], [V.X - 1n, 1], [V.X, 1]]);
@@ -654,7 +704,7 @@ const ACTIONS = {
     if (variant === 'refund over cap') (refund = V.HELPER_REFUND_CAP + r.big(1n, 1_000_000n)), (mustFail = 'the helper refund is capped');
     if (variant === 'forbidden creator') (creator = r.pick([vr.agent.address, vr.refundKey.address, vr.intake, vr.vault, vr.sleeve, w.helper.address, RECIPIENT])), (mustFail = 'the creator cannot hold another role');
     if (variant === 'helper names an adversary') creator = r.pick(w.adversaries).address;
-    mustFail ??= vr.opened ? 'already opened' : vr.badSetup ? `bad setup: ${vr.badSetup}` : intakeBefore < V.X ? 'the deposit is below X' : null;
+    mustFail ??= vr.openingMode !== 'receipt' ? 'wallet mode' : vr.opened ? 'already opened' : vr.badSetup ? `bad setup: ${vr.badSetup}` : intakeBefore < V.X ? 'the deposit is below X' : null;
     const ixs = [B.open(vr, { helper: helper.address, recipient, creator, refund })];
     const feePayer = helper === w.helper ? w.helper : w.env.payer;
     const helperBefore = w.lam(w.helper.address);
@@ -973,14 +1023,14 @@ function choose(w, vr) {
   const r = w.r;
   if (r.chance(0.12)) return r.pick(Object.keys(ACTIONS));
   const v = vr.opened ? w.vaultOf(vr) : null;
-  if (!vr.opened) return r.weighted([['deposit', w.lam(vr.intake) < V.X ? 8 : 1], ['open', 6], ['strayIn', 1], ['straySol', 1], ['sweepIn', 1], ['wait', 1]]);
+  if (!vr.opened) return r.weighted([['deposit', w.lam(vr.intake) < V.X ? 8 : 1], ['open', 6], ['walletOpen', 2], ['strayIn', 1], ['straySol', 1], ['sweepIn', 1], ['wait', 1]]);
   if (!v.creatorConfirmed) return r.weighted([['confirm', 6], ['sweepIn', 1], ['strayIn', 1], ['sweepStray', 1], ['withdraw', 1], ['wait', 1], ['closeToSource', 1]]);
   if (v.lockedDown && !v.exiting) return r.weighted([['withdraw', 3], ['exit', 2], ['closeToSource', 2], ['propose', 1], ['approve', 1], ['swap', 1], ['sweepStray', 1], ['lockDown', 1], ['wait', 1]]);
   const sweepable = [vr.wsol, vr.tokAta, vr.usdcAta].some((a) => w.raw(a));
   if (v.exiting) return r.weighted([['sweep', sweepable ? 6 : 0.5], ['sweepSol', 2], ['sweepStray', 2], ['sweepIn', 1], ['withdraw', 1], ['exit', 1], ['swap', 1], ['propose', 1], ['strayIn', 1], ['wait', 1]]);
   return r.weighted([
     ['propose', 6], ['approve', 6], ['swap', 7], ['cancel', 1], ['withdraw', 3], ['wait', 3], ['sweepIn', 1], ['strayIn', 1], ['straySol', 1],
-    ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
+    ['enroll', 2], ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
   ]);
 }
 

@@ -15,6 +15,8 @@ import { renderUnicodeCompact } from '../../../apps/approval-page/setup/qr.js';
 import * as V from '../../vault-client/src/index.js';
 import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
+import { verifyRelease } from '../src/release.js';
+import { checkOpening, prepareTable } from '../src/opening.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
@@ -23,14 +25,21 @@ import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, isLoopback, not
 import {
   DEFAULTS, MINIMUM, OlderSetup, SEND_ONCE, SEND_ONLY_ONCE, SOL_ONLY, SOURCE_WALLET, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
 } from '../src/setup.js';
-import { privateDir, readPrivate, writeBoth, writeNew } from '../src/store.js';
+import { kitHome, privateDir, readPrivate, writeBoth, writeNew } from '../src/store.js';
 
 const USAGE = `Usage: agent-vault <command> [options]
 
   agent-key   make the agent's key and show its public key
+  verify-release  check the pinned manifest, program, upgrade authority and pages
+                --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]
+  prepare-table   use the agent key to create the setup's address table
+                --invitation FILE [--state-dir DIR] [--rpc URL]
+  check-opening   check the release and the exact message the funding wallet signs
+                --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS
+                --amount LAMPORTS --passkey-code CODE --proof FILE [--max-network-fee LAMPORTS] [--transaction BASE64] [--rpc URL]
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
-                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
+                [--opening-mode receipt|wallet] [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
                 --program-id ID --helper ADDRESS --cycles-recipient ADDRESS
                 --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
@@ -41,10 +50,10 @@ const USAGE = `Usage: agent-vault <command> [options]
   links       the pages to open                    [--page https://HOST] or [--setup FILE] --rpc URL
                 Accepts the same helper and receipt options as status.
   refund-key  show the vault's refund key, only at your terminal and only once the vault
-              is confirmed   [--setup FILE] --rpc URL   (--json is refused)
+              is confirmed   [--setup FILE] --rpc URL [--open-signature SIG]   (--json is refused)
   close       close a confirmed vault for good, and move everything in it to its source
               wallet. Never do this if that is not your own wallet.
-                [--setup FILE] --rpc URL [--key-file FILE]   (FILE: your own copy of the refund key)
+                [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]   (FILE: your own copy of the refund key)
   sweep-stray move tokens sent to a confirmed vault's deposit address or its own address to
               its source wallet. Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE]
@@ -58,7 +67,7 @@ cyclesRecipient, network, rpc, helperUrl, helperCanister and helperNetwork
 (local by default). An option given here is used
 instead of the one there.`;
 
-const HOME = process.env.AGENT_VAULT_HOME || path.join(os.homedir(), '.config', 'agent-vault', 'devnet');
+const HOME = kitHome();
 const FROM_CONFIG = ['programId', 'helper', 'cyclesRecipient', 'network', 'rpc', 'helperUrl', 'helperCanister', 'helperNetwork'];
 const flagOf = (name) => `--${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
 
@@ -296,13 +305,13 @@ async function setup(options) {
     ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed'));
 
   const refundKey = newKey(); // only in memory until the owner says yes
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable' });
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, helper, cyclesRecipient, passkeyCode, openingMode: options['opening-mode'], ...amounts, tokens, expandable: mode === 'expandable' });
   const s = readSetup({ programId, helper, cyclesRecipient, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
     ...describeSetup(s, passkey),
     `At today's rent, opening the vault costs ${sol(V.X - costs.left)} of the first ${sol(V.X)}, so at least ${sol(costs.left)} of it goes into the vault.`,
-    `That includes ${sol(V.CYCLES_CONTRIBUTION)} for the cycles recipient, and up to ${sol(V.HELPER_REFUND_CAP)} for the helper's network fees.`,
+    `That includes ${sol(V.CYCLES_CONTRIBUTION)} for the cycles recipient${s.openingMode === 'receipt' ? `, and up to ${sol(V.HELPER_REFUND_CAP)} for the helper's network fees` : ''}.`,
     costs.upgradeAuthority
       ? `WARNING: ${costs.upgradeAuthority} can still change the vault program. That is only acceptable with test money.`
       : 'The vault program can no longer be changed.',
@@ -310,7 +319,7 @@ async function setup(options) {
   ];
   if (terminal) {
     terminal.show(`\n${settings.join('\n')}\n`);
-    if (terminal.ask('Type yes to save this setup and see its deposit address: ') !== 'yes') throw new Error('you did not type yes, so nothing was saved');
+    if (terminal.ask('Type yes to save this setup: ') !== 'yes') throw new Error('you did not type yes, so nothing was saved');
   }
 
   // Again, because time may have passed at the prompts. The owner's answer does not cover anything new.
@@ -333,6 +342,11 @@ async function setup(options) {
     await checkBeforeDeposit(rpc, saved);
   } catch (e) {
     throw new Error(`the setup was saved, but a check failed, so its address is not shown: ${e.message}. To try again, run "agent-vault status"`);
+  }
+  if (saved.openingMode === 'wallet') {
+    const invitationSettings = phoneSettings(saved);
+    return { setupFile, copyFile, invitationSettings, settings,
+      text: () => `Saved in:\n  ${setupFile}\n  ${copyFile}\nWallet-opening invitation settings:\n${invitationSettings}` };
   }
   return {
     deposit: saved.deposit,
@@ -363,6 +377,13 @@ function phoneInstructions(code) {
   return lines.join('\n');
 }
 
+function receiptHint(file, field, options, flag) {
+  const cache = `${file}.${field}`;
+  const signature = options[flag] ?? (fs.existsSync(cache) ? readPrivate(cache).trim() : undefined);
+  if (signature !== undefined && !isSignature(signature)) throw new Error(`invalid ${flag}`);
+  return signature;
+}
+
 /** The saved setup that `--setup` names, or the only one there is. */
 function loadSetup(options) {
   let file = options.setup;
@@ -375,7 +396,11 @@ function loadSetup(options) {
   const record = readRecord(file);
   const url = required(options, 'rpc');
   requireTestNetwork(record.network, [url]);
-  return { file, record, s: readSetup(record), rpc: createRpc(url) };
+  const s = readSetup(record);
+  if (s.openingMode === 'wallet') {
+    s.openSignature = receiptHint(file, 'openSignature', options, 'open-signature');
+  }
+  return { file, record, s, rpc: createRpc(url) };
 }
 
 /** Asks the helper to open the vault. What it answers is only shown: nothing depends on it. */
@@ -449,11 +474,11 @@ async function showAddressAgain(options, rpc, s, r) {
 
 async function checkedSetup(options) {
   const { record, s, rpc, file } = loadSetup(options);
-  for (const [field, flag] of [['depositSignature', 'deposit-signature'], ['openSignature', 'open-signature']]) {
-    const saved = `${file}.${field}`;
-    const hint = options[flag] ?? (fs.existsSync(saved) ? readPrivate(saved).trim() : undefined);
-    if (hint !== undefined && !isSignature(hint)) throw new Error(`invalid ${flag}`);
-    record[field] = hint;
+  if (s.openingMode === 'wallet') {
+    record.openSignature = s.openSignature;
+  } else {
+    record.openSignature = receiptHint(file, 'openSignature', options, 'open-signature');
+    record.depositSignature = receiptHint(file, 'depositSignature', options, 'deposit-signature');
   }
   const check = () => checkVault({ rpc, setup: record, expectedHelper: s.helper, expectedRecipient: s.cyclesRecipient });
   let result = await check();
@@ -467,8 +492,8 @@ async function checkedSetup(options) {
     }
   }
   for (const field of ['depositSignature', 'openSignature']) {
-    if (!(result.firstSender?.kind === 'found' && result.state !== 'stop') ||
-        (field === 'openSignature' && !['opened','confirmed'].includes(result.state))) continue;
+    if (field === 'depositSignature' && (result.firstSender?.kind !== 'found' || result.state === 'stop')) continue;
+    if (field === 'openSignature' && !['opened', 'confirmed'].includes(result.state)) continue;
     const sig = result[field];
     if (!isSignature(sig)) continue;
     const dest = `${file}.${field}`;
@@ -493,7 +518,9 @@ async function status(options) {
   const { s, rpc, result: { firstSender, ...result } } = await checkedSetup(options);
   const r = { ...result, deposit: null, helper: null, instructions: result.state === 'waiting' ? [WAIT] : [] };
   const active = r.exits.length > 0;
-  if (r.state === 'waiting' && firstSender?.kind === 'none') {
+  if (r.state === 'waiting' && s.openingMode === 'wallet') {
+    r.instructions = ['Check status with the signature of the wallet opening.'];
+  } else if (r.state === 'waiting' && firstSender?.kind === 'none') {
     await showAddressAgain(options, rpc, s, r);
   } else if (r.state === 'waiting' && firstSender?.kind === 'found') {
     r.helper = await askHelper(options, s, firstSender.signature);
@@ -688,7 +715,9 @@ async function links(options) {
     origin = parsePasskeyCode(record.passkeyCode).origin;
     const { state } = result;
     const action = { opened: 'confirm', confirmed: 'check' }[state];
-    if (action) {
+    if (s.openingMode === 'wallet') {
+      reason = 'Use status to check this wallet opening. The setup page uses deposit receipts.';
+    } else if (action) {
       // Never this kit's RPC (it can hold an API key), program or helper. The page has its own.
       made[action] = `${origin}/setup/#${new URLSearchParams({ do: action, depositSig: result.depositSignature, openSig: result.openSignature, setup: V.base64urlEncode(s.bytes) })}`;
       reason = null;
@@ -739,13 +768,66 @@ function demo(options) {
 
 const NETWORK_FLAGS = ['program-id', 'helper', 'cycles-recipient', 'network', 'rpc'];
 const HELPER_FLAGS = ['helper-url', 'helper-canister', 'helper-network', 'deposit-signature', 'open-signature'];
+const RELEASE_FLAGS = ['manifest', 'fingerprint', 'page-url', 'rpc'];
+function jsonFile(file) {
+  let value;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { throw new Error(`Expected a readable JSON file at ${file}, found ${e.code ?? 'invalid JSON'}`); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Expected a JSON object in ${file}, found a different value`);
+  return value;
+}
+
+async function releaseCommand(options) {
+  const url = required(options, 'rpc');
+  const rpc = createRpc(url);
+  const file = required(options, 'manifest');
+  const fingerprint = required(options, 'fingerprint');
+  let manifest, readError;
+  try { manifest = jsonFile(file); } catch (e) { readError = e; }
+  const report = await verifyRelease({ manifest, readError, fingerprint, url, rpc, pageUrl: options['page-url'] });
+  if (name === 'check-opening' && report.checks.every(c => c.status === 'passed')) {
+    try {
+      const amount = required(options, 'amount');
+      if (!/^\d+$/.test(amount)) throw new Error(`Expected a whole number of lamports, found ${plain(amount)}`);
+      const maximum = options['max-network-fee'];
+      if (maximum !== undefined && !/^\d+$/.test(maximum)) throw new Error('--max-network-fee must be a whole number of lamports');
+      Object.assign(report, await checkOpening({ manifest, fingerprint, rpc, invitation: jsonFile(required(options, 'invitation')),
+        passkeyCode: required(options, 'passkeyCode'), wallet: required(options, 'wallet'), amount: BigInt(amount), proof: jsonFile(required(options, 'proof')),
+        maxNetworkFee: maximum === undefined ? undefined : BigInt(maximum), transaction: options.transaction }));
+      report.checks.push({ name: 'opening', status: 'passed', reason: 'The message matches the owner enrollment, invitation, wallet, amount and proof' });
+    } catch (e) {
+      report.checks.push({ name: 'opening', status: 'failed', reason: plain(e.message) });
+    }
+  }
+  if (report.checks.some(c => c.status === 'failed')) process.exitCode = 1;
+  return { ...report, text: r => [
+    `RPC ${r.rpc}  Slot ${r.slot ?? 'unavailable'}  Time ${r.time}`,
+    ...r.checks.map(c => `${c.name} ${c.status} — ${c.reason}`),
+    ...(r.settings ? ['Opening settings (amounts in lamports)', ...Object.entries(r.settings).map(([k, v]) =>
+      `  ${k}  ${typeof v === 'object' ? JSON.stringify(v) : v}`), ...r.warnings.map(w => 'Warning: ' + w),
+      'Unsigned message (base64)', r.unsignedMessage] : []),
+  ].join('\n') };
+}
+
+async function tableCommand(options) {
+  const url = required(options, 'rpc');
+  const invitation = jsonFile(required(options, 'invitation'));
+  const lookupTable = await prepareTable({ rpc: createRpc(url), url, settings: invitation.settings, lookupTable: invitation.lookupTable,
+    agent: readKeyFile(path.join(HOME, 'agent.json')),
+    stateDir: options['state-dir'] });
+  return { lookupTable, text: r => r.lookupTable };
+}
+
 const COMMANDS = {
+  'verify-release': [releaseCommand, RELEASE_FLAGS],
+  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction']],
+  'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir']],
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'opening-mode', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],
   links: [links, ['setup', 'rpc', 'page', ...HELPER_FLAGS]],
-  'refund-key': [refundKey, ['setup', 'rpc']],
-  close: [close, ['setup', 'rpc', 'key-file'], ['confirm-close']],
+  'refund-key': [refundKey, ['setup', 'rpc', 'open-signature']],
+  close: [close, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-close']],
   'sweep-stray': [strays, ['setup', 'rpc', 'key-file'], ['confirm-sweep']],
   'sweep-in': [sweepIn, ['setup', 'rpc', 'key-file']],
   demo: [demo, ['starter-pairs', 'token-list']],

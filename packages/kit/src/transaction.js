@@ -5,13 +5,8 @@ import { FINALIZED, isCount, plain } from './rpc.js';
 
 const compact = (n) => (n < 0x80 ? Uint8Array.of(n) : Uint8Array.of((n & 0x7f) | 0x80, n >> 7));
 
-/**
- * A signed legacy transaction. `payer` and `signers` are `{ address, sign }`,
- * and `instructions` come from the vault client. Returns its bytes and its
- * signature (base58). Throws if a signature is missing or it is too large.
- */
-export function buildTransaction({ payer, signers = [], instructions, blockhash }) {
-  const keys = new Map([[payer.address, { signer: true, writable: true }]]);
+function compileMessage({ payer, instructions, blockhash, table, addresses = [] }) {
+  const keys = new Map([[payer, { signer: true, writable: true }]]);
   const add = (address, signer, writable) => {
     const k = keys.get(address);
     keys.set(address, { signer: signer || !!k?.signer, writable: writable || !!k?.writable });
@@ -20,16 +15,76 @@ export function buildTransaction({ payer, signers = [], instructions, blockhash 
   for (const ix of instructions) add(ix.programAddress, false, false);
   const group = (signer, writable) => [...keys].filter(([, k]) => k.signer === signer && k.writable === writable).map(([a]) => a);
   const [signWrite, signRead, write, read] = [group(true, true), group(true, false), group(false, true), group(false, false)];
-  const accounts = [...signWrite, ...signRead, ...write, ...read];
+  const programs = instructions.map(ix => ix.programAddress);
+  const inTable = a => table && addresses.includes(a) && !programs.includes(a);
+  if (table) {
+    if (signWrite.length + signRead.length !== 1 || keys.size > 256 || addresses.length > 256)
+      throw new Error('Expected one opening signer and at most 256 addresses');
+    const compare = new Intl.Collator('en', { caseFirst: 'lower' }).compare;
+    write.sort(compare);
+    read.sort(compare);
+  }
+  const staticRead = read.filter(a => !inTable(a));
+  const staticKeys = [...signWrite, ...signRead, ...write.filter(a => !inTable(a)), ...staticRead];
+  const loaded = [write.filter(inTable), read.filter(inTable)];
+  const accounts = [...staticKeys, ...loaded.flat()];
+  const lookups = table ? [V.u8(1), V.addressBytes(table), ...loaded.flatMap(group =>
+    [compact(group.length), Uint8Array.from(group, a => addresses.indexOf(a))])] : [];
   const message = V.concat(
-    Uint8Array.of(signWrite.length + signRead.length, signRead.length, read.length),
-    compact(accounts.length), ...accounts.map(V.addressBytes), V.addressBytes(blockhash), compact(instructions.length),
+    ...(table ? [V.u8(0x80)] : []),
+    Uint8Array.of(signWrite.length + signRead.length, signRead.length, staticRead.length),
+    compact(staticKeys.length), ...staticKeys.map(V.addressBytes), V.addressBytes(blockhash), compact(instructions.length),
     ...instructions.flatMap((ix) => [
       Uint8Array.of(accounts.indexOf(ix.programAddress)),
       compact(ix.accounts.length), Uint8Array.from(ix.accounts, (a) => accounts.indexOf(a.address)), compact(ix.data.length), ix.data,
     ]),
+    ...lookups,
   );
-  const signatures = [...signWrite, ...signRead].map((address) => {
+  return { message, signingKeys: [...signWrite, ...signRead] };
+}
+
+/** Unsigned v0 message with one funding wallet and one lookup table. */
+export function encodeV0Message(options) {
+  return compileMessage(options).message;
+}
+
+/** Read the v0 wire format, including its canonical compact lengths. */
+export function decodeV0Message(bytes) {
+  let at = 0;
+  const take = n => {
+    if (at + n > bytes.length) throw new Error('Truncated v0 message');
+    const value = bytes.subarray(at, at + n);
+    at += n;
+    return value;
+  };
+  const byte = () => take(1)[0];
+  const length = () => {
+    const low = byte();
+    if (low < 128) return low;
+    const high = byte();
+    if (!high || high >= 128) throw new Error('Invalid compact length in opening message');
+    return (low & 127) + high * 128;
+  };
+  const address = () => V.toAddress(take(32));
+  const vector = () => [...take(length())];
+  if (byte() !== 0x80) throw new Error('Expected a v0 message');
+  const signers = byte(), readonlySigners = byte(), readonly = byte();
+  const staticAccounts = Array.from({ length: length() }, address);
+  if (readonly + signers > staticAccounts.length) throw new Error('Invalid v0 account header');
+  const blockhash = address();
+  const instructions = Array.from({ length: length() }, () => ({
+    programAddressIndex: byte(), accountIndices: vector(), data: take(length()),
+  }));
+  if (length() !== 1) throw new Error('Expected one opening lookup table');
+  const table = address(), writableIndexes = vector(), readonlyIndexes = vector();
+  if (at !== bytes.length) throw new Error('Trailing v0 message bytes');
+  return { signers, readonlySigners, readonly, staticAccounts, blockhash, instructions, table, writableIndexes, readonlyIndexes };
+}
+
+/** A signed legacy transaction. Each signer provides its address and sign function. */
+export function buildTransaction({ payer, signers = [], instructions, blockhash }) {
+  const { message, signingKeys } = compileMessage({ payer: payer.address, instructions, blockhash });
+  const signatures = signingKeys.map((address) => {
     const key = [payer, ...signers].find((s) => s.address === address);
     if (!key) throw new Error(`the signature of ${address} is missing`);
     return key.sign(message);

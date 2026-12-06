@@ -719,16 +719,18 @@ test('a crash once it is done: a restart sends nothing more', async () => {
 test('[simulated: an impossible account at the vault address parks it, then a crash] a restart keeps it parked, others open, and asking again opens it', async () => {
   const owner = await funded();
   let wrong = true;
-  let reads = 0;
+  let helper;
   const url = await net.proxy(async (method, params, forward) => {
     const r = await forward();
     const at = method === 'getMultipleAccounts' ? params[0].indexOf(owner.s.vault) : -1;
-    // The check of the request sees nothing there, so the item is queued. From the next read on, there is an impossible account.
-    if (at >= 0) reads += 1;
-    if (wrong && at >= 0 && reads > 1) r.value[at] = { owner: net.program, lamports: 1, executable: false, data: ['AA==', 'base64'] };
+    // Admission can read the vault more than once while verifying the receipt.
+    // Inject the fault only after this request has actually reached durable storage.
+    if (wrong && at >= 0 && helper && fs.existsSync(helper.stateFile) && helper.item(owner.s)) {
+      r.value[at] = { owner: net.program, lamports: 1, executable: false, data: ['AA==', 'base64'] };
+    }
     return r;
   });
-  const helper = await net.startHelper({ rpc: [url] });
+  helper = await net.startHelper({ rpc: [url] });
   assert.equal((await helper.open(owner)).state, 'queued');
   await until('parked', async () => (await helper.status(owner.s)).state === 'parked', 20);
   assert.equal(await net.account(owner.s.vault), null);

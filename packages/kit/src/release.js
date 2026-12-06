@@ -1,0 +1,95 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import * as V from './client.js';
+import { checkNetwork, checkUrl, getAccounts, plain, requireTestNetwork } from './rpc.js';
+
+export const ROOT = path.resolve(import.meta.dirname, '../../..');
+export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+export function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
+}
+
+export function expect(label, wanted, found) {
+  if (wanted !== found) throw new Error(`${label} expected ${wanted}, found ${found}`);
+}
+
+async function checkPages({ pages, origin }, root, pageUrl) {
+  const files = Object.entries(pages);
+  for (const index of ['site/index.html', 'setup/index.html'])
+    if (!Object.hasOwn(pages, index)) throw new Error(`Missing page hash for ${index}`);
+  let hosted;
+  if (pageUrl !== undefined) {
+    hosted = checkUrl(pageUrl);
+    expect('Hosted page origin', origin, hosted.origin);
+    expect('Hosted page URL', hosted.origin + '/', hosted.href);
+  }
+  const fetchHash = async (route, digest) => {
+    const response = await fetch(new URL(route, hosted), { redirect: 'error', signal: AbortSignal.timeout(20_000) });
+    expect(route + ' HTTP status', 200, response.status);
+    expect(route, digest, hash(Buffer.from(await response.arrayBuffer())));
+  };
+  for (const [file, digest] of files) {
+    if (!/^(site|setup)\/(?:[\w-]+\/)*[\w.-]+$/.test(file) || file.endsWith('/..'))
+      throw new Error(`Expected a page file under site or setup, found ${plain(file)}`);
+    if (hosted) await fetchHash('/' + file.replace(/^site\//, ''), digest);
+    else expect(file, digest, hash(readFileSync(path.join(root, 'apps/approval-page', file))));
+  }
+  if (hosted) {
+    await fetchHash('/', pages['site/index.html']);
+    await fetchHash('/setup/', pages['setup/index.html']);
+  }
+  return `${files.length} files match${hosted ? ' including both navigation routes' : ''}`;
+}
+
+export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, root = ROOT }) {
+  const checks = [];
+  let slot = null;
+  const run = async (name, check, skip) => {
+    try {
+      checks.push({ name, status: skip ? 'skipped' : 'passed', reason: skip || await check() });
+    } catch (e) {
+      checks.push({ name, status: 'failed', reason: plain(e.message) });
+    }
+  };
+  await run('fingerprint', () => {
+    if (readError) throw readError;
+    expect('Fingerprint', fingerprint, hash(canonical(manifest)));
+    return 'Matches the pinned fingerprint';
+  });
+  const untrusted = checks[0].status === 'failed' && 'Could not verify the fingerprint';
+  let state;
+  await run('program', async () => {
+    const network = requireTestNetwork(manifest.network, [url]);
+    if (manifest.bundle === 'local-validator') expect('Local fixture network', 'local', network);
+    await checkNetwork(rpc, manifest.network);
+    const ids = [manifest.programId, V.programDataAddress(manifest.programId)];
+    const read = await getAccounts(rpc, ids);
+    slot = read.slot;
+    const [programAccount, programDataAccount] = read.accounts.map((a, i) => a && { ...a, address: ids[i] });
+    state = V.programUpgradeState({ programId: ids[0], programAccount, programDataAccount });
+    if (state.state === 'unknown') throw new Error(`Expected linked program accounts, found ${state.reason}`);
+    const deployed = programDataAccount.data.subarray(45);
+    const length = manifest.programLength;
+    if (!Number.isSafeInteger(length) || length < 1 || length > deployed.length)
+      throw new Error(`Expected programLength from 1 to ${deployed.length}, found ${length}`);
+    expect('Program hash', manifest.programHash, hash(deployed.subarray(0, length)));
+    expect('Nonzero padding bytes', false, deployed.subarray(length).some(b => b !== 0));
+    return `${length} program bytes match`;
+  }, untrusted);
+  await run('authority', () => {
+    expect('Upgrade authority', manifest.upgradeAuthority, state.upgradeAuthority);
+    return state.upgradeAuthority || 'The program is locked';
+  }, untrusted || ((!state || state.state === 'unknown') && 'Could not read the program authority'));
+  await run('pages', () => checkPages(manifest, root, pageUrl), untrusted);
+  const pages = checks.at(-1);
+  if (!untrusted) pages.reason = `${pageUrl === undefined ? 'Checkout' : 'Hosted origin ' + checkUrlForReport(pageUrl)}: ${pages.reason}`;
+  return { rpc: checkUrl(url).origin, slot, time: new Date().toISOString(), checks };
+}
+
+function checkUrlForReport(value) {
+  return URL.canParse(value) ? new URL(value).origin : '(invalid URL)';
+}

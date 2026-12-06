@@ -1,9 +1,12 @@
 // Private files: 0600, in 0700 folders, safely on disk before anything relies on them.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 const MAX_BYTES = 64 * 1024 * 1024;
+export const kitHome = () => process.env.AGENT_VAULT_HOME || path.join(os.homedir(), '.config', 'agent-vault', 'devnet');
 
 function syncFolder(dir) {
   const fd = fs.openSync(dir, 'r');
@@ -43,6 +46,20 @@ export function writeNew(file, text) {
     fs.closeSync(fd);
   }
   syncFolder(path.dirname(file));
+}
+
+/** Atomically publish the first complete record. Concurrent callers read the winner. */
+export function writeOnce(file, text) {
+  const temporary = file + '.' + randomUUID();
+  writeNew(temporary, text);
+  try {
+    fs.linkSync(temporary, file);
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  } finally {
+    fs.unlinkSync(temporary);
+    syncFolder(path.dirname(file));
+  }
 }
 
 /** Replaces a file in one step: after a crash it holds either the old text or the new. One writer at a time. */

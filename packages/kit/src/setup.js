@@ -74,7 +74,7 @@ export function parsePasskeyCode(code) {
 // ---------------------------------------------------------------- building and checking
 
 /** Builds a setup's bytes with a fresh salt. Everything that decides who controls the vault must be given. */
-export function buildSetup({ network, agent, refundKey, helper, cyclesRecipient, passkeyCode, ...options }) {
+export function buildSetup({ network, agent, refundKey, helper, cyclesRecipient, passkeyCode, openingMode = 'receipt', ...options }) {
   const unknown = Object.keys(options).filter((k) => !(k in DEFAULTS));
   if (unknown.length) throw new Error(`unknown setting: ${unknown.join(', ')}`);
   const set = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
@@ -93,7 +93,7 @@ export function buildSetup({ network, agent, refundKey, helper, cyclesRecipient,
     singleDestinationOk: true,
     sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: set.perTradeCap, dayCap: set.dayCap, strict: true, expandable: set.expandable, tokens: set.tokens }],
   });
-  return I.encodeSetup({ config, agentFee: set.agentFee, salt: new Uint8Array(crypto.randomBytes(32)) });
+  return I.encodeSetup({ config, openingMode, agentFee: set.agentFee, salt: new Uint8Array(crypto.randomBytes(32)) });
 }
 
 // ---------------------------------------------------------------- showing it
@@ -111,14 +111,14 @@ export function describeSetup(s, passkey) {
     'Review these settings before funding:',
     `  Network (genesis hash): ${s.network}`,
     `  Vault program: ${s.programId}`,
-    `  Helper, the only key that can open the vault: ${s.helper}`,
+    s.openingMode === 'wallet' ? '  Opening mode: the funding wallet signs the opening transaction.' : `  Helper, the only key that can open the vault: ${s.helper}`,
     `  Cycles recipient, paid ${sol(V.CYCLES_CONTRIBUTION)} when the vault opens: ${s.cyclesRecipient}`,
     '    It must be the address the vault program was built with. If it is not, the vault cannot open.',
     `  Agent key, which can propose trades and carry out the ones you approve: ${s.agent}`,
     `  Agent's starting money for fees: ${sol(s.agentFee)}`,
-    '  Source wallet: the signer of the qualifying deposit. The vault can pay it only after you confirm it with your passkey.',
+    s.openingMode === 'wallet' ? '  Source wallet: the funding signer confirmed with your passkey at opening.' : '  Source wallet: the signer of the qualifying deposit. The vault can pay it only after you confirm it with your passkey.',
     `    ${SOURCE_WALLET}`,
-    `    ${MINIMUM}`,
+    ...(s.openingMode === 'wallet' ? ['    Fund with the checked wallet-opening transaction.'] : [`    ${MINIMUM}`]),
     `  Refund key: ${s.refundKey}`,
     '    A new key made for this vault. Its private key is saved on this computer, in the kit\'s own folder. Keep that folder private.',
     '    It can do nothing until you confirm the source wallet. Then it can only close the vault, at once and for good.',
@@ -186,7 +186,7 @@ export async function checkBeforeDeposit(rpc, s) {
   }
 
   const [vaultRent, tokenRent, emptyRent] = [await getRent(rpc, V.VAULT_LEN), await getRent(rpc, 165), await getRent(rpc, 0)];
-  const left = V.X - vaultRent - tokenRent - s.agentFee - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION;
+  const left = V.X - vaultRent - tokenRent - s.agentFee - (s.openingMode === 'receipt' ? V.HELPER_REFUND_CAP : 0n) - V.CYCLES_CONTRIBUTION;
   if (left <= 0n) {
     throw new Error(`${WAIT} At today's rent, the fixed costs leave nothing of the first ${sol(V.X)}, so the vault could not open. Only if nothing was sent: make a new setup with less money for the agent's fees`);
   }

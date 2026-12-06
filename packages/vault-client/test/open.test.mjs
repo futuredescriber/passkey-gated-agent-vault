@@ -44,7 +44,7 @@ test('a setup is config | agent fee | salt with no destination, and round-trips'
   const decoded = I.decodeConfig(I.decodeSetup(s).config);
   assert.deepEqual([decoded.destinations, decoded.recovery, decoded.singleDestinationOk], [[], REFUND_KEY, true]);
   assert.deepEqual(s, V.concat(p.config, V.u64(5_000_000n), p.salt));
-  assert.deepEqual(I.decodeSetup(s), p);
+  assert.deepEqual(I.decodeSetup(s), { ...p, openingMode: 'receipt' });
   assert.deepEqual(I.encodeSetup(I.decodeSetup(s)), s);
   // Both ends of the agent fee's range, and no or eight listed tokens.
   for (const agentFee of [V.MIN_AGENT_FEE, V.AGENT_FEE_CAP]) assert.equal(I.decodeSetup(I.encodeSetup(parts({ agentFee }))).agentFee, agentFee);
@@ -273,4 +273,28 @@ test('the constants, tags, message kinds and errors match the program\'s source'
   assert.match(src('message'), /pub const KIND_CONFIRM_CREATOR: u8 = 11;/);
   const errors = Object.fromEntries([...src('error').matchAll(/^ {4}([A-Za-z0-9]+) = (\d+),$/gm)].map((m) => [m[2], m[1]]));
   assert.deepEqual(V.ERRORS, errors);
+});
+
+test('wallet opening binds the signer, canonical setup and proof, and checks the starter limit', () => {
+  const setup = I.encodeSetup(parts({ openingMode: 'wallet' }));
+  assert.notEqual(V.intakeAddress(PROGRAM, setup)[0], VECTOR.intake);
+  const args = { programId: PROGRAM, wallet: CREATOR, helper: HELPER, cyclesRecipient: RECIPIENT,
+    setup, amount: V.X, passkey: PASSKEY, approval: { expiresAt: 42, clientDataJSON: V.utf8('client data') } };
+  const ix = I.walletOpen(args);
+  assert.deepEqual(ix.accounts.filter(a => a.signer), [{ address: CREATOR, signer: true, writable: true }]);
+  assert.notEqual(ix.accounts[1].address, VECTOR.vault);
+  assert.equal(ix.accounts[1].address, V.setupVaultAddress(PROGRAM, setup)[0]);
+  assert.equal(ix.accounts[10].address, V.INSTRUCTIONS_SYSVAR);
+  assert.deepEqual(ix.accounts.slice(11), [{ address: SLEEVE.tokens[0], signer: false, writable: false }]);
+  const compact = V.concat(setup.slice(0, 270), setup.slice(-40));
+  assert.deepEqual(ix.data, V.concat(V.u8(29), V.u64(V.X), V.u16(compact.length), compact, V.i64(42), args.approval.clientDataJSON));
+  assert.throws(() => I.walletOpen({ ...args, amount: V.X - 1n }), /amount/);
+  assert.throws(() => I.walletOpen({ ...args, wallet: AGENT }), /wallet/);
+  assert.throws(() => I.walletOpen({ ...args, passkey: { ...PASSKEY, origin: 'https://other.example' } }), /passkey/);
+  for (const n of [5, 6, 8, 9]) {
+    const c = config({ sleeves: [{ ...SLEEVE, tokens: Array.from({ length: n }, (_, i) => key(100 + i)) }] });
+    const build = () => I.walletOpen({ ...args, setup: I.encodeSetup(parts({ config: c, openingMode: 'wallet' })) });
+    if (n <= 8) assert.equal(build().accounts.length, 11 + n);
+    else assert.throws(build, /too many starter tokens/);
+  }
 });

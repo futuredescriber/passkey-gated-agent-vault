@@ -56,7 +56,7 @@ export function createRpc(url, { timeoutMs = 20_000, maxBytes = 16 * 1024 * 1024
 }
 
 /** Rent for an account of `size` bytes, as this network charges it now. */
-export const getRent = async (rpc, size) => lamports(await rpc('getMinimumBalanceForRentExemption', [size, FINALIZED]));
+export const getRent = async (rpc, size, config = FINALIZED) => lamports(await rpc('getMinimumBalanceForRentExemption', [size, config]));
 
 /** Public networks, by genesis hash. This build works only on devnet and on a local network. */
 export const DEVNET = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';

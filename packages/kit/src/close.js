@@ -1,12 +1,12 @@
 // Closing a confirmed vault with its refund key, and moving everything to
 // its source wallet (the confirmed creator).
 //
-// Nothing here reads transaction history, so nobody can block it by flooding
-// an address. That also means it cannot tell whose wallet the creator is:
-// only the owner can. There is no saved progress. Every step reads the chain
-// first, so after any problem it is safe to run again.
+// Receipt recovery uses finalized vault state. Wallet recovery also checks the
+// named opening transaction. Only the owner knows whose wallet the creator is.
+// Each step reads the chain again when the owner resumes a close.
 
 import * as V from './client.js';
+import { readReceipts } from './receipts.js';
 import { vaultProblem } from './check.js';
 import { RpcError, checkNetwork, getAccounts, getRent, getTokenAccounts, isCount, notCreated, plain, readTokenAccount } from './rpc.js';
 import { sol } from './setup-rules.js';
@@ -34,17 +34,25 @@ export class UnclearResult extends Error {
 
 /**
  * Reads a strict vault at finalized, and checks the network, its owner and
- * its whole layout. `s` is what `readSetup` returns. Never reads transaction
- * history. The vault can be unconfirmed: check `confirmed`.
+ * its whole layout. Wallet setups also need the finalized opening signature
+ * in `s.openSignature`. A receipt vault can still be awaiting confirmation.
  */
 export async function readStrictVault(rpc, s) {
   await checkNetwork(rpc, s.network);
-  const { accounts: [account] } = await getAccounts(rpc, [s.vault]);
+  let account, opening;
+  if (s.openingMode === 'wallet') {
+    const history = await readReceipts(rpc, s, s);
+    if (history.result.kind === 'unknown') throw new Error(history.reason);
+    ({ vault: account, opening } = history);
+  } else {
+    ({ accounts: [account] } = await getAccounts(rpc, [s.vault]));
+  }
   if (notCreated(account)) throw new Error('the vault is not open, or this RPC does not show it as final yet');
-  if (account.owner !== s.programId) throw new Error('the account at the vault address does not belong to the vault program');
+  if (account.executable || account.owner !== s.programId) throw new Error('the account at the vault address does not belong to the vault program');
   const problem = vaultProblem(account.data, s);
   if (problem) throw new Error(problem);
   const vault = V.decodeVault(account.data);
+  if (opening && opening.creator !== vault.creatorWallet) throw new Error('the opening signer differs from the confirmed creator');
   return { vault, confirmed: vault.creatorConfirmed, exiting: vault.exiting };
 }
 

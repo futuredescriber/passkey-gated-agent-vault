@@ -5,9 +5,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as V from '../../vault-client/src/index.js';
 import { checkVault, vaultProblem } from '../src/check.js';
+import { readConfirmedVault } from '../src/close.js';
 import { buildSetup, readSetup } from '../src/setup.js';
 import { FakeRpc, account, address, signature } from './fake-rpc.mjs';
-import { CODE, KEYS, OLDER, fixture, olderSetup } from './sample.mjs';
+import { CODE, KEYS, OLDER, PASSKEY, fixture, olderSetup } from './sample.mjs';
 
 const { vault: AT, sleeve: SLEEVE_AT, passkey: PASSKEY_AT } = V.OFFSETS;
 const NETWORK = address('a local network');
@@ -58,6 +59,57 @@ test('opened and confirmed', async () => {
   assert.deepEqual([r.state, r.creator, r.deposit, r.reasons, r.otherSenders, r.exits], ['opened', owner, s.deposit, [], null, []]);
   r = await check({ data: vaultData({ confirmed: true }) });
   assert.deepEqual([r.state, r.creator, r.deposit, r.reasons], ['confirmed', owner, s.deposit, []]);
+});
+
+test('wallet recovery requires matching finalized opening evidence and a confirmed signer as payer', async () => {
+  const walletBytes = V.instructions.encodeSetup({ ...V.instructions.decodeSetup(bytes), openingMode: 'wallet' });
+  const w = readSetup({ ...s, bytes: walletBytes });
+  const challenge = V.challenge({ network: w.config.network, programId: PROGRAM, vault: w.vault,
+    kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt: NOW, payload: V.payloads.creator({ setupHash: V.setupHash(walletBytes), creator: owner }) });
+  const clientDataJSON = V.clientDataJSON({ challenge, origin: PASSKEY.origin });
+  const pre = V.secp256r1Instruction({ publicKey: PASSKEY.pubkey, signature: new Uint8Array(64),
+    message: V.concat(PASSKEY.rpIdHash, V.u8(5), new Uint8Array(4), V.sha256(clientDataJSON)) });
+  const ix = V.instructions.walletOpen({ ...w, wallet: owner, setup: walletBytes, amount: X, passkey: PASSKEY,
+    approval: { expiresAt: NOW, clientDataJSON } });
+  const keys = ix.accounts.map(a => a.address);
+  const openSignature = signature('wallet opening');
+  const tx = { signature: openSignature, slot: 100, index: 0, version: 0, succeeded: true, signers: [owner],
+    accounts: [...keys, V.SECP256R1_PROGRAM, PROGRAM],
+    instructions: [{ program: V.SECP256R1_PROGRAM, accounts: [], data: V.hexEncode(pre.data) },
+      { program: PROGRAM, accounts: keys, data: V.hexEncode(ix.data) }],
+    innerInstructions: [], balanceBefore: '0', balanceAfter: '1' };
+  const data = (creator, payer) => fixture(w).vaultData({ creator, confirmed: true, change: d => {
+    d.set(V.addressBytes(payer), AT.creator);
+    d.set(V.u64(1), AT.actionCounter);
+  } });
+  const run = async (transaction, vault, sig = openSignature) => {
+    const chain = new FakeRpc({ genesis: w.network, transactions: [transaction],
+      accounts: { [w.vault]: account(PROGRAM, vault) } });
+    const record = { ...setup, bytes: walletBytes, openSignature: sig };
+    const status = await checkVault({ rpc: chain.rpc, setup: record, expectedHelper: helper, expectedRecipient: recipient });
+    const recovery = readConfirmedVault(chain.rpc, { ...w, openSignature: sig });
+    if (status.state === 'confirmed') assert.equal((await recovery).vault.creatorWallet, owner);
+    else await assert.rejects(recovery);
+    assert.equal(chain.count('getSignaturesForAddress'), 0);
+    return status.state;
+  };
+  const good = data(owner, owner);
+  assert.equal(await run(tx, good), 'confirmed');
+  assert.equal(await run(tx, good, signature('missing')), 'waiting');
+  assert.equal(await run(tx, data(owner, w.deposit)), 'stop');
+  assert.equal(await run(tx, data(other, other)), 'stop');
+  assert.equal(await run({ ...tx, succeeded: false }, good), 'waiting');
+  const wrong = structuredClone(tx);
+  wrong.instructions[1].accounts[9] = other;
+  wrong.accounts.push(other);
+  assert.equal(await run(wrong, good), 'stop');
+  assert.equal(await run({ ...tx, instructions: [tx.instructions[1]] }, good), 'stop');
+  const badProof = structuredClone(tx);
+  badProof.instructions[0].data = '';
+  assert.equal(await run(badProof, good), 'stop');
+  const wrongTag = structuredClone(tx);
+  wrongTag.instructions[1].data = '15' + wrongTag.instructions[1].data.slice(2);
+  assert.equal(await run(wrongTag, good), 'stop');
 });
 
 test('a sniper who sent first is the creator, and other senders are not scanned', async () => {

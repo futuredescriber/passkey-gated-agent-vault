@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import * as kit from '@solana/kit';
 import { LiteSVM } from 'litesvm';
 import {
   address,
@@ -194,7 +195,7 @@ export class Env {
    * `createNonce`), the transaction uses that durable nonce instead of a
    * recent blockhash, so its first instruction advances the nonce.
    */
-  async send(ixs, signers = [], { feePayer = this.payer, nonce = null } = {}) {
+  async send(ixs, signers = [], { feePayer = this.payer, nonce = null, tables } = {}) {
     let lifetime = await this.lifetime();
     if (nonce) {
       lifetime = { ...lifetime, blockhash: this.nonceValue(nonce) };
@@ -206,7 +207,8 @@ export class Env {
       (m) => Object.freeze({ ...m, lifetimeConstraint: lifetime }),
       (m) => appendTransactionMessageInstructions(ixs.map(V.toKitInstruction), m),
     );
-    const tx = compileTransaction(msg);
+    const compress = kit['compressTransactionMessage' + 'UsingAddressLookupTables'];
+    const tx = compileTransaction(tables ? compress(msg, tables) : msg);
     // Sign with the given keys that the transaction needs (a test may drop a signer flag).
     const needed = new Set([feePayer.address, ...ixs.flatMap((ix) => ix.accounts.filter((a) => a.signer).map((a) => a.address))]);
     const keyPairs = [feePayer, ...signers]
@@ -441,14 +443,14 @@ export async function testHelper() {
  * shorthands use. `settings` overrides the configuration's
  * fields; `agentFee` and `salt` the setup's own.
  */
-export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, refundKey } = {}) {
+export async function newSetup(env, { tokens = [], settings = {}, openingMode = 'receipt', agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, refundKey } = {}) {
   const helper = await testHelper();
   if (env.lamports(helper.address) < 1_000_000_000n) await env.fund(helper.address, 10_000_000_000n);
   agent ??= await env.keypair(0);
   refundKey ??= await env.keypair();
   const creator = await env.keypair();
   return {
-    env, helper, agent, refundKey, creator, ...setupOf({ tokens, settings, agentFee, salt, passkey, agent, refundKey }),
+    env, helper, agent, refundKey, creator, ...setupOf({ tokens, settings, openingMode, agentFee, salt, passkey, agent, refundKey }),
     proposer: agent, executor: agent, recovery: refundKey, destination: creator,
   };
 }
@@ -457,7 +459,7 @@ export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.D
  * A setup's bytes and addresses from its parts, with no account touched (so
  * a caller can know the vault's addresses first). `newSetup` uses it.
  */
-export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey, agent, refundKey }) {
+export function setupOf({ tokens = [], settings = {}, openingMode = 'receipt', agentFee = V.DEFAULT_AGENT_FEE, salt, passkey, agent, refundKey }) {
   const config = {
     network: NETWORK, proposer: agent.address, executor: agent.address, recovery: refundKey.address, settingsDelay: DAY,
     recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [],
@@ -466,7 +468,7 @@ export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT
     ...settings,
   };
   const encoded = I.encodeConfig(config, { check: false }); // the program's own checks are under test
-  const setup = I.encodeSetup({ config: encoded, agentFee, salt: salt ?? new Uint8Array(crypto.randomBytes(32)) }, { check: false });
+  const setup = I.encodeSetup({ config: encoded, openingMode, agentFee, salt: salt ?? new Uint8Array(crypto.randomBytes(32)) }, { check: false });
   const [vault] = V.setupVaultAddress(PROGRAM_ID, setup);
   const [intake] = V.intakeAddress(PROGRAM_ID, setup);
   const [sleeve] = V.sleeveAddress(PROGRAM_ID, vault, 0);

@@ -95,7 +95,8 @@ test('links to a proposal that does not exist, or that belongs to another vault,
 
 test('an expired proposal is shown as expired and cannot be approved', async () => {
   await clearProposal(S);
-  const approveBy = env.now() + 2;
+  // Give the proposal time to land before testing its expired state on the page.
+  const approveBy = env.now() + 10;
   const p = await propose(S, swap({ approveBy }));
   while (env.now() <= approveBy) await sleep(500);
   assert.equal(await open(A.page, approveLink(S, p.seq)), 'expired');

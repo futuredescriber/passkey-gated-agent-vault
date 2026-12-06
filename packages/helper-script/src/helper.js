@@ -144,6 +144,7 @@ export class Helper {
     } catch (e) {
       throw new BadRequest(e instanceof OlderSetup ? e.message : plain(e.message)); // our own fixed text, too long for `plain`
     }
+    if (s.openingMode !== 'receipt') throw new BadRequest('the helper requires receipt-opening settings');
     if (s.network !== this.network) throw new BadRequest('the setup is for another network');
     return s;
   }

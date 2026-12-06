@@ -1,66 +1,78 @@
 {
- "date": "2026-12-02T13:25:26.485Z",
- "programBytes": 82072,
+ "date": "2026-12-06T17:12:01.462Z",
+ "programBytes": 92760,
  "vaultAccountBytes": 2272,
  "rows": [
   {
    "instruction": "open (1 listed token, recent blockhash)",
    "bytes": 886,
-   "cu": 60172,
+   "cu": 48245,
    "note": "highest of 25 setups; no compute-budget instruction"
   },
   {
    "instruction": "open (1 listed token, durable nonce)",
    "bytes": 960,
-   "cu": 58822,
+   "cu": 51395,
    "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
   },
   {
    "instruction": "open (8 listed tokens, recent blockhash)",
    "bytes": 1110,
-   "cu": 51970,
+   "cu": 59515,
    "note": "highest of 25 setups; no compute-budget instruction"
   },
   {
    "instruction": "open (8 listed tokens, durable nonce)",
    "bytes": 1184,
-   "cu": 46120,
+   "cu": 56665,
    "note": "highest of 25 setups; no compute-budget instruction; advance nonce + open"
   },
   {
    "instruction": "open (8 listed tokens, durable nonce, compute-unit price)",
    "bytes": 1228,
-   "cu": 53770,
+   "cu": 61315,
    "note": "the price is optional; a compute-unit limit as well would not fit (open.test.mjs)"
+  },
+  {
+   "instruction": "wallet_open (1 listed, v0 lookup table)",
+   "bytes": 910,
+   "cu": 57073,
+   "note": "highest of 25 setups; no compute-budget instruction"
+  },
+  {
+   "instruction": "wallet_open (8 listed, v0 lookup table)",
+   "bytes": 924,
+   "cu": 53268,
+   "note": "highest of 25 setups; no compute-budget instruction"
   },
   {
    "instruction": "sweep_in",
    "bytes": 370,
-   "cu": 9136,
+   "cu": 10636,
    "note": ""
   },
   {
    "instruction": "confirm_creator",
    "bytes": 761,
-   "cu": 5896,
+   "cu": 5848,
    "note": "precompile + confirm_creator"
   },
   {
    "instruction": "close_to_source",
    "bytes": 302,
-   "cu": 1821,
+   "cu": 1823,
    "note": "the payer also signs, to pay the fee"
   },
   {
    "instruction": "record_proposal (opened vault)",
    "bytes": 395,
-   "cu": 2325,
+   "cu": 2324,
    "note": ""
   },
   {
    "instruction": "cancel_proposal (opened vault)",
    "bytes": 302,
-   "cu": 1797,
+   "cu": 1796,
    "note": ""
   },
   {
@@ -72,37 +84,37 @@
   {
    "instruction": "sync + begin_swap + one token transfer + finish_swap (buy) (opened vault)",
    "bytes": 529,
-   "cu": 26206,
+   "cu": 26205,
    "note": "the wrapped-SOL input is synced first"
   },
   {
    "instruction": "approve + sync + begin + route + finish in one transaction (opened vault)",
    "bytes": 897,
-   "cu": 29363,
+   "cu": 29362,
    "note": ""
   },
   {
    "instruction": "sync + begin_swap + one token transfer + finish_swap (sell) (opened vault)",
    "bytes": 529,
-   "cu": 26111,
+   "cu": 26110,
    "note": "the wrapped-SOL output is synced first"
   },
   {
    "instruction": "withdraw (wrapped SOL) (opened vault)",
    "bytes": 805,
-   "cu": 12640,
+   "cu": 14140,
    "note": "precompile + withdraw"
   },
   {
    "instruction": "wrap_sol (opened vault)",
    "bytes": 338,
-   "cu": 10558,
+   "cu": 12059,
    "note": ""
   },
   {
    "instruction": "lock_down (opened vault)",
    "bytes": 600,
-   "cu": 3111,
+   "cu": 3110,
    "note": ""
   },
   {
@@ -132,25 +144,25 @@
   {
    "instruction": "sweep_sol (opened vault)",
    "bytes": 305,
-   "cu": 4783,
+   "cu": 4785,
    "note": ""
   },
   {
    "instruction": "sweep_stray (deposit address, token account, transfer + close)",
    "bytes": 405,
-   "cu": 13745,
+   "cu": 19743,
    "note": "highest of 25 setups"
   },
   {
    "instruction": "sweep_stray (vault address, token account, transfer + close)",
    "bytes": 373,
-   "cu": 12226,
+   "cu": 12224,
    "note": "highest of 25 setups"
   },
   {
    "instruction": "sweep_stray (deposit address, wrapped SOL, unwrap by close)",
    "bytes": 405,
-   "cu": 9375,
+   "cu": 10873,
    "note": "highest of 25 setups"
   }
  ]

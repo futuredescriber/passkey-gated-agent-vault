@@ -108,3 +108,20 @@ export function toKitInstruction(ix) {
   };
 }
 
+/** Compile the actual v0 message before requesting the wallet signature.
+ * Supply @solana/kit, the RPC's table contents and recent blockhash, and the
+ * browser's proof. The encoder reserves every signature's full wire length. */
+export function walletOpenTransaction(kit, { opening, precompile, tables, lifetime, budget = [] }) {
+  const wallet = opening.accounts[0].address;
+  const compress = kit['compressTransactionMessage' + 'UsingAddressLookupTables'];
+  const message = kit.pipe(kit.createTransactionMessage({ version: 0 }),
+    m => kit.setTransactionMessageFeePayer(wallet, m),
+    m => Object.freeze({ ...m, lifetimeConstraint: lifetime }),
+    m => kit.appendTransactionMessageInstructions([...budget, precompile, opening].map(toKitInstruction), m),
+    m => compress(m, tables));
+  const tx = kit.compileTransaction(message);
+  const bytes = kit.getTransactionEncoder().encode(tx).length;
+  if (bytes > instructions.MAX_TRANSACTION_BYTES) throw new Error(`wallet opening needs ${bytes} bytes (limit ${instructions.MAX_TRANSACTION_BYTES})`);
+  return tx;
+}
+

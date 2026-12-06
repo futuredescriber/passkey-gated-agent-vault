@@ -46,7 +46,7 @@ Out of scope:
 ## What has and has not been checked
 
 The code has had AI-assisted reviews directed by the owner. Lean 4 checks
-41 theorems about the vault, helper and fueler models in [formal/](formal/README.md).
+45 theorems about the vault, helper and fueler models in [formal/](formal/README.md).
 Correspondence between the models and production code remains unproved.
 The production Rust and JavaScript implementation, compilers, Solana runtime
 and CPIs, RPCs and browser UI remain unverified and unaudited within this project.

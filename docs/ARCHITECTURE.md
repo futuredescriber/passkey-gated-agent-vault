@@ -17,14 +17,13 @@ trades and carries out the approved ones, but it cannot approve trades or
 withdraw. **The owner approves each trade with a passkey, and the program
 checks that approval itself.**
 
-A vault does not exist until its owner sends SOL to its address. No wallet
-connection is needed. Each vault has one passkey, one trading sleeve and one
+A vault opens when the owner funds it. The kit and pages use an ordinary transfer and a helper receipt. The program and client also support a wallet-signed opening that funds and activates the vault in one transaction. Each vault has one passkey, one trading sleeve and one
 payout wallet. Opening fixes the spending caps and token-list mode. Only an expandable vault permits later passkey-approved mint additions.
-**The wallet that signed the qualifying deposit (the source wallet) is the only wallet that
+**The funding wallet (the qualifying deposit signer or the direct opening signer) is the only wallet that
 withdrawals and closing can pay**, and only after the owner's passkey confirms
-it. (At opening, the agent's fee money, the helper's network-fee refund and
-a contribution towards running costs also leave, and so do the inputs of
-approved trades.) There is no backup wallet and no
+it. Both openings fund the agent and pay a contribution towards running
+costs. Receipt opening also refunds the helper's network fee. Approved trades
+send their inputs to the executor. There is no backup wallet and no
 refund. The trading strategy stays outside this project, which is designed to
 plug into any trader. **No adapter for a specific trader exists yet.**
 
@@ -49,7 +48,7 @@ where this matters.
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey, shows the full source address, and one passkey tap turns the vault on. The approval page shows trades, withdrawals and exits | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet |
 | **Agent key** | A key, not an app. Whatever uses it can suggest trades, carry out approved ones and pay small fees. No ready-made tool does this yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Refund key** | A key that the kit makes for each vault. Once the vault is on, it can close it at once, which pays the source wallet | Do anything before the vault is on, choose where money goes, approve, trade or lock down |
-| **Source wallet** | The wallet that signed the qualifying deposit. Once the passkey confirms it, it is the only wallet that withdrawals and closing can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
+| **Source wallet** | The wallet that signed the qualifying deposit or funded the direct opening. Once the passkey confirms it, it is the only wallet that withdrawals and closing can pay, and it can also close the vault | Approve trades. **No tool for closing with it exists yet** |
 
 Before a SOL RPC adapter call, the helper checks that subtracting the full
 `Call::get_cost()` from its cycle balance leaves at least the configured floor.
@@ -61,7 +60,17 @@ The kit and setup page use exact copies of the same checking code.
 `test-vectors/` preserves the earlier first-sender rule and its test cases
 for historical reference. The current checks verify the signer of the qualifying deposit.
 
-### Opening a vault
+### Opening directly with the funding wallet
+
+The client can build one transaction containing the funding wallet's signature
+and a passkey assertion for the setup hash and that wallet. The setup commits to the opening path before deriving the vault, intake and sleeve addresses. Existing receipt settings retain their addresses. It pays rent, agent
+float and the fixed cycles contribution from the signer, wraps the remainder
+and records the signer as the only payout wallet. The intake and helper receive
+no opening funds. On a local validator, the kit checks the pinned release,
+reads the agent's lookup table and checks the exact message the wallet signs. It reads the vault, starter mints, payer and wrapped-SOL account together at a finalized slot, checks that the payer can cover funding plus the quoted fee, and enforces the owner's network fee ceiling. Table preparation saves the setup, candidate address and transaction identity before submission so retries can reuse the table.
+The owner supplies the enrollment code separately from the invitation and proof. After opening, the kit checks the finalized tag-29 transaction against the setup and the recorded funding wallet before reporting confirmation, showing the refund key or closing. The phone page still uses the receipt flow and cannot make this opening proof.
+
+### Opening from a deposit receipt
 
 ```mermaid
 sequenceDiagram
@@ -163,7 +172,7 @@ based on what those tokens cost. Those rules are in the
 
 | When | Owner's passkey | Refund key or source wallet |
 |---|---|---|
-| **Before opening** | Not used | Nothing. Only `open` can move what is at the deposit address |
+| **Before opening** | Signs the direct wallet opening, or waits for the receipt opening | The funding wallet can sign tag 29. Only the helper's receipt opening can spend the existing intake balance |
 | **Open, but not on** | Turns the vault on, which confirms the source wallet | Nothing. **Nothing can leave the vault** |
 | **On (source wallet confirmed)** | Withdraws to the source wallet, or closes the vault to it. It can also lock the vault down for good: no more trading, but withdrawals and closing still work | Closes the vault, which pays only the source wallet |
 
@@ -318,13 +327,15 @@ upgraded.
   a mint directly. The setup commits to the selected mint addresses. Changes in a
   directory would require fresh owner approval to add a mint to an existing vault.
   The bundled local demo choices work without any directory or market-cap feed.
-- **Adapters for other traders.** None exist yet.
+- **Adapters for other traders.** None exist yet. The first planned one is a
+  Hermes plugin, listed in the Hermes plugin catalog, that prepares setup
+  invitations and proposes and executes approved trades.
 - **Independently verifiable setup.** One-link invitations, a release bundle
-  that anyone can check, a kit check of the exact opening transaction, and
-  possibly an opening signed by the owner's wallet instead of the helper.
-  [Proposed design and milestones](VERIFIABLE-SETUP.md)
-- **Implementation verification and review.** Lean 4 checks 41 model-level
-  theorems, including payout and qualifying-deposit rules. Rust-to-model
+  that anyone can check, and a kit check of the exact wallet-opening
+  transaction. [Proposed design and milestones](VERIFIABLE-SETUP.md)
+- **Implementation verification and review.** Lean 4 checks 45 model-level
+  theorems, including payout rules for both openings, token additions and
+  qualifying-deposit rules. Rust-to-model
   correspondence remains unproved, and an independent human audit is still
   open. RPC accuracy, the owner's control of the deposit signer and helper
   availability remain assumptions. [Model and proof scope](../formal/README.md)
@@ -346,7 +357,7 @@ before real money.
 | **Rules enforced by a Solana program** | Hiding wallet keys from the agent on the same computer | Separate system accounts make setup harder. Here, the agent never holds a key that can withdraw | Program bugs matter much more, and locked code cannot be fixed |
 | **Passkey checked by the program** | Trusting a hosted service to approve | No server holds the owner's approval key | The owner must trust the page, and the passkey depends on its address |
 | **First transfer opens the vault** | Connecting a wallet and paying a separate setup fee | Setup starts with an ordinary transfer | Someone who learns the address could send first, so the owner must check the sender |
-| **A small helper** | The owner's wallet sending the setup transaction | An ordinary transfer cannot run the program, so something else must open the vault | New vaults depend on it, but open ones do not |
+| **A small helper** | The owner's wallet sending the setup transaction | An ordinary transfer cannot run the program, so something else must open the vault | Receipt openings depend on it |
 | **Passkey confirms the sender** | Trusting the helper's report | A wrong wallet cannot be paid unless the owner confirms it | One more check for the owner |
 | **Passkeys, payout wallet, caps and token-list mode fixed after opening** | Changing settings after a delay | Removes that way to add passkeys or payout wallets | A change means a new vault and moving the money |
 | **Only the source wallet can be paid** | A backup wallet, or a recovery phrase made by the page | One payout wallet is simpler to check. A fake page could show a working phrase and keep a copy | Money can get stuck before the vault is on. A lost or stolen source wallet means lost money |

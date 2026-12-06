@@ -6,8 +6,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
+import fs from 'node:fs';
+import { SYSVAR_SLOT_HASHES_ADDRESS } from '@solana/sysvars';
+import * as kit from '@solana/kit';
+import { budget, chrome, PAGE_ORIGIN, walletProof } from '../wallet-opening.mjs';
 import * as H from '../harness.mjs';
 import { RpcEnv, keyFile, rpcCall, sleep } from '../rpc-env.mjs';
 import { OLD } from '../removed.mjs';
@@ -63,6 +67,136 @@ test('[validator] an opened vault: propose, approve with a passkey, swap, withdr
   const all = env.lamports(treasury);
   await env.ok([sweep(treasury, V.WSOL_MINT)]);
   assert.equal(env.lamports(ctx.creator.address) - before, all);
+});
+
+test('[validator] wallet opening uses a warmed lookup table and funds the confirmed vault in one packet', async () => {
+  const tokens = [];
+  for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
+  const ctx = await H.newSetup(env, { openingMode: 'wallet', tokens, passkey: H.newPasskey(PAGE_ORIGIN) });
+  const [precompile, opening] = walletProof(ctx, { assertion: chrome });
+  const program = 'AddressLookupTab1e1111111111111111111111111';
+  const addresses = opening.accounts.filter(a => !a.signer).map(a => a.address);
+  const hashes = env.account(SYSVAR_SLOT_HASHES_ADDRESS).data;
+  assert.ok(V.readU64(hashes, 0) > 0n);
+  const slot = V.readU64(hashes, 8); // newest actual entry, including across skipped slots
+  const authority = env.payer.address;
+  const [table, bump] = V.findProgramAddress([V.addressBytes(authority), V.u64(slot)], program);
+  const accounts = [{ address: table, writable: true, signer: false },
+    { address: authority, writable: false, signer: true }, { address: authority, writable: true, signer: true },
+    { address: V.SYSTEM_PROGRAM, writable: false, signer: false }];
+  const create = { programAddress: program, accounts, data: V.concat(new Uint8Array(4), V.u64(slot), V.u8(bump)) };
+  const extend = { programAddress: program, accounts, data: V.concat(Uint8Array.of(2, 0, 0, 0),
+    V.u64(addresses.length), ...addresses.map(V.addressBytes)) };
+  await env.ok([create, extend]);
+  const data = env.account(table).data;
+  assert.deepEqual(new Uint8Array(data.subarray(56)), V.concat(...addresses.map(V.addressBytes)));
+  const extendedAt = V.readU64(data, 12);
+  for (let i = 0; i < 100 && BigInt(env.rpc('getSlot', [{ commitment: 'confirmed' }])) <= extendedAt; i++) await sleep(100);
+  const tx = V.walletOpenTransaction(kit, { precompile, opening, budget, tables: { [table]: addresses }, lifetime: await env.lifetime() });
+  const signed = await kit.signTransaction([ctx.creator.keyPair], tx);
+  const bytes = kit.getTransactionEncoder().encode(signed).length;
+  const result = await env.submit(signed, bytes);
+  assert.equal(result.err, null, result.logs.join('\n'));
+  assert.equal(bytes, 1107);
+  const v = env.vault(ctx.vault);
+  assert.deepEqual([v.active, v.creatorConfirmed, v.destinations, v.sleeves[0].tokens], [true, true, [ctx.creator.address], tokens]);
+  assert.equal(env.balance(ctx.wsol), V.X - env.rent(V.VAULT_LEN) - env.rent(165) - ctx.agentFee - V.CYCLES_CONTRIBUTION);
+  console.log(`  wallet_open (8 starters, v0): ${bytes} bytes, ${result.cu} CU`);
+});
+
+test('[validator] the kit checks the release and opening, and closing pays the wallet that signed its message', async t => {
+  const root = path.resolve(import.meta.dirname, '../../../..');
+  const home = fs.mkdtempSync(path.join(LOCAL, 'kit-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = name => path.join(home, name + '.json');
+  const run = (script, args) => execFileSync(process.execPath, [path.join(root, script), ...args],
+    { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home, AGENT_VAULT_TEST: '1' } }).trim();
+  const cli = (...args) => JSON.parse(run('packages/kit/bin/agent-vault.mjs', [...args, '--json']));
+  const agent = cli('agent-key').publicKey;
+  await env.fund(agent, 10_000_000n);
+  const network = env.rpc('getGenesisHash');
+  const tokens = [];
+  for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
+  const ctx = await H.newSetup(env, { openingMode: 'wallet', agent: { address: agent }, tokens, settings: { network: V.addressBytes(network) } });
+  const authority = (await keyFile(path.join(LOCAL, 'deployer.json'))).address;
+  const pin = run('scripts/release-manifest.mjs', ['--local-validator', '--allow-dirty', '--out', file('release'), '--program-id', PROGRAM, '--network', network,
+    '--upgrade-authority', authority, '--helper', ctx.helper.address, '--cycles-recipient', H.RECIPIENT, '--origin', H.ORIGIN]);
+  const release = ['--manifest', file('release'), '--fingerprint', pin, '--rpc', RPC];
+  assert.deepEqual(cli('verify-release', ...release).checks.map(c => c.status), Array(4).fill('passed'));
+  const owner = ctx.passkeys[0];
+  const passkeyCode = 'vault-passkey:' + V.base64urlEncode(V.concat(owner.pubkey, owner.rpIdHash, V.utf8(owner.origin)));
+  const made = cli('setup', '--opening-mode', 'wallet', '--unattended', '--copy', file('backup'),
+    '--network', network, '--rpc', RPC, '--program-id', PROGRAM, '--helper', ctx.helper.address,
+    '--cycles-recipient', H.RECIPIENT, '--agent-pubkey', agent, '--passkey-code', passkeyCode,
+    ...tokens.flatMap(mint => ['--token', mint]));
+  assert.equal(made.deposit, undefined);
+  const invitation = { release: pin, settings: made.invitationSettings };
+  const setup = V.base64urlDecode(invitation.settings.split('.').at(-1));
+  const [vaultAddress] = V.setupVaultAddress(PROGRAM, setup);
+  const [sleeve] = V.sleeveAddress(PROGRAM, vaultAddress, 0);
+  const write = (name, value) => fs.writeFileSync(file(name), JSON.stringify(value));
+  write('invitation', invitation);
+  const before = env.lamports(agent);
+  Object.assign(invitation, cli('prepare-table', '--invitation', file('invitation'), '--rpc', RPC));
+  assert.ok(env.lamports(agent) < before);
+  const afterRent = env.lamports(agent);
+  assert.equal(cli('prepare-table', '--invitation', file('invitation'), '--rpc', RPC).lookupTable, invitation.lookupTable);
+  assert.equal(env.lamports(agent), afterRent);
+  write('invitation', invitation);
+  const expiresAt = env.now() + 300;
+  const wallet = ctx.creator.address;
+  const challenge = V.challenge({ network: V.addressBytes(network), programId: PROGRAM, vault: vaultAddress,
+    kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(setup), creator: wallet }) });
+  const proof = H.assert_(ctx.passkeys[0], challenge);
+  write('proof', { expiresAt, clientDataJSON: Buffer.from(proof.clientDataJSON).toString(), secp256r1: Buffer.from(proof.precompile.data).toString('base64') });
+  const args = ['check-opening', ...release, '--passkey-code', passkeyCode, '--invitation', file('invitation'), '--amount', String(V.X), '--wallet', wallet, '--proof', file('proof')];
+  const report = cli(...args);
+  assert.deepEqual(report.checks.map(c => c.status), Array(5).fill('passed'));
+  assert.equal(BigInt(report.settings.totalDebit), V.X + BigInt(report.settings.networkFee));
+  const messageBytes = Buffer.from(report.unsignedMessage, 'base64');
+  const unsigned = { messageBytes, signatures: { [wallet]: null } };
+  const supplied = cli(...args, '--transaction', kit.getBase64EncodedWireTransaction(unsigned));
+  assert.equal(supplied.unsignedMessage, report.unsignedMessage);
+  assert.deepEqual(supplied.settings.starterTokens, tokens);
+  const refuse = (...extra) => {
+    const result = spawnSync(process.execPath, [path.join(root, 'packages/kit/bin/agent-vault.mjs'), ...args, ...extra, '--json'],
+      { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home } });
+    assert.equal(result.status, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.unsignedMessage, undefined);
+    return report.checks.at(-1).reason;
+  };
+  assert.match(refuse('--max-network-fee', '0'), /Network fee/);
+  const beforeDebit = env.lamports(wallet);
+  const signed = await kit.signTransaction([ctx.creator.keyPair], unsigned);
+  const result = await env.submit(signed, kit.getTransactionEncoder().encode(signed).length);
+  assert.equal(result.err, null, result.logs.join('\n'));
+  const sig = kit.getSignatureFromTransaction(signed);
+  for (let i = 0; i < 120 && env.rpc('getSignatureStatuses', [[sig]]).value[0]?.confirmationStatus !== 'finalized'; i++) await sleep(250);
+  assert.equal(beforeDebit - env.lamports(wallet), BigInt(report.settings.totalDebit));
+  assert.equal(env.balance(V.associatedTokenAddress(sleeve, V.WSOL_MINT)), BigInt(report.settings.wrappedRemainder));
+  assert.match(refuse(), /vault address already exists/);
+  const saved = ['--setup', made.setupFile, '--rpc', RPC];
+  assert.equal(cli('status', ...saved).state, 'waiting');
+  const state = cli('status', ...saved, '--open-signature', sig);
+  assert.deepEqual([state.state, state.creator, state.depositSignature, state.openSignature], ['confirmed', wallet, null, sig]);
+  assert.equal(cli('status', ...saved).state, 'confirmed');
+  await env.fund(report.settings.refundKey, 5_000_000n);
+  for (let i = 0; i < 120 && env.rpc('getBalance', [report.settings.refundKey, { commitment: 'finalized' }]).value < 5_000_000; i++) await sleep(250);
+  const balance = env.lamports(wallet), payout = env.lamports(V.associatedTokenAddress(sleeve, V.WSOL_MINT));
+  const closed = cli('close', ...saved, '--confirm-close');
+  assert.deepEqual([closed.closed, closed.destination, closed.left], [true, wallet, []]);
+  assert.ok(payout > 0n);
+  assert.equal(env.lamports(wallet) - balance, payout);
+  const shown = spawnSync('python3', [path.join(root, 'packages/kit/test/in-terminal.py'), '[]',
+    process.execPath, path.join(root, 'packages/kit/bin/agent-vault.mjs'), 'refund-key', ...saved],
+    { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home } });
+  assert.equal(shown.status, 0, 'refund-key must succeed at the owner terminal');
+  assert.ok(shown.stderr.includes(wallet) && shown.stderr.includes(report.settings.refundKey));
+  const keyLine = shown.stderr.split(/\r?\n/).find(line => /^\[[\d,]+\]$/.test(line));
+  assert.ok(keyLine && V.toAddress(Uint8Array.from(JSON.parse(keyLine)).slice(32)) === report.settings.refundKey,
+    'the terminal displayed the matching test refund key');
+  assert.match(shown.stdout, /shown only at your terminal/);
 });
 
 test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit, a withdrawal and a close; a pre-funded setup is closed too', async () => {
