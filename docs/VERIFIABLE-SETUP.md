@@ -123,5 +123,5 @@ The demo exports a small unsigned report: the pin, release fingerprint, commands
 
 - How does the owner's wallet receive the transaction: a wallet connection in the setup page (no page connects to a wallet today) or the kit?
 - Which wallet apps and versions should the signing-screen tests cover? Do any of them append instructions that the opening would refuse?
-- Which origin will passkeys use: the canister's own address or a custom domain? Passkeys stay bound to it for good, the address length decides whether five starter tokens fit, and a custom domain adds DNS to the trust chain.
+- Which origin will passkeys use: the canister's own address or a custom domain? Passkeys stay bound to it for good, and a custom domain adds DNS to the trust chain. Each byte of address length uses one byte of the opening's 125-byte margin.
 - Does the plugin live in this repository (the catalog accepts a subfolder) or in its own?

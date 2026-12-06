@@ -167,7 +167,7 @@ To write the manifest from the local test build and print its fingerprint, run
 from the repository root. Use `null` for a locked program. Get the fingerprint from a source you trust outside the invitation.
 
 - `verify-release --manifest FILE --fingerprint HEX` checks the fingerprint, program bytes, upgrade authority and page files.
-  It reads the program from the chain. You can verify a release without building it.
+  It reads the program from the chain, so you do not need to build it.
   Pass `--page-url URL` to read the pages from a server. Set your RPC in the kit config or pass `--rpc URL`.
 - `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the opening accounts and starter mints.
   It reads only `release` and `settings` from the invitation. Add the printed address as `lookupTable` before sending the invitation.

@@ -25,8 +25,7 @@ units for that opening. The funding wallet received the closing payout.
 | Lean, `lake clean && lake build` | 19 jobs passed |
 | Lean placeholder scan and axiom check | Zero placeholders. Only the three allowed axioms. |
 
-Both shipped pages match their hash files. The page-copy check reports four
-stale files because each page still carries the earlier client.
+The pages' copies of the client were then refreshed with `node scripts/page.mjs copy` and `hashes`, and `page.mjs check` passed. The pages do not use tag 29.
 
 ## Local release and opening checks
 

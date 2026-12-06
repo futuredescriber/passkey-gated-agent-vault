@@ -11,7 +11,6 @@ export const MAX_DESTINATIONS = 1;
 export const MAX_SLEEVES = 1;
 export const MAX_TOKENS_PER_SLEEVE = 8;
 export const MAX_POSITIONS_PER_SLEEVE = 8;
-export const MAX_WALLET_STARTER_TOKENS = 5;
 export const MAX_ORIGIN_LEN = 96;
 /** A passkey as signed and sent in instructions (its stored form adds proven and enrolledSeq). */
 export const PASSKEY_WIRE_LEN = 162;
