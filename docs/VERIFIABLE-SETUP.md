@@ -13,7 +13,7 @@ The first check needs a trust anchor from outside the invitation: a release fing
 The intended request is "Install the agent vault plugin and set up a vault for me." The plugin gives any Hermes agent tools to prepare an invitation, propose trades and execute approved ones. Installing it grants no spending authority: the owner's passkey approves every action, and the prototype supports approved swaps only. The [owner's kit](../packages/kit/README.md) is a standalone command today. Its checks are the starting point for the verifier.
 
 1. **Install by catalog name.** The catalog pins an exact commit, and the plugin carries the release fingerprint and verifier source at that commit. An owner who trusts the catalog gets the fingerprint independently of the chat. A new fingerprint arrives only through a new catalog pin, since listed plugins may not update themselves. Record the plugin commit and release fingerprint as a pair.
-2. **Prepare the invitation.** On the owner's request, the plugin builds the proposed settings with the agent's public key and checks the release and setup origin. It then creates the setup's address lookup table, paid by the agent key, and sends the invitation. The table is required: the one-transaction opening fits only when the table also holds the setup's own addresses (see [below](#wallet-funded-opening)). Cached release results are reused with their provenance, and deployment facts are read fresh. A failed check returns its reason and withholds the link. The tool returns at once, without waiting for the owner.
+2. **Prepare the invitation.** On the owner's request, the plugin builds the proposed settings with the agent's public key and checks the release and setup origin. It then creates the setup's address lookup table, paid by the agent key, and sends the invitation. The table is required: the one-transaction opening fits only when the table also holds the setup's own addresses (see [below](#wallet-funded-opening)). The release check reads the chain fresh each time. A failed check returns its reason and withholds the link. The tool returns at once, without waiting for the owner.
 3. **Check and sign on the owner's side.** The agent's own check cannot catch a link swapped later in the chat. A kit the owner trusts, not the agent's copy, derives the vault, resolves the lookup table and checks the exact message: the funding signer as payout wallet, the passkey binding, the settings and the costs. Then the passkey signs the proof and the wallet signs the transaction. The program checks every account itself, so a wrong table entry makes the opening fail rather than redirect money.
 4. **Read back the result.** The kit checks the finalized vault against the approved setup. The agent can relay the result, and anyone can reproduce it without trusting the chat. The agent then deactivates and closes the table to recover its rent.
 
@@ -55,22 +55,41 @@ The [Lean model](../formal/README.md) covers both openings and enrollment at `02
 
 ## Release bundle and verifier
 
-**Manifest.** One versioned file with a deterministic encoding, whose content hash is the release fingerprint. It lists:
+**Manifest.** One JSON file. Its fingerprint is the SHA-256 of its canonical form: keys sorted, no whitespace, UTF-8. A maintainer script writes it from a built checkout. It lists:
 
-- the source revision, lockfiles and build container digest
-- the program hash, canister module hashes and page asset hashes (from the `PAGE_HASHES` files)
-- the network, program ID, canister IDs and exact passkey origin
-- a claim index linking each plain-language claim to its theorem, assumptions, source entry points and tests
+- the source revision and the SHA-256 of each lockfile
+- the network, program ID and the SHA-256 of the built program file
+- the expected upgrade authority (`null` once the program is locked)
+- the helper and cycles recipient addresses, and the exact passkey origin
+- the page files and their hashes, from the `PAGE_HASHES` files
+- the release defaults the kit flags against: the largest agent fee and caps it accepts without a warning
+- a claim index: each plain-language claim with its theorem, source file and test file
 
-**Verifier.** It runs apart from the setup page and the agent, with documented inputs and output so another implementation can check a bundle. It uses `solana-verify` to rebuild and compare the on-chain program, canister status for module hashes and controllers, and certified asset hashes against `PAGE_HASHES`. It reads the program's upgrade authority, each canister's controllers, any remaining asset-write permission and every setting that affects the signing page or its target, because a locked module can still serve changeable state. It records which RPC or gateway answered, and at what slot or certified time. A new release gets a new fingerprint and an explicit opt-in. Passkeys work only at their original origin, so test that existing owners keep access to it.
+Canister IDs, module hashes and controllers join the manifest when the canisters are deployed. A reproducible build container joins it when one exists. Until then the manifest says so instead of leaving the fields out silently.
+
+**Release check.** `agent-vault verify-release --manifest FILE --fingerprint HEX` runs apart from the setup page and the agent. It checks, and reports each as passed, failed or skipped with a reason:
+
+1. the manifest's fingerprint equals the one the owner pinned
+2. the on-chain program equals the built program file (the program data, with its header removed and trailing zero padding ignored)
+3. the program's upgrade authority equals the manifest's
+4. the page files equal the manifest's hashes, read from the checkout, or fetched from `--page-url` when given
+
+The report names the RPC, the slot it read at and the wall time. Each run reads the chain fresh.
+
+**Opening check.** `agent-vault check-opening` takes an invitation, the funding wallet, the amount and the passkey proof. An invitation is a small JSON file: the release fingerprint, the settings code the kit already uses, and the lookup table's address. The command runs the release check, builds the tag 29 transaction with the existing client, and then checks it like any transaction it did not build. It also accepts `--transaction BASE64` from someone else. The check:
+
+- resolves the lookup table from the chain
+- decodes every instruction and account
+- requires exactly the compute budget, secp256r1 and tag 29 instructions, the expected vault, sleeve and accounts, the funding wallet as signer and fee payer, and the invitation's settings and amount
+- shows the settings that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values above the release defaults
+
+It prints the unsigned message for a wallet to sign, and a report. The check is bound to those exact bytes, so any change needs a fresh check. `agent-vault prepare-table` creates and fills a setup's lookup table, paid by the agent key. The Hermes plugin will call it later.
 
 | Indicator | Evidence required | Shown in |
 | --- | --- | --- |
-| Release matched | A pinned fingerprint, and passing checks of code, assets, configuration and authorities | Kit |
-| Transaction checked | The decoded transaction, with its lookup table resolved, matches the settings, signer, amounts and fees | Kit, just before signing |
+| Release matched | The pinned fingerprint, and passing program, authority and page checks | Kit |
+| Transaction checked | The decoded transaction, with its table resolved, matches the invitation, signer, amounts and fees | Kit, before signing |
 | Vault active | A finalized account owned by the program, with the expected passkey, payout wallet and settings | Kit or page |
-
-The transaction check is bound to the exact serialized message, and any change needs a fresh check. The invitation's author, often the agent, chose the settings, so the kit shows the ones that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values outside the release defaults. Each failure, stale reading or skipped check gives its reason.
 
 ## What a reviewer can reproduce
 
@@ -86,28 +105,21 @@ One local demo at the candidate pin, with throwaway keys and test funds. Some ro
 
 The demo exports a small unsigned report: the pin, release fingerprint, commands, observed outcomes and skipped checks. It keeps project CI results apart from the reviewer's own rerun. Catalog admission, the demo and proof replay each support a different claim.
 
-## Cheap repeat checks
-
-- **Release:** rebuild and replay the proofs. Reuse a result only when all its inputs match, including tool versions.
-- **Setup:** check one invitation and its exact transaction.
-- **Live:** read this vault's state. Never reuse a cached reading.
-
-Each result fits in one sentence, with its command, evidence and assumptions one step away. Measure the wall time of cold and warm release checks and of a setup check, on a stated machine.
-
 ## Milestones
 
 0. **Done.** The one-transaction opening fits with a per-setup lookup table. The receipt path stays.
 1. **Done.** The Lean certificate covers both openings, mint enrollment, payout beneficiaries and every debit path. See the [proofs and assumptions](../formal/README.md).
 2. **Done locally.** LiteSVM covered origin, credential, network, signer, extra instructions, replay, minimum funding, rollback, enrollment and a full trade-and-close run. A local validator ran a five-token opening with a freshly created table. Real wallet signing screens are not yet recorded.
-3. **Bundle, verifier and owner check.** The kit checks and builds the tag 29 transaction, including its table. Done when the check passes the real release and fails a changed payout wallet, a changed asset, an added controller and a changed invitation.
-4. **Independent agent.** From the bundle alone and with no cache, it rebuilds, names the payout rule with its exceptions and assumptions, repeats a warm check, and catches a stale model and a changed deployment.
+3. **Manifest, release check and opening check (local).** Done when, on a local validator, the checks pass for the real release and the wallet opening then succeeds, and they refuse each of these: a different funding wallet, a changed page file, a changed upgrade authority, a changed program, a transaction built from different settings than the invitation, and an extra instruction. The phone page cannot yet make the passkey proof for the wallet opening, so tests supply it. Handing the transaction to a real wallet comes later.
+4. **Independent agent.** From the bundle alone, it rebuilds, runs the release check and proof replay, names the payout rule with its exceptions and assumptions, and catches a stale model and a changed deployment.
 5. **Hermes plugin and catalog candidate.** The plugin prepares invitations and tables, and keeps the agent key behind Hermes's secret routes. Done when `hermes plugins validate` passes at the candidate pin, and someone outside the project reproduces the demo table from that pin and says which component refused each change. Submission waits for the owner.
 
 ## Deferred
 
 - Signed verification receipts, a public log, hardware attestation and succinct proofs, until a reviewer needs evidence that local replay cannot give.
 - Comparing Rust-oriented verifiers with Lean, until the Rust-to-model gap is the largest remaining risk.
-- Detailed benchmarks (memory, download size, RPC calls) and budgets.
+- Caching release results between runs, detailed benchmarks (memory, download size, RPC calls) and budgets.
+- Proof replay inside the release check. The Lean commands in `formal/README.md` stay a separate reviewer step.
 
 ## Open questions
 
