@@ -117,7 +117,7 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const ctx = await H.newSetup(env, { agent: { address: agent }, settings: { network: V.addressBytes(network) } });
   const authority = (await keyFile(path.join(LOCAL, 'deployer.json'))).address;
   const pin = run('scripts/release-manifest.mjs', ['--out', file('release'), '--program-id', PROGRAM, '--network', network,
-    '--upgrade-authority', authority, '--origin', H.ORIGIN]);
+    '--upgrade-authority', authority, '--helper', ctx.helper.address, '--cycles-recipient', H.RECIPIENT, '--origin', H.ORIGIN]);
   const release = ['--manifest', file('release'), '--fingerprint', pin, '--rpc', RPC];
   assert.deepEqual(cli('verify-release', ...release).checks.map(c => c.status), Array(4).fill('passed'));
   const settings = ['vault-settings-v1', PROGRAM, ctx.helper.address, H.RECIPIENT, V.base64urlEncode(ctx.setup)].join('.');

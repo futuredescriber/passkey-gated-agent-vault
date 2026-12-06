@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import * as V from '../src/client.js';
-import { canonical, hash, PROGRAM, verifyRelease } from '../src/release.js';
+import { canonical, hash, verifyRelease } from '../src/release.js';
 import { account, address, FakeRpc } from './fake-rpc.mjs';
 import { tempDir } from './temp.mjs';
 
@@ -27,11 +27,10 @@ test('release checks compare fresh program bytes, authority and page files', asy
   } });
   const put = (bytes) => { chain.accounts[pd] = account(V.BPF_UPGRADEABLE_LOADER, bytes); };
   put(full);
-  for (const [file, bytes] of [[PROGRAM, so], ['apps/approval-page/site/index.html', 'page']]) {
-    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    fs.writeFileSync(path.join(root, file), bytes);
-  }
-  const manifest = { network: chain.genesis, programId, programHash: hash(so), upgradeAuthority, pages: { 'site/index.html': hash('page') } };
+  fs.mkdirSync(path.join(root, 'apps/approval-page/site'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'apps/approval-page/site/index.html'), 'page');
+  const manifest = { network: chain.genesis, programId, programHash: hash(so), programLength: so.length,
+    upgradeAuthority, pages: { 'site/index.html': hash('page') } };
   const verify = (options = {}) => verifyRelease({ rpc: chain.rpc, url: 'http://localhost:8899', root,
     manifest, fingerprint: hash(canonical(manifest)), ...options });
   const statuses = report => report.checks.map(c => c.status);

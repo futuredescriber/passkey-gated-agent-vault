@@ -5,7 +5,6 @@ import * as V from './client.js';
 import { checkNetwork, checkUrl, getAccounts, plain, requireTestNetwork } from './rpc.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../../..');
-export const PROGRAM = 'programs/vault/target/test-build/deploy/vault.so';
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export function canonical(value) {
@@ -62,13 +61,13 @@ export async function verifyRelease({ manifest, readError, fingerprint, rpc, url
     const [programAccount, programDataAccount] = read.accounts.map((a, i) => a && { ...a, address: ids[i] });
     state = V.programUpgradeState({ programId: ids[0], programAccount, programDataAccount });
     if (state.state === 'unknown') throw new Error(`Expected linked program accounts, found ${state.reason}`);
-    const built = readFileSync(path.join(root, PROGRAM));
-    expect('Built program hash', manifest.programHash, hash(built));
     const deployed = programDataAccount.data.subarray(45);
-    const fileBytes = deployed.subarray(0, built.length);
-    if (!built.equals(fileBytes)) throw new Error(`Expected program ${manifest.programHash}, found ${hash(fileBytes)}`);
-    expect('Nonzero padding bytes', false, deployed.subarray(built.length).some(b => b !== 0));
-    return `${built.length} program bytes match`;
+    const length = manifest.programLength;
+    if (!Number.isSafeInteger(length) || length < 1 || length > deployed.length)
+      throw new Error(`Expected programLength from 1 to ${deployed.length}, found ${length}`);
+    expect('Program hash', manifest.programHash, hash(deployed.subarray(0, length)));
+    expect('Nonzero padding bytes', false, deployed.subarray(length).some(b => b !== 0));
+    return `${length} program bytes match`;
   }, untrusted);
   await run('authority', () => {
     expect('Upgrade authority', manifest.upgradeAuthority, state.upgradeAuthority);
