@@ -16,6 +16,7 @@ import * as V from '../../vault-client/src/index.js';
 import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
 import { verifyRelease } from '../src/release.js';
+import { checkOpening, prepareTable } from '../src/opening.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
@@ -31,6 +32,11 @@ const USAGE = `Usage: agent-vault <command> [options]
   agent-key   make the agent's key and show its public key
   verify-release  check the pinned manifest, program, upgrade authority and pages
                 --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]
+  prepare-table   use the agent key to create the setup's address table
+                --invitation FILE [--rpc URL]
+  check-opening   check the release and the exact message the funding wallet signs
+                --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS
+                --amount LAMPORTS --proof FILE [--transaction BASE64] [--rpc URL]
   setup       build a setup and show its deposit address
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
@@ -743,23 +749,55 @@ function demo(options) {
 const NETWORK_FLAGS = ['program-id', 'helper', 'cycles-recipient', 'network', 'rpc'];
 const HELPER_FLAGS = ['helper-url', 'helper-canister', 'helper-network', 'deposit-signature', 'open-signature'];
 const RELEASE_FLAGS = ['manifest', 'fingerprint', 'page-url', 'rpc'];
-const jsonFile = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+function jsonFile(file) {
+  let value;
+  try { value = JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) { throw new Error(`Expected a readable JSON file at ${file}, found ${e.code ?? 'invalid JSON'}`); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Expected a JSON object in ${file}, found a different value`);
+  return value;
+}
 
 async function releaseCommand(options) {
   const url = required(options, 'rpc');
   const rpc = createRpc(url);
-  const manifest = jsonFile(required(options, 'manifest'));
+  const file = required(options, 'manifest');
   const fingerprint = required(options, 'fingerprint');
-  const report = await verifyRelease({ manifest, fingerprint, url, rpc, pageUrl: options['page-url'] });
+  let manifest, readError;
+  try { manifest = jsonFile(file); } catch (e) { readError = e; }
+  const report = await verifyRelease({ manifest, readError, fingerprint, url, rpc, pageUrl: options['page-url'] });
+  if (name === 'check-opening' && report.checks.every(c => c.status === 'passed')) {
+    try {
+      const amount = required(options, 'amount');
+      if (!/^\d+$/.test(amount)) throw new Error(`Expected a whole number of lamports, found ${plain(amount)}`);
+      Object.assign(report, await checkOpening({ manifest, fingerprint, rpc, invitation: jsonFile(required(options, 'invitation')),
+        wallet: required(options, 'wallet'), amount: BigInt(amount), proof: jsonFile(required(options, 'proof')),
+        transaction: options.transaction }));
+      report.checks.push({ name: 'opening', status: 'passed', reason: 'The message matches the invitation, wallet, amount and proof' });
+    } catch (e) {
+      report.checks.push({ name: 'opening', status: 'failed', reason: plain(e.message) });
+    }
+  }
   if (report.checks.some(c => c.status === 'failed')) process.exitCode = 1;
   return { ...report, text: r => [
     `RPC ${r.rpc}  Slot ${r.slot ?? 'unavailable'}  Time ${r.time}`,
     ...r.checks.map(c => `${c.name} ${c.status} — ${c.reason}`),
+    ...(r.settings ? ['Opening settings (amounts in lamports)', ...Object.entries(r.settings).map(([k, v]) =>
+      `  ${k}  ${typeof v === 'object' ? JSON.stringify(v) : v}`), ...r.warnings.map(w => 'Warning: ' + w),
+      'Unsigned message (base64)', r.unsignedMessage] : []),
   ].join('\n') };
+}
+
+async function tableCommand(options) {
+  const url = required(options, 'rpc');
+  const { settings } = jsonFile(required(options, 'invitation'));
+  const lookupTable = await prepareTable({ rpc: createRpc(url), url, settings, agent: readKeyFile(path.join(HOME, 'agent.json')) });
+  return { lookupTable, text: r => r.lookupTable };
 }
 
 const COMMANDS = {
   'verify-release': [releaseCommand, RELEASE_FLAGS],
+  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'proof', 'transaction']],
+  'prepare-table': [tableCommand, ['invitation', 'rpc']],
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],

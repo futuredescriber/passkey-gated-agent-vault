@@ -5,8 +5,10 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { canonical, hash, PROGRAM, ROOT } from '../packages/kit/src/release.js';
 import { DEFAULTS } from '../packages/kit/src/setup.js';
+import { TEST_HELPER_ADDRESS } from '../programs/vault/test/test-helper.mjs';
+import { TEST_RECIPIENT_ADDRESS } from '../programs/vault/test/test-recipient.mjs';
 
-const flags = ['out', 'network', 'program-id', 'upgrade-authority', 'helper', 'cycles-recipient', 'origin'];
+const flags = ['out', 'network', 'program-id', 'upgrade-authority', 'origin'];
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trimEnd();
 const read = file => readFileSync(path.join(ROOT, file));
 const claim = (claim, theorem, test) => ({
@@ -28,7 +30,7 @@ try {
     revision: git('rev-parse', 'HEAD'), lockfiles: Object.fromEntries(locks.map(f => [f, hash(read(f))])),
     network: values.network, programId: values['program-id'], programHash: hash(read(PROGRAM)),
     upgradeAuthority: values['upgrade-authority'] === 'null' ? null : values['upgrade-authority'],
-    helper: values.helper, cyclesRecipient: values['cycles-recipient'], origin: values.origin, pages,
+    helper: TEST_HELPER_ADDRESS, cyclesRecipient: TEST_RECIPIENT_ADDRESS, origin: values.origin, pages,
     defaults: Object.fromEntries(['agentFee', 'perTradeCap', 'dayCap'].map(k => [k, Number(DEFAULTS[k])])),
     claims: [
       claim('Withdrawals and closing pay only the confirmed wallet.', 'payout_to_confirmed_wallet', 'wallet-opening'),

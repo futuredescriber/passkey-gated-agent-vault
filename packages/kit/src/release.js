@@ -36,7 +36,7 @@ async function checkPages(pages, root, pageUrl) {
   return `${files.length} page files match`;
 }
 
-export async function verifyRelease({ manifest, fingerprint, rpc, url, pageUrl, root = ROOT }) {
+export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, root = ROOT }) {
   const checks = [];
   let slot = null;
   const run = async (name, check, skip) => {
@@ -46,9 +46,12 @@ export async function verifyRelease({ manifest, fingerprint, rpc, url, pageUrl, 
       checks.push({ name, status: 'failed', reason: plain(e.message) });
     }
   };
-  const actual = hash(canonical(manifest));
-  await run('fingerprint', () => { expect('Fingerprint', fingerprint, actual); return 'Matches the pinned fingerprint'; });
-  const untrusted = actual !== fingerprint && 'The fingerprint differs';
+  await run('fingerprint', () => {
+    if (readError) throw readError;
+    expect('Fingerprint', fingerprint, hash(canonical(manifest)));
+    return 'Matches the pinned fingerprint';
+  });
+  const untrusted = checks[0].status === 'failed' && 'Could not verify the fingerprint';
   let state;
   await run('program', async () => {
     requireTestNetwork(manifest.network, [url]);
