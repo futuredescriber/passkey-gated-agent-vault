@@ -8,6 +8,30 @@ An agent sends a setup invitation in the owner's usual chat. Another agent can c
 
 The first check needs a trust anchor from outside the invitation: the release fingerprint in the kit, obtained through a channel the owner already trusts. Later, a saved canister origin also works, assuming the Internet Computer gateway delivers the certified page. An invitation carries only proposed settings and a release identifier, so its sender cannot choose which release is trusted.
 
+## First integration target: the Hermes plugin catalog
+
+The intended request is “Install the agent vault plugin and set up a vault for me.” Any general-purpose Hermes agent could use it. The plugin gives the agent tools to prepare an invitation, propose supported actions and execute approvals. The [owner's kit](../packages/kit/README.md) is currently a standalone command. Its checks are the starting point for the verifier. Installing the plugin grants no spending authority. The prototype supports approved swaps; other payment types would need their own authorization rules.
+
+1. **Install by catalog name.** Ship the release fingerprint and verifier source in the exact plugin commit pinned by the catalog. An owner who trusts that distribution gets the expected fingerprint independently of the chat invitation. A plugin update that changes the fingerprint goes through a new catalog pin. Record both the plugin commit and vault release fingerprint so a reviewer can identify the pair.
+2. **Check before sending the link.** On the owner's request, the plugin prepares the agent's public key and proposed settings, checks the release and intended setup origin, and returns the invitation in the usual chat. Reuse expensive proof and build results with their provenance. Read mutable deployment facts afresh. If a required check fails, return its reason and withhold the setup link. The tool can return immediately after sending the invitation so the agent need not wait for a wallet prompt.
+3. **Check again where the owner signs.** The agent's successful check cannot detect a link substituted later in chat. The owner opens the invitation through a trusted kit or supported wallet that knows the expected release independently. It derives the expected vault and checks the exact message, funding signer, payout wallet, passkey binding, settings and costs. A kit checking a proposed message can report that result. A wallet may display “Transaction checked” beside approval only if it binds that result to the bytes it signs. For the two-transaction variant, identify which step remains and keep setup pending until confirmation finalizes.
+4. **Read back the result.** The kit checks the finalized account against the approved setup. The agent can relay the result and its evidence. A recipient can reproduce it without trusting the chat message.
+
+## What a catalog reviewer could reproduce
+
+Hermes admission CI checks a pinned, loadable plugin with `hermes plugins validate`; its checks include declared capabilities, dependencies and a security scan. A maintainer reviews the pinned source. The submission requires a publicly cloneable repository. Publication and submission are future decisions. Describe network access, key handling and the boundary between agent actions and owner approval in the plugin README and submission. Keep proof replay an explicit reviewer command, separate from plugin loading and catalog CI. [Hermes catalog submission guide](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/catalog-submission)
+
+Provide one local demo at the proposed catalog pin, using throwaway keys and test funds. The reviewer should be able to change the payout address and observe two different protections:
+
+| Run | Expected observation |
+| --- | --- |
+| Valid setup and close | The chosen opening path reaches confirmation. A finalized close pays the original wallet. Show the recipient and balance deltas. |
+| Substitute a payout wallet before signing | The owner-side verifier detects the mismatch against the funding signer and refuses the proposed setup. The wallet is never asked to sign it. |
+| Request a close to the wrong wallet | On a fresh, valid local vault, submit an otherwise valid close directly to the program. Record the program rejection and confirm the vault remains open and the substitute recipient receives nothing. |
+| Replay the cited theorem | Report the theorem name, source revision and assumptions. Identify which parts of the demonstrated path it covers and where correspondence with Rust still relies on review. |
+
+Export a small, unsigned run report with the pin, release fingerprint, commands, fixtures, observed outcomes and skipped checks. Keep project CI results and a reviewer's own rerun distinguishable. A reviewer can voluntarily share their report or link to their run. Catalog admission, a local integration test and proof replay each supply evidence for a different claim. Signing or logging reports remains deferred.
+
 ## Decide first: a wallet-funded opening
 
 Today the helper verifies an ordinary deposit and opens the vault, and the passkey confirms the sender. If the owner's wallet signed the opening instead, the program would see the payout wallet directly. Those vaults would need no helper and no deposit-receipt rules, and could not strand small deposits or record a wrong creator. This reverses a choice in [Architecture](ARCHITECTURE.md#3-why-it-works-this-way), so the owner decides it before any proof or verifier work. Exchange withdrawals and wallets that can only send ordinary transfers cannot use it.
@@ -72,6 +96,7 @@ Each result fits in one sentence, with its command, evidence and assumptions one
 2. **Wallet path on a local validator.** Try a substituted origin, changed passkey, wrong network, swapped signer, extra instruction, replay, and a mint addition followed by a close. Done when each is refused or pays only the confirmed wallet, and real wallets' signing screens are recorded.
 3. **Bundle and verifier.** Done when the check passes the real release and fails a changed payout wallet, a changed asset and an added controller.
 4. **Independent agent.** From the bundle alone and with no cache, it rebuilds, names the payout rule with its exceptions and assumptions, repeats a warm check, and catches a stale model and a changed deployment.
+5. **Hermes catalog candidate.** Validate the plugin at its candidate pin. Have someone outside the project reproduce the valid close and both wrong-recipient cases from that pin, then explain which component rejected each change. Give the catalog reviewer the same command and evidence when submission is authorized.
 
 ## Deferred
 
