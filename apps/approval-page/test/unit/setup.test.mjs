@@ -2,16 +2,22 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import * as V from '../../setup/vault-client/index.js';
 import * as S from '../../setup/setup-core.js';
 import * as T from '../../setup/text.js';
+import { buildSetup } from '../../../../packages/kit/src/setup.js';
+import { checkOpening } from '../../../../packages/kit/src/opening.js';
+import { FakeRpc, account, address } from '../../../../packages/kit/test/fake-rpc.mjs';
+import { KEYS, passkeyCode } from '../../../../packages/kit/test/sample.mjs';
 
 const pk = { pubkey: Uint8Array.of(2, ...new Array(32).fill(0xab)), rpIdHash: V.rpIdHash('localhost'), origin: 'http://localhost:47811' };
 const OLDER = 'This link is for an older kind of vault. This page cannot use it. Nothing was sent.';
 
-test('links: enrol, confirm and check; an old setup link stops before the passkey', () => {
+test('links: enrol, confirm, check and wallet-open; an old setup link stops before the passkey', () => {
   assert.equal(T.parseLink('', '#do=enrol', S.ACTIONS, S.OLDER_ACTIONS).action, 'enrol');
-  assert.deepEqual(Object.keys(S.ACTIONS).sort(), ['check', 'confirm', 'enrol']);
+  assert.equal(T.parseLink('', '#do=wallet-open', S.ACTIONS, S.OLDER_ACTIONS).action, 'wallet-open');
+  assert.deepEqual(Object.keys(S.ACTIONS).sort(), ['check', 'confirm', 'enrol', 'wallet-open']);
   for (const h of ['#do=setup&rpc=http%3A%2F%2F127.0.0.1%3A1&cfg=AAAA&more=AAAA', '#do=setup']) {
     assert.throws(() => T.parseLink('', h, S.ACTIONS, S.OLDER_ACTIONS), (e) => e instanceof T.LinkError && e.message === OLDER, h);
   }
@@ -28,4 +34,133 @@ test('enrolment codes round-trip; non-canonical page addresses are refused', () 
   assert.equal(back.origin, pk.origin);
   assert.throws(() => S.parseEnrolmentCode('vault-passkey:AAAA'));
   assert.throws(() => S.parseEnrolmentCode(S.enrolmentCode({ ...pk, origin: 'http://127.0.0.1:1' })), /cannot be enrolled/);
+});
+
+test('parseFundingAmount parses SOL and lamports and enforces the minimum', () => {
+  assert.equal(S.parseFundingAmount('0.06', 'sol'), 60_000_000n);
+  assert.equal(S.parseFundingAmount('1.25', 'sol'), 1_250_000_000n);
+  assert.equal(S.parseFundingAmount('60000000', 'lamports'), 60_000_000n);
+  assert.equal(S.parseFundingAmount(V.X), V.X);
+  assert.throws(() => S.parseFundingAmount('0.059', 'sol'), /at least/);
+  assert.throws(() => S.parseFundingAmount('59999999', 'lamports'), /at least/);
+  assert.throws(() => S.parseFundingAmount('abc', 'sol'), /SOL/);
+  assert.throws(() => S.parseFundingAmount('1.5', 'lamports'), /whole number/);
+});
+
+test('wallet-open prepares kind-14 challenge, rejects invalid inputs, and builds a proof accepted by kit checkOpening', async () => {
+  const chain = new FakeRpc({});
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const origin = 'https://vault.example';
+  const hostname = 'vault.example';
+  const passkey = {
+    origin,
+    rpIdHash: V.rpIdHash(hostname),
+    pubkey: V.compressP256(publicKey.export({ type: 'spki', format: 'der' })),
+  };
+  const programId = address('local vault');
+  const deployments = { [programId]: chain.genesis };
+  const token = address('starter mint');
+  const walletBytes = buildSetup({
+    openingMode: 'wallet',
+    network: chain.genesis,
+    agent: KEYS.agent,
+    refundKey: KEYS.refundKey,
+    helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient,
+    passkeyCode: passkeyCode(passkey),
+    expandable: true,
+    tokens: [token],
+  });
+  const settingsCode = ['vault-settings-v1', programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(walletBytes)].join('.');
+  const receiptBytes = buildSetup({
+    openingMode: 'receipt',
+    network: chain.genesis,
+    agent: KEYS.agent,
+    refundKey: KEYS.refundKey,
+    helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient,
+    passkeyCode: passkeyCode(passkey),
+  });
+  const receiptCode = ['vault-settings-v1', programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(receiptBytes)].join('.');
+
+  // Refusals: receipt-mode, wrong network, wrong origin, forbidden wallet, wrong deployment pins
+  assert.throws(() => S.prepareWalletOpen({
+    settings: receiptCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
+  }), /receipt opening/);
+  assert.throws(() => S.prepareWalletOpen({
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient, deployments: { [programId]: address('other net') }, origin, now: chain.time,
+  }), /another network/);
+  assert.throws(() => S.prepareWalletOpen({
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient, deployments, origin: 'https://other.example', now: chain.time,
+  }), /another page address/);
+  assert.throws(() => S.prepareWalletOpen({
+    settings: settingsCode, wallet: KEYS.agent, amount: V.X, programId, helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
+  }), /cannot be the agent/);
+  assert.throws(() => S.prepareWalletOpen({
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId: address('other prog'), helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
+  }), /pinned program/);
+
+  // Happy path: prepare, summarize, sign, build proof.json
+  const prepared = S.prepareWalletOpen({
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
+    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
+  });
+  const summary = S.walletOpenSummary({ ...prepared, now: chain.time }).join('\n');
+  assert.match(summary, new RegExp(KEYS.owner));
+  assert.match(summary, new RegExp(KEYS.agent));
+  assert.match(summary, new RegExp(KEYS.refundKey));
+  assert.match(summary, /expandable by passkey/);
+  assert.match(summary, new RegExp(token));
+
+  const clientDataJSON = V.clientDataJSON({ challenge: prepared.challenge, origin });
+  const authenticatorData = V.concat(passkey.rpIdHash, V.u8(5), new Uint8Array(4));
+  const signatureDer = new Uint8Array(crypto.sign('sha256', V.concat(authenticatorData, V.sha256(clientDataJSON)), privateKey));
+
+  // Wrong passkey is refused before producing proof.json
+  const otherKey = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const wrongSig = new Uint8Array(crypto.sign('sha256', V.concat(authenticatorData, V.sha256(clientDataJSON)), otherKey.privateKey));
+  await assert.rejects(S.buildWalletOpenProof({
+    setup: prepared.setup, expiresAt: prepared.expiresAt, authenticatorData, clientDataJSON, signatureDer: wrongSig, origin, hostname,
+  }), /not enrolled/);
+
+  const proof = await S.buildWalletOpenProof({
+    setup: prepared.setup, expiresAt: prepared.expiresAt, authenticatorData, clientDataJSON, signatureDer, origin, hostname,
+  });
+  assert.equal(proof.expiresAt, prepared.expiresAt);
+  assert.equal(typeof proof.clientDataJSON, 'string');
+  assert.equal(typeof proof.secp256r1, 'string');
+
+  // Feed the generated proof.json directly into packages/kit's checkOpening!
+  const s = prepared.setup;
+  const table = address('table');
+  const opening = V.instructions.walletOpen({ ...s, wallet: KEYS.owner, setup: s.bytes, amount: V.X, passkey, approval: { expiresAt: proof.expiresAt, clientDataJSON } });
+  const addresses = opening.accounts.slice(1).map((a) => a.address);
+  const header = Buffer.alloc(56);
+  header[0] = 1;
+  header.fill(255, 4, 12);
+  header[21] = 1;
+  header.set(V.addressBytes(KEYS.agent), 22);
+  chain.accounts[table] = account('AddressLookupTab1e1111111111111111111111111', V.concat(header, ...addresses.map(V.addressBytes)));
+  const mintData = Buffer.alloc(82);
+  mintData[45] = 1;
+  chain.accounts[token] = account(V.TOKEN_PROGRAM, mintData);
+  chain.accounts[KEYS.owner] = account(V.SYSTEM_PROGRAM, [], Number(V.X) + 1_000_000);
+  chain.getLatestBlockhash = () => ({ value: { blockhash: address('blockhash'), lastValidBlockHeight: 500 } });
+  chain.getFeeForMessage = () => ({ context: { slot: chain.slot }, value: 10000 });
+  const manifest = {
+    programId, network: chain.genesis, helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
+    origin, defaults: { agentFee: 5_000_000, perTradeCap: 10_000_000, dayCap: 50_000_000 },
+  };
+  const checked = await checkOpening({
+    rpc: chain.rpc, manifest, fingerprint: 'pin',
+    invitation: { release: 'pin', settings: settingsCode, lookupTable: table },
+    passkeyCode: passkeyCode(passkey), wallet: KEYS.owner, amount: V.X, proof,
+  });
+  assert.equal(checked.settings.payoutWallet, KEYS.owner);
+  assert.ok(checked.unsignedMessage);
 });

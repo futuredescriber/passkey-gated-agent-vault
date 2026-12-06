@@ -29,7 +29,7 @@ The intended request is "Install the agent vault plugin and set up a vault for m
 
 ## Wallet-funded opening
 
-Tag 29 opens and funds the vault in one transaction. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14). The program rejects any other top-level instruction besides compute budget and the secp256r1 check, and records the signer as the only payout wallet. The receipt path (tags 21 and 24) still works, and serves exchange withdrawals and wallets that can only send ordinary transfers. Wallet settings commit to tag 29 and derive a separate vault and intake. The kit can check a wallet opening. The pages still use receipts.
+Tag 29 opens and funds the vault in one transaction. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14). The program rejects any other top-level instruction besides compute budget and the secp256r1 check, and records the signer as the only payout wallet. The receipt path (tags 21 and 24) still works, and serves exchange withdrawals and wallets that can only send ordinary transfers. Wallet settings commit to tag 29 and derive a separate vault and intake. The setup page can sign kind-14 proofs (`#do=wallet-open`, without any wallet connection) and verify wallet-opened vaults (`#do=check` with `openSig` alone); `#do=confirm` remains strictly receipt-only.
 
 | Starter tokens | Short origin | 43-byte canister origin | Canister origin, Chrome extra field and two budget instructions |
 | ---: | ---: | ---: | ---: |
@@ -84,7 +84,7 @@ The report names the RPC, the slot it read at and the wall time. Each run reads 
 - shows the settings that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values above the release defaults
 - checks the vault address is unused, validates the starter mint accounts and reads the payer and wrapped-SOL account in the same finalized snapshot. It reports that slot, estimated rent and wrapped remainder, quotes the exact message fee, applies the owner's fee ceiling and checks that the wallet covers funding plus fees.
 
-It prints the unsigned message for a wallet to sign, and a report. The check is bound to those exact bytes, so any change needs a fresh check. `agent-vault prepare-table` creates and fills a setup's lookup table, paid by the agent key. The Hermes plugin will call it later.
+It prints the unsigned message for a wallet to sign, and a report. The check is bound to those exact bytes, so any change needs a fresh check. `agent-vault prepare-table` creates and fills a setup's lookup table, paid by the agent key, and `agent-vault close-table` deactivates it, reports remaining cooldown slots, and closes it after cooldown to reclaim rent. The Hermes plugin will call them later.
 
 | Indicator | Evidence required | Shown in |
 | --- | --- | --- |
@@ -94,7 +94,7 @@ It prints the unsigned message for a wallet to sign, and a report. The check is 
 
 ## What a reviewer can reproduce
 
-One local demo at the candidate pin, with throwaway keys and test funds. Some rows already exist as program tests and need only a reviewer-facing command.
+One local demo at the candidate pin, with throwaway keys and test funds: run `node scripts/reviewer-demo.mjs [--out REPORT.json] [--skip-lean]`. It executes all five rows locally and writes an unsigned JSON report kept apart from project CI.
 
 | Run | Expected observation | Today |
 | --- | --- | --- |
@@ -130,9 +130,9 @@ Deliver the adapter source, a short integration guide, and a reproducible run re
 - Caching release results between runs, detailed benchmarks (memory, download size, RPC calls) and budgets.
 - Proof replay inside the release check. The Lean commands in `formal/README.md` stay a separate reviewer step.
 
-## Open questions
+## Design decisions and open questions
 
-- How does the owner's wallet receive the transaction: a wallet connection in the setup page (no page connects to a wallet today) or the kit?
+- **Passkey origin (decided default):** Use the Internet Computer canister origin (`*.icp0.io`) by default to eliminate DNS and domain-control risk (a 43-byte origin fits comfortably within the opening packet budget). This can still be changed before any live passkey enrollment.
+- **Wallet connection (deferred):** Connecting a browser wallet (such as Phantom, Solflare, or Backpack) stays on the roadmap as deferred future work. For now, the setup page stays wallet-free: the owner pastes the funding wallet public address, signs `proof.json` with their passkey on `#do=wallet-open`, and checks the transaction with `agent-vault check-opening --proof`.
 - Which wallet apps and versions should the signing-screen tests cover? Do any of them append instructions that the opening would refuse?
-- Which origin will passkeys use: the canister's own address or a custom domain? Passkeys stay bound to it for good, and a custom domain adds DNS to the trust chain. Each byte of address length uses one byte of the opening's 125-byte margin.
 - Does the plugin live in this repository (the catalog accepts a subfolder) or in its own?

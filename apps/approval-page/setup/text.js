@@ -106,7 +106,7 @@ function receiptSignature(v) {
   return v;
 }
 
-export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, seq: U64, amount: U64, setup: SETUP, depositSig: receiptSignature, openSig: receiptSignature };
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, depositSig: receiptSignature, openSig: receiptSignature };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).

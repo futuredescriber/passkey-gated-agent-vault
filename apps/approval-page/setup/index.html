@@ -23,8 +23,9 @@
 </section>
 
 <section id="start" hidden>
-  <p>This page creates passkeys, and checks and turns on a vault once its first transfer has opened it (your kit has the link). Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
+  <p>This page creates passkeys, signs wallet-opening proofs, and checks and turns on a vault once it is open (your kit has the link). Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
   <p><a class="button" href="#do=enrol">Create a passkey on this page</a></p>
+  <p><a class="button" href="#do=wallet-open">Sign a wallet-opening proof</a></p>
 </section>
 
 <section id="enrol" hidden>
@@ -59,6 +60,38 @@
       <button id="fund-copy" type="button">Copy deposit address</button>
       <p id="fund-copy-status" role="status"></p>
     </div>
+  </div>
+</section>
+
+<section id="wallet-open" hidden>
+  <h2>Sign a wallet-opening proof</h2>
+  <p>This page signs a passkey proof (message kind 14) for a wallet-mode setup. It does not connect to any wallet or send anything to Solana. Give the resulting <code>proof.json</code> to <code>agent-vault check-opening --proof FILE</code>.</p>
+  <label for="wo-settings">Wallet-mode settings code (<code>vault-settings-v1…</code>)</label>
+  <textarea id="wo-settings" rows="3" maxlength="4096" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+  <label for="wo-wallet">Funding wallet public address (becomes the sole payout wallet)</label>
+  <input id="wo-wallet" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <label for="wo-amount">Funding amount</label>
+  <input id="wo-amount" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <label for="wo-unit">Amount unit</label>
+  <select id="wo-unit">
+    <option value="sol">SOL</option>
+    <option value="lamports">lamports</option>
+  </select>
+  <button id="wo-review-btn" type="button">Review settings</button>
+  <p id="wo-message" role="status"></p>
+  <div id="wo-review" hidden>
+    <h3>Review what your passkey will authorize</h3>
+    <div class="outside"><pre id="wo-values" class="addr"></pre></div>
+    <p class="warn">Compare every character of the funding wallet address, agent key, refund key, caps and token list. Once opened, the funding wallet is the only payout wallet and cannot be changed.</p>
+    <button id="wo-sign" type="button">Sign wallet-opening proof</button>
+  </div>
+  <div id="wo-done" hidden>
+    <h3>Signed proof (<code>proof.json</code>)</h3>
+    <p>Pass this file to <code>agent-vault check-opening --proof proof.json</code> before signing the funding transaction in your wallet.</p>
+    <div class="outside"><pre id="wo-proof" class="addr code"></pre></div>
+    <button id="wo-copy" type="button">Copy proof.json</button>
+    <button id="wo-download" type="button">Download proof.json</button>
+    <p id="wo-copy-status" role="status"></p>
   </div>
 </section>
 

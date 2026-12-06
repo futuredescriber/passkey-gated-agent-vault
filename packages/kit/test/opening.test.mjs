@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { encodeV0Message } from '../src/transaction.js';
 import { buildSetup } from '../src/setup.js';
-import { checkOpening, invitationSetup, prepareTable } from '../src/opening.js';
+import { ALT_COOLDOWN_SLOTS, checkOpening, closeTable, invitationSetup, prepareTable } from '../src/opening.js';
 import { newKey, parseKeyFile } from '../src/keys.js';
 import { tempDir } from './temp.mjs';
 import * as V from '../src/client.js';
@@ -257,4 +257,125 @@ test('the supplied account roles, compute budget and table entries are read from
   bytes[56] ^= 1;
   table.data[0] = b64(bytes);
   await assert.rejects(f.run({ transaction }), /Opening account 1 expected/);
+});
+
+function makeAltAccount({ authority, deactivationSlot = (1n << 64n) - 1n, lamports = 2_000_000, addresses = [] }) {
+  const header = Buffer.alloc(56);
+  header.writeUInt32LE(1, 0);
+  header.writeBigUInt64LE(deactivationSlot, 4);
+  if (authority) {
+    header[21] = 1;
+    header.set(V.addressBytes(authority), 22);
+  }
+  return account('AddressLookupTab1e1111111111111111111111111', V.concat(header, ...addresses.map(V.addressBytes)), lamports);
+}
+
+test('close-table lifecycle: active -> deactivate -> cooling-down -> close -> already-closed', async () => {
+  const agent = parseKeyFile(newKey().text, 'test');
+  const f = fixture(agent.address);
+  const chain = f.chain;
+  const stateDir = tempDir();
+  const s = invitationSetup(f.invitation.settings);
+  const table = f.invitation.lookupTable;
+
+  // Seed persisted tables/ state files to verify cleanup on closure.
+  const stateFile = path.join(stateDir, `${s.network}-${s.vault}-0.json`);
+  const slotFile = path.join(stateDir, `${s.network}-${table}.slot`);
+  fs.writeFileSync(stateFile, JSON.stringify({ table, slot: 100 }), { mode: 0o600 });
+  fs.writeFileSync(slotFile, s.vault, { mode: 0o600 });
+
+  chain.slot = 100;
+  chain.accounts[table] = makeAltAccount({ authority: agent.address, lamports: 1_500_000 });
+  chain.getEpochInfo = () => ({ absoluteSlot: chain.slot, blockHeight: 200 });
+  chain.getSignatureStatuses = () => ({ context: { slot: chain.slot }, value: [null] });
+
+  let sentInstructions = [];
+  chain.sendTransaction = (wire) => {
+    const raw = Buffer.from(wire, 'base64');
+    const sig = V.base58Encode(raw.subarray(1, 65));
+    // Extract the 4-byte ALT discriminant from the end of the single-instruction legacy message.
+    sentInstructions.push(raw.readUInt32LE(raw.length - 4));
+    chain.getSignatureStatuses = () => ({ context: { slot: chain.slot }, value: [{ confirmationStatus: 'finalized', err: null }] });
+    if (sentInstructions.at(-1) === 3) {
+      chain.accounts[table] = makeAltAccount({ authority: agent.address, deactivationSlot: BigInt(chain.slot), lamports: 1_500_000 });
+    } else if (sentInstructions.at(-1) === 4) {
+      delete chain.accounts[table];
+    }
+    return sig;
+  };
+
+  // 1. Active -> DeactivateLookupTable (discriminant 3)
+  const deact = await closeTable({ settings: f.invitation.settings, agent, rpc: chain.rpc, url: 'http://localhost', stateDir, pollMs: 1 });
+  assert.equal(deact.state, 'deactivating');
+  assert.equal(deact.lookupTable, table);
+  assert.equal(deact.cooldownSlots, ALT_COOLDOWN_SLOTS + 1);
+  assert.deepEqual(sentInstructions, [3]);
+  assert.ok(fs.existsSync(stateFile));
+
+  // 2. Cooling down -> no transaction sent, exact remainingSlots reported
+  chain.slot = 100 + 100;
+  const cool = await closeTable({ settings: f.invitation.settings, agent, rpc: chain.rpc, url: 'http://localhost', stateDir, pollMs: 1 });
+  assert.deepEqual(cool, {
+    state: 'cooling-down',
+    lookupTable: table,
+    deactivationSlot: 100,
+    currentSlot: 200,
+    remainingSlots: ALT_COOLDOWN_SLOTS + 1 - 100,
+  });
+  assert.equal(sentInstructions.length, 1);
+
+  // Boundary slot (deactivationSlot + 512) is still cooling down with 1 slot remaining
+  chain.slot = 100 + ALT_COOLDOWN_SLOTS;
+  const boundary = await closeTable({ lookupTable: table, agent, rpc: chain.rpc, url: 'http://localhost', stateDir, pollMs: 1 });
+  assert.equal(boundary.state, 'cooling-down');
+  assert.equal(boundary.remainingSlots, 1);
+
+  // 3. Past cooldown -> CloseLookupTable (discriminant 4), verifies closure, cleans up stateDir
+  chain.slot = 100 + ALT_COOLDOWN_SLOTS + 1;
+  chain.getSignatureStatuses = () => ({ context: { slot: chain.slot }, value: [null] });
+  const closed = await closeTable({ settings: f.invitation.settings, agent, rpc: chain.rpc, url: 'http://localhost', stateDir, pollMs: 1 });
+  assert.equal(closed.state, 'closed');
+  assert.equal(closed.lookupTable, table);
+  assert.equal(closed.recipient, agent.address);
+  assert.equal(closed.reclaimedLamports, '1500000');
+  assert.deepEqual(sentInstructions, [3, 4]);
+  assert.equal(fs.existsSync(stateFile), false);
+  assert.equal(fs.existsSync(slotFile), false);
+  assert.equal(closed.cleanedFiles.length, 2);
+
+  // 4. Already closed -> idempotent, sends no transaction
+  const again = await closeTable({ lookupTable: table, agent, rpc: chain.rpc, url: 'http://localhost', stateDir, pollMs: 1 });
+  assert.deepEqual(again, { state: 'already-closed', lookupTable: table, cleanedFiles: [] });
+  assert.equal(sentInstructions.length, 2);
+});
+
+test('close-table refuses wrong authority, frozen table, and missing table address', async () => {
+  const agent = parseKeyFile(newKey().text, 'test');
+  const other = parseKeyFile(newKey().text, 'other');
+  const f = fixture(agent.address);
+  const table = f.invitation.lookupTable;
+  const stateDir = tempDir();
+
+  f.chain.accounts[table] = makeAltAccount({ authority: other.address });
+  await assert.rejects(
+    closeTable({ lookupTable: table, agent, rpc: f.chain.rpc, url: 'http://localhost', stateDir }),
+    /Lookup table authority expected/,
+  );
+
+  f.chain.accounts[table] = makeAltAccount({ authority: null });
+  await assert.rejects(
+    closeTable({ lookupTable: table, agent, rpc: f.chain.rpc, url: 'http://localhost', stateDir }),
+    /frozen/,
+  );
+
+  await assert.rejects(
+    closeTable({ agent, rpc: f.chain.rpc, url: 'http://localhost', stateDir }),
+    /Pass --invitation FILE or --lookup-table ADDRESS/,
+  );
+
+  await assert.rejects(
+    closeTable({ settings: f.invitation.settings, agent, rpc: f.chain.rpc, url: 'http://localhost', stateDir }),
+    /No lookup table address was provided or found/,
+  );
+  assert.equal(f.chain.count('sendTransaction'), 0);
 });

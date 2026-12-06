@@ -15,6 +15,7 @@ const BUDGET = 'ComputeBudget111111111111111111111111111111';
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 const maxU64 = (1n << 64n) - 1n;
 export const DEFAULT_MAX_NETWORK_FEE = 500_000n;
+export const ALT_COOLDOWN_SLOTS = 512;
 
 export function invitationSetup(settings) {
   if (typeof settings !== 'string') throw new Error(`Expected a settings code, found ${typeof settings}`);
@@ -35,16 +36,147 @@ function fixedAccounts(s) {
     V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM, V.ATA_PROGRAM, s.cyclesRecipient, V.INSTRUCTIONS_SYSVAR];
 }
 
-function readTable(account) {
+function readTableMeta(account) {
   expect('Lookup table owner', TABLE, account?.owner);
   expect('Executable lookup table', false, account.executable);
   const data = Buffer.from(account.data);
   if (data.length < 56 || (data.length - 56) % 32) throw new Error(`Expected a 56-byte table header and whole addresses, found ${data.length} bytes`);
   expect('Lookup table type', 1, data.readUInt32LE());
-  expect('Active table deactivation slot', maxU64, data.readBigUInt64LE(4));
+  const deactivationSlot = data.readBigUInt64LE(4);
+  const lastExtendedSlot = data.readBigUInt64LE(12);
+  const hasAuthority = data[21] === 1;
+  const authority = hasAuthority ? V.toAddress(data.subarray(22, 54)) : null;
   const addresses = [];
   for (let at = 56; at < data.length; at += 32) addresses.push(V.toAddress(data.subarray(at, at + 32)));
-  return addresses;
+  return { deactivationSlot, lastExtendedSlot, hasAuthority, authority, addresses };
+}
+
+function readTable(account) {
+  const meta = readTableMeta(account);
+  expect('Active table deactivation slot', maxU64, meta.deactivationSlot);
+  return meta.addresses;
+}
+
+function findSavedTable(stateDir, network, vault) {
+  if (!stateDir || !fs.existsSync(stateDir)) return undefined;
+  const prefix = `${network}-${vault}-`;
+  const files = fs.readdirSync(stateDir)
+    .filter((f) => f.startsWith(prefix) && f.endsWith('.json'))
+    .sort((a, b) => Number(b.slice(prefix.length, -5)) - Number(a.slice(prefix.length, -5)));
+  for (const file of files) {
+    try {
+      const saved = JSON.parse(readPrivate(path.join(stateDir, file)));
+      if (typeof saved?.table === 'string') return saved.table;
+    } catch { /* ignore unreadable state */ }
+  }
+  return undefined;
+}
+
+function cleanupTableState(stateDir, table, network) {
+  if (!stateDir || !fs.existsSync(stateDir)) return [];
+  const removed = [];
+  for (const name of fs.readdirSync(stateDir).sort()) {
+    const full = path.join(stateDir, name);
+    if (name === `${network}-${table}.slot` || name.endsWith(`-${table}.slot`)) {
+      fs.rmSync(full, { force: true });
+      removed.push(full);
+    } else if (name.endsWith('.json')) {
+      try {
+        const saved = JSON.parse(readPrivate(full));
+        if (saved?.table === table) {
+          fs.rmSync(full, { force: true });
+          removed.push(full);
+        }
+      } catch { /* ignore non-matching files */ }
+    }
+  }
+  return removed;
+}
+
+export async function closeTable({ settings, lookupTable, agent, rpc, url, stateDir = path.join(kitHome(), 'tables'), pollMs }) {
+  if (settings === undefined && lookupTable === undefined) {
+    throw new Error('Pass --invitation FILE or --lookup-table ADDRESS');
+  }
+  let table = lookupTable;
+  let network;
+  if (settings !== undefined) {
+    const s = invitationSetup(settings);
+    requireTestNetwork(s.network, [url]);
+    await checkNetwork(rpc, s.network);
+    expect('Lookup table authority', s.agent, agent.address);
+    network = s.network;
+    if (table !== undefined) {
+      V.addressBytes(table);
+    } else {
+      table = findSavedTable(stateDir, s.network, s.vault);
+      if (!table) throw new Error('No lookup table address was provided or found in the table state directory');
+    }
+  } else {
+    V.addressBytes(table);
+    network = await rpc('getGenesisHash');
+    V.addressBytes(network);
+    requireTestNetwork(network, [url]);
+  }
+  const { accounts: [account], slot } = await getAccounts(rpc, [table]);
+  if (!account) {
+    const cleanedFiles = cleanupTableState(stateDir, table, network);
+    return { state: 'already-closed', lookupTable: table, cleanedFiles };
+  }
+  const meta = readTableMeta(account);
+  if (!meta.hasAuthority) throw new Error('Lookup table is frozen (no authority) and cannot be closed');
+  expect('Lookup table authority', agent.address, meta.authority);
+  const poll = pollMs === undefined ? undefined : { pollMs };
+  if (meta.deactivationSlot === maxU64) {
+    const ix = {
+      programAddress: TABLE,
+      accounts: [
+        { address: table, signer: false, writable: true },
+        { address: agent.address, signer: true, writable: false },
+      ],
+      data: Uint8Array.of(3, 0, 0, 0),
+    };
+    const lifetime = await getBlockhash(rpc);
+    const tx = buildTransaction({ payer: agent, instructions: [ix], ...lifetime });
+    const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight }, poll);
+    if (result.state !== 'finalized') throw new Error(`DeactivateLookupTable transaction ${tx.signature} ${result.state}`);
+    return { state: 'deactivating', lookupTable: table, signature: tx.signature, cooldownSlots: ALT_COOLDOWN_SLOTS + 1 };
+  }
+  const readyAt = meta.deactivationSlot + BigInt(ALT_COOLDOWN_SLOTS) + 1n;
+  if (BigInt(slot) < readyAt) {
+    return {
+      state: 'cooling-down',
+      lookupTable: table,
+      deactivationSlot: Number(meta.deactivationSlot),
+      currentSlot: slot,
+      remainingSlots: Number(readyAt - BigInt(slot)),
+    };
+  }
+  const ix = {
+    programAddress: TABLE,
+    accounts: [
+      { address: table, signer: false, writable: true },
+      { address: agent.address, signer: true, writable: false },
+      { address: agent.address, signer: false, writable: true },
+    ],
+    data: Uint8Array.of(4, 0, 0, 0),
+  };
+  const lifetime = await getBlockhash(rpc);
+  const tx = buildTransaction({ payer: agent, instructions: [ix], ...lifetime });
+  const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight }, poll);
+  if (result.state !== 'finalized') throw new Error(`CloseLookupTable transaction ${tx.signature} ${result.state}`);
+  const final = await rpc('getEpochInfo', [FINALIZED]);
+  if (!isCount(final?.absoluteSlot)) throw new Error('the RPC gave no usable finalized slot');
+  const { accounts: [after] } = await getAccounts(rpc, [table], { minContextSlot: final.absoluteSlot });
+  if (after !== null) throw new Error(`Lookup table ${table} is still present after CloseLookupTable finalized`);
+  const cleanedFiles = cleanupTableState(stateDir, table, network);
+  return {
+    state: 'closed',
+    lookupTable: table,
+    signature: tx.signature,
+    recipient: agent.address,
+    reclaimedLamports: String(account.lamports),
+    cleanedFiles,
+  };
 }
 
 export async function prepareTable({ settings, lookupTable, agent, rpc, url, stateDir = path.join(kitHome(), 'tables') }) {

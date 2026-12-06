@@ -102,10 +102,10 @@ back to a test key.
   default. A default, an empty answer, other text, a closed prompt or a
   missing terminal does not count.
 - **`links`** shows where to make a passkey. Once the vault is open and every
-  check passes, it also gives a link for the setup page. While the vault is
+  check passes, it also gives a link for the setup page. While a receipt-opened vault is
   `opened`, that is `confirm`, where your passkey can confirm the creator.
-  Once it is `confirmed`, it is `check`, which checks the vault again. The
-  links hold the setup and both receipt signatures. They never hold your RPC
+  Once a vault is `confirmed` (receipt or wallet opening), it is `check`, which checks the vault again. The
+  links hold the setup and receipt signature(s) (`depositSig` and `openSig` for receipt openings; `openSig` only for wallet openings). They never hold your RPC
   URL, program or helper: the page has its own program and helper, and asks
   for an RPC URL. Use a different RPC there, so one RPC cannot mislead both.
 - **`refund-key`** shows the vault's refund key, as a line that you can save
@@ -171,6 +171,8 @@ from the repository root. This labels the test-key binary and permits the checko
 - Use `setup --opening-mode wallet` to save the refund key and produce the invitation settings. Existing setups default to receipt opening.
 - `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the opening accounts and starter mints.
   Add the printed address as `lookupTable` before sending the invitation. An invitation that already names a table reuses it after checking its authority, contents and activation. Keep the agent's table state directory (by default `tables/` in the kit home, configurable with `--state-dir DIR`) and use the same directory for concurrent calls and retries. It saves the setup hash, table address and signed transaction identity before submission. Rerunning resumes the saved attempt or reuses the matching active table. An occupied slot can be retried at the next finalized slot.
+- `close-table (--invitation FILE | --lookup-table ADDRESS) [--state-dir DIR] [--agent-key FILE] [--rpc URL]`
+  deactivates an active setup lookup table (signed by `agent.json`), reports remaining cooldown slots (~513 slots) while deactivating, and closes a cooled-down table to reclaim its rent back to `agent.json` and remove the local `tables/` state files. Rerunning on an already-closed table succeeds idempotently.
 Use the code saved directly from the owner's enrollment page. The invitation and proof may come from another party.
 
 - `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof FILE`

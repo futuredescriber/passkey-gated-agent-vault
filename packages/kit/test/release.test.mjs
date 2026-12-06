@@ -137,5 +137,15 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   commit();
   const normal = run('--helper', address('helper'), '--cycles-recipient', address('recipient'));
   assert.equal(normal.status, 0, normal.stderr);
-  assert.deepEqual([read().bundle, read().dirty, read().programHash], ['release', false, hash('target')]);
+  assert.deepEqual([read().bundle, read().dirty, read().programHash, read().buildContainer], ['release', false, hash('target'), null]);
+  assert.match(run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-image-digest', 'sha256:' + '0'.repeat(64)).stderr, /requires --build-container/);
+  assert.match(run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', 'not-a-digest').stderr, /Expected --build-image-digest/);
+  const withSpec = run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-container', 'programs/vault/Dockerfile.reproducible');
+  assert.equal(withSpec.status, 0, withSpec.stderr);
+  assert.deepEqual(read().buildContainer, { image: 'programs/vault/Dockerfile.reproducible', digest: null });
+  assert.equal(read().note, 'No canisters are deployed.');
+  const fakeDigest = 'sha256:' + '0123456789abcdef'.repeat(4);
+  const withDigest = run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', fakeDigest);
+  assert.equal(withDigest.status, 0, withDigest.stderr);
+  assert.deepEqual(read().buildContainer, { image: 'programs/vault/Dockerfile.reproducible', digest: fakeDigest });
 });

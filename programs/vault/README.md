@@ -210,6 +210,69 @@ Everything installs in user space; no `sudo`, API key or funds are needed.
    (cd test && npm run measure)
    ```
 
+## Reproducible container build and verification
+
+Deployable builds can be produced inside a pinned Linux/amd64 container using
+`Dockerfile.reproducible` and the repository wrapper scripts:
+
+- `programs/vault/Dockerfile.reproducible` pins Rust (`1.100.1`), Agave
+  (`4.4.2`), and Solana platform tools (`v1.57`), sets `TZ=UTC`, `LC_ALL=C`,
+  `SOURCE_DATE_EPOCH=0`, and `RUSTFLAGS` path remapping, copies only
+  `Cargo.toml`, `Cargo.lock`, and `src/`, and runs `cargo-build-sbf -- --locked`
+  without `--features test-keys` or any post-processing/stripping.
+- `scripts/reproducible-build.sh` builds that container for `--platform linux/amd64`,
+  refuses the public TEST helper key and TEST cycles recipient before invoking
+  Docker, extracts the unmodified `vault.so` to
+  `programs/vault/target/reproducible/vault.so`, and writes `build-info.json`
+  with the artifact SHA-256, byte length, and container image digest:
+
+  ```bash
+  scripts/reproducible-build.sh \
+    --helper <HELPER_PUBKEY> \
+    --cycles-recipient <CYCLES_RECIPIENT_PUBKEY>
+  ```
+
+- Record the container spec and digest in a release manifest with
+  `scripts/release-manifest.mjs`:
+
+  ```bash
+  cp programs/vault/target/reproducible/vault.so programs/vault/target/deploy/vault.so
+  node scripts/release-manifest.mjs \
+    --out manifest.json \
+    --network <GENESIS_HASH> \
+    --program-id <PROGRAM_ID> \
+    --upgrade-authority <AUTHORITY_OR_null> \
+    --helper <HELPER_PUBKEY> \
+    --cycles-recipient <CYCLES_RECIPIENT_PUBKEY> \
+    --origin <PASSKEY_ORIGIN> \
+    --build-container "<BUILD_SPEC>" \
+    --build-image-digest "<IMAGE_DIGEST>"
+  ```
+
+- Verify a locally built `.so` (or rebuild from source via `--build`) against a
+  pinned release manifest, and optionally against an on-chain program via
+  `agent-vault verify-release` (or `solana-verify get-program-hash` with
+  `--solana-verify`):
+
+  ```bash
+  scripts/verify-program-build.sh \
+    --manifest manifest.json \
+    --fingerprint <MANIFEST_FINGERPRINT> \
+    --build \
+    --rpc <RPC_URL>
+  ```
+
+**Current verification status:** `Dockerfile.reproducible`,
+`scripts/reproducible-build.sh`, and `scripts/verify-program-build.sh` have been
+syntax-checked and exercised in `--dry-run` / local-artifact verification modes,
+and `scripts/release-manifest.mjs` `--build-container` / `--build-image-digest`
+handling is covered by unit tests in `packages/kit/test/release.test.mjs`. The
+container build itself has **not** yet been run end-to-end in Docker, compared
+for byte-for-byte determinism across independent hosts, or verified against a
+live devnet/mainnet deployment or `solana-verify`. For a public release, also
+pin the `FROM debian:bookworm-slim` line in `Dockerfile.reproducible` to a
+specific `@sha256:<digest>` recorded on the release build host.
+
 ## Opening directly from a wallet
 
 `wallet_open` (29) creates an active vault. The funding wallet signs and the

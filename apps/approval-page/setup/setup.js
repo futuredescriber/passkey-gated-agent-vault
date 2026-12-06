@@ -9,7 +9,7 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
-import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT, NETWORKS, TOKENS } from './config.js';
+import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
 import { encode } from './qr.js';
 import { sol } from './kit/setup-rules.js';
 import { openedVault, readLinkSetup } from './opened.js';
@@ -138,6 +138,134 @@ function bindFundingReview(passkey) {
   });
 }
 
+// ---------------------------------------------------------------- wallet-opening proof
+
+function showWalletOpen(link) {
+  show('wallet-open');
+  try {
+    S.checkOrigin(location.origin);
+  } catch (e) {
+    return stop(e.message, 'error');
+  }
+  let prepared = null;
+  let proofText = '';
+
+  const reset = () => {
+    prepared = null;
+    proofText = '';
+    $('wo-review').hidden = true;
+    $('wo-done').hidden = true;
+    $('wo-values').textContent = '';
+    $('wo-proof').textContent = '';
+    $('wo-message').textContent = '';
+    $('wo-copy-status').textContent = '';
+    $('wo-sign').disabled = false;
+  };
+
+  if (link.setup) {
+    $('wo-settings').value = ['vault-settings-v1', PROGRAM_ID, HELPER, CYCLES_RECIPIENT, V.base64urlEncode(link.setup)].join('.');
+  }
+  if (link.wallet) $('wo-wallet').value = link.wallet;
+  if (link.amount !== undefined) {
+    $('wo-unit').value = 'lamports';
+    $('wo-amount').value = String(link.amount);
+  }
+
+  for (const id of ['wo-settings', 'wo-wallet', 'wo-amount', 'wo-unit']) {
+    $(id).addEventListener('input', reset);
+    $(id).addEventListener('change', reset);
+  }
+
+  function review() {
+    reset();
+    try {
+      const amount = S.parseFundingAmount($('wo-amount').value, $('wo-unit').value);
+      const now = Math.floor(Date.now() / 1000);
+      prepared = S.prepareWalletOpen({
+        settings: $('wo-settings').value,
+        wallet: $('wo-wallet').value,
+        amount,
+        programId: PROGRAM_ID,
+        helper: HELPER,
+        cyclesRecipient: CYCLES_RECIPIENT,
+        deployments: DEPLOYMENTS,
+        origin: location.origin,
+        now,
+      });
+      $('wo-values').textContent = S.walletOpenSummary({
+        ...prepared, now, networks: NETWORKS, tokens: TOKENS,
+      }).join('\n');
+      $('wo-review').hidden = false;
+      setState('review');
+    } catch (err) {
+      $('wo-message').textContent = err.message;
+      setState('ready');
+    }
+  }
+
+  $('wo-review-btn').addEventListener('click', review);
+
+  $('wo-sign').addEventListener('click', () => {
+    const p = prepared;
+    if (!p) return;
+    $('wo-sign').disabled = true;
+    $('wo-message').textContent = 'Waiting for your passkey…';
+    setState('passkey');
+    // Nothing asynchronous between the tap and this call.
+    const asking = navigator.credentials.get({ publicKey: { challenge: p.challenge, userVerification: 'required', timeout: 120_000 } });
+    asking.then(async (cred) => {
+      const proof = await S.buildWalletOpenProof({
+        setup: p.setup,
+        expiresAt: p.expiresAt,
+        authenticatorData: new Uint8Array(cred.response.authenticatorData),
+        clientDataJSON: new Uint8Array(cred.response.clientDataJSON),
+        signatureDer: new Uint8Array(cred.response.signature),
+        origin: location.origin,
+        hostname: location.hostname,
+      });
+      if (prepared !== p) return;
+      proofText = JSON.stringify(proof, null, 2);
+      $('wo-proof').textContent = proofText;
+      $('wo-done').hidden = false;
+      $('wo-message').textContent = 'Passkey proof created. Give proof.json to agent-vault check-opening --proof.';
+      setState('signed');
+    }).catch((err) => {
+      $('wo-sign').disabled = false;
+      $('wo-message').textContent = err?.name === 'NotAllowedError' || err?.name === 'AbortError'
+        ? 'No proof was signed (you cancelled or it timed out).'
+        : (err?.message || 'No proof was signed.');
+      setState('review');
+    });
+  });
+
+  $('wo-copy').addEventListener('click', async () => {
+    if (!proofText) return;
+    try {
+      await navigator.clipboard.writeText(proofText);
+      $('wo-copy-status').textContent = 'proof.json copied.';
+    } catch {
+      window.getSelection()?.selectAllChildren($('wo-proof'));
+      $('wo-copy-status').textContent = 'Use your device’s Copy command on the proof above.';
+    }
+  });
+
+  $('wo-download').addEventListener('click', () => {
+    if (!proofText) return;
+    const blob = new Blob([`${proofText}\n`], { type: 'application/json' });
+    const href = URL.createObjectURL(blob);
+    const a = el('a', { href, download: 'proof.json' });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+    $('wo-copy-status').textContent = 'Downloading proof.json.';
+  });
+
+  if (link.setup && link.wallet && link.amount !== undefined) {
+    review();
+  } else {
+    setState('ready');
+  }
+}
+
 // ---------------------------------------------------------------- start
 
 /** A link without an endpoint: the owner types one, and the page reloads with it. */
@@ -185,6 +313,7 @@ async function main() {
     return setState('ready');
   }
   if (link.action === 'enrol') return showEnrol();
+  if (link.action === 'wallet-open') return showWalletOpen(link);
   const opened = readLinkSetup(link); // before anything is sent anywhere
   if (!link.rpc) return askEndpoint();
   allowOnly(link.rpc);

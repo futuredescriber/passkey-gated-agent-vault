@@ -13,7 +13,7 @@ import { readSetup } from '../../setup/kit/setup-rules.js';
 import { recoverP256 } from '../../setup/recover-key.js';
 import { buildSetup } from '../../../../packages/kit/src/setup.js';
 import { FakeRpc, account, address, signature } from '../../../../packages/kit/test/fake-rpc.mjs';
-import { CODE, KEYS, fixture } from '../../../../packages/kit/test/sample.mjs';
+import { CODE, KEYS, PASSKEY, fixture } from '../../../../packages/kit/test/sample.mjs';
 
 const NETWORK = address('a local network');
 const PROGRAM = address('program');
@@ -24,14 +24,17 @@ const setup = V.base64urlEncode(bytes);
 const receipts = { depositSig: signature('deposit'), openSig: signature('open') };
 const parse = (params) => T.parseLink('', `#${new URLSearchParams(params)}`, S.ACTIONS);
 
-test('links: confirm and check need the setup and both signatures', () => {
+test('links: confirm requires both signatures; check accepts openSig alone for wallet mode or both for receipt mode', () => {
   for (const action of ['confirm', 'check']) {
     const l = parse({ do: action, setup, ...receipts });
     assert.deepEqual([l.action, l.setup, l.depositSig, l.rpc, l.fee], [action, bytes, receipts.depositSig, undefined, null]);
     assert.equal(parse({ do: action, setup, ...receipts, rpc: 'https://rpc.example' }).rpc, 'https://rpc.example');
-    assert.throws(() => parse({ do: action, setup }), /missing "depositSig"/);
     assert.throws(() => parse({ do: action, ...receipts }), /missing "setup"/);
   }
+  assert.throws(() => parse({ do: 'confirm', setup, openSig: receipts.openSig }), /missing "depositSig"/);
+  assert.throws(() => parse({ do: 'check', setup }), /missing "openSig"/);
+  const walletCheck = parse({ do: 'check', setup, openSig: receipts.openSig });
+  assert.deepEqual([walletCheck.action, walletCheck.depositSig, walletCheck.openSig], ['check', undefined, receipts.openSig]);
 });
 
 test('links: a missing, empty or malformed receipt signature or setup is refused', () => {
@@ -75,6 +78,55 @@ test('[page copy] the vault check works on the page\'s own client', async () => 
   const other = await check(vaultData(), { expectedRecipient: KEYS.other });
   assert.equal(other.state, 'stop');
   assert.match(other.reasons.join(), /another cycles recipient/);
+});
+
+test('[page copy] checkVault verifies a wallet-opened vault with openSig alone (no depositSig)', async () => {
+  const walletBytes = buildSetup({
+    openingMode: 'wallet', network: NETWORK, agent: KEYS.agent, refundKey: KEYS.refundKey,
+    helper: KEYS.helper, cyclesRecipient: KEYS.recipient, passkeyCode: CODE,
+  });
+  const s = readSetup({ programId: PROGRAM, helper: KEYS.helper, cyclesRecipient: KEYS.recipient, bytes: walletBytes });
+  const now = 1_800_000_000;
+  const challenge = V.challenge({
+    network: s.config.network, programId: PROGRAM, vault: s.vault,
+    kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt: now,
+    payload: V.payloads.creator({ setupHash: V.setupHash(walletBytes), creator: KEYS.owner }),
+  });
+  const clientDataJSON = V.clientDataJSON({ challenge, origin: PASSKEY.origin });
+  const pre = V.secp256r1Instruction({
+    publicKey: PASSKEY.pubkey, signature: new Uint8Array(64),
+    message: V.concat(PASSKEY.rpIdHash, V.u8(5), new Uint8Array(4), V.sha256(clientDataJSON)),
+  });
+  const ix = V.instructions.walletOpen({
+    ...s, wallet: KEYS.owner, setup: walletBytes, amount: V.X, passkey: PASSKEY,
+    approval: { expiresAt: now, clientDataJSON },
+  });
+  const keys = ix.accounts.map((a) => a.address);
+  const openSig = signature('wallet opening');
+  const tx = {
+    signature: openSig, slot: 105, index: 0, version: 0, succeeded: true, signers: [KEYS.owner],
+    accounts: [...keys, V.SECP256R1_PROGRAM, PROGRAM],
+    instructions: [
+      { program: V.SECP256R1_PROGRAM, accounts: [], data: V.hexEncode(pre.data) },
+      { program: PROGRAM, accounts: keys, data: V.hexEncode(ix.data) },
+    ],
+    innerInstructions: [], balanceBefore: '0', balanceAfter: '1',
+  };
+  const vaultBytes = fixture(s).vaultData({
+    creator: KEYS.owner, confirmed: true,
+    change: (d) => {
+      d.set(V.addressBytes(KEYS.owner), V.OFFSETS.vault.creator);
+      d.set(V.u64(1), V.OFFSETS.vault.actionCounter);
+    },
+  });
+  const res = await checkVault({
+    rpc: new FakeRpc({
+      transactions: [tx], genesis: NETWORK, accounts: { [s.vault]: account(PROGRAM, vaultBytes) },
+    }).rpc,
+    setup: { network: NETWORK, programId: PROGRAM, bytes: walletBytes, openSignature: openSig },
+    expectedHelper: KEYS.helper, expectedRecipient: KEYS.recipient,
+  });
+  assert.deepEqual([res.state, res.creator, res.openSignature, res.depositSignature], ['confirmed', KEYS.owner, openSig, null]);
 });
 
 // ---------------------------------------------------------------- the key behind a passkey signature

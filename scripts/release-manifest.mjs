@@ -20,10 +20,18 @@ const claim = (claim, theorem, test) => ({
 
 try {
   const { values } = parseArgs({ options: { ...Object.fromEntries(flags.map(f => [f, { type: 'string' }])),
+    'build-container': { type: 'string' }, 'build-image-digest': { type: 'string' },
     'local-validator': { type: 'boolean' }, 'allow-dirty': { type: 'boolean' } } });
   for (const f of flags) if (!values[f]) throw new Error(`Expected --${f}, found no value`);
   const local = values['local-validator'];
   if (values['allow-dirty'] && !local) throw new Error('--allow-dirty requires --local-validator');
+  const containerSpec = values['build-container']?.trim();
+  const containerDigest = values['build-image-digest']?.trim();
+  if (values['build-container'] !== undefined && !containerSpec) throw new Error('--build-container must not be empty');
+  if (containerDigest !== undefined && !containerSpec) throw new Error('--build-image-digest requires --build-container');
+  if (containerDigest !== undefined && !/^sha256:[0-9a-f]{64}$/.test(containerDigest))
+    throw new Error('Expected --build-image-digest as sha256:<64 lowercase hex chars>');
+  const buildContainer = containerSpec ? { image: containerSpec, digest: containerDigest ?? null } : null;
   const dirty = Boolean(git('status', '--porcelain', '--untracked-files=all'));
   if (dirty && !values['allow-dirty']) throw new Error('A release needs a clean checkout');
   expect('Passkey origin', checkUrl(values.origin).origin, values.origin);
@@ -65,8 +73,9 @@ try {
       claim('A trade spends its approved input and receives at least its signed minimum.', 'swap_authorized', 'swap'),
       claim('Adding a mint spends nothing.', 'enrollment_no_spend', 'wallet-opening'),
     ],
-    canisterIds: null, moduleHashes: null, controllers: null, buildContainer: null,
+    canisterIds: null, moduleHashes: null, controllers: null, buildContainer,
     note: local ? 'Local validator test-key binary. Page deployment pins may differ from the validator.'
+      : buildContainer ? 'No canisters are deployed.'
       : 'No canisters are deployed. There is no reproducible build container yet.',
   };
   const bytes = canonical(manifest);

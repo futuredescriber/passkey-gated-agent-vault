@@ -136,8 +136,9 @@ Setup page (`<origin>/setup/#…`):
 | `do=` | parameters |
 |---|---|
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
-| `confirm` | `setup` (the setup's bytes, base64url), `depositSig` and `openSig` (transaction signatures), `rpc` and `fee` optional: checks an opened vault, and one passkey tap confirms the wallet that signed the qualifying deposit and turns it on |
-| `check` | the same parameters: checks the vault again, with no passkey. It sends nothing and does not use `fee`, but passes it on in its links |
+| `wallet-open` | `setup`, `wallet`, `amount` all optional: validates wallet-mode `vault-settings-v1` settings, funding wallet address, and funding amount (no wallet connection), signs the kind-14 passkey proof, and outputs `proof.json` for `agent-vault check-opening --proof` |
+| `confirm` | `setup` (the setup's bytes, base64url), `depositSig` and `openSig` (transaction signatures), `rpc` and `fee` optional: receipt-only. Checks an opened vault, and one passkey tap confirms the wallet that signed the qualifying deposit and turns it on |
+| `check` | `setup`, `openSig`, optional `depositSig` (required for receipt openings, omitted for wallet openings), `rpc` and `fee` optional: checks the vault again, with no passkey. It sends nothing and does not use `fee`, but passes it on in its links |
 
 `setup` was the older vaults' link, and is refused.
 

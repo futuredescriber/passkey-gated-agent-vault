@@ -16,7 +16,7 @@ import * as V from '../../vault-client/src/index.js';
 import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
 import { verifyRelease } from '../src/release.js';
-import { checkOpening, prepareTable } from '../src/opening.js';
+import { checkOpening, closeTable, prepareTable } from '../src/opening.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
@@ -34,6 +34,8 @@ const USAGE = `Usage: agent-vault <command> [options]
                 --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]
   prepare-table   use the agent key to create the setup's address table
                 --invitation FILE [--state-dir DIR] [--rpc URL]
+  close-table     deactivate or close a setup's address table to reclaim rent
+                (--invitation FILE | --lookup-table ADDRESS) [--state-dir DIR] [--agent-key FILE] [--rpc URL]
   check-opening   check the release and the exact message the funding wallet signs
                 --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS
                 --amount LAMPORTS --passkey-code CODE --proof FILE [--max-network-fee LAMPORTS] [--transaction BASE64] [--rpc URL]
@@ -716,7 +718,12 @@ async function links(options) {
     const { state } = result;
     const action = { opened: 'confirm', confirmed: 'check' }[state];
     if (s.openingMode === 'wallet') {
-      reason = 'Use status to check this wallet opening. The setup page uses deposit receipts.';
+      if (action === 'check') {
+        made.check = `${origin}/setup/#${new URLSearchParams({ do: 'check', openSig: result.openSignature, setup: V.base64urlEncode(s.bytes) })}`;
+        reason = null;
+      } else {
+        reason = `there is no link for this vault until it is open and every check passes (it is now: ${state})${state === 'waiting' ? `. ${WAIT}` : ''}`;
+      }
     } else if (action) {
       // Never this kit's RPC (it can hold an API key), program or helper. The page has its own.
       made[action] = `${origin}/setup/#${new URLSearchParams({ do: action, depositSig: result.depositSignature, openSig: result.openSignature, setup: V.base64urlEncode(s.bytes) })}`;
@@ -818,10 +825,43 @@ async function tableCommand(options) {
   return { lookupTable, text: r => r.lookupTable };
 }
 
+async function closeTableCommand(options) {
+  const url = required(options, 'rpc');
+  const invitation = options.invitation ? jsonFile(options.invitation) : null;
+  if (invitation?.lookupTable && options['lookup-table'] && invitation.lookupTable !== options['lookup-table']) {
+    throw new Error(`Lookup table flag ${options['lookup-table']} disagrees with invitation lookupTable ${invitation.lookupTable}`);
+  }
+  const agentFile = options['agent-key'] ?? path.join(HOME, 'agent.json');
+  const result = await closeTable({
+    rpc: createRpc(url),
+    url,
+    settings: invitation?.settings,
+    lookupTable: options['lookup-table'] ?? invitation?.lookupTable,
+    agent: readKeyFile(agentFile),
+    stateDir: options['state-dir'],
+  });
+  return {
+    ...result,
+    text: (r) => {
+      if (r.state === 'deactivating') {
+        return `Lookup table ${r.lookupTable} is now deactivating (tx ${r.signature}). Wait ${r.cooldownSlots} slots for cooldown, then run close-table again to close it and reclaim rent.`;
+      }
+      if (r.state === 'cooling-down') {
+        return `Lookup table ${r.lookupTable} is still cooling down (deactivated at slot ${r.deactivationSlot}, current finalized slot ${r.currentSlot}, ${r.remainingSlots} slots remaining). Run close-table again after cooldown.`;
+      }
+      if (r.state === 'closed') {
+        return `Lookup table ${r.lookupTable} closed (tx ${r.signature}). Reclaimed ${sol(BigInt(r.reclaimedLamports))} to ${r.recipient}.`;
+      }
+      return `Lookup table ${r.lookupTable} is already closed.`;
+    },
+  };
+}
+
 const COMMANDS = {
   'verify-release': [releaseCommand, RELEASE_FLAGS],
   'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction']],
   'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir']],
+  'close-table': [closeTableCommand, ['invitation', 'lookup-table', 'state-dir', 'agent-key', 'rpc']],
   'agent-key': [agentKey, []],
   setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'opening-mode', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
   status: [status, ['setup', 'rpc', ...HELPER_FLAGS], [STATED, 'show-address']],

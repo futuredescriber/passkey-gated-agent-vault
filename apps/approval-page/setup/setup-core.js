@@ -1,18 +1,37 @@
-// The setup page's pure functions: its links and enrolment codes.
+// The setup page's pure functions: its links, enrolment codes, and wallet-opening proofs.
 
 import * as V from './vault-client/index.js';
-import { clean, isCanonicalOrigin } from './text.js';
+import { verifyP256 } from './chain.js';
+import { forbiddenCreators, readSetup, signingAddress, sol } from './kit/setup-rules.js';
+import { recoverP256 } from './recover-key.js';
+import { clean, duration, isCanonicalOrigin, utcTime } from './text.js';
 
 /** The setup page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
   enrol: [[], []],
-  // For a vault opened by its first transfer. Without `rpc`, the owner types an endpoint.
+  // For a vault opened by its first transfer (receipt-only). Without `rpc`, the owner types an endpoint.
   confirm: [['setup', 'depositSig', 'openSig'], ['rpc', 'fee']],
-  check: [['setup', 'depositSig', 'openSig'], ['rpc', 'fee']],
+  // Checks an opened vault. Receipt openings require `depositSig`; wallet openings omit it.
+  check: [['setup', 'openSig'], ['depositSig', 'rpc', 'fee']],
+  // Signs a kind-14 passkey proof for a wallet-mode setup (no wallet connection).
+  'wallet-open': [[], ['setup', 'wallet', 'amount']],
 };
 
 /** The link this page had for the older vault type (create a draft, then turn on each of its passkeys). It is refused (text.js `OLDER_VAULT`). */
 export const OLDER_ACTIONS = ['setup'];
+
+export const WALLET_OPEN_TTL_SECS = 600;
+const MAX_U64 = (1n << 64n) - 1n;
+const PROTOTYPE_REFUSED_NETWORKS = [
+  '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
+  '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY',
+];
+
+function bytesToBase64(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+  return btoa(out);
+}
 
 // ---------------------------------------------------------------- enrolment codes
 
@@ -32,4 +51,136 @@ export function parseEnrolmentCode(code) {
   const b = V.base64urlDecode(s.slice(CODE_PREFIX.length));
   if (b.length < 66 || (b[0] !== 2 && b[0] !== 3)) throw new Error('not an enrolment code');
   return { pubkey: b.slice(0, 33), rpIdHash: b.slice(33, 65), origin: checkOrigin(new TextDecoder().decode(b.subarray(65))) };
+}
+
+// ---------------------------------------------------------------- wallet-opening proofs
+
+/** Parses a `vault-settings-v1.<programId>.<helper>.<cyclesRecipient>.<base64url>` code or raw setup bytes. */
+export function parseSettingsCode(input, { programId, helper, cyclesRecipient }) {
+  if (input instanceof Uint8Array) return input;
+  if (typeof input !== 'string' || !input.trim()) throw new Error('Paste a vault-settings-v1 settings code.');
+  const parts = input.trim().split('.');
+  if (parts.length !== 5 || parts[0] !== 'vault-settings-v1'
+      || parts[1] !== programId || parts[2] !== helper || parts[3] !== cyclesRecipient) {
+    throw new Error('Expected settings for this page’s pinned program, helper and cycles recipient.');
+  }
+  const bytes = V.base64urlDecode(parts[4]);
+  if (V.base64urlEncode(bytes) !== parts[4]) throw new Error('Incomplete settings code.');
+  return bytes;
+}
+
+/** Parses a funding amount in SOL (up to 9 decimals) or whole lamports into a BigInt lamport count. */
+export function parseFundingAmount(value, unit = 'sol') {
+  let lamports;
+  if (typeof value === 'bigint') {
+    lamports = value;
+  } else {
+    const s = String(value ?? '').trim();
+    if (!s) throw new Error('Enter a funding amount.');
+    if (unit === 'lamports') {
+      if (!/^[0-9]{1,20}$/.test(s)) throw new Error('Enter a whole number of lamports.');
+      lamports = BigInt(s);
+    } else if (unit === 'sol') {
+      const m = /^([0-9]+)(?:\.([0-9]{1,9}))?$/.exec(s);
+      if (!m) throw new Error('Enter an amount in SOL (up to 9 decimal places).');
+      lamports = BigInt(m[1]) * 1_000_000_000n + BigInt((m[2] ?? '').padEnd(9, '0'));
+    } else {
+      throw new Error('Amount unit must be sol or lamports.');
+    }
+  }
+  if (lamports < V.X || lamports > MAX_U64) {
+    throw new Error(`Funding amount must be at least ${sol(V.X)} (${V.X} lamports) and within u64 range.`);
+  }
+  return lamports;
+}
+
+/** Validates wallet-opening inputs and builds the kind-14 passkey challenge. */
+export function prepareWalletOpen({ settings, wallet, amount, programId, helper, cyclesRecipient, deployments, origin, now }) {
+  const bytes = parseSettingsCode(settings, { programId, helper, cyclesRecipient });
+  const s = readSetup({ programId, helper, cyclesRecipient, bytes });
+  if (s.openingMode !== 'wallet') {
+    throw new Error('These settings use receipt opening, not wallet opening. Use the enrolment tab for receipt openings.');
+  }
+  if (PROTOTYPE_REFUSED_NETWORKS.includes(s.network)) {
+    throw new Error('Wallet openings in this prototype require devnet or a local test network.');
+  }
+  if (s.network !== deployments[programId]) {
+    throw new Error('These settings are for another network than this page.');
+  }
+  if (!V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(origin)))) {
+    throw new Error(`The passkey in these settings belongs to another page address than this one (${origin}).`);
+  }
+  const fundingWallet = typeof wallet === 'string' ? wallet.trim() : '';
+  signingAddress(fundingWallet, 'Funding wallet');
+  if (forbiddenCreators(s).includes(fundingWallet)) {
+    throw new Error('The funding wallet cannot be the agent, refund key, helper, cycles recipient, or a vault address.');
+  }
+  const fundingAmount = parseFundingAmount(amount, 'lamports');
+  const nowSec = Math.floor(now);
+  if (!Number.isSafeInteger(nowSec) || nowSec <= 0) throw new Error('Invalid clock time.');
+  const expiresAt = nowSec + WALLET_OPEN_TTL_SECS;
+  const challenge = V.challenge({
+    network: s.config.network,
+    programId: s.programId,
+    vault: s.vault,
+    kind: V.MESSAGE.walletOpen,
+    actionCounter: 0n,
+    expiresAt,
+    payload: V.payloads.creator({ setupHash: V.setupHash(s.bytes), creator: fundingWallet }),
+  });
+  return { setup: s, wallet: fundingWallet, amount: fundingAmount, expiresAt, challenge };
+}
+
+/** Human-readable review lines for a wallet-opening proof. */
+export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, networks = {}, tokens = {} }) {
+  const [sleeve] = s.config.sleeves;
+  const mintList = sleeve.tokens.map((mint) => (tokens[mint] ? `${tokens[mint].symbol} (${mint})` : mint)).join(', ')
+    || (sleeve.expandable ? 'none yet' : 'none (this vault can never trade)');
+  return [
+    `Funding wallet (sole payout wallet): ${wallet}`,
+    `Funding amount: ${sol(amount)} (${amount} lamports)`,
+    `Proof valid until: ${utcTime(expiresAt, now)} (Unix ${expiresAt})`,
+    `Network: ${networks[s.network] ?? 'Local test network'} (genesis ${s.network})`,
+    `Program: ${s.programId}`,
+    `Vault address: ${s.vault}`,
+    `Agent: ${s.agent}`,
+    `Refund key: ${s.refundKey}`,
+    `Agent fee: ${sol(s.agentFee)}`,
+    `Per trade cap: ${sol(sleeve.perTradeCap)}`,
+    `Per 24 hours cap: ${sol(sleeve.dayCap)}`,
+    `Execution window: ${duration(s.config.executionWindow)}`,
+    `Token list: ${sleeve.expandable ? 'expandable by passkey' : 'fixed permanently'}`,
+    `Starter mints: ${mintList}`,
+  ];
+}
+
+/**
+ * Verifies a WebAuthn assertion against the enrolled passkey slot in `setup`
+ * and formats the `proof.json` object consumed by `agent-vault check-opening --proof`.
+ */
+export async function buildWalletOpenProof({ setup: s, expiresAt, authenticatorData, clientDataJSON, signatureDer, origin, hostname }) {
+  const rpIdHash = V.rpIdHash(hostname);
+  if (!V.equalBytes(authenticatorData.subarray(0, 32), rpIdHash)) {
+    throw new Error('The passkey relying party does not match this page host.');
+  }
+  const signature = V.derToRawLowS(signatureDer);
+  const message = V.concat(authenticatorData, V.sha256(clientDataJSON));
+  const candidates = recoverP256(signature, message)
+    .filter((pubkey) => V.instructions.slotMatches(s.config.passkeys[0], { pubkey, rpIdHash, origin }));
+  let matched = null;
+  for (const pubkey of candidates) {
+    if (await verifyP256(pubkey, signature, message)) {
+      matched = pubkey;
+      break;
+    }
+  }
+  if (!matched) {
+    throw new Error('This passkey is not enrolled in these settings for this page address.');
+  }
+  const precompile = V.secp256r1Instruction({ publicKey: matched, signature, message });
+  return {
+    expiresAt,
+    clientDataJSON: new TextDecoder().decode(clientDataJSON),
+    secp256r1: bytesToBase64(precompile.data),
+  };
 }

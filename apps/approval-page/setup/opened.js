@@ -46,11 +46,24 @@ export function readLinkSetup(link) {
   let s;
   try {
     s = readSetup({ programId: PROGRAM_ID, helper: HELPER, cyclesRecipient: CYCLES_RECIPIENT, bytes: link.setup });
-    if (s.openingMode !== 'receipt') throw new Error('This page requires receipt-opening settings.');
+    if (link.action === 'confirm' && s.openingMode !== 'receipt') {
+      throw new Error('Confirm links require receipt-opening settings.');
+    }
+    if (!link.action && s.openingMode !== 'receipt') {
+      throw new Error('This check requires receipt-opening settings. For wallet-opening settings, use Sign a wallet-opening proof.');
+    }
   } catch (e) {
     // The kit's own words, too long for `clean`. The end says what to do if money may have been sent.
     if (e instanceof OlderSetup) throw new Stop(`The setup in this link cannot be used: ${e.message}.`, 'bad-link');
     throw new Stop(`The setup in this link cannot be used (${T.clean(e.message)}). Refusing it.`, 'bad-link');
+  }
+  if (link.action === 'check') {
+    if (s.openingMode === 'receipt' && !link.depositSig) {
+      throw new Stop('The link is missing "depositSig".', 'bad-link');
+    }
+    if (s.openingMode === 'wallet' && link.depositSig) {
+      throw new Stop('A wallet-opening check link does not use "depositSig". Refusing it.', 'bad-link');
+    }
   }
   if (s.network !== DEPLOYMENTS[PROGRAM_ID]) throw new Stop('The setup in this link is for another network than this page. Refusing it.', 'wrong-network');
   if (!V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(location.origin)))) {
@@ -108,8 +121,8 @@ const settingLines = (s, v) => {
   ];
 };
 
-const warningLines = (r) => [
-  ...(['opened', 'confirmed'].includes(r.state) ? ['Policy 1 checks one deposit receipt. Other senders are not scanned. If smaller transfers together reach 0.06 SOL before a qualifying deposit, the funds are stranded.'] : []),
+const warningLines = (r, s) => [
+  ...(s.openingMode === 'receipt' && ['opened', 'confirmed'].includes(r.state) ? ['Policy 1 checks one deposit receipt. Other senders are not scanned. If smaller transfers together reach 0.06 SOL before a qualifying deposit, the funds are stranded.'] : []),
   ...r.reasons.map(asSentence),
 ];
 
@@ -151,7 +164,7 @@ function turnOn({ rpc, feeKey }, s, check, result) {
     load,
     choose: (_, rerender, update) => {
       // Warnings come before the button. They cannot go out of date: if they change, `load` stops.
-      const warnings = warningLines(result);
+      const warnings = warningLines(result, s);
       $('choose').hidden = !warnings.length;
       if (warnings.length) $('choose').replaceChildren(el('ul', { id: 'sender-warnings', class: 'warnings' }, ...warnings.map((w) => li(w))));
       setInterval(update, 1000); // the button turns off when what was read gets old
@@ -206,11 +219,11 @@ async function showCheck({ link, rpc }, s, r) {
     el('h2', {}, 'Vault check'),
     el('p', { class: 'result', 'data-result': color === 'ok' && r.reasons.length ? 'wait' : color }, meaning),
     // The reasons are about the finalized vault, so they may no longer apply while a change is not final.
-    ...list('check-reasons', warningLines(changing ? { ...r, reasons: [] } : r), { class: 'warnings' }),
+    ...list('check-reasons', warningLines(changing ? { ...r, reasons: [] } : r, s), { class: 'warnings' }),
   ];
   if (matches && !changing) {
     parts.push(
-      el('h3', {}, state === 'opened' ? QUESTION : 'The wallet that sent the qualifying deposit'), el('p', { id: 'check-creator', class: 'addr big' }, r.creator),
+      el('h3', {}, state === 'opened' ? QUESTION : s.openingMode === 'wallet' ? 'Funding and payout wallet' : 'The wallet that sent the qualifying deposit'), el('p', { id: 'check-creator', class: 'addr big' }, r.creator),
       ...({
         opened: [el('p', { class: 'warn' }, T.WRONG_WALLET)],
         confirmed: [el('p', { class: 'warn' }, T.NOT_YOURS), el('p', {}, T.SEE_REFUND_KEY)],
