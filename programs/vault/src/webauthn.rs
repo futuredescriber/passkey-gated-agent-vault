@@ -80,6 +80,17 @@ pub fn check_signed_message(
 const REFUSED_IN_TAIL: [&[u8]; 5] =
     [b"\"type\"", b"\"challenge\"", b"\"origin\"", b"\"crossOrigin\"", b"\"topOrigin\""];
 
+const GET_PREFIX: &[u8] = br#"{"type":"webauthn.get","challenge":""#;
+const ORIGIN_FIELD: &[u8] = br#"","origin":""#;
+
+/// Read the origin at its fixed position. check_client_data verifies the assertion.
+pub fn client_origin(data: &[u8]) -> Result<&[u8], VaultError> {
+    let origin = data.strip_prefix(GET_PREFIX).and_then(|s| s.get(43..))
+        .and_then(|s| s.strip_prefix(ORIGIN_FIELD)).ok_or(VaultError::ClientDataRejected)?;
+    let end = origin.iter().position(|&b| b == b'"').ok_or(VaultError::ClientDataRejected)?;
+    Ok(&origin[..end])
+}
+
 /// Checks clientDataJSON against the fixed serialisation of WebAuthn Level 3
 /// (section 5.8.1.1, verified as allowed by 5.8.1.2), byte for byte:
 ///
@@ -94,9 +105,9 @@ pub fn check_client_data(client_data: &[u8], challenge: &[u8; 32], origin: &[u8]
     let challenge_b64 = base64url_32(challenge);
     let mut rest = client_data;
     for part in [
-        b"{\"type\":\"webauthn.get\",\"challenge\":\"".as_slice(),
+        GET_PREFIX,
         &challenge_b64,
-        b"\",\"origin\":\"",
+        ORIGIN_FIELD,
         origin,
         b"\"",
     ] {

@@ -11,7 +11,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { SYSVAR_SLOT_HASHES_ADDRESS } from '@solana/sysvars';
 import * as kit from '@solana/kit';
-import { walletProof } from '../wallet-opening.mjs';
+import { budget, chrome, PAGE_ORIGIN, walletProof } from '../wallet-opening.mjs';
 import * as H from '../harness.mjs';
 import { RpcEnv, keyFile, rpcCall, sleep } from '../rpc-env.mjs';
 import { OLD } from '../removed.mjs';
@@ -70,9 +70,10 @@ test('[validator] an opened vault: propose, approve with a passkey, swap, withdr
 });
 
 test('[validator] wallet opening uses a warmed lookup table and funds the confirmed vault in one packet', async () => {
-  const tokens = await Promise.all(Array.from({ length: 5 }, async () => (await env.keypair(0)).address));
-  const ctx = await H.newSetup(env, { tokens });
-  const [precompile, opening] = walletProof(ctx);
+  const tokens = [];
+  for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
+  const ctx = await H.newSetup(env, { tokens, passkey: H.newPasskey(PAGE_ORIGIN) });
+  const [precompile, opening] = walletProof(ctx, { assertion: chrome });
   const program = 'AddressLookupTab1e1111111111111111111111111';
   const addresses = opening.accounts.filter(a => !a.signer).map(a => a.address);
   const hashes = env.account(SYSVAR_SLOT_HASHES_ADDRESS).data;
@@ -91,16 +92,16 @@ test('[validator] wallet opening uses a warmed lookup table and funds the confir
   assert.deepEqual(new Uint8Array(data.subarray(56)), V.concat(...addresses.map(V.addressBytes)));
   const extendedAt = V.readU64(data, 12);
   for (let i = 0; i < 100 && BigInt(env.rpc('getSlot', [{ commitment: 'confirmed' }])) <= extendedAt; i++) await sleep(100);
-  const tx = V.walletOpenTransaction(kit, { precompile, opening, tables: { [table]: addresses }, lifetime: await env.lifetime() });
+  const tx = V.walletOpenTransaction(kit, { precompile, opening, budget, tables: { [table]: addresses }, lifetime: await env.lifetime() });
   const signed = await kit.signTransaction([ctx.creator.keyPair], tx);
   const bytes = kit.getTransactionEncoder().encode(signed).length;
   const result = await env.submit(signed, bytes);
   assert.equal(result.err, null, result.logs.join('\n'));
-  assert.equal(bytes, 1230);
+  assert.equal(bytes, 1107);
   const v = env.vault(ctx.vault);
   assert.deepEqual([v.active, v.creatorConfirmed, v.destinations, v.sleeves[0].tokens], [true, true, [ctx.creator.address], tokens]);
   assert.equal(env.balance(ctx.wsol), V.X - env.rent(V.VAULT_LEN) - env.rent(165) - ctx.agentFee - V.CYCLES_CONTRIBUTION);
-  console.log(`  wallet_open (5 starters, v0): ${bytes} bytes, ${result.cu} CU`);
+  console.log(`  wallet_open (8 starters, v0): ${bytes} bytes, ${result.cu} CU`);
 });
 
 test('[validator] the kit checks the release and opening, and closing pays the wallet that signed its message', async t => {
@@ -114,7 +115,9 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const agent = cli('agent-key').publicKey;
   await env.fund(agent, 10_000_000n);
   const network = env.rpc('getGenesisHash');
-  const ctx = await H.newSetup(env, { agent: { address: agent }, settings: { network: V.addressBytes(network) } });
+  const tokens = [];
+  for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
+  const ctx = await H.newSetup(env, { agent: { address: agent }, tokens, settings: { network: V.addressBytes(network) } });
   const authority = (await keyFile(path.join(LOCAL, 'deployer.json'))).address;
   const pin = run('scripts/release-manifest.mjs', ['--out', file('release'), '--program-id', PROGRAM, '--network', network,
     '--upgrade-authority', authority, '--helper', ctx.helper.address, '--cycles-recipient', H.RECIPIENT, '--origin', H.ORIGIN]);
@@ -141,6 +144,7 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const unsigned = { messageBytes, signatures: { [wallet]: null } };
   const supplied = cli(...args, '--transaction', kit.getBase64EncodedWireTransaction(unsigned));
   assert.equal(supplied.unsignedMessage, report.unsignedMessage);
+  assert.deepEqual(supplied.settings.starterTokens, tokens);
   const signed = await kit.signTransaction([ctx.creator.keyPair], unsigned);
   const result = await env.submit(signed, kit.getTransactionEncoder().encode(signed).length);
   assert.equal(result.err, null, result.logs.join('\n'));

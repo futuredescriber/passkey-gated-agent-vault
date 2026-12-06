@@ -30,6 +30,7 @@ structure Deployment where
   committedFloat : Nat
   vaultRent : Nat
   sleeveToken : Address → Address
+  supportedMint : Address → Bool  -- result of read_mint on the supplied account
 
   distinct : helper ≠ cyclesRecipient
   nonzero : cyclesRecipient ≠ 0
@@ -208,12 +209,16 @@ def Settles (s : State) (p : Proposal) (a : SwapAccounts) (received : Nat) : Pro
     saved.inputBefore = s.tokens p.input a.input + p.amount ∧
     saved.outputBefore + p.minOut ≤ s.tokens p.output a.output + received
 
+def canListMint (d : Deployment) (mint : Address) : Bool :=
+  mint != 0 && mint != d.nativeMint && d.supportedMint mint
+
 def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event → Prop
   | .opening o => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧ openingOK d o
   | .walletOpen o t => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧
-      openingOK d o o.candidate ∧ o.refund = 0 ∧ o.cfg.starterTokens.length ≤ 5 ∧
+      openingOK d o o.candidate ∧ o.refund = 0 ∧
+      (o.cfg.starterTokens.Nodup ∧ o.cfg.starterTokens.all (canListMint d)) ∧
       verify d sig { s with cfg := o.cfg } now 14 t (.confirm o.cfg.hash o.signer)
-  | .enroll mint t => Active s ∧ s.cfg.expandable ∧ mint ≠ 0 ∧ mint ≠ d.nativeMint ∧
+  | .enroll mint t => Active s ∧ s.cfg.expandable ∧ canListMint d mint ∧
       mint ∉ s.listed ∧ s.listed.length < 8 ∧ verify d sig s now 13 t (.addMint mint)
   | .confirm w key t => s.opened ∧ !s.confirmed ∧ !s.locked ∧ s.exitTo = none ∧
       w = s.creator ∧ key = s.cfg.credential ∧ verify d sig s now 11 t (.confirm s.cfg.hash w)

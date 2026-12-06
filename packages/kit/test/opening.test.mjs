@@ -1,24 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
+import crypto from 'node:crypto';
+import { encodeV0Message } from '../src/transaction.js';
 import { buildSetup } from '../src/setup.js';
 import { checkOpening, invitationSetup } from '../src/opening.js';
 import * as V from '../src/client.js';
 import { KEYS, passkeyCode } from './sample.mjs';
 import { FakeRpc, address, account } from './fake-rpc.mjs';
-import { assert_, newPasskey } from '../../../programs/vault/test/harness.mjs';
-
-const kit = createRequire(new URL('../../../programs/vault/test/package.json', import.meta.url))('@solana/kit');
+const tokens = Array.from({ length: 8 }, (_, i) => address('trade mint ' + i));
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 
 function fixture() {
   const chain = new FakeRpc({});
-  const passkey = newPasskey(), wallet = KEYS.owner;
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const origin = 'https://rrkah-fqaaa-aaaaa-aaaaq-cai.icp0.io', wallet = KEYS.owner;
+  const passkey = { origin, rpIdHash: V.rpIdHash(new URL(origin).hostname),
+    pubkey: V.compressP256(publicKey.export({ type: 'spki', format: 'der' })) };
   const manifest = { programId: address('local vault'), network: chain.genesis, helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
     origin: passkey.origin, defaults: { agentFee: 0, perTradeCap: 1, dayCap: 2 } };
   const makeSettings = () => {
     const bytes = buildSetup({ network: manifest.network, agent: KEYS.agent, refundKey: KEYS.refundKey, helper: KEYS.helper,
-      cyclesRecipient: KEYS.recipient, passkeyCode: passkeyCode(passkey), expandable: true, tokens: [address('trade mint')] });
+      cyclesRecipient: KEYS.recipient, passkeyCode: passkeyCode(passkey), expandable: true, tokens });
     return ['vault-settings-v1', manifest.programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(bytes)].join('.');
   };
   const invitation = { settings: makeSettings(), release: 'pin', lookupTable: address('table') };
@@ -26,7 +28,10 @@ function fixture() {
   const expiresAt = chain.time + 300;
   const challenge = V.challenge({ network: s.config.network, programId: s.programId, vault: s.vault, kind: V.MESSAGE.walletOpen,
     expiresAt, actionCounter: 0n, payload: V.payloads.creator({ setupHash: V.sha256(s.bytes), creator: wallet }) });
-  const { clientDataJSON, precompile } = assert_(passkey, challenge);
+  const clientDataJSON = V.clientDataJSON({ challenge, origin });
+  const authenticatorData = V.concat(passkey.rpIdHash, V.u8(5), new Uint8Array(4));
+  const signatureDer = crypto.sign('sha256', V.concat(authenticatorData, V.sha256(clientDataJSON)), privateKey);
+  const precompile = V.assertionInstruction({ publicKey: passkey.pubkey, clientDataJSON, authenticatorData, signatureDer });
   const proof = { expiresAt, clientDataJSON: Buffer.from(clientDataJSON).toString(), secp256r1: b64(precompile.data) };
   const opening = V.instructions.walletOpen({ ...s, wallet, setup: s.bytes, amount: V.X, passkey, approval: { expiresAt, clientDataJSON } });
   const addresses = opening.accounts.slice(1).map(a => a.address);
@@ -37,8 +42,8 @@ function fixture() {
   const lifetime = { blockhash: address('blockhash'), lastValidBlockHeight: 500 };
   chain.getLatestBlockhash = () => ({ value: lifetime });
   chain.getFeeForMessage = () => ({ value: 10000 });
-  const wire = (changes = {}) => kit.getBase64EncodedWireTransaction(V.walletOpenTransaction(kit, {
-    lifetime, tables: { [invitation.lookupTable]: addresses }, precompile, opening, ...changes }));
+  const wire = ({ budget = [], opening: open = opening } = {}) => b64(V.concat(V.u8(1), new Uint8Array(64),
+    encodeV0Message({ payer: wallet, table: invitation.lookupTable, addresses, instructions: [...budget, precompile, open], ...lifetime })));
   const run = (changes = {}) => checkOpening({ rpc: chain.rpc, manifest, fingerprint: 'pin', invitation, proof, wallet, amount: V.X, ...changes });
   return { run, wire, opening, precompile, invitation, makeSettings, chain, wallet, proof };
 }
@@ -52,7 +57,7 @@ test('a supplied transaction returns its exact message and shows each cap above 
   assert.equal(result.settings.payoutWallet, f.wallet);
   assert.equal(result.settings.listMode, 'expandable');
   assert.equal(result.settings.networkFee, '10000');
-  assert.deepEqual(result.settings.starterTokens, [address('trade mint')]);
+  assert.deepEqual(result.settings.starterTokens, tokens);
   assert.equal(result.warnings.length, 3);
   assert.equal(f.chain.count('getLatestBlockhash'), 1);
 });
@@ -85,6 +90,10 @@ test('the supplied account roles, compute budget and table entries are read from
   const transaction = f.wire();
   const table = f.chain.accounts[f.invitation.lookupTable];
   const bytes = Buffer.from(table.data[0], 'base64');
+  bytes[bytes.length - 1] ^= 1;
+  table.data[0] = b64(bytes);
+  await assert.rejects(f.run({ transaction }), /Settings hash expected/);
+  bytes[bytes.length - 1] ^= 1;
   bytes[56] ^= 1;
   table.data[0] = b64(bytes);
   await assert.rejects(f.run({ transaction }), /Opening account 1 expected/);

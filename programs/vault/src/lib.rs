@@ -74,8 +74,8 @@ pub const TAG_WALLET_OPEN: u8 = 29;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
-    // At most 16 accounts per instruction are read; no instruction takes more.
-    pinocchio::program_entrypoint!(crate::process_instruction, 16);
+    // Tag 29 takes up to 19 accounts. Read one more so it can reject extras.
+    pinocchio::program_entrypoint!(crate::process_instruction, 20);
     pinocchio::no_allocator!();
     pinocchio::nostd_panic_handler!();
 }

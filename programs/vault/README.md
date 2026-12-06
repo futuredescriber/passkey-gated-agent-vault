@@ -219,12 +219,13 @@ hash followed by the wallet's 32-byte address. The passkey binds the committed s
 A successful opening consumes the first counter and enrolls the signer as
 the only destination. An existing vault at that address makes opening fail.
 
-Wire data after the tag is `amount:u64 | setup_length:u16 | setup |
-expiry:i64 | passkey:162 bytes | clientDataJSON`. Integers are little-endian.
-The eleven accounts in order are the writable wallet signer, writable vault,
-sleeve, writable wrapped-SOL ATA, native mint, writable agent, System, Token,
-ATA program, writable cycles recipient and instructions sysvar. Funding must
-be at least `X`. Only the two rent shortfalls, agent float and fixed cycles
+After the tag come `amount:u64 | setup_length:u16 | setup without mints |
+expiry:i64 | clientDataJSON`. Integers are little-endian. The setup keeps the mint count.
+Accounts in order are the writable wallet signer, writable vault, sleeve,
+writable wrapped-SOL ATA, native mint, writable agent, System, Token, ATA
+program, writable cycles recipient, instructions sysvar and the read-only
+starter mints in setup order. Funding must be at least `X`.
+Only the two rent shortfalls, agent float and fixed cycles
 contribution are deducted from the chosen amount. The rest is wrapped.
 Previously deposited intake SOL stays at the intake. The network fee is
 separate and still applies to a failed instruction.
@@ -235,16 +236,8 @@ vault, counter zero, `MESSAGE.walletOpen` and `payloads.creator`. Pass the
 browser's precompile instruction, opening, blockhash lifetime, and RPC table
 contents to `walletOpenTransaction(kit, { precompile, opening, lifetime, tables })`.
 It returns the unsigned v0 transaction after measuring its full wire length.
-The caller supplies an existing usable table. For maximum compression a
-single table includes all ten nonsigner account addresses, including this
-vault, sleeve, ATA and agent. A deployment-wide table alone may cover fewer.
-
-Five starter mints fit with the short harness assertion. Browser-added
-fields, a longer origin, extra budget instructions or a partial table can
-reduce that number. The runtime packet limit is 1,232 bytes. The program
-and builder cap this opening at five starters. Expandable vaults can later
-enroll up to eight total. Run `node test/measure-wallet.mjs` from this folder
-for signed legacy and v0 lengths for lists of one through eight.
+Include the ten nonsigner accounts and up to eight starter mints in the table.
+Run `node test/measure-wallet.mjs` for signed sizes.
 
 ## Opening a vault from its first transfer
 

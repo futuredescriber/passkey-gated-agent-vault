@@ -26,6 +26,7 @@ fn real_chromium_assertions_are_accepted() {
     for set in f["sets"].as_array().unwrap() {
         let client_data = set["clientDataJSON"].as_str().unwrap();
         let challenge = challenge_of(client_data);
+        assert_eq!(client_origin(client_data.as_bytes()), Ok(ORIGIN));
         assert!(check_client_data(client_data.as_bytes(), &challenge, ORIGIN), "{}", set["name"]);
         // The signed message: authenticatorData || SHA-256(clientDataJSON).
         let mut message = hex(set["authenticatorData"].as_str().unwrap());
@@ -45,6 +46,7 @@ fn real_chromium_client_data_only_cases() {
         let client_data = case["clientDataJSON"].as_str().unwrap();
         let challenge = challenge_of(client_data);
         let accept = case["accept"].as_bool().unwrap();
+        if accept { assert_eq!(client_origin(client_data.as_bytes()), Ok(ORIGIN)); }
         assert_eq!(check_client_data(client_data.as_bytes(), &challenge, ORIGIN), accept, "{}", case["name"]);
     }
 }

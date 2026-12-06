@@ -282,16 +282,17 @@ test('wallet opening binds the signer, canonical setup and proof, and checks the
   const ix = I.walletOpen(args);
   assert.deepEqual(ix.accounts.filter(a => a.signer), [{ address: CREATOR, signer: true, writable: true }]);
   assert.equal(ix.accounts[1].address, VECTOR.vault);
-  assert.equal(ix.accounts.at(-1).address, V.INSTRUCTIONS_SYSVAR);
-  assert.deepEqual(ix.data, V.concat(V.u8(29), V.u64(V.X), V.u16(setup.length), setup, V.i64(42),
-    I.passkeyWire(PASSKEY), args.approval.clientDataJSON));
+  assert.equal(ix.accounts[10].address, V.INSTRUCTIONS_SYSVAR);
+  assert.deepEqual(ix.accounts.slice(11), [{ address: SLEEVE.tokens[0], signer: false, writable: false }]);
+  const compact = V.concat(setup.slice(0, 270), setup.slice(-40));
+  assert.deepEqual(ix.data, V.concat(V.u8(29), V.u64(V.X), V.u16(compact.length), compact, V.i64(42), args.approval.clientDataJSON));
   assert.throws(() => I.walletOpen({ ...args, amount: V.X - 1n }), /amount/);
   assert.throws(() => I.walletOpen({ ...args, wallet: AGENT }), /wallet/);
   assert.throws(() => I.walletOpen({ ...args, passkey: { ...PASSKEY, origin: 'https://other.example' } }), /passkey/);
-  for (const n of [5, 6, 8]) {
+  for (const n of [5, 6, 8, 9]) {
     const c = config({ sleeves: [{ ...SLEEVE, tokens: Array.from({ length: n }, (_, i) => key(100 + i)) }] });
     const build = () => I.walletOpen({ ...args, setup: I.encodeSetup(parts({ config: c })) });
-    if (n === 5) assert.doesNotThrow(build);
-    else assert.throws(build, /five starter tokens/);
+    if (n <= 8) assert.equal(build().accounts.length, 11 + n);
+    else assert.throws(build, /too many starter tokens/);
   }
 });

@@ -46,10 +46,12 @@ for (const n of [1, V.MAX_TOKENS_PER_SLEEVE]) {
 add(`open (${V.MAX_TOKENS_PER_SLEEVE} listed tokens, durable nonce, compute-unit price)`,
   await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; a compute-unit limit as well would not fit (open.test.mjs)');
 
-for (const count of [1, V.MAX_WALLET_STARTER_TOKENS]) {
+const starterMints = [];
+for (let i = 0; i < V.MAX_TOKENS_PER_SLEEVE; i++) starterMints.push(await env.createMint());
+for (const count of [1, V.MAX_TOKENS_PER_SLEEVE]) {
   let highest;
   for (let i = 0; i < OPENS; i++) {
-    const tokens = await Promise.all(Array.from({ length: count }, async () => (await env.keypair(0)).address));
+    const tokens = starterMints.slice(0, count);
     const result = await sendWalletOpen(await newSetup(env, { tokens }));
     if (result.err) throw new Error(result.logs.join('\n'));
     if (!highest || result.cu > highest.cu) highest = result;

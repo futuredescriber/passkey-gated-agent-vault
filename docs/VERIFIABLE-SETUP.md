@@ -27,17 +27,15 @@ The intended request is "Install the agent vault plugin and set up a vault for m
 
 ## Wallet-funded opening
 
-Tag 29 opens and funds the vault in one transaction. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14). The program rejects any other top-level instruction besides compute budget and the secp256r1 check, and records the signer as the only payout wallet. The receipt path (tags 21 and 24) still works, and serves exchange withdrawals and wallets that can only send ordinary transfers. Both paths derive the same vault from the same settings. The kit and pages do not use tag 29 yet.
+Tag 29 opens and funds the vault in one transaction. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14). The program rejects any other top-level instruction besides compute budget and the secp256r1 check, and records the signer as the only payout wallet. The receipt path (tags 21 and 24) still works, and serves exchange withdrawals and wallets that can only send ordinary transfers. Both paths derive the same vault from the same settings. The kit can check a wallet opening. The pages still use receipts.
 
-Sizes, signed, against the 1,232-byte limit (`node programs/vault/test/measure-wallet.mjs`):
-
-| Starter tokens | Legacy | v0, table of fixed addresses only | v0, table including the setup's addresses |
+| Starter tokens | Short origin | 43-byte canister origin | Canister origin, Chrome extra field and two budget instructions |
 | ---: | ---: | ---: | ---: |
-| 1 | 1,376 | 1,226 | 1,102 |
-| 5 | 1,504 | 1,354 | **1,230** |
-| 8 | 1,600 | 1,450 | 1,326 |
+| 1 | 910 | 932 | 1,093 |
+| 5 | 918 | 940 | 1,101 |
+| 8 | 924 | 946 | 1,107 |
 
-So each setup needs its own table, and at most five starter tokens fit. Expandable vaults can add the rest later with passkey approvals. The measurements use a short test origin. The proof contains the page address, so a full canister address (about 22 bytes longer) probably lowers the limit to four. Measure it with the real origin. Compute-budget instructions and wallets that append their own instructions also use bytes. The client measures the actual transaction before asking the wallet to sign.
+These are signed v0 sizes in bytes with the opening accounts and starter mints in one lookup table. All eight fit under the 1,232-byte limit. Run `node programs/vault/test/measure-wallet.mjs` for every count.
 
 ## The claim
 

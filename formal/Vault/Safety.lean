@@ -208,7 +208,7 @@ theorem enrollment_no_spend (step : Step env s (.enroll m t) z) :
       z.listed = s.listed ++ [m] ∧ z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
       z.slot = s.slot ∧ z.destinations = s.destinations ∧ z.cfg = s.cfg := by
   cases step with | commit now g _ _ _ =>
-    exact ⟨now, g.1, g.2.1, g.2.2.2.2.2.2, rfl, by funext k; simp [after, moves, applyMoves, net],
+    exact ⟨now, g.1, g.2.1, g.2.2.2.2.2, rfl, by funext k; simp [after, moves, applyMoves, net],
       rfl, rfl, rfl, rfl⟩
 
 theorem withdrawal_authorized (r : Reach env hist s) (step : Step env s (.withdraw w owner t) z) :

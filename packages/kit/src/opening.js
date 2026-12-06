@@ -1,15 +1,13 @@
 import crypto from 'node:crypto';
-import { createRequire } from 'node:module';
 import { setTimeout as sleep } from 'node:timers/promises';
 import * as V from './client.js';
 import { expect, hash } from './release.js';
 import { CLOCK, FINALIZED, checkNetwork, getAccounts, lamports, requireTestNetwork } from './rpc.js';
 import { forbiddenCreators, readSetup, signingAddress } from './setup-rules.js';
-import { buildTransaction, getBlockhash, sendBytes } from './transaction.js';
+import { buildTransaction, decodeV0Message, encodeV0Message, getBlockhash, sendBytes } from './transaction.js';
 
 const TABLE = 'AddressLookupTab1e1111111111111111111111111';
 const BUDGET = 'ComputeBudget111111111111111111111111111111';
-const requireCodec = createRequire(new URL('../../../programs/vault/test/package.json', import.meta.url));
 const b64 = bytes => Buffer.from(bytes).toString('base64');
 const maxU64 = (1n << 64n) - 1n;
 
@@ -25,7 +23,7 @@ export function invitationSetup(settings) {
   return readSetup({ programId, helper, cyclesRecipient, bytes });
 }
 
-function tableAddresses(s) {
+function fixedAccounts(s) {
   return [s.vault, s.sleeve, V.associatedTokenAddress(s.sleeve, V.WSOL_MINT), V.WSOL_MINT, s.agent,
     V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM, V.ATA_PROGRAM, s.cyclesRecipient, V.INSTRUCTIONS_SYSVAR];
 }
@@ -53,7 +51,7 @@ export async function prepareTable({ settings, agent, rpc, url }) {
   const [table, bump] = V.findProgramAddress([V.addressBytes(s.agent), V.u64(slot)], TABLE);
   const accounts = [{ address: table, writable: true }, { address: s.agent, signer: true },
     { address: s.agent, signer: true, writable: true }, { address: V.SYSTEM_PROGRAM }];
-  const addresses = tableAddresses(s);
+  const addresses = [...fixedAccounts(s), ...s.config.sleeves[0].tokens];
   const instructions = [V.concat(new Uint8Array(4), V.u64(slot), V.u8(bump)),
     V.concat(Uint8Array.of(2, 0, 0, 0), V.u64(addresses.length), ...addresses.map(V.addressBytes))]
     .map(data => ({ programAddress: TABLE, accounts, data }));
@@ -112,36 +110,30 @@ function checkProof(pre, client, passkey, challenge) {
 }
 
 // Decode the wire message and resolve its indexes before interpreting any vault fields.
-function decode(kit, wire, wallet, table, addresses) {
+function decode(wire, wallet, table, addresses) {
   if (wire.length > V.instructions.MAX_TRANSACTION_BYTES) throw new Error(`Expected at most 1232 bytes, found ${wire.length}`);
   expect('Wallet signatures', 1, wire[0]);
   const message = wire.subarray(65);
-  const codec = kit.getCompiledTransactionMessageCodec();
-  let m;
-  try { m = codec.decode(message); }
-  catch { throw new Error(`Expected a complete Solana message, found ${message.length} unreadable bytes`); }
-  expect('Message version', 0, m.version);
-  expect('Canonical message bytes', hash(message), hash(codec.encode(m)));
+  const m = decodeV0Message(message);
   expect('Fee payer', wallet, m.staticAccounts[0]);
-  expect('Required signers', 1, m.header.numSignerAccounts);
-  expect('Read-only signers', 0, m.header.numReadonlySignerAccounts);
-  expect('Lookup tables', 1, m.addressTableLookups?.length);
-  const [lookup] = m.addressTableLookups;
-  expect('Lookup table', table, lookup.lookupTableAddress);
-  const indexes = [...lookup.writableIndexes, ...lookup.readonlyIndexes];
+  expect('Required signers', 1, m.signers);
+  expect('Read-only signers', 0, m.readonlySigners);
+  expect('Lookup table', table, m.table);
+  const indexes = [...m.writableIndexes, ...m.readonlyIndexes];
   if (!indexes.length) throw new Error('Expected addresses from the lookup table, found none');
   const keys = [...m.staticAccounts, ...indexes.map(i => {
     if (i >= addresses.length) throw new Error(`Expected a table index below ${addresses.length}, found ${i}`);
     return addresses[i];
   })];
-  const readOnlyAt = m.staticAccounts.length - m.header.numReadonlyNonSignerAccounts;
-  const writable = i => i < readOnlyAt || (i >= m.staticAccounts.length && i < m.staticAccounts.length + lookup.writableIndexes.length);
+  const readOnlyAt = m.staticAccounts.length - m.readonly;
+  const writable = i => i < readOnlyAt || (i >= m.staticAccounts.length && i < m.staticAccounts.length + m.writableIndexes.length);
   const used = new Set();
   const instructions = m.instructions.map(ix => {
     const i = ix.programAddressIndex;
     if (i < readOnlyAt || i >= m.staticAccounts.length)
       throw new Error(`Expected a read-only program among the static accounts, found index ${i}`);
-    const indices = ix.accountIndices ?? [];
+    const indices = ix.accountIndices;
+    if (indices.some(j => j >= keys.length)) throw new Error('Opening account index out of range');
     for (const index of [i, ...indices]) used.add(index);
     return { program: keys[i], keys: indices.map(j => keys[j]), writable: indices.map(writable), data: Buffer.from(ix.data ?? []) };
   });
@@ -151,16 +143,12 @@ function decode(kit, wire, wallet, table, addresses) {
 }
 
 export async function checkOpening({ manifest, fingerprint, invitation, wallet, amount, proof, transaction, rpc }) {
-  let kit;
-  try { kit = requireCodec('@solana/kit'); }
-  catch { throw new Error('Expected the Solana codec in the built checkout, found no usable copy. Run npm ci in programs/vault/test'); }
   expect('Invitation release', fingerprint, invitation.release);
   const s = invitationSetup(invitation.settings);
   for (const key of ['programId', 'network', 'helper', 'cyclesRecipient']) expect(key, manifest[key], s[key]);
   signingAddress(wallet, 'Funding wallet');
   if (forbiddenCreators(s).includes(wallet)) throw new Error(`Expected a separate funding wallet, found ${wallet} in the setup`);
   const sleeve = s.config.sleeves[0];
-  if (sleeve.tokens.length > V.MAX_WALLET_STARTER_TOKENS) throw new Error(`Expected at most five starter tokens, found ${sleeve.tokens.length}`);
   if (amount < V.X || amount > maxU64) throw new Error(`Expected ${V.X} to ${maxU64} lamports, found ${amount}`);
   const table = invitation.lookupTable;
   const { accounts: [account, clock], slot } = await getAccounts(rpc, [table, CLOCK]);
@@ -175,11 +163,11 @@ export async function checkOpening({ manifest, fingerprint, invitation, wallet, 
   if (transaction === undefined) {
     const opening = V.instructions.walletOpen({ ...s, wallet, amount, setup: s.bytes, passkey: credential(pre, manifest.origin),
       approval: { expiresAt: proof.expiresAt, clientDataJSON: client } });
-    const tx = V.walletOpenTransaction(kit, { opening, precompile: { programAddress: V.SECP256R1_PROGRAM, accounts: [], data: pre },
-      tables: { [table]: addresses }, lifetime: await getBlockhash(rpc) });
-    transaction = b64(kit.getTransactionEncoder().encode(tx));
+    const instructions = [{ programAddress: V.SECP256R1_PROGRAM, accounts: [], data: pre }, opening];
+    const message = encodeV0Message({ payer: wallet, table, addresses, instructions, ...await getBlockhash(rpc) });
+    transaction = b64(V.concat(V.u8(1), new Uint8Array(64), message));
   }
-  const { message, instructions } = decode(kit, fromBase64('transaction', transaction), wallet, table, addresses);
+  const { message, instructions } = decode(fromBase64('transaction', transaction), wallet, table, addresses);
   const budget = {};
   for (const ix of instructions.filter(ix => ix.program === BUDGET)) {
     expect('Compute budget accounts', 0, ix.keys.length);
@@ -195,24 +183,25 @@ export async function checkOpening({ manifest, fingerprint, invitation, wallet, 
   expect('Passkey accounts', 0, verify.keys.length);
   expect('Instruction before opening', verify.program, instructions[instructions.indexOf(open) - 1]?.program);
   expect('Opening program', s.programId, open.program);
-  expect('Opening accounts', 11, open.keys.length);
-  [wallet, ...tableAddresses(s)].forEach((a, i) => expect('Opening account ' + i, a, open.keys[i]));
+  expect('Opening accounts', 11 + sleeve.tokens.length, open.keys.length);
+  [wallet, ...fixedAccounts(s)].forEach((a, i) => expect('Opening account ' + i, a, open.keys[i]));
   expect('Writable opening accounts', '0,1,3,5,9', open.writable.flatMap((w, i) => w ? [i] : []).join());
   const data = open.data;
   expect('Opening tag', V.TAG.walletOpen, data[0]);
   if (data.length < 11) throw new Error(`Expected the opening amount and settings length, found only ${data.length} bytes`);
   expect('Funding amount', amount, data.readBigUInt64LE(1));
   const end = 11 + data.readUInt16LE(9);
-  expect('Settings length', s.bytes.length, end - 11);
-  expect('Settings hash', hash(s.bytes), hash(data.subarray(11, end)));
+  const mints = open.keys.slice(11);
+  expect('Settings length', s.bytes.length - 32 * mints.length, end - 11);
+  const tail = end - 40; // agent fee and salt
+  const setup = V.concat(data.subarray(11, tail), ...mints.map(V.addressBytes), data.subarray(tail, end));
+  expect('Settings hash', hash(s.bytes), hash(setup));
   if (data.length < end + 8) throw new Error(`Expected eight proof expiry bytes, found ${data.length - end}`);
   expect('Proof expiry', BigInt(proof.expiresAt), data.readBigInt64LE(end));
   expect('Passkey instruction', hash(pre), hash(verify.data));
   const passkey = credential(verify.data, manifest.origin);
-  const wireKey = V.instructions.passkeyWire(passkey);
   expect('Enrolled passkey', true, V.instructions.slotMatches(s.config.passkeys[0], passkey));
-  expect('Opening passkey', hash(wireKey), hash(data.subarray(end + 8, end + 8 + wireKey.length)));
-  const signedClient = data.subarray(end + 8 + wireKey.length);
+  const signedClient = data.subarray(end + 8);
   expect('Client data', hash(client), hash(signedClient));
   const challenge = V.challenge({ network: s.config.network, programId: s.programId, vault: s.vault, kind: V.MESSAGE.walletOpen,
     actionCounter: 0n, expiresAt: proof.expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(s.bytes), creator: wallet }) });

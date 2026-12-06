@@ -29,7 +29,10 @@ fn browser_variations() {
         (false, "uppercase host", format!(r#"{{"type":"webauthn.get","challenge":"{c}","origin":"https://VAULT.example","crossOrigin":false}}"#)),
         (true, "tail value containing the text \"origin\"", format!(r#"{{"type":"webauthn.get","challenge":"{c}","origin":"{o}","crossOrigin":false,"note":"see \"origin\""}}"#)),
     ];
+    let truncated = format!(r#"{{"type":"webauthn.get","challenge":"{c}","origin":"unfinished"#);
+    for bad in ["", "{}", &truncated] { assert!(client_origin(bad.as_bytes()).is_err()); }
     for (expected, name, json) in &cases {
+        if *expected { assert_eq!(client_origin(json.as_bytes()).unwrap(), o.as_bytes(), "{name}"); }
         let got = check_client_data(json.as_bytes(), &ch, o.as_bytes());
         println!("VARIANT {got:>5}  {name}");
         assert_eq!(got, *expected, "{name}");

@@ -301,31 +301,30 @@ fn activate(program_id: &Address, vault_key: &Key, v: &mut Vault, instructions: 
 }
 
 /// Only the current opening, its preceding verification, and budget instructions.
-fn wallet_transaction(instructions: &AccountView) -> ProgramResult {
+fn wallet_transaction(instructions: &AccountView) -> Result<[u8; 33], ProgramError> {
     use pinocchio::sysvars::instructions::{Instructions, INSTRUCTIONS_ID};
     const BUDGET: Address = solana_address::address!("ComputeBudget111111111111111111111111111111");
     require!(instructions.address() == &INSTRUCTIONS_ID, VaultError::WrongProgramAccount);
     let ixs = Instructions::try_from(instructions)?;
     let current = ixs.load_current_index() as usize;
     require!(current > 0, VaultError::BadPrecompile);
+    let pre = ixs.load_instruction_at(current - 1)?;
+    require!(pre.get_program_id().as_array() == &crate::webauthn::SECP256R1_PROGRAM, VaultError::BadPrecompile);
+    let (pubkey, _) = crate::webauthn::parse_precompile(pre.get_instruction_data())?;
     for index in 0..ixs.num_instructions() {
-        if index == current { continue; } // dispatcher already checked stack height and tag
+        if index == current || index + 1 == current { continue; }
         let ix = ixs.load_instruction_at(index)?;
-        if index + 1 == current {
-            require!(ix.get_program_id().as_array() == &crate::webauthn::SECP256R1_PROGRAM, VaultError::BadPrecompile);
-        } else {
-            require!(ix.get_program_id() == &BUDGET, VaultError::InvalidInstruction);
-        }
+        require!(ix.get_program_id() == &BUDGET, VaultError::InvalidInstruction);
     }
-    Ok(())
+    pubkey.try_into().map_err(|_| VaultError::BadPrecompile.into())
 }
 
 /// Wallet (signer), vault, sleeve, wrapped ATA, native mint, agent, System,
-/// Token, ATA program, cycles recipient, instructions sysvar. The wallet
+/// Token, ATA program, cycles recipient, instructions sysvar, starter mints. The wallet
 /// spends exactly amount, including both rent shortfalls.
 pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     use crate::cpi::transfer_sol;
-    let [wallet, vault, sleeve, wsol, mint, agent, system, token, ata, recipient, instructions] = accounts else {
+    let [wallet, vault, sleeve, wsol, mint, agent, system, token, ata, recipient, instructions, starters @ ..] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
     };
     require_signer(wallet)?;
@@ -335,15 +334,40 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     require_key(system, &SYSTEM_PROGRAM)?;
     require_key(token, &TOKEN_PROGRAM)?;
     require_key(ata, ATA_PROGRAM.as_array())?;
-    wallet_transaction(instructions)?;
+    let pubkey = wallet_transaction(instructions)?;
 
     let mut r = Reader::new(data);
     let amount = r.u64()?;
     require!(amount >= X, VaultError::DepositTooSmall);
     let len = r.u16()? as usize;
-    let setup = r.take(len)?;
+    // One passkey slot, no destinations and one sleeve: 270 config bytes before the mints.
+    const PREFIX: usize = 270;
+    require!(len == PREFIX + SETUP_TAIL_LEN, VaultError::BadConfig);
+    let compact = r.take(len)?;
+    require!(starters.len() == compact[PREFIX - 1] as usize, VaultError::WrongAccountCount);
+    require!(starters.len() <= MAX_TOKENS_PER_SLEEVE, VaultError::ListFull);
+    let mut buf = [0; PREFIX + 32 * MAX_TOKENS_PER_SLEEVE + SETUP_TAIL_LEN];
+    let setup = &mut buf[..len + 32 * starters.len()];
+    let mut w = crate::bytes::Writer::new(setup);
+    w.put(&compact[..PREFIX]);
+    for (i, mint) in starters.iter().enumerate() {
+        let address = key(mint);
+        require!(address != [0; 32] && &address != WSOL_MINT.as_array(), VaultError::BadConfig);
+        require!(!starters[..i].iter().any(|m| key(m) == address), VaultError::BadConfig);
+        crate::token::read_mint(mint, &address)?;
+        w.put(&address);
+    }
+    w.put(&compact[PREFIX..]);
+    w.done();
     let (config, agent_fee) = read_setup(setup)?;
-    let (expiry, passkey, client_data) = read_activation(r.rest())?;
+    let expiry = r.i64()?;
+    let client_data = r.rest();
+    let origin = crate::webauthn::client_origin(client_data)?;
+    require!(origin.len() <= MAX_ORIGIN_LEN, VaultError::BadConfig);
+    let host = crate::config::check_origin(origin)?;
+    let mut passkey = Passkey { pubkey, rp_id_hash: hashv(&[host]).to_bytes(), origin_len: origin.len() as u8,
+        origin: [0; MAX_ORIGIN_LEN], proven: 0, enrolled_seq: Default::default() };
+    passkey.origin[..origin.len()].copy_from_slice(origin);
     let hash = hashv(&[setup]).to_bytes();
     let (vault_key, bump) = pda::find_vault_address(program_id, &hash);
     require_key(vault, &vault_key)?;
@@ -358,7 +382,6 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
         let mut bytes = vault.try_borrow_mut()?;
         let v = Vault::from_bytes_mut(&mut bytes)?;
         initialize(program_id, v, vault_key, bump, hash, config, key(wallet), intake, agent, sleeve, key(wallet))?;
-        require!(v.sleeves[0].token_count <= 5, VaultError::ListFull);
         activate(program_id, &vault_key, v, instructions, now()?, crate::message::KIND_WALLET_OPEN, expiry, passkey, client_data)?;
     }
     let ata_before = wsol.lamports();

@@ -651,9 +651,11 @@ const ACTIONS = {
     const ctx = { ...vr, env: w.env, helper: w.helper };
     const amount = w.r.chance(0.2) ? V.X - 1n : V.X;
     const ixs = walletProof(ctx, { amount, check: false });
+    const swapped = w.r.chance(0.2);
+    if (swapped) ixs[1].accounts[11] = ro(w.T22);
     const table = await keyFrom(w.seed, `lookup table ${vr.id}`);
     const tables = await lookupTable(w.env, ixs, table.address);
-    const mustFail = vr.opened ? 'already opened' : vr.badSetup || (amount < V.X ? 'below minimum' : null);
+    const mustFail = vr.opened ? 'already opened' : vr.badSetup || (swapped ? 'different starter mint' : amount < V.X ? 'below minimum' : null);
     // A separate fee payer lets the flow invariant check the exact wallet debit.
     const result = await w.step(vr, 'wallet_open', { ixs, signers: [vr.creator], tables, mustFail,
       open: { walletAmount: amount, agentFee: vr.agentFee } });

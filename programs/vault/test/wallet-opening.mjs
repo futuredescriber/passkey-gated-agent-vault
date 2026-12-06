@@ -1,6 +1,11 @@
 import * as kit from '@solana/kit';
 import { NETWORK, PROGRAM_ID, RECIPIENT, V, assert_ } from './harness.mjs';
 
+export const PAGE_ORIGIN = 'https://rrkah-fqaaa-aaaaa-aaaaq-cai.icp0.io';
+export const chrome = { tail: ',"crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}' };
+export const budget = [V.concat(V.u8(2), V.u64(200_000).slice(0, 4)), V.concat(V.u8(3), V.u64(0))]
+  .map(data => ({ programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [], data }));
+
 export function walletProof(ctx, { signer = ctx.creator, signedWallet = signer.address, network = NETWORK,
   passkey = ctx.passkeys[0], assertion = {}, signedSetup = ctx, amount = V.X, check = true } = {}) {
   const expiresAt = ctx.env.now() + 300;
@@ -27,11 +32,11 @@ export async function lookupTable(env, ixs, tableAddress) {
   return { [address]: addresses };
 }
 
-export async function sendWalletOpen(ctx) {
-  const [precompile, opening] = walletProof(ctx);
+export async function sendWalletOpen(ctx, assertion, budget = []) {
+  const [precompile, opening] = walletProof(ctx, { assertion });
   const tables = await lookupTable(ctx.env, [opening]);
   const lifetime = await ctx.env.lifetime();
-  const tx = V.walletOpenTransaction(kit, { opening, precompile, tables, lifetime });
+  const tx = V.walletOpenTransaction(kit, { opening, precompile, tables, lifetime, budget });
   const signed = await kit.signTransaction([ctx.creator.keyPair], tx);
   return ctx.env.submit(signed, kit.getTransactionEncoder().encode(signed).length);
 }

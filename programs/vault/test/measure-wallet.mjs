@@ -1,36 +1,32 @@
-// Packet-size gate. A single local wallet signs and pays. The lookup table
-// contains every eligible account, including the setup-specific addresses.
+// Signed packet sizes with a per-setup lookup table.
 import * as kit from '@solana/kit';
-import { NETWORK, PROGRAM_ID, RECIPIENT, V, assert_, newPasskey, testHelper, setupOf } from './harness.mjs';
+import { ORIGIN, V, newPasskey, setupOf, testHelper } from './harness.mjs';
+import { budget, chrome, PAGE_ORIGIN, walletProof } from './wallet-opening.mjs';
 
-const I = V.instructions;
-const creator = await kit.generateKeyPairSigner();
-const agent = await kit.generateKeyPairSigner();
-const refundKey = await kit.generateKeyPairSigner();
-const table = (await kit.generateKeyPairSigner()).address;
-const helper = (await testHelper()).address;
-const passkey = newPasskey();
-const expiresAt = 1800000300;
+const [creator, agent, refundKey, table] = await Promise.all(Array.from({ length: 4 }, () => kit.generateKeyPairSigner()));
+const helper = await testHelper();
+const lifetime = { blockhash: table.address, lastValidBlockHeight: 1n };
+const mints = await Promise.all(Array.from({ length: 8 }, async () => (await kit.generateKeyPairSigner()).address));
+console.log('starters  short legacy  short v0  page v0  page v0 + Chrome + two budgets');
 for (let n = 1; n <= 8; n++) {
-  const tokens = await Promise.all(Array.from({ length: n }, async () => (await kit.generateKeyPairSigner()).address));
-  const c = setupOf({ tokens, agent, refundKey, passkey });
-  const payload = V.payloads.creator({ setupHash: V.sha256(c.setup), creator: creator.address });
-  const proof = assert_(passkey, V.challenge({ network: NETWORK, programId: PROGRAM_ID,
-    vault: c.vault, kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt, payload }));
-  const opening = I.walletOpen({ programId: PROGRAM_ID, wallet: creator.address, helper, cyclesRecipient: RECIPIENT,
-    setup: c.setup, amount: V.X, passkey, approval: { expiresAt, clientDataJSON: proof.clientDataJSON } }, { check: false });
-  const accounts = opening.accounts;
   const sizes = [];
-  for (const version of ['legacy', 0]) {
-    let message = kit.pipe(kit.createTransactionMessage({ version }),
-      m => kit.setTransactionMessageFeePayer(creator.address, m),
-      m => Object.freeze({ ...m, lifetimeConstraint: { blockhash: table, lastValidBlockHeight: 1n } }),
-      m => kit.appendTransactionMessageInstructions([proof.precompile, opening].map(V.toKitInstruction), m));
-    if (version === 0) {
-      const compress = kit['compressTransactionMessage' + 'UsingAddressLookupTables'];
-      message = compress(message, { [table]: accounts.filter(a => !a.signer).map(a => a.address) });
+  for (const [origin, version, assertion, budgets] of [
+    [ORIGIN, 'legacy', {}, []], [ORIGIN, 0, {}, []], [PAGE_ORIGIN, 0, {}, []], [PAGE_ORIGIN, 0, chrome, budget],
+  ]) {
+    const setup = setupOf({ tokens: mints.slice(0, n), agent, refundKey, passkey: newPasskey(origin) });
+    const [precompile, opening] = walletProof({ ...setup, creator, helper, env: { now: () => 1800000000 } }, { assertion });
+    let tx;
+    if (version === 'legacy') {
+      const message = kit.pipe(kit.createTransactionMessage({ version }),
+        m => kit.setTransactionMessageFeePayer(creator.address, m),
+        m => Object.freeze({ ...m, lifetimeConstraint: lifetime }),
+        m => kit.appendTransactionMessageInstructions([precompile, opening].map(V.toKitInstruction), m));
+      tx = kit.compileTransaction(message);
+    } else {
+      const tables = { [table.address]: opening.accounts.slice(1).map(a => a.address) };
+      tx = V.walletOpenTransaction(kit, { opening, precompile, tables, lifetime, budget: budgets });
     }
-    const signed = await kit.signTransaction([creator.keyPair], kit.compileTransaction(message));
+    const signed = await kit.signTransaction([creator.keyPair], tx);
     sizes.push(kit.getTransactionEncoder().encode(signed).length);
   }
   console.log(n, ...sizes);

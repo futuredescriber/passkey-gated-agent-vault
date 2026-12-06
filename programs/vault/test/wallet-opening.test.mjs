@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as kit from '@solana/kit';
-import { Env, PROGRAM_ID, RECIPIENT, V, act, approvedSwap, fundSleeve, newPasskey, newSetup,
+import { Env, PROGRAM_ID, RECIPIENT, V, act, approvedSwap, ext, fundSleeve, newPasskey, newSetup,
   passkeyAction, swapIxs, systemTransfer } from './harness.mjs';
-import { lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
+import { budget, chrome, PAGE_ORIGIN, lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
+import { decodeV0Message, encodeV0Message } from '../../../packages/kit/src/transaction.js';
 
 const I = V.instructions;
 const price = { programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [],
@@ -17,7 +18,7 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
   const transfer = systemTransfer(ctx.creator.address, other.address, V.X);
   const regular = walletProof(ctx);
   for (const [label, ixs, signer, error] of [
-    ['origin', walletProof(ctx, { assertion: { origin: 'https://other.example' } }), ctx.creator, 'ClientDataRejected'],
+    ['origin', walletProof(ctx, { assertion: { origin: 'https://other.example' } }), ctx.creator, 'WrongRelyingParty'],
     ['credential', walletProof(ctx, { passkey: newPasskey(), check: false }), ctx.creator, 'WrongPasskey'],
     ['network', walletProof(ctx, { network: V.sha256(V.utf8('another network')) }), ctx.creator, 'ClientDataRejected'],
     ['signer', walletProof(ctx, { signer: other, signedWallet: ctx.creator.address }), other, 'ClientDataRejected'],
@@ -41,6 +42,30 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
     assert.deepEqual(keys.map(k => env.lamports(k)), before, label);
     assert.equal(env.account(ctx.vault), null, label);
     assert.equal(env.account(ctx.wsol), null, label);
+  }
+  const mint = await env.createMint();
+  const unsupported = await env.createMint({ program: V.TOKEN_2022_PROGRAM, extensions: [ext.nonTransferable()] });
+  for (const [tokens, error] of [
+    [[other.address], 'RefusedToken'], [[mint, mint], 'BadConfig'], [[V.SYSTEM_PROGRAM], 'BadConfig'],
+    [[V.WSOL_MINT], 'BadConfig'], [[unsupported], 'RefusedToken'], [[mint], 'WrongProgramAccount'],
+  ]) {
+    const c = await newSetup(env, { tokens });
+    const ixs = walletProof(c);
+    const tables = await lookupTable(env, ixs);
+    if (error === 'WrongProgramAccount') {
+      const table = Object.keys(tables)[0];
+      const account = env.account(table);
+      const data = Uint8Array.from(account.data);
+      data.set(V.addressBytes(await env.createMint()), data.length - 32);
+      env.setAccount(table, { owner: account.programAddress, data });
+    }
+    const balances = () => [c.vault, c.wsol, c.agent.address, c.intake, c.helper.address, RECIPIENT].map(k => env.lamports(k));
+    const before = balances(), walletBefore = env.lamports(c.creator.address);
+    const refused = await env.fails(ixs, [], error, { feePayer: c.creator, tables });
+    assert.ok(!refused.logs.some(line => line.startsWith(`Program ${V.SYSTEM_PROGRAM} invoke`)));
+    assert.deepEqual(balances(), before);
+    assert.equal(walletBefore - env.lamports(c.creator.address), 10_000n);
+    assert.equal(env.account(c.vault), null);
   }
   const tables = await lookupTable(env, regular);
   await env.ok([price, ...regular], [], { feePayer: ctx.creator, tables });
@@ -93,15 +118,40 @@ test('wallet opening, enrollment, approved swap, withdrawal and close pay the fu
   assert.equal(env.lamports(wallet) - sol, held);
 });
 
-test('five-token opening fits with a full table and preflight rejects oversized browser messages', async () => {
+test('eight starter mints fit at the page origin with Chrome fields and budget, and closing pays the wallet', async () => {
   const env = await Env.create();
-  const tokens = await Promise.all(Array.from({ length: 5 }, async () => (await env.keypair(0)).address));
-  const ctx = await newSetup(env, { tokens });
-  const r = await sendWalletOpen(ctx);
+  const tokens = [await env.createMint({ program: V.TOKEN_2022_PROGRAM })];
+  while (tokens.length < 8) tokens.push(await env.createMint());
+  const ctx = await newSetup(env, { tokens, passkey: newPasskey(PAGE_ORIGIN) });
+  assert.equal(PAGE_ORIGIN.length, 43);
+  const r = await sendWalletOpen(ctx, chrome, budget);
   assert.equal(r.err, null, r.logs.join('\n'));
-  assert.equal(r.bytes, 1230);
-  const [precompile, opening] = walletProof(ctx, { assertion: { tail: ',"crossOrigin":false,"extra":true}' } });
+  assert.equal(r.bytes, 1107);
+  assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, tokens);
+  const wallet = ctx.creator.address;
+  await env.ok([I.closeToSource({ programId: PROGRAM_ID, vault: ctx.vault, authority: wallet })], [ctx.creator]);
+  const sweep = destination => I.sweep({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0, mint: V.WSOL_MINT, account: ctx.wsol, destination });
+  await env.fails([sweep(ctx.refundKey.address)], [], 'DestinationNotEnrolled');
+  const before = env.lamports(wallet), payout = env.lamports(ctx.wsol);
+  await env.ok([sweep(wallet)]);
+  assert.equal(env.lamports(wallet) - before, payout);
+
+  const [precompile, opening] = walletProof(ctx, { assertion: chrome });
   const tables = await lookupTable(env, [opening]);
   const lifetime = await env.lifetime();
-  assert.throws(() => V.walletOpenTransaction(kit, { precompile, opening, tables, lifetime }), /limit 1232/);
+  const reference = V.walletOpenTransaction(kit, { budget, precompile, opening, tables, lifetime });
+  const [table, addresses] = Object.entries(tables)[0];
+  const message = encodeV0Message({ payer: wallet, table, addresses, instructions: [...budget, precompile, opening], ...lifetime });
+  assert.deepEqual(message, reference.messageBytes);
+  const decoded = decodeV0Message(message);
+  const keys = [...decoded.staticAccounts, ...[...decoded.writableIndexes, ...decoded.readonlyIndexes].map(i => addresses[i])];
+  const instructions = decoded.instructions.map(ix => ({ programAddress: keys[ix.programAddressIndex], data: ix.data,
+    accounts: ix.accountIndices.map(i => ({ address: keys[i], signer: i < decoded.signers,
+      writable: i < decoded.staticAccounts.length - decoded.readonly ||
+        (i >= decoded.staticAccounts.length && i < decoded.staticAccounts.length + decoded.writableIndexes.length) })) }));
+  assert.deepEqual(encodeV0Message({ payer: keys[0], table: decoded.table, addresses, instructions, blockhash: decoded.blockhash }), message);
+  assert.throws(() => decodeV0Message(message.slice(0, -1)), /Truncated/);
+  assert.throws(() => decodeV0Message(V.concat(message, V.u8(0))), /Trailing/);
+  const [longProof, oversized] = walletProof(ctx, { assertion: { tail: ',"extra":"' + 'a'.repeat(400) + '"}' } });
+  assert.throws(() => V.walletOpenTransaction(kit, { precompile: longProof, opening: oversized, tables, lifetime }), /limit 1232/);
 });
