@@ -126,7 +126,8 @@ pub fn finish_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u
     trade::check_finish(&v, &key(sleeve_in), &key(sleeve_out)).map_err(VaultError::from)?;
     let p = v.proposal;
 
-    let bump = v.sleeves[p.sleeve as usize].bump;
+    // `InvalidInstruction` for a sleeve the vault does not have.
+    let bump = v.sleeve_bump(p.sleeve).map_err(VaultError::from)?;
     let sleeve_key = pda::sleeve_address(program_id, &vault_key, p.sleeve, bump)?;
     let in_program = *sleeve_in.owner().as_array();
     let out_program = *sleeve_out.owner().as_array();
