@@ -6,3 +6,5 @@ import Proofs.Proposal
 import Proofs.LockDown
 import Proofs.Exit
 import Proofs.Sweep
+import Proofs.AddToken
+import Proofs.Record
