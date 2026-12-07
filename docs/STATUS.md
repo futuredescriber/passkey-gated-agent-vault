@@ -13,6 +13,57 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: `wallet_open` (`main`)
+
+Roadmap step 4, done in this sense: each of the 16 instructions' plain-data
+rules is extracted and proven, with the listed assumptions
+([`formal-extracted/README.md`](../formal-extracted/README.md#everything-still-assumed)).
+The wrappers' account handling, transfers and CPIs, the syscalls (SHA-256,
+secp256r1, address derivation), the passkey check and the cast from account
+bytes stay assumed, as does that the other instructions keep the account
+invariants `wallet_open` establishes. Merged to `main` from
+`feat/aeneas-batch6`: `39518a9` moves the rules into `vault-core`
+(`opening.rs`, the setup `Reader` in `bytes.rs`, the syscalls behind a
+`Host` trait); `f3c4bc4` proves them (`read_setup_spec`,
+`apply_starting_config_spec`, `check_setup_shape_spec`, `initialize_spec`,
+`check_creator_spec`, `enrol_starting_passkey_spec`, `activate_spec`,
+`check_precompile_spec`, `is_opening_pair_spec`, `check_sibling_spec`,
+`opening_transaction_allowed`, `wallet_open_refines_model`). No error code
+changed and the error order is the same. `wallet_open_refines_model` proves
+that the account `wallet_open` writes is `Opened`, `Setup`, `OneSleeve` and
+`WellFormed`, which the other refinements assume; that the other
+instructions keep them is not proven. The order of
+`apply_starting_config`'s errors is not stated, only that it never fails and
+what `Ok` leaves.
+
+Recorded on 2026-12-07, x86_64 macOS host, at `f3c4bc4` unless the row says
+otherwise.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked`; `cd programs/vault/core && cargo test --locked` | **38 passed** (program) + **4 passed** (`vault-core`), 0 failed |
+| SBF build | `programs/vault/test/build.sh` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0, macOS host) | **89,688 bytes** (89,904 at `de466a7`, −216). Not rebuilt with `solana-verify` |
+| LiteSVM instruction suite + stateful fuzzer | `npm test --prefix programs/vault/test` | **192 passed**, 0 failed, no test changed |
+| Compute units | `node measure.mjs` in `programs/vault/test`, 4 runs each with the `de466a7` binary and this one, and 120 openings each (1 and 8 listed); `measurements.json` not updated | Fixed part (apart from the 1,500-CU steps of PDA bump searches): `wallet_open` −85 (1 listed) and −267 (8 listed, with and without Chrome and budgets); the other rows the same |
+| Vault client and kit tests | `npm test --prefix packages/vault-client`; `npm test --prefix packages/kit` | **25 passed**; **147 passed**; 0 failed |
+| Approval-page copy & hash check | `node scripts/page.mjs check` in `apps/approval-page` | **Passed** (nothing it copies changed) |
+| Lean 4 formal specification | `cd formal && lake build`, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `formal-extracted/extract.sh --check` | **Generated files match** |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed**, 0 placeholders; all **319** theorems in `Proofs` (generated equation lemmas included) depend only on `[propext, Classical.choice, Quot.sound]`; 192 at `de466a7` |
+| Mutation checks | In `vault-core`, weaken one check, `extract.sh`, `lake build`, restore | Each **failed** as expected: `check_sibling` also accepting secp256r1 → `check_sibling_spec` (`Open.lean:449`); `check_setup_shape` refusing a proposer equal to the recovery key only when it is also the network → `check_setup_shape_spec` (`Open.lean:51`); `check_creator` without the recovery key among the forbidden wallets → `check_creator_spec` (`Open.lean:110`); `apply_starting_config` with the execution window's lower bound 0 instead of 30 → `apply_starting_config_spec` (`OpenSetup.lean:863`, and `:920`, which names the constant no longer extracted). After restoring: `extract.sh --check` matched and `check.sh` passed |
+| One command, image cached (the container's inputs did not change) | `scripts/check-extracted.sh`, on the tree of `f3c4bc4` | **Generated files match**; **Build completed** (3,620 jobs); all 319 theorems' axioms as above. About 2 minutes |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | Working tree **Passed**; `origin/main..HEAD` **Passed** |
+
+Not run for this merge: the local validator suite, the Playwright E2E
+suite, the long property tests, a `solana-verify` build of the changed
+program, the container with a rebuilt image or on a second machine. Not
+proven: the wrappers in `programs/vault/src/ix/` (account reads, address
+derivations, the passkey check, the instructions-sysvar decoding, account
+creation, transfers, CPIs), SHA-256 and secp256r1, that the instructions
+other than `wallet_open` keep `WellFormed`, `Opened`, `OneSleeve` and
+`Setup`, the model's ledgers, and that no 24-hour period exceeds a window's
+cap.
+
 ## Rust-to-Lean extraction: `finish_swap` (`main`)
 
 Roadmap step 4, not done: the rules of 15 of the 16 instructions are now

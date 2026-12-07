@@ -54,12 +54,14 @@ The vault account's layout and the program's rules that need only plain data
 (positions, the payout checks, the rolling window, the sleeve index check,
 and the rules of `withdraw`, `cancel_proposal`, `approve`, `lock_down`,
 `exit`, `close_to_source`, `sweep`, `sweep_sol`, `sweep_stray`, `sweep_in`,
-`add_token`, `record_proposal`, `begin_swap` and `finish_swap`) are in a
-separate crate,
+`add_token`, `record_proposal`, `begin_swap`, `finish_swap` and
+`wallet_open`) are in a separate crate,
 `programs/vault/core`, with no Solana dependencies, so that Charon and
-Aeneas can translate them to Lean (15 of the 16 instructions so far,
-[`formal-extracted`](../formal-extracted/README.md); `wrap_sol`'s only such
-rule is the sleeve index check).
+Aeneas can translate them to Lean (all 16 instructions,
+[`formal-extracted`](../formal-extracted/README.md), with the assumptions
+listed there; `wrap_sol`'s only such rule is the sleeve index check).
+`wallet_open` reaches SHA-256, the passkey check and the sleeve address
+search through a `Host` trait the program implements.
 
 The kit and setup page share exact copies of the same checking code.
 `packages/vault-client` builds instructions and reads vault accounts. The
@@ -301,8 +303,9 @@ code: deploy each incompatible version under a new program ID.
   fingerprint to the deployed program, the page canister, and the Lean proofs
   should be checkable by an outsider at low cost, with what is proven, checked,
   and assumed stated separately. The largest open link is Rust-to-model
-  correspondence; the plan is to extend the Charon/Aeneas extraction to all
-  16 instructions (6 are covered). See the
+  correspondence beyond the plain-data rules: the Charon/Aeneas extraction
+  covers those of all 16 instructions and assumes the wrappers, syscalls and
+  passkey check. See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks 22 model-level theorems
   covering direct wallet opening, mint enrollment, payout beneficiaries, and
