@@ -21,13 +21,19 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 22:0-22:30
+    Source: 'core/src/lib.rs', lines 26:0-26:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
 
+/-- [vault_core::LeI64]
+    Source: 'core/src/lib.rs', lines 39:0-39:30
+    Visibility: public -/
+@[reducible]
+def LeI64 := Array Std.U8 8#usize
+
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 35:0-43:1
+    Source: 'core/src/lib.rs', lines 52:0-60:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -54,6 +60,105 @@ structure position.Position where
   mint : Array Std.U8 32#usize
   held : LeU64
   cost : LeU64
+
+/-- [vault_core::spend_window::Window]
+    Source: 'core/src/spend_window.rs', lines 17:0-22:1
+    Visibility: public -/
+structure spend_window.Window where
+  hour : LeU64
+  spent : Array LeU64 25#usize
+
+/-- [vault_core::state::Passkey]
+    Source: 'core/src/state.rs', lines 46:0-60:1
+    Visibility: public -/
+structure state.Passkey where
+  pubkey : Array Std.U8 33#usize
+  rp_id_hash : Array Std.U8 32#usize
+  origin_len : Std.U8
+  origin : Array Std.U8 96#usize
+  proven : Std.U8
+  enrolled_seq : LeU64
+
+/-- [vault_core::state::Sleeve]
+    Source: 'core/src/state.rs', lines 89:0-109:1
+    Visibility: public -/
+structure state.Sleeve where
+  reserve_mint : Array Std.U8 32#usize
+  per_trade_cap : LeU64
+  day_cap : LeU64
+  window : spend_window.Window
+  sell_window : spend_window.Window
+  strict : Std.U8
+  token_count : Std.U8
+  bump : Std.U8
+  tokens : Array (Array Std.U8 32#usize) 8#usize
+  positions : Array position.Position 8#usize
+
+/-- [vault_core::state::Proposal]
+    Source: 'core/src/state.rs', lines 122:0-143:1
+    Visibility: public -/
+structure state.Proposal where
+  state : Std.U8
+  kind : Std.U8
+  sleeve : Std.U8
+  to_sleeve : Std.U8
+  input_decimals : Std.U8
+  output_decimals : Std.U8
+  seq : LeU64
+  input_mint : Array Std.U8 32#usize
+  output_mint : Array Std.U8 32#usize
+  amount : LeU64
+  min_out : LeU64
+  recorded_at : LeI64
+  approve_by : LeI64
+  approved_at : LeI64
+
+/-- [vault_core::state::SwapState]
+    Source: 'core/src/state.rs', lines 168:0-175:1
+    Visibility: public -/
+structure state.SwapState where
+  «open» : Std.U8
+  input_account : Array Std.U8 32#usize
+  output_account : Array Std.U8 32#usize
+  input_before : LeU64
+  output_before : LeU64
+
+/-- [vault_core::state::Vault]
+    Source: 'core/src/state.rs', lines 178:0-239:1
+    Visibility: public -/
+structure state.Vault where
+  tag : Array Std.U8 8#usize
+  bump : Std.U8
+  locked_down : Std.U8
+  exiting : Std.U8
+  passkey_count : Std.U8
+  destination_count : Std.U8
+  sleeve_count : Std.U8
+  has_recovery : Std.U8
+  active : Std.U8
+  unproven_count : Std.U8
+  unproven : Array (Array Std.U8 32#usize) 1#usize
+  config_hash : Array Std.U8 32#usize
+  creator : Array Std.U8 32#usize
+  network : Array Std.U8 32#usize
+  proposer : Array Std.U8 32#usize
+  executor : Array Std.U8 32#usize
+  recovery : Array Std.U8 32#usize
+  settings_delay : LeI64
+  recovery_delay : LeI64
+  execution_window : LeI64
+  action_counter : LeU64
+  proposal_seq : LeU64
+  exit_destination : Array Std.U8 32#usize
+  passkeys : Array state.Passkey 1#usize
+  destinations : Array (Array Std.U8 32#usize) 1#usize
+  sleeves : Array state.Sleeve 1#usize
+  proposal : state.Proposal
+  swap : state.SwapState
+  reserve_windows : Array spend_window.Window 2#usize
+  opened : Std.U8
+  creator_wallet : Array Std.U8 32#usize
+  creator_confirmed : Std.U8
 
 /-- [vault_core::withdraw::Payout]
     Source: 'core/src/withdraw.rs', lines 18:0-21:1

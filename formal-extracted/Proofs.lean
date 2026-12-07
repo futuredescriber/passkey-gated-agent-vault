@@ -1,0 +1,4 @@
+-- Hand-written proofs about the generated code in `VaultCore/`.
+import Proofs.Basic
+import Proofs.State
+import Proofs.Withdraw

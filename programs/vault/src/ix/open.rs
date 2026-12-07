@@ -26,7 +26,7 @@ use crate::error::VaultError;
 use crate::limits::*;
 use crate::passkey::verify_by;
 use crate::pda::ATA_PROGRAM;
-use crate::state::{load_vault, Passkey, Vault, VAULT_LEN, VAULT_TAG};
+use crate::state::{load_vault, vault_from_bytes_mut, Passkey, Vault, VAULT_LEN, VAULT_TAG};
 use crate::token::{read_sleeve_account, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use crate::{pda, require, Key};
 use pinocchio::{
@@ -283,7 +283,7 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     create_vault_account(wallet, &[], vault, program_id, VAULT_LEN, rent.try_minimum_balance(VAULT_LEN)?, &seeds)?;
     {
         let mut bytes = vault.try_borrow_mut()?;
-        let v = Vault::from_bytes_mut(&mut bytes)?;
+        let v = vault_from_bytes_mut(&mut bytes)?;
         initialize(program_id, v, vault_key, bump, hash, config, key(wallet), intake, agent, sleeve)?;
         activate(program_id, &vault_key, v, instructions, now()?, crate::message::KIND_WALLET_OPEN, expiry, passkey, client_data)?;
     }

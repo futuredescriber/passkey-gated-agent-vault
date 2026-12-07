@@ -9,6 +9,9 @@
 use solana_address::{address, Address};
 
 // ---- sizes of the fixed lists inside a vault account ----
+//
+// The account layout (`vault-core`, `core/src/state.rs`) uses its own copies
+// of these sizes, checked equal here.
 
 /// One of each: a vault's setup names one passkey and one sleeve, and the
 /// opening wallet is its only destination (`ix/open.rs`).
@@ -17,12 +20,18 @@ pub const MAX_DESTINATIONS: usize = 1;
 /// Sleeve 0 is the treasury.
 pub const MAX_SLEEVES: usize = 1;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
-/// Tokens a sleeve can hold bought positions in at the same time. The
-/// position rules in `vault-core` use their own copy, checked equal here.
+/// Tokens a sleeve can hold bought positions in at the same time.
 pub const MAX_POSITIONS_PER_SLEEVE: usize = 8;
-const _: () = assert!(MAX_POSITIONS_PER_SLEEVE == vault_core::position::MAX_POSITIONS);
 /// Longest page address (WebAuthn origin) a passkey can be enrolled for.
 pub const MAX_ORIGIN_LEN: usize = 96;
+const _: () = {
+    use vault_core::state as layout;
+    assert!(MAX_PASSKEYS == layout::MAX_PASSKEYS && MAX_DESTINATIONS == layout::MAX_DESTINATIONS);
+    assert!(MAX_SLEEVES == layout::MAX_SLEEVES && MAX_TOKENS_PER_SLEEVE == layout::MAX_TOKENS_PER_SLEEVE);
+    assert!(MAX_POSITIONS_PER_SLEEVE == layout::MAX_POSITIONS_PER_SLEEVE);
+    assert!(MAX_POSITIONS_PER_SLEEVE == vault_core::position::MAX_POSITIONS);
+    assert!(MAX_ORIGIN_LEN == layout::MAX_ORIGIN_LEN && RESERVE_COUNT == layout::RESERVE_COUNT);
+};
 
 /// The rolling windows count spending in hourly buckets (`window.rs`).
 pub use crate::window::{BUCKETS as WINDOW_BUCKETS, BUCKET_SECS as WINDOW_BUCKET_SECS};

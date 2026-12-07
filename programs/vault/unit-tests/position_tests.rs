@@ -118,7 +118,7 @@ fn a_full_sleeve_writes_nothing_past_its_last_position() {
     assert_eq!(offset_of!(Vault, sleeves) + size_of::<Sleeve>(), proposal, "no gap after the sleeve");
     let mut data = vec![0u8; VAULT_LEN];
     data[proposal..].fill(0xa5);
-    let v = Vault::from_bytes_mut(&mut data).unwrap();
+    let v = vault_from_bytes_mut(&mut data).unwrap();
     v.sleeve_count = 1;
     let s = v.sleeve_mut(0).unwrap();
     for i in 0..MAX_POSITIONS_PER_SLEEVE as u8 {

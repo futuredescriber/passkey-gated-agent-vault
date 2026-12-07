@@ -5,12 +5,16 @@
 //! plain data live here so that Charon and Aeneas can translate them to Lean
 //! (`formal-extracted/`). Pre-release, not audited.
 //!
-//! The pilot covers `withdraw` (tag 7) only: see `withdraw.rs`.
+//! Covered so far: `withdraw` (tag 7, `withdraw.rs`), over the vault
+//! account's layout in `state.rs`.
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod bytes;
 pub mod payout;
 pub mod position;
+pub mod spend_window;
+pub mod state;
 pub mod withdraw;
 
 /// A 32-byte account address as stored in the vault.
@@ -25,6 +29,19 @@ impl LeU64 {
         u64::from_le_bytes(self.0)
     }
     pub fn set(&mut self, v: u64) {
+        self.0 = v.to_le_bytes();
+    }
+}
+
+/// Little-endian i64 stored as bytes.
+#[repr(transparent)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct LeI64(pub [u8; 8]);
+impl LeI64 {
+    pub fn get(&self) -> i64 {
+        i64::from_le_bytes(self.0)
+    }
+    pub fn set(&mut self, v: i64) {
         self.0 = v.to_le_bytes();
     }
 }

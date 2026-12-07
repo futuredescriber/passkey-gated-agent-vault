@@ -32,20 +32,20 @@ def Array.Insts.CoreCmpPartialEqArray {T : Type _} {U : Type _} (N : Std.Usize)
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 21:22-21:29
+    Source: 'core/src/lib.rs', lines 25:22-25:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 24:4-26:5
+    Source: 'core/src/lib.rs', lines 28:4-30:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 27:4-29:5
+    Source: 'core/src/lib.rs', lines 31:4-33:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
@@ -248,6 +248,30 @@ def position.remove
           Unit (core.convert.FromSame Error) residual
       let positions1 := index_mut_back p
       ok (r1, positions1)
+
+/-- [vault_core::state::MAX_DESTINATIONS]
+    Source: 'core/src/state.rs', lines 28:0-28:38
+    Visibility: public -/
+@[global_simps, irreducible] def state.MAX_DESTINATIONS : Std.Usize := 1#usize
+
+/-- [vault_core::state::{vault_core::state::Vault}::destinations]:
+    Source: 'core/src/state.rs', lines 250:4-252:5
+    Visibility: public -/
+def state.Vault.impl.destinations
+  (self : state.Vault) : Result (Slice (Array Std.U8 32#usize)) := do
+  let i ← lift (UScalar.cast .Usize self.destination_count)
+  let i1 ← lift (core.cmp.impls.OrdUsize.min i state.MAX_DESTINATIONS)
+  core.array.Array.index (core.ops.index.IndexSlice
+    (core.slice.index.SliceIndexRangeToUsizeSlice (Array Std.U8 32#usize)))
+    self.destinations { «end» := i1 }
+
+/-- [vault_core::state::{vault_core::state::Vault}::is_destination]:
+    Source: 'core/src/state.rs', lines 256:4-258:5
+    Visibility: public -/
+def state.Vault.is_destination
+  (self : state.Vault) (wallet : Array Std.U8 32#usize) : Result Bool := do
+  let s ← state.Vault.impl.destinations self
+  payout.is_enrolled s wallet
 
 /-- [vault_core::withdraw::withdraw]:
     Source: 'core/src/withdraw.rs', lines 28:0-46:1

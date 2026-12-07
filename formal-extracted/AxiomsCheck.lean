@@ -1,19 +1,30 @@
-import WithdrawPilot
+import Proofs
 import Lean
 
-/-! Fails unless every pilot theorem depends only on Lean's three standard
-axioms: no placeholder, no `Lean.ofReduceBool` from `native_decide`, and no
-axiom standing for an unmodelled Rust function. -/
+/-! Fails unless every theorem in the `Proofs` namespace depends only on
+Lean's three standard axioms: no placeholder, no `Lean.ofReduceBool` from
+`native_decide`, and no axiom standing for an unmodelled Rust function. It
+also fails if any of the main theorems below is missing. -/
 
 open Lean in
 run_cmd do
   let allowed : List Name := [`propext, `Classical.choice, `Quot.sound]
-  let theorems : List Name :=
-    [``WithdrawPilot.withdraw_spec, ``WithdrawPilot.withdraw_ok_iff,
-     ``WithdrawPilot.withdraw_refines_model_guard, ``WithdrawPilot.remove_spec]
-  for t in theorems do
+  let main : List Name :=
+    [``Proofs.withdraw_spec, ``Proofs.withdraw_ok_iff, ``Proofs.withdraw_refines_model_guard,
+     ``Proofs.withdraw_refines_model, ``Proofs.remove_spec,
+     ``Proofs.destinations_spec, ``Proofs.is_destination_spec, ``Proofs.stateOf_links]
+  let env ← getEnv
+  for t in main do
+    unless env.contains t do throwError "Missing theorem {t}"
+  let all := env.constants.fold (init := #[]) fun acc n ci =>
+    match ci with
+    | .thmInfo _ => if (`Proofs).isPrefixOf n && !n.isInternal then acc.push n else acc
+    | _ => acc
+  let all := all.qsort (·.toString < ·.toString)
+  for t in all do
     let used ← collectAxioms t
-    logInfo m!"'{t}' depends on axioms: {used.toList}"
+    if main.contains t then logInfo m!"'{t}' depends on axioms: {used.toList}"
     let unexpected := used.filter fun n => !allowed.contains n
     unless unexpected.isEmpty do
       throwError "Unexpected axioms in {t}: {unexpected}"
+  logInfo m!"All {all.size} theorems in `Proofs` (generated equation lemmas included) depend only on {allowed}"

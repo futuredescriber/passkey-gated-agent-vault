@@ -15,9 +15,13 @@ CHARON_COMMIT="e24d723784bbaf54f33165d3b50ef1fe056de168" # Aeneas's charon-pin
 AENEAS_COMMIT="7d2dc3990a5947c7769da8ef5e16c028fc49b592" # tag nightly-2026.12.06-7d2dc39
 CHARON="${CHARON:-charon}"
 AENEAS="${AENEAS:-aeneas}"
-# The extraction starts from the withdraw rules; Charon translates only what
-# they reach.
-START_FROM="vault_core::withdraw::withdraw"
+# The extraction starts from the rules the program calls; Charon translates
+# only what they reach.
+START_FROM=(
+  vault_core::state::Vault::destinations
+  vault_core::state::Vault::is_destination
+  vault_core::withdraw::withdraw
+)
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 here="$root/formal-extracted"
@@ -40,7 +44,10 @@ esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-(cd "$crate" && "$CHARON" cargo --preset=aeneas --start-from "$START_FROM" \
+start_args=()
+for item in "${START_FROM[@]}"; do start_args+=(--start-from "$item"); done
+
+(cd "$crate" && "$CHARON" cargo --preset=aeneas "${start_args[@]}" \
   --dest-file "$tmp/vault_core.llbc" >"$tmp/charon.log" 2>&1) \
   || { cat "$tmp/charon.log" >&2; die "charon failed"; }
 
