@@ -16,8 +16,6 @@ balances. The model has no positions; `finish` only refuses more there.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-! ## Positions: recording a buy -/
@@ -64,7 +62,7 @@ theorem record_buy_spec (ps : Array position.Position 8#usize) (mint : Bytes32) 
       rw [h1] at hs1
       simp only [core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-        core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+        core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
       right
       refine ⟨i.val, hi, Or.inl hh, fun _ => rfl, fun h _ => ?_⟩
       exfalso; simp only [held, U64.max, U64.numBits, UScalarTy.numBits] at h hs1; omega
@@ -76,7 +74,7 @@ theorem record_buy_spec (ps : Array position.Position 8#usize) (mint : Bytes32) 
         rw [h2] at hs2
         simp only [core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-          core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+          core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
         right
         refine ⟨i.val, hi, Or.inl hh, fun _ => rfl, fun _ h => ?_⟩
         exfalso; simp only [held, cost] at h hne
@@ -103,7 +101,7 @@ theorem record_buy_spec (ps : Array position.Position 8#usize) (mint : Bytes32) 
     | none =>
       simp only [core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-        core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+        core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
       left
       exact ⟨ho, ho1, rfl, rfl⟩
     | some f =>
@@ -138,7 +136,7 @@ theorem record_buy_spec (ps : Array position.Position 8#usize) (mint : Bytes32) 
           simp only [bind_ok, WP.spec_ok, WP.uncurry']
           right
           refine ⟨f.val, hf, Or.inr ⟨ho, hfree⟩, fun h => ?_, fun _ _ => ⟨rfl, ?_, ?_, ?_, ?_⟩⟩
-          · exfalso; simp only [held, cost, hfree0, ↓reduceIte] at h
+          · exfalso; simp only [held, hfree0, ↓reduceIte] at h
             have := units.hBounds; have := c.hBounds; simp only [UScalarTy.numBits] at *; omega
           · simp [Aeneas.Std.Array.set_val_eq, hps1]
           · simp [Aeneas.Std.Array.set_val_eq, held, from_to_le, ha, hd0, hfree0]
@@ -290,7 +288,7 @@ theorem finish_spec (v : state.Vault) (ia oa : U64) (hone : OneSleeve v) :
               | Err e =>
                 simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-                  core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+                  core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
                 exact ⟨ps', hbought, by simp⟩
             · have : b = false := by simp [hb, hbuy]
               subst this

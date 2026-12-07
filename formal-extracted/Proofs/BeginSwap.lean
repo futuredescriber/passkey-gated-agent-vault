@@ -22,8 +22,6 @@ caps, positions or windows; `charge` only refuses more.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-! ## The checks on the vault, the executor and the clock -/
@@ -47,15 +45,15 @@ theorem check_begin_spec (v : state.Vault) (executor : Bytes32) (now : I64) :
   unfold trade.check_begin
   by_cases h1 : v.locked_down = 0#u8 <;> simp only [h1, bne_self_eq_false, bne_iff_ne, ne_eq,
     not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-  by_cases h2 : v.exiting = 0#u8 <;> simp only [h2, bne_self_eq_false, bne_iff_ne, ne_eq,
-    not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h2 : v.exiting = 0#u8 <;> simp only [h2, 
+    not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
   step as ⟨ b, hb ⟩
   by_cases hs : executor = v.executor
   · have : b = false := by simp [hb, hs]
     subst this
     simp only [hs, not_true_eq_false, ↓reduceIte, Bool.false_eq_true]
-    by_cases h4 : v.swap.open = 0#u8 <;> simp only [h4, bne_self_eq_false, bne_iff_ne, ne_eq,
-      not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+    by_cases h4 : v.swap.open = 0#u8 <;> simp only [h4, 
+      not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
     simp only [state.PROPOSAL_APPROVED, state.KIND_SWAP]
     by_cases h5 : v.proposal.state = 2#u8
     · by_cases h6 : v.proposal.kind = 1#u8
@@ -86,7 +84,7 @@ theorem check_begin_spec (v : state.Vault) (executor : Bytes32) (now : I64) :
               (core.num.I64.from_le_bytes v.execution_window).val ∧
               (core.num.I64.from_le_bytes v.proposal.approved_at).val +
               (core.num.I64.from_le_bytes v.execution_window).val ≤ 2^63 - 1) := by omega
-          simp only [hov, not_true_eq_false, ↓reduceIte]
+          simp only [hov]
           simp only [← hdl]
           by_cases hgt : now > dl
           · have : dl.val < now.val := by scalar_tac
@@ -133,7 +131,7 @@ theorem reserve_index_spec (mint : Bytes32) :
           subst this
           have h0' := h0 (by simp)
           simp only [hc] at hm
-          simp only [h0', ↓reduceIte, WP.spec_ok]
+          simp only [h0', ↓reduceIte]
           have hm' : (trade.CEILINGS.val[1]'(by simp)).mint = mint := by simpa using hm
           simp only [hm', ↓reduceIte]
       · rename_i hbf
@@ -318,7 +316,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
           simp only [hnf, not_false_eq_true, ↓reduceIte]
           simp [core.result.Result.Insts.CoreOpsTry.branch,
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-            core.convert.FromSame, hb0]
+            hb0]
           exact ⟨rfl, rfl, rfl⟩
       · have : b1 = false := by
           cases b1
@@ -336,7 +334,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
       | Err e =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-          core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+          core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
         exact ⟨⟨_, hr0, rfl⟩, ⟨back (sleeve0 v), v.reserve_windows, rfl,
           by rw [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩, by simp⟩
       | Ok c =>

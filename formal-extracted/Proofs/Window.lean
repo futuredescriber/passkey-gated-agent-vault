@@ -17,8 +17,6 @@ spec theorems only. That no 24-hour period can exceed the cap is argued in
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-- The total of a window's 25 buckets, as a number. -/
@@ -76,7 +74,7 @@ theorem total_spec (w : spend_window.Window) :
 theorem default_u64 : ∃ d, LeU64.Insts.CoreDefaultDefault.default = ok d ∧ u64 d = 0 := by
   refine ⟨Array.repeat 8#usize 0#u8, ?_, ?_⟩
   · simp [LeU64.Insts.CoreDefaultDefault.default, core.default.DefaultArray.default,
-      core.default.DefaultU8]; rfl
+      ]; rfl
   · rfl
 
 /-- The hour of `now` (`max(now, 0) / 3600`). -/
@@ -333,7 +331,7 @@ theorem try_spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) 
       · rename_i hle
         have htle : tot.val ≤ cap.val := by scalar_tac
         have hfit : Fits w now amount cap := ⟨w1, hw1, by rw [← ho]; omega⟩
-        simp only [LeU64.get, spend_window.BUCKETS, lift, bind_ok]
+        simp only [LeU64.get, spend_window.BUCKETS, bind_ok]
         step as ⟨ i2, hi2 ⟩
         have h25 : (UScalar.cast UScalarTy.U64 25#usize).val = 25 := by simp
         have hslv : (UScalar.cast UScalarTy.Usize i2).val = u64 w1.hour % 25 := by
@@ -360,10 +358,10 @@ theorem try_spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) 
         | some upd =>
           rw [hc2] at hs2
           obtain ⟨-, hupd, -⟩ := hs2
-          simp only [bind_ok]
+          simp only
           step as ⟨ lu1, back, hlu1, hback ⟩
           step as ⟨ lu2, hlu2 ⟩
-          simp only [WP.spec_ok, WP.uncurry', true_iff, forall_const, Bool.true_eq_false,
+          simp only [true_iff, forall_const, Bool.true_eq_false,
             false_implies, and_true]
           have h2 : u64 lu2 = u64 lu + amount.val := by simp only [u64]; rw [hlu2, hupd]
           have hset : (back lu2).val = w1.spent.val.set slot.val lu2 := by

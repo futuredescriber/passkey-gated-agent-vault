@@ -24,8 +24,6 @@ hypothesis exactly in that case.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-! ## The plan: unwrap, transfer, close -/
@@ -122,7 +120,7 @@ theorem check_sweep_sol_spec (v : state.Vault) (wallet : Bytes32) :
     subst hr
     simp [core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-      core.convert.FromSame, h]
+      h]
 
 /-- `take` never fails. `WrongTokenAccount` unless the account is owned by
     `sleeve` and holds `mint`, leaving the positions unchanged; otherwise the
@@ -241,8 +239,8 @@ theorem check_stray_spec (v : state.Vault) (wallet : Bytes32) :
   unfold sweep.check_stray
   by_cases h1 : v.opened = 1#u8 <;> simp only [h1, bne_self_eq_false, Bool.false_eq_true,
     ↓reduceIte, ne_eq, not_true_eq_false, not_false_eq_true, bne_iff_ne, WP.spec_ok]
-  by_cases h2 : v.creator_confirmed = 1#u8 <;> simp only [h2, bne_self_eq_false,
-    Bool.false_eq_true, ↓reduceIte, ne_eq, not_true_eq_false, not_false_eq_true, bne_iff_ne,
+  by_cases h2 : v.creator_confirmed = 1#u8 <;> simp only [h2, 
+    ↓reduceIte, not_true_eq_false, not_false_eq_true, 
     WP.spec_ok]
   step as ⟨ b, hb ⟩
   by_cases hw : wallet = v.creator_wallet <;> simp_all

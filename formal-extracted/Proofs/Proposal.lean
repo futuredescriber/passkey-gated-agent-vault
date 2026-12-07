@@ -16,8 +16,6 @@ cover; this is checked by reading.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-- `!=` on `&[u8; N]` returns whether the arrays differ. -/
@@ -119,12 +117,12 @@ theorem check_approve_spec (v : state.Vault) (now : I64) :
   simp only [state.PROPOSAL_PENDING, LeI64.get, bind_ok, i64]
   by_cases h1 : v.locked_down = 0#u8 <;> simp only [h1, bne_self_eq_false, bne_iff_ne, ne_eq,
     not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-  by_cases h2 : v.active = 1#u8 <;> simp only [h2, bne_self_eq_false, bne_iff_ne, ne_eq,
-    not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, bne_self_eq_false, bne_iff_ne, ne_eq,
-    not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-  by_cases h4 : v.proposal.state = 1#u8 <;> simp only [h4, bne_self_eq_false, bne_iff_ne, ne_eq,
-    not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h2 : v.active = 1#u8 <;> simp only [h2, 
+    not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, 
+    not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h4 : v.proposal.state = 1#u8 <;> simp only [h4, 
+    not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
   by_cases h5 : now > core.num.I64.from_le_bytes v.proposal.approve_by
   · have : now.val > (core.num.I64.from_le_bytes v.proposal.approve_by).val := by scalar_tac
     simp [h5, this]
@@ -168,11 +166,11 @@ theorem approve_refines_model
   subst hr
   by_cases h1 : v.locked_down = 0#u8 <;> simp only [h1, ne_eq, not_true_eq_false, ↓reduceIte,
     not_false_eq_true, reduceCtorEq] at h
-  by_cases h2 : v.active = 1#u8 <;> simp only [h2, ne_eq, not_true_eq_false, ↓reduceIte,
+  by_cases h2 : v.active = 1#u8 <;> simp only [h2, not_true_eq_false, ↓reduceIte,
     not_false_eq_true, reduceCtorEq] at h
-  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, ne_eq, not_true_eq_false, ↓reduceIte,
+  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, not_true_eq_false, ↓reduceIte,
     not_false_eq_true, reduceCtorEq] at h
-  by_cases h4 : v.proposal.state = 1#u8 <;> simp only [h4, ne_eq, not_true_eq_false, ↓reduceIte,
+  by_cases h4 : v.proposal.state = 1#u8 <;> simp only [h4, not_true_eq_false, ↓reduceIte,
     not_false_eq_true, reduceCtorEq] at h
   by_cases h5 : now.val > i64 v.proposal.approve_by <;> simp only [h5, ↓reduceIte,
     reduceCtorEq] at h

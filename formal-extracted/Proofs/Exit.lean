@@ -18,8 +18,6 @@ writability and the empty data, and loads the vault.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-- `Vault::begin_exit` sets `exiting` to 1 and the exit destination, and
@@ -121,18 +119,18 @@ theorem close_to_source_spec (v : state.Vault) (authority : Bytes32) :
   by_cases h1 : v.opened = 1#u8 <;> simp only [h1, bne_self_eq_false, Bool.false_eq_true,
     ↓reduceIte, ne_eq, not_true_eq_false, not_false_eq_true, bne_iff_ne, WP.spec_ok,
     WP.uncurry', and_self]
-  by_cases h2 : v.creator_confirmed = 1#u8 <;> simp only [h2, bne_self_eq_false,
-    Bool.false_eq_true, ↓reduceIte, ne_eq, not_true_eq_false, not_false_eq_true, bne_iff_ne,
+  by_cases h2 : v.creator_confirmed = 1#u8 <;> simp only [h2, 
+    ↓reduceIte, not_true_eq_false, not_false_eq_true, 
     WP.spec_ok, WP.uncurry', and_self]
-  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, bne_self_eq_false, Bool.false_eq_true,
-    ↓reduceIte, ne_eq, not_true_eq_false, not_false_eq_true, bne_iff_ne, WP.spec_ok,
+  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, 
+    ↓reduceIte, not_true_eq_false, not_false_eq_true, WP.spec_ok,
     WP.uncurry', and_self]
   simp only [bytes_eq, bind_ok]
   by_cases hc : authority = v.creator_wallet
-  · simp [h1, h2, h3, hc, begin_exit_eq]
+  · simp [h1, h2, hc, begin_exit_eq]
   · by_cases hr : authority = v.recovery
-    · simp [h1, h2, h3, hc, hr, begin_exit_eq]
-    · simp [h1, h2, h3, hc, hr]
+    · simp [h1, h2, hr, begin_exit_eq]
+    · simp [hc, hr]
 
 /-- Whenever the extracted `close_to_source` returns `Ok` for a vault linked
     to `s`, the model allows `.close` by the same signer, and the vault
@@ -152,10 +150,10 @@ theorem close_to_source_refines_model
   subst hr
   by_cases h1 : v.opened = 1#u8 <;> simp only [h1, ne_eq, not_true_eq_false, not_false_eq_true,
     ↓reduceIte, reduceCtorEq, false_and] at h
-  by_cases h2 : v.creator_confirmed = 1#u8 <;> simp only [h2, ne_eq, not_true_eq_false,
-    not_false_eq_true, ↓reduceIte, reduceCtorEq, false_and] at h
-  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, ne_eq, not_true_eq_false, not_false_eq_true,
-    ↓reduceIte, reduceCtorEq, false_and] at h
+  by_cases h2 : v.creator_confirmed = 1#u8 <;> simp only [h2, not_true_eq_false,
+    not_false_eq_true, ↓reduceIte] at h
+  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, not_true_eq_false, not_false_eq_true,
+    ↓reduceIte] at h
   by_cases h4 : authority ≠ v.creator_wallet ∧ authority ≠ v.recovery
   · simp [h4] at h
   simp only [h4, ↓reduceIte, true_and] at h

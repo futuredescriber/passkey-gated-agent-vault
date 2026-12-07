@@ -18,8 +18,6 @@ proposal kind or sleeve index; those checks only refuse more.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-! ## Positions: room for a buy, and the cost of a sell -/
@@ -82,10 +80,10 @@ theorem has_room_spec (ps : Array position.Position 8#usize) (mint : Bytes32) :
     cases o1 with
     | some i =>
       obtain ⟨hi, hf, -⟩ := ho1
-      simp only [WP.spec_ok, Option.isSome_some, true_iff]
+      simp only [Option.isSome_some, true_iff]
       exact Or.inr ⟨i.val, hi, hf⟩
     | none =>
-      simp only [WP.spec_ok, Option.isSome_none, Bool.false_eq_true, false_iff, not_or, not_exists]
+      simp only [Option.isSome_none, Bool.false_eq_true, false_iff, not_or, not_exists]
       exact ⟨fun j hj => ho j hj, fun j hj => ho1 j hj⟩
 
 /-- `share(p, units, true)`: for units held, the cost of `units`, rounded
@@ -173,7 +171,7 @@ theorem check_sell_spec (ps : Array position.Position 8#usize) (cap : U64) (mint
   | none =>
     simp [core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-      core.convert.FromSame]
+      ]
     exact Or.inl ho
   | some i =>
     obtain ⟨hi, hh, hmin⟩ := ho
@@ -185,9 +183,9 @@ theorem check_sell_spec (ps : Array position.Position 8#usize) (cap : U64) (mint
         (held (ps.val[i.val]'(by simp; omega))).val = 0
     · simp only [hc, ↓reduceIte] at hr1
       subst hr1
-      simp only [bind_ok, core.result.Result.Insts.CoreOpsTry.branch,
+      simp only [bind_ok, 
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-        core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok]
+        core.convert.FromSame.from, bind_tc_ok, WP.spec_ok]
       left
       refine ⟨trivial, Or.inr ⟨i.val, hi, hh, hmin, ?_⟩⟩
       rcases hc with h | h
@@ -196,7 +194,7 @@ theorem check_sell_spec (ps : Array position.Position 8#usize) (cap : U64) (mint
     · simp only [hc, ↓reduceIte] at hr1
       obtain ⟨v, hv, hvc, -⟩ := hr1
       subst hv
-      simp only [bind_ok, bind_tc_ok, core.result.Result.Insts.CoreOpsTry.branch]
+      simp only [bind_ok]
       have hle : units.val ≤ (held (ps.val[i.val]'(by simp; omega))).val := by omega
       split
       · rename_i hgt
@@ -216,8 +214,8 @@ def satAdd (a b : Int) : Int := max (-2^63) (min (2^63 - 1) (a + b))
 theorem saturating_add_val (a b : I64) :
     (core.num.I64.saturating_add a b).val = satAdd a.val b.val := by
   simp only [core.num.I64.saturating_add, IScalar.saturating_add, satAdd]
-  have h1 : IScalar.min IScalarTy.I64 = -2^63 := by simp [IScalar.min, I64.min, I64.numBits]
-  have h2 : IScalar.max IScalarTy.I64 = 2^63 - 1 := by simp [IScalar.max, I64.max, I64.numBits]
+  have h1 : IScalar.min IScalarTy.I64 = -2^63 := by simp [I64.min, I64.numBits]
+  have h2 : IScalar.max IScalarTy.I64 = 2^63 - 1 := by simp [I64.max, I64.numBits]
   rw [h1, h2]
   simp only [IScalar.val, BitVec.toInt_ofInt]
   simp only [IScalarTy.numBits]
@@ -283,10 +281,10 @@ theorem check_record_spec (v : state.Vault) (signer : Bytes32) (now : I64) :
   unfold proposal.check_record
   by_cases h1 : v.locked_down = 0#u8 <;> simp only [h1, bne_self_eq_false, bne_iff_ne, ne_eq,
     not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-  by_cases h2 : v.active = 1#u8 <;> simp only [h2, bne_self_eq_false, bne_iff_ne, ne_eq,
-    not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, bne_self_eq_false, bne_iff_ne, ne_eq,
-    not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h2 : v.active = 1#u8 <;> simp only [h2, 
+    not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h3 : v.exiting = 0#u8 <;> simp only [h3, 
+    not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
   step as ⟨ b, hb ⟩
   by_cases hs : signer = v.proposer
   · have : b = false := by simp [hb, hs]
@@ -316,7 +314,7 @@ theorem check_terms_spec (v : state.Vault) (now : I64) (sleeve to_sleeve : U8) (
   unfold proposal.check_terms
   by_cases h0 : amount = 0#u64
   · have : amount.val = 0 := by scalar_tac
-    simp [h0, this]
+    simp [h0]
   · have : amount.val ≠ 0 := by intro e; apply h0; scalar_tac
     simp only [h0, this, ↓reduceIte]
     by_cases h1 : approve_by ≤ now
@@ -333,7 +331,7 @@ theorem check_terms_spec (v : state.Vault) (now : I64) (sleeve to_sleeve : U8) (
         have : approve_by.val - now.val > 2^63 - 1 := by
           simp only [I64.min, I64.max, I64.numBits] at hs
           have := approve_by.hBounds; have := now.hBounds
-          simp [IScalar.min, IScalar.max, IScalarTy.numBits] at *
+          simp [IScalarTy.numBits] at *
           omega
         simp only [WP.spec_ok, this, ↓reduceIte]
       | some a =>
@@ -417,11 +415,11 @@ theorem check_swap_spec (sl : state.Sleeve) (t : proposal.Terms) :
   simp only [state.KIND_SWAP, bytes_eq, bind_ok, LeU64.get]
   by_cases h1 : t.kind = 1#u8 <;> simp only [h1, bne_self_eq_false, bne_iff_ne, ne_eq,
     not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
-  by_cases h2 : t.to_sleeve = t.sleeve <;> simp only [h2, bne_self_eq_false, bne_iff_ne, ne_eq,
-    not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h2 : t.to_sleeve = t.sleeve <;> simp only [h2, 
+    not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
   by_cases h3 : t.min_out = 0#u64
   · have : t.min_out.val = 0 := by scalar_tac
-    simp [h3, this]
+    simp [h3]
   have h3' : t.min_out.val ≠ 0 := by intro e; apply h3; scalar_tac
   simp only [h3, h3', ↓reduceIte]
   by_cases h4 : t.input_mint = t.output_mint
@@ -511,7 +509,7 @@ theorem record_spec (v : state.Vault) (now : I64) (t : proposal.Terms) (hs : t.s
   | Err e =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-      core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+      core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
     exact ⟨_, hrs, by simp, by simp⟩
   | Ok u =>
     cases u
@@ -535,7 +533,7 @@ theorem record_spec (v : state.Vault) (now : I64) (t : proposal.Terms) (hs : t.s
       step as ⟨ li2, hli2 ⟩
       refine ⟨_, hrs, by simp, fun _ => ⟨fun heq => ?_, fun _ => ⟨by simp, ?_⟩⟩⟩
       · exfalso; simp only [u64] at heq; simp [U64.max, U64.numBits] at hle; omega
-      · simp only [Recorded, u64, i64, hlu, hlu1, hlu2, hlu3, hli, hli1, hli2, hn, state.PROPOSAL_PENDING]
+      · simp only [u64, i64, hlu, hlu1, hlu2, hlu3, hli, hli1, hli2, hn, state.PROPOSAL_PENDING]
         simp
 
 /-- The facts a successful `check_swap` gives the model. -/
@@ -558,11 +556,11 @@ theorem swap_ok_facts {sl : state.Sleeve} {t : proposal.Terms} (h : SwapResult s
   · simp [a4] at h
   simp only [a4, ↓reduceIte] at h
   by_cases a5 : ¬ (t.input_mint = sl.reserve_mint ∨ t.output_mint = sl.reserve_mint)
-  · simp only [a5, ↓reduceIte] at h; cases h
+  · simp only [a5] at h; cases h
   simp only [a5, ↓reduceIte] at h
   by_cases a6 : ¬ (sl.strict = 0#u8 ∨ sl.reserve_mint = otherOf sl t ∨
       otherOf sl t ∈ sl.tokens.val.take (min sl.token_count.val 8))
-  · simp only [a6, ↓reduceIte] at h; cases h
+  · simp only [a6] at h; cases h
   exact ⟨a3, a4, not_not.mp a5, not_not.mp a6⟩
 
 /-- Whenever `check_record` and `check_terms` returned `Ok` for a vault
@@ -676,9 +674,9 @@ theorem record_refines_model
     have hbound : ∀ x : LeU64, u64 x ≤ Spec.max64 := by
       intro x; have := (core.num.U64.from_le_bytes x).hBounds
       simp only [u64, Spec.max64]; simp [UScalarTy.numBits] at this; omega
-    refine ⟨by simp [p, proposalOf, him], by simp [p, proposalOf, hom], by simp [p, proposalOf, hamt],
-      by simp [p, proposalOf, hmin], by simp [p, proposalOf, happ], by simp [p, proposalOf, hid],
-      by simp [p, proposalOf, hod], ?_, ?_, by rw [hv']⟩
+    refine ⟨by simp [proposalOf, him], by simp [proposalOf, hom], by simp [proposalOf, hamt],
+      by simp [proposalOf, hmin], by simp [proposalOf, happ], by simp [proposalOf, hid],
+      by simp [proposalOf, hod], ?_, ?_, by rw [hv']⟩
     · refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, hfree', ?_, hbound _, ?_, ?_, ?_, ?_, hbound _, hbound _, ?_, ?_, ?_,
         hlisted⟩
       · simp [hl.opened, ho.1]

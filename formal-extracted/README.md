@@ -124,7 +124,7 @@ The wrapper (`ix/open.rs`) calls `read_setup`, creates the account, then `initia
 
 Supporting lemmas: `bytes_eq`, `bytes_ne_spec` (`==` and `!=` on `[u8; N]`), `cast_u8_usize`, `is_enrolled_spec`, `check_destination_fields_spec`, `find_spec`, `share_down_spec`, `position_default_eq`, `begin_exit_eq`.
 
-`AxiomsCheck.lean` checks every theorem in `Proofs` (358, counting the equation lemmas Lean generates). No `sorry`, no `native_decide`, and no axioms for Rust functions: `extract.sh` refuses an extraction that leaves any.
+`AxiomsCheck.lean` checks every theorem in `Proofs` (357, counting the equation lemmas Lean generates). No `sorry`, no `native_decide`, and no axioms for Rust functions: `extract.sh` refuses an extraction that leaves any.
 
 Mutation checks: for each instruction, one check was removed from the Rust in `vault-core`, the Lean regenerated, and the build failed in that instruction's proof; the source was then restored and the checks passed again. The guards and the theorems that broke are listed in [`docs/STATUS.md`](../docs/STATUS.md).
 
@@ -205,7 +205,7 @@ CHARON=/path/to/charon AENEAS=/path/to/aeneas formal-extracted/extract.sh [--che
 formal-extracted/check.sh
 ```
 
-Both must exit 0, `extract.sh --check` must print `Generated files match.`, and `check.sh` must print the main theorems' axiom lines and end with a line saying that all 358 theorems in `Proofs` depend only on `[propext, Classical.choice, Quot.sound]`.
+Both must exit 0, `extract.sh --check` must print `Generated files match.`, and `check.sh` must print the main theorems' axiom lines and end with a line saying that all 357 theorems in `Proofs` depend only on `[propext, Classical.choice, Quot.sound]`.
 
 ## The container
 

@@ -47,8 +47,6 @@ wrapper runs before it.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-- The account invariants the refinements assume, and three more:

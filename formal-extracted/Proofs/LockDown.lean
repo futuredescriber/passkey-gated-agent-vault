@@ -15,8 +15,6 @@ does not cover; this is checked by reading.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-- `check_lock_down` never fails: `LockedDown` if already locked down, else `Ok`. -/

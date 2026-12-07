@@ -17,8 +17,6 @@ which `Links` does not read; this is checked by reading.
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-- The zero key (`[0; 32]`). -/

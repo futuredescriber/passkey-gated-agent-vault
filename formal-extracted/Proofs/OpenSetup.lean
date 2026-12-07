@@ -3,8 +3,6 @@ import Proofs.FinishSwap
 open Aeneas Aeneas.Std Result
 open vault_core
 
-set_option linter.unusedSimpArgs false
-
 namespace Proofs
 
 /-- The `?` operator on a known result. -/
@@ -64,13 +62,13 @@ theorem reader_array_spec (N : Usize) (r : bytes.Reader) :
     obtain ⟨rfl, rfl⟩ := hres
     simp [core.result.Result.Insts.CoreOpsTry.branch,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-      core.convert.FromSame, core.convert.FromSame.from]
+      core.convert.FromSame.from]
   · simp only [hlt, ↓reduceIte] at hres ⊢
     obtain ⟨h, rfl, hh, hr1⟩ := hres
     have hhl : h.val.length = N.val := by rw [hh]; simp; scalar_tac
     have hsl : s.val.length = N.val := by rw [hs]; simp
     have hcp : core.slice.Slice.copy_from_slice core.marker.CopyU8 s h = ok h := by
-      simp [core.slice.Slice.copy_from_slice, Slice.len, Slice.length, hhl, hsl]
+      simp [core.slice.Slice.copy_from_slice, Slice.len, hhl, hsl]
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, hcp, WP.spec_ok]
     refine ⟨back h, rfl, ?_, hr1⟩
     rw [hback, Array.from_slice_val _ _ hhl, hh]
@@ -85,10 +83,10 @@ theorem reader_u8_spec (r : bytes.Reader) :
   unfold bytes.Reader.u8
   step as ⟨ res, r1, hres ⟩
   by_cases hlt : r.data.length < 1
-  · simp only [hlt, ↓reduceIte, show (1#usize).val = 1 from rfl] at hres ⊢
+  · simp only [hlt, ↓reduceIte] at hres ⊢
     obtain ⟨rfl, rfl⟩ := hres
     qsimp; simp
-  · simp only [hlt, ↓reduceIte, show (1#usize).val = 1 from rfl] at hres ⊢
+  · simp only [hlt, ↓reduceIte] at hres ⊢
     obtain ⟨a, rfl, ha, hr1⟩ := hres
     qsimp
     step as ⟨ b, hb ⟩
@@ -109,10 +107,10 @@ theorem reader_u64_spec (r : bytes.Reader) :
   unfold bytes.Reader.u64
   step as ⟨ res, r1, hres ⟩
   by_cases hlt : r.data.length < 8
-  · simp only [hlt, ↓reduceIte, show (8#usize).val = 8 from rfl] at hres ⊢
+  · simp only [hlt, ↓reduceIte] at hres ⊢
     obtain ⟨rfl, rfl⟩ := hres
     qsimp; simp
-  · simp only [hlt, ↓reduceIte, show (8#usize).val = 8 from rfl] at hres ⊢
+  · simp only [hlt, ↓reduceIte] at hres ⊢
     obtain ⟨a, rfl, ha, hr1⟩ := hres
     qsimp
     simp only [lift, bind_ok, WP.spec_ok]
@@ -128,10 +126,10 @@ theorem reader_i64_spec (r : bytes.Reader) :
   unfold bytes.Reader.i64
   step as ⟨ res, r1, hres ⟩
   by_cases hlt : r.data.length < 8
-  · simp only [hlt, ↓reduceIte, show (8#usize).val = 8 from rfl] at hres ⊢
+  · simp only [hlt, ↓reduceIte] at hres ⊢
     obtain ⟨rfl, rfl⟩ := hres
     qsimp; simp
-  · simp only [hlt, ↓reduceIte, show (8#usize).val = 8 from rfl] at hres ⊢
+  · simp only [hlt, ↓reduceIte] at hres ⊢
     obtain ⟨a, rfl, ha, hr1⟩ := hres
     qsimp
     simp only [lift, bind_ok, WP.spec_ok]
@@ -193,12 +191,12 @@ theorem read_setup_spec (setup : Slice U8) (mode : U8) :
   step as ⟨ res2, r2, hres2 ⟩
   by_cases h8 : setup.length < 8
   · have : r1.data.length < 8 := by simp only [Slice.length]; omega
-    simp only [show (8#usize).val = 8 from rfl, this, ↓reduceIte] at hres2
+    simp only [this, ↓reduceIte] at hres2
     obtain ⟨rfl, rfl⟩ := hres2
     simp only [h8, ↓reduceIte]
     qsimp
   · have : ¬ r1.data.length < 8 := by simp only [Slice.length]; omega
-    simp only [show (8#usize).val = 8 from rfl, this, ↓reduceIte] at hres2
+    simp only [this, ↓reduceIte] at hres2
     obtain ⟨a, rfl, ha, hr2⟩ := hres2
     simp only [h8, ↓reduceIte]
     qsimp
@@ -214,13 +212,13 @@ theorem read_setup_spec (setup : Slice U8) (mode : U8) :
         rw [hr2]; simp [hl1]
       by_cases h40 : setup.length < 40
       · have : r2.data.length < 32 := by simp only [Slice.length]; omega
-        simp only [show (32#usize).val = 32 from rfl, this, ↓reduceIte] at hres3
+        simp only [this, ↓reduceIte] at hres3
         obtain ⟨rfl, rfl⟩ := hres3
         qsimp
         refine ⟨a, f, hav, by rw [hf]; simp, ?_⟩
         rw [iteNeg hm', itePos h40]; trivial
       · have : ¬ r2.data.length < 32 := by simp only [Slice.length]; omega
-        simp only [show (32#usize).val = 32 from rfl, this, ↓reduceIte] at hres3
+        simp only [this, ↓reduceIte] at hres3
         obtain ⟨salt, rfl, hsalt, hr3⟩ := hres3
         qsimp
         have hempty : r3.data.val = [] := by
@@ -1059,7 +1057,7 @@ theorem apply_starting_config_spec {H : Type} (Hi : opening.Host H) (h : H) (hh 
   · obtain ⟨rfl, rfl⟩ := hres; qsimp; simp
   obtain ⟨cnt, rfl, -, -⟩ := hres
   qsimp
-  simp only [lift, bind_ok, state.MAX_PASSKEYS]
+  simp only [state.MAX_PASSKEYS]
   have hcnt := cast_u8_usize cnt
   split
   · simp
