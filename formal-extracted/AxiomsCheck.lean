@@ -45,7 +45,13 @@ run_cmd do
      ``Proofs.approve_refines_model_reach, ``Proofs.lock_down_refines_model_reach,
      ``Proofs.sweep_refines_model_reach, ``Proofs.wrap_sol_refines_model_reach,
      ``Proofs.add_token_refines_model_reach, ``Proofs.record_refines_model_reach,
-     ``Proofs.begin_swap_refines_model_reach, ``Proofs.finish_swap_refines_model_reach]
+     ``Proofs.begin_swap_refines_model_reach, ``Proofs.finish_swap_refines_model_reach,
+     ``Proofs.links_passkey, ``Proofs.links_after, ``Proofs.exec_sim, ``Proofs.program_step_sim,
+     ``Proofs.program_trace_sim, ``Proofs.program_reach, ``Proofs.program_enrolled_origin,
+     ``Proofs.program_exit_target, ``Proofs.program_payout_to_confirmed_wallet,
+     ``Proofs.program_action_counters_unique, ``Proofs.program_executed_proposals_unique,
+     ``Proofs.program_withdrawal_authorized, ``Proofs.program_begin_authorized,
+     ``Proofs.program_swap_authorized, ``Proofs.program_final_flags]
   let env ← getEnv
   for t in main do
     unless env.contains t do throwError "Missing theorem {t}"
