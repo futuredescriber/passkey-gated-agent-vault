@@ -13,9 +13,9 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
-## Reproducible build with `solana-verify` (`feat/solana-verify`)
+## Reproducible build with `solana-verify`
 
-Recorded on 2026-12-06 on branch `feat/solana-verify`, x86_64 macOS host with
+Recorded on 2026-12-06 (merged to `main` from `feat/solana-verify`), x86_64 macOS host with
 Docker Desktop (server 29.10.1, linux/x86_64). Program source is the same in
 every row (`programs/vault/src` and `Cargo.lock` unchanged since `2368047`).
 `solana-verify` 0.6.1 was installed with `cargo install solana-verify
@@ -120,7 +120,7 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
 | Lean 4 formal model (`formal/`) | Built and checked locally: 22 public theorems in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and debit bounds |
-| Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5). On `feat/solana-verify`, `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see above) |
+| Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see above) |
 | CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
 | Devnet deployment / real-device run | Not started |
 
@@ -236,9 +236,6 @@ At least:
 - What further Rust-to-Lean correspondence evidence is required before
   locking.
 - Whether trade proposals should remain public on-chain or be made private.
-- Whether to keep `Dockerfile.reproducible` as a second build next to
-  `solana-verify`, and when to move to a `solana-verify` image for Agave 4.4.x
-  (none exists yet; the 4.3.0 image with `--arch v3` gives the same bytes).
 - How larger-value approvals might be verified outside the browser page.
 - Which wallet apps and versions to target first for Wallet Standard, Android
   MWA, and iOS Safari Universal Links handoff.
