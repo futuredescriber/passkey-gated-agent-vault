@@ -122,3 +122,6 @@ SysvarRecentB1ockHashes11111111111111111111
 # Public container image digest (hex) whose run of base58-alphabet characters
 # reaches 32: solanafoundation/solana-verifiable-build 4.3.0, sha256:12fd4c0a...
 cdb6bccc167ba6137eb1adb749bac649481c86bd
+# Not an address: the first 32 characters of the public sha256 of Lean
+# 4.36.0's Linux release tarball, pinned in formal-extracted/Dockerfile.
+2b7ab1ed8b92d2e6abfaf41344823b51

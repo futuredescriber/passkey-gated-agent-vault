@@ -34,7 +34,7 @@ esac
 
 "$CHARON" version | grep -q "$CHARON_COMMIT" \
   || die "charon is not at $CHARON_COMMIT (got: $("$CHARON" version))"
-"$AENEAS" -version | grep -q "${AENEAS_COMMIT:0:8}" \
+"$AENEAS" -version | grep -q "${AENEAS_COMMIT:0:7}" \
   || die "aeneas is not at $AENEAS_COMMIT (got: $("$AENEAS" -version))"
 
 tmp=$(mktemp -d)

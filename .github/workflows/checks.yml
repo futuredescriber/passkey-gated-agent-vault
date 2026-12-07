@@ -124,3 +124,18 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --release --locked
+
+  formal-extracted:
+    # The Rust-to-Lean withdraw pilot (formal-extracted/README.md), with the
+    # one command an outsider runs: builds the pinned container, then, with no
+    # network, regenerates the Lean from programs/vault/core and compares it
+    # with the committed files (extract.sh --check), builds the proofs and
+    # checks their axioms (check.sh).
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: df -h / && docker version --format '{{.Server.Version}}'
+      - run: scripts/check-extracted.sh
