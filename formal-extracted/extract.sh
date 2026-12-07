@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Regenerates formal-extracted/VaultCore/{Types,Funs}.lean from the Rust rules
+# crate programs/vault/core with Charon and Aeneas (see README.md here):
+#
+#   formal-extracted/extract.sh           # rewrite the generated files
+#   formal-extracted/extract.sh --check   # regenerate into a temporary folder
+#                                         # and fail if the committed files differ
+#
+# Needs `charon` and `aeneas` built at the commits below (set CHARON and AENEAS
+# to their paths if they are not on PATH), and the Rust nightly Charon pins.
+
+set -euo pipefail
+
+CHARON_COMMIT="e24d723784bbaf54f33165d3b50ef1fe056de168" # Aeneas's charon-pin
+AENEAS_COMMIT="7d2dc3990a5947c7769da8ef5e16c028fc49b592" # tag nightly-2026.12.06-7d2dc39
+CHARON="${CHARON:-charon}"
+AENEAS="${AENEAS:-aeneas}"
+# The extraction starts from the withdraw rules; Charon translates only what
+# they reach.
+START_FROM="vault_core::withdraw::withdraw"
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+here="$root/formal-extracted"
+crate="$root/programs/vault/core"
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+check=0
+case "${1:-}" in
+  --check) check=1 ;;
+  "") ;;
+  *) die "unknown option: $1" ;;
+esac
+
+"$CHARON" version | grep -q "$CHARON_COMMIT" \
+  || die "charon is not at $CHARON_COMMIT (got: $("$CHARON" version))"
+"$AENEAS" -version | grep -q "${AENEAS_COMMIT:0:8}" \
+  || die "aeneas is not at $AENEAS_COMMIT (got: $("$AENEAS" -version))"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+(cd "$crate" && "$CHARON" cargo --preset=aeneas --start-from "$START_FROM" \
+  --dest-file "$tmp/vault_core.llbc" >"$tmp/charon.log" 2>&1) \
+  || { cat "$tmp/charon.log" >&2; die "charon failed"; }
+
+mkdir -p "$tmp/out"
+"$AENEAS" -backend lean -split-files -abort-on-error -dest "$tmp/out" \
+  "$tmp/vault_core.llbc" >"$tmp/aeneas.log" 2>&1 \
+  || { cat "$tmp/aeneas.log" >&2; die "aeneas failed"; }
+
+# Every function must be translated: no external template (opaque functions
+# would become axioms).
+[ ! -e "$tmp/out/FunsExternal_Template.lean" ] \
+  || die "Aeneas left external functions to model; see FunsExternal_Template.lean"
+for f in Types Funs; do [ -s "$tmp/out/$f.lean" ] || die "missing $f.lean"; done
+
+if [ "$check" = 1 ]; then
+  diff -u "$here/VaultCore/Types.lean" "$tmp/out/Types.lean"
+  diff -u "$here/VaultCore/Funs.lean" "$tmp/out/Funs.lean"
+  echo "Generated files match."
+else
+  mkdir -p "$here/VaultCore"
+  cp "$tmp/out/Types.lean" "$tmp/out/Funs.lean" "$here/VaultCore/"
+  echo "Wrote formal-extracted/VaultCore/Types.lean and Funs.lean."
+fi

@@ -50,6 +50,11 @@ tests do these with test code. The sections below say where this matters.
 | **Refund key** | A key that the kit makes for each vault. Once the vault is open, it can close it at once (`close_to_source`), which pays only the source wallet | Choose where money goes, approve, trade, or lock down |
 | **Source wallet** (funding and payout wallet) | The wallet that signed and funded `wallet_open`. It is enrolled as the sole payout wallet at opening and can also close the vault | Approve trades. **No standalone tool for closing with it exists yet** |
 
+The program's rules that need only plain data (positions, the payout checks,
+and `withdraw`'s rules) are in a separate crate, `programs/vault/core`, with
+no Solana dependencies, so that Charon and Aeneas can translate them to Lean
+(a pilot on `withdraw`, [`formal-extracted`](../formal-extracted/README.md)).
+
 The kit and setup page share exact copies of the same checking code.
 `packages/vault-client` builds instructions and reads vault accounts. The
 earlier receipt/helper/Fueler prototype is preserved on the

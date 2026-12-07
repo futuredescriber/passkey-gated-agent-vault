@@ -119,11 +119,12 @@ outside their scope. This prototype remains unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (2,123 lines of Rust), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (2,254 lines of Rust, including the `core/` rules crate), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
 | `formal` | Machine-checked Lean 4 specification (22 public theorems) |
+| `formal-extracted` | Pilot: the `withdraw` rules extracted from the Rust with Charon and Aeneas, with proofs against the model's withdraw guard (local only, not in CI) |
 | `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |
 
 The earlier receipt/helper/Fueler prototype is preserved on the
