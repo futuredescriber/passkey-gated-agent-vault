@@ -26,7 +26,11 @@ rm -rf .lake/vault-spec # left by the earlier copy-based layout
 
 lake build
 
-if rg -n --glob '*.lean' --glob '!**/.lake/**' '\b(sorry|admit|sorryAx)\b' . ../formal; then
+# rg exits 0 on a match, 1 on none, 2 on an error (which must not pass).
+if rg -n --hidden --glob '*.lean' --glob '!**/.lake/**' '\b(sorry|admit|sorryAx)\b' . ../formal; then
   die "placeholder found"
+else
+  status=$?
+  [ "$status" -eq 1 ] || die "placeholder scan failed (rg exit $status)"
 fi
 lake env lean -DwarningAsError=true AxiomsCheck.lean

@@ -452,7 +452,9 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 | Devnet deployment / real-device run | Not started |
 
 **Nobody independent has audited this code.** Nothing is locked. Rust-to-Lean
-correspondence (beyond the rules of the 6 extracted instructions) and source-to-binary verification remain unproved.
+correspondence beyond the plain-data rules of the 16 instructions (the
+wrappers, syscalls, passkey check and the cast from account bytes are
+assumed) and source-to-binary verification remain unproved.
 
 ## Not tested
 
@@ -578,8 +580,8 @@ At least:
    Links) and the first trading-agent adapter (Hermes plugin).
 4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
    IC canister checks in `verify-release`, a one-command reviewer check with
-   measured cost, and deciding whether to extend the `withdraw` pilot to the
-   other instructions (owner's decision).
+   measured cost, and deciding what further Rust-to-Lean evidence is needed
+   (owner's decision; see Still undecided).
 
 Publishing the code, hosting pages, creating an Internet Computer canister,
 and spending money each require the project owner's approval.

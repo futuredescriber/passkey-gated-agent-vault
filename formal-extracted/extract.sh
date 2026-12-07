@@ -90,11 +90,15 @@ mkdir -p "$tmp/out"
   "$tmp/vault_core.llbc" >"$tmp/aeneas.log" 2>&1 \
   || { cat "$tmp/aeneas.log" >&2; die "aeneas failed"; }
 
-# Every function must be translated: no external template (opaque functions
-# would become axioms).
+# Every type and function must be translated: no external template (opaque
+# types or functions would become axioms), and no file besides the two.
 [ ! -e "$tmp/out/FunsExternal_Template.lean" ] \
   || die "Aeneas left external functions to model; see FunsExternal_Template.lean"
+[ ! -e "$tmp/out/TypesExternal_Template.lean" ] \
+  || die "Aeneas left external types to model; see TypesExternal_Template.lean"
 for f in Types Funs; do [ -s "$tmp/out/$f.lean" ] || die "missing $f.lean"; done
+extra=$(cd "$tmp/out" && ls -A | grep -vxE 'Types\.lean|Funs\.lean' || true)
+[ -z "$extra" ] || die "Aeneas wrote unexpected files: $extra"
 
 if [ "$check" = 1 ]; then
   diff -u "$here/VaultCore/Types.lean" "$tmp/out/Types.lean"

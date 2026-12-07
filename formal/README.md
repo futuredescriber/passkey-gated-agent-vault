@@ -59,31 +59,31 @@ Tags 8 and 26 set the exit target. Rust dispatches 26 to `close_to_source`, whic
 
 ## Source correspondence
 
-Paths and line numbers are relative to the repository root at commit `a56b9a1` on `main`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
+Paths and line numbers are relative to the repository root at commit `e436ddd` on `main`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
 
 | Check or operation | Production source | Lean specification or proof |
 |---|---|---|
 | Wire dispatch. The model assumes top-level execution. Rust checks stack height | `programs/vault/src/lib.rs:90` | `formal/Vault/Model.lean:160` |
-| 1 · record proposal | `programs/vault/src/ix/proposal.rs:39` | `formal/Vault/Model.lean:208` |
-| 2 · cancel proposal | `programs/vault/src/ix/proposal.rs:110` | `formal/Vault/Model.lean:213` |
-| 3 · approve | `programs/vault/src/ix/proposal.rs:128` | `formal/Vault/Model.lean:214` |
+| 1 · record proposal | `programs/vault/src/ix/proposal.rs:28` | `formal/Vault/Model.lean:208` |
+| 2 · cancel proposal | `programs/vault/src/ix/proposal.rs:64` | `formal/Vault/Model.lean:213` |
+| 3 · approve | `programs/vault/src/ix/proposal.rs:80` | `formal/Vault/Model.lean:214` |
 | 4 · begin swap and require matching finish | `programs/vault/src/ix/swap.rs:68` | `formal/Vault/Model.lean:216` |
-| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:144` | `formal/Vault/Model.lean:193` |
-| 7 · withdraw | `programs/vault/src/ix/transfer.rs:27` | `formal/Vault/Model.lean:223` |
-| 8 · start or switch exit | `programs/vault/src/ix/exit.rs:35` | `formal/Vault/Model.lean:225` |
+| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:118` | `formal/Vault/Model.lean:193` |
+| 7 · withdraw | `programs/vault/src/ix/transfer.rs:26` | `formal/Vault/Model.lean:223` |
+| 8 · start or switch exit | `programs/vault/src/ix/exit.rs:34` | `formal/Vault/Model.lean:225` |
 | 11 · sweep tokens or close account | `programs/vault/src/ix/exit.rs:94` | `formal/Vault/Model.lean:229` |
-| 12 · sweep sleeve SOL and vault excess | `programs/vault/src/ix/exit.rs:140` | `formal/Vault/Model.lean:230` |
+| 12 · sweep sleeve SOL and vault excess | `programs/vault/src/ix/exit.rs:143` | `formal/Vault/Model.lean:230` |
 | 13 · lock down | `programs/vault/src/ix/settings.rs:47` | `formal/Vault/Model.lean:234` |
 | 17 · wrap sleeve SOL | `programs/vault/src/ix/housekeeping.rs:21` | `formal/Vault/Model.lean:235` |
-| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:147` | `formal/Vault/Model.lean:236` |
-| 26 · close to source | `programs/vault/src/ix/exit.rs:66` | `formal/Vault/Model.lean:227` |
-| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:47` | `formal/Vault/Model.lean:231` |
-| 28 · check and enroll a new mint | `programs/vault/src/ix/settings.rs:26`, `programs/vault/src/config.rs:154` | `formal/Vault/Model.lean:206`, `formal/Vault/Safety.lean:134` |
-| 29 · restore the setup from the starter mint accounts and check each mint before funding | `programs/vault/src/ix/open.rs:256`, `programs/vault/src/token.rs:71` | `formal/Vault/Model.lean:202`, `formal/Vault/Safety.lean:116` |
-| Setup commitment, role exclusions and fee limits | `programs/vault/src/ix/open.rs:46`, `programs/vault/src/ix/open.rs:63`, `programs/vault/src/ix/open.rs:131`, `programs/vault/src/limits.rs:49–53` | `formal/Vault/Model.lean:173` |
+| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:96` | `formal/Vault/Model.lean:236` |
+| 26 · close to source | `programs/vault/src/ix/exit.rs:69` | `formal/Vault/Model.lean:227` |
+| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:46` | `formal/Vault/Model.lean:231` |
+| 28 · check and enroll a new mint | `programs/vault/src/ix/settings.rs:26`, `programs/vault/core/src/listing.rs:28` | `formal/Vault/Model.lean:206`, `formal/Vault/Safety.lean:134` |
+| 29 · restore the setup from the starter mint accounts and check each mint before funding | `programs/vault/src/ix/open.rs:214`, `programs/vault/src/token.rs:73` | `formal/Vault/Model.lean:202`, `formal/Vault/Safety.lean:116` |
+| Setup commitment, role exclusions and fee limits | `programs/vault/core/src/opening.rs:94`, `programs/vault/core/src/opening.rs:373`, `programs/vault/core/src/opening.rs:427`, `programs/vault/src/limits.rs:93–97` | `formal/Vault/Model.lean:173` |
 | Counter and signature domain | `programs/vault/src/passkey.rs:71` | `formal/Vault/Model.lean:122` |
-| Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/src/state.rs:167` | `formal/Vault/Model.lean:46` |
-| Post-open configuration and credential | `programs/vault/src/ix/open.rs:116` | `formal/Vault/Safety.lean:191` |
-| Kind 14 takes the key from the precompile and the origin from clientDataJSON and checks the signed wallet and committed credential | `programs/vault/src/ix/open.rs:193`, `programs/vault/src/ix/open.rs:268`, `programs/vault/src/ix/open.rs:172` | `formal/Vault/Safety.lean:6` |
+| Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/core/src/state.rs:161` | `formal/Vault/Model.lean:46` |
+| Post-open configuration and credential | `programs/vault/core/src/opening.rs:400` | `formal/Vault/Safety.lean:191` |
+| Kind 14 takes the key from the precompile and the origin from clientDataJSON and checks the signed wallet and committed credential | `programs/vault/src/ix/open.rs:137`, `programs/vault/src/ix/open.rs:226`, `programs/vault/src/ix/open.rs:123`, `programs/vault/core/src/opening.rs:561` | `formal/Vault/Safety.lean:6` |
 | First following vault instruction | `programs/vault/src/ix/swap.rs:36` | `formal/Vault/Model.lean:216` |
-| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88`, `programs/vault/src/token.rs:173` | `formal/Vault/Model.lean:273` |
+| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88`, `programs/vault/src/token.rs:202` | `formal/Vault/Model.lean:273` |

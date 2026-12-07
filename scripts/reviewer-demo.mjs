@@ -76,7 +76,7 @@ function runNodeTest({ files, pattern, cwd = ROOT }) {
 function readFormalMetadata() {
   const readmePath = path.join(ROOT, 'formal/README.md');
   const readme = fs.readFileSync(readmePath, 'utf8');
-  const revMatch = /## Source correspondence at `([0-9a-f]+)`/.exec(readme);
+  const revMatch = /## Source correspondence\n+Paths and line numbers are relative to the repository root at commit `([0-9a-f]+)`/.exec(readme);
   const countMatch = /\*\*(\d+) public theorems\*\*/.exec(readme);
   // Counted from the proof itself: one `field := proof` line per certified claim.
   const blueprint = fs.readFileSync(path.join(ROOT, 'formal/Blueprint.lean'), 'utf8');

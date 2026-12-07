@@ -309,8 +309,10 @@ code: deploy each incompatible version under a new program ID.
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks 22 model-level theorems
   covering direct wallet opening, mint enrollment, payout beneficiaries, and
-  debit bounds. Rust-to-model correspondence, compiler/binary verification, and
-  an independent human audit remain open. [Model and proof scope](../formal/README.md)
+  debit bounds. The plain-data rules of all 16 instructions are extracted from
+  the Rust and proven against that model; the wrappers' account handling,
+  CPIs, syscalls, passkey check and the cast from account bytes are assumed,
+  and compiler/binary verification and an independent human audit remain open. [Model and proof scope](../formal/README.md)
 
 Together, these let the vault operate **without any central operator or helper
 service**. Even a locked deployment still relies on Solana, the Internet
