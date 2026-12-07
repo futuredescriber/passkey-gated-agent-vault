@@ -123,7 +123,7 @@ are outside both. This prototype remains unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (3,090 lines of Rust, including the `core/` crate, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (3,296 lines of Rust at `bf29c20`, including the `core/` crate, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |

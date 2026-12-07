@@ -26,7 +26,8 @@ and how to attack it.
 
 ## Layout
 
-- `src/` the program (Pinocchio, 1,905 non-blank/non-comment lines of Rust, no
+- `src/` the program (Pinocchio, 1,630 non-blank/non-comment lines of Rust at
+  `bf29c20`, no
   other runtime dependencies than its address and SHA-256 crates and
   `core/`). `lib.rs`
   dispatches 16 instructions; `src/ix/` holds one file per group of
@@ -40,7 +41,9 @@ and how to attack it.
   checks in `account.rs`: flags, owners, derived addresses, token accounts
   and mints), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
-  (`../../formal-extracted/`). 568 non-blank/non-comment lines without its tests. The program calls
+  (`../../formal-extracted/`). 1,666 non-blank/non-comment lines without its
+  tests at `bf29c20` (counted as in
+  [STATUS](../../docs/STATUS.md#what-is-built)). The program calls
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn
   parsing (real Chromium fixtures and a property test), the rolling window
@@ -75,7 +78,7 @@ fee-recipient addresses.
    ```
 
    `test/build.sh` runs `cargo-build-sbf -- --locked` and writes
-   `target/deploy/vault.so` (85,792 bytes in the latest local measurement).
+   `target/deploy/vault.so` (89,840 bytes at `bf29c20`).
 
 3. Host unit tests:
 

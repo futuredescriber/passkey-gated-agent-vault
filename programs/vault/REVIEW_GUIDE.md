@@ -1,7 +1,7 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **2,473 lines of Rust** (1,905 in `src/`, 568
+reviewed. It is small on purpose: **3,296 lines of Rust** at `bf29c20` (1,630 in `src/`, 1,666
 in the `core/` crate: the account layout and the plain-data rules) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
