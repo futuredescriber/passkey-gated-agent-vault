@@ -189,6 +189,18 @@ theorem links_sleeves {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : V
   · rw [hl.12]; simp only [sleeve0] at hs ⊢; rw [hs]
   · rw [hl.13]; simp only [listedOf, sleeve0] at ht hn ⊢; simp only [ht, hn]
 
+/-- `Links` and `CounterLinked` read the swap fields only through
+    `SwapLinked`, so writing the swap fields keeps both, with the model's
+    snapshot replaced by one linked to the new fields (`begin_swap` opens a
+    swap, `finish_swap` closes it). -/
+theorem links_swap {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
+    (sw : state.SwapState) (w : Option Vault.SwapSnapshot)
+    (hsw : SwapLinked addr { v with swap := sw } w)
+    (hl : Links addr v s) (hc : CounterLinked v s) :
+    Links addr { v with swap := sw } { s with swap := w } ∧
+      CounterLinked { v with swap := sw } { s with swap := w } :=
+  ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hsw⟩, hc⟩
+
 /-- `Vault::sleeve_bump` never fails on a vault with at most one sleeve:
     `InvalidInstruction` unless `index < sleeve_count`; otherwise `index` is 0
     (sleeve 0, the treasury, the model's only sleeve) and the result is that

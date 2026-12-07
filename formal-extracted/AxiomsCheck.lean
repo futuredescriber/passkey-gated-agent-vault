@@ -28,7 +28,10 @@ run_cmd do
      ``Proofs.add_token_refines_model,
      ``Proofs.free_slot_spec, ``Proofs.has_room_spec, ``Proofs.share_up_spec, ``Proofs.check_sell_spec,
      ``Proofs.slot_free_spec, ``Proofs.check_record_spec, ``Proofs.check_terms_spec, ``Proofs.lists_spec,
-     ``Proofs.check_swap_spec, ``Proofs.record_spec, ``Proofs.record_refines_model]
+     ``Proofs.check_swap_spec, ``Proofs.record_spec, ``Proofs.record_refines_model,
+     ``Proofs.links_swap, ``Proofs.total_spec, ``Proofs.roll_loop_spec, ``Proofs.roll_spec,
+     ``Proofs.try_spend_spec, ``Proofs.spend_spec, ``Proofs.check_begin_spec, ``Proofs.reserve_index_spec,
+     ``Proofs.charge_spec, ``Proofs.open_spec, ``Proofs.begin_swap_refines_model]
   let env ← getEnv
   for t in main do
     unless env.contains t do throwError "Missing theorem {t}"

@@ -8,3 +8,5 @@ import Proofs.Exit
 import Proofs.Sweep
 import Proofs.AddToken
 import Proofs.Record
+import Proofs.Window
+import Proofs.BeginSwap
