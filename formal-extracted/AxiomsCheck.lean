@@ -51,7 +51,19 @@ run_cmd do
      ``Proofs.program_exit_target, ``Proofs.program_payout_to_confirmed_wallet,
      ``Proofs.program_action_counters_unique, ``Proofs.program_executed_proposals_unique,
      ``Proofs.program_withdrawal_authorized, ``Proofs.program_begin_authorized,
-     ``Proofs.program_swap_authorized, ``Proofs.program_final_flags]
+     ``Proofs.program_swap_authorized, ``Proofs.program_final_flags,
+     ``Proofs.extensions_allowed_spec, ``Proofs.check_mint_data_spec, ``Proofs.check_mint_base_data_spec,
+     ``Proofs.read_token_fields_spec, ``Proofs.parse_token_account_spec,
+     ``Proofs.check_token_address_eq, ``Proofs.check_sleeve_fields_eq, ``Proofs.check_synced_ok,
+     ``Proofs.LoadVault.right, ``Proofs.SleeveAuth.right, ``Proofs.ReadMint.right,
+     ``Proofs.ReadMintBase.right, ``Proofs.ReadToken.right, ``Proofs.SleeveAccount.right,
+     ``Proofs.DestAccount.right, ``Proofs.step_seeds, ``Proofs.derived_of_seeds,
+     ``Proofs.begin_swap_accounts, ``Proofs.begin_swap_treasury, ``Proofs.finish_swap_accounts,
+     ``Proofs.withdraw_accounts, ``Proofs.withdraw_treasury, ``Proofs.passkey_accounts,
+     ``Proofs.add_token_accounts, ``Proofs.signer_accounts, ``Proofs.record_accounts,
+     ``Proofs.sweep_accounts, ``Proofs.payout_account, ``Proofs.sweep_sol_accounts,
+     ``Proofs.stray_accounts, ``Proofs.stray_authority, ``Proofs.wrap_accounts,
+     ``Proofs.sweep_in_accounts, ``Proofs.open_accounts]
   let env ← getEnv
   for t in main do
     unless env.contains t do throwError "Missing theorem {t}"
