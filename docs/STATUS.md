@@ -892,8 +892,8 @@ At least:
    first trading-agent adapter (Hermes plugin).
 4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
    IC canister checks in `verify-release` and a second-machine rebuild.
-   Decide whether the program should refuse transfer-fee mints in `withdraw`
-   and the sweeps (the model now allows them).
+   (Transfer-fee mints stay accepted in `withdraw` and the sweeps, so they
+   can't be trapped in the vault; the model charges the fee.)
 
 Publishing the code, hosting pages, creating an Internet Computer canister,
 and spending money each require the project owner's approval.

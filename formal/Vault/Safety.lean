@@ -209,6 +209,13 @@ theorem final_flags (step : Step env s e z) :
   cases step with | commit _ g _ =>
     cases e <;> simp_all [Allowed, Active, Trades, after, controlAfter]
 
+/-- A deposit changes only the balances: every other part of the state,
+    including the opened, locked and exit flags, is as before. -/
+theorem deposit_only_balances (step : Step env s (.deposit src b n m u) z) :
+    { z with lamports := s.lamports, tokens := s.tokens } = s := by
+  cases step with | commit _ _ _ =>
+    simp [after, controlAfter]
+
 theorem lamports_conserved (r : Run (Step env) start hist z) :
     ∀ keys : List Address, keys.Nodup →
       (∀ e ∈ hist, ∀ m ∈ moves env.deployment e, m.src ∈ keys ∧ m.dst ∈ keys) →
