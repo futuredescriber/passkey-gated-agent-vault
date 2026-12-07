@@ -108,6 +108,18 @@ pub struct Sleeve {
     pub positions: [Position; MAX_POSITIONS_PER_SLEEVE],
 }
 
+impl Sleeve {
+    /// The listed tokens: the first `min(token_count, MAX_TOKENS_PER_SLEEVE)`.
+    pub fn listed_tokens(&self) -> &[Key] {
+        &self.tokens[..(self.token_count as usize).min(MAX_TOKENS_PER_SLEEVE)]
+    }
+    /// The sleeve may trade `mint` against its reserve: it is not strict, or
+    /// `mint` is its reserve or one of its listed tokens.
+    pub fn lists(&self, mint: &Key) -> bool {
+        self.strict == 0 || &self.reserve_mint == mint || crate::payout::is_enrolled(self.listed_tokens(), mint)
+    }
+}
+
 pub const PROPOSAL_NONE: u8 = 0;
 pub const PROPOSAL_PENDING: u8 = 1;
 pub const PROPOSAL_APPROVED: u8 = 2;

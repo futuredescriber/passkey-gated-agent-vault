@@ -1,13 +1,164 @@
-//! The plain-data rules of `cancel_proposal` (tag 2) and `approve` (tag 3).
+//! The plain-data rules of `record_proposal` (tag 1), `cancel_proposal`
+//! (tag 2) and `approve` (tag 3).
 //!
 //! The program's `ix/proposal.rs` checks the account count, the instruction
 //! data and the proposer's signature, loads the vault account, and reads the
-//! clock; for `approve` it also checks the passkey approval of the pending
-//! proposal (`Proposal::signed_bytes`) between `check_approve` and
-//! `approve`. The passkey check and account reads are outside this crate.
+//! clock; for `record_proposal` it reads the two mint accounts (between
+//! `check_terms` and `record`); for `approve` it also checks the passkey
+//! approval of the pending proposal (`Proposal::signed_bytes`) between
+//! `check_approve` and `approve`. The passkey check and account reads are
+//! outside this crate.
 
-use crate::state::{Vault, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
+use crate::position;
+use crate::state::{Sleeve, Vault, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
 use crate::{Error, Key};
+
+/// A proposal's approve-by time is at most this far after it is recorded
+/// (the program's `limits::MAX_APPROVE_BY_SECS`, checked equal there).
+pub const MAX_APPROVE_BY_SECS: i64 = 30 * 60;
+
+/// True if the slot holds no live proposal: empty, pending past its
+/// approve-by time, or approved past its execution window.
+pub fn slot_free(v: &Vault, now: i64) -> bool {
+    let p = &v.proposal;
+    match p.state {
+        PROPOSAL_PENDING => now > p.approve_by.get(),
+        PROPOSAL_APPROVED => now > p.approved_at.get().saturating_add(v.execution_window.get()),
+        _ => true,
+    }
+}
+
+/// The checks of `record_proposal` on the vault and the signer, before the
+/// instruction data is read, in order: not locked down, active, not
+/// exiting, signed by the proposer, and the proposal slot free.
+pub fn check_record(v: &Vault, signer: &Key, now: i64) -> Result<(), Error> {
+    if v.locked_down != 0 {
+        return Err(Error::LockedDown);
+    }
+    if v.active != 1 {
+        return Err(Error::Inactive);
+    }
+    if v.exiting != 0 {
+        return Err(Error::Exiting);
+    }
+    if signer != &v.proposer {
+        return Err(Error::WrongSigner);
+    }
+    if !slot_free(v, now) {
+        return Err(Error::ProposalSlotBusy);
+    }
+    Ok(())
+}
+
+/// The checks of the proposal's terms before the mints are read, in order:
+/// a positive amount, an approve-by time after `now` and at most
+/// `MAX_APPROVE_BY_SECS` ahead, and both sleeve indices in range.
+pub fn check_terms(v: &Vault, now: i64, sleeve: u8, to_sleeve: u8, amount: u64, approve_by: i64) -> Result<(), Error> {
+    if amount == 0 {
+        return Err(Error::InvalidInstruction);
+    }
+    if approve_by <= now {
+        return Err(Error::ProposalExpired);
+    }
+    let ahead = match approve_by.checked_sub(now) {
+        Some(a) => a,
+        None => return Err(Error::Overflow),
+    };
+    if ahead > MAX_APPROVE_BY_SECS {
+        return Err(Error::ProposalExpired);
+    }
+    if !(sleeve < v.sleeve_count && to_sleeve < v.sleeve_count) {
+        return Err(Error::InvalidInstruction);
+    }
+    Ok(())
+}
+
+/// A proposal as `record_proposal` receives it: the instruction data, and
+/// the two mints with the decimals the program read from them.
+#[derive(Clone, Copy)]
+pub struct Terms {
+    pub kind: u8,
+    pub sleeve: u8,
+    pub to_sleeve: u8,
+    pub amount: u64,
+    pub min_out: u64,
+    pub approve_by: i64,
+    pub input_mint: Key,
+    pub output_mint: Key,
+    pub input_decimals: u8,
+    pub output_decimals: u8,
+}
+
+/// The checks of a swap proposal on its sleeve `s`, in order: a swap (the
+/// only kind) that keeps its sleeve, a positive minimum, two different
+/// mints with the sleeve's reserve on one side, and the other token listed;
+/// a buy (reserve in) is within the per-trade cap and has a position slot,
+/// a sell sells bought units whose cost is within the cap.
+pub fn check_swap(s: &Sleeve, t: &Terms) -> Result<(), Error> {
+    if t.kind != KIND_SWAP {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.to_sleeve != t.sleeve {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.min_out == 0 {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.input_mint == t.output_mint {
+        return Err(Error::WrongMint);
+    }
+    let is_buy = t.input_mint == s.reserve_mint;
+    if !(is_buy || t.output_mint == s.reserve_mint) {
+        return Err(Error::ReserveNotOnOneSide);
+    }
+    let other = if is_buy { t.output_mint } else { t.input_mint };
+    if !s.lists(&other) {
+        return Err(Error::TokenNotListed);
+    }
+    if is_buy {
+        if t.amount > s.per_trade_cap.get() {
+            return Err(Error::TradeCap);
+        }
+        if !position::has_room(&s.positions, &t.output_mint) {
+            return Err(Error::ListFull);
+        }
+        Ok(())
+    } else {
+        match position::check_sell(&s.positions, s.per_trade_cap.get(), &t.input_mint, t.amount) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// The rest of `record_proposal`, after `check_terms` and the mint reads:
+/// `check_swap` on the proposal's sleeve, then the proposal is recorded as
+/// pending with the next sequence number.
+pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
+    check_swap(&v.sleeves[t.sleeve as usize], t)?;
+
+    let seq = match v.proposal_seq.get().checked_add(1) {
+        Some(n) => n,
+        None => return Err(Error::Overflow),
+    };
+    v.proposal_seq.set(seq);
+    let p = &mut v.proposal;
+    p.state = PROPOSAL_PENDING;
+    p.kind = t.kind;
+    p.sleeve = t.sleeve;
+    p.to_sleeve = t.to_sleeve;
+    p.input_decimals = t.input_decimals;
+    p.output_decimals = t.output_decimals;
+    p.seq.set(seq);
+    p.input_mint = t.input_mint;
+    p.output_mint = t.output_mint;
+    p.amount.set(t.amount);
+    p.min_out.set(t.min_out);
+    p.recorded_at.set(now);
+    p.approve_by.set(t.approve_by);
+    p.approved_at.set(0);
+    Ok(())
+}
 
 /// `cancel_proposal`: the signer is the vault's proposer and the slot holds a
 /// proposal (in any state). Empties the slot.

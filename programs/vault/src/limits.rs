@@ -34,6 +34,15 @@ const _: () = {
     // The sweep rules' copies of the wrapped-SOL mint and the token program.
     assert!(same_key(WSOL_MINT.as_array(), &vault_core::sweep::WSOL_MINT));
     assert!(same_key(&crate::token::TOKEN_PROGRAM, &vault_core::sweep::TOKEN_PROGRAM));
+    // The swap and proposal rules' copies of the reserve ceilings and the
+    // approve-by limit.
+    assert!(MAX_APPROVE_BY_SECS == vault_core::proposal::MAX_APPROVE_BY_SECS);
+    let mut i = 0;
+    while i < RESERVE_COUNT {
+        let (ours, core) = (&RESERVE_TABLE[i], &vault_core::trade::CEILINGS[i]);
+        assert!(same_key(ours.mint.as_array(), &core.mint) && ours.max_day_total == core.max_day_total);
+        i += 1;
+    }
 };
 
 const fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
@@ -95,7 +104,8 @@ pub const USDC_MINT: Address = address!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwy
 pub const WSOL_MINT: Address = address!("So11111111111111111111111111111111111111112");
 
 pub const RESERVE_COUNT: usize = 2;
-pub static RESERVES: [Reserve; RESERVE_COUNT] = [
+pub static RESERVES: [Reserve; RESERVE_COUNT] = RESERVE_TABLE;
+const RESERVE_TABLE: [Reserve; RESERVE_COUNT] = [
     // USDC, 6 decimals: 50 USDC per trade, 250 USDC per 24 hours in total.
     Reserve { mint: USDC_MINT, max_per_trade: 50_000_000, max_day_total: 250_000_000 },
     // SOL, 9 decimals: 0.25 SOL per trade, 1.25 SOL per 24 hours in total.
@@ -104,9 +114,4 @@ pub static RESERVES: [Reserve; RESERVE_COUNT] = [
 
 pub fn reserve(mint: &Address) -> Option<&'static Reserve> {
     RESERVES.iter().find(|r| &r.mint == mint)
-}
-
-/// Index of a reserve asset in `RESERVES`.
-pub fn reserve_index(mint: &[u8; 32]) -> Option<usize> {
-    RESERVES.iter().position(|r| r.mint.as_array() == mint)
 }

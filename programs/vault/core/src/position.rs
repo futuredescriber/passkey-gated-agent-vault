@@ -65,6 +65,8 @@ fn share(p: &Position, units: u64, round_up: bool) -> Result<u64, VaultError> {
 /// A sell of `units` of `mint`: the units are held, and their purchase cost
 /// (rounded up) is within the per-trade cap. Returns that cost, which the
 /// caller counts in the sleeve's sell window.
+// Kept out of line: `record_proposal` and `begin_swap` both call it.
+#[inline(never)]
 pub fn check_sell(positions: &Positions, per_trade_cap: u64, mint: &Key, units: u64) -> Result<u64, VaultError> {
     let p = &positions[find(positions, mint).ok_or(VaultError::NoPosition)?];
     let cost = share(p, units, true)?;
@@ -74,9 +76,22 @@ pub fn check_sell(positions: &Positions, per_trade_cap: u64, mint: &Key, units: 
     Ok(cost)
 }
 
+/// The first free slot (holding no units), if any. (An index loop rather
+/// than `iter().position(..)`, which Aeneas has no model of.)
+fn free_slot(positions: &Positions) -> Option<usize> {
+    let mut i = 0;
+    while i < MAX_POSITIONS {
+        if positions[i].held.get() == 0 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 /// A buy of `mint` needs its position or a free slot.
 pub fn has_room(positions: &Positions, mint: &Key) -> bool {
-    find(positions, mint).is_some() || positions.iter().any(|p| p.held.get() == 0)
+    find(positions, mint).is_some() || free_slot(positions).is_some()
 }
 
 /// Adds what a buy received and what it cost.
@@ -84,7 +99,7 @@ pub fn record_buy(positions: &mut Positions, mint: &Key, units: u64, cost: u64) 
     let i = match find(positions, mint) {
         Some(i) => i,
         None => {
-            let free = positions.iter().position(|p| p.held.get() == 0).ok_or(VaultError::ListFull)?;
+            let free = free_slot(positions).ok_or(VaultError::ListFull)?;
             positions[free] = Position { mint: *mint, ..Position::default() };
             free
         }

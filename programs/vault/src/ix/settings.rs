@@ -13,12 +13,12 @@ use crate::error::VaultError;
 use crate::message::KIND_LOCK_DOWN;
 use crate::passkey;
 use crate::state::*;
-use crate::require;
 use pinocchio::{AccountView, Address, ProgramResult};
 
 /// `add_token` (passkey): appends one mint to sleeve 0 if it is expandable
-/// (`strict` 2), while not locked down or exiting. The `creator_confirmed`
-/// check is a backstop: `wallet_open` sets it.
+/// (`strict` 2), while not locked down or exiting. The vault checks are
+/// `vault_core::listing::check_add_token`, the list checks
+/// `vault_core::listing::add_token`.
 ///
 /// Accounts: vault (writable), mint, instructions sysvar.
 /// Data: signer (u8) | expires_at (i64) | clientDataJSON. Signed payload:
@@ -32,8 +32,7 @@ pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let vault_key = key(vault_acc);
     let mint = key(mint_acc);
     let mut v = load_vault(program_id, vault_acc)?;
-    require!(v.creator_confirmed == 1 && v.sleeves[0].strict == 2, VaultError::BadConfig);
-    require!(v.locked_down == 0 && v.exiting == 0, VaultError::LockedDown);
+    vault_core::listing::check_add_token(&v).map_err(VaultError::from)?;
     crate::token::read_mint(mint_acc, &mint)?;
     passkey::verify(program_id, &vault_key, &mut v, instructions, now()?, crate::message::KIND_ADD_TOKEN, &approval(header, r.rest()), &mint)?;
     crate::config::add_token(&mut v.sleeves[0], mint)

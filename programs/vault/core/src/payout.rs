@@ -3,8 +3,9 @@
 
 use crate::{Error, Key};
 
-/// `wallet` is one of the enrolled `destinations`. (An index loop rather
-/// than `iter().any(..)`, which Aeneas has no model of.)
+/// `wallet` is one of the enrolled `destinations` (also used for a sleeve's
+/// listed tokens, `Sleeve::lists`). (An index loop rather than
+/// `iter().any(..)`, which Aeneas has no model of.)
 pub fn is_enrolled(destinations: &[Key], wallet: &Key) -> bool {
     let mut i = 0;
     while i < destinations.len() {

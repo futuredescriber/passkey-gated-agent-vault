@@ -5,8 +5,10 @@
 //! plain data live here so that Charon and Aeneas can translate them to Lean
 //! (`formal-extracted/`). Pre-release, not audited.
 //!
-//! Covered so far: `withdraw` (tag 7, `withdraw.rs`), `cancel_proposal`
-//! (2) and `approve` (3) in `proposal.rs`, `lock_down` (13) in `lock.rs`,
+//! Covered so far: `withdraw` (tag 7, `withdraw.rs`), `record_proposal`
+//! (1), `cancel_proposal` (2) and `approve` (3) in `proposal.rs`,
+//! `add_token` (28) in `listing.rs`, `begin_swap` (4) in `trade.rs`,
+//! `lock_down` (13) in `lock.rs`,
 //! `exit` (8) and `close_to_source` (26) in `exit.rs`, and the vault-data
 //! checks of `sweep` (11), `sweep_sol` (12), `sweep_stray` (27) and
 //! `sweep_in` (23) in `sweep.rs` and of every sleeve address
@@ -17,6 +19,7 @@
 
 pub mod bytes;
 pub mod exit;
+pub mod listing;
 pub mod lock;
 pub mod payout;
 pub mod position;
@@ -24,6 +27,7 @@ pub mod proposal;
 pub mod spend_window;
 pub mod state;
 pub mod sweep;
+pub mod trade;
 pub mod withdraw;
 
 /// A 32-byte account address as stored in the vault.
@@ -75,4 +79,12 @@ pub enum Error {
     CreatorNotConfirmed,
     VaultNotOpened,
     NotExiting,
+    ProposalSlotBusy,
+    BadConfig,
+    WrongMint,
+    ReserveNotOnOneSide,
+    TokenNotListed,
+    SwapSequence,
+    ApprovalLapsed,
+    WindowCap,
 }

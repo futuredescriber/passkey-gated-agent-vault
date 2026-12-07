@@ -76,8 +76,8 @@ theorem lock_down_refines_model
     · simp [hopen, e] at h'
   simp only [hc, or_true, not_true_eq_false, ↓reduceIte, true_and] at h'
   subst h'
-  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := hl
-  refine ⟨fun hv => ⟨?_, ?_, hv⟩, ⟨g1, by simp [Vault.controlAfter, g2, hc], ?_, g4, ?_, g6, g7, g8, g9, g10⟩, rfl⟩
+  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
+  refine ⟨fun hv => ⟨?_, ?_, hv⟩, ⟨g1, by simp [Vault.controlAfter, g2, hc], ?_, g4, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩, rfl⟩
   · simp [g2, hc]
   · simp [g3, h0]
   · simp [Vault.controlAfter]

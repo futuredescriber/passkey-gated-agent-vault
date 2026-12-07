@@ -151,13 +151,9 @@ pub fn add_sleeve(
     Ok(())
 }
 
+/// Appends a token to a sleeve's list (`vault_core::listing::add_token`).
 pub fn add_token(s: &mut Sleeve, mint: Key) -> Result<(), ProgramError> {
-    let n = s.token_count as usize;
-    require!(mint != s.reserve_mint && mint != [0; 32], VaultError::BadConfig);
-    require!(!s.tokens[..n.min(MAX_TOKENS_PER_SLEEVE)].contains(&mint), VaultError::BadConfig);
-    require!(n < MAX_TOKENS_PER_SLEEVE, VaultError::ListFull);
-    s.tokens[n] = mint;
-    s.token_count += 1;
+    vault_core::listing::add_token(s, &mint).map_err(VaultError::from)?;
     Ok(())
 }
 

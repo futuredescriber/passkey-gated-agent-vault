@@ -22,9 +22,9 @@ use crate::common::*;
 use crate::cpi::transfer_checked;
 use crate::error::VaultError;
 use crate::state::*;
-use crate::limits::{reserve_index, RESERVES};
 use crate::token::{read_mint, read_sleeve_account, read_token_account, require_synced};
 use crate::{pda, position, require, Key, TAG_FINISH_SWAP};
+use vault_core::trade;
 use pinocchio::{
     error::ProgramError,
     sysvars::instructions::{Instructions, INSTRUCTIONS_ID},
@@ -78,16 +78,11 @@ pub fn begin_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    require!(v.locked_down == 0, VaultError::LockedDown);
-    require!(v.exiting == 0, VaultError::Exiting);
-    require!(key(executor) == v.executor, VaultError::WrongSigner);
-    require!(v.swap.open == 0, VaultError::SwapSequence);
+    // Not locked down or exiting, the executor, no swap open, an approved
+    // swap within its execution window.
+    trade::check_begin(&v, &key(executor), now).map_err(VaultError::from)?;
 
     let p = v.proposal;
-    require!(p.state == PROPOSAL_APPROVED && p.kind == KIND_SWAP, VaultError::WrongProposalState);
-    let deadline = p.approved_at.get().checked_add(v.execution_window.get()).ok_or(VaultError::Overflow)?;
-    require!(now <= deadline, VaultError::ApprovalLapsed);
-
     let seeds = sleeve_authority(program_id, &vault_key, &v, p.sleeve, sleeve)?;
     let sleeve_key = key(sleeve);
     let (in_decimals, in_program) = read_mint(input_mint, &p.input_mint)?;
@@ -105,34 +100,13 @@ pub fn begin_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     require!(te.mint == p.input_mint && te.owner == v.executor, VaultError::WrongTokenAccount);
 
     let amount = p.amount.get();
-    let s = v.sleeve_mut(p.sleeve)?;
-    let reserve = s.reserve_mint;
-    if p.input_mint == reserve {
-        // A buy: count the reserve spent against the sleeve's caps ...
-        require!(amount <= s.per_trade_cap.get(), VaultError::TradeCap);
-        require!(position::has_room(s, &p.output_mint), VaultError::ListFull);
-        let cap = s.day_cap.get();
-        require!(s.window.try_spend(now, amount, cap), VaultError::WindowCap);
-        // ... and against the reserve's hard ceiling across all sleeves.
-        let r = reserve_index(&reserve).ok_or(VaultError::BadConfig)?;
-        let ceiling = RESERVES[r].max_day_total;
-        require!(v.reserve_windows[r].try_spend(now, amount, ceiling), VaultError::WindowCap);
-    } else {
-        // A sell: only bought units; their purchase cost within the per-trade
-        // cap, and counted in the sleeve's 24-hour sell window.
-        let cost = position::check_sell(s, &p.input_mint, amount)?;
-        let cap = s.day_cap.get();
-        require!(s.sell_window.try_spend(now, cost, cap), VaultError::WindowCap);
-    }
+    // A buy counts the reserve spent against the sleeve's caps and the
+    // reserve's ceiling across all sleeves; a sell only bought units, their
+    // cost against the per-trade cap and the sleeve's sell window.
+    trade::charge(&mut v, now).map_err(VaultError::from)?;
 
     require_finish_next(instructions, program_id, &vault_key, &key(sleeve_in), &key(sleeve_out))?;
-    v.swap = SwapState {
-        open: 1,
-        input_account: key(sleeve_in),
-        output_account: key(sleeve_out),
-        input_before: LeU64(tin.amount.to_le_bytes()),
-        output_before: LeU64(tout.amount.to_le_bytes()),
-    };
+    trade::open(&mut v, &key(sleeve_in), &key(sleeve_out), tin.amount, tout.amount);
     drop(v);
     transfer_checked(token_program, sleeve_in, input_mint, executor_in, sleeve, &seeds, amount, in_decimals)
 }

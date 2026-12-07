@@ -148,6 +148,14 @@ impl From<vault_core::Error> for VaultError {
             E::CreatorNotConfirmed => VaultError::CreatorNotConfirmed,
             E::VaultNotOpened => VaultError::VaultNotOpened,
             E::NotExiting => VaultError::NotExiting,
+            E::ProposalSlotBusy => VaultError::ProposalSlotBusy,
+            E::BadConfig => VaultError::BadConfig,
+            E::WrongMint => VaultError::WrongMint,
+            E::ReserveNotOnOneSide => VaultError::ReserveNotOnOneSide,
+            E::TokenNotListed => VaultError::TokenNotListed,
+            E::SwapSequence => VaultError::SwapSequence,
+            E::ApprovalLapsed => VaultError::ApprovalLapsed,
+            E::WindowCap => VaultError::WindowCap,
         }
     }
 }

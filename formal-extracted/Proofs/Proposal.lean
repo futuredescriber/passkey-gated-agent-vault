@@ -95,8 +95,8 @@ theorem cancel_refines_model
       refine ⟨⟨?_, ?_, hne⟩, ?_, ?_, ?_⟩
       · simp [hl.opened, hopen]
       · rw [hl.agent, hs]
-      · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hl
-        exact ⟨h1, h2, h3, h4, by simp [slotOf, Vault.controlAfter], h6, h7, h8, h9, h10⟩
+      · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := hl
+        exact ⟨h1, h2, h3, h4, by simp [slotOf, Vault.controlAfter], h6, h7, h8, h9, h10, h11, h12, h13, h14⟩
       · exact hc
       · exact ⟨hwf.1, by simp⟩
   · simp [hs] at h
@@ -187,9 +187,9 @@ theorem approve_refines_model
   · apply WP.spec_mono (approve_spec v now)
     rintro v' ⟨hat, hv'⟩
     refine ⟨?_, by rw [hv']⟩
-    obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := hl
+    obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
     rw [hv']
-    refine ⟨g1, g2, g3, g4, ?_, g6, g7, g8, g9, g10⟩
+    refine ⟨g1, g2, g3, g4, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩
     simp only [Vault.controlAfter, slotOf]
     simp [hat, proposalOf]
 

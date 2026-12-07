@@ -5,25 +5,13 @@
 use crate::bytes::Reader;
 use crate::common::*;
 use crate::error::VaultError;
-use crate::limits::MAX_APPROVE_BY_SECS;
 use crate::message::KIND_APPROVE;
 use crate::passkey;
-use crate::position;
 use crate::state::*;
 use crate::token::read_mint;
 use crate::require;
 use pinocchio::{AccountView, Address, ProgramResult};
-
-/// True if the slot holds no live proposal: empty, pending past its
-/// approve-by time, or approved past its execution window.
-pub fn slot_free(v: &Vault, now: i64) -> bool {
-    let p = &v.proposal;
-    match p.state {
-        PROPOSAL_PENDING => now > p.approve_by.get(),
-        PROPOSAL_APPROVED => now > p.approved_at.get().saturating_add(v.execution_window.get()),
-        _ => true,
-    }
-}
+use vault_core::proposal;
 
 /// `record_proposal` (proposer).
 ///
@@ -32,9 +20,10 @@ pub fn slot_free(v: &Vault, now: i64) -> bool {
 /// (u8) | to_sleeve (u8, equal to sleeve) | amount (u64) | min_out (u64) |
 /// approve_by (i64).
 ///
-/// A swap must have the sleeve's reserve on one side; a buy (reserve in) may
-/// not exceed the per-trade cap; a strict sleeve trades only its listed
-/// tokens. Both mints must pass the token checks; their decimals are read
+/// The checks on the vault and the terms are `vault_core::proposal`'s
+/// `check_record`, `check_terms` and `record` (a swap with the sleeve's
+/// reserve on one side, within the per-trade cap for a buy, of a listed
+/// token). Both mints must pass the token checks; their decimals are read
 /// from the mints and become part of what the passkey signs.
 pub fn record_proposal(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [proposer, vault_acc, input_mint, output_mint] = accounts else {
@@ -43,66 +32,30 @@ pub fn record_proposal(program_id: &Address, accounts: &mut [AccountView], data:
     require_signer(proposer)?;
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    require!(v.locked_down == 0, VaultError::LockedDown);
-    require!(v.active == 1, VaultError::Inactive);
-    require!(v.exiting == 0, VaultError::Exiting);
-    require!(key(proposer) == v.proposer, VaultError::WrongSigner);
-    require!(slot_free(&v, now), VaultError::ProposalSlotBusy);
+    proposal::check_record(&v, &key(proposer), now).map_err(VaultError::from)?;
 
     let mut r = Reader::new(data);
     let (kind, sleeve, to_sleeve) = (r.u8()?, r.u8()?, r.u8()?);
     let (amount, min_out, approve_by) = (r.u64()?, r.u64()?, r.i64()?);
     r.finish()?;
-    require!(amount > 0, VaultError::InvalidInstruction);
-    require!(approve_by > now, VaultError::ProposalExpired);
-    let ahead = approve_by.checked_sub(now).ok_or(VaultError::Overflow)?;
-    require!(ahead <= MAX_APPROVE_BY_SECS, VaultError::ProposalExpired);
-    require!(sleeve < v.sleeve_count && to_sleeve < v.sleeve_count, VaultError::InvalidInstruction);
+    proposal::check_terms(&v, now, sleeve, to_sleeve, amount, approve_by).map_err(VaultError::from)?;
 
     let (in_mint, out_mint) = (key(input_mint), key(output_mint));
     let (in_decimals, _) = read_mint(input_mint, &in_mint)?;
     let (out_decimals, _) = read_mint(output_mint, &out_mint)?;
-    let s = &v.sleeves[sleeve as usize];
-    let listed = |sl: &Sleeve, mint: &crate::Key| {
-        let listed_tokens = &sl.tokens[..(sl.token_count as usize).min(sl.tokens.len())];
-        sl.strict == 0 || &sl.reserve_mint == mint || listed_tokens.contains(mint)
+    let terms = proposal::Terms {
+        kind,
+        sleeve,
+        to_sleeve,
+        amount,
+        min_out,
+        approve_by,
+        input_mint: in_mint,
+        output_mint: out_mint,
+        input_decimals: in_decimals,
+        output_decimals: out_decimals,
     };
-    match kind {
-        KIND_SWAP => {
-            require!(to_sleeve == sleeve, VaultError::InvalidInstruction);
-            require!(min_out > 0, VaultError::InvalidInstruction);
-            require!(in_mint != out_mint, VaultError::WrongMint);
-            let is_buy = in_mint == s.reserve_mint;
-            require!(is_buy || out_mint == s.reserve_mint, VaultError::ReserveNotOnOneSide);
-            let other = if is_buy { &out_mint } else { &in_mint };
-            require!(listed(s, other), VaultError::TokenNotListed);
-            if is_buy {
-                require!(amount <= s.per_trade_cap.get(), VaultError::TradeCap);
-                require!(position::has_room(s, &out_mint), VaultError::ListFull);
-            } else {
-                position::check_sell(s, &in_mint, amount)?;
-            }
-        }
-        _ => return Err(VaultError::InvalidInstruction.into()),
-    }
-
-    let seq = v.proposal_seq.get().checked_add(1).ok_or(VaultError::Overflow)?;
-    v.proposal_seq.set(seq);
-    let p = &mut v.proposal;
-    p.state = PROPOSAL_PENDING;
-    p.kind = kind;
-    p.sleeve = sleeve;
-    p.to_sleeve = to_sleeve;
-    p.input_decimals = in_decimals;
-    p.output_decimals = out_decimals;
-    p.seq.set(seq);
-    p.input_mint = in_mint;
-    p.output_mint = out_mint;
-    p.amount.set(amount);
-    p.min_out.set(min_out);
-    p.recorded_at.set(now);
-    p.approve_by.set(approve_by);
-    p.approved_at.set(0);
+    proposal::record(&mut v, now, &terms).map_err(VaultError::from)?;
     Ok(())
 }
 
@@ -115,7 +68,7 @@ pub fn cancel_proposal(program_id: &Address, accounts: &mut [AccountView], data:
     require!(data.is_empty(), VaultError::InvalidInstruction);
     require_signer(proposer)?;
     let mut v = load_vault(program_id, vault_acc)?;
-    vault_core::proposal::cancel(&mut v, &key(proposer)).map_err(VaultError::from)?;
+    proposal::cancel(&mut v, &key(proposer)).map_err(VaultError::from)?;
     Ok(())
 }
 
@@ -132,12 +85,12 @@ pub fn approve(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
     // Not locked down, active, not exiting, a pending proposal, not expired.
-    vault_core::proposal::check_approve(&v, now).map_err(VaultError::from)?;
+    proposal::check_approve(&v, now).map_err(VaultError::from)?;
 
     let mut r = Reader::new(data);
     let header = read_approval_header(&mut r)?;
     let payload = v.proposal.signed_bytes();
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_APPROVE, &approval(header, r.rest()), &payload)?;
-    vault_core::proposal::approve(&mut v, now);
+    proposal::approve(&mut v, now);
     Ok(())
 }

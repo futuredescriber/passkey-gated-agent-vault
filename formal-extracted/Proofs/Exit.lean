@@ -92,9 +92,9 @@ theorem exit_refines_model
     · apply WP.spec_mono (begin_exit_spec v dest)
       intro v' hv'
       subst hv'
-      obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := hl
+      obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
       exact ⟨⟨g1, g2, g3, by simp [Vault.controlAfter, exitToOf], by simp [Vault.controlAfter, slotOf],
-        g6, g7, g8, g9, g10⟩, rfl⟩
+        g6, g7, g8, g9, g10, g11, g12, g13, g14⟩, rfl⟩
   · simp [hm] at h
 
 /-! ## `close_to_source` -/
@@ -160,9 +160,9 @@ theorem close_to_source_refines_model
   · simp [h4] at h
   simp only [h4, ↓reduceIte, true_and] at h
   subst h
-  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10⟩ := hl
+  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
   refine ⟨⟨?_, ?_, ?_, ?_⟩, ⟨by simp [Vault.controlAfter, g1, h1], by simp [Vault.controlAfter, g2, h2],
-    g3, ?_, ?_, g6, g7, g8, g9, g10⟩, hc⟩
+    g3, ?_, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩, hc⟩
   · simp [g1, h1]
   · simp [g2, h2]
   · rw [g4, exitToOf]; simp [h3]

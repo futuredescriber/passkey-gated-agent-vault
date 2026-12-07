@@ -92,13 +92,33 @@ def slotOf (addr : Bytes32 → Spec.Address) (p : state.Proposal) : Vault.Slot :
 def exitToOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Option Spec.Address :=
   if v.exiting = 1#u8 then some (addr v.exit_destination) else none
 
+/-- Sleeve 0, the treasury (the account has room for one sleeve). -/
+def sleeve0 (v : state.Vault) : state.Sleeve := v.sleeves.val[0]'(by simp)
+
+/-- Sleeve 0's listed tokens as the program reads them
+    (`Sleeve::listed_tokens`): the first `min(token_count, 8)` entries. -/
+def listedOf (v : state.Vault) : List Bytes32 :=
+  (sleeve0 v).tokens.val.take (min (sleeve0 v).token_count.val 8)
+
+/-- The swap in progress: `swap.open` 1 is the model's saved snapshot, with
+    the two sleeve accounts and their balances before `begin_swap` moved the
+    input out; any other value is none. The snapshot's vault address is not
+    stored in the account (it is the account's own address, which the
+    wrapper's `load_vault` checks), so it is left free here. -/
+def SwapLinked (addr : Bytes32 → Spec.Address) (v : state.Vault) : Option Vault.SwapSnapshot → Prop
+  | none => v.swap.open ≠ 1#u8
+  | some w => v.swap.open = 1#u8 ∧ w.accounts.input = addr v.swap.input_account ∧
+      w.accounts.output = addr v.swap.output_account ∧
+      w.inputBefore = (u64 v.swap.input_before : Int) ∧ w.outputBefore = (u64 v.swap.output_before : Int)
+
 /-- Which account field each modelled part of `State` reads. The action
     counter is linked separately (`CounterLinked`): the passkey check that
     increments it is in the program's wrapper (`passkey::verify`), outside
-    the extracted code. Not linked here: `cfg` beyond agent and recovery
-    (read only by the passkey check, which is a hypothesis), `listed`,
-    `swap`, and the ledgers (no covered instruction's guard or state change
-    reads them). -/
+    the extracted code. Not linked here: `cfg`'s setup hash, network,
+    credential and starter tokens (read only by the passkey check and
+    `wallet_open`, which are outside the extracted code), and the ledgers.
+    The window is the model's `Nat`: a negative `execution_window` (which
+    `wallet_open` never stores, see `Setup`) reads as 0. -/
 structure Links (addr : Bytes32 → Spec.Address) (v : state.Vault) (s : Vault.State) : Prop where
   opened : s.opened = decide (v.opened = 1#u8)
   confirmed : s.confirmed = decide (v.creator_confirmed = 1#u8)
@@ -110,6 +130,10 @@ structure Links (addr : Bytes32 → Spec.Address) (v : state.Vault) (s : Vault.S
   agent : s.cfg.agent = addr v.proposer
   recovery : s.cfg.recovery = addr v.recovery
   destinations : s.destinations = (destinationsOf v).map addr
+  window : s.cfg.window = (i64 v.execution_window).toNat
+  expandable : s.cfg.expandable = true ↔ (sleeve0 v).strict = 2#u8
+  listed : s.listed = (listedOf v).map addr
+  swap : SwapLinked addr v s.swap
 
 /-- The model's passkey counter is the account's `action_counter`. -/
 def CounterLinked (v : state.Vault) (s : Vault.State) : Prop := s.counter = u64 v.action_counter
@@ -135,12 +159,35 @@ def Opened (v : state.Vault) : Prop :=
     sleeve index out of bounds.) -/
 def OneSleeve (v : state.Vault) : Prop := v.sleeve_count.val ≤ 1
 
-/-- `Links` and `CounterLinked` do not read the sleeves (positions, windows,
-    caps), so a change to them alone keeps both. -/
+/-- The setup rules `wallet_open` checks (`check_setup_shape` and
+    `apply_starting_config` in the program): sleeve 0's reserve is wrapped
+    SOL, the executor is the proposer (one agent key), sleeve 0 is strict 1
+    (fixed) or 2 (expandable), and the execution window is not negative (30
+    to 600 seconds). Nothing writes these fields afterwards. Checked by
+    reading, not proven. -/
+structure Setup (v : state.Vault) : Prop where
+  reserve : (sleeve0 v).reserve_mint = sweep.WSOL_MINT
+  executor : v.executor = v.proposer
+  strict : (sleeve0 v).strict = 1#u8 ∨ (sleeve0 v).strict = 2#u8
+  window : 0 ≤ i64 v.execution_window
+
+/-- Two sleeves list the same tokens with the same mode. -/
+def SameListing (a b : state.Sleeve) : Prop :=
+  a.tokens = b.tokens ∧ a.token_count = b.token_count ∧ a.strict = b.strict
+
+/-- `Links` and `CounterLinked` read only sleeve 0's token list and mode, so
+    a change to the sleeves that keeps them (positions, windows, caps) and
+    to the reserve windows keeps both. -/
 theorem links_sleeves {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
-    (sl : Array state.Sleeve 1#usize) (hl : Links addr v s) (hc : CounterLinked v s) :
-    Links addr { v with sleeves := sl } s ∧ CounterLinked { v with sleeves := sl } s :=
-  ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10⟩, hc⟩
+    (sl : Array state.Sleeve 1#usize) (rw : Array spend_window.Window 2#usize)
+    (hsl : SameListing (sl.val[0]'(by simp)) (sleeve0 v))
+    (hl : Links addr v s) (hc : CounterLinked v s) :
+    Links addr { v with sleeves := sl, reserve_windows := rw } s ∧
+      CounterLinked { v with sleeves := sl, reserve_windows := rw } s := by
+  obtain ⟨ht, hn, hs⟩ := hsl
+  refine ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, ?_, ?_, hl.14⟩, hc⟩
+  · rw [hl.12]; simp only [sleeve0] at hs ⊢; rw [hs]
+  · rw [hl.13]; simp only [listedOf, sleeve0] at ht hn ⊢; simp only [ht, hn]
 
 /-- `Vault::sleeve_bump` never fails on a vault with at most one sleeve:
     `InvalidInstruction` unless `index < sleeve_count`; otherwise `index` is 0
@@ -176,12 +223,21 @@ def stateOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Vault.State wh
   slot := slotOf addr v.proposal
   seq := u64 v.proposal_seq
   creator := addr v.creator_wallet
-  cfg := { agent := addr v.proposer, recovery := addr v.recovery }
+  cfg := { agent := addr v.proposer, recovery := addr v.recovery,
+            window := (i64 v.execution_window).toNat,
+            expandable := decide ((sleeve0 v).strict = 2#u8) }
   destinations := (destinationsOf v).map addr
+  listed := (listedOf v).map addr
+  swap := if v.swap.open = 1#u8 then
+      some ⟨⟨0, addr v.swap.input_account, addr v.swap.output_account⟩,
+        u64 v.swap.input_before, u64 v.swap.output_before⟩
+    else none
   counter := u64 v.action_counter
 
 theorem stateOf_links (addr : Bytes32 → Spec.Address) (v : state.Vault) :
-    Links addr v (stateOf addr v) ∧ CounterLinked v (stateOf addr v) :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
+    Links addr v (stateOf addr v) ∧ CounterLinked v (stateOf addr v) := by
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [stateOf], rfl, ?_⟩, rfl⟩
+  simp only [stateOf]
+  by_cases h : v.swap.open = 1#u8 <;> simp [h, SwapLinked]
 
 end Proofs

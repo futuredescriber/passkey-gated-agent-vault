@@ -154,7 +154,8 @@ theorem take_spec (ps : Array position.Position 8#usize) (a : sweep.HeldAccount)
     returns `Ok plan`, with the destination token account's fields checked
     when the plan transfers tokens, the model allows `.sweep` of that
     account to `wallet`; the vault afterwards (only the sleeve's positions
-    change) is linked to the same model state. Assumes `OneSleeve`, that
+    change, so its token list stays: `SameListing`) is linked to the same
+    model state. Assumes `OneSleeve`, that
     sleeve 0's address is the model's `sleeve`, and that the program's
     wrapped-SOL mint is the model's `nativeMint`. -/
 theorem sweep_refines_model
@@ -171,9 +172,10 @@ theorem sweep_refines_model
     sweep.take ps a sleeve mint program close ⦃ r _ => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
       Vault.Allowed d sig now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close)) ∧
-      ∀ sl, Links addr { v with sleeves := sl }
+      ∀ sl, SameListing (sl.val[0]'(by simp)) (sleeve0 v) →
+          Links addr { v with sleeves := sl, reserve_windows := v.reserve_windows }
               (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close))) ∧
-            CounterLinked { v with sleeves := sl }
+            CounterLinked { v with sleeves := sl, reserve_windows := v.reserve_windows }
               (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close))) ⦄ := by
   have he : v.exiting = 1#u8 := by
     have := check_exiting_spec v; rw [h1] at this
@@ -196,7 +198,7 @@ theorem sweep_refines_model
     obtain ⟨hp, -⟩ := h
     subst hp
     refine ⟨⟨?_, hsleeve hi, ?_, plan_tokenTarget addr d hw wallet sleeve account mint program a rent close
-      dacc hdest⟩, fun sl => links_sleeves sl hl hc⟩
+      dacc hdest⟩, fun sl hsl => links_sleeves sl v.reserve_windows hsl hl hc⟩
     · rw [hl.exitTo, exitToOf]; simp [he, sweepOf, hwe]
     · simp [sweepOf, hok.1]
   · simp [hok] at h

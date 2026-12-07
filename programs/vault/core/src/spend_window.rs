@@ -35,8 +35,12 @@ impl Window {
         if gap >= BUCKETS as u64 {
             self.spent = [LeU64::default(); BUCKETS];
         } else {
-            for k in 1..=gap {
+            // An index loop rather than `for k in 1..=gap`, which Aeneas has
+            // no model of. `last + k` is at most `hour`, so it cannot overflow.
+            let mut k = 1;
+            while k <= gap {
                 self.spent[((last + k) % BUCKETS as u64) as usize] = LeU64::default();
+                k += 1;
             }
         }
         self.hour.set(hour);
@@ -44,14 +48,28 @@ impl Window {
 
     /// Total of the 25 buckets, or `None` on overflow.
     pub fn total(&self) -> Option<u64> {
-        self.spent.iter().try_fold(0u64, |acc, b| acc.checked_add(b.get()))
+        // An index loop rather than `iter().try_fold(..)`, which Aeneas has
+        // no model of.
+        let mut acc: u64 = 0;
+        let mut i = 0;
+        while i < BUCKETS {
+            acc = match acc.checked_add(self.spent[i].get()) {
+                Some(t) => t,
+                None => return None,
+            };
+            i += 1;
+        }
+        Some(acc)
     }
 
     /// Counts a buy of `amount` at `now` if the window stays within `cap`.
     /// Returns false (and changes nothing that matters) otherwise.
     pub fn try_spend(&mut self, now: i64, amount: u64, cap: u64) -> bool {
         self.roll(now);
-        let Some(total) = self.total().and_then(|t| t.checked_add(amount)) else { return false };
+        // Two matches rather than `Option::and_then`, which Aeneas has no
+        // model of.
+        let Some(spent) = self.total() else { return false };
+        let Some(total) = spent.checked_add(amount) else { return false };
         if total > cap {
             return false;
         }
