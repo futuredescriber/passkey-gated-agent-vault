@@ -1,0 +1,11 @@
+{
+  "sourceTree": "55077f81 db3b8e50 af27c5e3 4fb54add e531c111",
+  "recordedAt": "8c36c42d72ea",
+  "tool": "solana-verify",
+  "version": "0.6.1",
+  "image": "solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd",
+  "arch": "v3",
+  "programHash": "31a8d463 a3bd4cac 099572bc 7ba38916 b2389679 9fc1d568 29bf725a 2a6f9020",
+  "programLength": 89840,
+  "executableHash": "23181edc 10fdd2de 637b2b2b f22ab671 fdff1b8e 30e9ce22 f1672680 1de3f6a8"
+}

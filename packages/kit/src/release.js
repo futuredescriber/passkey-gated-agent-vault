@@ -24,7 +24,7 @@ export function expect(label, wanted, found) {
   if (wanted !== found) throw new Error(`${label} expected ${wanted}, found ${found}`);
 }
 
-async function checkPages({ pages, origin }, root, pageUrl) {
+export async function checkPages({ pages, origin }, root, pageUrl) {
   const files = Object.entries(pages);
   for (const index of ['site/index.html', 'setup/index.html'])
     if (!Object.hasOwn(pages, index)) throw new Error(`Missing page hash for ${index}`);

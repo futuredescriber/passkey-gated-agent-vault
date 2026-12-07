@@ -30,8 +30,10 @@ const I = V.instructions;
 
 /** The program's address: a placeholder inside LiteSVM, or the deployed id on a validator (validator/run.sh). */
 export const PROGRAM_ID = process.env.VAULT_PROGRAM_ID ?? 'VauLtProgram1111111111111111111111111111111';
-/** The compiled program binary (build.sh). */
-export const PROGRAM_SO = path.resolve(import.meta.dirname, '../target/deploy/vault.so');
+/** The compiled program binary (build.sh), or VAULT_SO (the reviewer check passes its verified rebuild). */
+export const PROGRAM_SO = process.env.VAULT_SO
+  ? path.resolve(process.env.VAULT_SO)
+  : path.resolve(import.meta.dirname, '../target/deploy/vault.so');
 export const T0 = 1_800_000_000; // a realistic unix time for the clock
 export const NETWORK = V.sha256(V.utf8('test network genesis')); // stands in for a genesis hash
 /** What a client would fetch with getGenesisHash (base58 of the label). */
