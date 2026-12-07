@@ -1,6 +1,6 @@
 # Lean 4 specification
 
-Lean 4.24.0 checks a hand-written model of the Solana vault program for direct wallet-funded openings. The main result is that every beneficiary of a modeled withdrawal or outward sweep is the funding signer of an earlier kind-14 wallet opening signed under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
+Lean 4.36.0 checks a hand-written model of the Solana vault program for direct wallet-funded openings. The main result is that every beneficiary of a modeled withdrawal or outward sweep is the funding signer of an earlier kind-14 wallet opening signed under the credential committed to that vault's setup. The proof says which wallet was signed for. Identifying the real-world owner and displaying the intended wallet require separate evidence.
 
 [Blueprint.lean](Blueprint.lean) certifies **22 public theorems** against independently written proposition types. Two are shared accounting results and 20 concern the vault. The count excludes private lemmas and the aggregate theorem itself.
 
@@ -42,7 +42,7 @@ The allocation theorem also states the funding signer's role exclusions. It boun
 
 ## Rust-to-Lean pilot (`withdraw`)
 
-The model above is a hand transcription. A pilot in [`../formal-extracted`](../formal-extracted/README.md) extracts the plain-data rules of `withdraw` (tag 7) from the Rust (`programs/vault/core`) with Charon and Aeneas, and proves on Lean 4.36.0 that whenever they return `Ok`, the model's `Vault.Allowed` withdraw guard holds (given the passkey check) and the payout goes to the destination wallet. It covers one instruction's rules, not the account handling around them, and does not change this certificate or its Lean version. Its scope and assumptions are listed there.
+The model above is a hand transcription. A pilot in [`../formal-extracted`](../formal-extracted/README.md) extracts the plain-data rules of `withdraw` (tag 7) from the Rust (`programs/vault/core`) with Charon and Aeneas, and proves, on the same Lean version and against this folder's definitions (a Lake path dependency), that whenever they return `Ok`, the model's `Vault.Allowed` withdraw guard holds (given the passkey check) and the payout goes to the destination wallet. It covers one instruction's rules, not the account handling around them, and does not change this certificate. This folder's build stays free of Mathlib and Aeneas; only the pilot uses them. Its scope and assumptions are listed there.
 
 ## Debit instructions and their proofs
 

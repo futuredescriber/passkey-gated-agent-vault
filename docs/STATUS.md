@@ -13,34 +13,62 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
-## Rust-to-Lean pilot on `withdraw` (branch `feat/aeneas-withdraw-pilot`)
+## Rust-to-Lean pilot on `withdraw` (`main`)
 
-Recorded on 2026-12-07, x86_64 macOS host. Roadmap step 4 as a feasibility
-pilot, not done: one instruction's rules, locally only, not in CI. Scope,
-assumptions and tool versions are in
-[`formal-extracted/README.md`](../formal-extracted/README.md). `bfd18e0`
-moves the plain-data rules into `programs/vault/core`; `f0f26c4` adds the
-extraction and the proofs.
+Roadmap step 4 as a pilot, not done: one instruction's rules out of 16.
+Scope, assumptions and tool versions are in
+[`formal-extracted/README.md`](../formal-extracted/README.md). Merged to
+`main` from `feat/aeneas-withdraw-pilot`: `3c31107` moves the plain-data rules
+into `programs/vault/core`; `1c5fd40` adds the extraction and the proofs;
+`27f4f0a` moves `formal/` to Lean 4.36.0 and makes it a Lake path dependency
+of `formal-extracted` (one Lean version, no copied sources); `69bb5c4` removes
+the wrapper's duplicated amount and destination checks, so only the extracted
+rules make them; `f68e4ad` adds the pinned container,
+`scripts/check-extracted.sh` and the `formal-extracted` CI job.
+
+Recorded on 2026-12-07, x86_64 macOS host (Docker Desktop 29.10.1,
+linux/amd64), unless the row says CI.
 
 | Check | Commit | Command | Result |
 |---|---|---|---|
-| Rust host tests | `bfd18e0` | `cd programs/vault && cargo test --release --locked` | **38 passed** (program) + **2 passed** (`vault-core`), 0 failed |
-| SBF build | `bfd18e0` | `programs/vault/test/build.sh` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0, macOS host) | 86,944 bytes, SHA-256 `40b66662...` (main's host build: 85,792 bytes, `940f9f0d...`). The recorded `solana-verify` release hashes above are for `b1c4b84` and do not apply to this branch; it was not rebuilt with `solana-verify` |
-| LiteSVM instruction suite + stateful fuzzer | `bfd18e0` | `npm test --prefix programs/vault/test` | **192 passed**, 0 failed. Fuzzer seed `388818`: 10,000 steps, 22,743 vault checks (the same count as on `main`), **0 violations** |
-| Vault client and kit tests (kit compares `limits.rs`) | `bfd18e0` | `npm test --prefix packages/vault-client`; `npm test --prefix packages/kit` | **25 passed**; **147 passed**; 0 failed |
-| Extraction reproducible | `f0f26c4` | `formal-extracted/extract.sh --check` (Charon `e24d7237`, Aeneas `7d2dc399`) | **Generated files match**; no unmodelled functions |
-| Pilot proofs (Lean 4.36.0, with an unchanged copy of `formal/`) | `f0f26c4` | `formal-extracted/check.sh` | **Build completed** (3,628 jobs), 0 placeholders; `withdraw_spec`, `withdraw_ok_iff`, `withdraw_refines_model_guard`, `remove_spec` depend on `[propext, Classical.choice, Quot.sound]` only |
-| Mutation check | before `f0f26c4` | Removed the owner comparison in `vault-core`'s `check_destination_fields`, re-extracted, `lake build` | **Failed** as expected in `check_destination_fields_spec`; source restored |
-| Lean 4 formal specification (unchanged) | `f0f26c4` | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` (Lean 4.24.0) | **11 jobs passed**, 0 placeholders, axioms `[propext, Classical.choice, Quot.sound]` |
-| Leak gate | `f0f26c4` | `scripts/test-leak-gate.sh`; `scripts/leak-gate.sh` | **210 of 210 passed**; **Passed** |
+| Rust host tests | `69bb5c4` | `cd programs/vault && cargo test --release --locked` | **38 passed** (program) + **2 passed** (`vault-core`), 0 failed |
+| SBF build | `69bb5c4` | `programs/vault/test/build.sh` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0, macOS host) | 86,784 bytes (86,944 with the duplicated checks). Not rebuilt with `solana-verify`; the recorded release hashes below are for `b1c4b84` |
+| LiteSVM instruction suite + stateful fuzzer | `69bb5c4` | `npm test --prefix programs/vault/test` | **192 passed**, 0 failed, with no test changed: no test depended on the old error order |
+| `withdraw` compute units | `69bb5c4` vs `1c5fd40` | `npm run measure` in `programs/vault/test`, 6 runs each | Without the duplicated checks: 9,733 to 14,233 CU; with them: 11,250 to 14,250. Runs vary in steps of 1,500 (PDA bump searches); the fixed part is **17 CU lower** (…733 vs …750). The `measurements.json` snapshot was not updated |
+| Vault client and kit tests | `69bb5c4` | `npm test --prefix packages/vault-client`; `npm test --prefix packages/kit` | **25 passed**; **147 passed**; 0 failed |
+| Approval-page copy and hash check | `69bb5c4` | `node apps/approval-page/scripts/page.mjs check` | **Passed** (nothing it copies changed) |
+| Lean 4 formal specification on Lean 4.36.0 | `27f4f0a` | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` | **Build completed** (20 jobs) with `-DwarningAsError=true`, unchanged sources; 0 placeholders; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `69bb5c4` | `formal-extracted/extract.sh --check` | **Generated files match** |
+| Pilot proofs (host, `../formal` as a path dependency) | `69bb5c4` | `formal-extracted/check.sh` | **Build completed** (3,628 jobs), 0 placeholders in `formal-extracted` and `formal`; `withdraw_spec`, `withdraw_ok_iff`, `withdraw_refines_model_guard`, `remove_spec` depend on `[propext, Classical.choice, Quot.sound]` only |
+| Mutation check, re-run | `69bb5c4` | Removed `&account.owner == wallet` from `check_destination_fields` in `vault-core`, `extract.sh`, `lake build` | **Failed** as expected in `check_destination_fields_spec` (`WithdrawPilot.lean:115`, unsolved goals); source restored, `extract.sh --check` matched and `check.sh` passed again |
+| One command, cold (`docker build --no-cache`; only the 30 MB Debian base was already pulled) | `f68e4ad` | `docker build --no-cache ...` then `scripts/check-extracted.sh` | **Generated files match**; **Build completed** (3,592 jobs); the four theorems' axioms as above. Image build **651 s** (329 s for the Lean step: Mathlib cache and compiling Aeneas's library; 245 s for Docker Desktop to export the layers), then the check **39 s**: about **11.5 minutes** in all |
+| One command, warm (image cached) | `f68e4ad` | `scripts/check-extracted.sh`; `scripts/check-extracted.sh --proofs` | Passed in **39 s**; proofs only **20 s** |
+| Same command in CI | `f68e4ad` | `formal-extracted` job (GitHub `ubuntu-latest`, 15 GB free disk) | **Passed** in 11 min 20 s, with the other six jobs unchanged and passing (run 47750710010, branch push) |
+| Leak gate | `f68e4ad` | `scripts/test-leak-gate.sh`; `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` | **210 of 210 passed**; **Passed**; **Passed** |
 
-Not run on this branch: compute-unit measurements (`test/measure.mjs`), the
-local validator suite, the Playwright E2E suite, the approval-page checks (no
-page or shared client code changed), the long property tests, and a
-`solana-verify` build. Not proven: the wrapper in `ix/transfer.rs` (account
-reads, `unsafe` vault cast, passkey check, CPI), the correspondence between
-the program's vault account and the model's `State`, and the other 15
-instructions.
+**Outsider cost of the one command** (measured above; needs only Docker and
+an x86_64 host or emulation):
+
+- **Image size:** 8.07 GB as Docker reports it. Largest folders: Lean
+  3.1 GB, Mathlib's compiled files for the modules Aeneas needs 1.2 GB, the
+  Rust nightly (minimal profile) 0.6 GB, Aeneas's compiled library 0.4 GB.
+- **Downloads:** about 1.1 GB: Lean tarball 608 MB, Aeneas release 160 MB,
+  Rust nightly 127 MB (rustc, rust-std, cargo), Mathlib cache 103 MB
+  (1,501 of Mathlib's 9,117 files), Debian base and packages 69 MB, shallow
+  Lean package clones 37 MB, rustup-init 21 MB, Cargo crates about 15 MB.
+  A first version that fetched all of Mathlib's cache and the full Rust
+  components made a 17.7 GB image.
+- **Time:** about 11.5 minutes cold on this host, 39 s once the image is built.
+- **Expertise:** none to run it; reading the proofs and the trust list in
+  `formal-extracted/README.md` needs Lean.
+
+Not run for this merge: the local validator suite, the Playwright E2E suite,
+the long property tests, a `solana-verify` build of the changed program, the
+container on a second machine or on arm64, and building the Mathlib modules
+from source instead of Mathlib's cache. Not proven: the wrapper in
+`ix/transfer.rs` (account reads, `unsafe` vault cast, passkey check, CPI),
+the correspondence between the program's vault account and the model's
+`State`, and the other 15 instructions.
 
 ## Reproducible build with `solana-verify`
 
@@ -148,13 +176,13 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
-| Lean 4 formal model (`formal/`) | Built and checked locally: 22 public theorems in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and debit bounds |
+| Lean 4 formal model (`formal/`) | Built and checked locally and in CI on Lean 4.36.0: 22 public theorems in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and debit bounds |
 | Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see above) |
-| CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
+| CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `formal-extracted` (the `withdraw` extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
 | Devnet deployment / real-device run | Not started |
 
 **Nobody independent has audited this code.** Nothing is locked. Rust-to-Lean
-correspondence and source-to-binary verification remain unproved.
+correspondence (beyond the `withdraw` rules pilot) and source-to-binary verification remain unproved.
 
 ## Not tested
 
@@ -280,7 +308,8 @@ At least:
    Links) and the first trading-agent adapter (Hermes plugin).
 4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
    IC canister checks in `verify-release`, a one-command reviewer check with
-   measured cost, then an Aeneas pilot on `withdraw` (with owner approval).
+   measured cost, and deciding whether to extend the `withdraw` pilot to the
+   other instructions (owner's decision).
 
 Publishing the code, hosting pages, creating an Internet Computer canister,
 and spending money each require the project owner's approval.
