@@ -13,6 +13,35 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean pilot on `withdraw` (branch `feat/aeneas-withdraw-pilot`)
+
+Recorded on 2026-12-07, x86_64 macOS host. Roadmap step 4 as a feasibility
+pilot, not done: one instruction's rules, locally only, not in CI. Scope,
+assumptions and tool versions are in
+[`formal-extracted/README.md`](../formal-extracted/README.md). `bfd18e0`
+moves the plain-data rules into `programs/vault/core`; `f0f26c4` adds the
+extraction and the proofs.
+
+| Check | Commit | Command | Result |
+|---|---|---|---|
+| Rust host tests | `bfd18e0` | `cd programs/vault && cargo test --release --locked` | **38 passed** (program) + **2 passed** (`vault-core`), 0 failed |
+| SBF build | `bfd18e0` | `programs/vault/test/build.sh` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0, macOS host) | 86,944 bytes, SHA-256 `40b66662...` (main's host build: 85,792 bytes, `940f9f0d...`). The recorded `solana-verify` release hashes above are for `b1c4b84` and do not apply to this branch; it was not rebuilt with `solana-verify` |
+| LiteSVM instruction suite + stateful fuzzer | `bfd18e0` | `npm test --prefix programs/vault/test` | **192 passed**, 0 failed. Fuzzer seed `388818`: 10,000 steps, 22,743 vault checks (the same count as on `main`), **0 violations** |
+| Vault client and kit tests (kit compares `limits.rs`) | `bfd18e0` | `npm test --prefix packages/vault-client`; `npm test --prefix packages/kit` | **25 passed**; **147 passed**; 0 failed |
+| Extraction reproducible | `f0f26c4` | `formal-extracted/extract.sh --check` (Charon `e24d7237`, Aeneas `7d2dc399`) | **Generated files match**; no unmodelled functions |
+| Pilot proofs (Lean 4.36.0, with an unchanged copy of `formal/`) | `f0f26c4` | `formal-extracted/check.sh` | **Build completed** (3,628 jobs), 0 placeholders; `withdraw_spec`, `withdraw_ok_iff`, `withdraw_refines_model_guard`, `remove_spec` depend on `[propext, Classical.choice, Quot.sound]` only |
+| Mutation check | before `f0f26c4` | Removed the owner comparison in `vault-core`'s `check_destination_fields`, re-extracted, `lake build` | **Failed** as expected in `check_destination_fields_spec`; source restored |
+| Lean 4 formal specification (unchanged) | `f0f26c4` | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` (Lean 4.24.0) | **11 jobs passed**, 0 placeholders, axioms `[propext, Classical.choice, Quot.sound]` |
+| Leak gate | `f0f26c4` | `scripts/test-leak-gate.sh`; `scripts/leak-gate.sh` | **210 of 210 passed**; **Passed** |
+
+Not run on this branch: compute-unit measurements (`test/measure.mjs`), the
+local validator suite, the Playwright E2E suite, the approval-page checks (no
+page or shared client code changed), the long property tests, and a
+`solana-verify` build. Not proven: the wrapper in `ix/transfer.rs` (account
+reads, `unsafe` vault cast, passkey check, CPI), the correspondence between
+the program's vault account and the model's `State`, and the other 15
+instructions.
+
 ## Reproducible build with `solana-verify`
 
 Recorded on 2026-12-06 (merged to `main` from `feat/solana-verify`), x86_64 macOS host with
@@ -115,7 +144,7 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 
 | Part | State |
 |---|---|
-| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 2,123 Rust LOC, 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
+| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 2,254 Rust LOC including the 147-line `core/` rules crate, 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
