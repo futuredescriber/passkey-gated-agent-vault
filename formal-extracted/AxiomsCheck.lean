@@ -35,6 +35,7 @@ run_cmd do
      ``Proofs.record_buy_spec, ``Proofs.check_finish_spec, ``Proofs.finish_spec, ``Proofs.swap_clean_reach,
      ``Proofs.finish_swap_refines_model,
      ``Proofs.read_setup_spec, ``Proofs.add_destination_spec, ``Proofs.apply_starting_config_spec,
+     ``Proofs.day_total_spec, ``Proofs.check_caps_spec, ``Proofs.find_spec, ``Proofs.links_counter,
      ``Proofs.check_setup_shape_spec, ``Proofs.initialize_spec, ``Proofs.check_creator_spec,
      ``Proofs.enrol_starting_passkey_spec, ``Proofs.activate_spec, ``Proofs.check_precompile_spec,
      ``Proofs.is_opening_pair_spec, ``Proofs.check_sibling_spec, ``Proofs.opening_transaction_allowed,

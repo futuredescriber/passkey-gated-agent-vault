@@ -488,7 +488,7 @@ theorem opening_transaction_allowed (ids : List Bytes32) (current : Usize) (prog
     (hsib : ∀ i : Usize, (hi : i.val < ids.length) → opening.is_opening_pair i current = ok false →
       opening.check_sibling (ids[i.val]) = ok (.Ok ()))
     (hprog : program ∉ [opening.COMPUTE_BUDGET, opening.LIGHTHOUSE, opening.MEMO, opening.SECP256R1]) :
-    ids[current.val - 1] = opening.SECP256R1 ∧
+    ids[current.val - 1] = opening.SECP256R1 ∧ metas.val = 0 ∧
     (∀ i : Usize, (hi : i.val < ids.length) → i.val ≠ current.val → i.val ≠ current.val - 1 →
       ids[i.val] ∈ [opening.COMPUTE_BUDGET, opening.LIGHTHOUSE, opening.MEMO]) ∧
     (∀ i : Usize, (hi : i.val < ids.length) → ids[i.val] = opening.SECP256R1 → i.val = current.val - 1) ∧
@@ -499,6 +499,8 @@ theorem opening_transaction_allowed (ids : List Bytes32) (current : Usize) (prog
   rw [hpre, WP.spec_ok] at hp
   have hsecp : ids[current.val - 1] = opening.SECP256R1 := by
     by_contra h; rw [itePos h] at hp; simp at hp
+  have hmeta : metas.val = 0 := by
+    by_contra h; rw [iteNeg (not_not.mpr hsecp), itePos h] at hp; simp at hp
   have hother : ∀ i : Usize, (hi : i.val < ids.length) → i.val ≠ current.val → i.val ≠ current.val - 1 →
       ids[i.val] ∈ [opening.COMPUTE_BUDGET, opening.LIGHTHOUSE, opening.MEMO] := by
     intro i hi h1 h2
@@ -511,7 +513,7 @@ theorem opening_transaction_allowed (ids : List Bytes32) (current : Usize) (prog
     have hs := check_sibling_spec (ids[i.val])
     rw [hsib i hi hpf, WP.spec_ok] at hs
     by_contra h; rw [iteNeg h] at hs; simp at hs
-  refine ⟨hsecp, hother, fun i hi he => ?_, fun i hi he => ?_⟩
+  refine ⟨hsecp, hmeta, hother, fun i hi he => ?_, fun i hi he => ?_⟩
   · by_contra h
     by_cases hc : i.val = current.val
     · have : ids[i.val] = program := by simp only [hc]; exact hself
@@ -614,6 +616,9 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
     Links addr v4 (Vault.controlAfter now {} (.walletOpen o t)) ∧
       CounterLinked v4 (Vault.controlAfter now {} (.walletOpen o t)) ∧
       Opened v4 ∧ Setup v4 ∧ OneSleeve v4 ∧ WellFormed v4 ∧
+      v4.sleeve_count.val = 1 ∧ destinationsOf v4 = [v4.creator_wallet] ∧ ListedOK (sleeve0 v4) ∧
+      agent = v4.proposer ∧ v4.passkey_count = 1#u8 ∧
+      v4.passkeys.val[0]'(by simp) = { p with proven := 1#u8 } ∧
       (∀ (setup : Slice U8) (mode : U8) (fee : U64),
         opening.read_setup setup mode = ok (.Ok (config, fee)) → o.float = fee.val →
         Function.Injective addr → addr zeroKey = 0 → addr sweep.WSOL_MINT = d.nativeMint →
@@ -631,6 +636,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   have hca := hca rfl
   simp only at hr1
   have hshape : ShapeOK v1 := by by_contra hc; simp [hc] at hr1
+  have hag : agent = v1.proposer := by by_contra hc; simp [hshape, hc] at hr1
   -- fields `apply_starting_config` does not write
   obtain ⟨net, pr, ex, rc, hrc, sd, rd, ew, u1, uc, ds, dc, sls, sc, hv1⟩ := hca.frame
   have hfr : v1.passkey_count = 0#u8 ∧ v1.locked_down = 0#u8 ∧ v1.exiting = 0#u8 ∧
@@ -664,7 +670,8 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   obtain ⟨-, hv4⟩ := ha
   subst hv4
   have hdl : v1.destinations.val.length = 1 := by simp
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, hca.oneSleeve, ?_, hca.listed,
+    hag, rfl, by simp [Aeneas.Std.Array.set_val_eq], ?_⟩
   · simp [Vault.controlAfter]
   · simp [Vault.controlAfter]
   · simp [Vault.controlAfter, hfr.2.1]
@@ -686,6 +693,8 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   · exact ⟨hs6, hs7.symm, hs5, by have := hca.windowLo; simp only at this ⊢; omega⟩
   · simp [OneSleeve, hca.oneSleeve]
   · simp [WellFormed, hfr.2.2.1, hfr.2.2.2.1, hz.proposal]
+  · simp only [destinationsOf, show (1#u8).val = 1 from rfl, Nat.min_self, Aeneas.Std.Array.set_val_eq]
+    rw [List.take_one_of_length_one (by simp)]; simp
   · intro setup mode fee hrs hfl hinj hzero hwsol hint hvk hsl ho
     have hcR : o.cfg.recovery = addr v1.recovery := by simpa using hcfg.recovery
     have hcA : o.cfg.agent = addr v1.proposer := by simpa using hcfg.agent

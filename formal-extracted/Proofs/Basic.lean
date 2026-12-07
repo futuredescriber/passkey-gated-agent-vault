@@ -13,6 +13,11 @@ open vault_core
 
 namespace Proofs
 
+/-- A `u8` cast to `usize` keeps its value. -/
+theorem cast_u8_usize (x : U8) : (UScalar.cast UScalarTy.Usize x).val = x.val :=
+  UScalar.cast_val_mod_pow_greater_numBits_eq _ _ (by
+    simp only [UScalarTy.numBits]; rcases System.Platform.numBits_eq with h | h <;> omega)
+
 /-! ## Byte-array equality -/
 
 private theorem allM_pure {α} (f : α → Bool) (l : List α) :

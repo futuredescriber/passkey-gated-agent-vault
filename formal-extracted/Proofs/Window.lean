@@ -278,15 +278,27 @@ theorem rollOf_sumW {w w1 w2 : spend_window.Window} {now : I64}
 def Fits (w : spend_window.Window) (now : I64) (amount cap : U64) : Prop :=
   ∃ w1, RollOf w now w1 ∧ sumW w1 + amount.val ≤ cap.val
 
+/-- What a successful `try_spend` leaves: the window rolled to `now`
+    (`w1`), with the amount added to the bucket of its hour (`hour % 25`),
+    and its hour and every other bucket as rolled; so its total is the
+    rolled total plus the amount. -/
+def Spent (w : spend_window.Window) (now : I64) (amount : Nat) (w' : spend_window.Window) : Prop :=
+  ∃ w1, RollOf w now w1 ∧ sumW w' = sumW w1 + amount ∧ w'.hour = w1.hour ∧
+    ∀ j (hj : j < 25),
+      (j = u64 w1.hour % 25 →
+        u64 (w'.spent.val[j]'(by simp; omega)) = u64 (w1.spent.val[j]'(by simp; omega)) + amount) ∧
+      (j ≠ u64 w1.hour % 25 → w'.spent.val[j]'(by simp; omega) = w1.spent.val[j]'(by simp; omega))
+
 /-- `try_spend` never fails and returns true exactly when the amount fits;
-    then the window afterwards is the rolled window with the amount added
-    to one bucket, so its total is the rolled total plus the amount (at
-    most the cap). -/
+    then the window afterwards is `Spent` (the rolled window with the amount
+    added to the bucket of its hour, nothing else changed). On false it is
+    the rolled window (`try_spend` rolls before it checks). -/
 @[step]
 theorem try_spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) :
     spend_window.Window.try_spend w now amount cap ⦃ b w' =>
       (b = true ↔ Fits w now amount cap) ∧
-      (b = true → ∃ w1, RollOf w now w1 ∧ sumW w' = sumW w1 + amount.val ∧ w'.hour = w1.hour) ⦄ := by
+      (b = true → Spent w now amount.val w') ∧
+      (b = false → RollOf w now w') ⦄ := by
   unfold spend_window.Window.try_spend
   step as ⟨ w1, hw1 ⟩
   have nofit : ∀ (hgt : cap.val < sumW w1 + amount.val), ¬ Fits w now amount cap := by
@@ -296,38 +308,43 @@ theorem try_spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) 
   step as ⟨ o, ho ⟩
   cases o with
   | none =>
-    simp only [WP.spec_ok, WP.uncurry', Bool.false_eq_true, false_iff, false_implies, and_true]
-    exact nofit (by omega)
+    simp only [WP.spec_ok, WP.uncurry', Bool.false_eq_true, false_iff, false_implies, true_and,
+      forall_const]
+    exact ⟨nofit (by omega), hw1⟩
   | some t =>
     simp only [lift, bind_ok]
     have hs := U64.checked_add_bv_spec t amount
     cases hc : U64.checked_add t amount with
     | none =>
       rw [hc] at hs
-      simp only [WP.spec_ok, WP.uncurry', Bool.false_eq_true, false_iff, false_implies, and_true]
+      simp only [WP.spec_ok, WP.uncurry', Bool.false_eq_true, false_iff, false_implies, true_and,
+        forall_const]
       simp [U64.max, U64.numBits] at hs
-      exact nofit (by omega)
+      exact ⟨nofit (by omega), hw1⟩
     | some tot =>
       rw [hc] at hs
       obtain ⟨-, htot, -⟩ := hs
       simp only at ho ⊢
       split
       · rename_i hgt
-        simp only [WP.spec_ok, WP.uncurry', Bool.false_eq_true, false_iff, false_implies, and_true]
-        exact nofit (by scalar_tac)
+        simp only [WP.spec_ok, WP.uncurry', Bool.false_eq_true, false_iff, false_implies, true_and,
+          forall_const]
+        exact ⟨nofit (by scalar_tac), hw1⟩
       · rename_i hle
         have htle : tot.val ≤ cap.val := by scalar_tac
         have hfit : Fits w now amount cap := ⟨w1, hw1, by rw [← ho]; omega⟩
         simp only [LeU64.get, spend_window.BUCKETS, lift, bind_ok]
         step as ⟨ i2, hi2 ⟩
         have h25 : (UScalar.cast UScalarTy.U64 25#usize).val = 25 := by simp
-        have hsl : (UScalar.cast UScalarTy.Usize i2).val < 25 := by
+        have hslv : (UScalar.cast UScalarTy.Usize i2).val = u64 w1.hour % 25 := by
           rw [UScalar.cast_val_eq, hi2, h25]
           have : (core.num.U64.from_le_bytes w1.hour).val % 25 < 25 := Nat.mod_lt _ (by omega)
           have : 25 < 2 ^ UScalarTy.Usize.numBits := by
             simp only [UScalarTy.numBits]; rcases System.Platform.numBits_eq with h | h <;> rw [h] <;> omega
-          rw [Nat.mod_eq_of_lt (by omega)]; omega
-        generalize hslot : UScalar.cast UScalarTy.Usize i2 = slot at hsl ⊢
+          rw [Nat.mod_eq_of_lt (by omega)]; rfl
+        have hsl : (UScalar.cast UScalarTy.Usize i2).val < 25 := by
+          rw [hslv]; exact Nat.mod_lt _ (by omega)
+        generalize hslot : UScalar.cast UScalarTy.Usize i2 = slot at hsl hslv ⊢
         step as ⟨ lu, hlu ⟩
         have hlen : slot.val < (w1.spent.val.map u64).length := by simp; exact hsl
         have hel : u64 lu ≤ sumW w1 := by
@@ -346,26 +363,41 @@ theorem try_spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) 
           simp only [bind_ok]
           step as ⟨ lu1, back, hlu1, hback ⟩
           step as ⟨ lu2, hlu2 ⟩
-          simp only [WP.spec_ok, WP.uncurry', true_iff, forall_const]
-          refine ⟨hfit, w1, hw1, ?_, rfl⟩
-          have hsum := sum_set_nat (w1.spent.val.map u64) slot.val hlen (u64 lu2)
-          simp only [List.getElem_map] at hsum
-          rw [hback]
-          simp only [sumW, Aeneas.Std.Array.set_val_eq, ← List.map_set] at hsum ⊢
-          have : u64 lu2 = u64 lu + amount.val := by simp only [u64]; rw [hlu2, hupd]
-          rw [← hlu1] at hsum
-          have h11 : u64 lu1 = u64 lu := by rw [hlu1, hlu]
-          omega
+          simp only [WP.spec_ok, WP.uncurry', true_iff, forall_const, Bool.true_eq_false,
+            false_implies, and_true]
+          have h2 : u64 lu2 = u64 lu + amount.val := by simp only [u64]; rw [hlu2, hupd]
+          have hset : (back lu2).val = w1.spent.val.set slot.val lu2 := by
+            rw [hback]; simp [Aeneas.Std.Array.set_val_eq]
+          refine ⟨hfit, w1, hw1, ?_, rfl, fun j hj => ⟨fun hj' => ?_, fun hj' => ?_⟩⟩
+          · have hsum := sum_set_nat (w1.spent.val.map u64) slot.val hlen (u64 lu2)
+            simp only [List.getElem_map] at hsum
+            simp only [sumW, hset, ← List.map_set] at hsum ⊢
+            rw [← hlu1] at hsum
+            have h11 : u64 lu1 = u64 lu := by rw [hlu1, hlu]
+            omega
+          · have hj2 : j = slot.val := by rw [hslv]; exact hj'
+            simp only [hset, hj2, List.getElem_set_self]
+            rw [h2, hlu]
+          · have hj2 : slot.val ≠ j := by rw [hslv]; exact fun e => hj' e.symm
+            simp only [hset]; rw [List.getElem_set_ne hj2]
 
 /-- `spend` never fails: `Ok` exactly when the amount fits the window,
-    `WindowCap` otherwise. -/
+    `WindowCap` otherwise; the window afterwards is `Spent` on `Ok` and
+    the rolled window otherwise. -/
 @[step]
 theorem spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) :
     trade.spend w now amount cap ⦃ r w' =>
       (r = .Ok () ↔ Fits w now amount cap) ∧ (r = .Ok () ∨ r = .Err .WindowCap) ∧
-      (r = .Ok () → ∃ w1, RollOf w now w1 ∧ sumW w' = sumW w1 + amount.val ∧ w'.hour = w1.hour) ⦄ := by
+      (r = .Ok () → Spent w now amount.val w') ∧
+      (r = .Err .WindowCap → RollOf w now w') ⦄ := by
   unfold trade.spend
-  step as ⟨ b, w1, hb, hw ⟩
-  cases b <;> simp_all
+  step as ⟨ b, w1, hb, hs, hf ⟩
+  cases b
+  · simp only [Bool.false_eq_true, ↓reduceIte, WP.spec_ok, WP.uncurry', reduceCtorEq, false_iff,
+      or_true, false_implies, forall_const, true_and]
+    exact ⟨fun h => absurd (hb.mpr h) (by simp), hf rfl⟩
+  · simp only [↓reduceIte, WP.spec_ok, WP.uncurry', true_or, forall_const, reduceCtorEq,
+      false_implies, and_true, true_and, true_iff]
+    exact ⟨hb.mp rfl, hs rfl⟩
 
 end Proofs

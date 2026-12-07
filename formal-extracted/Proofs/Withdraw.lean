@@ -40,7 +40,8 @@ theorem find_spec (ps : Array position.Position 8#usize) (mint : Bytes32) :
     position.find ps mint ⦃ o =>
       match o with
       | none => ∀ j (hj : j < 8), ¬ Holds (ps.val[j]'(by simp; omega)) mint
-      | some i => ∃ hi : i.val < 8, Holds (ps.val[i.val]'(by simp; omega)) mint ⦄ := by
+      | some i => ∃ hi : i.val < 8, Holds (ps.val[i.val]'(by simp; omega)) mint ∧
+          ∀ j (hj : j < i.val), ¬ Holds (ps.val[j]'(by simp; omega)) mint ⦄ := by
   unfold position.find position.find_loop
   apply loop.spec_decr_nat (fun i : Usize => 8 - i.val)
     (fun i => i.val ≤ 8 ∧ ∀ j (hj : j < 8), j < i.val → ¬ Holds (ps.val[j]'(by simp; omega)) mint)
@@ -56,7 +57,7 @@ theorem find_spec (ps : Array position.Position 8#usize) (mint : Bytes32) :
         step as ⟨ b, hb ⟩
         split
         · simp only [WP.spec_ok]
-          refine ⟨by scalar_tac, ?_⟩
+          refine ⟨by scalar_tac, ?_, fun j hj => hprev j (by scalar_tac) hj⟩
           simp_all [Holds, held]
         · step as ⟨ i2, hi2 ⟩
           refine ⟨by scalar_tac, ?_, by scalar_tac⟩
@@ -108,10 +109,15 @@ theorem share_down_spec (p : position.Position) (units : U64)
         simp_all [held, cost]
         scalar_tac
 
-/-- `Position::default()` does not fail. -/
-theorem position_default_ok : ∃ d, position.Position.Insts.CoreDefaultDefault.default = ok d := by
+/-- `Position::default()` does not fail and its units and cost read 0. -/
+theorem position_default_eq : ∃ d, position.Position.Insts.CoreDefaultDefault.default = ok d ∧
+    (held d).val = 0 ∧ (cost d).val = 0 := by
   unfold position.Position.Insts.CoreDefaultDefault.default LeU64.Insts.CoreDefaultDefault.default
-  simp [core.default.DefaultArray.default]
+  simp [core.default.DefaultArray.default, core.default.DefaultU8.default]
+  refine ⟨?_, ?_⟩ <;> decide
+
+theorem position_default_ok : ∃ d, position.Position.Insts.CoreDefaultDefault.default = ok d :=
+  let ⟨d, hd, _⟩ := position_default_eq; ⟨d, hd⟩
 
 /-- What `remove(positions, mint, units)` leaves in the slots. Either no slot
     holds `mint` and nothing changes, or slot `i` holds it: no other slot
@@ -142,7 +148,7 @@ theorem remove_spec (ps : Array position.Position 8#usize) (mint : Bytes32) (uni
   · simp only [WP.spec_ok, WP.uncurry', true_and]
     left; exact ⟨ho, rfl⟩
   · rename_i i
-    obtain ⟨hi, hhold⟩ := ho
+    obtain ⟨hi, hhold, -⟩ := ho
     step as ⟨ p, back, hp, hback ⟩
     subst hback
     have hp' : Holds p mint := hp ▸ hhold
@@ -304,7 +310,10 @@ theorem withdraw_refines_model_guard
 /-- `withdraw_refines_model_guard` with the destinations read from the vault
     account, as the program does: the wrapper passes `v.destinations()`
     (extracted) to `withdraw`. The hypothesis on the model's destinations is
-    now `Links` (`State.lean`) instead of a list given directly. -/
+    now `Links` (`State.lean`) instead of a list given directly. The account
+    after the wrapper stores the returned positions in sleeve 0 is linked to
+    the model's state after the withdrawal (whose counter step is the
+    wrapper's passkey check). -/
 theorem withdraw_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (t : Vault.Ticket) (decimals : Nat) (v : state.Vault)
@@ -318,9 +327,15 @@ theorem withdraw_refines_model
         (Vault.verify d sig s now 3 t (.withdraw w) →
           Vault.Allowed d sig now s (.withdraw w (addr payout.beneficiary) t)) ∧
         Vault.beneficiaries d (.withdraw w (addr payout.beneficiary) t) = [addr dest] ∧
-        payout.amount.val = w.amount ∧ Removed ps mint amount ps' ⦄ := by
+        payout.amount.val = w.amount ∧ Removed ps mint amount ps' ∧
+        Links addr { v with sleeves := Array.make 1#usize [{ sleeve0 v with positions := ps' }] }
+          (Vault.controlAfter now s (.withdraw w (addr payout.beneficiary) t)) ⦄ := by
   step as ⟨ ds, hds ⟩
-  exact withdraw_refines_model_guard addr d sig now s t decimals ds dest acct mint amount ps
-    (by rw [hl.destinations, hds])
+  apply WP.spec_mono (withdraw_refines_model_guard addr d sig now s t decimals ds dest acct mint amount ps
+    (by rw [hl.destinations, hds]))
+  rintro ⟨r, ps'⟩ h payout hr
+  obtain ⟨h1, h2, h3, h4⟩ := h payout hr
+  exact ⟨h1, h2, h3, h4, hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12,
+    hl.13, hl.14⟩
 
 end Proofs

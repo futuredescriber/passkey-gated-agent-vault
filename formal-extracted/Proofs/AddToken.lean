@@ -37,9 +37,7 @@ theorem listed_tokens_spec (sl : state.Sleeve) :
   have hlen : (sl.tokens.to_slice).length = 8#usize := by
     simp [Aeneas.Std.Array.to_slice, Slice.length]
   step as ⟨ s, hs, hsl ⟩
-  have hc : (UScalar.cast UScalarTy.Usize sl.token_count).val = sl.token_count.val :=
-    UScalar.cast_val_mod_pow_greater_numBits_eq _ _ (by
-      simp only [UScalarTy.numBits]; rcases System.Platform.numBits_eq with h | h <;> omega)
+  have hc := cast_u8_usize sl.token_count
   have hi1v : i1.val = min sl.token_count.val 8 := by
     simp only [hi1, hi, core.cmp.impls.OrdUsize.min]
     split
@@ -86,9 +84,7 @@ theorem add_token_spec (sl : state.Sleeve) (mint : Bytes32) :
         sl'.tokens.val = sl.tokens.val.set sl.token_count.val mint ∧
         sl' = { sl with tokens := sl'.tokens, token_count := sl'.token_count } ⦄ := by
   unfold listing.add_token
-  have hc : (UScalar.cast UScalarTy.Usize sl.token_count).val = sl.token_count.val :=
-    UScalar.cast_val_mod_pow_greater_numBits_eq _ _ (by
-      simp only [UScalarTy.numBits]; rcases System.Platform.numBits_eq with h | h <;> omega)
+  have hc := cast_u8_usize sl.token_count
   simp only [lift, bind_ok]
   step as ⟨ b, hb ⟩
   by_cases hr : mint = sl.reserve_mint

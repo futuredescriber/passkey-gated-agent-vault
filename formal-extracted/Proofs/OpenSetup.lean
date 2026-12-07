@@ -261,22 +261,12 @@ theorem read_setup_spec (setup : Slice U8) (mode : U8) :
         · have hbad : ¬ (core.num.U64.from_le_bytes f ≥ 1000000#u64 ∧
               core.num.U64.from_le_bytes f ≤ 10000000#u64) := by
             intro ⟨h1, h2⟩; apply hfee; simp only [u64]; constructor <;> scalar_tac
-          have : (if core.num.U64.from_le_bytes f ≥ 1000000#u64 then
-              if core.num.U64.from_le_bytes f ≤ 10000000#u64 then
-                (do
-                  let b ← core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 salt (Array.repeat 32#usize 0#u8)
-                  if b = true then ok (core.result.Result.Err Error.BadConfig)
-                  else ok (core.result.Result.Ok (cfg, core.num.U64.from_le_bytes f)))
-              else ok (core.result.Result.Err Error.BadConfig)
-            else ok (core.result.Result.Err Error.BadConfig)) =
-              ok (core.result.Result.Err Error.BadConfig : core.result.Result (Slice U8 × U64) vault_core.Error) := by
-            by_cases h1 : core.num.U64.from_le_bytes f ≥ 1000000#u64
-            · have h2 : ¬ core.num.U64.from_le_bytes f ≤ 10000000#u64 := fun h2 => hbad ⟨h1, h2⟩
-              simp [h1, h2]
-            · simp [h1]
-          rw [this, WP.spec_ok]
-          refine ⟨a, f, hav, hfv, ?_⟩
-          rw [iteNeg hm', iteNeg h40, itePos hfee]
+          by_cases h1 : core.num.U64.from_le_bytes f ≥ 1000000#u64
+          · have h2 : ¬ core.num.U64.from_le_bytes f ≤ 10000000#u64 := fun h2 => hbad ⟨h1, h2⟩
+            simp only [h1, h2, ↓reduceIte, WP.spec_ok]
+            exact ⟨a, f, hav, hfv, by rw [iteNeg hm', iteNeg h40, itePos hfee]; trivial⟩
+          · simp only [h1, ↓reduceIte, WP.spec_ok]
+            exact ⟨a, f, hav, hfv, by rw [iteNeg hm', iteNeg h40, itePos hfee]; trivial⟩
     · have hm' : a.val[7]! ≠ mode := by rw [← hi2']; exact hm
       have : (i2 != mode) = true := by simp [hm]
       simp only [this, ↓reduceIte, WP.spec_ok]
@@ -284,10 +274,6 @@ theorem read_setup_spec (setup : Slice U8) (mode : U8) :
       rw [itePos hm']; trivial
 
 /-! ## Destinations -/
-
-theorem cast_u8_usize (x : U8) : (UScalar.cast UScalarTy.Usize x).val = x.val :=
-  UScalar.cast_val_mod_pow_greater_numBits_eq _ _ (by
-    simp only [UScalarTy.numBits]; rcases System.Platform.numBits_eq with h | h <;> omega)
 
 /-- `add_destination` never fails. In order: `BadConfig` if the wallet is
     zero or already enrolled, `ListFull` if a destination is enrolled
@@ -499,58 +485,196 @@ theorem sleeves_spec (v : state.Vault) :
   rw [hs, ← hi1v]
   simp [Aeneas.Std.Array.to_slice, List.slice]
 
-/-- `day_total` never fails. -/
+/-- `dc` plus the 24-hour caps of the sleeves in `sls` whose reserve is
+    `m`. -/
+def dayTotal (sls : List state.Sleeve) (m : Bytes32) (dc : Nat) : Nat :=
+  dc + ((sls.filter (fun sl => decide (sl.reserve_mint = m))).map (fun sl => u64 sl.day_cap)).sum
+
+theorem dayTotal_take_le (sls : List state.Sleeve) (m : Bytes32) (dc n : Nat) :
+    dayTotal (sls.take n) m dc ≤ dayTotal sls m dc := by
+  unfold dayTotal
+  conv_rhs => rw [← List.take_append_drop n sls]
+  rw [List.filter_append, List.map_append, List.sum_append]; omega
+
+theorem dayTotal_take_succ (sls : List state.Sleeve) (m : Bytes32) (dc i : Nat) (hi : i < sls.length) :
+    dayTotal (sls.take (i + 1)) m dc =
+      dayTotal (sls.take i) m dc + if sls[i].reserve_mint = m then u64 sls[i].day_cap else 0 := by
+  unfold dayTotal
+  rw [List.take_succ_eq_append_getElem hi, List.filter_append, List.map_append, List.sum_append]
+  by_cases h : sls[i].reserve_mint = m <;> simp [h]; omega
+
+/-- `day_total` never fails: `dayTotal` if it fits in a `u64`, else none. -/
 @[step]
 theorem day_total_spec (sls : Slice state.Sleeve) (m : Bytes32) (dc : U64) :
-    opening.day_total sls m dc ⦃ _ => True ⦄ := by
+    opening.day_total sls m dc ⦃ o =>
+      match o with
+      | some t => t.val = dayTotal sls.val m dc.val
+      | none => 2^64 - 1 < dayTotal sls.val m dc.val ⦄ := by
   unfold opening.day_total opening.day_total_loop
-  apply loop.spec_decr_nat (fun (x : U64 × Usize) => sls.length - x.2.val) (fun _ => True)
-  · rintro ⟨t, i⟩ -
+  apply loop.spec_decr_nat (fun (x : U64 × Usize) => sls.length - x.2.val)
+    (fun (x : U64 × Usize) => x.2.val ≤ sls.length ∧ x.1.val = dayTotal (sls.val.take x.2.val) m dc.val)
+  · rintro ⟨t, i⟩ ⟨hi, ht⟩
     unfold opening.day_total_loop.body
     simp only [Slice.len]
     split
-    · have hm : i.val + 1 ≤ Usize.max := by scalar_tac
-      step as ⟨ s, hs ⟩
+    · rename_i hlt
+      have hil : i.val < sls.val.length := by scalar_tac
+      have hm : i.val + 1 ≤ Usize.max := by scalar_tac
+      step as ⟨ sl, hsl ⟩
       step as ⟨ b, hb ⟩
+      have hstep := dayTotal_take_succ sls.val m dc.val i.val hil
       split
-      · simp only [LeU64.get, lift, bind_ok]
-        split
-        · simp
-        · step as ⟨ i3, hi3 ⟩; scalar_tac
-      · step as ⟨ i2, hi2 ⟩; scalar_tac
-    · simp
-  · trivial
+      · rename_i hbt
+        have he : sls.val[i.val].reserve_mint = m := by rw [← hsl]; simpa [hbt] using hb
+        simp only [he, ↓reduceIte] at hstep
+        rw [← ht, ← hsl] at hstep
+        simp only [LeU64.get, lift, bind_ok]
+        have hs := U64.checked_add_bv_spec t (core.num.U64.from_le_bytes sl.day_cap)
+        cases hc : U64.checked_add t (core.num.U64.from_le_bytes sl.day_cap) with
+        | none =>
+          rw [hc] at hs
+          simp only [WP.spec_ok]
+          have hle := dayTotal_take_le sls.val m dc.val (i.val + 1)
+          simp [U64.max, U64.numBits] at hs
+          simp only [u64] at hstep
+          omega
+        | some t2 =>
+          rw [hc] at hs
+          obtain ⟨-, ht2, -⟩ := hs
+          simp only
+          step as ⟨ i3, hi3 ⟩
+          refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+          simp only [hi3, ht2, hstep, u64]
+      · rename_i hbf
+        have he : ¬ sls.val[i.val].reserve_mint = m := by rw [← hsl]; simpa [hbf] using hb
+        simp only [he, ↓reduceIte, Nat.add_zero] at hstep
+        rw [← ht] at hstep
+        step as ⟨ i2, hi2 ⟩
+        refine ⟨by scalar_tac, ?_, by scalar_tac⟩
+        simp only [hi2, hstep]
+    · rename_i hge
+      simp only [WP.spec_ok]
+      have : i.val = sls.val.length := by scalar_tac
+      rw [ht, this, List.take_length]
+  · simp [dayTotal]
 
-/-- `check_caps` never fails. -/
+/-- Which reserve's ceiling applies to `m` (the first ceiling whose mint is
+    `m`), if any. -/
+def reserveOf (m : Bytes32) : Option (Fin 2) :=
+  if (trade.CEILINGS.val[0]'(by simp)).mint = m then some 0
+  else if (trade.CEILINGS.val[1]'(by simp)).mint = m then some 1
+  else none
+
+/-- What `check_caps` returns, in order: `BadConfig` for a reserve with no
+    ceiling, `BadConfig` if the per-trade cap exceeds the 24-hour cap,
+    `CeilingExceeded` if it exceeds the reserve's per-trade ceiling,
+    `Overflow` if the 24-hour caps of the vault's sleeves with that reserve
+    plus the new one pass `u64`, `CeilingExceeded` if they pass the reserve's
+    24-hour ceiling, else `Ok`. -/
+def CapsResult (v : state.Vault) (m : Bytes32) (pt dc : U64)
+    (r : core.result.Result Unit vault_core.Error) : Prop :=
+  let total := dayTotal (v.sleeves.val.take (min v.sleeve_count.val 1)) m dc.val
+  match reserveOf m with
+  | none => r = .Err .BadConfig
+  | some ri =>
+    r = if dc.val < pt.val then .Err .BadConfig
+      else if (opening.MAX_PER_TRADE.val[ri.val]'(by have := ri.isLt; simp; omega)).val < pt.val then .Err .CeilingExceeded
+      else if 2^64 - 1 < total then .Err .Overflow
+      else if (trade.CEILINGS.val[ri.val]'(by have := ri.isLt; simp; omega)).max_day_total.val < total then .Err .CeilingExceeded
+      else .Ok ()
+
+/-- `check_caps` never fails and returns `CapsResult`. -/
 @[step]
 theorem check_caps_spec (v : state.Vault) (m : Bytes32) (pt dc : U64) :
-    opening.check_caps v m pt dc ⦃ _ => True ⦄ := by
-  unfold opening.check_caps
+    opening.check_caps v m pt dc ⦃ r => CapsResult v m pt dc r ⦄ := by
+  unfold opening.check_caps CapsResult reserveOf
   step as ⟨ o, ho ⟩
-  have hr : ∀ r, o = some r → r.val < 2 := by
-    intro r hr; rw [hr] at ho; split at ho
-    · simp at ho; rw [ho]; simp
-    · split at ho
-      · simp at ho; rw [ho]; simp
-      · simp at ho
-  cases o with
-  | none => simp
-  | some r =>
-    have := hr r rfl
-    simp only
-    split
-    · simp
-    · step as ⟨ i, hi ⟩
-      split
-      · simp
-      · step as ⟨ sls, hsls ⟩
-        step as ⟨ o1 ⟩
+  by_cases e0 : (trade.CEILINGS.val[0]'(by simp)).mint = m
+  · simp only [e0, ↓reduceIte] at ho ⊢
+    subst ho
+    simp only [Fin.isValue, Fin.val_zero]
+    by_cases h1 : pt > dc
+    · have : dc.val < pt.val := by scalar_tac
+      simp [h1, this]
+    · have h1' : ¬ dc.val < pt.val := by scalar_tac
+      simp only [h1, h1', ↓reduceIte]
+      step as ⟨ i, hi ⟩
+      have hi' : i = opening.MAX_PER_TRADE.val[0]'(by simp) := by simpa using hi
+      subst hi'
+      by_cases h2 : pt > opening.MAX_PER_TRADE.val[0]'(by simp)
+      · have : (opening.MAX_PER_TRADE.val[0]'(by simp)).val < pt.val := by scalar_tac
+        simp [h2, this]
+      · have h2' : ¬ (opening.MAX_PER_TRADE.val[0]'(by simp)).val < pt.val := by scalar_tac
+        simp only [h2, h2', ↓reduceIte]
+        step as ⟨ sls, hsls ⟩
+        step as ⟨ o1, ho1 ⟩
         cases o1 with
-        | none => simp
+        | none =>
+          rw [hsls] at ho1
+          simp only at ho1
+          simp only [WP.spec_ok, ho1, ↓reduceIte]
         | some t =>
-          simp only
+          rw [hsls] at ho1
+          have hnov : ¬ 2^64 - 1 < dayTotal (v.sleeves.val.take (min v.sleeve_count.val 1)) m dc.val := by
+            have := t.hBounds; simp only [UScalarTy.numBits] at this; omega
+          simp only [hnov, ↓reduceIte]
           step as ⟨ c, hc ⟩
-          split <;> simp
+          have hc' : c = trade.CEILINGS.val[0]'(by simp) := by simpa using hc
+          subst hc'
+          by_cases h3 : t > (trade.CEILINGS.val[0]'(by simp)).max_day_total
+          · have : (trade.CEILINGS.val[0]'(by simp)).max_day_total.val <
+                dayTotal (v.sleeves.val.take (min v.sleeve_count.val 1)) m dc.val := by
+              rw [← ho1]; scalar_tac
+            simp [h3, this]
+          · have : ¬ (trade.CEILINGS.val[0]'(by simp)).max_day_total.val <
+                dayTotal (v.sleeves.val.take (min v.sleeve_count.val 1)) m dc.val := by
+              rw [← ho1]; scalar_tac
+            simp [h3, this]
+  · simp only [e0, ↓reduceIte] at ho ⊢
+    by_cases e1 : (trade.CEILINGS.val[1]'(by simp)).mint = m
+    · simp only [e1, ↓reduceIte] at ho ⊢
+      subst ho
+      simp only [Fin.isValue, Fin.val_one]
+      by_cases h1 : pt > dc
+      · have : dc.val < pt.val := by scalar_tac
+        simp [h1, this]
+      · have h1' : ¬ dc.val < pt.val := by scalar_tac
+        simp only [h1, h1', ↓reduceIte]
+        step as ⟨ i, hi ⟩
+        have hi' : i = opening.MAX_PER_TRADE.val[1]'(by simp) := by simpa using hi
+        subst hi'
+        by_cases h2 : pt > opening.MAX_PER_TRADE.val[1]'(by simp)
+        · have : (opening.MAX_PER_TRADE.val[1]'(by simp)).val < pt.val := by scalar_tac
+          simp [h2, this]
+        · have h2' : ¬ (opening.MAX_PER_TRADE.val[1]'(by simp)).val < pt.val := by scalar_tac
+          simp only [h2, h2', ↓reduceIte]
+          step as ⟨ sls, hsls ⟩
+          step as ⟨ o1, ho1 ⟩
+          cases o1 with
+          | none =>
+            rw [hsls] at ho1
+            simp only at ho1
+            simp only [WP.spec_ok, ho1, ↓reduceIte]
+          | some t =>
+            rw [hsls] at ho1
+            have hnov : ¬ 2^64 - 1 < dayTotal (v.sleeves.val.take (min v.sleeve_count.val 1)) m dc.val := by
+              have := t.hBounds; simp only [UScalarTy.numBits] at this; omega
+            simp only [hnov, ↓reduceIte]
+            step as ⟨ c, hc ⟩
+            have hc' : c = trade.CEILINGS.val[1]'(by simp) := by simpa using hc
+            subst hc'
+            by_cases h3 : t > (trade.CEILINGS.val[1]'(by simp)).max_day_total
+            · have : (trade.CEILINGS.val[1]'(by simp)).max_day_total.val <
+                  dayTotal (v.sleeves.val.take (min v.sleeve_count.val 1)) m dc.val := by
+                rw [← ho1]; scalar_tac
+              simp [h3, this]
+            · have : ¬ (trade.CEILINGS.val[1]'(by simp)).max_day_total.val <
+                  dayTotal (v.sleeves.val.take (min v.sleeve_count.val 1)) m dc.val := by
+                rw [← ho1]; scalar_tac
+              simp [h3, this]
+    · simp only [e1, ↓reduceIte] at ho ⊢
+      subst ho
+      simp
 
 /-- `add_sleeve` never fails and changes only the sleeves and their count.
     On `Ok` the vault had no sleeve, now has one, and sleeve 0 lists no
@@ -573,7 +697,7 @@ theorem add_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
     split
     · simp only [WP.spec_ok]
       exact ⟨v.sleeves, v.sleeve_count, rfl, by simp⟩
-    · step as ⟨ r ⟩
+    · step as ⟨ r, _hr ⟩
       cases r with
       | Err e =>
         qsimp

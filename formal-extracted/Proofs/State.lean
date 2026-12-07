@@ -45,9 +45,7 @@ theorem destinations_spec (v : state.Vault) :
     simp [Aeneas.Std.Array.to_slice, Slice.length]
   step as ⟨ s, hs, hsl ⟩
   have hi1v : i1.val = min v.destination_count.val 1 := by
-    have hc : (UScalar.cast UScalarTy.Usize v.destination_count).val = v.destination_count.val :=
-      UScalar.cast_val_mod_pow_greater_numBits_eq _ _ (by
-        simp only [UScalarTy.numBits]; rcases System.Platform.numBits_eq with h | h <;> omega)
+    have hc := cast_u8_usize v.destination_count
     simp only [hi1, hi, core.cmp.impls.OrdUsize.min]
     split
     · rename_i h; rw [UScalar.lt_equiv, hc] at h; simp; omega
@@ -188,6 +186,12 @@ theorem links_sleeves {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : V
   refine ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, ?_, ?_, hl.14⟩, hc⟩
   · rw [hl.12]; simp only [sleeve0] at hs ⊢; rw [hs]
   · rw [hl.13]; simp only [listedOf, sleeve0] at ht hn ⊢; simp only [ht, hn]
+
+/-- `Links` does not read the model's counter, so it survives a step that
+    changes only the counter (`withdraw`, whose passkey check adds 1). -/
+theorem links_counter {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State} (c : Nat)
+    (hl : Links addr v s) : Links addr v { s with counter := c } :=
+  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14⟩
 
 /-- `Links` and `CounterLinked` read the swap fields only through
     `SwapLinked`, so writing the swap fields keeps both, with the model's

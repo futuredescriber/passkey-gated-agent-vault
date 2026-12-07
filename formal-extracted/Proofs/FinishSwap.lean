@@ -22,13 +22,6 @@ namespace Proofs
 
 /-! ## Positions: recording a buy -/
 
-/-- `Position::default()` does not fail and its units and cost read 0. -/
-theorem position_default_eq : ∃ d, position.Position.Insts.CoreDefaultDefault.default = ok d ∧
-    (held d).val = 0 ∧ (cost d).val = 0 := by
-  unfold position.Position.Insts.CoreDefaultDefault.default LeU64.Insts.CoreDefaultDefault.default
-  simp [core.default.DefaultArray.default, core.default.DefaultU8.default]
-  refine ⟨?_, ?_⟩ <;> decide
-
 /-- What `record_buy(positions, mint, units, c)` returns and leaves. If no
     slot holds `mint` and none is free: `ListFull`, the slots unchanged.
     Otherwise it uses a slot `i` that holds `mint` or, when none does, a
@@ -59,7 +52,7 @@ theorem record_buy_spec (ps : Array position.Position 8#usize) (mint : Bytes32) 
   step as ⟨ o, ho ⟩
   cases o with
   | some i =>
-    obtain ⟨hi, hh⟩ := ho
+    obtain ⟨hi, hh, -⟩ := ho
     step as ⟨ p, back, hp, hback ⟩
     subst hback hp
     have hne : (held (ps.val[i.val]'(by simp; omega))).val ≠ 0 := Nat.pos_iff_ne_zero.mp hh.1
@@ -114,7 +107,7 @@ theorem record_buy_spec (ps : Array position.Position 8#usize) (mint : Bytes32) 
       left
       exact ⟨ho, ho1, rfl, rfl⟩
     | some f =>
-      obtain ⟨hf, hfree⟩ := ho1
+      obtain ⟨hf, hfree, -⟩ := ho1
       obtain ⟨d, hd, hd0, hc0⟩ := position_default_eq
       simp only [core.option.Option.ok_or, core.result.Result.Insts.CoreOpsTry.branch, bind_ok, hd]
       step as ⟨ ps1, hps1 ⟩

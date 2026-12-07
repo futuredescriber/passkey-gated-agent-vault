@@ -13,7 +13,9 @@ import Proofs.Open
 # The account invariants over a run of the program
 
 `wallet_open_refines_model` proves that the account `wallet_open` writes is
-`Opened`, `Setup`, `OneSleeve` and `WellFormed` (`Inv`). This file proves
+`Opened`, `Setup`, `OneSleeve` and `WellFormed`, has exactly one sleeve,
+the creator wallet as its only destination, and sleeve 0's listed tokens
+distinct and neither zero nor the reserve (`ListedOK`): together `Inv`. This file proves
 that every core function that writes the account keeps `Inv` when it
 returns `Ok`, and so that `Inv` holds for every account reachable from a
 zeroed account by `wallet_open` followed by any sequence of such steps
@@ -49,14 +51,20 @@ set_option linter.unusedSimpArgs false
 
 namespace Proofs
 
-/-- The account invariants the refinements assume. -/
+/-- The account invariants the refinements assume, and three more:
+    exactly one sleeve, the creator wallet the only destination, and
+    `ListedOK` for sleeve 0. -/
 structure Inv (v : state.Vault) : Prop where
   opened : Opened v
   setup : Setup v
   one : OneSleeve v
   wf : WellFormed v
+  count : v.sleeve_count.val = 1
+  dests : destinationsOf v = [v.creator_wallet]
+  listed : ListedOK (sleeve0 v)
 
-/-- The fields `Opened`, `Setup` and `OneSleeve` read are unchanged. -/
+/-- The fields `Opened`, `Setup`, `OneSleeve` and the destinations read
+    are unchanged, and `ListedOK` is kept. -/
 structure Frame (v v' : state.Vault) : Prop where
   opened : v'.opened = v.opened
   confirmed : v'.creator_confirmed = v.creator_confirmed
@@ -67,13 +75,23 @@ structure Frame (v v' : state.Vault) : Prop where
   count : v'.sleeve_count = v.sleeve_count
   reserve : (sleeve0 v').reserve_mint = (sleeve0 v).reserve_mint
   strict : (sleeve0 v').strict = (sleeve0 v).strict
+  dests : v'.destinations = v.destinations
+  dcount : v'.destination_count = v.destination_count
+  creator : v'.creator_wallet = v.creator_wallet
+  listed : ListedOK (sleeve0 v) → ListedOK (sleeve0 v')
+
+/-- A sleeve with the same listing and reserve keeps `ListedOK`. -/
+theorem listedOK_of_same {a b : state.Sleeve} (h : SameListing a b) (hr : a.reserve_mint = b.reserve_mint) :
+    ListedOK b → ListedOK a := by
+  obtain ⟨ht, hn, -⟩ := h
+  unfold ListedOK; rw [ht, hn, hr]; exact id
 
 /-- A change that keeps those fields and leaves `exiting` and the proposal
     state in range keeps `Inv`. -/
 theorem inv_of_frame {v v' : state.Vault} (hi : Inv v) (hf : Frame v v')
     (he : v'.exiting.val ≤ 1) (hs : v'.proposal.state.val ≤ 2) : Inv v' := by
-  obtain ⟨⟨o1, o2, o3⟩, ⟨s1, s2, s3, s4⟩, hone, -⟩ := hi
-  refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ?_, he, hs⟩
+  obtain ⟨⟨o1, o2, o3⟩, ⟨s1, s2, s3, s4⟩, hone, -, hcnt, hd, hL⟩ := hi
+  refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ?_, ⟨he, hs⟩, ?_, ?_, hf.listed hL⟩
   · rw [hf.opened, o1]
   · rw [hf.confirmed, o2]
   · rw [hf.active, o3]
@@ -82,6 +100,8 @@ theorem inv_of_frame {v v' : state.Vault} (hi : Inv v) (hf : Frame v v')
   · rw [hf.strict]; exact s3
   · rw [hf.window]; exact s4
   · unfold OneSleeve at hone ⊢; rw [hf.count]; exact hone
+  · rw [hf.count]; exact hcnt
+  · unfold destinationsOf at hd ⊢; rw [hf.dests, hf.dcount, hf.creator]; exact hd
 
 /-- The writes to the account (see the file's header). -/
 inductive Step : state.Vault → state.Vault → Prop
@@ -123,9 +143,7 @@ theorem record_sleeve0 {v v' : state.Vault} {now : I64} {t : proposal.Terms} {r}
     (h : proposal.record v now t = ok (r, v')) : t.sleeve.val = 0 := by
   by_contra hs
   unfold proposal.record at h
-  have hc : (UScalar.cast UScalarTy.Usize t.sleeve).val = t.sleeve.val := by
-    exact UScalar.cast_val_mod_pow_greater_numBits_eq _ _ (by
-      simp only [UScalarTy.numBits]; rcases System.Platform.numBits_eq with h | h <;> omega)
+  have hc := cast_u8_usize t.sleeve
   generalize UScalar.cast UScalarTy.Usize t.sleeve = i at hc h
   have hi : ¬ i.val < 1 := by omega
   simp [lift, Array.index_usize, hi] at h
@@ -133,7 +151,7 @@ theorem record_sleeve0 {v v' : state.Vault} {now : I64} {t : proposal.Terms} {r}
 /-- Every step keeps `Inv`. -/
 theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := by
   cases hs with
-  | passkey c ps => exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2
+  | passkey c ps => exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
   | cancel _ signer h =>
     have hc := cancel_spec v signer
     rw [h, WP.spec_ok] at hc
@@ -142,13 +160,13 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc
-      exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 (by simp)
+      exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 (by simp)
   | approve _ now h =>
     have hc := approve_spec v now
     rw [h, WP.spec_ok] at hc
     obtain ⟨-, hv⟩ := hc
     rw [hv]
-    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 (by simp)
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 (by simp)
   | lock _ h =>
     have hc := lock_spec v
     rw [h, WP.spec_ok] at hc
@@ -156,13 +174,13 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     by_cases c1 : v.opened = 0#u8 ∨ v.creator_confirmed = 1#u8
     · simp only [c1, not_true_eq_false, ↓reduceIte] at hc
       obtain ⟨-, rfl⟩ := hc
-      exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 (by simp)
+      exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 (by simp)
     · simp [c1] at hc
   | exit _ dest h =>
     have hc := begin_exit_spec v dest
     rw [h, WP.spec_ok] at hc
     subst hc
-    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by simp) (by simp)
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) (by simp) (by simp)
   | close _ authority h =>
     have hc := close_to_source_spec v authority
     rw [h, WP.spec_ok] at hc
@@ -173,14 +191,15 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc
-      exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ (by simp) (by simp)
+      exact inv_of_frame hi (by constructor <;> first | rfl | exact id) (by simp) (by simp)
   | withdraw ds dest acct mint amount p ps' h =>
-    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
   | sweep a sleeve mint program close plan ps' h =>
-    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
   | addToken mint sl' h =>
     have hc := add_token_spec (sleeve0 v) mint
     rw [h, WP.spec_ok] at hc
+    have hlk := (listedOK_add_token (sleeve0 v) mint (.Ok ()) sl' hc).2
     simp only [WP.uncurry'_pair] at hc
     split_ifs at hc with c1 c2 c3
     · simp at hc
@@ -188,7 +207,7 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · obtain ⟨-, -, -, hsl⟩ := hc
       have hs0 : sleeve0 { v with sleeves := Array.make 1#usize [sl'] } = sl' := rfl
-      refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩ hi.wf.1 hi.wf.2
+      refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, rfl, rfl, rfl, hlk⟩ hi.wf.1 hi.wf.2
       · rw [hs0, hsl]
       · rw [hs0, hsl]
   | record _ now t h =>
@@ -207,7 +226,7 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
         obtain ⟨-, hrec⟩ := hlt hlt'
         obtain ⟨hv', -, hst, -⟩ := hrec
         rw [hv']
-        refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 ?_
+        refine inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 ?_
         simp [hst]
     · obtain ⟨hr', -⟩ := hne hr
       exact absurd hr'.symm hr
@@ -215,16 +234,15 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     have hc := charge_spec v now hi.one
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
-    obtain ⟨-, ⟨sl, rw, hv', ⟨-, -, hst⟩, hres⟩, -⟩ := hc
+    obtain ⟨-, ⟨sl, rw, hv', hsame, hres⟩, -⟩ := hc
     subst hv'
-    refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩ hi.wf.1 hi.wf.2
-    · exact hres
-    · exact hst
+    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hres, hsame.2.2, rfl, rfl, rfl,
+      listedOK_of_same hsame hres⟩ hi.wf.1 hi.wf.2
   | openSwap _ ia oa ib ob h =>
     have hc := open_spec v ia oa ib ob
     rw [h, WP.spec_ok] at hc
     obtain ⟨sw, rfl, -⟩ := hc
-    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
   | finish _ ia oa h =>
     have hc := finish_spec v ia oa hi.one
     rw [h, WP.spec_ok] at hc
@@ -235,9 +253,10 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
       rw [he] at hc
       obtain ⟨ps', -, hcl⟩ := hc
       obtain ⟨sl, hsl, rfl⟩ := hcl (by simp)
-      refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_⟩ hi.wf.1 (by simp)
+      refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, rfl, rfl, rfl, ?_⟩ hi.wf.1 (by simp)
       · show (sl.val[0]'(by simp)).reserve_mint = _; rw [hsl]
       · show (sl.val[0]'(by simp)).strict = _; rw [hsl]
+      · intro hL; show ListedOK (sl.val[0]'(by simp)); rw [hsl]; exact hL
 
 /-- The account written by a successful `wallet_open` (the hypotheses of
     `wallet_open_refines_model` that concern the account) satisfies `Inv`. -/
@@ -257,10 +276,10 @@ theorem wallet_open_inv {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
                starterTokens := (listedOf v4).map addr },
       signer := 0, float := 0, held := 0, vaultRentCharge := 0, ataRentCharge := 0 }
   have hcfg : CfgRead addr v4 o.cfg := ⟨rfl, rfl, rfl, by simp [o], rfl⟩
-  obtain ⟨-, -, ho, hs, hone, hwf, -⟩ :=
+  obtain ⟨-, -, ho, hs, hone, hwf, hcnt, hd, hL, -⟩ :=
     wallet_open_refines_model Hi h hh addr ⟨0, 0, 0, 0, 0, 0, {}, 0, 0, 0, fun _ => 0, fun _ => false⟩
       (fun _ _ => False) 0 o ⟨0, 0⟩ v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4 rfl hcfg
-  exact ⟨ho, hs, hone, hwf⟩
+  exact ⟨ho, hs, hone, hwf, hcnt, hd, hL⟩
 
 /-- The accounts the program can produce: a zeroed account opened by
     `wallet_open` (its hypotheses as in `wallet_open_refines_model`), then
@@ -279,7 +298,8 @@ inductive Reachable : state.Vault → Prop
 
 /-- From a zeroed account, `wallet_open` followed by any sequence of
     successful steps leaves an account that is `Opened`, `Setup`,
-    `OneSleeve` and `WellFormed`. -/
+    `OneSleeve` and `WellFormed`, with exactly one sleeve, the creator
+    wallet as its only destination, and `ListedOK` for sleeve 0. -/
 theorem reachable_inv {v : state.Vault} (hr : Reachable v) : Inv v := by
   induction hr with
   | opened Hi h hh v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4 =>
