@@ -1,6 +1,11 @@
 {
-  "sourceTree": "55077f81 db3b8e50 af27c5e3 4fb54add e531c111",
-  "recordedAt": "8c36c42d72ea",
+  "sources": {
+    "Cargo.toml": "2c65a256 c2505ec6 942a8fc6 62a16335 42dabf24",
+    "Cargo.lock": "127088a7 4c0d9f38 21f289d3 5e18a8a0 ffb23435",
+    "src": "02ad305b c38cec3d 8cb7d244 e3de093d 1eb146e5",
+    "core": "cb29655e 0d6d9a60 4eaa7c2c eebb7046 c1ee1ccf"
+  },
+  "recordedAt": "d7074477ca4e",
   "tool": "solana-verify",
   "version": "0.6.1",
   "image": "solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd",

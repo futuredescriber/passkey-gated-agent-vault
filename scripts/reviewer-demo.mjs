@@ -15,6 +15,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const HOST_SO = path.join(ROOT, 'programs/vault/target/deploy/vault.so');
 const REBUILD_DIR = path.join(ROOT, 'programs/vault/target/reviewer-check');
 const EXPECTED_BUILD = path.join(ROOT, 'scripts/expected-build.json');
+const BUILD_INPUTS = ['Cargo.toml', 'Cargo.lock', 'src', 'core'];
 const TEST_DIR = path.join(ROOT, 'programs/vault/test');
 const PINNED_IMAGE = /^IMAGE="([^"]+)"$/m.exec(fs.readFileSync(path.join(ROOT, 'scripts/solana-verify-build.sh'), 'utf8'))[1];
 const EXTRACTED_IMAGE = process.env.AGENT_VAULT_EXTRACTED_IMAGE || 'agent-vault-extracted:local';
@@ -163,24 +164,25 @@ function rebuildRow({ skip, revision, recordBuild }) {
     return { ...base, cost, status: 'failed', durationMs, observed: `solana-verify-build.sh failed (exit ${res.status}): ${tail(res.stderr || res.stdout)}` };
   }
   const info = JSON.parse(fs.readFileSync(path.join(REBUILD_DIR, 'build-info.json'), 'utf8'));
-  const sourceTree = git('rev-parse', `${revision}:programs/vault`);
-  const built = { revision: info.revision, sourceTree, programHash: info.programHash, programLength: info.programLength, executableHash: info.executableHash };
+  // The build reads only these (the workspace's manifest and lockfile, the program and core crates).
+  const sources = Object.fromEntries(BUILD_INPUTS.map((f) => [f, git('rev-parse', `${revision}:programs/vault/${f}`)]));
+  const built = { revision: info.revision, sources, programHash: info.programHash, programLength: info.programLength, executableHash: info.executableHash };
   if (recordBuild) {
-    const record = { sourceTree: grouped(sourceTree), recordedAt: info.revision.slice(0, 12), tool: info.tool, version: info.version,
+    const record = { sources: Object.fromEntries(Object.entries(sources).map(([f, id]) => [f, grouped(id)])), recordedAt: info.revision.slice(0, 12), tool: info.tool, version: info.version,
       image: info.image, arch: info.arch, programHash: grouped(info.programHash), programLength: info.programLength,
       executableHash: grouped(info.executableHash) };
     fs.writeFileSync(EXPECTED_BUILD, `${JSON.stringify(record, null, 2)}\n`);
     return { ...base, cost, built, status: 'not-checked', durationMs, observed: `Built and recorded in scripts/expected-build.json (not a check): vault.so ${info.programLength} bytes, SHA-256 ${info.programHash}.` };
   }
   // Hashes are stored in 8-character groups, as in the PAGE_HASHES files.
-  const expected = fs.existsSync(EXPECTED_BUILD)
-    ? Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(EXPECTED_BUILD, 'utf8'))).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll(' ', '') : v]))
-    : null;
+  const ungroup = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll(' ', '') : v && typeof v === 'object' ? ungroup(v) : v]));
+  const expected = fs.existsSync(EXPECTED_BUILD) ? ungroup(JSON.parse(fs.readFileSync(EXPECTED_BUILD, 'utf8'))) : null;
+  const changed = expected ? BUILD_INPUTS.filter((f) => expected.sources?.[f] !== sources[f]) : BUILD_INPUTS;
   const what = `vault.so ${info.programLength} bytes, SHA-256 ${info.programHash}, solana-verify hash ${info.executableHash}`;
-  if (!expected || expected.sourceTree !== sourceTree) {
+  if (!expected || changed.length) {
     return {
       ...base, cost, built, status: 'not-checked', durationMs,
-      observed: `Built ${what}. Not compared: scripts/expected-build.json ${expected ? `records programs/vault as at ${expected.recordedAt.slice(0, 7)}, not this source` : 'is missing'}.`,
+      observed: `Built ${what}. Not compared: scripts/expected-build.json ${expected ? `was recorded at ${expected.recordedAt.slice(0, 7)}, and programs/vault/{${changed.join(',')}} changed since` : 'is missing'}.`,
     };
   }
   const diffs = ['programHash', 'programLength', 'executableHash'].filter((k) => expected[k] !== info[k]);
@@ -188,7 +190,7 @@ function rebuildRow({ skip, revision, recordBuild }) {
     ...base, cost, built, status: diffs.length ? 'failed' : 'passed', durationMs,
     observed: diffs.length
       ? `Built ${what}, which differs from scripts/expected-build.json in ${diffs.join(', ')}.`
-      : `Built ${what}: equal to scripts/expected-build.json (recorded at ${expected.recordedAt.slice(0, 7)} for the same programs/vault tree).`,
+      : `Built ${what}: equal to scripts/expected-build.json (recorded at ${expected.recordedAt.slice(0, 7)} from the same Cargo.toml, Cargo.lock, src and core).`,
   };
 }
 
