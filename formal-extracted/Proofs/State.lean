@@ -128,6 +128,44 @@ def WellFormed (v : state.Vault) : Prop := v.exiting.val ≤ 1 ∧ v.proposal.st
 def Opened (v : state.Vault) : Prop :=
   v.opened = 1#u8 ∧ v.creator_confirmed = 1#u8 ∧ v.active = 1#u8
 
+/-- The vault has at most one sleeve. `wallet_open` requires exactly one
+    (`check_setup_shape` in `ix/open.rs`) and nothing changes `sleeve_count`
+    afterwards; checked by reading, not proven. (The account has room for
+    `MAX_SLEEVES` = 1 sleeve, so a larger count would make the program's
+    sleeve index out of bounds.) -/
+def OneSleeve (v : state.Vault) : Prop := v.sleeve_count.val ≤ 1
+
+/-- `Links` and `CounterLinked` do not read the sleeves (positions, windows,
+    caps), so a change to them alone keeps both. -/
+theorem links_sleeves {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
+    (sl : Array state.Sleeve 1#usize) (hl : Links addr v s) (hc : CounterLinked v s) :
+    Links addr { v with sleeves := sl } s ∧ CounterLinked { v with sleeves := sl } s :=
+  ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10⟩, hc⟩
+
+/-- `Vault::sleeve_bump` never fails on a vault with at most one sleeve:
+    `InvalidInstruction` unless `index < sleeve_count`; otherwise `index` is 0
+    (sleeve 0, the treasury, the model's only sleeve) and the result is that
+    sleeve's bump. -/
+@[step]
+theorem sleeve_bump_spec (v : state.Vault) (index : U8) (hone : OneSleeve v) :
+    state.Vault.sleeve_bump v index ⦃ r =>
+      if index.val < v.sleeve_count.val then
+        index.val = 0 ∧ r = .Ok (v.sleeves.val[0]'(by simp)).bump
+      else r = .Err .InvalidInstruction ⦄ := by
+  unfold state.Vault.sleeve_bump
+  unfold OneSleeve at hone
+  split
+  · rename_i h
+    have : ¬ index.val < v.sleeve_count.val := by scalar_tac
+    simp [this]
+  · rename_i h
+    have hlt : index.val < v.sleeve_count.val := by scalar_tac
+    have h0 : index.val = 0 := by omega
+    step as ⟨ i, hi ⟩
+    step as ⟨ sl, hsl ⟩
+    simp only [h0, true_and]
+    rw [hsl]; simp [hi, h0]; omega
+
 /-- The model state that `Links` describes, for any account and any `addr`:
     so `Links` is never contradictory. -/
 def stateOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Vault.State where

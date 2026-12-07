@@ -122,7 +122,7 @@ def exit.check_exit
 @[global_simps, irreducible] def state.PROPOSAL_NONE : Std.U8 := 0#u8
 
 /-- [vault_core::state::{vault_core::state::Vault}::begin_exit]:
-    Source: 'core/src/state.rs', lines 261:4-265:5
+    Source: 'core/src/state.rs', lines 270:4-274:5
     Visibility: public -/
 def state.Vault.begin_exit
   (self : state.Vault) (destination : Array Std.U8 32#usize) :
@@ -460,6 +460,20 @@ def proposal.approve
           { v.proposal with state := state.PROPOSAL_APPROVED, approved_at := li
           }
     }
+
+/-- [vault_core::state::{vault_core::state::Vault}::sleeve_bump]:
+    Source: 'core/src/state.rs', lines 262:4-267:5
+    Visibility: public -/
+def state.Vault.sleeve_bump
+  (self : state.Vault) (index : Std.U8) :
+  Result (core.result.Result Std.U8 Error)
+  := do
+  if index >= self.sleeve_count
+  then ok (core.result.Result.Err Error.InvalidInstruction)
+  else
+    let i ← lift (UScalar.cast .Usize index)
+    let s ← Array.index_usize self.sleeves i
+    ok (core.result.Result.Ok s.bump)
 
 /-- [vault_core::withdraw::withdraw]:
     Source: 'core/src/withdraw.rs', lines 28:0-46:1

@@ -256,6 +256,15 @@ impl Vault {
     pub fn is_destination(&self, wallet: &Key) -> bool {
         crate::payout::is_enrolled(self.destinations(), wallet)
     }
+    /// The bump of sleeve `index`'s program address: `InvalidInstruction`
+    /// unless the vault has that sleeve. (The program's `sleeve_authority`
+    /// then checks the address.)
+    pub fn sleeve_bump(&self, index: u8) -> Result<u8, crate::Error> {
+        if index >= self.sleeve_count {
+            return Err(crate::Error::InvalidInstruction);
+        }
+        Ok(self.sleeves[index as usize].bump)
+    }
 
     /// Puts the vault into its exiting state for good.
     pub fn begin_exit(&mut self, destination: Key) {

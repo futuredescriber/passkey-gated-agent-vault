@@ -44,8 +44,8 @@ pub fn sleeve_authority(
     index: u8,
     account: &AccountView,
 ) -> Result<SleeveSeeds, ProgramError> {
-    require!(index < vault.sleeve_count, VaultError::InvalidInstruction);
-    let bump = vault.sleeves[index as usize].bump;
+    // The vault has sleeve `index` (`InvalidInstruction` otherwise).
+    let bump = vault.sleeve_bump(index).map_err(VaultError::from)?;
     let expected = pda::sleeve_address(program_id, vault_key, index, bump)?;
     require!(account.address().as_array() == &expected, VaultError::WrongSleeveAuthority);
     Ok(SleeveSeeds::new(vault_key, index, bump))

@@ -28,6 +28,7 @@ START_FROM=(
   vault_core::lock::lock
   vault_core::exit::check_exit
   vault_core::exit::close_to_source
+  vault_core::state::Vault::sleeve_bump
 )
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
