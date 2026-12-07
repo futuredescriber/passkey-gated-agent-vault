@@ -13,6 +13,64 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Lean model: deposits, transfer fees and token-account payees (`main`)
+
+`49581cc` adds a CI job, `expected-build`, that fails when
+`scripts/expected-build.json` was recorded from other build inputs than
+HEAD's (`node scripts/reviewer-demo.mjs --check-build-inputs`, no Docker).
+`6dfc4be` changes the Lean model and the ledger link for three differences
+the ledger link found; no Rust changed.
+
+- **Deposits.** The model has a `deposit` event: money sent into an
+  account from outside the program (a lamport move from an outside source
+  and a credit of token units), allowed at any time, including before
+  opening and while a swap is open, and changing no other state. In
+  `formal-extracted`, `ProgramTrace.deposit` (with `DepositSpec`: one
+  account of `VS` gains lamports and units, nothing else in `VS` changes)
+  replaces the `Untouched` frame, and `deposit_ledger` proves the ledgers
+  stay linked. `wrap_unsynced` treats SOL sent straight to the wrapped-SOL
+  account as a deposit before `wrap_sol` or `sweep_in`. Still assumed: no
+  debit by a Token-2022 permanent delegate (possible only for an unlisted
+  mint's units in a stray account).
+- **Transfer fees.** `TransferFee` (`min(maximum, ceil(n·bps/10000))`, bps
+  at most 10,000, so never more than `n`; none for wrapped SOL): a token
+  transfer debits `n` and credits `n` less the fee. `TokenTransferSpec`
+  states it, `Op.apply_spec` still shows it satisfiable, and
+  `token_fee_example` checks one case. The Rust still accepts fee mints in
+  `withdraw` and the sweeps.
+- **Token accounts credited.** Payouts credit the destination token account
+  (`Payee`, `Sweep.dest`; wrapped SOL without a close credits the wrapped-SOL
+  token account), and the safety theorems name its owner.
+
+Theorem names and `Blueprint.certified` are kept. Statements whose meaning
+changed: `unopened_no_outflow` (also excludes deposits);
+`withdrawal_authorized` (the payee's owner is the wallet);
+`begin_authorized` and `overdraw_rejected` (any payee);
+`positive_reachability` (the 20 units are at the wallet's token account);
+`payout_to_confirmed_wallet` (beneficiaries are the owners of the credited
+accounts); `lamports_conserved` (same text; a deposit is a move from its
+source); the model's `Step` allows deposits while a swap is open.
+
+Recorded on 2026-12-07, x86_64 macOS host, at `6dfc4be`.
+
+| Check | Command | Result |
+|---|---|---|
+| Lean 4 formal specification | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` | **Build completed** (20 jobs); scan found nothing; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed** (3,670 jobs); all **690** theorems in `Proofs` depend only on `[propext, Classical.choice, Quot.sound]` |
+| Reviewer demo, including `scripts/check-extracted.sh` | `node scripts/reviewer-demo.mjs --skip-rebuild` (binary from `programs/vault/test/build.sh`, 89,840 bytes) | **6 passed**, 0 failed, 1 skipped (rebuild), 6 not checked, 2.4 min; extraction: generated files match, 690 theorems |
+| Rust host tests | `cargo test --release --locked` in `programs/vault` and `programs/vault/core` | **38 passed** + **5 passed**, 0 failed |
+| Mutation checks | Mutate the Lean model, `lake build`, restore | Each **failed** as expected: a fee one unit above the formula → `TransferFee.on_le`; a deposit that clears `locked` → `Safety.lean` (`final_flags`); a withdrawal credited to the owner, not the token account → `withdraw_ledger`, `begin_ledger`; a deposit that sets `locked` → `formal-extracted` `swap_clean_reach` (the `formal/` build alone **passed** this one) |
+| Expected-build check | `node scripts/reviewer-demo.mjs --check-build-inputs`; with `programs/vault/src` altered | Passed; altered: exit 1 with the refresh message |
+| CI | `checks` on `main` at `49581cc` | **Passed** (run 47927061669, every job including `expected-build`) |
+
+Not run: `extract.sh --check` on the host (run inside the container by
+`check-extracted.sh`), the verified rebuild, the LiteSVM suite and fuzzer,
+the local validator and Playwright suites, and the kit and client tests
+(not touched). Not proven: that the other programs behave as the named
+specifications say, no permanent-delegate debit, the backing invariant
+`wrap_unsynced` takes, and the rest of the
+[list](../formal-extracted/README.md#everything-still-assumed).
+
 ## One-command reviewer check with measured cost (`main`)
 
 Roadmap step 3. `d707447` extends `scripts/reviewer-demo.mjs`: it rebuilds
@@ -833,9 +891,9 @@ At least:
    Links), a standalone source-wallet `close_to_source` interface, and the
    first trading-agent adapter (Hermes plugin).
 4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
-   IC canister checks in `verify-release`, a second-machine rebuild, and the
-   model changes the ledger link found (deposits, transfer-fee mints, crediting
-   token accounts).
+   IC canister checks in `verify-release` and a second-machine rebuild.
+   Decide whether the program should refuse transfer-fee mints in `withdraw`
+   and the sweeps (the model now allows them).
 
 Publishing the code, hosting pages, creating an Internet Computer canister,
 and spending money each require the project owner's approval.
