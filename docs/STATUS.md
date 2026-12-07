@@ -13,6 +13,59 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: the ledgers linked to real balances (`main`)
+
+`e67b45c` moves `sweep_sol`'s vault excess into `vault-core`
+(`sweep::vault_excess`, the lamports above the rent minimum, as the
+saturating subtraction it replaces); the SBF binary is byte-identical, so
+size and compute units are unchanged. `7e5f151` adds
+`formal-extracted/Proofs/Ledger.lean`: the system and token programs'
+effects on balances as named assumptions (`SystemTransferSpec`,
+`TokenTransferSpec` for mints without a transfer fee, `CloseAccountSpec`,
+`SyncNativeSpec`), shown satisfiable by a concrete implementation
+(`Op.apply_spec`), and per instruction that the model's ledgers stay the
+real balances of the vault's accounts (`VaultLinked`). In
+`Simulation.lean`, `Exec` lists each wrapper's calls, `ProgramStep`'s
+`funds` hypothesis is replaced by `outside` (the model's balance
+conditions at the payout accounts), `ProgramTrace` carries the balances
+with a frame between steps (`Untouched`: no deposits), and
+`program_trace_sim` proves the ledgers linked along a run. The model's
+`lamports_conserved`, `wrap_scope`, `sweep_in_scope` and `stray_scope` are
+stated for real balances (`program_lamports_conserved`,
+`program_wrap_scope`, `program_stray_scope`, `program_step_balances`).
+`15dc8cf` documents it, with the differences found between the model and
+the real effects
+([`formal-extracted/README.md`](../formal-extracted/README.md#the-ledgers-and-the-real-balances-ledgerlean));
+none was changed.
+
+Recorded on 2026-12-07, x86_64 macOS host, at `15dc8cf`.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked`; `cd programs/vault/core && cargo test --locked` | **38 passed** (program) + **5 passed** (`vault-core`, one new), 0 failed |
+| SBF build | `programs/vault/test/build.sh` | `vault.so` **89,840 bytes**, byte-identical (same SHA-256) to the build with the old `saturating_sub` |
+| LiteSVM suite and fuzzer | `cd programs/vault/test && npm test` (after `cd test/evil && cargo build-sbf`) | **192 passed**, 0 failed |
+| Client and kit | `npm test` in `packages/vault-client` and `packages/kit` | **25 passed**; **147 passed** |
+| Approval page | `cd apps/approval-page && node scripts/page.mjs check` | **Passed** |
+| Lean 4 formal specification | `cd formal && lake build`, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible | `formal-extracted/extract.sh --check` (in the pinned container) | **Generated files match** |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed** (3,670 jobs), 0 placeholders; all **680** theorems in `Proofs` depend only on `[propext, Classical.choice, Quot.sound]`; 590 at `4360f04` |
+| Mutation checks | Mutate, `extract.sh`, `lake build Proofs`, restore | Each **failed** as expected: `withdraw` pays half the amount → `withdraw_spec`; `withdraw` names the mint as beneficiary → `withdraw_spec`; `plan` transfers one unit less → `plan_spec`; `plan` drops `close` → `plan_spec`; `vault_excess` one lamport less → `vault_excess_spec`; in Lean, `sweepSolOps` pays the excess plus one → `sweep_sol_ledger`. After restoring: `extract.sh --check` and `check.sh` passed |
+| One command | `scripts/check-extracted.sh`, on the tree of `15dc8cf` | **Generated files match**; **Build completed** (3,634 jobs); all 680 theorems' axioms as above |
+| CI | `checks` on `main` at `15dc8cf` | **Passed** (run 47910462808, every job including `formal-extracted`) |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | Working tree **Passed**; `origin/main..HEAD` **Passed** |
+
+Not run: the reviewer demo, the local validator suite, the Playwright E2E
+suite, the long property tests, a compute-unit measurement (the binary is
+unchanged). Not proven: that the other programs behave as the named
+specifications say, that each wrapper makes the calls `Exec` lists, that
+no one deposits into the vault's accounts between instructions, the
+model's balance conditions at the payout accounts (`Outside`), the ledgers
+after `wallet_open` (`linked`), `Derived` (the opening's checks do not
+determine the treasury and wrapped-SOL accounts), the model's
+`runtimeOK` (undefined in the model), and the rest of the
+[list](../formal-extracted/README.md#everything-still-assumed).
+
 ## Rust-to-Lean extraction: the account checks (`main`)
 
 `700d999` moves the wrappers' account checks into `vault-core`
