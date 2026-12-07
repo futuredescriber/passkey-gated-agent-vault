@@ -13,6 +13,45 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: the account invariants (`main`)
+
+Proofs only: no Rust, generated Lean or model definition changed. Merged
+to `main` from `feat/aeneas-invariants`: `336c432` proves that every core
+function that writes the vault account (`cancel`, `approve`, `lock`,
+`begin_exit`, `close_to_source`, `withdraw` and `take` on sleeve 0's
+positions, `add_token`, `record`, `charge`, `open`, `finish`), and the
+passkey check's write to the counter and passkeys, keeps `Opened`, `Setup`,
+`OneSleeve` and `WellFormed` when it returns `Ok` (`step_inv`); that the
+account `wallet_open` writes satisfies them (`wallet_open_inv`); and so
+that they hold for every account written by `wallet_open` from a zeroed
+account and then any sequence of those steps (`reachable_inv`). The
+refinements that assumed them have `*_reach` forms that take `Reachable v`
+instead. `charge_spec` now also states that sleeve 0's reserve mint is
+unchanged. No instruction was found that breaks an invariant. Still
+assumed: that the wrappers write the account only through those functions
+and the passkey check (checked by reading). The order of
+`apply_starting_config`'s errors is still not stated.
+
+Recorded on 2026-12-07, x86_64 macOS host, at `336c432`.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked`; `cd programs/vault/core && cargo test --locked` | **38 passed** (program) + **4 passed** (`vault-core`), 0 failed |
+| Lean 4 formal specification | `cd formal && lake build`, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `formal-extracted/extract.sh --check` | **Generated files match** (unchanged) |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed**, 0 placeholders; all **348** theorems in `Proofs` (generated equation lemmas included) depend only on `[propext, Classical.choice, Quot.sound]`; 319 at `1108376` |
+| Mutation checks | In `vault-core`, add one write, `extract.sh`, `lake build`, restore | `charge` also setting sleeve 0's reserve mint to zero on a sell → **failed** in `charge_spec` (`BeginSwap.lean:346`, the sleeve written); with that proof's witness changed to the mutant's sleeve, the token list and mode part still held and the new reserve part **failed** (`BeginSwap.lean:347`). `cancel` also setting `sleeve_count` to 2 → **failed** in `cancel_spec` (`Proposal.lean:56`); with `cancel_spec` restated to describe the mutant, `cancel_spec` and `cancel_refines_model` built and `step_inv` **failed** (`Invariants.lean:145`, `sleeve_count`). After restoring: `extract.sh --check` matched and `check.sh` passed |
+| One command | `scripts/check-extracted.sh`, on the tree of `336c432` | **Generated files match**; **Build completed** (3,622 jobs); all 348 theorems' axioms as above. 2 min 13 s, image cached |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | Working tree **Passed**; `origin/main..HEAD` **Passed** |
+
+Not run for this merge (nothing outside `formal-extracted` and the docs
+changed): the SBF build, the LiteSVM suite and fuzzer, the client, kit and
+approval-page checks, the local validator suite, the Playwright E2E suite,
+the long property tests. Not proven: the wrappers in `programs/vault/src/ix/`
+(including that they write the account only as `Step` lists), SHA-256 and
+secp256r1, the model's ledgers, a run of the model (only one step is
+refined at a time), and that no 24-hour period exceeds a window's cap.
+
 ## Rust-to-Lean extraction: `wallet_open` (`main`)
 
 Roadmap step 4, done in this sense: each of the 16 instructions' plain-data
@@ -403,7 +442,7 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 
 | Part | State |
 |---|---|
-| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 2,361 Rust LOC including the 468-line `core/` crate (account layout and plain-data rules), 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
+| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 3,090 Rust LOC including the 1,397-line `core/` crate (account layout and plain-data rules), counted at `336c432` as the non-blank lines not starting with `//` in the `.rs` files of `src/` and `core/src/`, without the `#[cfg(test)] mod tests` blocks (the same count gives the earlier 2,361 at `77d88f8`), 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
