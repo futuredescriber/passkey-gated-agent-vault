@@ -13,6 +13,50 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: `finish_swap` (`main`)
+
+Roadmap step 4, not done: the rules of 15 of the 16 instructions are now
+extracted and proven (`finish_swap` added here); `wallet_open` is not
+covered. Scope, theorems and assumptions are in
+[`formal-extracted/README.md`](../formal-extracted/README.md). Merged to
+`main` from `feat/aeneas-batch5`: `089e80c` moves the rules into
+`vault-core` (`trade::check_finish` and `trade::finish`); `1b8826c` proves
+them (`check_finish_spec`, `record_buy_spec`, `finish_spec`,
+`swap_clean_reach`, `finish_swap_refines_model`). No error code changed
+and the error order is the same. The refinement assumes `OneSleeve`,
+`SwapClean` for the model state (the Rust does not check locked down or
+exiting at `finish_swap`, the model does; `swap_clean_reach` proves
+`SwapClean` for every reachable model state), and the wrapper's balance
+reads. The model has no positions, so the position updates are covered by
+spec theorems only.
+
+Recorded on 2026-12-07, x86_64 macOS host, at `1b8826c` unless the row says
+otherwise.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked`; `cd programs/vault/core && cargo test --locked` | **38 passed** (program) + **4 passed** (`vault-core`), 0 failed |
+| SBF build | `programs/vault/test/build.sh` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0, macOS host) | **89,904 bytes** (89,856 at `b689cb5`, +48). Not rebuilt with `solana-verify` |
+| LiteSVM instruction suite + stateful fuzzer | `npm test --prefix programs/vault/test` | **192 passed**, 0 failed, no test changed |
+| Compute units | `node measure.mjs` in `programs/vault/test`, 3 runs each with the `b689cb5` binary and this one; `measurements.json` not updated | Fixed part (apart from the 1,500-CU steps of PDA bump searches): the buy swap +8, the sell swap +9, approve and swap in one transaction +8; the other rows the same |
+| Vault client and kit tests | `npm test --prefix packages/vault-client`; `npm test --prefix packages/kit` | **25 passed**; **147 passed**; 0 failed |
+| Lean 4 formal specification | `cd formal && lake build`, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `formal-extracted/extract.sh --check` | **Generated files match** |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed**, 0 placeholders; all **192** theorems in `Proofs` (generated equation lemmas included) depend only on `[propext, Classical.choice, Quot.sound]`; 182 at `b689cb5` |
+| Mutation checks | In `vault-core`, remove or weaken one check, `extract.sh`, `lake build`, restore | Each **failed** as expected: `finish` without the minimum-out check → `finish_spec` (`FinishSwap.lean:262`); `check_finish` without the output-account check (the snapshot comparison) → `check_finish_spec` (`FinishSwap.lean:179`); `finish` testing `spent > amount` instead of `spent != amount` → `finish_spec` (`FinishSwap.lean:281`, `:309`). After restoring: `extract.sh --check` matched and `check.sh` passed |
+| One command, image cached (the container's inputs did not change) | `scripts/check-extracted.sh`, on the tree of `1b8826c` | **Generated files match**; **Build completed** (3,616 jobs); all 192 theorems' axioms as above. Not timed |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | `scripts/test-leak-gate.sh` **210 of 210 passed**; working tree **Passed**; `origin/main..HEAD` **Passed** |
+
+Not run for this merge: the approval-page check (nothing it copies
+changed), the local validator suite, the Playwright E2E suite, the long
+property tests, a `solana-verify` build of the changed program, the
+container with a rebuilt image or on a second machine. Not proven: the
+wrappers in `programs/vault/src/ix/` (account reads, address derivations,
+passkey checks, the instructions-sysvar check, CPIs), the account invariants
+the refinements assume (`WellFormed`, `Opened`, `OneSleeve`, `Setup`), the
+model's ledgers, that no 24-hour period exceeds a window's cap, and
+`wallet_open`.
+
 ## Rust-to-Lean extraction: `add_token`, `record_proposal` and `begin_swap` (`main`)
 
 Roadmap step 4, not done: the rules of 14 of the 16 instructions are now

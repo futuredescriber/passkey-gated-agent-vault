@@ -54,9 +54,10 @@ The vault account's layout and the program's rules that need only plain data
 (positions, the payout checks, the rolling window, the sleeve index check,
 and the rules of `withdraw`, `cancel_proposal`, `approve`, `lock_down`,
 `exit`, `close_to_source`, `sweep`, `sweep_sol`, `sweep_stray`, `sweep_in`,
-`add_token`, `record_proposal` and `begin_swap`) are in a separate crate,
+`add_token`, `record_proposal`, `begin_swap` and `finish_swap`) are in a
+separate crate,
 `programs/vault/core`, with no Solana dependencies, so that Charon and
-Aeneas can translate them to Lean (14 of the 16 instructions so far,
+Aeneas can translate them to Lean (15 of the 16 instructions so far,
 [`formal-extracted`](../formal-extracted/README.md); `wrap_sol`'s only such
 rule is the sleeve index check).
 
