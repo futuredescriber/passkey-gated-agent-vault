@@ -37,8 +37,9 @@ code or tests, trust the code and tests, and report the difference.
 - Top-level areas: `programs/vault` (with its pure rules crate in
   `programs/vault/core`), `packages/vault-client` (no folder README; run
   `npm test`), `packages/kit`, `apps/approval-page`, `formal`, and
-  `formal-extracted` (the Charon/Aeneas `withdraw` pilot, on the same Lean
-  version as `formal`, which it uses as a path dependency;
+  `formal-extracted` (the Charon/Aeneas extraction of `programs/vault/core`
+  and its proofs in `formal-extracted/Proofs/`, on the same Lean version as
+  `formal`, which it uses as a path dependency;
   `formal-extracted/README.md`).
 - `.github/workflows/checks.yml` has the fast baseline commands (JS unit tests,
   page file checks, Rust host tests, leak gate, and Lean 4 checks). Run the

@@ -13,6 +13,47 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: account state link and five more instructions (`main`)
+
+Roadmap step 4, not done: the rules of 6 of the 16 instructions are now
+extracted and proven (`withdraw` before; `cancel_proposal`, `approve`,
+`lock_down`, `exit` and `close_to_source` here), with the vault account's
+fields linked to the model's `State`. Scope, theorems and assumptions are in
+[`formal-extracted/README.md`](../formal-extracted/README.md). Merged to
+`main` from `feat/aeneas-batch2`: `41104fa` moves the account layout into
+`programs/vault/core` and adds the state link (`Proofs/State.lean`) and
+`withdraw_refines_model`; `5711aae` adds `cancel_proposal` and `approve`;
+`6e37bd5` adds `lock_down`; `9dfb7fe` adds `exit` and `close_to_source`.
+No error code changed, and the five new instructions keep their error order.
+
+Recorded on 2026-12-07, x86_64 macOS host, at `9dfb7fe` unless the row says
+otherwise.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked` | **38 passed** (program, layout test unchanged) + **2 passed** (`vault-core`), 0 failed; also run at each of the four commits |
+| SBF build | `programs/vault/test/build.sh` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0, macOS host) | **87,368 bytes** (86,784 at `c63a2b7`). Not rebuilt with `solana-verify` |
+| LiteSVM instruction suite + stateful fuzzer | `npm test --prefix programs/vault/test` | **192 passed**, 0 failed, no test changed. Fuzzer seed 388818: 10,000 steps, 22,743 vault checks, 0 violations |
+| Compute units | `node measure.mjs` in `programs/vault/test`, 3 runs each with the `c63a2b7` binary and this one; `measurements.json` not updated | `cancel_proposal` 1,797 (same); `approve` 3,250 (−2); `lock_down` 3,109 (−2); `close_to_source` 1,820 (−2); `exit` 3,255 (+24); `exit` (switch) 3,267 (+31); `wallet_open` +4 in its fixed part; all other rows the same apart from the 1,500-CU steps of PDA bump searches |
+| Vault client and kit tests | `npm test --prefix packages/vault-client`; `npm test --prefix packages/kit` | **25 passed**; **147 passed**; 0 failed (the kit compares `limits.rs` with its own limits; `limits.rs` keeps its literal sizes, checked equal to `vault-core`'s at compile time) |
+| Approval-page copy and hash check | `node apps/approval-page/scripts/page.mjs check` | **Passed** |
+| Lean 4 formal specification | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; 0 placeholders; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `formal-extracted/extract.sh --check` | **Generated files match**; also at each of the four commits |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed** (3,640 jobs), 0 placeholders; all **73** theorems in `Proofs` (generated equation lemmas included) depend only on `[propext, Classical.choice, Quot.sound]`; at the earlier commits 43, 59 and 64 |
+| Mutation checks, one per instruction and one for the state link | In `vault-core`, remove one check, `extract.sh`, `lake build`, restore | Each **failed** as expected, in that function's spec: `cancel` without the empty-slot check → `cancel_spec` (`Proposal.lean:56`); `check_approve` without the approve-by check → `check_approve_spec` (`Proposal.lean:119`, `:129`); `check_lock_down` without the already-locked check → `check_lock_down_spec` (`LockDown.lean:25`); `check_exit` without the enrolled-destination check → `check_exit_spec` (`Exit.lean:45`); `close_to_source` accepting only the opening wallet (refund key dropped) → `close_to_source_spec` (`Exit.lean:134`); `Vault::destinations` without the `MAX_DESTINATIONS` clamp → `destinations_spec` (`State.lean:41`, `:46`). After restoring: `extract.sh --check` matched and `check.sh` passed. (A first try that removed `cancel`'s proposer check failed only in the shared `bytes_ne_spec`, because the array `!=` instance then disappears from the generated code, so the empty-slot check was used instead) |
+| One command, image rebuilt from the Lean step (the `lakefile.lean` change invalidates it; the layers below were cached) | `scripts/check-extracted.sh`, on the tree of this merge's last commit | **Generated files match**; **Build completed** (3,604 jobs); all 73 theorems' axioms as above. **8 min 48 s** in all: 355 s for the Lean step (Mathlib cache and compiling Aeneas's library), 126 s for Docker Desktop to export the layers. Image 8.07 GB, as before |
+| One command, warm (image cached) | `scripts/check-extracted.sh` | Passed in **30 s** |
+| Leak gate | `scripts/test-leak-gate.sh`; `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history` (with the private pattern file) | **210 of 210 passed**; **Passed**; **Passed** for `origin/main..HEAD` and for `origin/main`. With no range (every ref) it reports 32+ character base58 strings in old blobs reachable only from the `archive/converter-proof` and `archive/converter-testnet` tags, not from `main` or this branch |
+
+Not run for this merge: the local validator suite, the Playwright E2E suite,
+the long property tests, a `solana-verify` build of the changed program, and
+the container on a second machine or on arm64. Not proven: the wrappers in
+`programs/vault/src/ix/` (account reads, the `unsafe` cast from account
+bytes, passkey checks, CPIs), the account invariants that the `cancel_proposal`,
+`approve` and `lock_down` refinements assume (`WellFormed`, `Opened`), the
+model's ledgers and the parts of `State` not linked yet, and the other 10
+instructions.
+
 ## Rust-to-Lean pilot on `withdraw` (`main`)
 
 Roadmap step 4 as a pilot, not done: one instruction's rules out of 16.
@@ -172,17 +213,17 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 
 | Part | State |
 |---|---|
-| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 2,254 Rust LOC including the 147-line `core/` rules crate, 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
+| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 2,361 Rust LOC including the 468-line `core/` crate (account layout and plain-data rules), 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
 | Lean 4 formal model (`formal/`) | Built and checked locally and in CI on Lean 4.36.0: 22 public theorems in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and debit bounds |
 | Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see above) |
-| CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `formal-extracted` (the `withdraw` extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
+| CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `formal-extracted` (the extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
 | Devnet deployment / real-device run | Not started |
 
 **Nobody independent has audited this code.** Nothing is locked. Rust-to-Lean
-correspondence (beyond the `withdraw` rules pilot) and source-to-binary verification remain unproved.
+correspondence (beyond the rules of the 6 extracted instructions) and source-to-binary verification remain unproved.
 
 ## Not tested
 

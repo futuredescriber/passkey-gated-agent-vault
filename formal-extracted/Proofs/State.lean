@@ -95,9 +95,10 @@ def exitToOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Option Spec.A
 /-- Which account field each modelled part of `State` reads. The action
     counter is linked separately (`CounterLinked`): the passkey check that
     increments it is in the program's wrapper (`passkey::verify`), outside
-    the extracted code. Not linked here (no instruction proven so far reads
-    them through the model): `cfg` beyond agent and recovery, `listed`,
-    `swap`, and the ledgers. -/
+    the extracted code. Not linked here: `cfg` beyond agent and recovery
+    (read only by the passkey check, which is a hypothesis), `listed`,
+    `swap`, and the ledgers (no covered instruction's guard or state change
+    reads them). -/
 structure Links (addr : Bytes32 → Spec.Address) (v : state.Vault) (s : Vault.State) : Prop where
   opened : s.opened = decide (v.opened = 1#u8)
   confirmed : s.confirmed = decide (v.creator_confirmed = 1#u8)

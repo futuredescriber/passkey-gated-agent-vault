@@ -1,8 +1,8 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **2,254 lines of Rust** (2,107 in `src/`, 147
-in the `core/` rules crate) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
+reviewed. It is small on purpose: **2,361 lines of Rust** (1,893 in `src/`, 468
+in the `core/` crate: the account layout and the plain-data rules) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
 through earlier revisions and found issues that were fixed, but they are not a
@@ -12,13 +12,14 @@ human security audit. Their attack tests are in
 `test/route-program-attacks.test.mjs`, and `test/wallet-opening.test.mjs`.
 
 Start with `src/lib.rs` (dispatch of all 16 instructions and the
-top-level-only rule), then `src/state.rs` (the 2,272-byte vault account),
+top-level-only rule), then `core/src/state.rs` (the 2,272-byte vault account's
+layout) and `src/state.rs` (loading it),
 `src/ix/open.rs` (`wallet_open` and `sweep_in`), `src/passkey.rs` and
 `src/webauthn.rs` (passkey checks), and `src/ix/swap.rs` (the swap). Hard
 limits are in `src/limits.rs`, except the window's bucket size and count
-(`src/window.rs`, re-exported from `limits.rs`); error numbers in
+(`core/src/spend_window.rs`, re-exported from `limits.rs`); error numbers in
 `src/error.rs`. There are two `unsafe` blocks: the vault account cast
-(`state.rs::Vault::from_bytes_mut`) and the stack-height syscall (`lib.rs`).
+(`state.rs::vault_from_bytes_mut`) and the stack-height syscall (`lib.rs`).
 Build profile: `opt-level = 2`, fat LTO, overflow checks on.
 
 ## How a vault is made
@@ -155,7 +156,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
    limited to units bought and still held (at most 8 positions), capped at
    purchase cost per trade and in a separate rolling 24-hour sell window.
    - Enforced: `ix/swap.rs::begin_swap` (per-trade cap;
-     `window.rs::Window::try_spend`, 25 hourly buckets; `Vault::reserve_windows`
+     `spend_window.rs::Window::try_spend`, 25 hourly buckets; `Vault::reserve_windows`
      ceiling check), `config.rs::check_caps` with `limits.rs::RESERVES`, and
      `position.rs`. Note: selling limits track purchase cost, not current
      market value, so a token that rose 10× can lose 10 caps of value in one
@@ -173,7 +174,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
      frozen, paused, or hook accounts fail only their own sweep and never
      block the rest.
    - Enforced: `ix/exit.rs` (`exit`, `close_to_source`, `sweep`, `sweep_sol`),
-     `state.rs::Vault::begin_exit`, `config.rs::check_way_out`.
+     `core/src/exit.rs`, `core/src/state.rs::Vault::begin_exit`, `config.rs::check_way_out`.
    - Attacked: `exit.test.mjs`, `open.test.mjs`, `wallet-opening.test.mjs`,
      `settings.test.mjs`.
 
@@ -203,7 +204,7 @@ genesis hashes.
 | Lock down in effect | no (permanent) | `close_to_source` still works | `close_to_source` still works | no | `sweep_in`, `sweep_stray` |
 
 `exit` and `close_to_source` also clear any pending proposal
-(`state.rs::begin_exit`).
+(`core/src/state.rs::Vault::begin_exit`).
 
 ### Design flaw found during earlier builds (covered)
 
@@ -251,7 +252,7 @@ swap beyond this.
 - **Replay.** Action counter in every passkey message; proposal sequence
   numbers; vault address and program ID in every challenge; `wallet_open`
   binds `setup_hash || wallet` at counter 0.
-- **Account layout.** Single `#[repr(C)]` struct (`state.rs`), 2,272 bytes,
+- **Account layout.** Single `#[repr(C)]` struct (`core/src/state.rs`), 2,272 bytes,
   matched by `packages/vault-client/src/layout.js` (`OFFSETS`) and checked by
   `unit-tests/layout_tests.rs`.
 - **Runtime lamport rules.** `sweep_sol` moves vault excess lamports directly

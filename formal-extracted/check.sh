@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the withdraw pilot (README.md here): the generated code, ../formal
+# Builds the Rust-to-Lean extraction (README.md here): the generated code, ../formal
 # (a path dependency, built from its own sources) and the proofs, then scans
 # for placeholders and checks the axioms.
 #

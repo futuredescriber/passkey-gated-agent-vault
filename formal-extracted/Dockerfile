@@ -1,4 +1,4 @@
-# The pinned linux/amd64 environment for the withdraw pilot (README.md here):
+# The pinned linux/amd64 environment for the Rust-to-Lean extraction (README.md here):
 # Lean, Charon, Aeneas, the Rust nightly Charon needs, Aeneas's Lean library
 # and Mathlib, ready to run extract.sh --check and check.sh with no network.
 #

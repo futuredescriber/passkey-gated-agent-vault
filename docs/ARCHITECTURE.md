@@ -50,10 +50,12 @@ tests do these with test code. The sections below say where this matters.
 | **Refund key** | A key that the kit makes for each vault. Once the vault is open, it can close it at once (`close_to_source`), which pays only the source wallet | Choose where money goes, approve, trade, or lock down |
 | **Source wallet** (funding and payout wallet) | The wallet that signed and funded `wallet_open`. It is enrolled as the sole payout wallet at opening and can also close the vault | Approve trades. **No standalone tool for closing with it exists yet** |
 
-The program's rules that need only plain data (positions, the payout checks,
-and `withdraw`'s rules) are in a separate crate, `programs/vault/core`, with
-no Solana dependencies, so that Charon and Aeneas can translate them to Lean
-(a pilot on `withdraw`, [`formal-extracted`](../formal-extracted/README.md)).
+The vault account's layout and the program's rules that need only plain data
+(positions, the payout checks, the rolling window, and the rules of
+`withdraw`, `cancel_proposal`, `approve`, `lock_down`, `exit` and
+`close_to_source`) are in a separate crate, `programs/vault/core`, with no
+Solana dependencies, so that Charon and Aeneas can translate them to Lean
+(6 of the 16 instructions so far, [`formal-extracted`](../formal-extracted/README.md)).
 
 The kit and setup page share exact copies of the same checking code.
 `packages/vault-client` builds instructions and reads vault accounts. The
@@ -295,7 +297,8 @@ code: deploy each incompatible version under a new program ID.
   fingerprint to the deployed program, the page canister, and the Lean proofs
   should be checkable by an outsider at low cost, with what is proven, checked,
   and assumed stated separately. The largest open link is Rust-to-model
-  correspondence; the plan is an Aeneas pilot on one instruction. See the
+  correspondence; the plan is to extend the Charon/Aeneas extraction to all
+  16 instructions (6 are covered). See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks 22 model-level theorems
   covering direct wallet opening, mint enrollment, payout beneficiaries, and

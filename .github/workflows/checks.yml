@@ -126,7 +126,7 @@ jobs:
       - run: cargo test --release --locked
 
   formal-extracted:
-    # The Rust-to-Lean withdraw pilot (formal-extracted/README.md), with the
+    # The Rust-to-Lean extraction (formal-extracted/README.md), with the
     # one command an outsider runs: builds the pinned container, then, with no
     # network, regenerates the Lean from programs/vault/core and compares it
     # with the committed files (extract.sh --check), builds the proofs and

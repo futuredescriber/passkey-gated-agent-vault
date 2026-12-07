@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One command to check the Rust-to-Lean withdraw pilot (formal-extracted/)
+# One command to check the Rust-to-Lean extraction (formal-extracted/)
 # in its pinned linux/amd64 container:
 #
 #   scripts/check-extracted.sh            # extraction diff, then the proofs
