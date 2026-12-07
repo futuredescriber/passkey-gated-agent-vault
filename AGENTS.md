@@ -37,8 +37,9 @@ code or tests, trust the code and tests, and report the difference.
 - Top-level areas: `programs/vault` (with its pure rules crate in
   `programs/vault/core`), `packages/vault-client` (no folder README; run
   `npm test`), `packages/kit`, `apps/approval-page`, `formal`, and
-  `formal-extracted` (the Charon/Aeneas `withdraw` pilot; its own Lean
-  version, `formal-extracted/README.md`).
+  `formal-extracted` (the Charon/Aeneas `withdraw` pilot, on the same Lean
+  version as `formal`, which it uses as a path dependency;
+  `formal-extracted/README.md`).
 - `.github/workflows/checks.yml` has the fast baseline commands (JS unit tests,
   page file checks, Rust host tests, leak gate, and Lean 4 checks). Run the
   relevant checks for every area you change. Heavy suites (LiteSVM, fuzzer,
@@ -49,9 +50,10 @@ code or tests, trust the code and tests, and report the difference.
   in `apps/approval-page`.
 - `formal/` holds a Lean 4 model of a pinned revision (`formal/README.md`).
   Never claim its proofs cover unmodeled Rust or JS changes.
-- After changing `programs/vault/core`, run `formal-extracted/extract.sh
-  --check` and `formal-extracted/check.sh` if the toolchains are installed,
-  or report that they were not run.
+- After changing `programs/vault/core`, `formal` or `formal-extracted`, run
+  `scripts/check-extracted.sh` (needs only Docker; it runs
+  `formal-extracted/extract.sh --check` and `formal-extracted/check.sh` in a
+  pinned container), or report that it was not run.
 
 ## Rules
 
