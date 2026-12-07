@@ -4,28 +4,13 @@ namespace Vault
 open Spec
 
 def ConfirmedBy (env : Env) (cfg : Config) (w : Address) (history : List Event) : Prop :=
-  ((∃ t, Event.confirm w cfg.credential t ∈ history ∧
+  (∃ o t, Event.walletOpen o t ∈ history ∧ o.signer = w ∧ o.cfg = cfg ∧
     env.signed cfg.credential ⟨cfg.network, env.deployment.program, env.deployment.vault,
-      11, t, .confirm cfg.hash w⟩) ∨
-   (∃ o t, Event.walletOpen o t ∈ history ∧ o.signer = w ∧ o.cfg = cfg ∧
-    env.signed cfg.credential ⟨cfg.network, env.deployment.program, env.deployment.vault,
-      14, t, .confirm cfg.hash w⟩)) ∧ cfg = env.deployment.committedSetup
+      14, t, .confirm cfg.hash w⟩) ∧ cfg = env.deployment.committedSetup
 
 private theorem confirm_cons (h : ConfirmedBy env cfg w hist) : ConfirmedBy env cfg w (e :: hist) := by
-  refine ⟨?_, h.2⟩
-  rcases h.1 with ⟨t, mem, sig⟩ | ⟨o, t, mem, who, setup, sig⟩
-  · exact Or.inl ⟨t, .tail _ mem, sig⟩
-  · exact Or.inr ⟨o, t, .tail _ mem, who, setup, sig⟩
-
-private theorem committed_setup (r : Reach env hist s) :
-    s.opened = true → s.cfg = env.deployment.committedSetup := by
-  induction r with
-  | nil => simp [initial]
-  | @next _ _ e _ _ st ih =>
-    cases st with | commit now g runtime funds seq =>
-      cases e <;> try exact ih
-      case opening => exact fun _ => g.2.setup
-      case walletOpen => exact fun _ => g.2.1.setup
+  obtain ⟨⟨o, t, mem, who, setup, sig⟩, committed⟩ := h
+  exact ⟨⟨o, t, .tail _ mem, who, setup, sig⟩, committed⟩
 
 theorem enrolled_origin (r : Reach env hist s) :
     ∀ w ∈ s.destinations, w = s.creator ∧ ConfirmedBy env s.cfg w hist := by
@@ -34,17 +19,19 @@ theorem enrolled_origin (r : Reach env hist s) :
   | @next hist s e z prev step ih =>
     cases step with | commit now g runtime funds seq =>
       cases e <;> simp only [after, controlAfter] <;> intro w mem
-      case opening => contradiction
       case walletOpen o t =>
         simp only [List.mem_singleton] at mem
         subst w
-        exact ⟨rfl, Or.inr ⟨o, t, .head _, rfl, rfl, g.2.2.2.2.1⟩, g.2.1.setup⟩
-      case confirm k key t =>
-        obtain ⟨opened, _, _, _, rfl, rfl, auth, _⟩ := g
-        rcases List.mem_cons.mp mem with rfl | old
-        · exact ⟨rfl, Or.inl ⟨t, .head _, auth⟩, committed_setup prev opened⟩
-        · exact ⟨(ih w old).1, confirm_cons (ih w old).2⟩
+        exact ⟨rfl, ⟨o, t, .head _, rfl, rfl, g.2.2.2.1⟩, g.2.1.setup⟩
       all_goals exact ⟨(ih w mem).1, confirm_cons (ih w mem).2⟩
+
+private theorem opened_iff_confirmed (r : Reach env hist s) :
+    s.opened = s.confirmed := by
+  induction r with
+  | nil => rfl
+  | next _ st ih =>
+    cases st with | commit _ _ _ _ _ =>
+      cases ‹Event› <;> first | exact ih | rfl
 
 private theorem unconfirmed_destinations (r : Reach env hist s) :
     s.confirmed = false → s.destinations = [] := by
@@ -77,7 +64,6 @@ private theorem reachable_modes (r : Reach env hist s) :
     cases step with | commit now g runtime funds seq =>
       cases e <;> simp [after, controlAfter] <;> simp [Allowed, Active] at g <;>
         first | exact ih | exact ih.1 | exact ⟨ih.1, g.1.2.1⟩ | skip
-      case confirm => exact fun w hw => (ih.1 w hw).2
       case exit => exact ⟨enrolled_active prev g.1, (enrolled_origin prev _ g.1).1⟩
       case close => exact g.2.1
 
@@ -116,94 +102,34 @@ theorem payout_to_confirmed_wallet (r : Reach env hist s) (step : Step env s e z
     case stray => exact congrArg some (sweep_beneficiary g.2.2.2.2.2.2 paid)
     case sweepSol => split at paid <;> simp_all
 
-theorem preconfirm_no_outflow (r : Reach env hist s) (hc : s.confirmed = false)
-    (step : Step env s e z) (notOpen : ∀ o, e ≠ .opening o)
-    (notWalletOpen : ∀ o t, e ≠ .walletOpen o t) :
-    e.wallet = none ∧ e.executed = none ∧
-    ∀ m ∈ moves env.deployment e, m.dst = env.deployment.wrapped ∧
-      (m.src = env.deployment.intake ∨ m.src = env.deployment.sleeve) := by
+/-- Before `walletOpen`, every other instruction fails its guards, so nothing
+    moves, pays out or executes. -/
+theorem unopened_no_outflow (r : Reach env hist s) (ho : s.opened = false)
+    (step : Step env s e z) (notWalletOpen : ∀ o t, e ≠ .walletOpen o t) : False := by
+  have hc : s.confirmed = false := by rw [← opened_iff_confirmed r, ho]
   obtain ⟨ex, slot⟩ := reachable_modes r
   have empty := unconfirmed_destinations r hc
   specialize slot hc
   cases step with | commit _ g _ =>
-    cases e <;> simp_all [Event.wallet, Event.executed, moves, Allowed, Active]
-
-def credits (who : Address) (ms : List Move) :=
-  (ms.map fun m => if m.dst = who then m.amount else 0).sum
-
-private theorem helper_credit (ok : openingOK d o) :
-    credits d.helper (allocation d o) = o.refund := by
-  have agent := ok.agent
-  have vault := d.vaultRoleSeparation
-  have wrapped := d.wrappedRoleSeparation
-  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at agent vault wrapped
-  simp [credits, allocation, ok.signer, ok.recipient, agent, vault, wrapped, Ne.symm d.distinct]
-
-private theorem fixed_credit (src vault wrapped agent helper recipient : Address)
-    (vRent aRent float refund contribution rest : Nat)
-    (hv : vault ≠ recipient) (hw : wrapped ≠ recipient)
-    (ha : agent ≠ recipient) (hh : helper ≠ recipient) :
-    credits recipient [⟨src, vault, vRent⟩, ⟨src, wrapped, aRent⟩, ⟨src, agent, float⟩,
-      ⟨src, helper, refund⟩, ⟨src, recipient, contribution⟩, ⟨src, wrapped, rest⟩] = contribution := by
-  simp [credits, hv, hw, ha, hh]
-
-private theorem recipient_credit (ok : openingOK d o) :
-    credits d.cyclesRecipient (allocation d o) = 3000000 := by
-  have agent := ok.agent
-  have vault := d.vaultRoleSeparation
-  have wrapped := d.wrappedRoleSeparation
-  simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at agent vault wrapped
-  unfold allocation
-  rw [ok.signer, ok.recipient]
-  apply fixed_credit
-  · exact vault.2
-  · exact wrapped.2
-  · exact agent.2.2.2
-  · exact d.distinct
-
-private theorem remaining_intake (ok : openingOK d o) :
-    0 < wrapAmount o ∧
-    wrapAmount o + o.vaultRentCharge + o.ataRentCharge + o.float + o.refund + 3000000 = o.held := by
-  have enough := ok.enough
-  unfold wrapAmount
-  omega
-
-theorem open_allocations (step : Step env s (.opening o) z) :
-    o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
-    1000000 ≤ o.float ∧ o.float ≤ 10000000 ∧ o.refund ≤ 500000 ∧
-    credits env.deployment.helper (allocation env.deployment o) ≤ 500000 ∧
-    credits env.deployment.cyclesRecipient (allocation env.deployment o) = 3000000 ∧
-    ∃ rest, rest > 0 ∧ rest + o.vaultRentCharge + o.ataRentCharge + o.float + o.refund + 3000000 = o.held ∧
-      moves env.deployment (.opening o) =
-        [⟨env.deployment.intake, env.deployment.vault, o.vaultRentCharge⟩,
-         ⟨env.deployment.intake, env.deployment.wrapped, o.ataRentCharge⟩,
-         ⟨env.deployment.intake, o.cfg.agent, o.float⟩,
-         ⟨env.deployment.intake, env.deployment.helper, o.refund⟩,
-         ⟨env.deployment.intake, env.deployment.cyclesRecipient, 3000000⟩,
-         ⟨env.deployment.intake, env.deployment.wrapped, rest⟩] := by
-  cases step with | commit _ g _ balance _ =>
-    have ok := g.2
-    refine ⟨balance.2.2.2.2.2, ok.floatMin, ok.floatMax, ok.refundCap, by rw [helper_credit ok]; exact ok.refundCap,
-      recipient_credit ok, wrapAmount o, (remaining_intake ok).1, (remaining_intake ok).2, ?_⟩
-    simp only [moves, allocation, ok.signer, ok.recipient]
+    cases e <;> simp_all [Allowed, Active]
 
 theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
     o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
-    o.signer = o.candidate ∧ o.cfg = env.deployment.committedSetup ∧ o.refund = 0 ∧
+    o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
+      o.cfg.recovery, o.cfg.agent] ∧ o.cfg = env.deployment.committedSetup ∧
     1000000 ≤ o.float ∧ o.float ≤ 10000000 ∧ 0 < wrapAmount o ∧
-    wrapAmount o + o.vaultRentCharge + o.ataRentCharge + o.float + 3000000 = o.held ∧
+    wrapAmount o + o.vaultRentCharge + o.ataRentCharge + o.float = o.held ∧
     moves env.deployment (.walletOpen o t) =
-      [⟨o.signer, env.deployment.vault, o.vaultRentCharge⟩, ⟨o.signer, env.deployment.wrapped, o.ataRentCharge⟩,
-       ⟨o.signer, o.cfg.agent, o.float⟩, ⟨o.signer, env.deployment.cyclesRecipient, 3000000⟩,
+      [⟨o.signer, env.deployment.vault, o.vaultRentCharge⟩,
+       ⟨o.signer, env.deployment.wrapped, o.ataRentCharge⟩,
+       ⟨o.signer, o.cfg.agent, o.float⟩,
        ⟨o.signer, env.deployment.wrapped, wrapAmount o⟩] := by
   cases step with | commit _ g _ balance _ =>
     have ok := g.2.1
-    have refund := g.2.2.1
     have enough := ok.enough
-    refine ⟨balance.2.2.2.2.2, ok.signer, ok.setup, refund, ok.floatMin, ok.floatMax, ?_, ?_, ?_⟩
+    refine ⟨balance.2.2.2.2.2, ok.signer, ok.setup, ok.floatMin, ok.floatMax, ?_, ?_, rfl⟩
     · unfold wrapAmount; omega
     · unfold wrapAmount; omega
-    · simp [moves, ok.recipient]
 
 theorem enrollment_no_spend (step : Step env s (.enroll m t) z) :
     ∃ now, Active s ∧ s.cfg.expandable = true ∧ verify env.deployment env.signed s now 13 t (.addMint m) ∧

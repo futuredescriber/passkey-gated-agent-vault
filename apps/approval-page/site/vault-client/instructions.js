@@ -9,7 +9,7 @@ import {
   setupVaultAddress, sleeveAddress,
 } from './addresses.js';
 import { addressBytes, concat, equalBytes, i64, readI64, readU64, sha256, toAddress, u16, u64, u8, utf8 } from './bytes.js';
-import { AGENT_FEE_CAP, HELPER_REFUND_CAP, MIN_AGENT_FEE, MAX_TOKENS_PER_SLEEVE, X, TAG } from './layout.js';
+import { AGENT_FEE_CAP, MIN_AGENT_FEE, MAX_TOKENS_PER_SLEEVE, X, TAG } from './layout.js';
 
 const ro = (address) => ({ address, signer: false, writable: false });
 const rw = (address) => ({ address, signer: false, writable: true });
@@ -37,8 +37,8 @@ export const passkeySlot = (p) => ({ originHash: sha256(utf8(p.origin)), wireHas
 /**
  * Encodes a starting configuration (program: `config.rs`).
  * passkeys: [{ pubkey (33 bytes), rpIdHash (32 bytes), origin (string) }], each
- *   written as `passkeySlot`; a setup has one, which joins when it confirms the creator.
- * destinations: none (`encodeSetup`): the confirmed creator becomes the only one.
+ *   written as `passkeySlot`; a setup has one, which is enrolled when it signs `wallet_open`.
+ * destinations: none (`encodeSetup`): the opening wallet becomes the only one.
  * singleDestinationOk: required (true).
  * sleeves: [{ reserveMint, perTradeCap, dayCap, strict, expandable?, tokens: [mint] }]
  * Throws, as the program refuses, without a recovery key unless the
@@ -74,7 +74,7 @@ export function encodeConfig(c, { check = true } = {}) {
 /**
  * Decodes configuration bytes (the inverse of `encodeConfig`, as far as the
  * bytes go: passkeys come back as slots of hashes). Throws on malformed or
- * trailing bytes. Show the result to the owner before confirming or depositing.
+ * trailing bytes. Show the result to the owner before opening the vault.
  */
 export function decodeConfig(bytes) {
   let o = 0;
@@ -111,10 +111,10 @@ export const configMatchesVault = (bytes, vault) => equalBytes(sha256(bytes), va
 /** Solana's transaction size limit. */
 export const MAX_TRANSACTION_BYTES = 1232;
 
-// ---- opening a vault from its first transfer ----
+// ---- opening a vault directly from a wallet ----
 
 const SALT_LEN = 32;
-/** The agent fee (u64) and the salt, after the configuration. */
+/** The agent fee (7 bytes LE + opening mode byte) and the salt, after the configuration. */
 const SETUP_TAIL_LEN = 8 + SALT_LEN;
 
 /** Throws unless the program would accept this setup's shape (program: `ix/open.rs`). */
@@ -125,7 +125,7 @@ function checkSetup({ config, agentFee, salt }) {
     if (!ok) throw new Error(`bad setup: ${message}`);
   };
   rule(c.passkeys.length === 1, 'it needs exactly one passkey');
-  rule(c.destinations.length === 0, 'it must have no destination: the confirmed creator becomes the only one');
+  rule(c.destinations.length === 0, 'it must have no destination: the opening wallet becomes the only one');
   rule(c.recovery !== null, 'it needs a refund key (the recovery key)');
   rule(c.singleDestinationOk, 'the single destination must be accepted');
   rule(c.sleeves.length === 1, 'it needs exactly one sleeve');
@@ -139,17 +139,17 @@ function checkSetup({ config, agentFee, salt }) {
 }
 
 /**
- * Encodes a setup: config | agent fee (7 bytes LE) | opening mode (0 receipt, 29 wallet) | salt (32).
+ * Encodes a setup: config | agent fee (7 bytes LE) | opening mode (29) | salt (32).
  * Throws on a shape the program refuses (`check: false` skips this, for
  * tests of the program's own refusal).
  */
-export function encodeSetup({ config, agentFee, salt, openingMode = 'receipt' }, { check = true } = {}) {
+export function encodeSetup({ config, agentFee, salt, openingMode = 'wallet' }, { check = true } = {}) {
   if (!(config instanceof Uint8Array)) throw new Error('encodeSetup needs the encoded configuration (encodeConfig)');
   if (check) checkSetup({ config, agentFee: BigInt(agentFee), salt });
-  if (!['receipt', 'wallet'].includes(openingMode)) throw new Error('unknown opening mode');
+  if (openingMode !== 'wallet') throw new Error('unknown opening mode');
   const fee = u64(agentFee);
   if (fee[7] !== 0) throw new Error('agent fee exceeds the setup field');
-  fee[7] = openingMode === 'wallet' ? TAG.walletOpen : 0;
+  fee[7] = TAG.walletOpen;
   return concat(config, fee, salt);
 }
 
@@ -158,62 +158,38 @@ export function decodeSetup(bytes) {
   const end = bytes.length - SETUP_TAIL_LEN;
   if (end < 0) throw new Error('setup too short');
   const mode = bytes[end + 7];
-  if (mode !== 0 && mode !== TAG.walletOpen) throw new Error('unknown opening mode');
+  if (mode !== TAG.walletOpen) throw new Error('unknown opening mode');
   const fee = concat(bytes.subarray(end, end + 7), u8(0));
-  const setup = { openingMode: mode === 0 ? 'receipt' : 'wallet', config: bytes.slice(0, end), agentFee: readU64(fee, 0), salt: bytes.slice(end + 8) };
+  const setup = { openingMode: 'wallet', config: bytes.slice(0, end), agentFee: readU64(fee, 0), salt: bytes.slice(end + 8) };
   checkSetup(setup);
   return setup;
 }
 
 /**
- * `open` (helper): opens the vault of a setup whose deposit address holds at
- * least `X`. `creator` is who sent the first transfer; it is paid nothing
- * until the passkey confirms it. `cyclesRecipient` must be the address fixed
- * in the program's build: it is paid `CYCLES_CONTRIBUTION`.
+ * `wallet_open` (the funding wallet and the setup's passkey): opens and funds
+ * a vault directly from the owner's wallet. Accounts (program: `ix/open.rs`):
+ * wallet (signer, writable), vault (writable), sleeve 0, its wrapped-SOL
+ * account (writable), wrapped-SOL mint, agent (writable), system, token and
+ * associated-token programs, instructions sysvar, then each starter mint.
+ * The secp256r1 instruction must come immediately before it.
  */
-export function open({ programId, helper, cyclesRecipient, creator, helperRefund, setup }, { check = true } = {}) {
-  if (!cyclesRecipient) throw new Error('open needs the cycles recipient fixed in the program');
-  const { proposer: agent, recovery: refundKey } = decodeConfig(setup.subarray(0, setup.length - SETUP_TAIL_LEN));
-  const [vault] = setupVaultAddress(programId, setup);
-  const [intake] = intakeAddress(programId, setup);
-  const [sleeve] = sleeveAddress(programId, vault, 0);
-  if (check) {
-    if (decodeSetup(setup).openingMode !== 'receipt') throw new Error('receipt opening requires receipt settings');
-    if (helper === agent || helper === refundKey) throw new Error('the helper cannot be the agent or the refund key');
-    if ([helper, agent, refundKey].includes(cyclesRecipient)) throw new Error('the cycles recipient cannot be the helper, the agent or the refund key');
-    if (helperRefund < 0n || helperRefund > HELPER_REFUND_CAP) throw new Error(`the helper's refund must be 0 to ${HELPER_REFUND_CAP} lamports`);
-    if ([SYSTEM_PROGRAM, intake, vault, sleeve, refundKey, agent, helper, cyclesRecipient].includes(creator)) throw new Error(`${creator} cannot be the creator`);
-  }
-  return ix(
-    programId,
-    [
-      signer(helper, true), rw(vault), rw(intake), ro(sleeve), rw(associatedTokenAddress(sleeve, WSOL_MINT)), ro(WSOL_MINT),
-      rw(agent), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM), rw(cyclesRecipient),
-    ],
-    u8(TAG.open), addressBytes(creator), u64(helperRefund), setup,
-  );
-}
-
-/** Open and fund directly. helper and cyclesRecipient are deployment pins. */
-export function walletOpen({ programId, wallet, helper, cyclesRecipient, setup, amount, passkey, approval }, { check = true } = {}) {
+export function walletOpen({ programId, wallet, setup, amount, passkey, approval }, { check = true } = {}) {
   const { proposer, recovery, sleeves, passkeys } = decodeConfig(setup.subarray(0, -SETUP_TAIL_LEN));
   const [vault] = setupVaultAddress(programId, setup);
   const [sleeve] = sleeveAddress(programId, vault, 0);
   if (check) {
     if (decodeSetup(setup).openingMode !== 'wallet') throw new Error('wallet opening requires wallet settings');
-    if (!helper || !cyclesRecipient || helper === cyclesRecipient ||
-        [helper, cyclesRecipient].some(role => role === recovery || role === proposer)) throw new Error('invalid deployment roles');
-    if ([SYSTEM_PROGRAM, intakeAddress(programId, setup)[0], vault, sleeve, recovery, proposer, helper, cyclesRecipient].includes(wallet))
+    if ([SYSTEM_PROGRAM, intakeAddress(programId, setup)[0], vault, sleeve, recovery, proposer].includes(wallet))
       throw new Error('invalid funding wallet');
     if (amount < X || amount > 0xffffffffffffffffn) throw new Error('funding amount outside opening limits');
     if (!slotMatches(passkeys[0], passkey)) throw new Error('passkey differs from setup');
     if (sleeves[0].tokens.length > MAX_TOKENS_PER_SLEEVE) throw new Error('too many starter tokens');
   }
-  const tokens = sleeves[0].tokens;
+  const tokens = sleeves[0]?.tokens ?? [];
   const compact = concat(setup.subarray(0, -SETUP_TAIL_LEN - 32 * tokens.length), setup.subarray(-SETUP_TAIL_LEN));
   return ix(programId, [
     signer(wallet, true), rw(vault), ro(sleeve), rw(associatedTokenAddress(sleeve, WSOL_MINT)), ro(WSOL_MINT),
-    rw(proposer), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM), rw(cyclesRecipient), ro(INSTRUCTIONS_SYSVAR),
+    rw(proposer), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM), ro(INSTRUCTIONS_SYSVAR),
     ...tokens.map(ro),
   ], u8(TAG.walletOpen), u64(amount), u16(compact.length), compact, i64(approval.expiresAt), approval.clientDataJSON);
 }
@@ -232,13 +208,9 @@ export function sweepIn({ programId, setup }) {
   );
 }
 
-/** The setup's passkey confirms the creator wallet (payload: `payloads.creator`): the vault becomes active. */
-export const confirmCreator = ({ programId, vault, passkey, approval }) =>
-  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.confirmCreator), i64(approval.expiresAt), passkeyWire(passkey), approval.clientDataJSON);
-
 /**
- * `close_to_source` (`authority`: the confirmed creator or the refund key):
- * starts an exit to the creator at once, for good. The vault must be confirmed.
+ * `close_to_source` (`authority`: the opening wallet or the refund key):
+ * starts an exit to the opening wallet at once, for good.
  */
 export const closeToSource = ({ programId, authority, vault }) =>
   ix(programId, [signer(authority), rw(vault)], u8(TAG.closeToSource));
@@ -348,7 +320,7 @@ export function sweep({ programId, vault, sleeveIndex, account, mint, tokenProgr
 export const STRAY_AUTHORITY = Object.freeze({ deposit: 0, vault: 1 });
 
 /**
- * `sweep_stray` (anyone, once the creator is confirmed): moves the whole
+ * `sweep_stray` (anyone, once `wallet_open` has opened the vault): moves the whole
  * balance of one token account owned by the vault's deposit address
  * (`authority: 'deposit'`) or by the vault's own address (`'vault'`) to the
  * source wallet's associated token account for that mint and token program.

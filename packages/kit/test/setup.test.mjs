@@ -1,5 +1,5 @@
-// Building and checking a setup, and the checks made before a deposit
-// address is shown. Every limit is compared with the program's own source.
+// Building and checking a setup, and the checks made before it is used.
+// Every limit is compared with the program's own source.
 // programs/vault/test/kit.test.mjs compares the rules with the program itself.
 
 import test from 'node:test';
@@ -17,12 +17,12 @@ const I = V.instructions;
 const PROGRAM = address('program');
 /** A program address: no key can sign for it. */
 const OFF_CURVE = V.findProgramAddress(['off curve'], PROGRAM)[0];
-const { agent: AGENT, refundKey: REFUND, helper: HELPER, recipient: RECIPIENT } = KEYS;
+const { agent: AGENT, refundKey: REFUND } = KEYS;
 const NETWORK = address('a local network');
 
-const input = { network: NETWORK, agent: AGENT, refundKey: REFUND, helper: HELPER, cyclesRecipient: RECIPIENT, passkeyCode: CODE };
+const input = { network: NETWORK, agent: AGENT, refundKey: REFUND, passkeyCode: CODE };
 /** The addresses a setup is read with. */
-const ON = { programId: PROGRAM, helper: HELPER, cyclesRecipient: RECIPIENT };
+const ON = { programId: PROGRAM };
 
 // ---------------------------------------------------------------- limits and defaults
 
@@ -36,7 +36,7 @@ test('every limit is the one in the program source', () => {
   for (const name of ['MIN_SETTINGS_DELAY_SECS', 'MAX_SETTINGS_DELAY_SECS', 'MIN_RECOVERY_DELAY_SECS', 'MAX_RECOVERY_DELAY_SECS', 'MIN_EXECUTION_WINDOW_SECS', 'MAX_EXECUTION_WINDOW_SECS']) {
     assert.equal(LIMITS[name], value(name), name);
   }
-  for (const name of ['X', 'HELPER_REFUND_CAP', 'CYCLES_CONTRIBUTION', 'MIN_AGENT_FEE', 'AGENT_FEE_CAP']) assert.equal(V[name], value(name), name);
+  for (const name of ['X', 'MIN_AGENT_FEE', 'AGENT_FEE_CAP']) assert.equal(V[name], value(name), name);
   for (const name of ['MAX_TOKENS_PER_SLEEVE', 'MAX_ORIGIN_LEN']) assert.equal(BigInt(V[name]), value(name), name);
   const wsol = /mint: WSOL_MINT, max_per_trade: ([0-9_]+), max_day_total: ([0-9_]+)/.exec(source);
   assert.deepEqual([LIMITS.MAX_PER_TRADE, LIMITS.MAX_DAY], wsol.slice(1).map((n) => BigInt(n.replaceAll('_', ''))));
@@ -46,7 +46,7 @@ test('a setup from the defaults: exact values, a fresh salt each time, and nothi
   const bytes = buildSetup(input);
   const s = readSetup({ ...ON, bytes });
   assert.deepEqual([s.config.proposer, s.config.executor, s.config.recovery], [AGENT, AGENT, REFUND]);
-  assert.deepEqual([s.config.destinations, s.config.singleDestinationOk, s.refundKey, s.backup], [[], true, REFUND, undefined]);
+  assert.deepEqual([s.config.destinations, s.config.singleDestinationOk, s.refundKey, s.openingMode], [[], true, REFUND, 'wallet']);
   assert.throws(() => buildSetup({ ...input, backup: REFUND }), /unknown setting: backup/);
   assert.equal(s.agentFee, V.DEFAULT_AGENT_FEE);
   assert.equal(V.toAddress(s.config.network), NETWORK);
@@ -55,32 +55,10 @@ test('a setup from the defaults: exact values, a fresh salt each time, and nothi
   assert.equal(s.deposit, V.intakeAddress(PROGRAM, bytes)[0]);
   assert.equal(s.vault, V.setupVaultAddress(PROGRAM, bytes)[0]);
   assert.notEqual(readSetup({ ...ON, bytes: buildSetup(input) }).deposit, s.deposit);
+  assert.deepEqual(forbiddenCreators(s), [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, REFUND, AGENT]);
   // Everything that decides who controls the vault must be given.
   for (const name of Object.keys(input)) assert.throws(() => buildSetup({ ...input, [name]: undefined }), undefined, name);
-  for (const name of ['programId', 'helper', 'cyclesRecipient', 'bytes']) assert.throws(() => readSetup({ ...ON, bytes, [name]: undefined }), undefined, name);
-  assert.equal(s.cyclesRecipient, RECIPIENT);
-});
-
-test('the cycles recipient: given, valid, and never the System Program, the helper, the agent or the refund key', () => {
-  assert.throws(() => buildSetup({ ...input, cyclesRecipient: undefined }), /cycles recipient is missing/);
-  for (const bad of ['x', `${RECIPIENT}1`, '']) assert.throws(() => buildSetup({ ...input, cyclesRecipient: bad }), /cycles recipient/, bad);
-  for (const same of [HELPER, AGENT, REFUND]) {
-    assert.throws(() => buildSetup({ ...input, cyclesRecipient: same }), /the agent, the refund key, the helper and the cycles recipient must all be different/, same);
-  }
-  // A program's address can be the recipient: it never signs.
-  assert.doesNotThrow(() => buildSetup({ ...input, cyclesRecipient: OFF_CURVE }));
-  // But not the System Program's: the vault program cannot be built with it.
-  assert.throws(() => buildSetup({ ...input, cyclesRecipient: V.SYSTEM_PROGRAM }), /cycles recipient cannot be the System Program/);
-  assert.throws(() => readSetup({ ...ON, cyclesRecipient: V.SYSTEM_PROGRAM, bytes: buildSetup(input) }), /cycles recipient cannot be the System Program/);
-  // The program refuses a setup whose agent or refund key is its recipient, so reading one says so.
-  const bytes = buildSetup(input);
-  for (const same of [AGENT, REFUND]) {
-    assert.throws(() => readSetup({ ...ON, cyclesRecipient: same, bytes }), /cycles recipient cannot also be the agent or the refund key/, same);
-  }
-  for (const bad of [undefined, null, 'x', 7]) assert.throws(() => readSetup({ ...ON, cyclesRecipient: bad, bytes }), /cycles recipient/, String(bad));
-  // It can never be the creator either.
-  const s = readSetup({ ...ON, bytes });
-  assert.deepEqual(forbiddenCreators(s), [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, REFUND, AGENT, HELPER, RECIPIENT]);
+  for (const name of ['programId', 'bytes']) assert.throws(() => readSetup({ ...ON, bytes, [name]: undefined }), undefined, name);
 });
 
 test('each rule the program enforces is checked on the exact bytes', () => {
@@ -128,8 +106,6 @@ test('each rule the program enforces is checked on the exact bytes', () => {
     'two passkeys': [config({ passkeys: [PASSKEY, { ...PASSKEY, origin: 'https://b.example' }] }), /one passkey/],
     'two agent keys': [config({ executor: address('x') }), /agent/],
     'the agent is the refund key': [config({ recovery: AGENT }), /agent/],
-    'the agent is the helper': [config({ proposer: HELPER, executor: HELPER }), /helper/],
-    'the refund key is the helper': [config({ recovery: HELPER }), /helper/],
     // Neither is a program rule, but such a key could never sign.
     'the agent address cannot sign': [config({ proposer: OFF_CURVE, executor: OFF_CURVE }), /cannot sign/],
     'the refund key cannot sign': [config({ recovery: OFF_CURVE }), /the refund key cannot sign/],
@@ -143,6 +119,10 @@ test('each rule the program enforces is checked on the exact bytes', () => {
   assert.throws(() => check(V.concat(base.config, new Uint8Array(39).fill(1))));
   const good2 = buildSetup(input);
   assert.throws(() => check(V.concat(good2, Uint8Array.of(0))));
+  // Receipt-mode setup byte (0) is refused.
+  const receiptMode = good2.slice();
+  receiptMode[receiptMode.length - 33] = 0;
+  assert.throws(() => check(receiptMode), /unknown opening mode/);
   // Flags that are neither 0 nor 1 decode as false, so they are refused too.
   const accepted = 4 * 32 + 3 * 8;
   const flag = good2.slice();
@@ -162,11 +142,12 @@ test('old setups stop clearly', () => {
   const bytes = olderSetup(buildSetup(input));
   const older = (e) => e instanceof OlderSetup && e.message === OLDER;
   assert.throws(() => readSetup({ ...ON, bytes }), older);
-  const saved = recordText({ network: NETWORK, programId: PROGRAM, helper: HELPER, cyclesRecipient: RECIPIENT, historyFrom: 12, bytes, passkeyCode: CODE });
+  const saved = recordText({ network: NETWORK, programId: PROGRAM, historyFrom: 12, bytes, passkeyCode: CODE });
   assert.throws(() => parseRecord(saved), older);
-  // As that version saved it: the first format, with no cycles recipient.
-  const { cyclesRecipient, ...first } = { ...JSON.parse(saved), format: 'agent-vault setup, version 1' };
-  assert.throws(() => parseRecord(JSON.stringify(first)), older);
+  // Version 1 and Version 2 records with backup-wallet bytes report the backup-wallet warning first.
+  for (const format of ['agent-vault setup, version 1', 'agent-vault setup, version 2']) {
+    assert.throws(() => parseRecord(JSON.stringify({ ...JSON.parse(saved), format })), older);
+  }
 });
 
 // ---------------------------------------------------------------- passkey codes
@@ -220,15 +201,15 @@ test('every fixed setting is shown, with a plain warning when no token can be tr
   const describe = (over) => describeSetup(readSetup({ ...ON, bytes: buildSetup({ ...input, ...over }) }), parsePasskeyCode(CODE)).join('\n');
   const text = describe({ tokens, perTradeCap: 1_234_567n, dayCap: 1_000_000_000n, agentFee: 1_000_001n });
   for (const part of [
-    NETWORK, PROGRAM, HELPER, AGENT, REFUND, RECIPIENT, SOURCE_WALLET, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
+    NETWORK, PROGRAM, AGENT, REFUND, SOURCE_WALLET, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
     '0.001234567 SOL', '1 SOL', '0.001000001 SOL', '3 days', '2 minutes', 'fixed permanently',
+    'the funding wallet signs the opening transaction',
   ]) assert.ok(text.includes(part), part);
-  assert.doesNotMatch(text, /NEVER TRADE|backup wallet/i);
-  assert.ok(text.includes(`Cycles recipient, paid ${'0.003 SOL'} when the vault opens: ${RECIPIENT}`), text);
+  assert.doesNotMatch(text, /NEVER TRADE|backup wallet|cycles recipient|helper/i);
   assert.match(describe({}), /NEVER TRADE/);
 });
 
-// ---------------------------------------------------------------- before a deposit address is shown
+// ---------------------------------------------------------------- before a setup is used
 
 const RENT = (size) => BigInt((size + 128) * 6960);
 function ready(over = {}) {
@@ -253,9 +234,9 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
   const r = await check();
   assert.deepEqual(r, {
     slot: 777, vaultRent: RENT(V.VAULT_LEN), tokenRent: RENT(165), upgradeAuthority: AGENT,
-    left: V.X - RENT(V.VAULT_LEN) - RENT(165) - V.DEFAULT_AGENT_FEE - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION,
+    left: V.X - RENT(V.VAULT_LEN) - RENT(165) - V.DEFAULT_AGENT_FEE,
   });
-  // Everything that could let the address be shown is finalized. Newer reads only look for activity, first and last.
+  // Everything that could let the setup be shown is finalized. Newer reads only look for activity, first and last.
   const reads = fake.calls.filter(([m]) => m !== 'getGenesisHash' && m !== 'getFirstAvailableBlock').map(([m, p]) => `${m} ${p.at(-1).commitment}`);
   const activity = ['getMultipleAccounts processed', 'getSignaturesForAddress confirmed', 'getSignaturesForAddress confirmed'];
   assert.deepEqual(reads.slice(0, 3), activity);
@@ -266,18 +247,17 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
 });
 
 test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
-  // At the test validator's rate a 2,272-byte vault leaves more than the largest
-  // agent fee, so raise rent to 20,000 lamports a byte. The limit is then
-  // X - 20,000 × (2,400 + 293) - 500,000 - 3,000,000 = 2,640,000.
+  // At 20,000 lamports a byte, vaultRent + tokenRent = 20,000 * (2,400 + 293) = 53,860,000.
+  // So X - 53,860,000 = 6,140,000 is the exact agentFee that leaves 0.
   const fee = (agentFee) => {
     const r = ready({ bytes: buildSetup({ ...input, agentFee }) });
     r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 20_000;
     return r.check();
   };
-  assert.equal((await fee(2_639_999n)).left, 1n);
+  assert.equal((await fee(6_139_999n)).left, 1n);
   // Someone may already have sent to it, so waiting comes before any new setup.
   const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
-  await assert.rejects(fee(2_640_000n), waitFirst(/nothing/));
+  await assert.rejects(fee(6_140_000n), waitFirst(/nothing/));
   const { fake, check } = ready();
   fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 5_000_001 : 1);
   await assert.rejects(check(), waitFirst(/agent/));
@@ -288,7 +268,7 @@ test('before a deposit: refused when the fixed costs leave nothing at X, to the 
   }
 });
 
-test('before a deposit: the wrong network, a missing program, or a used address means no address', async () => {
+test('before a deposit: the wrong network, a missing program, or a used address means no setup', async () => {
   const wrong = ready();
   wrong.fake.genesis = DEVNET;
   await assert.rejects(wrong.check(), /another network/);
@@ -311,7 +291,7 @@ test('before a deposit: the wrong network, a missing program, or a used address 
     emptied.fake.getSignaturesForAddress = (a) => (a === emptied.s[which] ? [{ signature: 'x' }] : []);
     await assert.rejects(emptied.check(), /already happened.*do not send again/, which);
   }
-  // A transfer that is not final yet, at either address, seen first or only at the end.
+  // A transaction that is not final yet, at either address, seen first or only at the end.
   for (const which of ['vault', 'deposit']) for (const from of [1, 2]) {
     let reads = 0;
     const processed = ready({ fake: { override: async (m, p, next) => {
@@ -340,7 +320,7 @@ test('before a deposit: the wrong network, a missing program, or a used address 
       await assert.rejects(r.check(), undefined, `${method} at ${commitment}`);
     }
   }
-  // Whatever cannot be read, there is no address.
+  // Whatever cannot be read, there is no setup.
   for (const method of ['getGenesisHash', 'getMultipleAccounts', 'getMinimumBalanceForRentExemption', 'getSignaturesForAddress']) {
     for (const answer of [() => Promise.reject(new Error('down')), async () => null]) {
       const r = ready({ fake: { override: (m, p, next) => (m === method ? answer() : next()) } });
@@ -374,25 +354,23 @@ test('only devnet and local networks, and "local" means an RPC on this computer'
 
 test('a saved setup reads back exactly, and anything else is refused', () => {
   const bytes = buildSetup(input);
-  const saved = { network: NETWORK, programId: PROGRAM, helper: HELPER, cyclesRecipient: RECIPIENT, historyFrom: 12, bytes, passkeyCode: CODE };
+  const saved = { network: NETWORK, programId: PROGRAM, historyFrom: 12, bytes, passkeyCode: CODE };
   const text = recordText(saved);
   assert.deepEqual(parseRecord(text), saved);
   assert.ok(!text.includes(readSetup({ ...ON, bytes }).deposit), 'addresses are always worked out again');
   const json = JSON.parse(text);
+  assert.equal(json.format, 'agent-vault setup, version 3');
   const bad = {
-    'another format': { format: 'x' }, 'another network': { network: DEVNET }, 'no helper': { helper: undefined }, 'the helper is the agent': { helper: AGENT },
-    'no cycles recipient': { cyclesRecipient: undefined }, 'the recipient is the helper': { cyclesRecipient: HELPER }, 'the recipient is the agent': { cyclesRecipient: AGENT },
-    'the recipient is the refund key': { cyclesRecipient: REFUND }, 'a bad recipient': { cyclesRecipient: 'x' },
+    'another format': { format: 'x' }, 'another network': { network: DEVNET },
     'a bad slot': { historyFrom: -1 }, 'a text slot': { historyFrom: '1' }, 'a bare configuration': { setup: V.base64urlEncode(I.decodeSetup(bytes).config) },
     'another passkey': { passkeyCode: Page.enrolmentCode({ ...PASSKEY, origin: 'http://localhost', rpIdHash: V.rpIdHash('localhost') }) },
     'a bad program': { programId: 'x' }, 'padded setup': { setup: `${json.setup}=` }, 'an extra field': { extra: 1 },
   };
   for (const [name, change] of Object.entries(bad)) assert.throws(() => parseRecord(JSON.stringify({ ...json, ...change })), undefined, name);
   for (const t of ['', '{', 'null', '[]', '7']) assert.throws(() => parseRecord(t), /not a saved setup/);
-  // A setup saved before setups named the cycles recipient is refused, saying why and what to do.
-  const { cyclesRecipient, ...older } = json;
-  for (const record of [{ ...older, format: 'agent-vault setup, version 1' }, { ...json, format: 'agent-vault setup, version 1' }]) {
-    assert.throws(() => parseRecord(JSON.stringify(record)), (e) => e instanceof OlderSetup
-      && /saved before setups named the cycles recipient/.test(e.message) && /do not send again/.test(e.message) && /run setup again/.test(e.message));
-  }
+  // Version 1 and Version 2 saved records are refused cleanly with OlderSetup.
+  assert.throws(() => parseRecord(JSON.stringify({ ...json, format: 'agent-vault setup, version 1' })), (e) => e instanceof OlderSetup
+    && /saved before setups named the cycles recipient/.test(e.message) && /do not send again/.test(e.message) && /run setup again/.test(e.message));
+  assert.throws(() => parseRecord(JSON.stringify({ ...json, format: 'agent-vault setup, version 2' })), (e) => e instanceof OlderSetup
+    && /older helper and cycles-recipient version/.test(e.message) && /do not send again/.test(e.message) && /run setup again/.test(e.message));
 });

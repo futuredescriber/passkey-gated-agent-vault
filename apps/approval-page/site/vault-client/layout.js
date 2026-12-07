@@ -19,30 +19,32 @@ export const MAX_APPROVE_BY_SECS = 30 * 60;
 export const MAX_PASSKEY_MESSAGE_TTL_SECS = 15 * 60;
 export const WINDOW_BUCKETS = 25;
 
-// Opening a vault from its first transfer, in lamports (`limits.rs`).
-/** The smallest first transfer that opens a vault. */
+// Opening a vault directly from a wallet, in lamports (`limits.rs`).
+/** The smallest opening amount for a vault. */
 export const X = 60_000_000n;
-/** The most the helper can be refunded for opening one vault. */
-export const HELPER_REFUND_CAP = 500_000n;
-/** Paid to the cycles recipient fixed in the program's build, for every vault. The helper gets only its refund. */
-export const CYCLES_CONTRIBUTION = 3_000_000n;
 /** Bounds of the agent's starting fee money. */
 export const MIN_AGENT_FEE = 1_000_000n;
 export const AGENT_FEE_CAP = 10_000_000n;
 // Not in the program: the default agent fee, and a small deposit for the program's tests.
 export const DEFAULT_AGENT_FEE = 5_000_000n;
+/**
+ * Test-only: the plain-SOL top-up size that `programs/vault/test` sends to an
+ * opened vault's deposit address before `sweep_in`. The program enforces no
+ * minimum top-up; the name is kept from the removed first-transfer opening so
+ * those tests keep working.
+ */
 export const MIN_HELLO = 1_000_000n;
 
-// Never reuse 0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 22 or 25: they were removed
-// (`create_vault`, `execute_move`, the recovery-key actions, settings changes,
-// `activate`, `refund` and `reject_creator`).
+// Never reuse 0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24 or 25: they were
+// removed (`create_vault`, `execute_move`, the recovery-key actions, settings
+// changes, `activate`, `open`, `refund`, `confirm_creator` and `reject_creator`).
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
-  sweepSol: 12, lockDown: 13, wrapSol: 17, open: 21, sweepIn: 23, confirmCreator: 24, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29,
+  sweepSol: 12, lockDown: 13, wrapSol: 17, sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29,
 };
 
-/** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9 or 12: they were removed. */
-export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, confirmCreator: 11, addToken: 13, walletOpen: 14 };
+/** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9, 11 or 12: they were removed. */
+export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, addToken: 13, walletOpen: 14 };
 
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
 /** Never reuse kind 2: it was a move between sleeves, which was removed. */
@@ -174,7 +176,7 @@ export function decodeVault(data) {
     reserveWindows: RESERVE_ORDER.map((mint, i) => ({ mint, ...decodeWindow(d, V.reserveWindows + i * SIZES.window) })),
     creator: key(d, V.creator),
     opened: d[V.opened] === 1,
-    // Who the helper says sent the first transfer. Never trust it before it is confirmed.
+    // The funding wallet that opened the vault and became its only destination.
     creatorWallet: d[V.opened] === 1 ? key(d, V.creatorWallet) : null,
     creatorConfirmed: d[V.creatorConfirmed] === 1,
     network: d.slice(V.network, V.network + 32),

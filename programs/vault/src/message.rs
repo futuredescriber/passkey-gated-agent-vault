@@ -32,12 +32,11 @@ pub const KIND_LOCK_DOWN: u8 = 6;
 // and activated a vault made by `create_vault`, and were removed.
 /// payload: the new destination wallet (32) | the current one (32). Switches an exit in effect.
 pub const KIND_SWITCH_EXIT: u8 = 10;
-/// payload: the setup's SHA-256 (32) | the creator wallet (32). Confirms the creator.
-pub const KIND_CONFIRM_CREATOR: u8 = 11;
+// Never reuse kinds 11 (`confirm_creator`) and 12 (`reject_creator`), which were removed.
 /// Permanently append the signed 32-byte mint to an expandable sleeve.
 pub const KIND_ADD_TOKEN: u8 = 13;
+/// payload: the setup's SHA-256 (32) | the creator wallet (32). Opens and activates a vault.
 pub const KIND_WALLET_OPEN: u8 = 14;
-// Never reuse kind 12, which rejected the creator and was removed.
 
 pub fn challenge(
     network: &[u8; 32],

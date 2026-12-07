@@ -4,10 +4,10 @@
 //! by data-less program addresses (one per sleeve) that only this program
 //! can sign for. A proposer records a proposal, the owner's passkey approves
 //! it, and an executor carries out a swap by "hand over, then check". Every
-//! vault is made by `open`: an ordinary SOL transfer comes before it, the
-//! passkey confirms who sent it, it pays only that wallet, and its settings
-//! never change (`ix/open.rs`). The owner's passkey alone can withdraw to
-//! that wallet, exit and lock down.
+//! vault is made by `wallet_open`: the funding wallet and the owner's passkey
+//! open and activate it in one transaction, it pays only that wallet, and its
+//! settings never change (`ix/open.rs`). The owner's passkey alone can
+//! withdraw to that wallet, exit and lock down.
 //!
 //! Every instruction must be a top-level instruction of its transaction:
 //! the program refuses to be called by another program.
@@ -51,8 +51,8 @@ pub type Key = [u8; 32];
 // Never reuse 0 (`create_vault`), 6 (`execute_move`), 9 (`start_recovery_exit`),
 // 10 (`cancel_recovery_exit`), 14 (`start_change`), 15 (`cancel_change`),
 // 16 (`apply_change`), 18 (`activate`), 19 (`recovery_lock_down`), 20
-// (`recovery_cancel_change`), 22 (`refund`) or 25 (`reject_creator`), which
-// were removed.
+// (`recovery_cancel_change`), 21 (`open`), 22 (`refund`), 24
+// (`confirm_creator`) or 25 (`reject_creator`), which were removed.
 pub const TAG_RECORD_PROPOSAL: u8 = 1;
 pub const TAG_CANCEL_PROPOSAL: u8 = 2;
 pub const TAG_APPROVE: u8 = 3;
@@ -64,9 +64,7 @@ pub const TAG_SWEEP: u8 = 11;
 pub const TAG_SWEEP_SOL: u8 = 12;
 pub const TAG_LOCK_DOWN: u8 = 13;
 pub const TAG_WRAP_SOL: u8 = 17;
-pub const TAG_OPEN: u8 = 21;
 pub const TAG_SWEEP_IN: u8 = 23;
-pub const TAG_CONFIRM_CREATOR: u8 = 24;
 pub const TAG_CLOSE_TO_SOURCE: u8 = 26;
 pub const TAG_SWEEP_STRAY: u8 = 27;
 pub const TAG_ADD_TOKEN: u8 = 28;
@@ -74,8 +72,8 @@ pub const TAG_WALLET_OPEN: u8 = 29;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
-    // Tag 29 takes up to 19 accounts. Read one more so it can reject extras.
-    pinocchio::program_entrypoint!(crate::process_instruction, 20);
+    // Tag 29 takes up to 18 accounts. Read one more so it can reject extras.
+    pinocchio::program_entrypoint!(crate::process_instruction, 19);
     pinocchio::no_allocator!();
     pinocchio::nostd_panic_handler!();
 }
@@ -109,9 +107,7 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
         TAG_LOCK_DOWN => settings::lock_down(program_id, accounts, rest),
         TAG_WRAP_SOL => housekeeping::wrap_sol(program_id, accounts, rest),
         TAG_WALLET_OPEN => open::wallet_open(program_id, accounts, rest),
-        TAG_OPEN => open::open(program_id, accounts, rest),
         TAG_SWEEP_IN => open::sweep_in(program_id, accounts, rest),
-        TAG_CONFIRM_CREATOR => open::confirm_creator(program_id, accounts, rest),
         TAG_CLOSE_TO_SOURCE => exit::close_to_source(program_id, accounts, rest),
         TAG_SWEEP_STRAY => stray::sweep_stray(program_id, accounts, rest),
         _ => Err(VaultError::InvalidInstruction.into()),

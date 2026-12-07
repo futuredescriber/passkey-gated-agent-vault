@@ -5,7 +5,7 @@
 //! reuse their instruction numbers, 14, 15, 16 and 20, or their message
 //! kinds, 7 and 8). Lock down refuses proposals, approvals and swaps for
 //! good, leaving withdraw and exit working. Only the vault's passkey can lock
-//! it down, once its creator is confirmed (see `lock`).
+//! it down (see `lock`).
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -16,7 +16,13 @@ use crate::state::*;
 use crate::require;
 use pinocchio::{AccountView, Address, ProgramResult};
 
-/// Append one mint after a distinct, vault-bound passkey approval.
+/// `add_token` (passkey): appends one mint to sleeve 0 if it is expandable
+/// (`strict` 2), while not locked down or exiting. The `creator_confirmed`
+/// check is a backstop: `wallet_open` sets it.
+///
+/// Accounts: vault (writable), mint, instructions sysvar.
+/// Data: signer (u8) | expires_at (i64) | clientDataJSON. Signed payload:
+/// the mint (32), as kind 13.
 pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [vault_acc, mint_acc, instructions] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
@@ -35,7 +41,6 @@ pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
 
 /// `lock_down` (passkey): cancels the pending proposal, and refuses new
 /// proposals, approvals and swaps for good. Withdraw and exit keep working.
-/// Refused on an opened vault until its creator is confirmed.
 ///
 /// Accounts: vault (writable), instructions sysvar.
 /// Data: signer (u8) | expires_at (i64) | clientDataJSON. Signed payload: empty.
@@ -53,10 +58,9 @@ pub fn lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     lock(&mut v)
 }
 
-/// Locks the vault down; nothing else sets `locked_down`. Refused on an
-/// opened vault whose creator is not confirmed: a lock down would block
-/// confirming for good. No passkey is enrolled before then, so nothing
-/// reaches this check; it is a backstop.
+/// Locks the vault down; nothing else sets `locked_down`. The
+/// `creator_confirmed` check is a backstop: `wallet_open` sets it in the
+/// transaction that creates the vault, so no vault reaches here without it.
 fn lock(v: &mut Vault) -> ProgramResult {
     require!(v.opened == 0 || v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
     v.locked_down = 1;

@@ -1,20 +1,23 @@
 import * as kit from '@solana/kit';
-import { NETWORK, PROGRAM_ID, RECIPIENT, V, assert_ } from './harness.mjs';
+import { NETWORK, PROGRAM_ID, V, assert_, passkeyEntry } from './harness.mjs';
 
 export const PAGE_ORIGIN = 'https://rrkah-fqaaa-aaaaa-aaaaq-cai.icp0.io';
+export const LIGHTHOUSE_PROGRAM = 'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95';
+export const MEMO_V2_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 export const chrome = { tail: ',"crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}' };
 export const budget = [V.concat(V.u8(2), V.u64(200_000).slice(0, 4)), V.concat(V.u8(3), V.u64(0))]
   .map(data => ({ programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [], data }));
 
-export function walletProof(ctx, { signer = ctx.creator, signedWallet = signer.address, network = NETWORK,
-  passkey = ctx.passkeys[0], assertion = {}, signedSetup = ctx, amount = V.X, check = true } = {}) {
-  const expiresAt = ctx.env.now() + 300;
+export function walletProof(ctx, { signer = ctx.creator, signedWallet = signer.address, network = ctx.config?.network ?? NETWORK,
+  passkey = ctx.passkeys[0], assertion = {}, signedSetup = ctx, amount = V.X, expiresAt, expiresIn = 300,
+  actionCounter = 0n, kind = V.MESSAGE.walletOpen, check = true } = {}) {
+  const exp = expiresAt ?? ctx.env.now() + expiresIn;
   const payload = V.payloads.creator({ setupHash: V.sha256(signedSetup.setup), creator: signedWallet });
-  const challenge = V.challenge({ network, programId: PROGRAM_ID, vault: signedSetup.vault, kind: V.MESSAGE.walletOpen,
-    actionCounter: 0n, expiresAt, payload });
-  const proof = assert_(passkey, challenge, assertion);
-  const opening = V.instructions.walletOpen({ programId: PROGRAM_ID, wallet: signer.address, helper: ctx.helper.address,
-    cyclesRecipient: RECIPIENT, setup: ctx.setup, amount, passkey, approval: { expiresAt, clientDataJSON: proof.clientDataJSON } }, { check });
+  const challenge = V.challenge({ network, programId: PROGRAM_ID, vault: signedSetup.vault, kind,
+    actionCounter, expiresAt: exp, payload });
+  const proof = assert_(passkey, assertion.challengeOverride ?? challenge, assertion);
+  const opening = V.instructions.walletOpen({ programId: PROGRAM_ID, wallet: signer.address,
+    setup: ctx.setup, amount, passkey: passkeyEntry(passkey), approval: { expiresAt: exp, clientDataJSON: proof.clientDataJSON } }, { check });
   return [proof.precompile, opening];
 }
 
@@ -32,11 +35,12 @@ export async function lookupTable(env, ixs, tableAddress) {
   return { [address]: addresses };
 }
 
-export async function sendWalletOpen(ctx, assertion, budget = []) {
-  const [precompile, opening] = walletProof(ctx, { assertion });
+export async function sendWalletOpen(ctx, assertion, budget = [], opts = {}) {
+  const [precompile, opening] = walletProof(ctx, { assertion, ...opts });
   const tables = await lookupTable(ctx.env, [opening]);
   const lifetime = await ctx.env.lifetime();
   const tx = V.walletOpenTransaction(kit, { opening, precompile, tables, lifetime, budget });
-  const signed = await kit.signTransaction([ctx.creator.keyPair], tx);
+  const signer = opts.signer ?? ctx.creator;
+  const signed = await kit.signTransaction([signer.keyPair], tx);
   return ctx.env.submit(signed, kit.getTransactionEncoder().encode(signed).length);
 }

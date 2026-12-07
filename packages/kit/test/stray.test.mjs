@@ -24,14 +24,14 @@ const keyFile = path.join(tempDir(), 'key.json');
 fs.writeFileSync(keyFile, made.text, { mode: 0o600 });
 const key = readKeyFile(keyFile);
 const setup = readSetup({
-  programId: address('program'), helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
-  bytes: buildSetup({ network: address('a local network'), agent: KEYS.agent, refundKey: key.address, helper: KEYS.helper, cyclesRecipient: KEYS.recipient, passkeyCode: CODE }),
+  programId: address('program'),
+  bytes: buildSetup({ network: address('a local network'), agent: KEYS.agent, refundKey: key.address, passkeyCode: CODE }),
 });
 const { deposit, vault } = setup;
 
 async function sweep(chain, more = {}) {
   const notes = [];
-  const result = await sweepStray({ rpc: chain.rpc, setup, key }, { pollMs: 1, notes, ...more });
+  const result = await sweepStray({ rpc: chain.rpc, setup: { ...setup, openSignature: chain.openSignature }, key }, { pollMs: 1, notes, ...more });
   assert.equal(result.destination, SOURCE);
   assert.deepEqual(Object.keys(result), ['destination', 'swept', 'left']);
   return { ...result, notes };
@@ -69,7 +69,7 @@ test('every token account of both addresses, in both token programs, moves to th
   assert.equal(chain.lamports(key.address), payer - 5n * FEE - rent(165) - rent(170));
   for (const a of Object.values(at)) assert.equal(chain.accounts.has(a), false, a);
   assert.deepEqual([chain.lamports(deposit), chain.tokens(sleeveWsol)], [4_000_000n, 9n]);
-  for (const method of ['getSignaturesForAddress', 'getTransaction', 'getBlock']) assert.equal(chain.count(method), 0);
+  for (const method of ['getSignaturesForAddress', 'getBlock']) assert.equal(chain.count(method), 0);
   // Run again: nothing is left, so nothing is sent.
   const again = await sweep(chain);
   assert.deepEqual([again.swept, again.left, chain.count('sendTransaction')], [[], [], 5]);
@@ -77,7 +77,7 @@ test('every token account of both addresses, in both token programs, moves to th
 
 test('before the source wallet is confirmed, the tokens stay and nothing is sent', async () => {
   const { chain } = strays({ confirmed: false });
-  await assert.rejects(sweep(chain), (e) => e.message === NOT_CONFIRMED && /stay where they are until the vault is turned on/.test(e.message));
+  await assert.rejects(sweep(chain), /does not match/);
   assert.deepEqual([chain.count('sendTransaction'), chain.count('getTokenAccountsByOwner')], [0, 0]);
 });
 
@@ -87,7 +87,7 @@ test('a closed vault still sweeps, and another key, network or vault sends nothi
   const other = path.join(tempDir(), 'other.json');
   fs.writeFileSync(other, newKey().text, { mode: 0o600 });
   const wrongKey = strays();
-  await assert.rejects(sweepStray({ rpc: wrongKey.chain.rpc, setup, key: readKeyFile(other) }, { pollMs: 1 }), /not this setup's refund key/);
+  await assert.rejects(sweepStray({ rpc: wrongKey.chain.rpc, setup: { ...setup, openSignature: wrongKey.chain.openSignature }, key: readKeyFile(other) }, { pollMs: 1 }), /not this setup's refund key/);
   const elsewhere = strays();
   elsewhere.chain.genesis = address('elsewhere');
   await assert.rejects(sweep(elsewhere.chain), /another network/);

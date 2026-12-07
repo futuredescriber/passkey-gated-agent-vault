@@ -8,8 +8,9 @@ import { readSetup } from '../../../packages/kit/src/setup.js';
 import { vaultProblem } from '../../../packages/kit/src/check.js';
 import assert from 'node:assert/strict';
 import {
-  Env, ORIGIN, PROGRAM_ID, RECIPIENT, RP_ID, V, act, approvedSwap, confirmedVault, openedVault, ext, fundSleeve, newPasskey, passkeyAction, propose, swapIxs,
+  Env, ORIGIN, PROGRAM_ID, RP_ID, V, act, approvedSwap, confirmedVault, ext, fundSleeve, newPasskey, passkeyAction, propose, swapIxs,
 } from './harness.mjs';
+import { OLD } from './removed.mjs';
 
 test('only an opted-in active vault can append the exact owner-approved mint', async () => {
   const env = await Env.create();
@@ -21,9 +22,7 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
     build: (approval) => V.instructions.addToken({ programId: PROGRAM_ID, vault: ctx.vault, mint: actual, approval }),
   });
   await env.fails(add(fixed), [], 'BadConfig');
-  const ctx = await openedVault(env, { settings: { sleeves: [{ ...fixed.config.sleeves[0], expandable: true }] } });
-  await env.fails(add(ctx), [], 'BadConfig');
-  await env.ok(act.confirmCreator(ctx));
+  const ctx = await confirmedVault(env, { settings: { sleeves: [{ ...fixed.config.sleeves[0], expandable: true }] } });
   const unsupported = await env.createMint({ program: V.TOKEN_2022_PROGRAM, extensions: [ext.nonTransferable()] });
   await env.fails(add(ctx, unsupported, unsupported), [], 'RefusedToken');
   await env.fails(add(ctx, other), [], 'ClientDataRejected');
@@ -33,7 +32,7 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
   await env.ok(approval);
   env.advance(1);
   await env.fails(approval, [], 'ClientDataRejected');
-  const setup = readSetup({ programId: PROGRAM_ID, helper: ctx.helper.address, cyclesRecipient: RECIPIENT, bytes: ctx.setup });
+  const setup = readSetup({ programId: PROGRAM_ID, bytes: ctx.setup });
   assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), setup), null);
   assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, [mint]);
   const overCap = ctx.config.sleeves[0].perTradeCap + 1n;
@@ -50,8 +49,10 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
   await env.fails(add(ctx), [], 'BadConfig');
   await env.ok(act.lockDown(ctx));
   await env.fails(add(ctx, other, other), [], 'LockedDown');
+  const eight = [];
+  for (let i = 0; i < 8; i++) eight.push(await env.createMint());
   const full = await confirmedVault(env, { settings: { sleeves: [{
-    ...fixed.config.sleeves[0], expandable: true, tokens: Array.from({ length: 8 }, (_, i) => V.toAddress(new Uint8Array(32).fill(i + 1))),
+    ...fixed.config.sleeves[0], expandable: true, tokens: eight,
   }] } });
   await env.fails(add(full), [], 'ListFull');
   await env.ok(act.exit(full));
@@ -59,7 +60,7 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
 });
 
 // ---------------------------------------------------------------- on opened vaults
-// A vault made by `open` has no settings changes (open.test.mjs), so these
+// A vault made by `wallet_open` has no settings changes (open.test.mjs), so these
 // keep the parts about the proposal, the passkey and the caps.
 
 test('[BC-Q1][DP] lock down: cancels every pending change and the proposal, refuses new ones for good; withdraw and exit keep working (opened vault)', async () => {
@@ -93,8 +94,8 @@ test('[AG] a compromised agent (proposer and executor keys) cannot approve, with
   await env.fails(act.withdraw(fake, { mint: V.WSOL_MINT, amount: 1n }), [], 'WrongPasskey');
   await env.fails(act.exit(fake), [], 'WrongPasskey');
   await env.fails(act.lockDown(fake), [], 'WrongPasskey');
-  // Nor can it confirm another creator, or close the vault.
-  await env.fails(act.confirmCreator(fake, { passkey: agentKey }), [], 'CreatorConfirmed');
+  // Nor can it call the removed confirm_creator instruction, or close the vault.
+  await env.fails(OLD.confirmCreator(fake, { passkey: agentKey }), [], 'InvalidInstruction');
   await env.fails([V.instructions.closeToSource({ programId: PROGRAM_ID, authority: ctx.agent.address, vault: ctx.vault })], [ctx.agent], 'WrongSigner');
   assert.deepEqual(Uint8Array.from(env.account(ctx.vault).data), before);
 });

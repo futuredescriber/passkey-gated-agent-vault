@@ -1,6 +1,6 @@
 // Every rule a setup must keep, and the addresses that come from its exact
-// bytes. `readSetup` is the only way to get a deposit address. Nothing here
-// needs Node: the setup page carries an exact copy of this file.
+// bytes. `readSetup` is the only way to get a vault or deposit address.
+// Nothing here needs Node: the setup page carries an exact copy of this file.
 
 import * as V from './client.js';
 
@@ -19,7 +19,7 @@ export const LIMITS = Object.freeze({
   MAX_DAY: 1_250_000_000n,
 });
 
-export const WAIT = 'If you already sent, wait and do not send again. A transfer can take a while to show, so not seeing one proves nothing.';
+export const WAIT = 'If you already sent, wait and do not send again. A transaction can take a while to finalize, so not seeing one proves nothing.';
 
 export const rule = (ok, message) => {
   if (!ok) throw new Error(`this setup cannot be used: ${message}`);
@@ -38,24 +38,7 @@ export function signingAddress(address, name) {
   return address;
 }
 
-/**
- * The address that `open` pays the cycles contribution to, fixed in the
- * program when it is built. It need not sign: it can be a program's address.
- */
-export function recipientAddress(address) {
-  if (typeof address !== 'string' || address === '') throw new Error('the cycles recipient is missing');
-  let bytes;
-  try {
-    bytes = V.addressBytes(address);
-  } catch {
-    throw new Error('the cycles recipient is not a Solana address');
-  }
-  rule(V.toAddress(bytes) === address, 'the cycles recipient is not written the usual way (check for typing mistakes)');
-  rule(address !== V.SYSTEM_PROGRAM, 'the cycles recipient cannot be the System Program: the vault program cannot be built for it');
-  return address;
-}
-
-/** The older version made this setup, with a backup wallet. Never take this to mean that nothing was sent to it. */
+/** An older version made this setup. Never take this to mean that nothing was sent to it. */
 export class OlderSetup extends Error {}
 const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again';
 
@@ -77,11 +60,9 @@ export function refuseOlder(bytes) {
  * Checks these exact bytes against every rule the program has, then works out
  * their addresses. Throws, saying why, if the vault could never open.
  */
-export function readSetup({ programId, helper, cyclesRecipient, bytes }) {
+export function readSetup({ programId, bytes }) {
   refuseOlder(bytes); // first, so that nothing else hides it
   V.addressBytes(programId);
-  signingAddress(helper, 'the helper');
-  recipientAddress(cyclesRecipient);
   const { config: encoded, agentFee, openingMode } = I.decodeSetup(bytes); // the setup's shape, as the program checks it
   const config = I.decodeConfig(encoded);
   const [sleeve] = config.sleeves;
@@ -99,20 +80,18 @@ export function readSetup({ programId, helper, cyclesRecipient, bytes }) {
   rule(!config.passkeys.some((p) => zeros(p.originHash) || zeros(p.wireHash)), 'the passkey\'s hashes are all zeros, so no passkey could ever turn the vault on');
   signingAddress(config.proposer, 'the agent key');
   signingAddress(config.recovery, 'the refund key');
-  rule(config.proposer !== helper && config.recovery !== helper, 'the helper cannot also be the agent or the refund key');
-  rule(config.proposer !== cyclesRecipient && config.recovery !== cyclesRecipient, 'the cycles recipient cannot also be the agent or the refund key');
 
   const [vault, vaultBump] = V.setupVaultAddress(programId, bytes);
   const [deposit] = V.intakeAddress(programId, bytes);
   const [sleeveAddress, sleeveBump] = V.sleeveAddress(programId, vault, 0);
   return {
-    programId, helper, cyclesRecipient, bytes, config, agentFee, openingMode, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
+    programId, bytes, config, agentFee, openingMode, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
     network: V.toAddress(config.network), agent: config.proposer, refundKey: config.recovery,
   };
 }
 
-/** Addresses that can never be the creator (program: `open`). */
-export const forbiddenCreators = (s) => [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, s.refundKey, s.agent, s.helper, s.cyclesRecipient];
+/** Addresses that can never be the creator (program: `wallet_open`). */
+export const forbiddenCreators = (s) => [V.SYSTEM_PROGRAM, s.deposit, s.vault, s.sleeve, s.refundKey, s.agent];
 
 /** Lamports as an exact amount of SOL. */
 export function sol(lamports) {

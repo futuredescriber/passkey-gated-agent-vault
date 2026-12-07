@@ -1,12 +1,12 @@
-# Roadmap for independently verifiable vault setup
+# Verifiable vault setup
 
-The wallet-funded opening is built alongside the receipt opening. Revision `3f01bb7` added eight-mint openings and `0205c7b` bound the opening path to the setup. The release manifest and the kit's release and opening checks work on a local validator. The Hermes plugin is a proposal. Nothing is deployed. The pages, the helper and the Fueler will run on the Internet Computer.
+Direct wallet-funded opening (`wallet_open`, tag 29) is the sole opening path. The zero-config Solana program, client, kit, setup page (`#do=wallet-open`, `#do=check`), address lookup table lifecycle (`prepare-table`, `close-table`), release manifest verifier (`verify-release`), one-command reviewer demo (`scripts/reviewer-demo.mjs`), and reproducible container build files (`programs/vault/Dockerfile.reproducible`, `scripts/reproducible-build.sh`, `scripts/verify-program-build.sh`) are built locally. The Hermes plugin and browser wallet connections are proposals. Nothing is deployed. Static passkey pages are intended to be hosted on the Internet Computer at `*.icp0.io`.
 
 ## Goal
 
 An agent sends a setup invitation in the owner's usual chat. Another agent can check the release without a wallet, a payment, contact with the sender or revealing who will use it. Before signing, the owner can check: "Does this exact transaction open my vault with these settings, costs, agent and passkey, and pay out only to my wallet?"
 
-The first check needs a trust anchor from outside the invitation: a release fingerprint obtained through a channel the owner already trusts, such as a pinned plugin catalog entry or the kit. Later, a saved canister origin also works, assuming the Internet Computer gateway delivers the certified page. An invitation carries only proposed settings and a release identifier, so its sender cannot choose which release is trusted.
+The first check needs a trust anchor from outside the invitation: a release fingerprint obtained through a channel the owner already trusts, such as a pinned plugin catalog entry or the kit. Later, a saved canister origin (`*.icp0.io`) also works, assuming the Internet Computer gateway delivers the certified page. An invitation carries only proposed settings (`vault-settings-v2.<programId>.<base64url>`), a lookup table address, and a release identifier, so its sender cannot choose which release is trusted.
 
 ## First integration: a Hermes plugin
 
@@ -15,9 +15,9 @@ Keep the vault usable by anyone building an agent integration. Hermes gives the 
 The intended request is "Install the agent vault plugin and set up a vault for me." The plugin gives any Hermes agent tools to prepare an invitation, propose trades and execute approved ones. Installing it grants no spending authority: the owner's passkey approves every action, and the prototype supports approved swaps only. The [owner's kit](../packages/kit/README.md) is a standalone command today. Its checks are the starting point for the verifier.
 
 1. **Install by catalog name.** The catalog pins an exact commit, and the plugin carries the release fingerprint and verifier source at that commit. An owner who trusts the catalog gets the fingerprint independently of the chat. A new fingerprint arrives only through a new catalog pin, since listed plugins may not update themselves. Record the plugin commit and release fingerprint as a pair.
-2. **Prepare the invitation.** On the owner's request, the plugin builds the proposed settings with the agent's public key and checks the release and setup origin. It then creates the setup's address lookup table, paid by the agent key, and sends the invitation. The kit requires a v0 transaction using this table. The release check reads the chain fresh each time. A failed check returns its reason and withholds the link. The tool returns at once, without waiting for the owner.
-3. **Check and sign on the owner's side.** The agent's own check cannot catch a link swapped later in the chat. A kit the owner trusts, not the agent's copy, derives the vault, resolves the lookup table and checks the exact message: the funding signer as payout wallet, the passkey binding, the settings and the costs. Then the passkey signs the proof and the wallet signs the transaction. The program checks every account itself, so a wrong table entry makes the opening fail rather than redirect money.
-4. **Read back the result.** The kit checks the finalized vault against the approved setup. The agent can relay the result, and anyone can reproduce it without trusting the chat. The agent then deactivates and closes the table to recover its rent.
+2. **Prepare the invitation.** On the owner's request, the plugin builds the proposed settings with the agent's public key and checks the release and setup origin. It then creates the setup's address lookup table (`prepare-table`), paid by the agent key, and sends the invitation. The kit requires a v0 transaction using this table. The release check reads the chain fresh each time. A failed check returns its reason and withholds the link. The tool returns at once, without waiting for the owner.
+3. **Check and sign on the owner's side.** The agent's own check cannot catch a link swapped later in the chat. A kit the owner trusts, not the agent's copy, derives the vault, resolves the lookup table and checks the exact message: the funding signer as payout wallet, the passkey binding, the settings and the costs. Then the passkey signs the kind-14 proof (`#do=wallet-open`) and the wallet signs the transaction. The program checks every account itself, so a wrong table entry makes the opening fail rather than redirect money.
+4. **Read back the result.** The kit checks the finalized vault and tag-29 transaction against the approved setup. The agent can relay the result, and anyone can reproduce it without trusting the chat. The agent then runs `close-table` to deactivate and close the lookup table after cooldown and recover its rent.
 
 **Catalog rules to design for now.** These are from the Hermes [catalog admission guidelines](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/catalog-submission).
 
@@ -29,110 +29,120 @@ The intended request is "Install the agent vault plugin and set up a vault for m
 
 ## Wallet-funded opening
 
-Tag 29 opens and funds the vault in one transaction. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14). The program rejects any other top-level instruction besides compute budget and the secp256r1 check, and records the signer as the only payout wallet. The receipt path (tags 21 and 24) still works, and serves exchange withdrawals and wallets that can only send ordinary transfers. Wallet settings commit to tag 29 and derive a separate vault and intake. The setup page can sign kind-14 proofs (`#do=wallet-open`, without any wallet connection) and verify wallet-opened vaults (`#do=check` with `openSig` alone); `#do=confirm` remains strictly receipt-only.
+Tag 29 (`wallet_open`) opens, funds, and activates the vault in one transaction. It takes 10 fixed accounts (wallet signer, vault, sleeve, wrapped-SOL ATA, native mint, agent, System, Token, ATA program, instructions sysvar) plus up to 8 read-only starter mints. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14, counter 0). The passkey proof does not cover the funding amount. The funding wallet's own transaction signature covers it, and `check-opening` verifies the exact amount and message fee before the wallet signs.
 
-| Starter tokens | Short origin | 43-byte canister origin | Canister origin, Chrome extra field and two budget instructions |
+To remain compatible with real Solana wallets while still preventing piggybacked instructions, the program checks every top-level instruction via the instructions sysvar and permits only:
+- `wallet_open` itself (top-level only; CPI calls are rejected),
+- its immediately preceding `secp256r1` precompile verification (with zero account metas), and
+- allowlisted sibling programs: `ComputeBudget`, `Lighthouse` assertion guards (mainnet deployment verified immutable with upgrade authority `None`; devnet deployment is upgradeable), and `SPL Memo v2`.
+
+The setup page supports `#do=wallet-open` (signing offline kind-14 proofs into `proof.json`, with no wallet connection) and `#do=check` (verifying a finalized wallet-opened vault with `setup` and `openSig`). Legacy receipt links (`#do=confirm`) and `vault-settings-v1` codes are refused.
+
+| Starter tokens | Short origin (v0 + ALT) | 43-byte IC canister origin (v0 + ALT) | IC origin, Chrome extra field, and two budget instructions |
 | ---: | ---: | ---: | ---: |
-| 1 | 910 | 932 | 1,093 |
-| 5 | 918 | 940 | 1,101 |
-| 8 | 924 | 946 | 1,107 |
+| 1 | 908 | 930 | 1,091 |
+| 5 | 916 | 938 | 1,099 |
+| 8 | 922 | 944 | 1,105 |
 
-These are signed v0 sizes in bytes with the opening accounts and starter mints in one lookup table. The packet limit is 1,232 bytes. A legacy transaction with one mint, a short origin and no extra fields fits at 1,215 bytes. A second mint takes it to 1,248 bytes. The 43-byte canister origin or Chrome's extra field also puts the one-mint legacy opening over the limit. Run `node programs/vault/test/measure-wallet.mjs` for every count.
+These are signed v0 sizes in bytes with the 9 non-signer fixed accounts and starter mints in one lookup table (`node programs/vault/test/measure-wallet.mjs`). The Solana packet limit is 1,232 bytes. A legacy transaction with the short origin fits 1 starter mint (1,182 bytes) or 2 starter mints (1,215 bytes), while 3 starter mints (1,248 bytes), a 43-byte IC origin, or Chrome's extra field push legacy transactions over the limit.
 
 ## The claim
 
-For every reachable model state, withdrawals and outward sweeps, including those after closing, pay only the confirmed wallet. This covers SOL recipients and token-account owners after mint enrollments and trades. On the wallet path the passkey authorizes the funding signer. On the receipt path the passkey confirms the helper's nominated wallet. Identifying that wallet as the historical deposit signer requires truthful finalized receipt evidence and the clients' receipt checks.
+For every reachable model state, withdrawals and outward sweeps, including those after closing, pay only the confirmed funding wallet from `wallet_open`. This covers SOL recipients and token-account owners after mint enrollments and trades.
 
 Stated separately:
 
-- opening allocations, including agent float, the cycles contribution and a receipt-path helper refund of at most 500,000 lamports. The wrapped-SOL account rent charge is bounded by its rent minimum less its pre-opening balance, floored at zero. The model takes the network rent minimum as an input.
-- each trade spends only its approved input and settles at or above its signed minimum
-- enrolling a mint grants no spending of its own
+- opening allocations pay only vault rent shortfall, wrapped-SOL ATA rent shortfall (bounded by the rent minimum less pre-opening lamports, floored at zero), and the configured agent float, then wrap the positive remainder;
+- each trade spends only its approved input and settles at or above its signed minimum;
+- enrolling a mint spends nothing of its own.
 
-Bad prices, worthless tokens and unavailable services can still cause loss or block an exit.
+Bad prices, worthless tokens, and unavailable services can still cause loss or block an exit.
 
-Proof revision `5effbe0` covered both opening paths and enrollment. Revisions `3f01bb7` and `0205c7b` added starter-mint and opening-mode guards. The current allocation theorems also certify the ATA rent bound for both paths. The model is a hand transcription of Rust. Source correspondence and binary verification remain separate work. [Proofs and assumptions](../formal/README.md)
+Lean 4.24.0 certifies **22 public theorems** in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path. The model is a hand transcription of Rust. Source correspondence and binary verification remain separate work. [Proofs and assumptions](../formal/README.md)
 
 ## Release bundle and verifier
 
-**Manifest.** One JSON file. Its fingerprint is the SHA-256 of its canonical form: keys sorted, no whitespace, UTF-8. A maintainer script writes it from a built checkout. It lists:
+**Manifest.** One JSON file written by `scripts/release-manifest.mjs`. Its fingerprint is the SHA-256 of its canonical form: keys sorted, no whitespace, UTF-8. It lists:
 
-- the source revision, bundle type, checkout cleanliness and the SHA-256 of each lockfile
-- the network, program ID and the SHA-256 of the built program file
+- the source revision, bundle type (`release` or `local-validator`), checkout cleanliness, and the SHA-256 of each lockfile
+- the network genesis hash, program ID, and the SHA-256 and byte length of `programs/vault/target/deploy/vault.so`
 - the expected upgrade authority (`null` once the program is locked)
-- the helper and cycles recipient addresses, and the exact passkey origin
-- the page files and their hashes, from the `PAGE_HASHES` files
-- the release defaults the kit flags against: the largest agent fee and caps it accepts without a warning
-- a claim index: each plain-language claim with its theorem, source file and test file
+- the exact passkey origin
+- the page files and their hashes, from `site.PAGE_HASHES` and `setup.PAGE_HASHES`
+- the release defaults the kit flags against (`agentFee`, `perTradeCap`, `dayCap`)
+- a claim index: each plain-language claim with its Lean theorem, source file, and test file
+- `buildContainer` (`image` and `digest`, or `null` when omitted)
 
-Canister IDs, module hashes and controllers join the manifest when the canisters are deployed. A reproducible build container joins it when one exists. Until then the manifest says so instead of leaving the fields out silently.
+Canister IDs, module hashes, and controllers join the manifest once the static IC page canister is deployed.
 
-**Release check.** `agent-vault verify-release --manifest FILE --fingerprint HEX` runs apart from the setup page and the agent. It checks, and reports each as passed, failed or skipped with a reason:
+**Reproducible build and verification scripts.** `programs/vault/Dockerfile.reproducible` pins Rust `1.100.1`, Agave `4.4.2`, and platform-tools `v1.57` for `linux/amd64` with `TZ=UTC`, `LC_ALL=C`, and `SOURCE_DATE_EPOCH=0`. Because the vault binary embeds zero compile-time keys, `scripts/reproducible-build.sh` requires no address flags. `scripts/verify-program-build.sh` compares a local or container-rebuilt `vault.so` against a pinned manifest (and optionally on-chain bytes via `agent-vault verify-release` or `solana-verify`). Both scripts have been syntax-checked and dry-run/local-artifact verified; an end-to-end live Docker build and cross-host byte comparison remain to be run.
+
+**Release check.** `agent-vault verify-release --manifest FILE --fingerprint HEX` runs apart from the setup page and the agent. It checks, and reports each as passed, failed, or skipped with a reason:
 
 1. the manifest's fingerprint equals the one the owner pinned
-2. the on-chain program equals the built program file (the program data, with its header removed and trailing zero padding ignored)
+2. the on-chain program equals the built program file (program data with its header removed and trailing zero padding ignored)
 3. the program's upgrade authority equals the manifest's
-4. the page files equal the manifest's hashes. The report names the checkout or hosted origin. Hosted checks require the manifest's origin and also hash the navigation responses at `/` and `/setup/` against their respective index files.
+4. the page files equal the manifest's hashes. Hosted checks (`--page-url`) require the manifest's origin and also hash the navigation responses at `/` and `/setup/` against their respective index files.
 
-The report names the RPC, the slot it read at and the wall time. Each run reads the chain fresh.
+The report names the RPC, the slot it read at, and the wall time. Each run reads the chain fresh.
 
-**Opening check.** `agent-vault check-opening` takes the owner’s independently saved enrollment code, an invitation, the funding wallet, the amount and the passkey proof. It matches the enrollment to the committed slot before producing a signable message. An invitation is a small JSON file: the release fingerprint, the settings code the kit already uses, and the lookup table's address. The command runs the release check, builds the tag 29 transaction with the existing client, and then checks it like any transaction it did not build. It also accepts `--transaction BASE64` from someone else. The check:
+**Opening check.** `agent-vault check-opening` takes the owner's independently saved passkey enrollment code, an invitation, the funding wallet, the amount, and the passkey proof (`proof.json` from `#do=wallet-open`). It matches the enrollment to the committed passkey slot before producing a signable message. An invitation is a small JSON file: `{"release":"<fingerprint>","settings":"vault-settings-v2.<programId>.<base64url>","lookupTable":"<address>"}`. The command runs the release check, builds the tag-29 transaction with the client, and then decodes and verifies it like any supplied transaction (it also accepts `--transaction BASE64`). The check:
 
 - resolves the lookup table from the chain
 - decodes every instruction and account
-- requires exactly the compute budget, secp256r1 and tag 29 instructions, the expected vault, sleeve and accounts, the funding wallet as signer and fee payer, and the invitation's settings and amount
+- requires the expected secp256r1 verification and tag-29 instructions (plus allowlisted ComputeBudget, Lighthouse, or Memo v2 siblings), the expected vault, sleeve, and accounts, the funding wallet as signer and fee payer, and the invitation's settings and amount
 - shows the settings that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values above the release defaults
-- checks the vault address is unused, validates the starter mint accounts and reads the payer and wrapped-SOL account in the same finalized snapshot. It reports that slot, estimated rent and wrapped remainder, quotes the exact message fee, applies the owner's fee ceiling and checks that the wallet covers funding plus fees.
+- checks the vault address is unused, validates the starter mint accounts, and reads the payer and wrapped-SOL account in the same finalized snapshot. It reports that slot, estimated rent and wrapped remainder, quotes the exact message fee, applies the owner's fee ceiling (default 500,000 lamports), and checks that the wallet covers funding plus fees.
 
-It prints the unsigned message for a wallet to sign, and a report. The check is bound to those exact bytes, so any change needs a fresh check. `agent-vault prepare-table` creates and fills a setup's lookup table, paid by the agent key, and `agent-vault close-table` deactivates it, reports remaining cooldown slots, and closes it after cooldown to reclaim rent. The Hermes plugin will call them later.
+It prints the unsigned v0 message for a wallet to sign, and a report. The check is bound to those exact bytes, so any change needs a fresh check. `agent-vault prepare-table` creates and fills a setup's lookup table (paid by `agent.json`), and `agent-vault close-table` deactivates it, reports remaining cooldown slots (~513), and closes it after cooldown to reclaim its rent.
 
 | Indicator | Evidence required | Shown in |
 | --- | --- | --- |
-| Release matched | The pinned fingerprint, and passing program, authority and page checks | Kit |
-| Transaction checked | The decoded transaction, with its table resolved, matches the invitation, signer, amounts and fees | Kit, before signing |
-| Vault active | A finalized account owned by the program, with the expected passkey, payout wallet and settings | Kit or page |
+| Release matched | The pinned fingerprint, and passing program, authority, and page checks | Kit |
+| Transaction checked | The decoded transaction, with its table resolved, matches the invitation, signer, amounts, and fees | Kit, before signing |
+| Vault active | A finalized account owned by the program and matching finalized tag-29 receipt, with the expected passkey, payout wallet, and settings | Kit or setup page (`#do=check`) |
 
 ## What a reviewer can reproduce
 
 One local demo at the candidate pin, with throwaway keys and test funds: run `node scripts/reviewer-demo.mjs [--out REPORT.json] [--skip-lean]`. It executes all five rows locally and writes an unsigned JSON report kept apart from project CI.
 
-| Run | Expected observation | Today |
+| Run | Expected observation | Backed by |
 | --- | --- | --- |
-| Valid opening and close | The wallet opening activates the vault, and closing pays the funding wallet. Show recipients and balance changes | `wallet-opening.test.mjs` |
-| Changed invitation | The owner's kit refuses a changed agent key, passkey or setting before the wallet is asked to sign | `packages/kit/test/opening.test.mjs`, `packages/kit/test/release.test.mjs` |
-| Proof for another wallet | A passkey proof made for one wallet, in a transaction signed by another, is refused by the program | `wallet-opening.test.mjs` |
-| Closing proceeds sent elsewhere | Sweeping a closed vault to any wallet but the funding wallet is refused, and nothing moves | `wallet-opening.test.mjs` |
-| The cited theorem | Its name, revision and assumptions, which parts of the run it covers, and where Rust correspondence still relies on review | `formal/README.md` |
+| Valid opening and close | The wallet opening activates the vault, and closing pays the funding wallet | `programs/vault/test/wallet-opening.test.mjs` |
+| Changed invitation | The owner's kit refuses a changed agent key, passkey, release, or setting before the wallet is asked to sign | `packages/kit/test/opening.test.mjs`, `packages/kit/test/release.test.mjs` |
+| Proof for another wallet | A passkey proof made for one wallet, in a transaction signed by another, is refused by the program | `programs/vault/test/wallet-opening.test.mjs` |
+| Closing proceeds sent elsewhere | Sweeping a closed vault to any wallet but the funding wallet is refused, and nothing moves | `programs/vault/test/wallet-opening.test.mjs` |
+| The cited theorem | Live `lake build`, placeholder scan, and `AxiomsCheck.lean` (`Blueprint.certified`, 22 public theorems, allowed axioms only) | `formal/README.md` |
 
-The demo exports a small unsigned report: the pin, release fingerprint, commands, observed outcomes and skipped checks. It keeps project CI results apart from the reviewer's own rerun. Catalog admission, the demo and proof replay each support a different claim.
+The demo exports a small unsigned report: the git pin, release fingerprint, commands, observed outcomes, and skipped checks. It keeps project CI results apart from the reviewer's own rerun.
 
 ## Milestones
 
-0. **Done.** The one-transaction opening fits with a per-setup lookup table. The receipt path stays.
-1. **Done.** The Lean certificate covers both openings, mint enrollment, payout beneficiaries and every debit path. See the [proofs and assumptions](../formal/README.md).
-2. **Done locally.** LiteSVM covered origin, credential, network, signer, extra instructions, replay, minimum funding, rollback, enrollment and a full trade-and-close run. A local validator ran a five-token opening with a freshly created table. Real wallet signing screens are not yet recorded.
-3. **Done locally.** A test wallet signed the opening message the kit checked on a local validator and received the closing payout. Unit tests caught changes to the funding wallet, page files, upgrade authority, program bytes, invitation settings and instructions.
-4. **Independent agent.** From the bundle alone, it rebuilds, runs the release check and proof replay, names the payout rule with its exceptions and assumptions, and catches a stale model and a changed deployment.
+0. **Done.** One-transaction `wallet_open` (tag 29) fits comfortably in 1,105 bytes for 8 starter mints with a per-setup lookup table, 43-byte IC origin, Chrome extra field, and two ComputeBudget instructions; legacy receipt opening and helpers removed.
+1. **Done.** The Lean 4 certificate covers direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path (22 public theorems). See [proofs and assumptions](../formal/README.md).
+2. **Done locally.** LiteSVM and the 10,000-step fuzzer covered origin, credential, network, signer, sibling allowlist (ComputeBudget, Lighthouse, Memo v2), replay, minimum funding, rollback, enrollment, and full trade-and-close runs. A local validator ran an eight-starter opening with a freshly created table, plus full Chromium E2E flows. Real wallet signing screens are not yet recorded.
+3. **Done locally.** Kit `check-opening`, `verify-release`, `prepare-table`, `close-table`, setup page `#do=wallet-open` / `#do=check`, and `scripts/reviewer-demo.mjs` all run locally. Unit and validator tests caught changes to the funding wallet, page files, upgrade authority, program bytes, invitation settings, and instructions.
+4. **Independent agent.** From the release bundle alone, rebuild via `Dockerfile.reproducible`, run the release check and proof replay, name the payout rule with its exceptions and assumptions, and catch a stale model or changed deployment.
 5. **Hermes plugin and catalog candidate.** The plugin prepares invitations and tables, and keeps the agent key behind Hermes's secret routes. Done when `hermes plugins validate` passes at the candidate pin, and someone outside the project reproduces the demo table from that pin and says which component refused each change. Submission waits for the owner.
 
 ## Deferred
 
 ### Possible grant milestone: a second agent platform
 
-A grant could pay an independent implementer to build and document a second adapter and reproduce the payout experiment. Choose the platform with an interested maintainer. Keep installation, tool registration and chat delivery specific to each host. Specify the invitation format, release fingerprint, verifier inputs and results, and passing and failing fixtures once. Each adapter must explain how its user obtains the expected fingerprint independently of the invitation. The owner keeps the same signing flow and the Solana program enforces the same rules.
+A grant could pay an independent implementer to build and document a second adapter and reproduce the payout experiment. Choose the platform with an interested maintainer. Keep installation, tool registration, and chat delivery specific to each host. Specify the invitation format, release fingerprint, verifier inputs and results, and passing and failing fixtures once. Each adapter must explain how its user obtains the expected fingerprint independently of the invitation. The owner keeps the same signing flow and the Solana program enforces the same rules.
 
-Deliver the adapter source, a short integration guide, and a reproducible run report. On a clean machine without Hermes, the implementer should be able to check the same release, send an invitation, complete a local setup and close, and reproduce both wrong-recipient rejections above. Record the revisions, commands, outcomes and any places the guide depended on Hermes. This gives funders a concrete measure of portability and leaves the next platform a working example. Platform selection, funding and external review remain open.
+Deliver the adapter source, a short integration guide, and a reproducible run report. On a clean machine without Hermes, the implementer should be able to check the same release, send an invitation, complete a local setup and close, and reproduce both wrong-recipient rejections above. Record the revisions, commands, outcomes, and any places the guide depended on Hermes. Platform selection, funding, and external review remain open.
 
 ### Other deferred work
 
-- Signed verification receipts, a public log, hardware attestation and succinct proofs, until a reviewer needs evidence that local replay cannot give.
+- Signed verification receipts, a public log, hardware attestation, and succinct proofs, until a reviewer needs evidence that local replay cannot give.
 - Comparing Rust-oriented verifiers with Lean, until the Rust-to-model gap is the largest remaining risk.
-- Caching release results between runs, detailed benchmarks (memory, download size, RPC calls) and budgets.
+- Caching release results between runs, detailed benchmarks (memory, download size, RPC calls), and budgets.
 - Proof replay inside the release check. The Lean commands in `formal/README.md` stay a separate reviewer step.
 
 ## Design decisions and open questions
 
-- **Passkey origin (decided default):** Use the Internet Computer canister origin (`*.icp0.io`) by default to eliminate DNS and domain-control risk (a 43-byte origin fits comfortably within the opening packet budget). This can still be changed before any live passkey enrollment.
-- **Wallet connection (deferred):** Connecting a browser wallet (such as Phantom, Solflare, or Backpack) stays on the roadmap as deferred future work. For now, the setup page stays wallet-free: the owner pastes the funding wallet public address, signs `proof.json` with their passkey on `#do=wallet-open`, and checks the transaction with `agent-vault check-opening --proof`.
-- Which wallet apps and versions should the signing-screen tests cover? Do any of them append instructions that the opening would refuse?
-- Does the plugin live in this repository (the catalog accepts a subfolder) or in its own?
+- **Passkey origin (decided default):** Use the Internet Computer canister origin (`*.icp0.io`) by default to eliminate DNS and domain-control risk (a 43-byte origin fits comfortably within the 1,232-byte packet budget at 1,105 bytes for 8 starters). This can still be changed before any live passkey enrollment.
+- **Wallet connection (roadmap):** Connecting wallets directly—Wallet Standard on desktop (Phantom, Solflare, Backpack), Mobile Wallet Adapter (MWA) on Android, and Safari Universal Links on iOS (noting iOS passkeys require Safari, not wallet in-app browsers)—stays on the roadmap. For now, the setup page stays wallet-free: the owner pastes the funding wallet public address, signs `proof.json` with their passkey on `#do=wallet-open`, and checks the transaction with `agent-vault check-opening --proof`.
+- Which wallet apps and versions should the signing-screen tests cover? Does any target wallet inject a program beyond `ComputeBudget`, `Lighthouse`, and `SPL Memo v2`?
+- Does the Hermes plugin live in this repository (the catalog accepts a subfolder) or in its own?

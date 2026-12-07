@@ -23,11 +23,6 @@ import {
 } from '@solana/kit';
 import { SYSVAR_RECENT_BLOCKHASHES_ADDRESS, SYSVAR_RENT_ADDRESS } from '@solana/sysvars';
 import * as VaultClient from '../../../packages/vault-client/src/index.js';
-import { TEST_HELPER_ADDRESS, TEST_HELPER_KEY } from './test-helper.mjs';
-import { TEST_RECIPIENT_ADDRESS } from './test-recipient.mjs';
-
-/** The cycles recipient the test build pays (`test-recipient.mjs`). */
-export const RECIPIENT = TEST_RECIPIENT_ADDRESS;
 
 /** The client library, with challenges built against TEST_DEPLOYMENTS. */
 export const V = { ...VaultClient, actionChallenge: (a) => VaultClient.actionChallenge({ deployments: TEST_DEPLOYMENTS, ...a }) };
@@ -35,8 +30,8 @@ const I = V.instructions;
 
 /** The program's address: a placeholder inside LiteSVM, or the deployed id on a validator (validator/run.sh). */
 export const PROGRAM_ID = process.env.VAULT_PROGRAM_ID ?? 'VauLtProgram1111111111111111111111111111111';
-/** The test build (build.sh), which is never the deployable file. */
-export const PROGRAM_SO = path.resolve(import.meta.dirname, '../target/test-build/deploy/vault.so');
+/** The compiled program binary (build.sh). */
+export const PROGRAM_SO = path.resolve(import.meta.dirname, '../target/deploy/vault.so');
 export const T0 = 1_800_000_000; // a realistic unix time for the clock
 export const NETWORK = V.sha256(V.utf8('test network genesis')); // stands in for a genesis hash
 /** What a client would fetch with getGenesisHash (base58 of the label). */
@@ -430,27 +425,18 @@ export function describe(res, bytes) {
 
 // ---------------------------------------------------------------- opening a vault
 
-/** The TEST helper's signer (`test-helper.mjs`): the program under test must be built with its address. */
-export async function testHelper() {
-  const helper = await createKeyPairSignerFromBytes(TEST_HELPER_KEY);
-  assert.equal(helper.address, TEST_HELPER_ADDRESS);
-  return helper;
-}
-
 /**
  * A setup and its addresses, not opened and not funded. The context also has
  * the role names (proposer, executor, recovery, destination) the `act`
  * shorthands use. `settings` overrides the configuration's
  * fields; `agentFee` and `salt` the setup's own.
  */
-export async function newSetup(env, { tokens = [], settings = {}, openingMode = 'receipt', agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, refundKey } = {}) {
-  const helper = await testHelper();
-  if (env.lamports(helper.address) < 1_000_000_000n) await env.fund(helper.address, 10_000_000_000n);
+export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey = newPasskey(), agent, refundKey } = {}) {
   agent ??= await env.keypair(0);
   refundKey ??= await env.keypair();
   const creator = await env.keypair();
   return {
-    env, helper, agent, refundKey, creator, ...setupOf({ tokens, settings, openingMode, agentFee, salt, passkey, agent, refundKey }),
+    env, agent, refundKey, creator, ...setupOf({ tokens, settings, agentFee, salt, passkey, agent, refundKey }),
     proposer: agent, executor: agent, recovery: refundKey, destination: creator,
   };
 }
@@ -459,7 +445,7 @@ export async function newSetup(env, { tokens = [], settings = {}, openingMode = 
  * A setup's bytes and addresses from its parts, with no account touched (so
  * a caller can know the vault's addresses first). `newSetup` uses it.
  */
-export function setupOf({ tokens = [], settings = {}, openingMode = 'receipt', agentFee = V.DEFAULT_AGENT_FEE, salt, passkey, agent, refundKey }) {
+export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey, agent, refundKey }) {
   const config = {
     network: NETWORK, proposer: agent.address, executor: agent.address, recovery: refundKey.address, settingsDelay: DAY,
     recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [],
@@ -468,38 +454,47 @@ export function setupOf({ tokens = [], settings = {}, openingMode = 'receipt', a
     ...settings,
   };
   const encoded = I.encodeConfig(config, { check: false }); // the program's own checks are under test
-  const setup = I.encodeSetup({ config: encoded, openingMode, agentFee, salt: salt ?? new Uint8Array(crypto.randomBytes(32)) }, { check: false });
+  const setup = I.encodeSetup({ config: encoded, agentFee, salt: salt ?? new Uint8Array(crypto.randomBytes(32)) }, { check: false });
   const [vault] = V.setupVaultAddress(PROGRAM_ID, setup);
   const [intake] = V.intakeAddress(PROGRAM_ID, setup);
   const [sleeve] = V.sleeveAddress(PROGRAM_ID, vault, 0);
   return { config, encoded, setup, agentFee, vault, intake, sleeve, wsol: V.associatedTokenAddress(sleeve, V.WSOL_MINT), passkeys: [passkey] };
 }
 
-/** `open` without the client's own checks (the program's are under test). */
-export const openIx = (ctx, { creator = ctx.creator.address, helperRefund = 10_000n, helper = ctx.helper, cyclesRecipient = RECIPIENT } = {}) =>
-  I.open({ programId: PROGRAM_ID, helper: helper.address, cyclesRecipient, creator, helperRefund, setup: ctx.setup }, { check: false });
-
-/** Sends `open` as the helper does: it is the only signer and pays the network fee. */
-export const sendOpen = (ctx, { nonce, ...o } = {}) => ctx.env.send([openIx(ctx, o)], [], { feePayer: ctx.helper, nonce });
-
-/** The creator sends `amount` to a new setup's deposit address, and the helper opens its vault. */
-export async function openedVault(env, { amount = 1_000_000_000n, ...opts } = {}) {
-  const ctx = await newSetup(env, opts);
-  await env.ok([systemTransfer(ctx.creator.address, ctx.intake, amount)], [ctx.creator]);
-  ctx.openResult = await sendOpen(ctx);
-  assert.equal(ctx.openResult.err, null, `open failed: ${ctx.openResult.err}\n${ctx.openResult.logs.join('\n')}`);
-  return ctx;
-}
-
 /**
- * An opened vault whose passkey has confirmed its creator: active, with one
- * strict wrapped-SOL sleeve (index 0), one passkey, and the creator as its
- * only destination. `opts` are `openedVault`'s (`tokens`, `settings`,
- * `amount`, ...).
+ * Opens a vault directly from its funding wallet via `wallet_open`: active
+ * and confirmed in one transaction, with one strict wrapped-SOL sleeve
+ * (index 0), one passkey, and the funding wallet as its only destination.
  */
-export async function confirmedVault(env, opts = {}) {
-  const ctx = await openedVault(env, opts);
-  await env.ok(act.confirmCreator(ctx));
+export async function confirmedVault(env, { amount = 1_000_000_000n, ...opts } = {}) {
+  const ctx = await newSetup(env, opts);
+  if (env.lamports(ctx.creator.address) < amount + 1_000_000_000n) {
+    await env.fund(ctx.creator.address, amount + 1_000_000_000n);
+  }
+  const expiresAt = env.now() + 300;
+  const payload = V.payloads.creator({ setupHash: V.sha256(ctx.setup), creator: ctx.creator.address });
+  const challenge = V.challenge({
+    network: ctx.config.network, programId: PROGRAM_ID, vault: ctx.vault,
+    kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt, payload,
+  });
+  const proof = assert_(ctx.passkeys[0], challenge);
+  const opening = I.walletOpen({
+    programId: PROGRAM_ID, wallet: ctx.creator.address, setup: ctx.setup, amount,
+    passkey: passkeyEntry(ctx.passkeys[0]), approval: { expiresAt, clientDataJSON: proof.clientDataJSON },
+  }, { check: false });
+  let tables;
+  if (env.svm) {
+    const addresses = [...new Set(opening.accounts.filter((a) => !a.signer).map((a) => a.address))];
+    const table = (await env.keypair(0)).address;
+    const header = new Uint8Array(56);
+    header[0] = 1;
+    header.fill(255, 4, 12);
+    env.setAccount(table, { owner: 'AddressLookupTab1e1111111111111111111111111', data: V.concat(header, ...addresses.map(V.addressBytes)) });
+    if (env.svm.getClock().slot === 0n) env.advance(1);
+    tables = { [table]: addresses };
+  }
+  ctx.openResult = await env.send([proof.precompile, opening], [ctx.creator], { feePayer: ctx.creator, tables });
+  assert.equal(ctx.openResult.err, null, `wallet_open failed: ${ctx.openResult.err}\n${ctx.openResult.logs.join('\n')}`);
   return ctx;
 }
 
@@ -537,12 +532,6 @@ export const act = {
     passkeyAction(ctx, { kind: kind ?? V.exitKind(ctx.env.vault(ctx.vault)), payload: V.payloads.exit({ destination, current: current !== undefined ? current : ctx.env.vault(ctx.vault).exitDestination }), build: (approval) => I.exit({ programId: PROGRAM_ID, vault: ctx.vault, destination, approval }), ...o }),
   lockDown: (ctx, o = {}) =>
     passkeyAction(ctx, { kind: V.MESSAGE.lockDown, payload: new Uint8Array(0), build: (approval) => I.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval }), ...o }),
-  /** The setup's passkey confirms the creator the vault stores (`creator` and `setupHash` override what is signed). */
-  confirmCreator: (ctx, { creator, setupHash, passkey = ctx.passkeys[0], ...o } = {}) => {
-    const v = ctx.env.vault(ctx.vault);
-    const payload = V.payloads.creator({ setupHash: setupHash ?? v.configHash, creator: creator ?? v.creatorWallet });
-    return passkeyAction(ctx, { kind: V.MESSAGE.confirmCreator, payload, passkey, build: (approval) => I.confirmCreator({ programId: PROGRAM_ID, vault: ctx.vault, passkey: passkeyEntry(passkey), approval }), ...o });
-  },
 };
 
 /** Records a proposal with the proposer key. */

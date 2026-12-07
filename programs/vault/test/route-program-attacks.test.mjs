@@ -33,7 +33,7 @@ const r = (address) => ({ address, signer: false, writable: false });
 const s = (address) => ({ address, signer: true, writable: false });
 
 // ---------------------------------------------------------------- on opened vaults
-// The same attacks on a vault made by `open`: its wrapped SOL is the input, a
+// The same attacks on a vault made by `wallet_open`: its wrapped SOL is the input, a
 // listed meme token the output. Wrapped-SOL swaps start with a sync, so the
 // vault instructions are the ones after it.
 

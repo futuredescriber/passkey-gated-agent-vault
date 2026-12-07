@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { canonical, hash } from '../packages/kit/src/release.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const TEST_SO = path.join(ROOT, 'programs/vault/target/test-build/deploy/vault.so');
+const VAULT_SO = path.join(ROOT, 'programs/vault/target/deploy/vault.so');
 
 const USAGE = `Usage: node scripts/reviewer-demo.mjs [--out REPORT.json] [--skip-lean] [--manifest FILE] [--json]
 
@@ -78,11 +78,18 @@ function readFormalMetadata() {
   const readme = fs.readFileSync(readmePath, 'utf8');
   const revMatch = /## Source correspondence at `([0-9a-f]+)`/.exec(readme);
   const countMatch = /\*\*(\d+) public theorems\*\*/.exec(readme);
+  // Counted from the proof itself: one `field := proof` line per certified claim.
+  const blueprint = fs.readFileSync(path.join(ROOT, 'formal/Blueprint.lean'), 'utf8');
+  const certified = /^theorem certified : Claims where\n((?:[ \t]+\w+ := .+\n)+)/m.exec(blueprint);
+  const publicTheoremCount = certified ? certified[1].trimEnd().split('\n').length : null;
+  const readmeTheoremCount = countMatch ? Number(countMatch[1]) : null;
   return {
     theorem: 'Blueprint.certified',
     sourceCorrespondenceRevision: revMatch ? revMatch[1] : null,
-    publicTheoremCount: countMatch ? Number(countMatch[1]) : null,
-    coverage: 'Hand-written Lean 4.24.0 model covering both opening paths (tags 21 and 29), mint enrollment (tag 28), payout beneficiaries, and debit/allocation bounds.',
+    publicTheoremCount,
+    readmeTheoremCount,
+    countsAgree: publicTheoremCount !== null && publicTheoremCount === readmeTheoremCount,
+    coverage: `Hand-written Lean 4.24.0 model (${publicTheoremCount ?? 'unknown number of'} public theorems in Blueprint.certified) covering direct wallet opening (tag 29), mint enrollment (tag 28), payout beneficiaries, and debit/allocation bounds.`,
     assumptions: 'Proves properties of the hand-written Lean model at the pinned source-correspondence revision. Rust-to-Lean correspondence, compiler/binary refinement, and independent audit remain separate.',
   };
 }
@@ -96,6 +103,17 @@ function runLeanCheck(skipLean) {
     "cd formal && rg -n --hidden --glob '*.lean' --glob '!.lake/**' '\\b(sorry|admit|sorryAx)\\b' .",
     'cd formal && lake env lean -DwarningAsError=true AxiomsCheck.lean',
   ];
+  if (!meta.countsAgree) {
+    return {
+      id: 'cited-theorem',
+      title: 'The cited theorem',
+      status: 'failed',
+      commands,
+      durationMs: 0,
+      theorem: meta,
+      observed: `formal/Blueprint.lean certifies ${meta.publicTheoremCount ?? 'an unreadable number of'} theorems, but formal/README.md says ${meta.readmeTheoremCount ?? 'nothing'}.`,
+    };
+  }
   if (skipLean) {
     return {
       id: 'cited-theorem',
@@ -104,7 +122,7 @@ function runLeanCheck(skipLean) {
       commands,
       durationMs: 0,
       theorem: meta,
-      observed: 'Skipped live Lean 4 build and axiom check (--skip-lean). Theorem metadata extracted from formal/README.md.',
+      observed: 'Skipped live Lean 4 build and axiom check (--skip-lean). Theorem count read from formal/Blueprint.lean and matched against formal/README.md.',
     };
   }
   const elanBin = path.join(os.homedir(), '.elan/bin');
@@ -180,12 +198,12 @@ function missingProgramRow(id, title, command) {
     status: 'failed',
     commands: [command],
     durationMs: 0,
-    observed: 'Missing local test build at programs/vault/target/test-build/deploy/vault.so. Run programs/vault/test/build.sh first.',
+    observed: 'Missing local program build at programs/vault/target/deploy/vault.so. Run programs/vault/test/build.sh first.',
   };
 }
 
 export function runReviewerDemo({ skipLean = false, manifestPath = null } = {}) {
-  const hasProgram = fs.existsSync(TEST_SO);
+  const hasProgram = fs.existsSync(VAULT_SO);
   const rows = [];
 
   // Row 1: Valid wallet opening and close to funding wallet
@@ -203,7 +221,7 @@ export function runReviewerDemo({ skipLean = false, manifestPath = null } = {}) 
       testsPassed: r1.tap.passed,
       testsFailed: r1.tap.failed,
       observed: r1.ok
-        ? `Passed ${r1.tap.passed} LiteSVM test(s): wallet opening activated the vault, enrolled a mint, executed an approved swap, withdrew and closed all proceeds exclusively to the funding wallet (including 8 starter mints in 1,107 bytes).`
+        ? `Passed ${r1.tap.passed} LiteSVM test(s): wallet opening activated the vault, enrolled a mint, executed an approved swap, withdrew and closed all proceeds exclusively to the funding wallet (including 8 starter mints in one packet).`
         : `Failed (exit ${r1.statusCode}, ${r1.tap.passed} passed, ${r1.tap.failed} failed). ${r1.stderr.slice(0, 300)}`,
     });
   }
@@ -287,7 +305,7 @@ export function runReviewerDemo({ skipLean = false, manifestPath = null } = {}) 
     rows,
     assumptionsAndLimits: [
       'This report is unsigned and produced by a local reviewer rerun; it is separate from project CI and is not an audit or safety certification.',
-      'LiteSVM rows execute the local test-keys build (programs/vault/target/test-build/deploy/vault.so), which must never be deployed.',
+      'LiteSVM rows execute the local SBF build (programs/vault/target/deploy/vault.so) in an in-memory simulator.',
       'Lean 4 proofs check a hand-written model at the pinned source-correspondence revision; Rust-to-Lean correspondence and binary verification remain separate.',
       'Real wallets, real phones, devnet, mainnet, and public RPC providers are not tested by this demo.',
     ],

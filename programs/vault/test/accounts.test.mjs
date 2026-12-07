@@ -7,8 +7,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  Env, PROGRAM_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newSetup, openIx, openedVault, propose, sleeveOf, swapIxs, systemTransfer,
+  Env, PROGRAM_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newSetup, propose, sleeveOf, swapIxs, systemTransfer,
 } from './harness.mjs';
+import { lookupTable, walletProof } from './wallet-opening.mjs';
 
 const I = V.instructions;
 
@@ -46,9 +47,9 @@ const replace = (ix, i, patch) => ({ ...ix, accounts: ix.accounts.map((a, j) => 
  * Runs the generic mutations on `ixs[at]` (the vault instruction) and the
  * specific ones, then the unmodified instructions, which must succeed.
  */
-async function check(w, name, { ixs, at = ixs.length - 1, signers = [], feePayer, vaultIndex, specific = [] }) {
+async function check(w, name, { ixs, at = ixs.length - 1, signers = [], feePayer, tables, vaultIndex, specific = [] }) {
   const { env } = w;
-  const send = (list) => env.send(list, signers, { feePayer });
+  const send = (list) => env.send(list, signers, { feePayer, tables });
   const target = ixs[at];
   const withIx = (ix) => ixs.map((x, j) => (j === at ? ix : x));
   // Signer and writable flags are per transaction: a flag another instruction (or the fee payer) sets cannot be removed here.
@@ -82,30 +83,29 @@ async function check(w, name, { ixs, at = ixs.length - 1, signers = [], feePayer
 
 // ---- Checks present in code that had no test of their own. ----
 
-test('account validation: open, sweep_in, confirm_creator and close_to_source', async () => {
+test('account validation: wallet_open, sweep_in and close_to_source', async () => {
   const w = await openedWorld();
   const c = await newSetup(w.env);
-  const otherOpen = await openedVault(w.env);
-  await w.env.ok([systemTransfer(w.env.payer.address, c.intake, V.X)]);
+  const otherOpen = await confirmedVault(w.env);
 
-  const open = openIx(c);
-  await check(w, 'open', {
-    ixs: [open], signers: [c.helper, w.ctx.executor], feePayer: c.helper,
+  const openIxs = walletProof(c);
+  const openTables = await lookupTable(w.env, openIxs);
+  await check(w, 'wallet_open', {
+    ixs: openIxs, signers: [c.creator], tables: openTables,
     specific: [
-      [0, { address: w.ctx.executor.address }, 'WrongSigner', 'not the helper'],
-      [1, { address: otherOpen.vault }, 'WrongVaultAccount', 'another vault address'],
+      [0, { writable: false }, 'NotWritable', 'wallet read-only'],
+      [1, { address: otherOpen.vault }, 'WrongProgramAccount', 'another vault address'],
       [1, { writable: false }, 'NotWritable', 'vault read-only'],
-      [2, { address: otherOpen.intake }, 'WrongSetupAccount', 'another deposit address'],
-      [2, { writable: false }, 'NotWritable', 'deposit address read-only'],
-      [3, { address: otherOpen.sleeve }, 'WrongSleeveAuthority', 'another sleeve authority'],
-      [4, { address: otherOpen.wsol }, null, 'another wSOL account'],
-      [4, { writable: false }, 'NotWritable', 'wSOL account read-only'],
-      [5, { address: w.meme }, 'WrongProgramAccount', 'not the wSOL mint'],
-      [6, { address: otherOpen.agent.address }, 'WrongSetupAccount', 'another agent'],
-      [6, { writable: false }, 'NotWritable', 'agent read-only'],
-      [7, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
-      [8, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'not the classic token program'],
-      [9, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the associated-token program'],
+      [2, { address: otherOpen.sleeve }, 'WrongSleeveAuthority', 'another sleeve authority'],
+      [3, { address: otherOpen.wsol }, null, 'another wSOL account'],
+      [3, { writable: false }, 'NotWritable', 'wSOL account read-only'],
+      [4, { address: w.meme }, 'WrongProgramAccount', 'not the wSOL mint'],
+      [5, { address: otherOpen.agent.address }, 'WrongSetupAccount', 'another agent'],
+      [5, { writable: false }, 'NotWritable', 'agent read-only'],
+      [6, { address: V.TOKEN_PROGRAM }, 'WrongProgramAccount', 'not the system program'],
+      [7, { address: V.TOKEN_2022_PROGRAM }, 'WrongProgramAccount', 'not the classic token program'],
+      [8, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the associated-token program'],
+      [9, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar'],
     ],
   });
 
@@ -124,24 +124,20 @@ test('account validation: open, sweep_in, confirm_creator and close_to_source', 
     ],
   });
 
-  const sysvar = [[1, { address: V.SYSTEM_PROGRAM }, 'WrongProgramAccount', 'not the instructions sysvar']];
-  await check(w, 'confirm_creator', { ixs: act.confirmCreator(c), vaultIndex: 0, specific: sysvar });
-
   for (const by of [c.creator, c.refundKey]) {
-    const opened = by === c.creator ? c : await openedVault(w.env, { refundKey: by });
-    if (opened !== c) await w.env.ok(act.confirmCreator(opened));
+    const opened = by === c.creator ? c : await confirmedVault(w.env, { refundKey: by });
     await check(w, 'close_to_source', {
       ixs: [I.closeToSource({ programId: PROGRAM_ID, authority: by.address, vault: opened.vault })], signers: [by, opened.agent], vaultIndex: 1,
       specific: [
         [0, { address: opened.agent.address }, 'WrongSigner', 'the agent as the authority'],
-        [1, { address: otherOpen.vault }, 'CreatorNotConfirmed', 'another vault, not confirmed'],
+        [1, { address: otherOpen.vault }, 'WrongSigner', 'another vault'],
       ],
     });
   }
 });
 
 // ---------------------------------------------------------------- on opened vaults
-// The same account checks on vaults made by `open` (`openedWorld`).
+// The same account checks on vaults made by `wallet_open` (`openedWorld`).
 
 test('account validation: record_proposal and cancel_proposal (opened vault)', async () => {
   const w = await openedWorld();
@@ -292,7 +288,7 @@ test('account validation: sweep_stray, from the deposit address and from the vau
 test('instruction data: unknown tags, empty data and trailing bytes are refused (opened vault)', async () => {
   const w = await openedWorld();
   const ix = I.wrapSol({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0 });
-  for (const data of [new Uint8Array(0), Uint8Array.of(22), Uint8Array.of(25), Uint8Array.of(30), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 1), Uint8Array.of(ix.data[0], 1)]) {
+  for (const data of [new Uint8Array(0), Uint8Array.of(21), Uint8Array.of(22), Uint8Array.of(24), Uint8Array.of(25), Uint8Array.of(30), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 1), Uint8Array.of(ix.data[0], 1)]) {
     const r = await w.env.send([{ ...ix, data }]);
     assert.equal(r.code, V.ERROR_CODE.InvalidInstruction, `${V.hexEncode(data)}: ${r.err}`);
   }
@@ -393,7 +389,6 @@ test('old-size vaults are refused: a 7,062-byte account at the vault address, wi
     'lock_down (13)': [act.lockDown(ctx), []],
     'wrap_sol (17)': [[I.wrapSol({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: 0 })], []],
     'sweep_in (23)': [[I.sweepIn({ programId: PROGRAM_ID, setup: ctx.setup })], []],
-    'confirm_creator (24)': [act.confirmCreator(ctx), []],
     'close_to_source (26)': [[I.closeToSource({ programId: PROGRAM_ID, authority: ctx.creator.address, vault: ctx.vault })], [ctx.creator]],
     'sweep_stray (27)': [[I.sweepStray({ programId: PROGRAM_ID, setup: ctx.setup, authority: 'deposit', account: strayWsol, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM, sourceWallet: ctx.creator.address })], []],
   };

@@ -6,13 +6,12 @@
 //! conservative placeholders for the owner to set before the program is
 //! locked.
 
-use crate::Key;
 use solana_address::{address, Address};
 
 // ---- sizes of the fixed lists inside a vault account ----
 
-/// One of each: a vault's setup names one passkey and one sleeve, and its
-/// confirmed creator is its only destination (`ix/open.rs`).
+/// One of each: a vault's setup names one passkey and one sleeve, and the
+/// opening wallet is its only destination (`ix/open.rs`).
 pub const MAX_PASSKEYS: usize = 1;
 pub const MAX_DESTINATIONS: usize = 1;
 /// Sleeve 0 is the treasury.
@@ -44,71 +43,10 @@ pub const MAX_SETTINGS_DELAY_SECS: i64 = 30 * 24 * 3600;
 pub const MIN_RECOVERY_DELAY_SECS: i64 = 72 * 3600;
 pub const MAX_RECOVERY_DELAY_SECS: i64 = 90 * 24 * 3600;
 
-// ---- opening a vault from its first transfer (`ix/open.rs`), in lamports ----
+// ---- opening a vault directly from a wallet (`ix/open.rs`), in lamports ----
 
-/// The helper: the only key that can open a vault. Set at build time, with no
-/// default: a build without it fails. A build with the public TEST helper key
-/// (`test/test-helper.mjs`) must never be deployed.
-pub const HELPER: Key = *Address::from_str_const(env!(
-    "AGENT_VAULT_HELPER",
-    "set AGENT_VAULT_HELPER to the helper's address (README.md, \"Build and test\")"
-))
-.as_array();
-
-/// Where `open` pays every vault's `CYCLES_CONTRIBUTION`. Set at build time,
-/// with no default: a build without it, or with the helper's or the System
-/// Program's address, fails. A build with the public TEST recipient
-/// (`test/test-recipient.mjs`) must never be deployed, not even on devnet.
-pub const CYCLES_RECIPIENT: Key = *Address::from_str_const(env!(
-    "AGENT_VAULT_CYCLES_RECIPIENT",
-    "set AGENT_VAULT_CYCLES_RECIPIENT to the cycles recipient's address (README.md, \"Build and test\")"
-))
-.as_array();
-
-const fn same_key(a: &Key, b: &Key) -> bool {
-    let mut i = 0;
-    while i < a.len() {
-        if a[i] != b[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
-const _: () = assert!(!same_key(&HELPER, &CYCLES_RECIPIENT), "AGENT_VAULT_CYCLES_RECIPIENT must not be the helper's address");
-// `open` can never pay the System Program's address (all zero bytes), so no vault could open.
-const _: () = assert!(!same_key(&crate::cpi::SYSTEM_PROGRAM, &CYCLES_RECIPIENT), "AGENT_VAULT_CYCLES_RECIPIENT must not be the System Program's address");
-
-// Public TEST helper key (`test/test-helper.mjs`) and public TEST cycles
-// recipient (`test/test-recipient.mjs`). Default builds refuse both at compile
-// time; local test builds must explicitly opt in with `--features test-keys`.
-#[cfg(not(feature = "test-keys"))]
-const TEST_HELPER_KEY: Key = [
-    187, 17, 163, 97, 22, 203, 177, 1, 180, 115, 84, 61, 239, 135, 165, 85,
-    3, 12, 73, 169, 60, 200, 70, 183, 27, 224, 159, 159, 108, 195, 77, 241,
-];
-#[cfg(not(feature = "test-keys"))]
-const TEST_CYCLES_RECIPIENT_KEY: Key = *Address::from_str_const(
-    "TestCyc1esRecipient111111111111111111111111",
-)
-.as_array();
-#[cfg(not(feature = "test-keys"))]
-const _: () = assert!(
-    !same_key(&HELPER, &TEST_HELPER_KEY) && !same_key(&CYCLES_RECIPIENT, &TEST_HELPER_KEY),
-    "refusing to compile with the public TEST helper key without `--features test-keys`"
-);
-#[cfg(not(feature = "test-keys"))]
-const _: () = assert!(
-    !same_key(&CYCLES_RECIPIENT, &TEST_CYCLES_RECIPIENT_KEY) && !same_key(&HELPER, &TEST_CYCLES_RECIPIENT_KEY),
-    "refusing to compile with the public TEST cycles recipient without `--features test-keys`"
-);
-
-/// The smallest balance of the deposit address that opens a vault.
+/// The smallest opening amount for a vault.
 pub const X: u64 = 60_000_000;
-/// The most the helper is refunded for opening one vault.
-pub const HELPER_REFUND_CAP: u64 = 500_000;
-/// Paid to `CYCLES_RECIPIENT` for every vault. The helper gets only its refund.
-pub const CYCLES_CONTRIBUTION: u64 = 3_000_000;
 /// Bounds of the agent's starting fee money. Below the minimum a new agent
 /// account would not be rent exempt, so the vault could never open.
 pub const MIN_AGENT_FEE: u64 = 1_000_000;

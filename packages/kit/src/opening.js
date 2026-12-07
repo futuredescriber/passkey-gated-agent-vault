@@ -20,20 +20,19 @@ export const ALT_COOLDOWN_SLOTS = 512;
 export function invitationSetup(settings) {
   if (typeof settings !== 'string') throw new Error(`Expected a settings code, found ${typeof settings}`);
   const parts = settings.trim().split('.');
-  expect('Settings code fields', 5, parts.length);
-  const [version, programId, helper, cyclesRecipient, encoded] = parts;
-  expect('Settings version', 'vault-settings-v1', version);
+  expect('Settings code fields', 3, parts.length);
+  const [version, programId, encoded] = parts;
+  expect('Settings version', 'vault-settings-v2', version);
   const bytes = V.base64urlDecode(encoded);
   expect('Settings encoding', encoded, V.base64urlEncode(bytes));
-  if (helper === cyclesRecipient) throw new Error(`Expected separate helper and cycles recipient, found ${helper} for both`);
-  const setup = readSetup({ programId, helper, cyclesRecipient, bytes });
+  const setup = readSetup({ programId, bytes });
   expect('Invitation opening mode', 'wallet', setup.openingMode);
   return setup;
 }
 
 function fixedAccounts(s) {
   return [s.vault, s.sleeve, V.associatedTokenAddress(s.sleeve, V.WSOL_MINT), V.WSOL_MINT, s.agent,
-    V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM, V.ATA_PROGRAM, s.cyclesRecipient, V.INSTRUCTIONS_SYSVAR];
+    V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM, V.ATA_PROGRAM, V.INSTRUCTIONS_SYSVAR];
 }
 
 function readTableMeta(account) {
@@ -343,7 +342,7 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   const s = invitationSetup(invitation.settings);
   const owner = parsePasskeyCode(passkeyCode);
   expect('Owner enrollment', true, V.instructions.slotMatches(s.config.passkeys[0], owner));
-  for (const key of ['programId', 'network', 'helper', 'cyclesRecipient']) expect(key, manifest[key], s[key]);
+  for (const key of ['programId', 'network']) expect(key, manifest[key], s[key]);
   signingAddress(wallet, 'Funding wallet');
   if (forbiddenCreators(s).includes(wallet)) throw new Error(`Expected a separate funding wallet, found ${wallet} in the setup`);
   const sleeve = s.config.sleeves[0];
@@ -369,6 +368,12 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
     transaction = b64(V.concat(V.u8(1), new Uint8Array(64), message));
   }
   const { message, instructions } = decode(fromBase64('transaction', transaction), wallet, table, addresses);
+  // Deliberately stricter than the program. This checks the exact message
+  // before the wallet signs it, so it accepts only ComputeBudget besides the
+  // passkey instruction and the opening. `wallet_open` (and the receipt check in
+  // receipts.js) also accepts Lighthouse assertions and SPL Memo v2, which some
+  // wallets add while signing; those cannot move the wallet's or the vault's
+  // funds. A message that already carries them is refused here.
   const budget = {};
   for (const ix of instructions.filter(ix => ix.program === BUDGET)) {
     expect('Compute budget accounts', 0, ix.keys.length);
@@ -384,15 +389,15 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   expect('Passkey accounts', 0, verify.keys.length);
   expect('Instruction before opening', verify.program, instructions[instructions.indexOf(open) - 1]?.program);
   expect('Opening program', s.programId, open.program);
-  expect('Opening accounts', 11 + sleeve.tokens.length, open.keys.length);
+  expect('Opening accounts', 10 + sleeve.tokens.length, open.keys.length);
   [wallet, ...fixedAccounts(s)].forEach((a, i) => expect('Opening account ' + i, a, open.keys[i]));
-  expect('Writable opening accounts', '0,1,3,5,9', open.writable.flatMap((w, i) => w ? [i] : []).join());
+  expect('Writable opening accounts', '0,1,3,5', open.writable.flatMap((w, i) => w ? [i] : []).join());
   const data = open.data;
   expect('Opening tag', V.TAG.walletOpen, data[0]);
   if (data.length < 11) throw new Error(`Expected the opening amount and settings length, found only ${data.length} bytes`);
   expect('Funding amount', amount, data.readBigUInt64LE(1));
   const end = 11 + data.readUInt16LE(9);
-  const mints = open.keys.slice(11);
+  const mints = open.keys.slice(10);
   expect('Settings length', s.bytes.length - 32 * mints.length, end - 11);
   const tail = end - 40; // agent fee and salt
   const setup = V.concat(data.subarray(11, tail), ...mints.map(V.addressBytes), data.subarray(tail, end));
@@ -419,7 +424,11 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   if (networkFee > maxNetworkFee) throw new Error(`Network fee ${networkFee} exceeds the limit of ${maxNetworkFee} lamports`);
   if ((payer?.lamports ?? 0n) < totalDebit) throw new Error(`Funding wallet balance is below the total debit of ${totalDebit} lamports`);
   const rentAt = { ...FINALIZED, minContextSlot: slot };
-  const [vaultRent, tokenRent] = await Promise.all([getRent(rpc, V.VAULT_LEN, rentAt), getRent(rpc, 165, rentAt)]);
+  const [vaultRent, tokenRent, walletRent] = await Promise.all([getRent(rpc, V.VAULT_LEN, rentAt), getRent(rpc, 165, rentAt), getRent(rpc, 0, rentAt)]);
+  // Solana refuses to leave a system account with less than its rent minimum, except nothing at all.
+  const walletLeft = payer.lamports - totalDebit;
+  if (walletLeft !== 0n && walletLeft < walletRent)
+    throw new Error(`Funding wallet would keep ${walletLeft} lamports, below its rent minimum of ${walletRent}, so the opening would fail. Use a smaller amount, or fund the wallet with more`);
   const vaultHeld = vault?.lamports ?? 0n;
   const vaultRentCharge = vaultRent > vaultHeld ? vaultRent - vaultHeld : 0n;
   let ataRentCharge = 0n;
@@ -433,14 +442,14 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
         data.readUInt32LE(72) !== 0 || data.readUInt32LE(109) !== 1 || data.readUInt32LE(129) !== 0)
       throw new Error('Invalid wrapped SOL account');
   }
-  const wrappedRemainder = amount - vaultRentCharge - ataRentCharge - s.agentFee - V.CYCLES_CONTRIBUTION;
+  const wrappedRemainder = amount - vaultRentCharge - ataRentCharge - s.agentFee;
   if (wrappedRemainder <= 0n) throw new Error('Opening costs leave no wrapped SOL remainder');
   const limits = { agentFee: Number(s.agentFee), perTradeCap: Number(sleeve.perTradeCap), dayCap: Number(sleeve.dayCap) };
   const warnings = Object.entries(limits).filter(([k, v]) => v > manifest.defaults[k])
     .map(([k, v]) => `${k} is ${v} lamports. The release default is ${manifest.defaults[k]}.`);
   const settings = { vault: s.vault, sleeve: s.sleeve, agent: s.agent, refundKey: s.refundKey, payoutWallet: wallet, passkey: b64(passkey.pubkey),
     origin: passkey.origin, listMode: sleeve.expandable ? 'expandable' : 'fixed', starterTokens: sleeve.tokens, ...limits,
-    amount: String(amount), cyclesContribution: String(V.CYCLES_CONTRIBUTION), cyclesRecipient: s.cyclesRecipient,
+    amount: String(amount),
     executionWindowSeconds: Number(s.config.executionWindow), proofExpiresAt: proof.expiresAt, budget,
     networkFee: String(networkFee), totalDebit: String(totalDebit), maxNetworkFee: String(maxNetworkFee), preflightSlot: slot,
     vaultRent: String(vaultRent), tokenRent: String(tokenRent), ataRentCharge: String(ataRentCharge), wrappedRemainder: String(wrappedRemainder) };

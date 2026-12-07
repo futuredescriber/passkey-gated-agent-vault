@@ -205,23 +205,24 @@ pub struct Vault {
     pub sleeve_count: u8,
     /// 1 if `recovery` holds a recovery key.
     pub has_recovery: u8,
-    /// 1 once the passkey has confirmed the creator (`ix/open.rs`). An
-    /// inactive vault refuses proposals.
+    /// 1 once `wallet_open` has enrolled the passkey (`ix/open.rs`): set in
+    /// the same transaction that creates the vault. An inactive vault refuses
+    /// proposals.
     pub active: u8,
-    /// The starting passkey until the confirmation enrols it, as committed in
-    /// the configuration (`config::slot_commitment`).
+    /// The starting passkey until `wallet_open` enrols it, as committed in
+    /// the configuration (`config::slot_commitment`). Empty once opened.
     pub unproven_count: u8,
     pub unproven: [[u8; 32]; MAX_PASSKEYS],
-    /// SHA-256 of the vault's setup, which the confirmation signs.
+    /// SHA-256 of the vault's setup, which the opening passkey signs.
     pub config_hash: [u8; 32],
-    /// Who paid for the account (informational): its deposit address. Not the creator wallet, which is `creator_wallet`.
+    /// Who paid for the account (informational): the opening wallet, the
+    /// same key as `creator_wallet`.
     pub creator: Key,
     /// Genesis hash of the network the owner created the vault for.
     pub network: [u8; 32],
     pub proposer: Key,
     pub executor: Key,
-    /// For a vault made by `open`: its refund key, which can only call
-    /// `close_to_source`.
+    /// The setup's refund key, which can only call `close_to_source`.
     pub recovery: Key,
     pub settings_delay: LeI64,
     pub recovery_delay: LeI64,
@@ -242,14 +243,16 @@ pub struct Vault {
     /// `limits::RESERVES`): the reserve's hard ceiling holds over any 24
     /// hours whatever the sleeves' caps were at the time.
     pub reserve_windows: [Window; RESERVE_COUNT],
-    /// 1: `open` made this vault (the only way left to make one). Its settings are
-    /// fixed, and only its confirmed creator can be paid (`ix/open.rs`).
+    /// 1: `wallet_open` made this vault (the only way to make one). Its
+    /// settings are fixed, and only `creator_wallet` can be paid
+    /// (`ix/open.rs`). Always 1; instructions still check it as a backstop.
     pub opened: u8,
-    /// Opened vaults: who the helper says sent the first transfer. Never
-    /// paid, and not a destination, until `creator_confirmed`.
+    /// The wallet that signed `wallet_open` and funded the vault: its only
+    /// destination, for good.
     pub creator_wallet: Key,
-    /// 1 once the passkey has confirmed `creator_wallet`, which is then the
-    /// only destination.
+    /// 1 once the passkey has signed for `creator_wallet` (kind 14), which
+    /// `wallet_open` requires. Always 1; instructions still check it as a
+    /// backstop. (The name is kept from the removed two-step opening.)
     pub creator_confirmed: u8,
 }
 

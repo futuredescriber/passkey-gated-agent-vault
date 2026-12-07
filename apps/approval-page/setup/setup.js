@@ -1,17 +1,14 @@
-// The setup page: enrol a passkey on this page address, and check and turn on
-// a vault that its first transfer opened (opened.js). Served at
+// The setup page: enrol a passkey on this page address, sign wallet-opening
+// proofs, and check a wallet-opened vault (opened.js). Served at
 // <origin>/setup/, on the same origin as the approval page, because a passkey
-// is bound to its origin. Links of the older vault type (`do=setup`: create a
-// draft, then turn on each of its passkeys) are refused before anything is
-// read or sent.
+// is bound to its origin. Links of older vault versions (`do=setup`,
+// `do=confirm`) are refused before anything is read or sent.
 
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
-import { PROGRAM_ID, HELPER, CYCLES_RECIPIENT, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
-import { encode } from './qr.js';
-import { sol } from './kit/setup-rules.js';
+import { PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
 import { openedVault, readLinkSetup } from './opened.js';
 import { $, Stop, el, fail, setState, show, showWhere, stop } from './ui.js';
 
@@ -54,7 +51,6 @@ function showEnrol() {
       $('enrol-code').textContent = code;
       $('enrol-key').textContent = `Public key: ${hex(pubkey)}. Page address: ${location.origin}.`;
       $('enrol-done').hidden = false;
-      bindFundingReview({ pubkey, rpIdHash, origin: location.origin });
       $('enrol-copy').addEventListener('click', () => navigator.clipboard.writeText(code).then(() => ($('enrol-copy').textContent = 'Copied'), () => getSelection().selectAllChildren($('enrol-code'))));
       setState('enrolled');
     }).catch(() => {
@@ -64,78 +60,6 @@ function showEnrol() {
     });
   });
   setState('ready');
-}
-
-function bindFundingReview(passkey) {
-  const input = $('fund-settings');
-  let reviewed;
-  function reset() {
-    reviewed = null;
-    $('fund-review').hidden = true;
-    $('fund-payment').hidden = true;
-    $('fund-address').textContent = '';
-    $('fund-copy-status').textContent = '';
-    $('fund-message').textContent = '';
-  }
-  input.addEventListener('input', reset);
-  $('fund-copy').addEventListener('click', async () => {
-    const setup = reviewed;
-    if (!setup || $('fund-payment').hidden) return;
-    try {
-      await navigator.clipboard.writeText(setup.deposit);
-      if (reviewed === setup) $('fund-copy-status').textContent = 'Deposit address copied.';
-    } catch {
-      if (reviewed !== setup) return;
-      window.getSelection()?.selectAllChildren($('fund-address'));
-      $('fund-copy-status').textContent = 'Use your device’s Copy command on the address above.';
-    }
-  });
-  $('fund-read').addEventListener('click', () => {
-    reset();
-    try {
-      const parts = input.value.trim().split('.');
-      if (parts.length !== 5 || parts[0] !== 'vault-settings-v1' ||
-          parts[1] !== PROGRAM_ID || parts[2] !== HELPER || parts[3] !== CYCLES_RECIPIENT)
-        throw new Error('Expected settings for this page’s pinned program, helper and cycles recipient.');
-      const bytes = V.base64urlDecode(parts[4]);
-      if (V.base64urlEncode(bytes) !== parts[4]) throw new Error('Incomplete settings code.');
-      const s = readLinkSetup({ setup: bytes });
-      if (['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY'].includes(s.network))
-        throw new Error('First deposits in this prototype require devnet or a local test network.');
-      if (!V.instructions.slotMatches(s.config.passkeys[0], passkey))
-        throw new Error('These settings use a different passkey from the one you just created.');
-      const [sleeve] = s.config.sleeves;
-      $('fund-values').textContent = [
-        'Passkey matches this enrolment.',
-        `Network genesis: ${s.network}`, `Program: ${s.programId}`,
-        `Agent: ${s.agent}`, `Refund key: ${s.refundKey}`,
-        `Agent fee: ${sol(s.agentFee)}`, `Per trade: ${sol(sleeve.perTradeCap)}`,
-        `Per 24 hours: ${sol(sleeve.dayCap)}`, `Execution window: ${s.config.executionWindow} seconds`,
-        `Token list: ${sleeve.expandable ? 'expandable by passkey' : 'fixed permanently'}`,
-        `Trade tokens: ${sleeve.tokens.map((mint) => TOKENS[mint] ? `${TOKENS[mint].symbol} (${mint})` : mint).join(', ') || (sleeve.expandable ? 'none yet' : 'none (this vault can never trade)')}`,
-      ].join('\n');
-      reviewed = s;
-      $('fund-review').hidden = false;
-    } catch (err) {
-      $('fund-message').textContent = err.message;
-    }
-  });
-  $('fund-show').addEventListener('click', () => {
-    if (!reviewed) return;
-    const qr = encode(reviewed.deposit, { border: 4, ecc: 'M' });
-    const canvas = $('fund-qr');
-    canvas.width = canvas.height = qr.size * 6;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = 'black';
-    qr.data.forEach((row, y) => row.forEach((dark, x) => {
-      if (dark) ctx.fillRect(x * 6, y * 6, 6, 6);
-    }));
-    $('fund-address').textContent = reviewed.deposit;
-    $('fund-network').textContent = `${NETWORKS[reviewed.network] ?? 'Local test network'} (genesis ${reviewed.network})`;
-    $('fund-payment').hidden = false;
-  });
 }
 
 // ---------------------------------------------------------------- wallet-opening proof
@@ -163,7 +87,7 @@ function showWalletOpen(link) {
   };
 
   if (link.setup) {
-    $('wo-settings').value = ['vault-settings-v1', PROGRAM_ID, HELPER, CYCLES_RECIPIENT, V.base64urlEncode(link.setup)].join('.');
+    $('wo-settings').value = ['vault-settings-v2', PROGRAM_ID, V.base64urlEncode(link.setup)].join('.');
   }
   if (link.wallet) $('wo-wallet').value = link.wallet;
   if (link.amount !== undefined) {
@@ -186,8 +110,6 @@ function showWalletOpen(link) {
         wallet: $('wo-wallet').value,
         amount,
         programId: PROGRAM_ID,
-        helper: HELPER,
-        cyclesRecipient: CYCLES_RECIPIENT,
         deployments: DEPLOYMENTS,
         origin: location.origin,
         now,
@@ -208,6 +130,13 @@ function showWalletOpen(link) {
   $('wo-sign').addEventListener('click', () => {
     const p = prepared;
     if (!p) return;
+    // Synchronous, so nothing asynchronous comes between the tap and the passkey prompt.
+    if (Math.floor(Date.now() / 1000) > p.expiresAt - S.WALLET_OPEN_MIN_LEFT_SECS) {
+      reset();
+      $('wo-message').textContent = 'This review is too old to sign. Press "Review settings" again.';
+      setState('ready');
+      return;
+    }
     $('wo-sign').disabled = true;
     $('wo-message').textContent = 'Waiting for your passkey…';
     setState('passkey');
@@ -217,19 +146,21 @@ function showWalletOpen(link) {
       const proof = await S.buildWalletOpenProof({
         setup: p.setup,
         expiresAt: p.expiresAt,
+        challenge: p.challenge,
         authenticatorData: new Uint8Array(cred.response.authenticatorData),
         clientDataJSON: new Uint8Array(cred.response.clientDataJSON),
         signatureDer: new Uint8Array(cred.response.signature),
         origin: location.origin,
         hostname: location.hostname,
       });
-      if (prepared !== p) return;
+      if (prepared !== p) return setState('ready'); // an input changed while the passkey was asked: discard
       proofText = JSON.stringify(proof, null, 2);
       $('wo-proof').textContent = proofText;
       $('wo-done').hidden = false;
       $('wo-message').textContent = 'Passkey proof created. Give proof.json to agent-vault check-opening --proof.';
       setState('signed');
     }).catch((err) => {
+      if (prepared !== p) return setState('ready');
       $('wo-sign').disabled = false;
       $('wo-message').textContent = err?.name === 'NotAllowedError' || err?.name === 'AbortError'
         ? 'No proof was signed (you cancelled or it timed out).'

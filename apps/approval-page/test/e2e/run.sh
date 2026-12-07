@@ -15,14 +15,12 @@ app=$(cd "$here/../.." && pwd)
 prog=$(cd "$app/../../programs/vault" && pwd)
 local_dir="$app/.local/e2e"
 port="${APPROVAL_RPC_PORT:-48960}"
-export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$HOME/.local/share/solana/install/active_release/bin:$PATH"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$app/.local/ms-playwright}"
 mkdir -p "$local_dir"
 
 command -v solana-test-validator > /dev/null || { echo "solana-test-validator not on PATH (see programs/vault/README.md)" >&2; exit 2; }
-# Local tests only: the build for the public TEST helper key, which is never
-# the deployable file.
-program_so="$prog/target/test-build/deploy/vault.so"
+program_so="$prog/target/deploy/vault.so"
 "$prog/test/build.sh"
 [ -d "$prog/test/node_modules" ] || (cd "$prog/test" && npm ci)
 [ -d "$app/node_modules/playwright" ] || (cd "$app" && npm ci)

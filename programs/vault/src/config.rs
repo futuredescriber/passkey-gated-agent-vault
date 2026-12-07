@@ -1,8 +1,8 @@
 //! The rules a vault's configuration must keep, and the parser for the
 //! starting configuration.
 //!
-//! Starting configuration. `open` reads it from the start of a setup
-//! (`ix/open.rs`). It lists no destination: the confirmed creator becomes the
+//! Starting configuration. `wallet_open` reads it from the start of a setup
+//! (`ix/open.rs`). It lists no destination: the opening wallet becomes the
 //! only one.
 //!
 //! ```text
@@ -29,8 +29,8 @@ use pinocchio::{error::ProgramError, Address};
 /// passkey, at least one destination, and either a recovery key (an opened
 /// vault's refund key) or two proven passkeys on different page addresses
 /// (never true with one passkey). Only passkeys that have signed count: a
-/// passkey with an address no browser produces never could. A vault made by
-/// `open` has no way out until its creator is confirmed, when this is checked.
+/// passkey with an address no browser produces never could. Checked during
+/// `wallet_open` when the opening passkey is enrolled.
 pub fn check_way_out(v: &Vault) -> Result<(), ProgramError> {
     require!(v.destination_count >= 1, VaultError::WouldStrand);
     let proven = || v.passkeys().iter().filter(|p| p.proven == 1);
@@ -161,35 +161,14 @@ pub fn add_token(s: &mut Sleeve, mint: Key) -> Result<(), ProgramError> {
     Ok(())
 }
 
-/// Reads a passkey: the wire layout (`variable_length` false), or with the
-/// origin's length only (in the starting configuration). Not yet proven.
-pub fn read_passkey(r: &mut Reader, variable_length: bool) -> Result<Passkey, ProgramError> {
-    let mut p = Passkey {
-        pubkey: r.array()?,
-        rp_id_hash: r.array()?,
-        origin_len: r.u8()?,
-        origin: [0; MAX_ORIGIN_LEN],
-        proven: 0,
-        enrolled_seq: Default::default(),
-    };
-    let len = p.origin_len as usize;
-    require!(len <= MAX_ORIGIN_LEN, VaultError::BadConfig);
-    if variable_length {
-        p.origin[..len].copy_from_slice(r.take(len)?);
-    } else {
-        p.origin = r.array()?;
-    }
-    Ok(p)
-}
-
 fn check_range(value: i64, min: i64, max: i64) -> Result<(), ProgramError> {
     require!(value >= min && value <= max, VaultError::BadConfig);
     Ok(())
 }
 
 /// Parses the starting configuration into a freshly created (zeroed) vault
-/// and checks every rule it can before the passkey confirms the creator. It
-/// must list no destination, because the confirmed creator becomes the only
+/// and checks every rule it can before the passkey activates the vault. It
+/// must list no destination, because the opening wallet becomes the only
 /// one, and must accept having a single destination.
 pub fn apply_starting_config(program_id: &Address, vault_key: &Key, v: &mut Vault, config: &[u8]) -> Result<(), ProgramError> {
     let mut r = Reader::new(config);
@@ -214,7 +193,7 @@ pub fn apply_starting_config(program_id: &Address, vault_key: &Key, v: &mut Vaul
     for i in 0..count {
         let (origin_hash, wire_hash): ([u8; 32], [u8; 32]) = (r.array()?, r.array()?);
         let h = slot_commitment(&origin_hash, &wire_hash);
-        // No repeats: a repeated passkey could never be confirmed.
+        // No repeats: a repeated passkey slot could never be enrolled.
         require!(!v.unproven[..i].contains(&h), VaultError::BadConfig);
         v.unproven[i] = h;
         if i == 0 {
@@ -238,18 +217,18 @@ pub fn apply_starting_config(program_id: &Address, vault_key: &Key, v: &mut Vaul
     }
     r.finish()?;
     require!(v.sleeve_count >= 1, VaultError::BadConfig);
-    // The way-out rule before confirmation: a refund key (the `recovery`
+    // The way-out rule before activation: a refund key (the `recovery`
     // field). With MAX_PASSKEYS at 1, `two_pages` is never set; that branch is
     // left on purpose, so the rule reads as written. It is checked again, on
-    // the proven passkey, when the creator is confirmed.
+    // the proven passkey, when `wallet_open` activates the vault.
     require!(two_pages || v.has_recovery == 1, VaultError::WouldStrand);
     Ok(())
 }
 
 /// What a starting passkey slot stores: SHA-256(SHA-256(page address) |
-/// SHA-256(wire bytes)). `confirm_creator` recomputes it from the passkey it
-/// is given, so a slot is enrolled only with a passkey on the page address
-/// the configuration named for it.
+/// SHA-256(wire bytes)). `wallet_open` recomputes it from the passkey that
+/// signed the opening, so a slot is enrolled only with a passkey on the page
+/// address the configuration named for it.
 pub fn slot_commitment(origin_hash: &[u8; 32], wire_hash: &[u8; 32]) -> [u8; 32] {
     hashv(&[origin_hash, wire_hash]).to_bytes()
 }

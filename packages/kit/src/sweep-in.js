@@ -1,4 +1,4 @@
-// Moving later SOL deposits from a confirmed running vault's deposit address
+// Moving later SOL deposits from an opened, running vault's deposit address
 // into the vault's wrapped-SOL account (`sweep_in`).
 //
 // `sweep_in` is permissionless on-chain and can only wrap SOL from the deposit

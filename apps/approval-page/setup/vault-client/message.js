@@ -38,7 +38,7 @@ export const payloads = {
    */
   exit: ({ destination, current = null }) => concat(addressBytes(destination), current ? addressBytes(current) : new Uint8Array(32)),
   lockDown: () => new Uint8Array(0),
-  /** `MESSAGE.confirmCreator`: the setup's hash (`setupHash`) and the reported creator. */
+  /** `MESSAGE.walletOpen`: the setup's hash (`setupHash`) and the opening wallet (`creator`). */
   creator: ({ setupHash, creator }) => {
     if (setupHash.length !== 32) throw new Error('the setup hash must be 32 bytes');
     return concat(setupHash, addressBytes(creator));

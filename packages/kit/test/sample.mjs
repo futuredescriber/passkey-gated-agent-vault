@@ -11,7 +11,7 @@ export const keyAddress = (name) => {
     if (V.isOnCurve(a)) return V.toAddress(a);
   }
 };
-export const KEYS = Object.fromEntries(['agent', 'refundKey', 'helper', 'owner', 'sniper', 'other', 'recipient'].map((n) => [n, keyAddress(n)]));
+export const KEYS = Object.fromEntries(['agent', 'refundKey', 'owner', 'sniper', 'other'].map((n) => [n, keyAddress(n)]));
 
 const spki = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey.export({ format: 'der', type: 'spki' });
 export const PASSKEY = { pubkey: V.compressP256(new Uint8Array(spki)), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
@@ -25,12 +25,12 @@ export function olderSetup(bytes) {
   return V.concat(bytes.slice(0, at), V.u8(1), bytes.slice(3 * 32, 4 * 32), bytes.slice(at + 1));
 }
 
-/** What Solana holds for a setup (from `readSetup`): its vault account, and its history in the shared format. */
+/** What Solana holds for a setup (from `readSetup`): its vault account and wallet opening transaction. */
 export function fixture(s) {
   const { vault: AT, sleeve: SLEEVE_AT } = V.OFFSETS;
 
-  /** The vault account as the program writes it (programs/vault/test/kit.test.mjs checks the real one too). */
-  function vaultData({ creator = KEYS.owner, confirmed = false, closed = false, change = () => {} } = {}) {
+  /** The vault account as `wallet_open` writes it (programs/vault/test/kit.test.mjs checks the real one too). */
+  function vaultData({ creator = KEYS.owner, payer = creator, confirmed = true, closed = false, actionCounter = 1n, change = () => {} } = {}) {
     const d = new Uint8Array(V.VAULT_LEN);
     const [sleeve] = s.config.sleeves;
     const slot = s.config.passkeys[0];
@@ -39,8 +39,8 @@ export function fixture(s) {
     const on = V.u8(confirmed ? 1 : 0);
     put(AT.exiting, V.u8(closed ? 1 : 0), on, on, V.u8(1), V.u8(1), on, V.u8(confirmed ? 0 : 1));
     if (!confirmed) put(AT.unproven, V.sha256(slot.originHash, slot.wireHash));
-    put(AT.configHash, V.sha256(s.bytes), V.addressBytes(s.deposit), V.addressBytes(s.network), ...[s.agent, s.agent, s.refundKey].map(V.addressBytes),
-      V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
+    put(AT.configHash, V.sha256(s.bytes), V.addressBytes(payer), V.addressBytes(s.network), ...[s.agent, s.agent, s.refundKey].map(V.addressBytes),
+      V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow), V.u64(actionCounter));
     if (confirmed) put(AT.passkeys, V.instructions.passkeyWire(PASSKEY), V.u8(1));
     if (confirmed) put(AT.destinations, V.addressBytes(creator));
     if (closed) put(AT.exitDestination, V.addressBytes(creator));
@@ -51,21 +51,57 @@ export function fixture(s) {
     return d;
   }
 
-  const ix = (from, amount) => ({ program: V.SYSTEM_PROGRAM, accounts: [from, s.deposit], data: V.hexEncode(V.concat(V.u8(2), new Uint8Array(3), V.u64(amount))) });
-  const transfer = (from, slot, before, amount) => ({
-    signature: signature(`${s.deposit} ${from} ${slot}`), slot, index: 0, version: 'legacy', succeeded: true, signers: [from], accounts: [from, s.deposit, V.SYSTEM_PROGRAM],
-    instructions: [ix(from, amount)], innerInstructions: [], balanceBefore: String(before), balanceAfter: String(before + amount),
-  });
-  /** The opening, as the helper sends it. `recipient: null` leaves out its 11th account, as the program before the fee recipient did. */
-  function opening(slot, held, { by = s.helper, creator = KEYS.owner, recipient = s.cyclesRecipient } = {}) {
-    const open = V.instructions.open({ programId: s.programId, helper: by, cyclesRecipient: recipient ?? KEYS.other, creator, helperRefund: 10_000n, setup: s.bytes }, { check: false });
-    const accounts = open.accounts.map((a) => a.address).slice(0, recipient === null ? 10 : 11);
+  /** A finalized `wallet_open` transaction for `s` in FakeRpc's format. */
+  function walletOpening(slot = 100, {
+    wallet = KEYS.owner,
+    amount = V.X,
+    expiresAt = 1_800_000_000,
+    passkey = PASSKEY,
+    preSiblings = [],
+    midSiblings = [],
+    postSiblings = [],
+    sigName,
+  } = {}) {
+    const challenge = V.challenge({
+      network: s.config.network, programId: s.programId, vault: s.vault,
+      kind: V.MESSAGE.walletOpen, actionCounter: 0n, expiresAt,
+      payload: V.payloads.creator({ setupHash: V.setupHash(s.bytes), creator: wallet }),
+    });
+    const clientDataJSON = V.clientDataJSON({ challenge, origin: passkey.origin });
+    const pre = V.secp256r1Instruction({
+      publicKey: passkey.pubkey, signature: new Uint8Array(64),
+      message: V.concat(passkey.rpIdHash, V.u8(5), new Uint8Array(4), V.sha256(clientDataJSON)),
+    });
+    const ix = V.instructions.walletOpen({
+      programId: s.programId, wallet, setup: s.bytes, amount, passkey,
+      approval: { expiresAt, clientDataJSON },
+    }, { check: false });
+    const keys = ix.accounts.map((a) => a.address);
+    const instructions = [
+      ...preSiblings,
+      { program: V.SECP256R1_PROGRAM, accounts: [], data: V.hexEncode(pre.data) },
+      ...midSiblings,
+      { program: s.programId, accounts: keys, data: V.hexEncode(ix.data) },
+      ...postSiblings,
+    ];
+    const accounts = [...new Set([
+      wallet, ...keys, V.SECP256R1_PROGRAM, s.programId,
+      ...instructions.flatMap((i) => [i.program, ...i.accounts]),
+    ])];
     return {
-      signature: signature(`${s.deposit} open ${slot}`), slot, index: 0, version: 'legacy', succeeded: true, signers: [by], accounts: [...accounts, s.programId],
-      instructions: [{ program: s.programId, accounts, data: V.hexEncode(open.data) }],
-      innerInstructions: [{ outer: 0, program: V.SYSTEM_PROGRAM, accounts: [s.deposit, accounts[4]], data: ix(KEYS.owner, held).data }],
-      balanceBefore: String(held), balanceAfter: '0',
+      signature: signature(sigName ?? `${s.vault} wallet-open ${wallet} ${slot}`),
+      slot,
+      index: 0,
+      version: 0,
+      succeeded: true,
+      signers: [wallet],
+      accounts,
+      instructions,
+      innerInstructions: [],
+      balanceBefore: '0',
+      balanceAfter: '1',
     };
   }
-  return { vaultData, ix, transfer, opening };
+
+  return { vaultData, walletOpening };
 }

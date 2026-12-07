@@ -9,18 +9,18 @@ import { clean, duration, isCanonicalOrigin, utcTime } from './text.js';
 /** The setup page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
   enrol: [[], []],
-  // For a vault opened by its first transfer (receipt-only). Without `rpc`, the owner types an endpoint.
-  confirm: [['setup', 'depositSig', 'openSig'], ['rpc', 'fee']],
-  // Checks an opened vault. Receipt openings require `depositSig`; wallet openings omit it.
-  check: [['setup', 'openSig'], ['depositSig', 'rpc', 'fee']],
-  // Signs a kind-14 passkey proof for a wallet-mode setup (no wallet connection).
+  // Checks a wallet-opened vault using its finalized opening signature. Without `rpc`, the owner types an endpoint.
+  check: [['setup', 'openSig'], ['rpc', 'fee']],
+  // Signs a kind-14 passkey proof for a wallet-opening setup (no wallet connection).
   'wallet-open': [[], ['setup', 'wallet', 'amount']],
 };
 
-/** The link this page had for the older vault type (create a draft, then turn on each of its passkeys). It is refused (text.js `OLDER_VAULT`). */
-export const OLDER_ACTIONS = ['setup'];
+/** Links this page had for older vault versions (draft setup, and receipt-mode confirmation). Refused with text.js `OLDER_VAULT`. */
+export const OLDER_ACTIONS = ['setup', 'confirm'];
 
 export const WALLET_OPEN_TTL_SECS = 600;
+/** A reviewed proof is not signed with less than this much of its validity left; the owner reviews again. */
+export const WALLET_OPEN_MIN_LEFT_SECS = 120;
 const MAX_U64 = (1n << 64n) - 1n;
 const PROTOTYPE_REFUSED_NETWORKS = [
   '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
@@ -55,17 +55,19 @@ export function parseEnrolmentCode(code) {
 
 // ---------------------------------------------------------------- wallet-opening proofs
 
-/** Parses a `vault-settings-v1.<programId>.<helper>.<cyclesRecipient>.<base64url>` code or raw setup bytes. */
-export function parseSettingsCode(input, { programId, helper, cyclesRecipient }) {
+/** Parses a `vault-settings-v2.<programId>.<base64url>` code or raw setup bytes. */
+export function parseSettingsCode(input, { programId }) {
   if (input instanceof Uint8Array) return input;
-  if (typeof input !== 'string' || !input.trim()) throw new Error('Paste a vault-settings-v1 settings code.');
+  if (typeof input !== 'string' || !input.trim()) throw new Error('Paste a vault-settings-v2 settings code.');
   const parts = input.trim().split('.');
-  if (parts.length !== 5 || parts[0] !== 'vault-settings-v1'
-      || parts[1] !== programId || parts[2] !== helper || parts[3] !== cyclesRecipient) {
-    throw new Error('Expected settings for this page’s pinned program, helper and cycles recipient.');
+  if (parts[0] === 'vault-settings-v1') {
+    throw new Error('These settings are from the older helper version (vault-settings-v1) and cannot be used here. Run setup again to create a vault-settings-v2 code.');
   }
-  const bytes = V.base64urlDecode(parts[4]);
-  if (V.base64urlEncode(bytes) !== parts[4]) throw new Error('Incomplete settings code.');
+  if (parts.length !== 3 || parts[0] !== 'vault-settings-v2' || parts[1] !== programId) {
+    throw new Error('Expected vault-settings-v2 settings for this page’s pinned program.');
+  }
+  const bytes = V.base64urlDecode(parts[2]);
+  if (V.base64urlEncode(bytes) !== parts[2]) throw new Error('Incomplete settings code.');
   return bytes;
 }
 
@@ -95,12 +97,9 @@ export function parseFundingAmount(value, unit = 'sol') {
 }
 
 /** Validates wallet-opening inputs and builds the kind-14 passkey challenge. */
-export function prepareWalletOpen({ settings, wallet, amount, programId, helper, cyclesRecipient, deployments, origin, now }) {
-  const bytes = parseSettingsCode(settings, { programId, helper, cyclesRecipient });
-  const s = readSetup({ programId, helper, cyclesRecipient, bytes });
-  if (s.openingMode !== 'wallet') {
-    throw new Error('These settings use receipt opening, not wallet opening. Use the enrolment tab for receipt openings.');
-  }
+export function prepareWalletOpen({ settings, wallet, amount, programId, deployments, origin, now }) {
+  const bytes = parseSettingsCode(settings, { programId });
+  const s = readSetup({ programId, bytes });
   if (PROTOTYPE_REFUSED_NETWORKS.includes(s.network)) {
     throw new Error('Wallet openings in this prototype require devnet or a local test network.');
   }
@@ -113,7 +112,7 @@ export function prepareWalletOpen({ settings, wallet, amount, programId, helper,
   const fundingWallet = typeof wallet === 'string' ? wallet.trim() : '';
   signingAddress(fundingWallet, 'Funding wallet');
   if (forbiddenCreators(s).includes(fundingWallet)) {
-    throw new Error('The funding wallet cannot be the agent, refund key, helper, cycles recipient, or a vault address.');
+    throw new Error('The funding wallet cannot be the agent, refund key, or a vault address.');
   }
   const fundingAmount = parseFundingAmount(amount, 'lamports');
   const nowSec = Math.floor(now);
@@ -138,7 +137,8 @@ export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, ne
     || (sleeve.expandable ? 'none yet' : 'none (this vault can never trade)');
   return [
     `Funding wallet (sole payout wallet): ${wallet}`,
-    `Funding amount: ${sol(amount)} (${amount} lamports)`,
+    // The passkey signs the settings and the funding wallet; the amount is what the wallet itself signs.
+    `Funding amount (your wallet signs this, not the passkey): ${sol(amount)} (${amount} lamports)`,
     `Proof valid until: ${utcTime(expiresAt, now)} (Unix ${expiresAt})`,
     `Network: ${networks[s.network] ?? 'Local test network'} (genesis ${s.network})`,
     `Program: ${s.programId}`,
@@ -158,7 +158,17 @@ export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, ne
  * Verifies a WebAuthn assertion against the enrolled passkey slot in `setup`
  * and formats the `proof.json` object consumed by `agent-vault check-opening --proof`.
  */
-export async function buildWalletOpenProof({ setup: s, expiresAt, authenticatorData, clientDataJSON, signatureDer, origin, hostname }) {
+export async function buildWalletOpenProof({ setup: s, expiresAt, challenge, authenticatorData, clientDataJSON, signatureDer, origin, hostname }) {
+  // The program checks these again; checking here means a proof that cannot open the vault is never shown.
+  let client;
+  try {
+    client = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(clientDataJSON));
+  } catch {
+    throw new Error('The passkey returned unreadable client data.');
+  }
+  if (client?.type !== 'webauthn.get' || client.challenge !== V.base64urlEncode(challenge) || client.origin !== origin) {
+    throw new Error('The passkey signed something other than this wallet-opening proof.');
+  }
   const rpIdHash = V.rpIdHash(hostname);
   if (!V.equalBytes(authenticatorData.subarray(0, 32), rpIdHash)) {
     throw new Error('The passkey relying party does not match this page host.');

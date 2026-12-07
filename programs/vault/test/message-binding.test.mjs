@@ -22,8 +22,8 @@ test('message binding: a signature for one kind/payload/counter is refused as an
     [V.MESSAGE.exit, V.payloads.exit({ destination: dest }), (ap) => I.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval: ap })],
     [V.MESSAGE.lockDown, new Uint8Array(0), (ap) => I.exit({ programId: PROGRAM_ID, vault: ctx.vault, destination: dest, approval: ap })],
     [V.MESSAGE.exit, V.payloads.exit({ destination: dest }), withdraw],
-    [V.MESSAGE.confirmCreator, confirm, (ap) => I.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval: ap })],
-    [V.MESSAGE.confirmCreator, confirm, (ap) => I.exit({ programId: PROGRAM_ID, vault: ctx.vault, destination: dest, approval: ap })],
+    [V.MESSAGE.walletOpen, confirm, (ap) => I.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval: ap })],
+    [V.MESSAGE.walletOpen, confirm, (ap) => I.exit({ programId: PROGRAM_ID, vault: ctx.vault, destination: dest, approval: ap })],
     [V.MESSAGE.switchExit, V.payloads.exit({ destination: dest, current: dest }), (ap) => I.exit({ programId: PROGRAM_ID, vault: ctx.vault, destination: dest, approval: ap })],
     [V.MESSAGE.withdraw, V.payloads.withdraw({ mint: V.WSOL_MINT, amount: 1n, destination: dest, decimals: 9 }), (ap) => I.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval: ap })],
   ];

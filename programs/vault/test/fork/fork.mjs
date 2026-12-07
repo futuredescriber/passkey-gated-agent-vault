@@ -17,9 +17,9 @@
 // INCONCLUSIVE (the baseline failed on both attempts: nothing is known about
 // the vault). Results (no addresses) go to fork/results/<case>.json.
 //
-// Each case opens a vault from its first transfer, as a real one is (the
-// test helper opens it), confirms the creator, then trades in its one strict
-// wrapped-SOL sleeve, which lists the case's token.
+// Each case opens a vault with `wallet_open`, as a real one is (the funding
+// wallet and the passkey sign one transaction), then trades in its one
+// strict wrapped-SOL sleeve, which lists the case's token.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,8 +38,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8' }).trim();
 
 // Program id: the build's keypair. Set before the harness loads.
-process.env.VAULT_PROGRAM_ID = sh('solana-keygen', ['pubkey', path.join(prog, 'target/test-build/deploy/vault-keypair.json')]);
+process.env.VAULT_PROGRAM_ID = sh('solana-keygen', ['pubkey', path.join(prog, 'target/deploy/vault-keypair.json')]);
 const H = await import('../harness.mjs');
+const { walletProof } = await import('../wallet-opening.mjs');
 const { RpcEnv, keyFile, rpcCall } = await import('../rpc-env.mjs');
 const kit = await import('@solana/kit');
 const { V, PROGRAM_ID, act, propose, swapIxs } = H;
@@ -216,25 +217,22 @@ async function runCase(name) {
   try {
     const env = await RpcEnv.make(URL_LOCAL);
     for (const k of [executor, refundKey]) await env.fund(k.address, 20_000_000_000n);
-    // The creator's first transfer, the helper's opening and the passkey's confirmation.
+    // Direct wallet opening with the funding wallet and passkey.
     const ctx = await H.newSetup(env, setupOpts(c));
     assertOk(ctx.vault === setupFor(c).vault, 'the vault the routes were fetched for');
     const deposit = c.amount * 4n + 200_000_000n;
-    await env.ok([H.systemTransfer(ctx.creator.address, ctx.intake, deposit)], [ctx.creator]);
-    const opened = await H.sendOpen(ctx);
-    step({ name: 'open (the test helper)', ...opened, note: `${deposit} lamports sent first` });
-    if (!opened.ok) throw new Error(`open failed: ${opened.err}`);
-    await env.ok(act.confirmCreator(ctx));
+    const openIxs = walletProof(ctx, { amount: deposit });
+    const opened = await env.send(openIxs, [ctx.creator], { feePayer: ctx.creator });
+    if (c.refused) {
+      step({ name: 'wallet_open of a token with refused extensions', ok: opened.code === V.ERROR_CODE.RefusedToken, err: opened.err, note: `vault error ${opened.code} (RefusedToken = ${V.ERROR_CODE.RefusedToken})` });
+      result.status = opened.code === V.ERROR_CODE.RefusedToken ? 'PASS' : 'FAIL';
+      return result;
+    }
+    step({ name: 'wallet_open', ...opened, note: `${deposit} lamports` });
+    if (!opened.ok) throw new Error(`wallet_open failed: ${opened.err}`);
     const vault = ctx.vault;
     const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
     const s = ctx.sleeve;
-    if (c.refused) {
-      // The route may exist on Jupiter; the vault refuses the token before any swap.
-      const rec = await env.send([propose(ctx, { sleeve: c.sleeve, inputMint: c.reserve, outputMint: c.token, amount: c.amount, minOut: 1n })], [executor]);
-      step({ name: 'record buy of a token with refused extensions', ok: rec.code === V.ERROR_CODE.RefusedToken, err: rec.err, note: `vault error ${rec.code} (RefusedToken = ${V.ERROR_CODE.RefusedToken})` });
-      result.status = rec.code === V.ERROR_CODE.RefusedToken ? 'PASS' : 'FAIL';
-      return result;
-    }
     // Accounts the route needs: the sleeve's token account and the executor's.
     await env.ata(s, c.token, tp);
     await env.ata(executor.address, c.reserve);

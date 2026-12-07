@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  Env, PROGRAM_ID, V, act, confirmedVault, ext, fundSleeve, openedVault, systemTransfer, tokenTransferChecked,
+  Env, PROGRAM_ID, V, act, confirmedVault, ext, fundSleeve, systemTransfer, tokenTransferChecked,
 } from './harness.mjs';
 
 const I = V.instructions;
@@ -178,9 +178,12 @@ test('sweep_stray unwraps wrapped SOL straight to the source wallet (both addres
   }
 });
 
-test('sweep_stray before the creator is confirmed is refused, and the tokens stay', async () => {
+test('sweep_stray refuses an unconfirmed vault state even if planted in account data', async () => {
   const env = await Env.create();
-  const ctx = await openedVault(env);
+  const ctx = await confirmedVault(env);
+  const data = Uint8Array.from(env.account(ctx.vault).data);
+  data[V.OFFSETS.vault.creatorConfirmed] = 0;
+  env.setAccount(ctx.vault, { data, owner: PROGRAM_ID, lamports: env.lamports(ctx.vault) });
   const mint = await env.createMint();
   await env.ata(ctx.creator.address, mint);
   await env.ata(ctx.creator.address, V.WSOL_MINT);
@@ -196,10 +199,6 @@ test('sweep_stray before the creator is confirmed is refused, and the tokens sta
     }
   }
   assert.deepEqual(snapshot(env, watched), before);
-  // Once confirmed, the same calls work.
-  await env.ok(act.confirmCreator(ctx));
-  for (const authority of AUTHORITIES) for (const [account, m] of accounts[authority]) await env.ok([strayIx(ctx, { authority, account, mint: m })]);
-  assert.equal(env.balance(V.associatedTokenAddress(ctx.creator.address, mint)), 100n);
 });
 
 test('sweep_stray still works after close_to_source and after a lock down', async () => {

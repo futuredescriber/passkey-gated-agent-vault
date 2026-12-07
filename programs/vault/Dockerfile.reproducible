@@ -3,8 +3,8 @@
 # Reproducible Solana SBF build container for programs/vault.
 #
 # Pins the OS base, Rust toolchain, Agave CLI, and Solana platform-tools
-# versions, normalizes build paths and timestamps, locks dependencies via
-# Cargo.lock (--locked), and never enables `--features test-keys`.
+# versions, normalizes build paths and timestamps, and locks dependencies via
+# Cargo.lock (--locked).
 #
 # Build with scripts/reproducible-build.sh (forces --platform linux/amd64 and
 # records the built image digest). For a public release, pin the base image
@@ -15,8 +15,6 @@ FROM debian:bookworm-slim AS builder
 ARG RUST_VERSION=1.100.1
 ARG AGAVE_VERSION=4.4.2
 ARG PLATFORM_TOOLS_VERSION=v1.57
-ARG AGENT_VAULT_HELPER
-ARG AGENT_VAULT_CYCLES_RECIPIENT
 
 ENV DEBIAN_FRONTEND=noninteractive \
     TZ=UTC \
@@ -60,17 +58,10 @@ COPY programs/vault/Cargo.toml programs/vault/Cargo.lock ./
 COPY programs/vault/src ./src
 
 # Build the deployable SBF binary.
-# - Fails if AGENT_VAULT_HELPER or AGENT_VAULT_CYCLES_RECIPIENT is unset/empty.
-# - Never enables --features test-keys (limits.rs rejects public TEST keys at
-#   compile time without that feature).
 # - Uses --locked so Cargo.lock is strictly honored.
 # - Does not strip or modify the output of cargo-build-sbf.
 RUN set -eu; \
-    test -n "${AGENT_VAULT_HELPER:-}" || { echo "Error: AGENT_VAULT_HELPER build-arg is required" >&2; exit 1; }; \
-    test -n "${AGENT_VAULT_CYCLES_RECIPIENT:-}" || { echo "Error: AGENT_VAULT_CYCLES_RECIPIENT build-arg is required" >&2; exit 1; }; \
     mkdir -p /out; \
-    AGENT_VAULT_HELPER="${AGENT_VAULT_HELPER}" \
-    AGENT_VAULT_CYCLES_RECIPIENT="${AGENT_VAULT_CYCLES_RECIPIENT}" \
     cargo-build-sbf \
       --manifest-path /work/programs/vault/Cargo.toml \
       --sbf-out-dir /out \

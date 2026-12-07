@@ -1,8 +1,8 @@
 // The approval page: what an owner uses day to day. Reads a vault from
 // Solana, shows in words exactly what a passkey would sign, collects the
 // signature and submits it. The vault program checks everything again; this
-// page is only a screen and a messenger. Setup (enrolment, and turning on a
-// vault that its first transfer opened) is a separate page. Vaults of the
+// page is only a screen and a messenger. Setup (enrolment, wallet-opening
+// proofs, and checking an opened vault) is a separate page. Vaults of the
 // older type, and links to their actions, are refused (ui.js, core.js).
 
 import * as V from './vault-client/index.js';
@@ -23,7 +23,7 @@ const reserveAmt = (units, mint) => (TOKENS[mint] ? amountOf(units, TOKENS[mint]
 /** A vault can pay only its source wallet, and only the owner knows whether that is theirs. */
 const withSourceWarning = (d) => ({ ...d, warnings: [...d.warnings, T.NOT_YOURS] });
 
-const INACTIVE = 'INACTIVE: it is not on yet. To turn it on, use the setup page (your kit has the link). It shows the wallet that signed the qualifying deposit, and asks if it is the one you sent from. Send nothing until it is on.';
+const INACTIVE = 'INACTIVE: this vault is not confirmed on Solana and cannot be used.';
 
 /** A vault to act on: none until it is on, and none once it is closed. */
 async function loadForAction(rpc, address) {

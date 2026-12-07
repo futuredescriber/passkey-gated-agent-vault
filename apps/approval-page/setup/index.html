@@ -23,7 +23,7 @@
 </section>
 
 <section id="start" hidden>
-  <p>This page creates passkeys, signs wallet-opening proofs, and checks and turns on a vault once it is open (your kit has the link). Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
+  <p>This page creates passkeys, signs wallet-opening proofs, and checks a vault once it is open (your kit has the link). Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
   <p><a class="button" href="#do=enrol">Create a passkey on this page</a></p>
   <p><a class="button" href="#do=wallet-open">Sign a wallet-opening proof</a></p>
 </section>
@@ -40,33 +40,16 @@
     <p id="enrol-code" class="addr code"></p>
     <button id="enrol-copy" type="button">Copy the code</button>
     <p id="enrol-key" class="small"></p>
-    <h2>Check your first deposit on this phone</h2>
-    <p>Keep this tab open while the Kit creates your setup. Use your phone’s scanner to copy the settings QR as text, or paste the settings code directly.</p>
-    <label for="fund-settings">Kit settings code</label>
-    <textarea id="fund-settings" maxlength="4096" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
-    <button id="fund-read" type="button">Check settings</button>
-    <p id="fund-message" role="status"></p>
-    <div id="fund-review" hidden>
-      <div class="outside"><pre id="fund-values" class="addr"></pre></div>
-      <p>Compare the agent and refund addresses with your own records and review the limits. This phone matched your passkey and derived the address offline. It cannot tell who produced the code or whether a deposit is pending. Continue only if the Kit just completed its pre-deposit checks for this setup and you have sent nothing.</p>
-      <button id="fund-show" type="button">I reviewed the settings and have sent nothing. Show deposit address</button>
-    </div>
-    <div id="fund-payment" hidden>
-      <p>Select the matching test network in your wallet before paying. The address alone does not select the network or amount.</p>
-      <p id="fund-network" class="addr"></p>
-      <p>Send 0.06 test SOL once from your own backed-up wallet. This wallet becomes the permanent payout address when you confirm it. Compare the full recipient in the signing wallet with this address. If anyone sends first, your deposit can be stranded. After sending, wait for confirmation before adding funds.</p>
-      <canvas id="fund-qr" aria-label="First deposit address QR"></canvas>
-      <p id="fund-address" class="addr"></p>
-      <button id="fund-copy" type="button">Copy deposit address</button>
-      <p id="fund-copy-status" role="status"></p>
-    </div>
+    <h2>Next: open your vault from your wallet</h2>
+    <p>Run <code>agent-vault setup</code> with the enrolment code above to get your <code>vault-settings-v2</code> invitation settings, then sign a wallet-opening proof on this page.</p>
+    <p><a class="button" href="#do=wallet-open">Sign a wallet-opening proof</a></p>
   </div>
 </section>
 
 <section id="wallet-open" hidden>
   <h2>Sign a wallet-opening proof</h2>
-  <p>This page signs a passkey proof (message kind 14) for a wallet-mode setup. It does not connect to any wallet or send anything to Solana. Give the resulting <code>proof.json</code> to <code>agent-vault check-opening --proof FILE</code>.</p>
-  <label for="wo-settings">Wallet-mode settings code (<code>vault-settings-v1…</code>)</label>
+  <p>This page signs a passkey proof (message kind 14) for a direct wallet-opening setup. It does not connect to any wallet or send anything to Solana. Give the resulting <code>proof.json</code> to <code>agent-vault check-opening --proof FILE</code>.</p>
+  <label for="wo-settings">Vault settings code (<code>vault-settings-v2…</code>)</label>
   <textarea id="wo-settings" rows="3" maxlength="4096" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
   <label for="wo-wallet">Funding wallet public address (becomes the sole payout wallet)</label>
   <input id="wo-wallet" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -93,32 +76,6 @@
     <button id="wo-download" type="button">Download proof.json</button>
     <p id="wo-copy-status" role="status"></p>
   </div>
-</section>
-
-<section id="action" hidden>
-  <p id="banner" class="banner"></p>
-  <p id="sentence" class="sentence"></p>
-  <p id="consequence" class="consequence" hidden></p>
-  <p id="price" hidden></p>
-  <ol id="config" class="config" hidden></ol>
-  <div id="choose" hidden></div>
-  <ul id="warnings" class="warnings" hidden></ul>
-  <p class="small">A <span class="label">dotted underline</span> marks a name from this page's own list or a value read from Solana: it is not part of what you sign.</p>
-  <h2>Read from Solana now (not part of what you sign)</h2>
-  <ul id="facts" class="facts"></ul>
-  <details>
-    <summary>Also part of what you sign</summary>
-    <dl id="signed"></dl>
-  </details>
-  <h2>Fee</h2>
-  <div id="fee"></div>
-  <div id="step2" hidden>
-    <label for="confirm">To continue, type <strong id="word"></strong> below.</label>
-    <input id="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false">
-  </div>
-  <button id="go" type="button" disabled>Turn on your vault</button>
-  <p id="status" role="status"></p>
-  <div id="after"></div>
 </section>
 
 <section id="endpoint" hidden>

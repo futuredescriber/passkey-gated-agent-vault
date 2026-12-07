@@ -22,8 +22,7 @@ Usage: scripts/verify-program-build.sh --manifest <FILE> (--artifact <VAULT_SO> 
 Required:
   --manifest <FILE>        Path to a release manifest JSON file
   --artifact <VAULT_SO>    Path to a locally built vault.so to compare against the manifest
-  --build                  Run scripts/reproducible-build.sh using the manifest's helper and
-                           cyclesRecipient, then compare the resulting vault.so
+  --build                  Run scripts/reproducible-build.sh, then compare the resulting vault.so
 
 Options:
   --fingerprint <HEX>      Verify the manifest's canonical SHA-256 fingerprint before reading it
@@ -127,7 +126,7 @@ if (expectedFp && actualFp !== expectedFp) {
   console.error(`Manifest fingerprint mismatch: expected ${expectedFp}, found ${actualFp}`);
   process.exit(1);
 }
-for (const key of ["programId", "programHash", "programLength", "helper", "cyclesRecipient"]) {
+for (const key of ["programId", "programHash", "programLength"]) {
   if (manifest[key] === undefined || manifest[key] === null || manifest[key] === "") {
     console.error(`Manifest is missing required field: ${key}`);
     process.exit(1);
@@ -136,18 +135,29 @@ for (const key of ["programId", "programHash", "programLength", "helper", "cycle
 const digest = manifest.buildContainer && typeof manifest.buildContainer === "object"
   ? (manifest.buildContainer.digest || "")
   : "";
+// Strict formats, so nothing in the manifest can shift the tab-separated fields read below.
+const formats = [
+  ["programId", typeof manifest.programId === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(manifest.programId)],
+  ["programHash", typeof manifest.programHash === "string" && /^[0-9a-f]{64}$/.test(manifest.programHash)],
+  ["programLength", Number.isSafeInteger(manifest.programLength) && manifest.programLength > 0],
+  ["buildContainer.digest", digest === "" || /^sha256:[0-9a-f]{64}$/.test(digest)],
+];
+for (const [key, ok] of formats) {
+  if (!ok) {
+    console.error(`Manifest field has an unexpected format: ${key}`);
+    process.exit(1);
+  }
+}
 console.log([
   actualFp,
   manifest.programId,
   manifest.programHash,
   String(manifest.programLength),
-  manifest.helper,
-  manifest.cyclesRecipient,
   digest,
 ].join("\t"));
 ' "$ROOT" "$MANIFEST" "$FINGERPRINT")
 
-IFS=$'\t' read -r ACTUAL_FP PROGRAM_ID EXPECTED_HASH EXPECTED_LEN HELPER CYCLES_RECIPIENT EXPECTED_IMAGE_DIGEST <<< "$MANIFEST_INFO"
+IFS=$'\t' read -r ACTUAL_FP PROGRAM_ID EXPECTED_HASH EXPECTED_LEN EXPECTED_IMAGE_DIGEST <<< "$MANIFEST_INFO"
 
 echo "Manifest fingerprint: $ACTUAL_FP"
 echo "Expected programHash: $EXPECTED_HASH ($EXPECTED_LEN bytes)"
@@ -155,8 +165,6 @@ echo "Expected programHash: $EXPECTED_HASH ($EXPECTED_LEN bytes)"
 if [ "$DO_BUILD" -eq 1 ]; then
   BUILD_OUT="${OUT_DIR:-$ROOT/programs/vault/target/reproducible}"
   BUILD_ARGS=(
-    --helper "$HELPER"
-    --cycles-recipient "$CYCLES_RECIPIENT"
     --out-dir "$BUILD_OUT"
   )
   if [ "${#EXTRA_BUILD_ARGS[@]}" -gt 0 ]; then

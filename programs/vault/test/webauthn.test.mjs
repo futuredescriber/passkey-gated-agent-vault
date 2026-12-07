@@ -7,8 +7,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
-  GENESIS, Env, ORIGIN, ORIGIN_2, PROGRAM_ID, V, act, confirmedVault, newPasskey, openedVault, passkeyAction, passkeyEntry, propose, webauthnAssert,
+  GENESIS, Env, ORIGIN, ORIGIN_2, PROGRAM_ID, V, act, confirmedVault, newPasskey, newSetup, passkeyAction, passkeyEntry, propose, webauthnAssert,
 } from './harness.mjs';
+import { lookupTable, sendWalletOpen } from './wallet-opening.mjs';
 
 const I = V.instructions;
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/webauthn-chromium.json', import.meta.url)));
@@ -24,8 +25,8 @@ function coseKey(authData) {
 const approveWith = (ctx, assertion, o = {}) => act.approve(ctx, { assertion, ...o });
 
 // ---------------------------------------------------------------- on opened vaults
-// The same passkey checks on a vault made by `open`: one passkey, enrolled by
-// `confirm_creator`, and a proposal to approve.
+// The same passkey checks on a vault opened directly via `wallet_open`: one
+// passkey enrolled at opening, and a proposal to approve.
 
 async function openWithProposal() {
   const env = await Env.create();
@@ -40,22 +41,23 @@ test('[P2][INV7] real Chromium assertions pass the real precompile and every che
     const env = await Env.create();
     const chromeKey = V.compressP256(coseKey(V.hexDecode(set.registrationAuthenticatorData)));
     // The Chromium authenticator's key is the setup's passkey, for the page the fixture came from;
-    // its real assertion is presented as the creator's confirmation.
+    // its real assertion is presented to `wallet_open`.
     const chrome = { pubkey: chromeKey, origin: fixtures.origin, rpIdHash: V.rpIdHash(fixtures.rpId) };
-    const ctx = await openedVault(env, { passkey: chrome });
+    const ctx = await newSetup(env, { passkey: chrome });
     const cdj = V.utf8(set.clientDataJSON);
     const precompile = V.assertionInstruction({ publicKey: chromeKey, authenticatorData: V.hexDecode(set.authenticatorData), clientDataJSON: cdj, signatureDer: V.hexDecode(set.signatureDer) });
-    const ix = I.confirmCreator({ programId: PROGRAM_ID, vault: ctx.vault, passkey: chrome, approval: { expiresAt: env.now() + 60, clientDataJSON: cdj } });
+    const ix = I.walletOpen({ programId: PROGRAM_ID, wallet: ctx.creator.address, setup: ctx.setup, amount: V.X, passkey: chrome, approval: { expiresAt: env.now() + 60, clientDataJSON: cdj } }, { check: false });
+    const tables = await lookupTable(env, [ix]);
     // The precompile verified Chromium's real signature; the program accepted the key,
     // rpIdHash, flags and clientDataJSON hash; the only mismatch is the challenge.
-    await env.fails([precompile, ix], [], 'ClientDataRejected');
+    await env.fails([precompile, ix], [], 'ClientDataRejected', { feePayer: ctx.creator, tables });
     // A real signature with one bit flipped fails in the precompile itself (instruction 0).
     const bad = { ...precompile, data: Uint8Array.from(precompile.data) };
     bad.data[49 + 10] ^= 1;
-    const r = await env.send([bad, ix]);
+    const r = await env.send([bad, ix], [], { feePayer: ctx.creator, tables });
     assert.match(r.err, /index: 0/, 'the precompile instruction fails');
     assert.equal(r.code, 2, 'secp256r1 precompile: invalid signature');
-    assert.equal(env.vault(ctx.vault).creatorConfirmed, false);
+    assert.equal(env.account(ctx.vault), null);
   }
 });
 
@@ -190,7 +192,8 @@ test('[LOCK-5] a browser that omits crossOrigin (older WebKit) can still approve
   await env.ata(ctx.creator.address, V.WSOL_MINT);
   await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 10n, assertion: { tail: '}' } }));
   await env.ok(act.exit(ctx, { assertion: { tail: '}' } }));
-  // And confirm the creator in the first place.
-  const fresh = await openedVault(env);
-  await env.ok(act.confirmCreator(fresh, { assertion: { tail: '}' } }));
+  // And open a fresh vault directly in the first place.
+  const fresh = await newSetup(env);
+  const r = await sendWalletOpen(fresh, { tail: '}' });
+  assert.equal(r.err, null, r.logs.join('\n'));
 });

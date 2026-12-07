@@ -18,7 +18,7 @@ import { Env, V, approvedSwap, confirmedVault, fundSleeve, propose, swapIxs } fr
 const ex = (m) => [[m.ctx.executor], { feePayer: m.ctx.executor }];
 
 // ---------------------------------------------------------------- on opened vaults
-// The same rule in a vault made by `open`: wrapped SOL is the reserve (0.1 SOL
+// The same rule in a vault made by `wallet_open`: wrapped SOL is the reserve (0.1 SOL
 // per trade, 0.5 SOL per 24 hours), and the meme token is listed.
 
 async function openMarket(amount) {

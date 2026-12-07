@@ -15,7 +15,7 @@ const sweepIx = (ctx, sleeve, account, mint, tokenProgram = V.TOKEN_PROGRAM, clo
   I.sweep({ programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: sleeve, account, mint, tokenProgram, destination: ctx.env.vault(ctx.vault).exitDestination ?? ctx.destination.address, close });
 
 // ---------------------------------------------------------------- on opened vaults
-// The same ways out of a vault made by `open`: one sleeve (0), and the
+// The same ways out of a vault made by `wallet_open`: one sleeve (0), and the
 // creator as its only destination (`ctx.destination`).
 
 test('[P1] withdraw: treasury to an enrolled destination\'s associated account, passkey only, single use (opened vault)', async () => {

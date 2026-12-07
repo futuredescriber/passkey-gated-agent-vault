@@ -24,14 +24,15 @@ const keyFile = path.join(tempDir(), 'key.json');
 fs.writeFileSync(keyFile, made.text, { mode: 0o600 });
 const key = readKeyFile(keyFile);
 const setup = readSetup({
-  programId: address('program'), helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
-  bytes: buildSetup({ network: address('a local network'), agent: KEYS.agent, refundKey: key.address, helper: KEYS.helper, cyclesRecipient: KEYS.recipient, passkeyCode: CODE, tokens: [LISTED] }),
+  programId: address('program'),
+  bytes: buildSetup({ network: address('a local network'), agent: KEYS.agent, refundKey: key.address, passkeyCode: CODE, tokens: [LISTED] }),
 });
 const chainWith = (options) => new FakeChain(setup, options);
+const withSig = (chain, s = setup) => ({ ...s, openSignature: chain.openSignature });
 /** Runs `closeVault`. Every transfer in it must go to the source wallet (the fake program also checks). */
 async function close(chain, more = {}) {
   const notes = [];
-  const result = await closeVault({ rpc: chain.rpc, setup, key }, { pollMs: 1, notes, ...more });
+  const result = await closeVault({ rpc: chain.rpc, setup: withSig(chain), key }, { pollMs: 1, notes, ...more });
   assert.equal(result.destination, SOURCE);
   assert.deepEqual(Object.keys(result), ['destination', 'closed', 'swept', 'left']);
   return { ...result, notes };
@@ -51,9 +52,9 @@ function full(options) {
 
 test('close reads appended mints even if the RPC account listing omits one', async () => {
   const s = readSetup({
-    programId: setup.programId, helper: setup.helper, cyclesRecipient: setup.cyclesRecipient,
-    bytes: buildSetup({ network: setup.network, agent: KEYS.agent, refundKey: key.address, helper: KEYS.helper,
-      cyclesRecipient: KEYS.recipient, passkeyCode: CODE, tokens: [LISTED], expandable: true }),
+    programId: setup.programId,
+    bytes: buildSetup({ network: setup.network, agent: KEYS.agent, refundKey: key.address,
+      passkeyCode: CODE, tokens: [LISTED], expandable: true }),
   });
   const chain = new FakeChain(s);
   const data = chain.accounts.get(s.vault).data;
@@ -62,7 +63,7 @@ test('close reads appended mints even if the RPC account listing omits one', asy
   data.set(V.addressBytes(JUNK), offset + V.OFFSETS.sleeve.tokens + 32);
   chain.token(JUNK, 7n);
   chain.getTokenAccountsByOwner = () => ({ context: { slot: chain.slot }, value: [] });
-  const result = await closeVault({ rpc: chain.rpc, setup: s, key }, { pollMs: 1 });
+  const result = await closeVault({ rpc: chain.rpc, setup: withSig(chain, s), key }, { pollMs: 1 });
   assert.deepEqual(result.left, []);
   assert.ok(chain.sent.includes(`sweep ${ata(s.sleeve, JUNK)} close`));
 });
@@ -88,18 +89,19 @@ test('close moves SOL, wrapped SOL and both kinds of token, in order, and only t
   assert.equal(chain.lamports(key.address), payer - fees - rent(165) - rent(170));
   assert.equal([...chain.accounts.values()].reduce((n, a) => n + a.lamports, 0n), total - fees);
   assert.equal(chain.lamports(setup.vault), rent(V.VAULT_LEN), 'the vault keeps only its rent');
-  for (const method of ['getSignaturesForAddress', 'getTransaction', 'getBlock']) assert.equal(chain.count(method), 0);
+  for (const method of ['getSignaturesForAddress', 'getBlock']) assert.equal(chain.count(method), 0);
   // Each transaction is for one account.
   assert.deepEqual(chain.tried.map((t) => t.steps.filter((x) => !x.startsWith('create')).length), Array(7).fill(1));
 });
 
-test('flooded history does not block either command: the vault is read without any', async () => {
-  for (const [options, confirmed, exiting] of [[{}, true, false], [{ closed: true }, true, true], [{ confirmed: false }, false, false]]) {
+test('flooded history does not block either command: the vault is read without scanning address history', async () => {
+  for (const [options, confirmed, exiting] of [[{}, true, false], [{ closed: true }, true, true]]) {
     const chain = chainWith(options);
-    const r = await readStrictVault(chain.rpc, setup);
+    const r = await readStrictVault(chain.rpc, withSig(chain));
     assert.deepEqual([r.confirmed, r.exiting, r.vault.creatorWallet], [confirmed, exiting, SOURCE]);
-    assert.deepEqual(chain.calls.map(([m]) => m), ['getGenesisHash', 'getMultipleAccounts']);
-    assert.deepEqual(chain.calls[1][1], [[setup.vault], { commitment: 'finalized', encoding: 'base64' }]);
+    assert.equal(chain.count('getSignaturesForAddress'), 0);
+    assert.equal(chain.count('getBlock'), 0);
+    assert.equal(chain.count('getTransaction'), 1);
   }
 });
 
@@ -107,7 +109,7 @@ test('a vault that is not open, not confirmed, changed or on another network: no
   const cases = {
     'not open': [(c) => c.accounts.delete(setup.vault), /not open/],
     'only lamports': [(c) => c.accounts.set(setup.vault, { owner: V.SYSTEM_PROGRAM, lamports: 1n, data: new Uint8Array(0) }), /not open/],
-    'not confirmed': [(c) => (c.accounts = chainWith({ confirmed: false }).accounts), /not confirmed/],
+    'not confirmed': [(c) => (c.accounts = chainWith({ confirmed: false }).accounts), /does not match/],
     'of another program': [(c) => (c.accounts.get(setup.vault).owner = address('other')), /does not belong to the vault program/],
     changed: [(c) => (c.accounts.get(setup.vault).data[V.OFFSETS.vault.proposer] ^= 1), /does not match/],
     'with another exit destination': [(c) => {
@@ -131,7 +133,7 @@ test('bad refund keys send nothing', async () => {
   fs.writeFileSync(other, newKey().text, { mode: 0o600 });
   for (const closed of [false, true]) {
     const chain = full({ closed });
-    await assert.rejects(closeVault({ rpc: chain.rpc, setup, key: readKeyFile(other) }, { pollMs: 1 }), new RegExp(`not this setup's refund key.*${key.address}`));
+    await assert.rejects(closeVault({ rpc: chain.rpc, setup: withSig(chain), key: readKeyFile(other) }, { pollMs: 1 }), new RegExp(`not this setup's refund key.*${key.address}`));
     assert.equal(chain.count('sendTransaction'), 0);
   }
   // Nothing, less than a fee, and a balance that would be too small to keep.
@@ -619,7 +621,7 @@ test('the last check never uses a list that is older than its other reads: SOL t
 });
 
 const READS = ['getMultipleAccounts', 'getTokenAccountsByOwner'];
-const isVaultRead = (m, p) => m === 'getMultipleAccounts' && p[0].join() === setup.vault;
+const isVaultRead = (m, p) => m === 'getMultipleAccounts' && (p[0].join() === setup.vault || p[0].join() === [setup.vault, setup.deposit].join());
 /** It must stop at the minimum slot, with a plain error if nothing was sent. Run again with current reads, it moves the money. */
 async function stopsThenFinishes(chain, { sent, still, swept }) {
   const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
@@ -808,7 +810,7 @@ for (const method of READS) {
 }
 
 test('the destination never changes while close runs, whatever the RPC says', async () => {
-  for (const count of [2, 3, 5]) {
+  for (const count of [1, 2, 4]) {
     const chain = full();
     let reads = 0;
     chain.override = async (m, p, next) => {

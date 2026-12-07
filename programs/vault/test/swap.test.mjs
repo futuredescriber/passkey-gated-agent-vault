@@ -14,7 +14,7 @@ const buy = (m, fields = {}) => approvedSwap(m.ctx, { inputMint: V.USDC_MINT, ou
 const asExecutor = (m) => [[m.ctx.executor], { feePayer: m.ctx.executor }];
 
 // ---------------------------------------------------------------- on opened vaults
-// The same rules on a vault made by `open`: one strict wrapped-SOL sleeve, the
+// The same rules on a vault made by `wallet_open`: one strict wrapped-SOL sleeve, the
 // agent as proposer and executor. Wrapped-SOL swaps start with a sync.
 
 /** A strict wrapped-SOL sleeve with these caps and listed tokens. */

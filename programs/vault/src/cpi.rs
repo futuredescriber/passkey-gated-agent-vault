@@ -5,15 +5,16 @@
 //! associated-token-account program, and these instructions:
 //!
 //! - system `CreateAccount`, `Transfer`, `Allocate`, `Assign`: creating a
-//!   vault account (signed by the vault address), moving stray SOL out of a
-//!   sleeve address (signed by the sleeve), and every payment out of a
-//!   deposit address (signed by it);
+//!   vault account (signed by the vault address, paid by the opening wallet's
+//!   own signature), the opening wallet's payments in `wallet_open`, moving
+//!   stray SOL out of a sleeve address (signed by the sleeve), and every
+//!   payment out of a deposit address (signed by it, only in `sweep_in`);
 //! - token `TransferChecked`, `CloseAccount`, `SyncNative`, signed by a
 //!   sleeve address; and `TransferChecked`, `CloseAccount` signed by a
 //!   deposit address or a vault address, only in `sweep_stray`
-//!   (`ix/stray.rs`), which pays only the confirmed source wallet;
-//! - associated token `CreateIdempotent`, only in `open`, for sleeve 0's
-//!   wrapped-SOL account, signed by the deposit address that pays its rent.
+//!   (`ix/stray.rs`), which pays only the source (opening) wallet;
+//! - associated token `CreateIdempotent`, only in `wallet_open`, for sleeve
+//!   0's wrapped-SOL account, paid by the opening wallet's own signature.
 //!
 //! The program never calls any other program, never signs `Approve` or
 //! `SetAuthority`, and never passes a signature to anything but these.
@@ -186,11 +187,12 @@ pub fn transfer_sol(from: &AccountView, to: &AccountView, lamports: u64, signers
 }
 
 /// Associated token `CreateIdempotent` (1): creates a sleeve's wrapped-SOL
-/// account, with a deposit address paying what its rent still needs. SOL
-/// already at the address does not block it. An account that already exists
-/// is left as it is, so the caller must check it (`token::read_sleeve_account`).
+/// account, with `payer` paying what its rent still needs. SOL already at
+/// the address does not block it. An account that already exists is left as
+/// it is, so the caller must check it (`token::read_sleeve_account`).
+/// `signers` is empty when `payer` signed the transaction itself.
 pub fn create_wsol_account(
-    intake: &AccountView,
+    payer: &AccountView,
     wsol_account: &AccountView,
     sleeve: &AccountView,
     wsol_mint: &AccountView,
@@ -200,7 +202,7 @@ pub fn create_wsol_account(
 ) -> ProgramResult {
     let (system, token) = (Address::new_from_array(SYSTEM_PROGRAM), Address::new_from_array(TOKEN_PROGRAM));
     let accounts = [
-        InstructionAccount::writable_signer(intake.address()),
+        InstructionAccount::writable_signer(payer.address()),
         InstructionAccount::writable(wsol_account.address()),
         InstructionAccount::readonly(sleeve.address()),
         InstructionAccount::readonly(&WSOL_MINT),
@@ -210,7 +212,7 @@ pub fn create_wsol_account(
     let ix = InstructionView { program_id: &ATA_PROGRAM, data: &[1], accounts: &accounts };
     invoke_signed(
         &ix,
-        &[intake, wsol_account, sleeve, wsol_mint, system_program, token_program],
+        &[payer, wsol_account, sleeve, wsol_mint, system_program, token_program],
         signers,
     )
 }

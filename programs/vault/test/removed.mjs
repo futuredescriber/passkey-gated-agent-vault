@@ -16,15 +16,17 @@
 // | 18 | activate | 9 |
 // | 19 | recovery_lock_down | |
 // | 20 | recovery_cancel_change | |
+// | 21 | open | |
 // | 22 | refund | |
+// | 24 | confirm_creator | 11 |
 // | 25 | reject_creator | 12 |
 //
 // Proposal kind 2 (a move) was removed with `execute_move`.
 
 import { PROGRAM_ID, V, passkeyAction, passkeyEntry } from './harness.mjs';
 
-export const REMOVED_TAGS = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 22, 25];
-export const REMOVED_KINDS = [5, 7, 8, 9, 12];
+export const REMOVED_TAGS = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
+export const REMOVED_KINDS = [5, 7, 8, 9, 11, 12];
 export const REMOVED_PROPOSAL_KIND = 2;
 const SYSVAR = V.INSTRUCTIONS_SYSVAR;
 const CHANGE_DATA_LEN = 162;
@@ -90,9 +92,28 @@ export const OLD = {
   recoveryLockDown: ({ recovery, vault }) => ix([meta(recovery, true), meta(vault, false, true)], 19),
   /** 20: recovery (signer), vault | change id (u64). */
   recoveryCancelChange: ({ recovery, vault, id }) => ix([meta(recovery, true), meta(vault, false, true)], 20, V.u64(id)),
+  /** 21: removed helper-assisted `open`. */
+  open: (ctx, { helper = ctx.env.payer.address, cyclesRecipient = ctx.env.payer.address, creator = ctx.creator.address, helperRefund = 10_000n } = {}) =>
+    ix(
+      [
+        meta(helper, true, true), meta(ctx.vault, false, true), meta(ctx.intake, false, true), meta(ctx.sleeve),
+        meta(ctx.wsol, false, true), meta(V.WSOL_MINT), meta(ctx.agent.address, false, true),
+        meta(V.SYSTEM_PROGRAM), meta(V.TOKEN_PROGRAM), meta(V.ATA_PROGRAM), meta(cyclesRecipient, false, true),
+      ],
+      21, V.addressBytes(creator), V.u64(helperRefund), ctx.setup,
+    ),
   /** 22: `by` (signer, writable), deposit address, vault, system program | setup. */
   refund: (ctx, by = ctx.refundKey) =>
     ix([meta(by.address, true, true), meta(ctx.intake, false, true), meta(ctx.vault), meta(V.SYSTEM_PROGRAM)], 22, ctx.setup),
+  /** 24: removed `confirm_creator`, signed as kind 11. */
+  confirmCreator: (ctx, { creator, setupHash, passkey = ctx.passkeys[0], ...o } = {}) => {
+    const v = ctx.env.vault(ctx.vault);
+    const payload = V.payloads.creator({ setupHash: setupHash ?? v.configHash, creator: creator ?? v.creatorWallet ?? V.SYSTEM_PROGRAM });
+    return passkeyAction(ctx, {
+      kind: 11, payload, passkey,
+      build: (a) => ix([meta(ctx.vault, false, true), meta(SYSVAR)], 24, V.i64(a.expiresAt), V.instructions.passkeyWire(passkeyEntry(passkey)), a.clientDataJSON), ...o,
+    });
+  },
   /** 25: signed as kind 12, with confirm_creator's accounts and data. */
   rejectCreator: (ctx, o = {}) => {
     const v = ctx.env.vault(ctx.vault);
@@ -139,7 +160,9 @@ export function everyRemoved(ctx) {
     ['activate (18)', OLD.activate(ctx), []],
     ['recovery_lock_down (19)', [OLD.recoveryLockDown({ recovery: recovery.address, vault })], [recovery]],
     ['recovery_cancel_change (20)', [OLD.recoveryCancelChange({ recovery: recovery.address, vault, id: 1n })], [recovery]],
+    ['open (21)', [OLD.open(ctx)], []],
     ['refund (22)', [OLD.refund(ctx)], [recovery]],
+    ['confirm_creator (24)', OLD.confirmCreator(ctx), []],
     ['reject_creator (25)', OLD.rejectCreator(ctx), []],
   ];
 }

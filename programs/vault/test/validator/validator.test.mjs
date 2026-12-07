@@ -72,7 +72,7 @@ test('[validator] an opened vault: propose, approve with a passkey, swap, withdr
 test('[validator] wallet opening uses a warmed lookup table and funds the confirmed vault in one packet', async () => {
   const tokens = [];
   for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
-  const ctx = await H.newSetup(env, { openingMode: 'wallet', tokens, passkey: H.newPasskey(PAGE_ORIGIN) });
+  const ctx = await H.newSetup(env, { tokens, passkey: H.newPasskey(PAGE_ORIGIN) });
   const [precompile, opening] = walletProof(ctx, { assertion: chrome });
   const program = 'AddressLookupTab1e1111111111111111111111111';
   const addresses = opening.accounts.filter(a => !a.signer).map(a => a.address);
@@ -97,10 +97,10 @@ test('[validator] wallet opening uses a warmed lookup table and funds the confir
   const bytes = kit.getTransactionEncoder().encode(signed).length;
   const result = await env.submit(signed, bytes);
   assert.equal(result.err, null, result.logs.join('\n'));
-  assert.equal(bytes, 1107);
+  assert.equal(bytes, 1105);
   const v = env.vault(ctx.vault);
   assert.deepEqual([v.active, v.creatorConfirmed, v.destinations, v.sleeves[0].tokens], [true, true, [ctx.creator.address], tokens]);
-  assert.equal(env.balance(ctx.wsol), V.X - env.rent(V.VAULT_LEN) - env.rent(165) - ctx.agentFee - V.CYCLES_CONTRIBUTION);
+  assert.equal(env.balance(ctx.wsol), V.X - env.rent(V.VAULT_LEN) - env.rent(165) - ctx.agentFee);
   console.log(`  wallet_open (8 starters, v0): ${bytes} bytes, ${result.cu} CU`);
 });
 
@@ -117,17 +117,17 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const network = env.rpc('getGenesisHash');
   const tokens = [];
   for (let i = 0; i < 8; i++) tokens.push(await env.createMint());
-  const ctx = await H.newSetup(env, { openingMode: 'wallet', agent: { address: agent }, tokens, settings: { network: V.addressBytes(network) } });
+  const ctx = await H.newSetup(env, { agent: { address: agent }, tokens, settings: { network: V.addressBytes(network) } });
   const authority = (await keyFile(path.join(LOCAL, 'deployer.json'))).address;
   const pin = run('scripts/release-manifest.mjs', ['--local-validator', '--allow-dirty', '--out', file('release'), '--program-id', PROGRAM, '--network', network,
-    '--upgrade-authority', authority, '--helper', ctx.helper.address, '--cycles-recipient', H.RECIPIENT, '--origin', H.ORIGIN]);
+    '--upgrade-authority', authority, '--origin', H.ORIGIN]);
   const release = ['--manifest', file('release'), '--fingerprint', pin, '--rpc', RPC];
   assert.deepEqual(cli('verify-release', ...release).checks.map(c => c.status), Array(4).fill('passed'));
   const owner = ctx.passkeys[0];
   const passkeyCode = 'vault-passkey:' + V.base64urlEncode(V.concat(owner.pubkey, owner.rpIdHash, V.utf8(owner.origin)));
-  const made = cli('setup', '--opening-mode', 'wallet', '--unattended', '--copy', file('backup'),
-    '--network', network, '--rpc', RPC, '--program-id', PROGRAM, '--helper', ctx.helper.address,
-    '--cycles-recipient', H.RECIPIENT, '--agent-pubkey', agent, '--passkey-code', passkeyCode,
+  const made = cli('setup', '--unattended', '--copy', file('backup'),
+    '--network', network, '--rpc', RPC, '--program-id', PROGRAM,
+    '--agent-pubkey', agent, '--passkey-code', passkeyCode,
     ...tokens.flatMap(mint => ['--token', mint]));
   assert.equal(made.deposit, undefined);
   const invitation = { release: pin, settings: made.invitationSettings };
@@ -179,7 +179,7 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const saved = ['--setup', made.setupFile, '--rpc', RPC];
   assert.equal(cli('status', ...saved).state, 'waiting');
   const state = cli('status', ...saved, '--open-signature', sig);
-  assert.deepEqual([state.state, state.creator, state.depositSignature, state.openSignature], ['confirmed', wallet, null, sig]);
+  assert.deepEqual([state.state, state.creator, state.openSignature], ['confirmed', wallet, sig]);
   assert.equal(cli('status', ...saved).state, 'confirmed');
   await env.fund(report.settings.refundKey, 5_000_000n);
   for (let i = 0; i < 120 && env.rpc('getBalance', [report.settings.refundKey, { commitment: 'finalized' }]).value < 5_000_000; i++) await sleep(250);
@@ -199,41 +199,22 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   assert.match(shown.stdout, /shown only at your terminal/);
 });
 
-test('[validator] a first transfer, open with a durable nonce, confirm, a later deposit, a withdrawal and a close; a pre-funded setup is closed too', async () => {
+test('[validator] direct wallet opening, later deposit via sweep_in, withdrawal and close; a pre-funded setup is closed too', async () => {
   const I = V.instructions;
   const rent = { vault: env.rent(V.VAULT_LEN), token: env.rent(165) };
   const deposit = (ctx, amount, to = ctx.intake) => env.ok([H.systemTransfer(ctx.creator.address, to, amount)], [ctx.creator]);
-  const openWithNonce = async (ctx) => {
-    const nonce = await H.createNonce(env, ctx.helper);
-    await sleep(2000); // a nonce cannot be advanced in the block that made it
-    const helperBefore = env.lamports(ctx.helper.address);
-    const recipientBefore = env.lamports(H.RECIPIENT);
-    const r = await H.sendOpen(ctx, { nonce, helperRefund: V.HELPER_REFUND_CAP });
-    assert.equal(r.err, null, `${r.err}\n${r.logs.join('\n')}`);
-    assert.equal(env.lamports(ctx.helper.address) - helperBefore, V.HELPER_REFUND_CAP - 5_000n, 'the helper gets only its refund');
-    assert.equal(env.lamports(H.RECIPIENT) - recipientBefore, V.CYCLES_CONTRIBUTION);
-    assert.equal(env.lamports(ctx.agent.address), ctx.agentFee);
-    assert.equal(env.account(ctx.intake), null);
-    return r;
-  };
-
-  const tokens = [];
-  for (let i = 0; i < V.MAX_TOKENS_PER_SLEEVE; i++) tokens.push((await env.keypair(0)).address);
-  const ctx = await H.newSetup(env, { tokens });
-  await deposit(ctx, V.X);
-  const r = await openWithNonce(ctx);
-  const rest = V.X - rent.vault - rent.token - ctx.agentFee - V.HELPER_REFUND_CAP - V.CYCLES_CONTRIBUTION;
-  assert.equal(env.balance(ctx.wsol), rest);
-  console.log(`  open on the validator (8 tokens, durable nonce): ${r.bytes} bytes, ${r.cu} CU; vault rent ${rent.vault}, ${rest} left to wrap`);
   const close = (c, by) => I.closeToSource({ programId: PROGRAM, authority: by.address, vault: c.vault });
   const sweep = (c, destination) => I.sweep({ programId: PROGRAM, vault: c.vault, sleeveIndex: 0, account: c.wsol, mint: V.WSOL_MINT, destination });
-  assert.deepEqual(env.vault(ctx.vault).destinations, []);
-  // The removed start_recovery_exit (tag 9) is refused.
+
+  const ctx = await H.confirmedVault(env, { amount: V.X });
+  const rest = V.X - rent.vault - rent.token - ctx.agentFee;
+  assert.equal(env.balance(ctx.wsol), rest);
+  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.creator.address]);
+  // Removed instructions (start_recovery_exit tag 9, open tag 21, confirm_creator tag 24) are refused.
   const recoveryExit = OLD.startRecoveryExit({ recovery: ctx.refundKey.address, vault: ctx.vault, destination: ctx.creator.address });
   await env.fails([recoveryExit], [ctx.refundKey], 'InvalidInstruction');
-  for (const by of [ctx.creator, ctx.refundKey]) await env.fails([close(ctx, by)], [by], 'CreatorNotConfirmed');
-  await env.ok(act.confirmCreator(ctx));
-  assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.creator.address]);
+  await env.fails([OLD.open(ctx)], [], 'InvalidInstruction');
+  await env.fails(OLD.confirmCreator(ctx), [], 'InvalidInstruction');
   // Exactly MIN_HELLO, to the empty deposit address: it must be at least this
   // validator's minimum for an empty account, the highest one known.
   assert.equal(env.account(ctx.intake), null);
@@ -258,22 +239,21 @@ test('[validator] a first transfer, open with a durable nonce, confirm, a later 
   };
   await closeAndSweep(ctx, ctx.creator);
 
-  // SOL already at every address, then closed by the refund key.
+  // SOL already at every address, then opened directly and closed by the refund key.
   const pre = 5_000_000n;
   const prefunded = await H.newSetup(env);
   for (const to of [prefunded.vault, prefunded.wsol, prefunded.sleeve]) await deposit(prefunded, pre, to);
-  await deposit(prefunded, V.X);
-  await openWithNonce(prefunded);
-  const spent = rent.vault - pre + prefunded.agentFee + V.HELPER_REFUND_CAP + V.CYCLES_CONTRIBUTION;
+  const preIxs = walletProof(prefunded, { amount: V.X });
+  await env.ok(preIxs, [prefunded.creator], { feePayer: prefunded.creator });
+  const spent = rent.vault - pre + prefunded.agentFee;
   assert.equal(env.lamports(prefunded.wsol), pre + V.X - spent, 'the token account\'s rent was already there');
-  await env.ok(act.confirmCreator(prefunded));
   await closeAndSweep(prefunded, prefunded.refundKey);
 
-  // Below X it never opens, and nothing else can move the deposit.
+  // Below X it never opens.
   const small = await H.newSetup(env);
-  await deposit(small, V.X - 1n);
-  assert.equal((await H.sendOpen(small)).code, H.E.DepositTooSmall);
-  assert.equal(env.lamports(small.intake), V.X - 1n);
+  const smallIxs = walletProof(small, { amount: V.X - 1n, check: false });
+  await env.fails(smallIxs, [small.creator], 'DepositTooSmall', { feePayer: small.creator });
+  assert.equal(env.account(small.vault), null);
 });
 
 test('[P7] the client reads whether the program is final; it is not until the upgrade authority is removed', async () => {

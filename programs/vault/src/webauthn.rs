@@ -17,7 +17,7 @@ pub const SECP256R1_PROGRAM: [u8; 32] =
 /// into the precompile instruction itself (index 0xFFFF), public key at 16,
 /// signature at 49, message from 113 to the end.
 pub const PRECOMPILE_HEADER_LEN: usize = 16;
-pub const PUBKEY_OFFSET: usize = 16;
+pub const PUBKEY_OFFSET: usize = PRECOMPILE_HEADER_LEN;
 pub const SIGNATURE_OFFSET: usize = PUBKEY_OFFSET + 33;
 pub const MESSAGE_OFFSET: usize = SIGNATURE_OFFSET + 64;
 const THIS_INSTRUCTION: u16 = u16::MAX;

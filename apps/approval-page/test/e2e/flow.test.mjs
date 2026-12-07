@@ -44,15 +44,20 @@ test('enrol (setup page): two passkeys, each bound to its own page address', asy
   assert.match(await textOf(B.page, '#enrol'), /bound to this page address:\s+http:\/\/localhost:47812/);
 });
 
-test('the setup page can only make a passkey for the kit', async () => {
+test('the setup page enrols a passkey and signs wallet-opening proofs, and refuses older links', async () => {
   const page = A.page;
-  // The start screen offers a passkey and the approval page, and nothing to create or activate.
+  // The start screen offers enrolment, wallet-opening proofs and the approval page, and nothing to create or activate drafts.
   assert.equal(await open(page, `${ORIGIN_A}/setup/`), 'ready');
-  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['../', '#do=enrol']);
+  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['../', '#do=enrol', '#do=wallet-open']);
   for (const id of ['draft', 'draft-go', 'deposit', 'identify', 'activation']) assert.equal(await page.locator(`#${id}`).count(), 0, id);
   assert.doesNotMatch(await textOf(page, 'main'), /activate|draft|configuration/i);
-  // An older setup link (a draft to create, passkeys to activate) stops before it reads or signs anything.
-  for (const params of [{ do: 'setup', rpc: RPC, cfg: V.base64urlEncode(new Uint8Array(300)), fee: fee.b58, more: V.base64urlEncode(new Uint8Array(162)) }, { do: 'setup' }]) {
+  // Older setup and confirm links stop before reading or signing anything.
+  for (const params of [
+    { do: 'setup', rpc: RPC, cfg: V.base64urlEncode(new Uint8Array(300)), fee: fee.b58, more: V.base64urlEncode(new Uint8Array(162)) },
+    { do: 'setup' },
+    { do: 'confirm', setup: V.base64urlEncode(new Uint8Array(300)), openSig: '1'.repeat(64) },
+    { do: 'confirm' },
+  ]) {
     const before = A.requests.length;
     assert.equal(await open(page, `${ORIGIN_A}/setup/#${new URLSearchParams(params)}`), 'bad-link');
     assert.equal(await textOf(page, '#error-text'), OLDER);
@@ -130,7 +135,7 @@ test('withdraw: its own banner and consequence, the decimals signed, a typed sec
   assert.equal(await textOf(page, '#banner'), '⚠ WITHDRAW: NOT A TRADE');
   assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 0.005 SOL (5,000,000 base units at 9 decimals) from the treasury (sleeve 0) to wallet ${to}. Token: ${WSOL}.`);
   assert.equal(await textOf(page, '#consequence'), `This sends funds out of the vault at once, to wallet ${to}. Check that this wallet is yours.`);
-  assert.match(await textOf(page, '#warnings'), /If that is not the wallet you sent from, stop\. Take nothing out/);
+  assert.match(await textOf(page, '#warnings'), /If that is not your funding wallet, stop\. Take nothing out/);
   assert.match(await textOf(page, '#step2'), /This is not a trade approval\. To continue, type WITHDRAW below\./);
   await shot(page, 'withdraw');
   await page.fill('#confirm', 'WITHDRAWS');
@@ -185,13 +190,13 @@ test('exit with no link (manual mode: own endpoint and pasted fee key), then swe
   await shot(page, 'swept');
 });
 
-test('the pages are served byte for byte as in the repository, except the pinned genesis, helper and cycles recipient of config.js', async () => {
+test('the pages are served byte for byte as in the repository, except the pinned genesis of config.js', async () => {
   const { siteFiles, SITE, SETUP } = await import('../../scripts/page.mjs');
   for (const [prefix, dir] of [['', SITE], ['setup/', SETUP]]) {
     for (const f of siteFiles(dir)) {
       const got = Buffer.from(await (await fetch(`${ORIGIN_A}/${prefix}${f}`)).arrayBuffer());
       const repo = fs.readFileSync(path.join(dir, f));
-      if (f === 'config.js') assert.equal(got.toString().replace(/(PINNED_GENESIS|HELPER|CYCLES_RECIPIENT) = '[^']+'/g, "$1 = '11111111111111111111111111111111'"), repo.toString());
+      if (f === 'config.js') assert.equal(got.toString().replace(/PINNED_GENESIS = '[^']+'/g, "PINNED_GENESIS = '11111111111111111111111111111111'"), repo.toString());
       else assert.ok(got.equals(repo), `${prefix}${f}`);
     }
   }

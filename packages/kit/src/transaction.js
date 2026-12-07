@@ -1,4 +1,4 @@
-// Building, signing and following transactions. The kit and the helper both use this.
+// Building, signing and following transactions for the kit.
 
 import * as V from '../../vault-client/src/index.js';
 import { FINALIZED, isCount, plain } from './rpc.js';

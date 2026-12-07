@@ -1,45 +1,153 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import * as kit from '@solana/kit';
-import { Env, PROGRAM_ID, RECIPIENT, V, act, approvedSwap, ext, fundSleeve, newPasskey, newSetup,
-  openIx, passkeyAction, swapIxs, systemTransfer } from './harness.mjs';
-import { budget, chrome, PAGE_ORIGIN, lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
+import { Env, PROGRAM_ID, V, act, approvedSwap, ext, fundSleeve, newPasskey, newSetup,
+  passkeyAction, swapIxs, systemTransfer } from './harness.mjs';
+import { LIGHTHOUSE_PROGRAM, MEMO_V2_PROGRAM, PAGE_ORIGIN, budget, chrome, lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
+import { OLD } from './removed.mjs';
 import { decodeV0Message, encodeV0Message } from '../../../packages/kit/src/transaction.js';
 
 const I = V.instructions;
+const EVIL_SO = path.resolve(import.meta.dirname, 'evil/target/deploy/evil_relay.so');
 const price = { programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [],
   data: V.concat(V.u8(3), V.u64(0n)) };
+const memo = (text = 'vault-open') => ({ programAddress: MEMO_V2_PROGRAM, accounts: [], data: V.utf8(text) });
+// When evil_relay.so is loaded at LIGHTHOUSE_PROGRAM, passing [MEMO_V2_PROGRAM] with count=0
+// relays a zero-account memo CPI, standing in for a benign Lighthouse assertion instruction.
+const lighthouseNoop = {
+  programAddress: LIGHTHOUSE_PROGRAM,
+  accounts: [{ address: MEMO_V2_PROGRAM, signer: false, writable: false }],
+  data: V.concat(V.u8(0), V.utf8('ok')),
+};
 
-test('funded intake and vault addresses are exclusive to the committed opening path', async () => {
+test('wallet opening refuses legacy receipt-mode setup bytes and removed open/confirm tags', async () => {
   const env = await Env.create();
-  const salt = new Uint8Array(32).fill(17);
-  const receipt = await newSetup(env, { salt });
-  const wallet = await newSetup(env, { openingMode: 'wallet', salt, passkey: receipt.passkeys[0],
-    agent: receipt.agent, refundKey: receipt.refundKey });
-  assert.notEqual(wallet.intake, receipt.intake);
-  assert.notEqual(wallet.vault, receipt.vault);
-  for (const ctx of [receipt, wallet]) {
-    await env.ok([systemTransfer(ctx.creator.address, ctx.intake, V.X)], [ctx.creator]);
+  const ctx = await newSetup(env);
+  // Flip setup tail domain byte fee[7] from TAG_WALLET_OPEN (29) to 0 (historical receipt mode).
+  const legacySetup = ctx.setup.slice();
+  legacySetup[legacySetup.length - 33] = 0;
+  const [legacyVault] = V.setupVaultAddress(PROGRAM_ID, legacySetup);
+  const [legacyIntake] = V.intakeAddress(PROGRAM_ID, legacySetup);
+  const [legacySleeve] = V.sleeveAddress(PROGRAM_ID, legacyVault, 0);
+  const legacyCtx = { ...ctx, setup: legacySetup, vault: legacyVault, intake: legacyIntake, sleeve: legacySleeve,
+    wsol: V.associatedTokenAddress(legacySleeve, V.WSOL_MINT) };
+  await env.ok([systemTransfer(ctx.creator.address, legacyIntake, V.X)], [ctx.creator]);
+  const direct = walletProof(legacyCtx, { check: false });
+  await env.fails(direct, [], 'BadConfig', { feePayer: ctx.creator, tables: await lookupTable(env, direct) });
+  await env.fails([OLD.open(ctx)], [], 'InvalidInstruction');
+  assert.equal(env.account(legacyVault), null);
+  assert.equal(env.account(ctx.vault), null);
+  assert.equal((await sendWalletOpen(ctx)).err, null);
+  await env.fails(OLD.confirmCreator(ctx), [], 'InvalidInstruction');
+  assert.equal(env.vault(ctx.vault).creatorWallet, ctx.creator.address);
+});
+
+test('wallet opening accepts bracketed ComputeBudget, Lighthouse and Memo v2, and rejects splits, unknown siblings, secp256r1 metas and CPI', async () => {
+  const env = await Env.create();
+  env.svm.addProgramFromFile(kit.address(LIGHTHOUSE_PROGRAM), EVIL_SO);
+
+  // 1. Bracketed ComputeBudget + Lighthouse + Memo v2 before and after [secp256r1, wallet_open] succeeds.
+  {
+    const ctx = await newSetup(env);
+    const [precompile, opening] = walletProof(ctx);
+    const ixs = [price, lighthouseNoop, memo('before'), precompile, opening, lighthouseNoop, memo('after')];
+    const tables = await lookupTable(env, ixs);
+    await env.ok(ixs, [], { feePayer: ctx.creator, tables });
+    assert.equal(env.vault(ctx.vault).creatorWallet, ctx.creator.address);
   }
-  const direct = walletProof(receipt, { signer: wallet.creator, check: false });
-  await env.fails(direct, [], 'BadConfig', { feePayer: wallet.creator, tables: await lookupTable(env, direct) });
-  await env.fails([openIx(wallet, { creator: receipt.creator.address })], [], 'BadConfig', { feePayer: wallet.helper });
-  for (const ctx of [receipt, wallet]) {
-    assert.equal(env.lamports(ctx.intake), V.X);
+
+  // 2. Any instruction (even an allowlisted sibling) inserted between secp256r1 and wallet_open is rejected.
+  {
+    const ctx = await newSetup(env);
+    const [precompile, opening] = walletProof(ctx);
+    for (const [label, mid] of [['ComputeBudget', price], ['Lighthouse', lighthouseNoop], ['Memo v2', memo('split')]]) {
+      const ixs = [precompile, mid, opening];
+      const tables = await lookupTable(env, ixs);
+      await env.fails(ixs, [], 'BadPrecompile', { feePayer: ctx.creator, tables });
+      assert.equal(env.account(ctx.vault), null, label);
+    }
+  }
+
+  // 3. A secp256r1 instruction carrying account metas is rejected.
+  {
+    const ctx = await newSetup(env);
+    const [precompile, opening] = walletProof(ctx);
+    const preWithMeta = { ...precompile, accounts: [{ address: ctx.vault, signer: false, writable: false }] };
+    const ixs = [preWithMeta, opening];
+    const tables = await lookupTable(env, ixs);
+    await env.fails(ixs, [], 'BadPrecompile', { feePayer: ctx.creator, tables });
     assert.equal(env.account(ctx.vault), null);
   }
-  assert.equal((await sendWalletOpen(wallet)).err, null);
-  assert.equal(env.lamports(receipt.intake), V.X);
-  await env.ok([openIx(receipt)], [], { feePayer: receipt.helper });
-  assert.equal(env.vault(receipt.vault).creatorWallet, receipt.creator.address);
-  assert.equal(env.vault(wallet.vault).creatorWallet, wallet.creator.address);
+
+  // 4. An arbitrary non-allowlisted program before or after [secp256r1, wallet_open] is rejected.
+  {
+    const ctx = await newSetup(env);
+    const other = await env.keypair();
+    const regular = walletProof(ctx);
+    const transfer = systemTransfer(ctx.creator.address, other.address, V.X);
+    for (const [label, ixs] of [
+      ['system transfer before', [transfer, ...regular]],
+      ['system transfer after', [...regular, transfer]],
+      ['token sync after', [...regular, I.syncNative(ctx.wsol)]],
+    ]) {
+      const tables = await lookupTable(env, ixs);
+      await env.fails(ixs, [], 'InvalidInstruction', { feePayer: ctx.creator, tables });
+      assert.equal(env.account(ctx.vault), null, label);
+    }
+  }
+
+  // 5. CPI defense-in-depth: even an allowlisted program (Lighthouse) cannot invoke wallet_open via CPI.
+  {
+    const ctx = await newSetup(env);
+    const [precompile, opening] = walletProof(ctx);
+    const flags = Uint8Array.from(opening.accounts.map(a => (a.signer ? 1 : 0) | (a.writable ? 2 : 0)));
+    const relayed = {
+      programAddress: LIGHTHOUSE_PROGRAM,
+      accounts: [{ address: PROGRAM_ID, signer: false, writable: false }, ...opening.accounts],
+      data: V.concat(V.u8(opening.accounts.length), flags, opening.data),
+    };
+    const ixs = [precompile, relayed];
+    const tables = await lookupTable(env, ixs);
+    await env.fails(ixs, [], 'NotTopLevel', { feePayer: ctx.creator, tables });
+    assert.equal(env.account(ctx.vault), null);
+  }
+});
+
+test('wallet opening refuses a missing precompile, a second secp256r1 instruction and a second opening in the same transaction', async () => {
+  const env = await Env.create();
+  const ctx = await newSetup(env);
+  const [precompile, opening] = walletProof(ctx);
+  const other = await newSetup(env);
+  const [otherPrecompile] = walletProof(other);
+  for (const [label, ixs, error, oversized = false] of [
+    // wallet_open first: there is no instruction before it.
+    ['no precompile', [opening], 'BadPrecompile'],
+    // A valid secp256r1 instruction elsewhere is not an allowlisted sibling.
+    ['second secp256r1 before', [otherPrecompile, precompile, opening], 'InvalidInstruction'],
+    ['second secp256r1 after', [precompile, opening, otherPrecompile], 'InvalidInstruction'],
+    // The same opening twice, sharing one precompile: the first refuses the
+    // second. Larger than today's packet limit, so checked only in LiteSVM, in
+    // case that limit grows.
+    ['second opening', [precompile, opening, opening], 'InvalidInstruction', true],
+  ]) {
+    const tables = await lookupTable(env, ixs);
+    const walletBefore = env.lamports(ctx.creator.address);
+    const r = await env.fails(ixs, [], error, { feePayer: ctx.creator, tables });
+    assert.equal(r.bytes > I.MAX_TRANSACTION_BYTES, oversized, `${label}: ${r.bytes} bytes`);
+    const signatures = BigInt(1 + ixs.filter((ix) => ix === precompile || ix === otherPrecompile).length);
+    assert.equal(walletBefore - env.lamports(ctx.creator.address), 5_000n * signatures, label);
+    assert.equal(env.account(ctx.vault), null, label);
+    assert.equal(env.account(ctx.wsol), null, label);
+  }
+  await env.ok([precompile, opening], [], { feePayer: ctx.creator, tables: await lookupTable(env, [precompile, opening]) });
 });
 
 test('wallet opening rejects mismatched assertions, instruction lists and amounts atomically', async () => {
   const env = await Env.create();
-  const ctx = await newSetup(env, { openingMode: 'wallet' });
+  const ctx = await newSetup(env);
   const other = await env.keypair();
-  const otherSetup = await newSetup(env, { openingMode: 'wallet', passkey: ctx.passkeys[0] });
+  const otherSetup = await newSetup(env, { passkey: ctx.passkeys[0] });
   const transfer = systemTransfer(ctx.creator.address, other.address, V.X);
   const regular = walletProof(ctx);
   for (const [label, ixs, signer, error] of [
@@ -54,7 +162,7 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
     ['insufficient funds for final transfer', walletProof(ctx, { amount: env.lamports(ctx.creator.address) + V.X }), ctx.creator, null],
   ]) {
     const tables = await lookupTable(env, ixs);
-    const keys = [ctx.agent.address, ctx.helper.address, RECIPIENT, ctx.intake, ctx.vault, ctx.wsol,
+    const keys = [ctx.agent.address, ctx.intake, ctx.vault, ctx.wsol,
       signer === other ? ctx.creator.address : other.address];
     const signerBefore = env.lamports(signer.address);
     const before = keys.map(k => env.lamports(k));
@@ -74,7 +182,7 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
     [[other.address], 'RefusedToken'], [[mint, mint], 'BadConfig'], [[V.SYSTEM_PROGRAM], 'BadConfig'],
     [[V.WSOL_MINT], 'BadConfig'], [[unsupported], 'RefusedToken'], [[mint], 'WrongProgramAccount'],
   ]) {
-    const c = await newSetup(env, { openingMode: 'wallet', tokens });
+    const c = await newSetup(env, { tokens });
     const ixs = walletProof(c);
     const tables = await lookupTable(env, ixs);
     if (error === 'WrongProgramAccount') {
@@ -84,7 +192,7 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
       data.set(V.addressBytes(await env.createMint()), data.length - 32);
       env.setAccount(table, { owner: account.programAddress, data });
     }
-    const balances = () => [c.vault, c.wsol, c.agent.address, c.intake, c.helper.address, RECIPIENT].map(k => env.lamports(k));
+    const balances = () => [c.vault, c.wsol, c.agent.address, c.intake].map(k => env.lamports(k));
     const before = balances(), walletBefore = env.lamports(c.creator.address);
     const refused = await env.fails(ixs, [], error, { feePayer: c.creator, tables });
     assert.ok(!refused.logs.some(line => line.startsWith(`Program ${V.SYSTEM_PROGRAM} invoke`)));
@@ -95,7 +203,7 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
   const tables = await lookupTable(env, regular);
   await env.ok([price, ...regular], [], { feePayer: ctx.creator, tables });
   const state = Uint8Array.from(env.account(ctx.vault).data);
-  const balances = () => [ctx.wsol, ctx.agent.address, RECIPIENT].map(k => env.lamports(k));
+  const balances = () => [ctx.wsol, ctx.agent.address].map(k => env.lamports(k));
   const before = balances();
   await env.fails(regular, [], 'AccountInUse', { feePayer: ctx.creator, tables });
   assert.deepEqual(Uint8Array.from(env.account(ctx.vault).data), state);
@@ -105,11 +213,11 @@ test('wallet opening rejects mismatched assertions, instruction lists and amount
 test('wallet opening, enrollment, approved swap, withdrawal and close pay the funding wallet', async () => {
   const env = await Env.create();
   const mint = await env.createMint();
-  const ctx = await newSetup(env, { openingMode: 'wallet', agent: await env.keypair(), settings: { sleeves: [{
+  const ctx = await newSetup(env, { agent: await env.keypair(), settings: { sleeves: [{
     reserveMint: V.WSOL_MINT, perTradeCap: V.X, dayCap: 2n * V.X, strict: true, expandable: true, tokens: [],
   }] } });
   const wallet = ctx.creator.address;
-  const before = [ctx.helper.address, ctx.agent.address, RECIPIENT].map(k => env.lamports(k));
+  const agentBefore = env.lamports(ctx.agent.address);
   const walletBefore = env.lamports(wallet);
   const r = await sendWalletOpen(ctx);
   assert.equal(walletBefore - env.lamports(wallet), V.X + 10_000n);
@@ -118,9 +226,8 @@ test('wallet opening, enrollment, approved swap, withdrawal and close pay the fu
   assert.deepEqual([v.active, v.creatorConfirmed, v.creatorWallet, v.destinations, v.actionCounter],
     [true, true, wallet, [wallet], 1n]);
   assert.deepEqual(v.configHash, V.sha256(ctx.setup));
-  assert.deepEqual([ctx.helper.address, ctx.agent.address, RECIPIENT].map((k,i) => env.lamports(k) - before[i]),
-    [0n, ctx.agentFee, V.CYCLES_CONTRIBUTION]);
-  assert.equal(env.balance(ctx.wsol), V.X - ctx.agentFee - V.CYCLES_CONTRIBUTION - env.rent(V.VAULT_LEN) - env.rent(165));
+  assert.equal(env.lamports(ctx.agent.address) - agentBefore, ctx.agentFee);
+  assert.equal(env.balance(ctx.wsol), V.X - ctx.agentFee - env.rent(V.VAULT_LEN) - env.rent(165));
   const add = passkeyAction(ctx, { kind: V.MESSAGE.addToken, payload: V.addressBytes(mint),
     build: approval => I.addToken({ programId: PROGRAM_ID, vault: ctx.vault, mint, approval }) });
   await env.ok(add);
@@ -147,11 +254,11 @@ test('eight starter mints fit at the page origin with Chrome fields and budget, 
   const env = await Env.create();
   const tokens = [await env.createMint({ program: V.TOKEN_2022_PROGRAM })];
   while (tokens.length < 8) tokens.push(await env.createMint());
-  const ctx = await newSetup(env, { openingMode: 'wallet', tokens, passkey: newPasskey(PAGE_ORIGIN) });
+  const ctx = await newSetup(env, { tokens, passkey: newPasskey(PAGE_ORIGIN) });
   assert.equal(PAGE_ORIGIN.length, 43);
   const r = await sendWalletOpen(ctx, chrome, budget);
   assert.equal(r.err, null, r.logs.join('\n'));
-  assert.equal(r.bytes, 1107);
+  assert.equal(r.bytes, 1105);
   assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, tokens);
   const wallet = ctx.creator.address;
   await env.ok([I.closeToSource({ programId: PROGRAM_ID, vault: ctx.vault, authority: wallet })], [ctx.creator]);

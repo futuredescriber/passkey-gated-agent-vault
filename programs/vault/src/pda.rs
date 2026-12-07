@@ -1,14 +1,13 @@
 //! Derived addresses.
 //!
-//! - vault: `["vault", SHA-256 of its starting configuration]` under this
-//!   program. The configuration names every starting passkey, so a vault at
-//!   a given address can only ever hold that configuration: nobody can take
-//!   the address the owner expects with a configuration of their own. A
-//!   vault made by `open` uses the SHA-256 of its setup instead (the
-//!   configuration, the agent fee and a salt, see `ix/open.rs`);
+//! - vault: `["vault", SHA-256 of its setup]` under this program. The setup
+//!   (the configuration, the agent fee with the opening mode byte, and a
+//!   salt, see `ix/open.rs`) names every starting passkey, so a vault at a
+//!   given address can only ever hold that setup: nobody can take the
+//!   address the owner expects with a setup of their own;
 //! - deposit address: `["intake", SHA-256 of the setup]` under this program.
-//!   It never holds data: it receives the first transfer and later deposits,
-//!   and only this program can sign for it;
+//!   It never holds data: it receives later plain-SOL top-ups, which
+//!   `sweep_in` wraps into the vault, and only this program can sign for it;
 //! - sleeve authority: `["sleeve", vault, [index]]` under this program. It
 //!   holds no data; it owns the sleeve's token accounts, and only this
 //!   program can sign for it;

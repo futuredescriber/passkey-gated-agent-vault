@@ -4,9 +4,6 @@
 # Builds programs/vault/Dockerfile.reproducible for linux/amd64, extracts the
 # unmodified vault.so artifact, computes its SHA-256 and byte length, and writes
 # build metadata (including the container image digest/ID) to build-info.json.
-#
-# Never enables `--features test-keys` and refuses the public TEST helper key
-# and public TEST cycles recipient before invoking Docker.
 
 set -euo pipefail
 
@@ -18,18 +15,12 @@ PLATFORM="linux/amd64"
 RUST_VERSION="1.100.1"
 AGAVE_VERSION="4.4.2"
 PLATFORM_TOOLS_VERSION="v1.57"
-HELPER=""
-CYCLES_RECIPIENT=""
 DRY_RUN=0
 NO_CACHE=0
 
 usage() {
   cat <<'EOF'
-Usage: scripts/reproducible-build.sh --helper <PUBKEY> --cycles-recipient <PUBKEY> [options]
-
-Required:
-  --helper <PUBKEY>             Helper Solana public key (AGENT_VAULT_HELPER)
-  --cycles-recipient <PUBKEY>   Cycles recipient Solana public key (AGENT_VAULT_CYCLES_RECIPIENT)
+Usage: scripts/reproducible-build.sh [options]
 
 Options:
   --out-dir <DIR>               Output directory (default: programs/vault/target/reproducible)
@@ -41,8 +32,6 @@ Options:
   --no-cache                    Pass --no-cache to docker build
   --dry-run                     Validate inputs and print the docker build command without running Docker
   -h, --help                    Show this help message
-
-Never uses --features test-keys. Public TEST keys are refused.
 EOF
 }
 
@@ -53,16 +42,6 @@ die() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --helper)
-      [ $# -ge 2 ] || die "--helper requires a value"
-      HELPER="$2"
-      shift 2
-      ;;
-    --cycles-recipient)
-      [ $# -ge 2 ] || die "--cycles-recipient requires a value"
-      CYCLES_RECIPIENT="$2"
-      shift 2
-      ;;
     --out-dir)
       [ $# -ge 2 ] || die "--out-dir requires a value"
       OUT_DIR="$2"
@@ -111,24 +90,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ -n "$HELPER" ] || die "--helper is required"
-[ -n "$CYCLES_RECIPIENT" ] || die "--cycles-recipient is required"
-[ "$HELPER" != "$CYCLES_RECIPIENT" ] || die "--helper and --cycles-recipient must be different addresses"
-[ "$CYCLES_RECIPIENT" != "11111111111111111111111111111111" ] || die "--cycles-recipient must not be the System Program"
+# These values go into build-info.json and the release manifest's build container text unescaped.
+[[ "$RUST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--rust-version must look like 1.2.3, found: $RUST_VERSION"
+[[ "$AGAVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--agave-version must look like 1.2.3, found: $AGAVE_VERSION"
+[[ "$PLATFORM_TOOLS_VERSION" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "--platform-tools must look like v1.2, found: $PLATFORM_TOOLS_VERSION"
+[[ "$PLATFORM" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?$ ]] || die "--platform must look like linux/amd64, found: $PLATFORM"
+[[ "$IMAGE_TAG" =~ ^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]*)?$ ]] || die "--image-tag is not a valid local image tag: $IMAGE_TAG"
+[ -n "$OUT_DIR" ] || die "--out-dir must not be empty"
+
 [ -f "$DOCKERFILE" ] || die "Dockerfile not found: $DOCKERFILE"
 [ -f "$ROOT/programs/vault/Cargo.lock" ] || die "Cargo.lock not found in programs/vault"
-
-# Refuse the public TEST helper key and TEST cycles recipient before building.
-if command -v node >/dev/null 2>&1; then
-  TEST_HELPER=$(node "$ROOT/programs/vault/test/test-helper.mjs")
-  TEST_RECIPIENT=$(node "$ROOT/programs/vault/test/test-recipient.mjs")
-  if [ "$HELPER" = "$TEST_HELPER" ] || [ "$CYCLES_RECIPIENT" = "$TEST_HELPER" ]; then
-    die "refusing to build with the public TEST helper key"
-  fi
-  if [ "$HELPER" = "$TEST_RECIPIENT" ] || [ "$CYCLES_RECIPIENT" = "$TEST_RECIPIENT" ]; then
-    die "refusing to build with the public TEST cycles recipient"
-  fi
-fi
 
 BUILD_CMD=(
   docker build
@@ -139,8 +110,6 @@ BUILD_CMD=(
   --build-arg "RUST_VERSION=$RUST_VERSION"
   --build-arg "AGAVE_VERSION=$AGAVE_VERSION"
   --build-arg "PLATFORM_TOOLS_VERSION=$PLATFORM_TOOLS_VERSION"
-  --build-arg "AGENT_VAULT_HELPER=$HELPER"
-  --build-arg "AGENT_VAULT_CYCLES_RECIPIENT=$CYCLES_RECIPIENT"
 )
 if [ "$NO_CACHE" -eq 1 ]; then
   BUILD_CMD+=(--no-cache)
@@ -191,8 +160,6 @@ cat > "$OUT_DIR/build-info.json" <<EOF
   "rustVersion": "${RUST_VERSION}",
   "agaveVersion": "${AGAVE_VERSION}",
   "platformToolsVersion": "${PLATFORM_TOOLS_VERSION}",
-  "helper": "${HELPER}",
-  "cyclesRecipient": "${CYCLES_RECIPIENT}",
   "programPath": "vault.so",
   "programHash": "${PROGRAM_HASH}",
   "programLength": ${PROGRAM_LENGTH}

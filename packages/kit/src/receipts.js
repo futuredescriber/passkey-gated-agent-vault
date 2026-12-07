@@ -1,4 +1,4 @@
-// Shared by the kit, local helper and setup page. Signatures are untrusted locators.
+// Shared by the kit and setup page. Signatures are untrusted locators.
 import * as V from './client.js';
 import { FINALIZED, getAccounts, isCount, lamports, notCreated, plain } from './reads.js';
 
@@ -8,6 +8,13 @@ const validKey = (key) => typeof key === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,4
   && V.toAddress(V.addressBytes(key)) === key;
 export const isSignature = (s) => typeof s === 'string' && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(s)
   && V.base58Decode(s).length === 64 && V.base58Encode(V.base58Decode(s)) === s;
+
+// Exact 3-program sibling allowlist mirroring programs/vault/src/ix/open.rs::wallet_transaction.
+const ALLOWED_SIBLINGS = new Set([
+  'ComputeBudget111111111111111111111111111111',
+  'L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95',
+  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+]);
 
 class UnavailableReceipt extends Error {}
 async function transaction(rpc, signature, balanceAccount) {
@@ -63,25 +70,11 @@ async function transaction(rpc, signature, balanceAccount) {
     pre: lamports(meta.preBalances[d]), post: lamports(meta.postBalances[d]) };
 }
 
-function depositWitness(t, intake) {
-  const touches = (ix) => ix.program === intake || ix.accounts.includes(intake);
-  const top = t.instructions.filter(touches);
-  const [ix] = top;
-  if (t.pre >= V.X || top.length !== 1 || t.inner.some(touches) || ix.program !== V.SYSTEM_PROGRAM
-    || ix.accounts[1] !== intake || ix.accounts.filter((a) => a === intake).length !== 1 || !t.signers.includes(ix.accounts[0])) return null;
-  if (typeof ix.data !== 'string' || ix.data.length > 17) return null;
-  const data = V.base58Decode(ix.data);
-  if (data.length !== 12 || V.hexEncode(data.subarray(0, 4)) !== '02000000') return null;
-  const amount = V.readU64(data, 4);
-  return amount >= V.X && amount === t.post - t.pre ? ix.accounts[0] : null;
-}
-
 class ReceiptMismatch extends Error {}
 function matchReceipt(ok, message) { if (!ok) throw new ReceiptMismatch(message); }
 
 function walletOpeningReceipt(t, s) {
-  const budget = 'ComputeBudget111111111111111111111111111111';
-  const actions = t.instructions.filter(ix => ix.program !== budget);
+  const actions = t.instructions.filter((ix) => !ALLOWED_SIBLINGS.has(ix.program));
   const [verify, ix] = actions;
   matchReceipt(actions.length === 2 && verify.program === V.SECP256R1_PROGRAM && verify.accounts.length === 0 &&
     ix.program === s.programId && t.instructions[t.instructions.indexOf(ix) - 1] === verify,
@@ -112,40 +105,12 @@ function walletOpeningReceipt(t, s) {
     'wallet opening proof differs from the enrolled passkey or challenge');
   // A successful finalized tag 29 checked the signature, expiry and exact passkey
   // challenge on-chain. Rebuild its compact setup and account list from local settings.
-  const expected = V.instructions.walletOpen({ ...s, wallet, setup: s.bytes, amount,
+  const expected = V.instructions.walletOpen({ programId: s.programId, wallet, setup: s.bytes, amount,
     approval: { expiresAt, clientDataJSON: client } }, { check: false });
   matchReceipt(V.equalBytes(data, expected.data) && ix.accounts.length === expected.accounts.length &&
     expected.accounts.every((a, i) => a.address === ix.accounts[i] && (!a.writable || t.writable.has(a.address))),
     'wallet opening accounts or setup differ');
-  return { signature: t.signature, slot: t.slot, recipient: s.cyclesRecipient, creator: wallet };
-}
-
-function openingReceipt(t, s) {
-  const matches = t.instructions.filter((ix) => ix.program === s.programId);
-  matchReceipt(matches.length === 1, 'opening receipt must contain one vault program instruction');
-  const [ix] = matches;
-  const [helper] = ix.accounts;
-  const recipient = ix.accounts[10];
-  matchReceipt(helper === s.helper && t.signers.includes(helper), 'the vault was opened by another helper');
-  matchReceipt(recipient === s.cyclesRecipient, 'the vault was opened with another cycles recipient. Check the cycles recipient');
-  matchReceipt(typeof ix.data === 'string' && ix.data.length <= 1683, 'invalid open instruction data');
-  const data = V.base58Decode(ix.data);
-  matchReceipt(data.length === 41 + s.bytes.length && data[0] === 21, 'invalid tag-21 opening');
-  const creator = V.toAddress(data.slice(1, 33));
-  const expected = V.instructions.open({ programId: s.programId, helper, cyclesRecipient: recipient, creator,
-    helperRefund: V.readU64(data, 33), setup: s.bytes });
-  matchReceipt(V.equalBytes(data, expected.data) && ix.accounts.length === expected.accounts.length &&
-    expected.accounts.every((a, i) => a.address === ix.accounts[i] && (!a.writable || t.writable.has(a.address))), 'opening accounts or setup differ');
-  return { signature: t.signature, slot: t.slot, helper, recipient, creator };
-}
-
-async function precedes(rpc, deposit, opening) {
-  if (deposit.slot !== opening.slot) return deposit.slot < opening.slot;
-  const block = await rpc('getBlock', [opening.slot, { ...config, transactionDetails: 'signatures', rewards: false }]);
-  const list = block?.signatures;
-  if (!Array.isArray(list)) return false;
-  const d = list.indexOf(deposit.signature), o = list.indexOf(opening.signature);
-  return d >= 0 && d < o && d === list.lastIndexOf(deposit.signature) && o === list.lastIndexOf(opening.signature);
+  return { signature: t.signature, slot: t.slot, creator: wallet };
 }
 
 export async function readReceipts(rpc, s, hints = {}) {
@@ -159,55 +124,14 @@ export async function readReceipts(rpc, s, hints = {}) {
     };
     await read(0);
     const opened = out.vault !== null;
-    if (s.openingMode === 'wallet') {
-      if (opened) {
-        need(isSignature(hints.openSignature), 'the finalized wallet opening signature is needed (--open-signature)');
-        out.opening = walletOpeningReceipt(await transaction(rpc, hints.openSignature, s.vault), s);
-        await read(out.opening.slot);
-        need(out.vault && !out.vault.executable, 'missing finalized vault account');
-      }
-      out.result = { kind: opened ? 'wallet' : 'none' };
-      return out;
-    }
-    let signatures;
-    if (opened || hints.depositSignature) {
-      need(isSignature(hints.depositSignature), 'the verified deposit signature is needed');
-      signatures = [hints.depositSignature];
-    } else if (out.balance >= V.X) {
-      // Convenience discovery only. A wallet receipt works even after a busy intake.
-      const recent = await rpc('getSignaturesForAddress', [s.deposit, { ...FINALIZED, limit: 32 }]);
-      need(Array.isArray(recent) && recent.length <= 32, 'unexpected candidate signature list');
-      signatures = recent.filter((e) => e.err === null && e.confirmationStatus === 'finalized').map((e) => e.signature);
-    } else signatures = [];
-    let found;
-    let unavailable;
-    for (const signature of signatures) {
-      try {
-        const t = await transaction(rpc, signature, s.deposit);
-        const creator = depositWitness(t, s.deposit);
-        if (creator) { found = { t, creator }; break; }
-      } catch (e) {
-        if (opened || hints.depositSignature) throw e;
-        unavailable = e;
-      }
-    }
-    if (!found && unavailable) throw unavailable;
     if (opened) {
-      need(isSignature(hints.openSignature), 'the finalized opening signature is needed');
-      try {
-        out.opening = openingReceipt(await transaction(rpc, hints.openSignature, s.deposit), s);
-      } catch (e) {
-        out.unknownOpening = e instanceof UnavailableReceipt || e instanceof ReceiptMismatch;
-        throw e;
-      }
-      matchReceipt(found && await precedes(rpc, found.t, out.opening), 'deposit witness must strictly precede the opening');
+      need(isSignature(hints.openSignature), 'the finalized wallet opening signature is needed (--open-signature)');
+      out.opening = walletOpeningReceipt(await transaction(rpc, hints.openSignature, s.vault), s);
       await read(out.opening.slot);
       need(out.vault && !out.vault.executable, 'missing finalized vault account');
-    } else if (found) {
-      await read(found.t.slot);
-      need(!out.vault && out.balance >= found.t.post, 'current intake balance or vault contradicts deposit witness');
     }
-    out.result = found ? { kind: 'found', creator: found.creator, signature: found.t.signature, slot: found.t.slot } : { kind: 'none' };
+    out.result = { kind: opened ? 'wallet' : 'none' };
+    return out;
   } catch (e) {
     out.mismatch = e instanceof ReceiptMismatch;
     out.reason = plain(e.message);

@@ -76,29 +76,12 @@ jobs:
       - run: npm test
 
   kit:
-    # The shared first-sender cases, and the kit against a fake RPC.
+    # Setup, receipt, release, opening, and CLI tests against a fake RPC.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:
         working-directory: packages/kit
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-      - run: npm test
-
-  helper-script:
-    # The helper against a simulated chain. Its end-to-end test needs the
-    # Solana toolchain; it is run locally with `npm run test:e2e`.
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: packages/helper-script
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,67 +123,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The build fails without the helper's address
-        run: |
-          if env -u AGENT_VAULT_HELPER AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --no-run 2> build.log; then
-            echo "built without AGENT_VAULT_HELPER" >&2
-            exit 1
-          fi
-          grep "set AGENT_VAULT_HELPER" build.log
-      - name: The build fails without the cycles recipient's address
-        run: |
-          if env -u AGENT_VAULT_CYCLES_RECIPIENT AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" cargo test --release --locked --no-run 2> build.log; then
-            echo "built without AGENT_VAULT_CYCLES_RECIPIENT" >&2
-            exit 1
-          fi
-          grep "set AGENT_VAULT_CYCLES_RECIPIENT" build.log
-      - name: The build refuses public TEST keys without --features test-keys
-        run: |
-          if AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v cargo test --release --locked --no-run 2> build.log; then
-            echo "built with public TEST helper without --features test-keys" >&2
-            exit 1
-          fi
-          grep "refusing to compile with the public TEST helper key" build.log
-          if AGENT_VAULT_HELPER=So11111111111111111111111111111111111111112 AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --no-run 2> build.log; then
-            echo "built with public TEST cycles recipient without --features test-keys" >&2
-            exit 1
-          fi
-          grep "refusing to compile with the public TEST cycles recipient" build.log
-      # The public TEST helper key and TEST recipient. A build with either must never be deployed.
-      - run: AGENT_VAULT_HELPER="$(node test/test-helper.mjs)" AGENT_VAULT_CYCLES_RECIPIENT="$(node test/test-recipient.mjs)" cargo test --release --locked --features test-keys
-
-  helper-canister-unit:
-    # Receipt verification, signing vectors and all six TEST-key compile failures.
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: canisters/helper
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-      - name: Host tests and compile-fail TEST-key guards
-        run: |
-          AGENT_VAULT_PROGRAM_ID=VauLtProgram1111111111111111111111111111111 \
-            AGENT_VAULT_CYCLES_RECIPIENT="$(node ../../programs/vault/test/test-recipient.mjs)" \
-            cargo test --lib --test witness --test pure_vectors --locked --features test-keys
-
-  fueler-canister-unit:
-    # Pure Rust tests of the Fueler canister prototype (transaction bytes, price,
-    # rates, addresses, settings). Its PocketIC tests and LiteSVM vectors need
-    # the PocketIC server and the Solana toolchain; they are run locally
-    # (canisters/fueler/README.md).
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: canisters/fueler
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: cargo test --test pure --locked
+      - run: cargo test --release --locked

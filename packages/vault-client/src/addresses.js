@@ -67,9 +67,8 @@ export function setupHash(setup) {
 export const setupVaultAddress = (programId, setup) => findProgramAddress(['vault', setupHash(setup)], programId);
 
 /**
- * A setup's deposit address: the first transfer and every later deposit go
- * here. First run `decodeSetup` on these exact bytes: money sent to an
- * address whose setup `open` refuses is stuck.
+ * A setup's deposit address for later plain-SOL top-ups (swept into sleeve 0
+ * by `sweep_in` after the vault is opened by `wallet_open`).
  */
 export const intakeAddress = (programId, setup) => findProgramAddress(['intake', setupHash(setup)], programId);
 

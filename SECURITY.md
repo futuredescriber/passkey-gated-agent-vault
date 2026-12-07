@@ -14,7 +14,7 @@ reporting is to be turned on when it is made public. Do not open a public
 issue, pull request or discussion for it.
 
 A useful report says which part and which commit it concerns, what an
-attacker needs (keys, accounts, a dishonest page, helper or RPC), the steps
+attacker needs (keys, accounts, a dishonest page or RPC), the steps
 or a transaction that shows it, and what it costs the owner. A failing test
 is welcome. Reports are read by the project owner. There is no bug bounty,
 and no response time is promised.
@@ -24,16 +24,13 @@ and no response time is promised.
 In scope, at the latest commit of the default branch (or of the branch a
 report names):
 
-- `programs/vault`: the Solana program, including its build-time checks
-- `packages/vault-client`, `packages/kit` and `packages/helper-script`
-- `canisters/helper` and the prototype `canisters/fueler`
+- `programs/vault`: the Solana program
+- `packages/vault-client` and `packages/kit`
 - `apps/approval-page`: the approval and setup pages
-- `test-vectors`, and the leak gate in `scripts/` and `.githooks/`
+- `scripts/` and `.githooks/` (leak gate, release manifest, and build/verification scripts)
 
 Out of scope:
 
-- Problems that need a build made with the public TEST helper key or TEST
-  cycles recipient. Those builds are for tests only
 - Limits already listed under "Known limits" in
   [docs/STATUS.md](docs/STATUS.md) or "Where money can get stuck or be lost"
   and "What must be trusted" in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
@@ -46,8 +43,8 @@ Out of scope:
 ## What has and has not been checked
 
 The code has had AI-assisted reviews directed by the owner. Lean 4 checks
-45 theorems about the vault, helper and fueler models in [formal/](formal/README.md).
-Correspondence between the models and production code remains unproved.
+22 public theorems about the direct-wallet vault model in [formal/](formal/README.md).
+Correspondence between the model and production code remains unproved.
 The production Rust and JavaScript implementation, compilers, Solana runtime
 and CPIs, RPCs and browser UI remain unverified and unaudited within this project.
 [docs/STATUS.md](docs/STATUS.md) lists what was tested, on which commit, and

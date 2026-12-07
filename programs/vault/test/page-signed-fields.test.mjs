@@ -5,7 +5,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Env, V, act, confirmedVault, fundSleeve, mintDecimals, newPasskey, openedVault } from './harness.mjs';
+import { Env, V, act, confirmedVault, fundSleeve, mintDecimals, newPasskey, newSetup } from './harness.mjs';
+import { sendWalletOpen } from './wallet-opening.mjs';
 
 const CHROME_TAIL = ',"crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template. See https://goo.gl/yabPex"}';
 
@@ -40,8 +41,7 @@ test('starting an exit and switching its destination are different message kinds
   assert.equal(env.vault(ctx.vault).exitDestination, a);
 });
 
-test('a passkey\'s relying party must be its page address\'s host (localhost for localhost), at activation and enrolment (opened vault)', async () => {
-  // A vault made by `open` enrols its passkey when the creator is confirmed.
+test('a passkey\'s relying party must be its page address\'s host (localhost for localhost), at opening (opened vault)', async () => {
   const env = await Env.create();
   for (const [passkey, ok] of [
     [newPasskey('https://pages.example', 'other.example'), false],
@@ -51,23 +51,27 @@ test('a passkey\'s relying party must be its page address\'s host (localhost for
     [newPasskey('https://approve.vault.example'), true],
     [newPasskey('http://localhost:47801'), true],
   ]) {
-    const ctx = await openedVault(env, { passkey });
-    if (ok) await env.ok(act.confirmCreator(ctx));
-    else await env.fails(act.confirmCreator(ctx), [], 'BadConfig');
-    assert.equal(env.vault(ctx.vault).creatorConfirmed, ok, passkey.origin);
+    const ctx = await newSetup(env, { passkey });
+    const r = await sendWalletOpen(ctx, {}, [], { check: false });
+    if (ok) {
+      assert.equal(r.err, null, `${passkey.origin}: ${r.err}`);
+      assert.equal(env.vault(ctx.vault).creatorConfirmed, true, passkey.origin);
+    } else {
+      assert.equal(r.code, V.ERROR_CODE.WrongRelyingParty, `${passkey.origin}: ${r.err}`);
+      assert.equal(env.account(ctx.vault), null, passkey.origin);
+    }
   }
 });
 
-test('with creation unsigned and passkeys activating by signing a hash, no transaction outgrows 1,232 bytes, Chrome\'s extra field included (opened vault)', async () => {
-  // Opening with 8 listed tokens and a durable nonce: open.test.mjs. The confirmation signed on the
-  // longest page address, with Chrome's extra field, also fits.
+test('direct wallet opening with the longest page address and Chrome\'s extra field fits in 1,232 bytes (opened vault)', async () => {
   const env = await Env.create();
   const longest = 'https://' + 'a'.repeat(77) + '.example.io'; // 96 characters, the program's maximum
   assert.equal(longest.length, 96);
-  const ctx = await openedVault(env, { passkey: newPasskey(longest) });
-  const r = await env.ok(act.confirmCreator(ctx, { assertion: { tail: CHROME_TAIL } }));
-  assert.ok(r.bytes <= 1232, `confirmation with Chrome's extra field: ${r.bytes} bytes`);
-  console.log(`  confirmation, 96-character origin with Chrome's field: ${r.bytes} B`);
+  const ctx = await newSetup(env, { passkey: newPasskey(longest) });
+  const r = await sendWalletOpen(ctx, { tail: CHROME_TAIL });
+  assert.equal(r.err, null, r.logs.join('\n'));
+  assert.ok(r.bytes <= 1232, `wallet_open with Chrome's extra field: ${r.bytes} bytes`);
+  console.log(`  wallet_open, 96-character origin with Chrome's field: ${r.bytes} B`);
 });
 
 test('the exit message names the exit in effect: a page misled about it signs bytes the program refuses (opened vault)', async () => {

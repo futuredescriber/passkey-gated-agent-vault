@@ -73,8 +73,9 @@ test('[P2][BC-Q7] tokens with a refused Token-2022 extension cannot be proposed,
   for (const [name, exts] of Object.entries(refused)) {
     mints[name] = await env.createMint({ program: T22, extensions: exts, freezeAuthority: name.includes('frozen') ? auth : null });
   }
-  // The first six refused mints are listed too: being listed does not make them tradable.
-  const ctx = await confirmedVault(env, { tokens: [...allowed, ...Object.values(mints).slice(0, 6)] });
+  // Refused Token-2022 mints are rejected at opening as starter mints too.
+  const ctx = await confirmedVault(env, { tokens: allowed });
+  // Even if a refused mint were listed on-chain, record_proposal refuses it.
   for (const [name, mint] of Object.entries(mints)) {
     await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, amount: 1n })], [ctx.proposer], 'RefusedToken');
     await env.fails([propose(ctx, { inputMint: mint, outputMint: V.WSOL_MINT, amount: 1n })], [ctx.proposer], 'RefusedToken');
@@ -163,7 +164,7 @@ test('[P4][I5][M7] an approval binds network, program, vault, action counter and
   const otherNetwork = forge({ network: V.sha256(V.utf8('devnet')) });
   assert.throws(() => V.actionChallenge({ programId: PROGRAM_ID, vaultAddress: ctx.vault, vault: v, kind: V.MESSAGE.approve, expiresAt: 0, payload: v.proposal.signedBytes, genesisHash: V.base58Encode(V.sha256(V.utf8('devnet'))) }), /another network/);
   await env.fails(act.approve(ctx, { assertion: { challengeOverride: otherNetwork }, expiresAt: env.now() + 60 }), [], 'ClientDataRejected');
-  for (const o of [{ programId: V.TOKEN_PROGRAM }, { kind: V.MESSAGE.lockDown }, { kind: V.MESSAGE.confirmCreator }]) {
+  for (const o of [{ programId: V.TOKEN_PROGRAM }, { kind: V.MESSAGE.lockDown }, { kind: V.MESSAGE.walletOpen }]) {
     await env.fails(act.approve(ctx, { assertion: { challengeOverride: forge(o) }, expiresAt: env.now() + 60 }), [], 'ClientDataRejected');
   }
   // The real approval works once; the same instructions again fail (counter spent, proposal no longer pending).

@@ -10,11 +10,13 @@ vault" is a working name; commands and settings still say "agent-vault".
 
 A Solana vault designed for any AI trading agent to plug into. No adapter
 for a specific agent exists yet, and nothing is deployed. The vault does not
-exist until its owner funds its address. A helper verifies the signer of the
-qualifying deposit and opens the vault, and the owner's passkey confirms the
-wallet and approves every trade. Agents can propose and execute approved
-trades, but not approve them. Keep trading strategies and analysts out of
-this repository.
+exist until its owner funds and opens it directly (`wallet_open`, tag 29) in
+one transaction signed by both the funding wallet and the owner's passkey. The
+funding wallet becomes the vault's sole payout wallet, and the owner's passkey
+approves every trade. Agents can propose and execute approved trades, but not
+approve them. Keep trading strategies and analysts out of this repository. (The
+earlier receipt/helper/Fueler prototype is preserved on the
+`archive/dual-opening-with-helper` tag.)
 
 Read `docs/ARCHITECTURE.md`, then `docs/STATUS.md`. If they disagree with the
 code or tests, trust the code and tests, and report the difference.
@@ -33,13 +35,11 @@ code or tests, trust the code and tests, and report the difference.
 ## Layout and checks
 
 - Top-level areas: `programs/vault`, `packages/vault-client` (no folder README;
-  run `npm test`), `packages/kit`, `packages/helper-script`, `canisters/helper`,
-  `canisters/fueler`, `apps/approval-page`, and `formal`. `test-vectors/`
-  preserves the historical first-sender rule and is not current Policy 1.
+  run `npm test`), `packages/kit`, `apps/approval-page`, and `formal`.
 - `.github/workflows/checks.yml` has the fast baseline commands (JS unit tests,
   page file checks, Rust host tests, leak gate, and Lean 4 checks). Run the
   relevant checks for every area you change. Heavy suites (LiteSVM, fuzzer,
-  PocketIC, Playwright, local validator) are documented in each folder's README.
+  Playwright, local validator) are documented in each folder's README.
 - `apps/approval-page` ships copies of shared checking/client code and
   `PAGE_HASHES`. After changing `packages/vault-client`, `packages/kit`
   verification logic, or `apps/approval-page`, run `node scripts/page.mjs check`
@@ -69,8 +69,6 @@ code or tests, trust the code and tests, and report the difference.
   mainnet transactions and no real money. Creating an Internet Computer
   canister, buying cycles, or hosting a page publicly each needs the owner's
   approval first.
-- Never deploy a build compiled with `--features test-keys` or the public TEST
-  helper/recipient keys, not even on devnet.
 - The program must never hold real money as it is: it is unaudited,
   nothing is locked yet, and `docs/STATUS.md` lists what must happen first.
 - No `sudo`, no system services, no one's API keys. Do not read `.env` or key

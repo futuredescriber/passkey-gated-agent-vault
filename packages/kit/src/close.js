@@ -1,9 +1,9 @@
-// Closing a confirmed vault with its refund key, and moving everything to
-// its source wallet (the confirmed creator).
+// Closing a vault with its refund key, and moving everything to its source
+// wallet (the opening wallet).
 //
-// Receipt recovery uses finalized vault state. Wallet recovery also checks the
-// named opening transaction. Only the owner knows whose wallet the creator is.
-// Each step reads the chain again when the owner resumes a close.
+// Recovery checks the finalized vault state and the named opening transaction.
+// Only the owner knows whose wallet the opening wallet is. Each step reads the chain
+// again when the owner resumes a close.
 
 import * as V from './client.js';
 import { readReceipts } from './receipts.js';
@@ -33,26 +33,37 @@ export class UnclearResult extends Error {
 }
 
 /**
- * Reads a strict vault at finalized, and checks the network, its owner and
- * its whole layout. Wallet setups also need the finalized opening signature
- * in `s.openSignature`. A receipt vault can still be awaiting confirmation.
+ * Reads only the vault account at finalized, checks the network, its owner and
+ * its whole layout. Used for re-checking live vault state after `readStrictVault`
+ * has already verified the immutable finalized opening transaction.
  */
-export async function readStrictVault(rpc, s) {
+export async function readVaultAccount(rpc, s) {
   await checkNetwork(rpc, s.network);
-  let account, opening;
-  if (s.openingMode === 'wallet') {
-    const history = await readReceipts(rpc, s, s);
-    if (history.result.kind === 'unknown') throw new Error(history.reason);
-    ({ vault: account, opening } = history);
-  } else {
-    ({ accounts: [account] } = await getAccounts(rpc, [s.vault]));
-  }
+  const { accounts: [account] } = await getAccounts(rpc, [s.vault]);
   if (notCreated(account)) throw new Error('the vault is not open, or this RPC does not show it as final yet');
   if (account.executable || account.owner !== s.programId) throw new Error('the account at the vault address does not belong to the vault program');
   const problem = vaultProblem(account.data, s);
   if (problem) throw new Error(problem);
   const vault = V.decodeVault(account.data);
-  if (opening && opening.creator !== vault.creatorWallet) throw new Error('the opening signer differs from the confirmed creator');
+  return { vault, confirmed: vault.creatorConfirmed, exiting: vault.exiting };
+}
+
+/**
+ * Reads a strict vault at finalized, checks the network, its owner and
+ * its whole layout, and verifies the finalized wallet opening transaction
+ * named by `s.openSignature`.
+ */
+export async function readStrictVault(rpc, s) {
+  await checkNetwork(rpc, s.network);
+  const history = await readReceipts(rpc, s, s);
+  if (history.result.kind === 'unknown') throw new Error(history.reason);
+  const { vault: account, opening } = history;
+  if (notCreated(account)) throw new Error('the vault is not open, or this RPC does not show it as final yet');
+  if (account.executable || account.owner !== s.programId) throw new Error('the account at the vault address does not belong to the vault program');
+  const problem = vaultProblem(account.data, s);
+  if (problem) throw new Error(problem);
+  const vault = V.decodeVault(account.data);
+  if (!opening || opening.creator !== vault.creatorWallet) throw new Error('the opening signer differs from the confirmed creator');
   return { vault, confirmed: vault.creatorConfirmed, exiting: vault.exiting };
 }
 
@@ -146,7 +157,7 @@ export async function closeVault({ rpc: ask, setup: s, key }, { agreed, notes = 
 
   /** Reads the vault again. It must still name the same source wallet. True if its exit, to that wallet, is in effect. */
   async function isClosed() {
-    const { vault, confirmed, exiting } = await readStrictVault(rpc, s);
+    const { vault, confirmed, exiting } = await readVaultAccount(rpc, s);
     if (!confirmed || vault.creatorWallet !== destination) throw new Error('the vault now shows another source wallet, or is not confirmed');
     return exiting && vault.exitDestination === destination;
   }
@@ -325,7 +336,7 @@ export async function closeVault({ rpc: ask, setup: s, key }, { agreed, notes = 
     let { tokens } = s.config.sleeves[0];
     if (s.config.sleeves[0].expandable) {
       // An enrollment can land between the initial read and close. Read after exit.
-      const final = await readConfirmedVault(rpc, s);
+      const final = await readVaultAccount(rpc, s);
       if (!final.exiting || final.vault.exitDestination !== destination) throw new Error('the vault no longer shows the confirmed exit');
       tokens = final.vault.sleeves[0].tokens;
     }

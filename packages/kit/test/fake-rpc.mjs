@@ -1,5 +1,5 @@
-// A fake Solana RPC for unit tests. It serves transactions (in the shared
-// format of test-vectors/README.md) in the shape a real validator answers.
+// A fake Solana RPC for unit tests. It serves transactions in the shape a real
+// validator answers.
 
 import * as V from '../../vault-client/src/index.js';
 

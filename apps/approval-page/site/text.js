@@ -101,12 +101,13 @@ export function checkRpc(v) {
 }
 export const rpcOrigin = (v) => new URL(v).origin;
 
-function receiptSignature(v) {
-  if (!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(v) || V.base58Decode(v).length !== 64) throw new LinkError('a receipt needs a 64-byte base58 signature');
+/** The opening transaction's signature (`openSig`). */
+function openingSignature(v) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(v) || V.base58Decode(v).length !== 64) throw new LinkError('the opening needs a 64-byte base58 transaction signature');
   return v;
 }
 
-export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, depositSig: receiptSignature, openSig: receiptSignature };
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).
@@ -217,13 +218,10 @@ export function networkParts(network) {
   return NETWORKS[b58] ? [`${b58} (`, label(NETWORKS[b58]), ')'] : [`${b58} (not a network this page knows)`];
 }
 
-/** Shown with the question about the wallet that sent first. There is nothing else the owner can do. */
-export const WRONG_WALLET = 'If this is not the wallet you sent from, stop. Do not turn on the vault or send more. The money already sent cannot be recovered.';
+/** Everything an opened vault pays goes to its funding wallet, even if that is not the owner's. */
+export const NOT_YOURS = 'If that is not your funding wallet, stop. Take nothing out, and do not send more: everything the vault pays goes to that wallet.';
 
-/** Once an opened vault is on: everything it pays goes to its source wallet, even if that is not the owner's. */
-export const NOT_YOURS = 'If that is not the wallet you sent from, stop. Take nothing out, and do not send more: everything the vault pays goes to that wallet.';
-
-export const SOURCE_LIMITS = 'Once the vault is on, this wallet is the only place it can send money, apart from trades you approve. This can never change. If you lose access to this wallet, you can lose the money. Approved trades can also lose money.';
+export const SOURCE_LIMITS = 'This wallet is the only place the vault can send money, apart from trades you approve. This can never change. If you lose access to this wallet, you can lose the money. Approved trades can also lose money.';
 
 /** What the owner does next, once an opened vault is on. */
 export const SEE_REFUND_KEY = 'To see your refund key, run "agent-vault refund-key" on your computer. Keep the key off the agent\'s computer, and never paste it on any page. If the source wallet is not yours, never use the key.';
@@ -234,6 +232,6 @@ export const vaultClosed = (wallet) =>
 
 export const REFUND_KEY = 'It can close this vault at once and send everything to the source wallet. It can do nothing else.';
 
-/** The same, for a vault opened by its first transfer. Its `recovery` is the refund key. */
+/** The same, for a wallet-opened vault. Its `recovery` is the refund key. */
 export const openedRecoveryPowers = (v) =>
-  `${REFUND_KEY}${!v.creatorConfirmed ? ' It does not work until the vault is on.' : v.exiting ? ' This vault is already closed.' : ''}`;
+  `${REFUND_KEY}${v.exiting ? ' This vault is already closed.' : ''}`;

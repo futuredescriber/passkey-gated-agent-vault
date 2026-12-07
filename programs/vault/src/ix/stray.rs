@@ -3,7 +3,7 @@
 //! Anyone can create a token account owned by a vault's deposit address or
 //! by the vault's own address, and send tokens to it. Nothing else in the
 //! program reads those accounts, so without `sweep_stray` the tokens would
-//! stay there for good. It pays them only to the confirmed source wallet,
+//! stay there for good. It pays them only to the source (opening) wallet,
 //! like every other way out. It never touches the sleeves' accounts (owned by
 //! the sleeve addresses), the vault's data, or the deposit address's SOL,
 //! which `sweep_in` wraps into the vault.
@@ -24,8 +24,8 @@ pub const STRAY_DEPOSIT: u8 = 0;
 /// The authority byte: the token account is owned by the vault's address.
 pub const STRAY_VAULT: u8 = 1;
 
-/// `sweep_stray` (anyone, once the creator is confirmed, also while exiting
-/// or locked down): moves the whole balance of one token account owned by
+/// `sweep_stray` (anyone, in every state, also while exiting or locked
+/// down; the `opened` and `creator_confirmed` checks are backstops): moves the whole balance of one token account owned by
 /// the vault's deposit address or by the vault's address to the source
 /// wallet's associated token account for that mint and token program. With
 /// `close` = 1 it then closes the account, so its rent goes to the source

@@ -1,8 +1,11 @@
 # Kit
 
-The owner's command, `agent-vault`. It builds a vault's setup, shows its
-deposit address, and later checks the vault through your own RPC, without
-trusting the helper. It has no dependencies and needs Node 20.11 or later.
+The owner's command, `agent-vault`. It builds a direct wallet-opening setup
+(`vault-settings-v2`), manages the setup's address lookup table, checks a
+pinned release manifest and exact wallet-opening transaction before signing,
+verifies finalized vaults through your own RPC, manages the vault's refund
+key, closes vaults, sweeps stray tokens, and wraps later plain-SOL top-ups. It
+has zero runtime dependencies and requires Node 20.11 or later.
 
 Pre-release and not audited. It works only on devnet and local networks, and
 refuses mainnet and testnet. Use test money only.
@@ -11,23 +14,26 @@ refuses mainnet and testnet. Use test money only.
 
 ```bash
 kit=packages/kit/bin/agent-vault.mjs
-node $kit agent-key        # where the agent runs: makes its key, prints the public key
-node $kit links --page https://HOST     # where to make your passkey
+node $kit agent-key                        # where the agent runs: makes its key, prints the public key
+node $kit links --page https://HOST        # where to make your passkey (#do=enrol)
 node $kit setup --agent-pubkey ADDRESS --passkey-code CODE --token MINT
-node $kit status           # after sending
-node $kit sweep-stray      # once confirmed: tokens sent to the deposit or vault address
+node $kit prepare-table --invitation invitation.json
+node $kit check-opening --manifest release.json --fingerprint HEX \
+  --invitation invitation.json --wallet ADDRESS --amount LAMPORTS \
+  --passkey-code CODE --proof proof.json
+node $kit status --open-signature SIG      # after the funding wallet submits wallet_open
+node $kit close-table --invitation invitation.json
+node $kit sweep-in                         # wrap later plain-SOL top-ups at the deposit address
+node $kit sweep-stray                      # move non-SOL tokens sent to the deposit or vault address
 ```
 
-For the local demo, choose SOL pairs interactively or pass `--starter-pairs usdc,usdt,jup`
-with any subset. The local approval-page validator provides test mints at those
-addresses. On devnet use `--token MINT` with the intended devnet addresses.
-Choose `--token-list fixed` (default) or `--token-list expandable` at creation.
-To enroll another mint in an expandable vault, open the approval page, choose
-**Add trade token**, and review the full mint address before signing.
-
-**Send only once.** A transfer can take a few minutes to become final and
-show in `status`. If you already sent, wait and do not send again. Not seeing
-a transfer proves nothing.
+For the local demo, choose SOL pairs interactively or pass
+`--starter-pairs usdc,usdt,jup` with any subset. The local approval-page
+validator provides test mints at those addresses. On devnet use `--token MINT`
+with the intended devnet addresses. Choose `--token-list fixed` (default) or
+`--token-list expandable` at creation. To enroll another mint in an expandable
+vault, open the approval page, choose **Add trade token**, and review the full
+mint address before signing.
 
 `node $kit help` lists every option. Every command takes `--json`, except
 `refund-key`, which refuses it. `status` exits with code 2 if the state is
@@ -35,331 +41,243 @@ a transfer proves nothing.
 left, and `sweep-stray` only if nothing is left. Any error exits with code 1.
 
 Files are kept in `~/.config/agent-vault/devnet` (or `AGENT_VAULT_HOME`),
-which must be private (0700). Its `config.json` (0600) can hold `programId`,
-`helper`, `cyclesRecipient`, `network` (`devnet` or a genesis hash), `rpc`,
-`helperUrl`, `helperCanister` and `helperNetwork`. `cyclesRecipient` (or `--cycles-recipient`) must be the
-address the vault program was built with: `open` pays it 0.003 SOL of the
-first transfer. It is saved in each setup, and can never be the creator, the
-agent, the refund key or the helper. A setup saved before setups named it is
-refused, with what to do.
-Supply required settings in the file or on the command line. Nothing falls
-back to a test key.
+which must be private (`0700`). Its `config.json` (`0600`) can hold
+`programId`, `network` (`devnet` or a genesis hash), and `rpc`. Supply
+required settings in `config.json` or on the command line. Nothing falls back
+to a test key.
 
-- **`agent-key`** makes the agent's key in a 0600 file, never replaces it,
-  and prints only the public key. `setup` needs only the public key, so the
-  agent can run on another computer.
-- **`setup`** shows every setting and asks for your decision. It asks at
-  the terminal itself, so an agent running the command cannot answer through
-  standard input. `--unattended` skips the questions. It is for tests only:
-  it needs `AGENT_VAULT_TEST=1`, `--copy`, and devnet or a local network.
-  That variable is not protection against software that already controls
-  your computer. After you type `yes`, `setup` does these in order, and
-  stops at the first that fails:
-  1. checks the earlier setups one last time;
-  2. saves a new refund key in `refund-keys` (0600, in a 0700 folder, never
-     overwritten), reads it back and checks that it is this setup's;
-  3. saves the setup (0600, never overwritten) in two folders and reads both
-     copies back. If this fails, the key file stays;
-  4. reads the setup back from its file and runs the deposit checks again.
+## Commands
 
-  It shows the deposit address only when all four have passed. If any step
-  fails, no address is shown. After step 4 fails, the setup stays saved, and
-  `status` can try again. The setup holds only the
-  refund key's public address. Only `refund-key` ever shows the private
-  key, and only at your terminal. The kit never prints the path of its
-  file. **Withdrawals only go back to the wallet that signs the qualifying deposit.** Use one
-  you control and have backed up, not an exchange or a wallet the agent can
-  access. Until the vault is on (confirmed), send only the minimum, 0.06 SOL.
-  There is no refund. Until the
-  vault opens, keep both files private: anyone who knows the address can
-  send first. A second `setup` makes a different address, so you could pay
-  twice. It is refused while an earlier setup's address holds money (even if
-  not final), or cannot be checked. Otherwise, unless every earlier vault is
-  open or had its money taken out (which the program no longer allows), you
-  must state that you have not sent anything (below). A setup from the older
-  backup-wallet version is always refused, with its path, whatever you
-  state. The kit never changes it, and cannot check its address. If you may
-  have sent anything to that address, do not send again, move the file or
-  run `setup` again: you could pay twice. Only if you are sure that nothing
-  was ever sent to it, keep the file, move it out of the `setups` folder,
-  then run `setup` again.
-- **`status`** runs the check below. Once the qualifying deposit is final, it
-  also gives the setup and verified deposit signature to the helper. Use
-  `--deposit-signature SIG` for a wallet receipt. For both `status` and
-  `links`, choose `--helper-url URL` for the script helper or
-  `--helper-canister ID` for a Candid helper through `dfx`. With a canister,
-  `--helper-network local|ic` selects the dfx network and defaults to `local`.
-  For example, `--helper-canister ID --helper-network ic` calls that ID on
-  the Internet Computer. The Solana network still comes from the setup.
-  The kit shows the deposit address once the
-  vault is `confirmed` with no exit in effect. Before that, it shows it only
-  if you ask for it, every check in "Before an address is shown" passes
-  again, and you state that you have not sent anything. The checks run again
-  after you answer.
-- **The statement** is typed exactly at the terminal: `I have not sent
-  anything`. For `status`, add `--show-address` to be asked. With `--json`,
-  it is the flag `--i-have-not-sent-anything`, so never add that flag by
-  default. A default, an empty answer, other text, a closed prompt or a
-  missing terminal does not count.
-- **`links`** shows where to make a passkey. Once the vault is open and every
-  check passes, it also gives a link for the setup page. While a receipt-opened vault is
-  `opened`, that is `confirm`, where your passkey can confirm the creator.
-  Once a vault is `confirmed` (receipt or wallet opening), it is `check`, which checks the vault again. The
-  links hold the setup and receipt signature(s) (`depositSig` and `openSig` for receipt openings; `openSig` only for wallet openings). They never hold your RPC
-  URL, program or helper: the page has its own program and helper, and asks
-  for an RPC URL. Use a different RPC there, so one RPC cannot mislead both.
-- **`refund-key`** shows the vault's refund key, as a line that you can save
-  as a key file (0600) for `close --key-file`. It shows it only at your
-  terminal, never in its output. The vault must be confirmed (it can be
-  closed). The key file is read only after that check, and must match the
-  setup. The key can only close the vault. It cannot choose where the money
-  goes. Keep it off the agent's computer: software that controls your
-  terminal can see what it shows, and the key stays in the terminal's
-  scrollback. Closing can only pay the wallet shown. If that is not your
-  own wallet, never use the key.
-- **`close`** is only for a confirmed vault. See "Closing a vault" below.
-- **`sweep-stray`** (`[--setup FILE] [--key-file FILE]`) moves tokens that
-  were sent to a confirmed vault's deposit address or to the vault's own
-  address to its source wallet, and closes those accounts so their rent goes
-  there too. The program pays only the source wallet, so the refund key only
-  pays the fees and the rent of the wallet's new token accounts. Before the
-  source wallet is confirmed it sends nothing. You type `sweep` at the
-  terminal; `--confirm-sweep` skips that, for tests only (`AGENT_VAULT_TEST=1`).
-  It keeps no progress file, so run it again after any problem. An account
-  that cannot be closed has its tokens moved without closing it, and an empty
-  one is only noted. Some tokens can never move, such as ones with a transfer
-  hook or that cannot be transferred at all.
-- **`sweep-in`** wraps later SOL deposits sitting at the deposit address into a
-  confirmed, running vault's wrapped-SOL account (using `sweep_in`). It refuses
-  unconfirmed, closed, or mismatched vaults (closed vaults use `close`), refuses
-  the vault's refund key as fee payer, and uses `--key-file FILE` (0600) or
-  `agent.json` to pay the 5,000-lamport network fee. For receipt setups it needs only account reads. In JSON,
-  `observedDepositLamports` is the deposit balance sampled before sending.
-  A zero sample skips the transaction. `swept: true` means the transaction
-  finalized. Another deposit or sweep can change the balance the program
-  wraps at execution, even to zero.
-- **`demo`** starts with SOL pairs against USDC, USDT and JUP in a fixed vault.
-  Use `demo --starter-pairs jup,usdt --token-list expandable` to select another
-  list and mode. The first selected mint is used for the practice trade. It runs two tests, each on a new local network with throwaway keys.
-  It never connects to devnet or mainnet. The first (about 2 minutes) uses
-  the real pages with a virtual passkey, from a new passkey to an approved
-  practice swap (see `apps/approval-page/README.md`). The second (about 30
-  minutes) is the helper's end-to-end test of attacks, failures and crashes
-  (see `packages/helper-script/README.md`). It needs the Solana tools and
-  Rust. The first time, it installs the page's test packages and downloads
-  its own headless browser.
+- **`agent-key`** creates `agent.json` (`0600`), never overwrites it, and
+  prints only the public key. `setup` needs only the public key, so the agent
+  can run on another computer.
+- **`setup`** builds a direct wallet-opening setup (`setup` record version 3,
+  settings code `vault-settings-v2.<programId>.<base64url>`). It shows every
+  setting and asks for your decision at the terminal itself (`/dev/tty`), so
+  an agent cannot answer through standard input. `--unattended` skips the
+  prompt and is for tests only (`AGENT_VAULT_TEST=1`, `--copy`, devnet/local).
+  After you type `yes`, `setup` runs in order and stops at the first failure:
+  1. re-checks earlier setups;
+  2. saves a new per-vault refund key in `refund-keys/` (`0600`, in a `0700`
+     folder, never overwritten), reads it back, and verifies it matches;
+  3. saves the setup record (version 3, `0600`, never overwritten) in two
+     folders (`setups/` and `backup/` or `--copy`) and reads both copies back;
+  4. reads the saved setup back and runs `checkBeforeDeposit` again.
 
-For a phone cross-check, leave the original passkey enrolment tab open.
-After setup, scan the settings QR as text and paste the code there. JSON
-output provides the same code in `phoneSettings`. Review the phone's settings
-and compare its locally derived address with the full recipient in your wallet.
-Keep the code private. It reveals the intake before funding.
+  Only when all four steps pass does it print the `vault-settings-v2`
+  invitation settings code (`invitationSettings` in `--json`). The setup holds
+  only the refund key's public address; only `refund-key` ever prints the
+  private key, and only at your terminal. **Withdrawals and closing pay only
+  the funding wallet that signs `wallet_open`.** Use a wallet you control and
+  have backed up, never an exchange or a wallet the agent can access.
 
-**Send SOL only.** Tokens sent to the deposit address, or to the vault's own
-address, stay there until the vault is confirmed. Then `sweep-stray` can move
-most of them to the source wallet, never anywhere else.
+  If an earlier setup is still unopened, `setup` asks you to type
+  `I have not sent anything` at the terminal (or pass
+  `--i-have-not-sent-anything` with `--json`) before creating another. Legacy
+  setups (backup-wallet, v1, v2, or `vault-settings-v1`) are always refused
+  with their file path and never modified.
+- **`verify-release --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]`**
+  checks the manifest fingerprint, on-chain program bytes against
+  `programs/vault/target/deploy/vault.so` (or the manifest hash/length),
+  upgrade authority, and page files (local checkout or hosted `--page-url`
+  including `/` and `/setup/` navigation routes). Reads the chain fresh each
+  run.
+- **`prepare-table --invitation FILE [--state-dir DIR] [--rpc URL]`** uses
+  `agent.json` to create and extend a per-setup address lookup table holding
+  the 9 non-signer fixed `wallet_open` accounts and starter mints. Add the
+  printed address as `lookupTable` in the invitation JSON. An invitation that
+  already names a table reuses it after checking authority, contents, and
+  activation. Keep the table state directory (`tables/` in kit home by
+  default) across retries and concurrent calls: it records setup hash,
+  candidate address, and transaction signature before sending so retries
+  resume safely.
+- **`close-table (--invitation FILE | --lookup-table ADDRESS) [--state-dir DIR] [--agent-key FILE] [--rpc URL]`**
+  deactivates an active setup lookup table (signed by `agent.json`), reports
+  remaining cooldown slots (~513 slots) while deactivating, and closes a
+  cooled-down table to reclaim its rent back to `agent.json` and remove the
+  local `tables/` state files. Rerunning on an already-closed table succeeds
+  idempotently.
+- **`check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof FILE [--max-network-fee LAMPORTS] [--transaction BASE64] [--rpc URL]`**
+  verifies the release, matches the owner's independently saved enrollment
+  `--passkey-code` to the setup's committed passkey slot, resolves the lookup
+  table from chain, builds (or decodes `--transaction`) the v0 `wallet_open`
+  transaction, validates every instruction and account (allowing only
+  `ComputeBudget` siblings: this checks the message before the wallet signs
+  it, so it refuses `Lighthouse` and `SPL Memo v2`, which the program and the
+  finalized receipt check still accept when a wallet adds them while
+  signing), flags any caps
+  or `agentFee` above release defaults, snapshots the vault, starter mints,
+  payer, and wrapped-SOL account at one finalized slot, quotes the exact
+  message fee against `--max-network-fee` (default 500,000 lamports), checks
+  that the funding wallet covers funding plus fee and is left either empty or
+  at least rent-exempt, and prints the exact unsigned v0 message for the
+  wallet to sign.
 
-## Check a local release and wallet opening
+  An invitation JSON has the shape
+  `{"release":"<fingerprint>","settings":"vault-settings-v2.<programId>.<base64url>","lookupTable":"<address>"}`.
+  The proof JSON (`proof.json` from `/setup/#do=wallet-open`) has
+  `expiresAt`, `clientDataJSON`, and `secp256r1` (base64 instruction data).
+  Handing the checked message directly to a real browser/mobile wallet is not
+  built yet.
+- **`status [--setup FILE] --rpc URL [--open-signature SIG]`** checks the
+  vault on-chain (`checkVault`, below). Before opening it reports `waiting`.
+  Once opened, pass `--open-signature SIG` (the finalized `wallet_open`
+  transaction signature); after verification, the kit caches it beside the
+  setup in `.openSignature` and reports `confirmed` along with the verified
+  source wallet and the deposit (`intake`) address for later plain-SOL
+  top-ups.
+- **`links [--page https://HOST]`** prints the enrolment link (`#do=enrol`)
+  and wallet-opening proof link (`#do=wallet-open`). With `--setup`, `--rpc`,
+  and `--open-signature` (or cached `.openSignature`), once verified as
+  `confirmed`, it prints a `#do=check` link carrying `setup` and `openSig`
+  (never your RPC URL or program ID — use a different RPC on the page so one
+  endpoint cannot mislead both).
+- **`refund-key [--setup FILE] --rpc URL [--open-signature SIG]`** shows the
+  vault's refund key only at your terminal (never in stdout, refuses `--json`)
+  after verifying the finalized vault and tag-29 opening receipt. Keep it off
+  the agent's computer; closing can pay only the verified source wallet.
+- **`close [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]`**
+  closes a verified vault for good using the refund key. See "Closing a vault"
+  below.
+- **`sweep-stray [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]`**
+  moves non-SOL tokens sent to a confirmed vault's deposit (`intake`) address
+  or the vault's own address to the source wallet, closing those accounts to
+  return rent there too. The refund key pays only fees and any new payout ATA
+  rent. Asks you to type `sweep` at the terminal (`--confirm-sweep` is test
+  only with `AGENT_VAULT_TEST=1`). Keeps no progress file; rerun safely.
+- **`sweep-in [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]`**
+  wraps later plain-SOL top-ups sitting at the vault's `intake` address into
+  sleeve 0's wrapped-SOL account (`sweep_in`, tag 23). Refuses unopened,
+  closed, or mismatched vaults (closed vaults use `close`), refuses the
+  vault's refund key as fee payer, and uses `--key-file FILE` (`0600`) or
+  `agent.json` for the 5,000-lamport network fee. In JSON,
+  `observedDepositLamports` is the sampled balance before sending; zero skips
+  the transaction; `swept: true` means the transaction finalized.
+- **`demo [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable]`**
+  runs the local browser demo on a fresh `solana-test-validator` with
+  throwaway keys (about 2 minutes): virtual passkey enrolment, `wallet_open`
+  setup, and an approved practice swap using the first selected mint. Never
+  connects to devnet or mainnet. Requires Solana tools and Rust; installs
+  Playwright/Chromium inside `apps/approval-page/` on first run.
 
-To write the manifest from the local test build and print its fingerprint, run
-`node scripts/release-manifest.mjs --local-validator --out release.json --network GENESIS_HASH --program-id ID --upgrade-authority ADDRESS --helper ADDRESS --cycles-recipient ADDRESS --origin ORIGIN`
-from the repository root. This labels the test-key binary and permits the checkout pages to retain their placeholder pins. Add `--allow-dirty` for local fixtures with uncommitted inputs. An ordinary release requires a clean checkout, deployment-matched page pins and the program in `programs/vault/target/deploy/`. Every bundle checks page copies and hash lists. Use `null` for a locked program. Get the fingerprint from a source you trust outside the invitation.
+## Release manifest generation
 
-- `verify-release --manifest FILE --fingerprint HEX` checks the fingerprint, program bytes, upgrade authority and page files.
-  It reads the program from the chain, so you do not need to build it.
-  Pass the manifest origin as `--page-url URL` to check the hosted files and both navigation routes. The report identifies its source. Set your RPC in the kit config or pass `--rpc URL`.
-- Use `setup --opening-mode wallet` to save the refund key and produce the invitation settings. Existing setups default to receipt opening.
-- `prepare-table --invitation FILE` uses the key in `agent.json` to pay for a table holding the opening accounts and starter mints.
-  Add the printed address as `lookupTable` before sending the invitation. An invitation that already names a table reuses it after checking its authority, contents and activation. Keep the agent's table state directory (by default `tables/` in the kit home, configurable with `--state-dir DIR`) and use the same directory for concurrent calls and retries. It saves the setup hash, table address and signed transaction identity before submission. Rerunning resumes the saved attempt or reuses the matching active table. An occupied slot can be retried at the next finalized slot.
-- `close-table (--invitation FILE | --lookup-table ADDRESS) [--state-dir DIR] [--agent-key FILE] [--rpc URL]`
-  deactivates an active setup lookup table (signed by `agent.json`), reports remaining cooldown slots (~513 slots) while deactivating, and closes a cooled-down table to reclaim its rent back to `agent.json` and remove the local `tables/` state files. Rerunning on an already-closed table succeeds idempotently.
-Use the code saved directly from the owner's enrollment page. The invitation and proof may come from another party.
+To generate a manifest for a local validator test build:
 
-- `check-opening --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof FILE`
-  checks the release, builds the opening and reads back its bytes. Add `--transaction BASE64` to check a supplied transaction.
-  The default maximum network fee is 500,000 lamports. Set `--max-network-fee LAMPORTS` to choose another ceiling. The report includes the funding amount, exact message fee, total debit, preflight slot, rent and expected wrapped remainder. Account balances can change before signing.
+```bash
+node scripts/release-manifest.mjs --local-validator --allow-dirty \
+  --out release.json --network GENESIS_HASH --program-id ID \
+  --upgrade-authority ADDRESS --origin ORIGIN
+```
 
-Write the invitation as `{"release":"<fingerprint>","settings":"<kit settings code>","lookupTable":"<address>"}`.
-The proof is JSON with `expiresAt` (Unix seconds), `clientDataJSON` (the exact browser text)
-and `secp256r1` (base64 instruction data). The local test supplies this proof.
-
-If a check fails, correct the reported mismatch and run it again. Before signing, review the payout wallet, fees, caps and tokens.
-The wallet must sign exactly the printed message. Handing it to a real wallet is not built yet.
+An ordinary release omits `--local-validator` and `--allow-dirty`, requires a
+clean checkout, deployment-matched page pins, and
+`programs/vault/target/deploy/vault.so`, and optionally records
+`--build-container` and `--build-image-digest`. Use `null` for a locked
+program. Obtain the expected fingerprint from a trusted channel outside the
+invitation.
 
 ## Closing a vault
 
-`close` ends a confirmed vault for good, without its passkey or a helper,
-and moves what it holds to its source wallet (the creator your passkey
-confirmed). It cannot pay any other wallet. Closing takes effect at once,
-cannot be cancelled and has no delay. The source wallet can also close a
-confirmed vault, but no tool for that is built yet.
+`close` ends an open vault for good, without its passkey, and moves everything
+it holds to its source wallet (the funding wallet that signed `wallet_open`).
+It cannot pay any other wallet. Closing takes effect at once, cannot be
+cancelled, and has no delay. The source wallet can also call
+`close_to_source`, though no standalone CLI for that is built yet.
 
-**It cannot check whose wallet that is.** `close` shows the full address
-that its RPC reports. An RPC that lies could show your own address, and
-closing would still pay the real creator. **Check the full source address
-with a second RPC before you type `close`.** If it is not your own wallet,
-stop, and never close the vault: everything would go to that wallet.
+**`close` cannot verify off-chain who controls the source wallet.** It prints
+the full address reported by its RPC. An RPC that lies could show your own
+address while closing pays the funding wallet actually recorded on-chain.
+**Check the full source address
+with a second RPC before typing `close`.**
 
-Receipt-path recovery uses finalized account state. For wallet openings, `status`, `refund-key` and `close` verify the named finalized tag-29 transaction and match its signer to the confirmed payer and payout wallet. Pass `--open-signature SIG` or keep the verified signature cached by `status`. No deposit signature or helper is needed. Too many token accounts,
-or bad ones, can still stop `close` from finishing (see "Known limits").
+`status`, `refund-key`, and `close` verify the finalized vault account and the
+named finalized tag-29 transaction (`--open-signature` or cached
+`.openSignature`) and confirm its funding signer matches the vault's
+`creator_wallet` and sole destination.
 
-**Give each vault its own refund key,** as `setup` does. A key used by
-several vaults links them in public, and whoever steals it can close all of
-them once they are confirmed. The key only works once the vault is
-confirmed, and can then only close it.
+**Give each vault its own refund key,** as `setup` does. Reusing a key links
+vaults publicly and lets a thief close all of them.
 
 ```bash
-node $kit close [--setup FILE] [--key-file FILE]
+node $kit close [--setup FILE] [--key-file FILE] [--open-signature SIG]
 ```
 
-- The setup's refund key signs. `--key-file` uses your own copy of it
-  (0600), such as on another computer. Otherwise, the kit uses the one that
-  `setup` saved. Nothing overwrites or deletes a key file.
-- It checks the vault and the key, then you type `close` at the terminal,
-  even with `--json`. `--confirm-close` skips that question. It is for tests
-  only: it needs `AGENT_VAULT_TEST=1`, and devnet or a local network.
-- The refund key's address needs a little test SOL for the network fees
-  (a fixed 5,000 lamports, 0.000005 SOL, for each transaction: it does not
-  read the fee from the network) and for the rent of new accounts (about
-  0.002 SOL each). The rent goes into accounts that end up with the source
-  wallet, so it does not come back to the refund key. Before each step,
-  `close` checks that the key can pay for it, at today's rent, and still
-  keep the minimum that Solana requires (or exactly nothing). Keep only a
-  small amount of SOL on the key, added when it is needed: whoever holds the
-  key can spend that SOL, and `close` leaves any balance on it.
-- Dust sent to the deposit address after a run can cost the key about
-  0.002 SOL on the next one, to create the wrapped-SOL account again. That
-  rent reaches the source wallet when the account is swept.
-- After closing the vault, it wraps SOL at the deposit address. Then it
-  moves the vault's wrapped SOL (as SOL), its other SOL, the tokens in the
-  setup and everything else, in that order. Each account has its own
-  transaction. Junk tokens come last, so they cannot use up the key's SOL
-  first. If the key cannot pay for one step, later ones that cost less
-  still run.
-- If an account cannot be moved, the others still are. If one cannot be
-  closed, its tokens are moved without closing it, and only its rent stays.
-  That is a note, not money left behind. Wrapped SOL is never moved that
-  way, so it always arrives as SOL. If its transaction does not go through,
-  it is in `left`, and the next run tries again. A transaction that the RPC
-  refuses is only given up once it can no longer land, after a minute or
-  more. Each other token account that cannot be moved can take two of those.
-- At the end, it reads everything again: SOL first, then the token
-  accounts. Each of those steps must be at least as new as everything read
-  before it, including the vault read that showed it closed. If the RPC is
-  behind that, `close` stops with an error: run it again. Whatever these
-  reads show still holds money is in `left`, with the reason, even if it
-  arrived during the run. `swept` lists the accounts that were moved. The
-  vault account keeps its rent.
-- One RPC URL can be many nodes, some behind others. `close` then stops with
-  an unclear result instead of guessing, and running it again is the answer.
-  A transaction counts as expired only if its status is missing at or after
-  the slot of a final block that is past its end. The status answer's slot is
-  a processed slot, so a node on an abandoned fork could still give a false
-  "expired". Even then, money goes only to the source wallet. After 120
-  status answers that are behind the final block (at least two minutes), the
-  result is unclear. Otherwise, it keeps waiting while the block height has
-  not passed the end, or while an up-to-date status has not become final.
-  None of this has been tested with public RPC providers.
-- `NOT CLOSED` (`closed: false`) means that nothing was sent. If the closing
-  transaction was sent but the vault does not show as closed, the result is
-  unclear, whatever happened to that transaction.
-- If it cannot tell what happened, it stops and says so. If the wallet
-  shown is yours, **run `close` again after any problem.** It keeps no
-  progress file. It reads the vault first, never closes it twice, and moves
-  what is left. An already closed vault needs the same answer.
+- Uses the setup's saved refund key, or `--key-file` (`0600`) on another
+  computer. Never overwrites or deletes a key file.
+- Asks you to type `close` at `/dev/tty`, even with `--json`
+  (`--confirm-close` is test only with `AGENT_VAULT_TEST=1`).
+- The refund key needs a small amount of SOL for network fees (5,000 lamports
+  per transaction) and rent for any new payout ATAs (~0.002 SOL each, which
+  lands with the source wallet). Fund it only when needed; `close` leaves any
+  remaining balance on the key.
+- Order of steps: `close_to_source`, `sweep_in` (wrapping any intake SOL),
+  wrapped SOL (unwrapped as SOL), sleeve/vault excess SOL, setup tokens, then
+  all other token accounts. Each account runs in its own transaction so junk
+  or frozen tokens cannot block the rest.
+- Accounts that cannot be closed (withheld transfer fees) are emptied without
+  closing. Unclear or lagging RPC answers stop immediately instead of
+  guessing: **rerun `close` after any problem** (it keeps no progress file and
+  never closes twice).
 
 Known limits:
 
-- Runs can be slow, because a refused transaction is only given up once it
-  can no longer land.
-- A bad token that someone sends can stop `close` from ever exiting with 0.
-- The rent of a new Token-2022 account is worked out for the smallest size
-  (170 bytes). If a token needs more than the key has, that token is left.
-- If an address has so many token accounts that the RPC cannot list them,
-  `close` ends with an error, but only after it has tried the SOL, the
-  wrapped SOL and the setup's tokens in their usual (associated) accounts.
-- It does not move confidential Token-2022 balances.
-- The last check does not include SOL sent to the address of a wrapped-SOL
-  account that no longer exists, or money that arrives after that check.
-- Software that controls your terminal can read the key or type `close`.
-- The typed `close` question has been tested only with a simulated network.
-  The tests against a real validator skip it with `--confirm-close`.
+- Refused transactions wait until their blockhash expires before giving up.
+- A non-transferable or transfer-hook token can prevent `close` from exiting 0.
+- Token-2022 ATA rent is estimated at 170 bytes; larger accounts require more
+  SOL on the refund key.
+- Does not move confidential Token-2022 balances.
+- Software controlling your terminal can read the refund key or type `close`.
+- The interactive typed `close` prompt is tested with a simulated network;
+  local-validator tests pass `--confirm-close`.
 
-## Before an address is shown
+## Before opening (`readSetup` and `checkBeforeDeposit`)
 
-`readSetup` is the only way to get a deposit address. It decodes the exact
-bytes that are hashed and applies every configuration rule the program has.
-A configuration without the agent fee and salt is refused. It also refuses
-agent and refund key addresses that could never sign. `checkBeforeDeposit` then
-checks that:
+`readSetup` decodes the exact bytes that are hashed and enforces every
+configuration rule the program checks (refusing older backup-wallet setups,
+`vault-settings-v1`, non-tag-29 mode bytes, and non-signing agent/refund
+addresses). `checkBeforeDeposit` checks that:
 
-- the RPC is on the setup's network, and the program is there and can run;
-- neither the vault nor the deposit address has ever been used, not even by
-  a transfer that is not final yet;
-- at today's rent, with the helper's full refund and the 0.003 SOL cycles
-  contribution, a first transfer of X leaves something to wrap, and the
-  agent's fee money can create its account;
+- the RPC is on the setup's network and the program is deployed and executable;
+- neither the vault nor the deposit address has been used (`processed`
+  accounts and `confirmed` signatures);
+- at current rent, funding `X` (0.06 SOL) leaves a positive remainder to wrap
+  after vault rent, wSOL ATA rent, and `agentFee`, and `agentFee` can cover a
+  new agent account's rent minimum;
 - the network matches the setup.
 
-If any of this cannot be checked, no address is shown. The checks look for
-activity at `processed` (accounts) and `confirmed` (transactions), first and
-last. This newer data can only hide an address. It never counts as a first
-transfer, and it cannot show a transfer that the network has not seen yet.
+The defaults (`DEFAULTS` in `src/setup.js`) are devnet placeholders: 0.01 SOL
+per trade, 0.05 SOL per 24 hours, 0.005 SOL for `agentFee`, 2 minutes
+execution window, and an empty `fixed` token list. **A fixed vault with no
+listed tokens can never trade**; pass `--token` or `--token-list expandable`.
 
-The defaults (`DEFAULTS` in `src/setup.js`) are for devnet: 0.01 SOL per
-trade, 0.05 SOL per 24 hours, 0.005 SOL for the agent's fees, a 3-day recovery
-delay (required, but not used), 2 minutes to carry out an approved trade, and
-an empty fixed list. **A fixed vault with no listed tokens can never trade.** It can only hold SOL and pay it
-out, and `setup` says so before you decide. List tokens with `--token`.
+## Vault verification (`checkVault`)
 
-## The check (`checkVault`)
-
-`checkVault({ rpc, setup, expectedHelper, expectedRecipient })` returns `state`, `creator`,
-`deposit`, `reasons`, `otherSenders`, `exits` and `firstSender`. `setup` is a
-saved setup: `{ network, programId, bytes, depositSignature, openSignature }`.
+`checkVault({ rpc, setup })` takes `{ network, programId, bytes, openSignature }`
+and returns `state`, `creator`, `exits`, `reasons`, and `opening`:
 
 | State | Meaning |
 |---|---|
-| `waiting` | not open yet, or something could not be read |
-| `opened` | everything matches, and you have not decided about the creator |
-| `confirmed` | everything matches, and your passkey confirmed the creator. This only describes what is on Solana. A closed vault is also `confirmed`, with its exit in `exits` |
-| `stop` | something is wrong. Send nothing and confirm nothing |
+| `waiting` | Vault does not exist on-chain yet, or `openSignature` is missing / not finalized yet |
+| `confirmed` | Finalized vault account (2,272 bytes) matches the setup, `opened == 1`, `creator_confirmed == 1`, sole destination is `creator_wallet`, and the finalized tag-29 receipt matches the setup, accounts, funding signer, and sibling allowlist (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`). A closed vault is also `confirmed`, with its exit in `exits` |
+| `stop` | Something is wrong (wrong network, program, size, setup bytes, receipt mismatch, disallowed sibling, or unexpected exit). Stop immediately |
 
-`creator` and `deposit` are null unless the state is `opened` or `confirmed`.
-While waiting, a transfer may be on its way, so never show an address or say
-that nothing was sent.
-
-It checks that the program owns the vault. Every byte of the account must
-match the setup, except what normal use changes. The account must be 2,272
-bytes: any other size, such as the 7,062 bytes of an earlier version, is
-`stop`. The creator must be the
-qualifying deposit signer, and the expected helper must have signed the opening, which
-must name the expected cycles recipient. If it names another, the state is
-`stop`, and it says the recipient is wrong (the program refuses such an
-opening with error 56, unless it was built with that recipient). Only a
-confirmed vault can be paid out or closed, and only to its creator. `exits`
-shows a closed vault's exit: its state (`active`), its destination and its
-deadline (always `null`, because it takes effect at once). Any other exit is
-`stop`. If the creator is wrong, do not send more or turn on the vault. If it
-is already on, take nothing out: everything goes to that creator. There is no
-refund.
-
-Policy 1 requires a single top-level ordinary System transfer from a static signer. It must be the only instruction touching the writable intake, increase its balance by the exact amount, transfer at least 0.06 SOL and start below that threshold. Other senders are not scanned (`otherSenders` is null). Subthreshold transfers that bring the intake to 0.06 SOL or more before a qualifying deposit strand the funds. There is no refund.
-
-Before opening, `status` can check up to 32 recent candidates, or use `--deposit-signature SIG`. After opening, `status` and `links` use the deposit and opening signatures. The helper can supply these locators. Both commands check the receipts independently at finalized commitment. Supply `--open-signature SIG` if the helper no longer holds it. Successfully verified signatures are saved in adjacent `.depositSignature` and `.openSignature` files. Keep them with the setup.
-
-The opening must contain the expected tag-21 instruction, exact setup and accounts, helper signer, recipient and creator. The deposit must be strictly earlier. Equal slots require the signatures in that order in the finalized block. The setup page ships copies of the checks and verifies both receipts on its own endpoint. Run `node apps/approval-page/scripts/page.mjs copy`, then `hashes`, after editing the shared modules.
+The setup page ships exact copies of `receipts.js`, `check.js`, `reads.js`,
+and `setup-rules.js` in `apps/approval-page/setup/kit/`. After editing any of
+those files, run `node apps/approval-page/scripts/page.mjs copy`, `hashes`,
+and `check`.
 
 ## Tests
 
 ```bash
-cd packages/kit && npm test     # also needs python3, for the terminal tests
+cd packages/kit && npm test     # needs python3 for the terminal tests
 ```
 
-They cover the shared cases (as they are, and as raw RPC answers), missing
-or changed answers, every byte of the vault account, the files, and the real
-command at a real terminal. `programs/vault/test/kit.test.mjs` compares the
-kit's rules and vault check with the real program in LiteSVM.
+Covers setup rules, release manifests, lookup table preparation/closing,
+`check-opening` preflight, tag-29 receipt verification (including Lighthouse
+and Memo v2 siblings), `close`, `sweep-in`, `sweep-stray`, and CLI terminal
+flows against simulated RPCs. `programs/vault/test/kit.test.mjs` checks kit
+rules against the real program in LiteSVM.
 
 Not tested: devnet, public RPC providers, real wallets or passkeys, and
-Windows. Nobody independent has reviewed this.
+Windows. Nobody independent has audited this code.

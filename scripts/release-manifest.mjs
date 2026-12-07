@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { canonical, expect, hash, ROOT } from '../packages/kit/src/release.js';
@@ -8,10 +8,8 @@ import { DEFAULTS } from '../packages/kit/src/setup.js';
 import { checkUrl } from '../packages/kit/src/rpc.js';
 import { SYSTEM_PROGRAM } from '../packages/kit/src/client.js';
 import * as page from '../apps/approval-page/site/config.js';
-import { TEST_HELPER_ADDRESS } from '../programs/vault/test/test-helper.mjs';
-import { TEST_RECIPIENT_ADDRESS } from '../programs/vault/test/test-recipient.mjs';
 
-const flags = ['out', 'network', 'program-id', 'upgrade-authority', 'helper', 'cycles-recipient', 'origin'];
+const flags = ['out', 'network', 'program-id', 'upgrade-authority', 'origin'];
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trimEnd();
 const read = file => readFileSync(path.join(ROOT, file));
 const claim = (claim, theorem, test) => ({
@@ -23,6 +21,10 @@ try {
     'build-container': { type: 'string' }, 'build-image-digest': { type: 'string' },
     'local-validator': { type: 'boolean' }, 'allow-dirty': { type: 'boolean' } } });
   for (const f of flags) if (!values[f]) throw new Error(`Expected --${f}, found no value`);
+  const base58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  for (const f of ['network', 'program-id']) if (!base58.test(values[f])) throw new Error(`Expected --${f} as a base58 address, found ${values[f]}`);
+  if (values['upgrade-authority'] !== 'null' && !base58.test(values['upgrade-authority']))
+    throw new Error(`Expected --upgrade-authority as a base58 address or null, found ${values['upgrade-authority']}`);
   const local = values['local-validator'];
   if (values['allow-dirty'] && !local) throw new Error('--allow-dirty requires --local-validator');
   const containerSpec = values['build-container']?.trim();
@@ -37,18 +39,13 @@ try {
   expect('Passkey origin', checkUrl(values.origin).origin, values.origin);
   // Includes both config.js copies, the shared client and kit files, and both hash lists.
   execFileSync(process.execPath, [path.join(ROOT, 'apps/approval-page/scripts/page.mjs'), 'check'], { stdio: 'inherit' });
-  if (local) {
-    expect('Test build helper', TEST_HELPER_ADDRESS, values.helper);
-    expect('Test build cycles recipient', TEST_RECIPIENT_ADDRESS, values['cycles-recipient']);
-  } else {
+  if (!local) {
     expect('Page program', values['program-id'], page.PROGRAM_ID);
     expect('Page network', values.network, page.PINNED_GENESIS);
     expect('Page deployment', values.network, page.DEPLOYMENTS[page.PROGRAM_ID]);
-    expect('Page helper', values.helper, page.HELPER);
-    expect('Page cycles recipient', values['cycles-recipient'], page.CYCLES_RECIPIENT);
-    if ([page.HELPER, page.CYCLES_RECIPIENT, page.PINNED_GENESIS].includes(SYSTEM_PROGRAM) ||
-        page.HELPER === page.CYCLES_RECIPIENT || page.HELPER === TEST_HELPER_ADDRESS || page.CYCLES_RECIPIENT === TEST_RECIPIENT_ADDRESS)
-      throw new Error('Release pages require deployment pins for a non-test build');
+    if (page.PINNED_GENESIS === SYSTEM_PROGRAM) {
+      throw new Error('Release pages require deployment pins for a non-placeholder network');
+    }
   }
   const pages = {};
   for (const dir of ['site', 'setup']) {
@@ -57,26 +54,25 @@ try {
       pages[dir + '/' + file] = sum.replaceAll(' ', '');
     }
   }
-  const locks = git('ls-files', '*Cargo.lock', '*package-lock.json', '*lake-manifest.json').split('\n');
-  const program = read(`programs/vault/target/${local ? 'test-build/' : ''}deploy/vault.so`);
+  const locks = git('ls-files', '*Cargo.lock', '*package-lock.json', '*lake-manifest.json').split('\n').filter((f) => f && existsSync(path.join(ROOT, f)));
+  const program = read('programs/vault/target/deploy/vault.so');
   const manifest = {
     bundle: local ? 'local-validator' : 'release', dirty,
     revision: git('rev-parse', 'HEAD'), lockfiles: Object.fromEntries(locks.map(f => [f, hash(read(f))])),
     network: values.network, programId: values['program-id'], programHash: hash(program), programLength: program.length,
     upgradeAuthority: values['upgrade-authority'] === 'null' ? null : values['upgrade-authority'],
-    helper: values.helper, cyclesRecipient: values['cycles-recipient'], origin: values.origin, pages,
+    origin: values.origin, pages,
     defaults: Object.fromEntries(['agentFee', 'perTradeCap', 'dayCap'].map(k => [k, Number(DEFAULTS[k])])),
     claims: [
-      claim('Withdrawals and closing pay only the confirmed wallet.', 'payout_to_confirmed_wallet', 'wallet-opening'),
-      claim('Receipt opening pays the capped helper refund and the fixed opening costs.', 'open_allocations', 'open'),
-      claim('Wallet opening pays rent, agent float and the cycles contribution.', 'wallet_allocations', 'wallet-opening'),
+      claim('Withdrawals and closing pay only the opening wallet.', 'payout_to_confirmed_wallet', 'wallet-opening'),
+      claim('Wallet opening pays rent and agent float.', 'wallet_allocations', 'wallet-opening'),
       claim('A trade spends its approved input and receives at least its signed minimum.', 'swap_authorized', 'swap'),
       claim('Adding a mint spends nothing.', 'enrollment_no_spend', 'wallet-opening'),
     ],
-    canisterIds: null, moduleHashes: null, controllers: null, buildContainer,
-    note: local ? 'Local validator test-key binary. Page deployment pins may differ from the validator.'
-      : buildContainer ? 'No canisters are deployed.'
-      : 'No canisters are deployed. There is no reproducible build container yet.',
+    buildContainer,
+    note: local ? 'Local validator binary. Page deployment pins may differ from the validator.'
+      : buildContainer ? 'Direct wallet opening build.'
+      : 'There is no reproducible build container pinned in this manifest.',
   };
   const bytes = canonical(manifest);
   writeFileSync(values.out, bytes);

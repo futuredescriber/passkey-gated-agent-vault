@@ -14,13 +14,12 @@ independently audited.
 
 ```mermaid
 flowchart LR
-    W["Owner's source wallet"] -->|"1. first SOL transfer"| D["Deposit address"]
-    H["Helper<br/>(script or IC canister)"] -->|"2. verifies deposit receipt, sends open"| P
-    D --> P["Vault program<br/>(Solana)"]
-    K["Owner's kit"] -.->|"checks the vault"| P
-    O["Owner's passkey<br/>on the setup and approval pages"] -->|"3. turns the vault on; approves each trade"| P
-    A["AI agent key"] -->|"4. proposes trades; executes approved ones"| P
-    P -->|"5. withdrawals and closing pay only"| W
+    W["Owner's funding wallet"] -->|"1. signs wallet_open (tag 29) + funds SOL"| P["Vault program<br/>(Solana)"]
+    O["Owner's passkey<br/>on the setup & approval pages"] -->|"2. kind-14 opening proof; approves each trade"| P
+    K["Owner's kit"] -.->|"verifies release, opening & vault"| P
+    W -.->|"later plain-SOL top-ups via intake + sweep_in"| P
+    A["AI agent key"] -->|"3. prepares ALT; proposes & executes approved swaps"| P
+    P -->|"4. withdrawals & closing pay only"| W
 ```
 
 **What it is built to stop** (each is checked by the program and covered by
@@ -28,102 +27,108 @@ the tests below, which is not proof):
 
 - The agent key approving a trade, withdrawing, or sending money anywhere but
   into an approved swap.
-- An approval being reused, changed, or used on another vault, program or
+- An approval being reused, changed, or used on another vault, program, or
   action, or after it expires; a swap taking more than the approved input or
   returning less than the approved minimum.
-- Withdrawals or closing paying any wallet other than the source wallet
-  confirmed by the owner's passkey.
+- Opening a vault with unauthorized sibling instructions piggybacked onto the
+  funding transaction (`wallet_open` allows only its `secp256r1` check plus
+  `ComputeBudget`, `Lighthouse`, and `SPL Memo v2`).
+- Withdrawals or closing paying any wallet other than the funding wallet
+  enrolled by both the wallet signature and the owner's passkey at opening.
 
 **What it does not stop:**
 
 - Whoever holds the program's upgrade authority changing its rules. The
   program is not locked, so every point above holds only while nobody
   upgrades it.
-- Bugs in the Solana runtime, the secp256r1 precompile or validator
+- Bugs in the Solana runtime, the secp256r1 precompile, or validator
   consensus; bugs or upgrades in the programs it calls (System, SPL Token,
-  Token-2022, associated-token-account); and faults of the Internet Computer
-  subnet that would run the helper canister.
+  Token-2022, associated-token-account) or allowlisted sibling programs.
 - Losses inside an approved trade: the program reads no price feed or
   oracle, so the outside programs in a swap's route can return anything down
   to the approved minimum, and a bad trade the owner approves still loses
   money.
-- A dishonest page, browser, kit or RPC misleading the owner about what they
-  sign, which wallet they confirm, or the deposit address. The program never
-  sees the browser's screen, and the kit, page and helper believe their RPCs.
+- A dishonest page, browser, kit, or RPC misleading the owner about what they
+  sign. The program never sees the browser's screen, and the kit and pages
+  rely on their RPCs.
 
-**Latest recorded local test runs** (details and per-run caveats in
-[Status](docs/STATUS.md)):
+**Latest recorded local test runs** (on `feat/direct-wallet-only`; details and
+untested items in [Status](docs/STATUS.md)):
 
-| Layer | Passed | Recorded on |
+| Layer | Passed | Scope |
 |---|---|---|
-| Program: Rust unit tests | 38 | working tree of `8bd0ca1` (merged at `f1d4192`) |
-| Program: instruction tests in LiteSVM and build tests | 252 | working tree of `8bd0ca1` (merged at `f1d4192`) |
-| Program: seeded stateful fuzzer, default seed 388818 | 10,000 steps, 22,961 vault checks, 0 broken invariants | `0205c7b`–`135dd0b` |
-| Program: local validator (preloaded) | 5 (simulated owner terminal) | working tree of `8bd0ca1` (merged at `f1d4192`) |
-| Client, kit and script helper unit tests | 26, 415 (simulated terminal; 402 native / 13 sandbox-blocked), and 37 | `8bd0ca1` (client/kit), `0205c7b`–`135dd0b` (helper) |
-| Internet Computer helper (Policy 1): host tests, and PocketIC (SOL RPC v1.4.0 mock) | 10 + 6, and 8 (0 panics or timer warnings) | `943fd3f` |
-| Fueler prototype: host tests, PocketIC, and transaction vectors in LiteSVM | 25, 40 and 6 | `79f328a` |
-| Pages: unit tests + copy/hash check, and Chromium/local-validator E2E | 51, and 73 | `8bd0ca1` (unit; Chromium blocked by sandbox), `7247017` (E2E) |
-| Script helper: end-to-end on a local validator | 25 of 25 | `5dc0f07` |
+| Program: Rust host unit tests (`cargo test --release --locked`) | 38 of 38 | WebAuthn, layout, rolling windows, positions, token checks |
+| Program: LiteSVM instruction suite + 10k-step stateful fuzzer (`npm test`) | 192 of 192 | All 16 instructions; seed 388818: 10,000 steps, 22,743 vault checks, 0 violations |
+| Program: local validator (`npm run test:validator -- --preload`) | 5 of 5 | 8-starter `wallet_open` (1,105 B, 42,148 CU), kit check + close, `sweep_in`, program lock |
+| Client (`packages/vault-client`) and Kit (`packages/kit`) unit tests | 25 and 146 | Instruction builders, release/opening checks, ALT lifecycle, close, sweep, CLI terminal flows |
+| Pages: copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed, 53, 1, and 40 of 40 | Virtual passkey + local validator across setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
+| One-command reviewer demo (`node scripts/reviewer-demo.mjs`, live Lean 4) | 5 of 5 | Valid open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal, live Lean certificate |
+| Lean 4 formal specification (`lake clean && lake build` + `AxiomsCheck.lean`) | 11 jobs, 22 public theorems | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
+| Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210 | Working-tree leak gate also passed |
 
-For the receipt-based helper and client verification results, see [Status](docs/STATUS.md#policy-1-verification). The script helper's end-to-end suite was last run in full (25 of 25) on `5dc0f07`; browser end-to-end tests were blocked by the sandbox on the `8bd0ca1` working tree and last passed (73 of 73) on `7247017`. [Status](docs/STATUS.md) has the mainnet-fork tests' last results and everything not yet tested.
+[Status](docs/STATUS.md) lists everything not yet tested (real phones, real
+wallet apps, devnet, public RPCs, live Docker build, and mainnet-fork routes).
 
-A machine-checked Lean 4 specification models the vault, receipt helper and fueler at `f1d4192` (`fa2fd62`), checking 45 public theorems covering both opening paths (receipt and direct wallet opening), mint enrollment, ATA rent shortfall bounds, receipt Policy 1, the fueler, and adversarial helper composition. Its payout proof covers an adversarial helper and its concrete trace reaches confirmation, swap settlement, withdrawal and close. The proofs apply to the model. Compilers, Solana runtime and CPIs, RPCs and browser UI are outside their scope. This prototype remains unaudited. [Specification and trust boundaries](formal/README.md)
+A machine-checked Lean 4.24.0 specification models the direct-wallet vault
+program, certifying **22 public theorems** in `Blueprint.certified` covering
+direct wallet opening (`wallet_open`, tag 29), mint enrollment (`add_token`,
+tag 28), payout beneficiaries, replay uniqueness, ATA rent shortfall bounds,
+and every debit path. The proofs apply to the hand-written model. Rust-to-Lean
+correspondence, compilers, Solana runtime and CPIs, RPCs, and browser UI are
+outside their scope. This prototype remains unaudited.
+[Specification and trust boundaries](formal/README.md)
 
 ## Read next
 
 - **[Architecture](docs/ARCHITECTURE.md):** how it works today, where it is
   meant to go, and why it works this way.
-- **[Status](docs/STATUS.md):** what has been tested, known limits and what is
-  next.
-- **[Verifiable setup](docs/VERIFIABLE-SETUP.md):** wallet-funded opening,
-  release manifests, opening checks and remaining milestones.
-- **[Cycles](docs/CYCLES.md):** measured canister size, documented Internet
-  Computer cycle costs and helper funding options.
-- **[Security](SECURITY.md):** how to report a problem, and what is in scope.
+- **[Status](docs/STATUS.md):** what has been tested, known limits, and what
+  is next.
+- **[Verifiable setup](docs/VERIFIABLE-SETUP.md):** release manifests, lookup
+  tables, opening checks, reviewer demo, and roadmap.
+- **[Security](SECURITY.md):** how to report a problem and what is in scope.
 
 ## How it works
 
-- **Receipt opening (helper):** The helper opens the vault from a finalized deposit receipt. Policy 1 requires one ordinary signed transfer of at least 0.06 SOL into an intake that held less than 0.06 SOL. Other senders are not scanned. If smaller transfers together reach the threshold before a qualifying deposit, the funds are stranded. The kit and setup page independently verify the finalized vault, its tag-21 opening and the earlier deposit. Keep both transaction signatures. The owner's passkey then confirms the source wallet.
-- **Direct wallet-signed opening (`wallet_open`, tag 29):** The funding wallet and owner's passkey can also open, fund and activate a wallet-mode vault in one transaction (supported by the program, client and kit; the phone/passkey pages still use the receipt path). The funding signer becomes the confirmed source wallet at opening.
-- That wallet (the source wallet) is then the only wallet that withdrawals
-  and closing can pay. (At opening, the agent's fee money, the helper's
-  network-fee refund on receipt openings and a contribution towards running
-  costs also leave, and so do the inputs of approved trades.)
-  There is no backup wallet and no refund: money sent before the vault is on
-  can get stuck. A refund key, made by the kit, can only close a vault that
-  is on, which pays the source wallet.
-- Every trade needs a passkey approval from the owner. The program checks it.
-- An agent can propose trades and execute approved ones. It cannot approve or
-  withdraw.
+- **Direct wallet-signed opening (`wallet_open`, tag 29):** The funding wallet
+  and the owner's passkey (kind-14 assertion at counter 0) open, fund, and
+  activate the vault in one atomic v0 transaction using a per-setup address
+  lookup table (10 fixed accounts + up to 8 starter mints). There is no
+  helper service, no protocol opening fee, no unconfirmed intermediate state,
+  and no compile-time key configuration.
+- **Zero-config binary:** `programs/vault` compiles with plain
+  `cargo build-sbf -- --locked` (or `programs/vault/test/build.sh` /
+  `scripts/reproducible-build.sh`) with no address environment variables.
+- **Single payout wallet:** Opening pays only Solana account rent shortfalls
+  and the agent's starting fee float, wraps the remainder as wrapped SOL, and
+  permanently enrolls the funding wallet as the sole destination for all
+  withdrawals and closing proceeds. There is no backup wallet.
+- **Later plain-SOL top-ups:** After opening, sending plain SOL to the vault's
+  deposit (`intake`) address lets anyone wrap it into sleeve 0 via `sweep_in`
+  (tag 23) or `agent-vault sweep-in`.
+- **Passkey-approved trading:** An agent can propose trades and execute
+  approved ones within fixed per-trade and rolling 24-hour caps, and cannot
+  approve trades or withdraw. Expandable vaults also allow passkey-approved
+  mint additions (`add_token`, tag 28).
+- **Immediate exit to source wallet:** The passkey (`exit`), the source
+  wallet, or the per-vault refund key created by the kit (`close_to_source` /
+  `agent-vault close`) can close the vault immediately and sweep all tokens
+  and SOL exclusively back to the source wallet.
 
 ## Folders
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program and its tests, including a seeded stateful fuzzer |
-| `packages/vault-client` | Instruction builders and account decoding |
-| `packages/kit` | The owner's command: builds a setup and checks the vault |
-| `packages/helper-script` | The local script helper, and the end-to-end test |
-| `canisters/helper` | The Internet Computer helper canister (PocketIC-tested locally) |
-| `canisters/fueler` | A prototype canister that would sell SOL for cycles (tested locally only, not deployed, and not connected to vaults) |
-| `formal` | Machine-checked Lean 4 specification (45 public theorems) |
-| `scripts` | Repository leak gate and release-manifest helper |
-| `test-vectors` | Historical test cases for the first-sender rule that preceded Policy 1 |
-| `apps/approval-page` | The approval and setup pages |
+| `programs/vault` | The Solana program (2,123 lines of Rust), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
+| `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
+| `apps/approval-page` | The static approval and setup pages (`#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
+| `formal` | Machine-checked Lean 4 specification (22 public theorems) |
+| `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |
 
-See each folder's README for how to build and test it, and `AGENTS.md` before
-changing anything.
-
-Every build of the program needs `AGENT_VAULT_HELPER`, the address of the
-only key that can open vaults, and `AGENT_VAULT_CYCLES_RECIPIENT`, the address
-`open` pays each vault's contribution to, and fails without either. The tests
-use a public test key that anyone can sign with and a public TEST recipient.
-**Never deploy a build made with either, not even on devnet.** The
-recipient is meant to be a separate canister's address. No such canister is
-deployed. A prototype, the Fueler (`canisters/fueler`), is built and tested
-locally only, and whether it, or another route, will turn that SOL into
-cycles is undecided ([Cycles](docs/CYCLES.md)).
+The earlier receipt/helper/Fueler prototype is preserved on the
+`archive/dual-opening-with-helper` tag. See each folder's README for how to
+build and test it, and [AGENTS.md](AGENTS.md) before changing anything.
 
 ## Licence
 

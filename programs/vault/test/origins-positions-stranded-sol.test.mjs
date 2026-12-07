@@ -5,9 +5,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  Env, GENESIS, ORIGIN, PROGRAM_ID, RP_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newPasskey, newSetup, openedVault, propose, sendOpen,
-  sleeveOf, swapIxs, systemTransfer,
+  Env, GENESIS, ORIGIN, PROGRAM_ID, RP_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newPasskey, newSetup, propose,
+  swapIxs, systemTransfer,
 } from './harness.mjs';
+import { lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
 
 const I = V.instructions;
 const syncNative = (account) => I.syncNative(account);
@@ -18,17 +19,17 @@ const asEx = (ctx) => [[ctx.executor], { feePayer: ctx.executor }];
 // Wrapped SOL is the reserve, so the stranded-SOL attacks hit the output of a sell.
 
 test('page addresses must be in the form browsers produce; a passkey counts toward the way-out rule only once it has signed (opened vault)', async () => {
-  // A vault made by `open` enrols its one passkey when the creator is confirmed: a page address no browser produces is refused there.
   const env = await Env.create();
   for (const fake of [ORIGIN + '/', 'https://VAULT.example', 'https://vault.example:443', 'https://vault.example/approve', 'https://user@vault.example', 'http://vault.example', 'http://localhost:80', 'https://vault.example:0443']) {
-    const ctx = await openedVault(env, { passkey: newPasskey(fake, RP_ID) });
-    await env.fails(act.confirmCreator(ctx, { assertion: { origin: ORIGIN } }), [], 'BadConfig');
-    const v = env.vault(ctx.vault);
-    assert.deepEqual([v.creatorConfirmed, v.active, v.passkeys.length], [false, false, 0], fake);
+    const ctx = await newSetup(env, { passkey: newPasskey(fake, RP_ID) });
+    const r = await sendWalletOpen(ctx, {}, [], { check: false });
+    assert.equal(r.code, V.ERROR_CODE.BadConfig, `${fake}: ${r.err}`);
+    assert.equal(env.account(ctx.vault), null, fake);
   }
   for (const ok of ['https://vault.example:8443', 'http://localhost', 'http://localhost:47801', 'https://a-b.c1.example']) {
-    const ctx = await openedVault(env, { passkey: newPasskey(ok) });
-    await env.ok(act.confirmCreator(ctx));
+    const ctx = await newSetup(env, { passkey: newPasskey(ok) });
+    const r = await sendWalletOpen(ctx);
+    assert.equal(r.err, null, `${ok}: ${r.err}`);
     assert.equal(env.vault(ctx.vault).active, true, ok);
   }
 });
@@ -120,7 +121,7 @@ test('old cheap units no longer dilute new ones: one sell takes at most the per-
 });
 
 test('position slots free themselves on withdrawal, and a frozen one can be forgotten; then a ninth token can be bought (opened vault)', async () => {
-  // A vault made by `open` lists at most 8 tokens, so a ninth position never arises (position_properties.rs);
+  // A vault made by `wallet_open` lists at most 8 tokens, so a ninth position never arises (position_properties.rs);
   // withdrawals still retire positions, and a withdrawn token can be bought again into the freed slot.
   const env = await Env.create();
   const auth = await env.keypair();
@@ -160,21 +161,17 @@ test('position slots free themselves on withdrawal, and a frozen one can be forg
   await env.fails([propose(ctx, { inputMint: tokens[2], outputMint: V.WSOL_MINT, amount: 1n })], [ctx.proposer], 'NoPosition');
 });
 
-test('the network label is not checked on-chain (documented): a replayed creation only mirrors the owner\'s own actions; the client refuses a mismatched label (opened vault)', async () => {
+test('the network label is not checked on-chain (documented): a replayed opening only mirrors the owner\'s own actions; the client refuses a mismatched label (opened vault)', async () => {
   // The same setup opened on two networks: the same vault address, the same passkey and creator.
   const a = await Env.create();
   const b = await Env.create();
   const c = await newSetup(a);
+  const opening = walletProof({ ...c, env: a });
   for (const env of [a, b]) {
     await env.fund(c.creator.address, 10_000_000_000n);
-    await env.fund(c.helper.address, 10_000_000_000n);
-    await env.ok([systemTransfer(c.creator.address, c.intake, 1_000_000_000n)], [c.creator]);
-    assert.equal((await sendOpen({ ...c, env })).err, null);
+    const tables = await lookupTable(env, opening);
+    await env.ok(opening, [], { feePayer: c.creator, tables });
   }
-  // The confirmation signed for network A's vault also confirms the clone.
-  const confirmation = act.confirmCreator({ ...c, env: a });
-  await a.ok(confirmation);
-  await b.ok(confirmation);
   // The clone has the owner's passkey and creator: replaying an approval there can only do what the owner did.
   const ixs = act.lockDown({ ...c, env: a });
   await b.ok(ixs);

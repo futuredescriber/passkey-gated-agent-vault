@@ -1,8 +1,8 @@
 //! Exit: the owner's way out without the proposer, the executor or the desk.
 //!
-//! Once its creator is confirmed, a vault's passkey can exit, and the
-//! creator's own key or the refund key can call `close_to_source`. Each takes
-//! effect at once and pays only the creator. Once an exit is in effect it is
+//! A vault's passkey can exit, and the opening wallet's own key or the
+//! refund key can call `close_to_source`. Each takes effect at once and pays
+//! only the opening wallet. Once an exit is in effect it is
 //! permanent: swaps and proposals are refused, and anyone can sweep each of
 //! the sleeves' token accounts, one per instruction, to the exit
 //! destination. An account that cannot be transferred (frozen, paused, a
@@ -25,7 +25,7 @@ use pinocchio::{
 
 /// `exit` (passkey): the exit takes effect at once. While exiting, a passkey
 /// can call it again to switch to another enrolled destination. (The
-/// confirmed creator is the only one, so the switch can only name it again.)
+/// opening wallet is the only one, so the switch can only name it again.)
 ///
 /// Accounts: vault (writable), instructions sysvar.
 /// Data: signer (u8) | expires_at (i64) | destination wallet (32) | clientDataJSON.
@@ -55,13 +55,13 @@ pub fn exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     Ok(())
 }
 
-/// `close_to_source` (the confirmed creator or the refund key): starts an
-/// exit to the creator at once, for good. Only for a vault made by `open`
-/// whose creator is confirmed, also after a lock down. The call chooses no
-/// destination, and nothing can cancel it. It cannot run inside a swap:
+/// `close_to_source` (the opening wallet or the refund key): starts an exit
+/// to the opening wallet at once, for good, also after a lock down. The
+/// `opened` and `creator_confirmed` checks are backstops: `wallet_open` sets
+/// both. The call chooses no destination, and nothing can cancel it. It cannot run inside a swap:
 /// `begin_swap` refuses any instruction of this program before its finish.
 ///
-/// Accounts: authority (signer: the creator or the refund key), vault
+/// Accounts: authority (signer: the opening wallet or the refund key), vault
 /// (writable). Data: none.
 pub fn close_to_source(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [authority, vault_acc] = accounts else {

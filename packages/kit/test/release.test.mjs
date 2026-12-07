@@ -6,8 +6,6 @@ import http from 'node:http';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as V from '../src/client.js';
 import { canonical, hash, ROOT, verifyRelease } from '../src/release.js';
-import { TEST_HELPER_ADDRESS } from '../../../programs/vault/test/test-helper.mjs';
-import { TEST_RECIPIENT_ADDRESS } from '../../../programs/vault/test/test-recipient.mjs';
 import { account, address, FakeRpc } from './fake-rpc.mjs';
 import { tempDir } from './temp.mjs';
 
@@ -84,7 +82,7 @@ test('release checks compare fresh program bytes, authority and page files', asy
   }
 });
 
-test('manifest generation checks the checkout, deployment pins, copies, hashes and test-build label', () => {
+test('manifest generation checks the checkout, deployment pins, copies, hashes and local-validator label', () => {
   // A small synthetic repository lets git observe clean, tracked and untracked inputs.
   const root = tempDir(), out = path.join(tempDir(), 'manifest.json');
   const copy = name => {
@@ -95,13 +93,11 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   for (const file of ['scripts/release-manifest.mjs', 'packages/kit/src', 'packages/vault-client/src',
     'apps/approval-page/site', 'apps/approval-page/setup', 'apps/approval-page/scripts/page.mjs',
     'apps/approval-page/site.PAGE_HASHES', 'apps/approval-page/setup.PAGE_HASHES', 'formal/lake-manifest.json',
-    'packages/kit/package.json', 'packages/vault-client/package.json', 'apps/approval-page/package.json',
-    'programs/vault/test/test-helper.mjs', 'programs/vault/test/test-recipient.mjs']) copy(file);
-  for (const build of ['target', 'target/test-build']) {
-    const dir = path.join(root, 'programs/vault', build, 'deploy');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'vault.so'), build);
-  }
+    'packages/kit/package.json', 'packages/vault-client/package.json', 'apps/approval-page/package.json']) copy(file);
+  const deployDir = path.join(root, 'programs/vault/target/deploy');
+  fs.mkdirSync(deployDir, { recursive: true });
+  fs.writeFileSync(path.join(deployDir, 'vault.so'), 'target');
+  for (const action of ['copy', 'hashes']) execFileSync(process.execPath, ['apps/approval-page/scripts/page.mjs', action], { cwd: root });
   const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe',
     env: { ...process.env, TZ: 'UTC', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
   git('init', '--quiet', '--template=');
@@ -111,13 +107,12 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   };
   commit();
   const run = (...flags) => spawnSync(process.execPath, ['scripts/release-manifest.mjs', '--out', out, '--network', address('genesis'),
-    '--program-id', address('program'), '--upgrade-authority', 'null', '--helper', TEST_HELPER_ADDRESS,
-    '--cycles-recipient', TEST_RECIPIENT_ADDRESS, '--origin', 'https://vault.example', ...flags], { cwd: root, encoding: 'utf8' });
+    '--program-id', address('program'), '--upgrade-authority', 'null', '--origin', 'https://vault.example', ...flags], { cwd: root, encoding: 'utf8' });
   assert.match(run().stderr, /Page program expected/);
   const result = run('--local-validator');
   assert.equal(result.status, 0, result.stderr);
   const read = () => JSON.parse(fs.readFileSync(out));
-  assert.deepEqual([read().bundle, read().dirty, read().programHash], ['local-validator', false, hash('target/test-build')]);
+  assert.deepEqual([read().bundle, read().dirty, read().programHash], ['local-validator', false, hash('target')]);
   fs.writeFileSync(path.join(root, 'extra'), 'untracked');
   assert.match(run('--local-validator').stderr, /clean checkout/);
   assert.match(run('--allow-dirty').stderr, /requires --local-validator/);
@@ -130,22 +125,22 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   assert.match(run('--local-validator', '--allow-dirty').stderr, /out of date: setup\/kit\/check.js/);
   const config = path.join(root, 'apps/approval-page/site/config.js');
   let pins = fs.readFileSync(config, 'utf8');
-  for (const [name, label] of [['PROGRAM_ID', 'program'], ['PINNED_GENESIS', 'genesis'], ['HELPER', 'helper'], ['CYCLES_RECIPIENT', 'recipient']])
+  for (const [name, label] of [['PROGRAM_ID', 'program'], ['PINNED_GENESIS', 'genesis']])
     pins = pins.replace(new RegExp(`export const ${name} = '[^']+';`), `export const ${name} = '${address(label)}';`);
   fs.writeFileSync(config, pins);
   for (const action of ['copy', 'hashes']) execFileSync(process.execPath, ['apps/approval-page/scripts/page.mjs', action], { cwd: root });
   commit();
-  const normal = run('--helper', address('helper'), '--cycles-recipient', address('recipient'));
+  const normal = run();
   assert.equal(normal.status, 0, normal.stderr);
   assert.deepEqual([read().bundle, read().dirty, read().programHash, read().buildContainer], ['release', false, hash('target'), null]);
-  assert.match(run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-image-digest', 'sha256:' + '0'.repeat(64)).stderr, /requires --build-container/);
-  assert.match(run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', 'not-a-digest').stderr, /Expected --build-image-digest/);
-  const withSpec = run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-container', 'programs/vault/Dockerfile.reproducible');
+  assert.match(run('--build-image-digest', 'sha256:' + '0'.repeat(64)).stderr, /requires --build-container/);
+  assert.match(run('--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', 'not-a-digest').stderr, /Expected --build-image-digest/);
+  const withSpec = run('--build-container', 'programs/vault/Dockerfile.reproducible');
   assert.equal(withSpec.status, 0, withSpec.stderr);
   assert.deepEqual(read().buildContainer, { image: 'programs/vault/Dockerfile.reproducible', digest: null });
-  assert.equal(read().note, 'No canisters are deployed.');
+  assert.equal(read().note, 'Direct wallet opening build.');
   const fakeDigest = 'sha256:' + '0123456789abcdef'.repeat(4);
-  const withDigest = run('--helper', address('helper'), '--cycles-recipient', address('recipient'), '--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', fakeDigest);
+  const withDigest = run('--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', fakeDigest);
   assert.equal(withDigest.status, 0, withDigest.stderr);
   assert.deepEqual(read().buildContainer, { image: 'programs/vault/Dockerfile.reproducible', digest: fakeDigest });
 });

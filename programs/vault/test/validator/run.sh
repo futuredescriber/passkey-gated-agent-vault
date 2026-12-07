@@ -13,9 +13,8 @@ local_dir="$here/../.local/validator"
 port="${VAULT_RPC_PORT:-48899}"
 mkdir -p "$local_dir"
 command -v solana-test-validator > /dev/null || { echo "solana-test-validator not on PATH" >&2; exit 2; }
-# These tests sign as the public TEST helper, so they use the test build.
 "$prog/test/build.sh"
-build="$prog/target/test-build/deploy"
+build="$prog/target/deploy"
 
 # Test keys, made here and kept in the git-ignored .local directory.
 for k in deployer mint-authority; do

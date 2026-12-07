@@ -33,11 +33,11 @@ test('the value checks fire on made-up changes', () => {
   assert.throws(flow({ dv: { TOK: -5n }, dc: {} }), /\(b\)/);
   assert.throws(flow({ dv: {}, dc: { lamports: 3n } }), /\(b\)/);
   assert.doesNotThrow(flow({ dv: { lamports: -10n, TOK: -5n }, dc: { lamports: 10n, TOK: 5n } }));
-  // open: exactly the agent fee, the refund and the contribution leave.
-  const open = { agentFee: 5_000_000n, refund: 10_000n };
-  assert.doesNotThrow(flow({ confirmedBefore: false, open, dv: { lamports: -8_010_000n } }));
-  assert.throws(flow({ confirmedBefore: false, open, dv: { lamports: -8_010_001n } }), /\(a\)/);
-  assert.throws(flow({ confirmedBefore: false, open, dv: { lamports: -8_010_000n }, dc: { lamports: 1n } }), /\(a\)/);
+  // wallet_open: exactly the signed amount leaves the wallet, and everything except agentFee lands in the vault.
+  const open = { walletAmount: 200_000_000n, agentFee: 5_000_000n };
+  assert.doesNotThrow(flow({ confirmedBefore: false, open, dv: { lamports: 195_000_000n }, dc: { lamports: -200_000_000n } }));
+  assert.throws(flow({ confirmedBefore: false, open, dv: { lamports: 194_999_999n }, dc: { lamports: -200_000_000n } }), /\(a\)/);
+  assert.throws(flow({ confirmedBefore: false, open, dv: { lamports: 195_000_000n }, dc: { lamports: -200_000_001n } }), /\(a\)/);
   // a swap: exactly the approved input leaves, at least the minimum comes back.
   const swap = { input: 'lamports', output: 'TOK', amount: 100n, minOut: 7n };
   assert.doesNotThrow(flow({ swap, dv: { lamports: -100n, TOK: 7n } }));

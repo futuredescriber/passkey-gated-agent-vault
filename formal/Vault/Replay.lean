@@ -29,8 +29,7 @@ theorem action_counters_unique (r : Reach env hist s) : (hist.filterMap Event.co
   apply (freshTrace r Event.counterUsed State.counter ?_).1
   intro past a e b _ step
   cases step with | commit now g runtime =>
-    cases e <;> simp [after, controlAfter, Event.counterUsed] <;> simp [Allowed, verify] at g <;>
-      first | omega | simp [g.1]
+    cases e <;> simp [after, controlAfter, Event.counterUsed] <;> simp [Allowed, verify] at g <;> omega
 
 private def current (s : State) : Prop :=
   match s.slot with

@@ -11,8 +11,6 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import * as H from '../../../../programs/vault/test/harness.mjs';
 import { RpcEnv, keyFile, sleep } from '../../../../programs/vault/test/rpc-env.mjs';
-import { TEST_HELPER_ADDRESS } from '../../../../programs/vault/test/test-helper.mjs';
-import { TEST_RECIPIENT_ADDRESS } from '../../../../programs/vault/test/test-recipient.mjs';
 import * as C from '../../site/core.js';
 import * as S from '../../setup/setup-core.js';
 import * as T from '../../site/text.js';
@@ -63,27 +61,18 @@ export function servePage(port) {
 }
 
 /**
- * A file as served: exactly the repository's bytes, except for three values in
- * config.js. One pins the program to this run's local validator (its genesis
- * hash changes on every reset). The others are the helper and the cycles
- * recipient: the public TEST helper key and TEST recipient, which the program
- * under test was built with. The page has no other way to accept a network, a
- * helper or a recipient: nothing in a link can. `trusted.helper` and
- * `trusted.recipient` can name others for a test.
+ * A file as served: exactly the repository's bytes, except for one value in
+ * config.js pinning the program to this run's local validator (its genesis
+ * hash changes on every reset). The page has no other way to accept a network:
+ * nothing in a link can.
  */
 export const PIN_LINE = "export const PINNED_GENESIS = '11111111111111111111111111111111';";
-export const HELPER_LINE = "export const HELPER = '11111111111111111111111111111111';";
-export const RECIPIENT_LINE = "export const CYCLES_RECIPIENT = '11111111111111111111111111111111';";
-export const trusted = { helper: TEST_HELPER_ADDRESS, recipient: TEST_RECIPIENT_ADDRESS };
 export function served(file) {
   const bytes = fs.readFileSync(file);
   if (path.basename(file) !== 'config.js') return bytes;
   const s = bytes.toString('utf8');
   assert.equal(s.split(PIN_LINE).length, 2, 'config.js pins the placeholder genesis');
-  assert.equal(s.split(HELPER_LINE).length, 2, 'config.js has the placeholder helper');
-  assert.equal(s.split(RECIPIENT_LINE).length, 2, 'config.js has the placeholder cycles recipient');
-  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`).replace(HELPER_LINE, `export const HELPER = '${trusted.helper}';`)
-    .replace(RECIPIENT_LINE, `export const CYCLES_RECIPIENT = '${trusted.recipient}';`));
+  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`));
 }
 let localGenesis = null;
 
@@ -250,8 +239,8 @@ export const textOf = (page, sel) => page.locator(sel).innerText();
 export async function open(page, url) {
   await page.goto('about:blank'); // the same URL again would only change the fragment, not load the page
   await page.goto(url);
-  return waitState(page, ['ready', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'older', 'done', 'framed', 'inactive', 'failed', 'wrong-network', 'changed', 'closed',
-    'endpoint', 'check-waiting', 'check-changing', 'check-opened', 'check-confirmed', 'check-closed', 'check-stop']);
+  return waitState(page, ['ready', 'review', 'signed', 'error', 'expired', 'no-proposal', 'already-approved', 'bad-link', 'older', 'done', 'framed', 'inactive', 'failed', 'wrong-network', 'changed', 'closed',
+    'endpoint', 'check-waiting', 'check-changing', 'check-confirmed', 'check-closed', 'check-stop']);
 }
 
 /** Enrols a passkey on the page at `port` and returns the parsed enrolment code. */
@@ -324,21 +313,78 @@ export function signedAction(ctx, { kind, payload, build, passkey = ctx.passkeys
   return [a.precompile, build({ signer: 0, expiresAt, clientDataJSON: a.clientDataJSON })];
 }
 
+const ALT_PROGRAM = 'AddressLookupTab1e1111111111111111111111111';
+
+/** Creates and warms a real on-chain address lookup table on the local validator. */
+export async function createLookupTable(addresses) {
+  const unique = [...new Set(addresses)];
+  let slot = 0n;
+  for (let i = 0; i < 60; i++) {
+    slot = BigInt(env.rpc('getSlot', [{ commitment: 'finalized' }]));
+    if (slot > 0n) break;
+    await sleep(100);
+  }
+  const authority = env.payer.address;
+  const [table, bump] = V.findProgramAddress([V.addressBytes(authority), V.u64(slot)], ALT_PROGRAM);
+  const accounts = [
+    { address: table, writable: true, signer: false },
+    { address: authority, writable: false, signer: true },
+    { address: authority, writable: true, signer: true },
+    { address: V.SYSTEM_PROGRAM, writable: false, signer: false },
+  ];
+  const create = { programAddress: ALT_PROGRAM, accounts, data: V.concat(new Uint8Array(4), V.u64(slot), V.u8(bump)) };
+  const extend = {
+    programAddress: ALT_PROGRAM,
+    accounts,
+    data: V.concat(Uint8Array.of(2, 0, 0, 0), V.u64(unique.length), ...unique.map(V.addressBytes)),
+  };
+  await env.ok([create, extend]);
+  const extendedAt = V.readU64(env.account(table).data, 12);
+  for (let i = 0; i < 100 && BigInt(env.rpc('getSlot', [{ commitment: 'confirmed' }])) <= extendedAt; i++) await sleep(100);
+  return { table, tables: { [table]: unique } };
+}
+
 /**
- * A vault that is on, made as the kit, the helper and the setup page make
- * one: the creator sends to a new setup's deposit address, the TEST helper
- * signs `open`, and `passkey` signs `confirm_creator`. It has one strict
+ * A vault that is on, opened directly from its funding wallet via `wallet_open`
+ * (tag 29 + ALT): active and confirmed in one transaction, with one strict
  * wrapped-SOL sleeve listing `tokens`, the program's default limits, and the
- * creator (`ctx.creator`) as its source wallet. The agent (`ctx.proposer`,
- * also `ctx.executor`) has SOL for its fees.
+ * funding wallet (`ctx.creator`) as its sole destination.
  */
 export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n } = {}) {
-  const ctx = await H.openedVault(env, { amount, tokens, passkey, agent: await env.keypair(), settings: { network: V.addressBytes(localGenesis), ...(sleeves && { sleeves }) } });
-  const payload = V.payloads.creator({ setupHash: env.vault(ctx.vault).configHash, creator: ctx.creator.address });
-  await env.ok(signedAction(ctx, {
-    kind: V.MESSAGE.confirmCreator, payload,
-    build: (approval) => V.instructions.confirmCreator({ programId: PROGRAM_ID, vault: ctx.vault, passkey: H.passkeyEntry(passkey), approval }),
-  }));
+  const ctx = await H.newSetup(env, {
+    tokens,
+    passkey,
+    agent: await env.keypair(),
+    settings: { network: V.addressBytes(localGenesis), ...(sleeves && { sleeves }) },
+  });
+  if (env.lamports(ctx.creator.address) < amount + 1_000_000_000n) {
+    await env.fund(ctx.creator.address, amount + 1_000_000_000n);
+  }
+  const expiresAt = env.now() + 300;
+  const payload = V.payloads.creator({ setupHash: V.sha256(ctx.setup), creator: ctx.creator.address });
+  const challenge = V.challenge({
+    network: ctx.config.network,
+    programId: PROGRAM_ID,
+    vault: ctx.vault,
+    kind: V.MESSAGE.walletOpen,
+    actionCounter: 0n,
+    expiresAt,
+    payload,
+  });
+  const proof = H.webauthnAssert(passkey, challenge);
+  const opening = V.instructions.walletOpen({
+    programId: PROGRAM_ID,
+    wallet: ctx.creator.address,
+    setup: ctx.setup,
+    amount,
+    passkey: H.passkeyEntry(passkey),
+    approval: { expiresAt, clientDataJSON: proof.clientDataJSON },
+  });
+  const addresses = opening.accounts.filter((a) => !a.signer).map((a) => a.address);
+  const { table, tables } = await createLookupTable(addresses);
+  ctx.lookupTable = table;
+  ctx.openResult = await env.ok([proof.precompile, opening], [ctx.creator], { feePayer: ctx.creator, tables });
+  ctx.openSignature = env.rpc('getSignaturesForAddress', [ctx.vault, { commitment: 'confirmed', limit: 1 }])[0]?.signature ?? null;
   assert.equal(env.vault(ctx.vault).creatorConfirmed, true);
   return ctx;
 }

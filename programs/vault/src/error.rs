@@ -18,7 +18,7 @@ pub enum VaultError {
     NotWritable = 5,
     /// A required signature is missing.
     MissingSigner = 6,
-    /// The signer is not the vault's proposer, executor, creator, refund key or helper.
+    /// The signer is not the vault's proposer, executor, creator or refund key.
     WrongSigner = 7,
     /// The sleeve authority account is not the sleeve's derived address.
     WrongSleeveAuthority = 8,
@@ -99,30 +99,32 @@ pub enum VaultError {
     NotSynced = 45,
     /// No longer raised: recovery exits were removed. Never reuse.
     PasskeyTooNew = 46,
-    /// The vault is not active: its passkey has not confirmed the creator yet.
+    /// Backstop: the vault is not active. `wallet_open` activates every vault
+    /// in the transaction that creates it.
     Inactive = 47,
     /// No longer raised: settings changes were removed. Never reuse.
     ChangeStale = 48,
-    /// The deposit address holds less than the minimum, not enough to leave
+    /// The opening amount is below the minimum, or not enough to leave
     /// anything in the vault after the setup costs.
     DepositTooSmall = 49,
-    /// The helper asked for more than its refund cap.
+    /// No longer raised: receipt opening was removed. Never reuse.
     HelperRefundTooLarge = 50,
     /// This address cannot be a vault's creator (see `ix/open.rs`).
     BadCreator = 51,
-    /// No longer raised: every vault is made by `open`. Never reuse.
+    /// No longer raised: every vault is made by `wallet_open`. Never reuse.
     VaultOpened = 52,
-    /// Only a vault made by `open` takes this instruction.
+    /// Backstop: only an opened vault takes this instruction, and
+    /// `wallet_open` makes every vault.
     VaultNotOpened = 53,
-    /// The creator wallet has already been confirmed.
+    /// No longer raised: creator confirmation was removed. Never reuse.
     CreatorConfirmed = 54,
     // Never reuse 55 (RecoveryDestination), which was removed.
     /// The deposit address, the vault address named as an authority, or the
-    /// agent account is not the setup's, or the cycles recipient is not the
-    /// one fixed in the build.
+    /// agent account is not the setup's.
     WrongSetupAccount = 56,
-    /// An opened vault cannot be locked down, closed to its creator, or have
-    /// stray tokens swept, until its creator is confirmed.
+    /// Backstop: a vault without `creator_confirmed` cannot be locked down,
+    /// closed to its creator, have tokens added, or have stray tokens swept.
+    /// `wallet_open` sets it on every vault.
     CreatorNotConfirmed = 57,
 }
 

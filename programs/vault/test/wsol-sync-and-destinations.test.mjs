@@ -11,7 +11,7 @@ const syncNative = (account) => ({ programAddress: V.TOKEN_PROGRAM, accounts: [{
 // ---------------------------------------------------------------- on opened vaults
 
 test('a wSOL output account with unsynchronised SOL: a route that delivers nothing fills the swap (opened vault)', async () => {
-  // In a vault made by `open` wrapped SOL is the output of every sell.
+  // In a vault made by `wallet_open` wrapped SOL is the output of every sell.
   const env = await Env.create();
   const meme = await env.createMint();
   const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
@@ -41,7 +41,7 @@ test('a withdrawal refuses the destination\'s associated account once its owner 
 });
 
 test('while exiting, a passkey can switch the exit to another enrolled destination (opened vault)', async () => {
-  // A vault made by `open` has one destination, the creator: the switch (message kind 10) is still signed and accepted, and can only name the creator.
+  // A vault made by `wallet_open` has one destination, the creator: the switch (message kind 10) is still signed and accepted, and can only name the creator.
   const env = await Env.create();
   const ctx = await confirmedVault(env);
   await env.ok(act.exit(ctx));

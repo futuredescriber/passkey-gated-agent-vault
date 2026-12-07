@@ -1,5 +1,5 @@
-// Moving stray tokens, sent to a confirmed vault's deposit address or to the
-// vault's own address, to its source wallet (the confirmed creator).
+// Moving stray tokens, sent to an opened vault's deposit address or to the
+// vault's own address, to its source wallet (the wallet that opened it).
 //
 // The program's `sweep_stray` pays only the source wallet's associated token
 // account, or closes an account to the source wallet. Anyone can call it, so
@@ -10,7 +10,7 @@
 // progress: every step reads the chain first, so it is safe to run again.
 
 import * as V from './client.js';
-import { UnclearResult, readStrictVault } from './close.js';
+import { UnclearResult, readStrictVault, readVaultAccount } from './close.js';
 import { RpcError, getAccounts, getRent, getTokenAccounts, isCount, notCreated, plain, readTokenAccount } from './rpc.js';
 import { sol } from './setup-rules.js';
 import { buildTransaction, getBlockhash, sendAndFinalize } from './transaction.js';
@@ -23,7 +23,7 @@ const ACCOUNT_SIZE = { [V.TOKEN_PROGRAM]: 165, [V.TOKEN_2022_PROGRAM]: 170 };
 const AGAIN = 'Run "agent-vault sweep-stray" again';
 const LATE = `it still holds tokens, which may have arrived while this was running. ${AGAIN}`;
 const CHANGED = `it changed while this was running. ${AGAIN}`;
-export const NOT_CONFIRMED = "this vault's source wallet is not confirmed yet, so tokens sent to its addresses stay where they are until the vault is turned on (your passkey confirms the source wallet). Nothing was sent";
+export const NOT_CONFIRMED = "this vault's source wallet is not confirmed yet, so tokens sent to its addresses stay where they are until the vault is opened (the funding wallet and your passkey sign the opening together). Nothing was sent";
 
 /**
  * Moves every token account owned by the vault's deposit address or its own
@@ -69,7 +69,7 @@ export async function sweepStray({ rpc: ask, setup: s, key }, { agreed, notes = 
 
   /** The vault must still be confirmed, with the same source wallet. */
   async function checkVault() {
-    const { vault, confirmed } = await readStrictVault(rpc, s);
+    const { vault, confirmed } = await readVaultAccount(rpc, s);
     if (!confirmed || vault.creatorWallet !== destination) throw new Error('the vault now shows another source wallet, or is not confirmed');
   }
 

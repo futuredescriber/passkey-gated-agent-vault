@@ -6,9 +6,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { Env, PROGRAM_ID, PROGRAM_SO, V, act, approvedSwap, confirmedVault, createNonce, fundSleeve, newSetup, openIx, openedVault, propose, swapIxs, systemTransfer } from './harness.mjs';
-
-import { sendWalletOpen } from './wallet-opening.mjs';
+import { Env, PROGRAM_ID, PROGRAM_SO, V, act, approvedSwap, confirmedVault, fundSleeve, newSetup, propose, swapIxs, systemTransfer } from './harness.mjs';
+import { budget, chrome, sendWalletOpen } from './wallet-opening.mjs';
 
 const I = V.instructions;
 const rows = [];
@@ -18,51 +17,28 @@ const add = (name, r, note = '') => {
 };
 
 const env = await Env.create();
-// Opening a vault: the helper signs and pays, and controls the nonce. The
-// compute units depend on how many bumps each derived address needs, so each
-// row is the highest of OPENS random setups.
+// Opening a vault directly from the funding wallet: compute units depend on
+// PDA bump search, so each row is the highest of OPENS random setups.
 const OPENS = 25;
-const CU_PRICE = { programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [], data: V.concat(V.u8(3), V.u64(1_000n)) };
-const measureOpen = async (tokenCount, { durable, before = [] }) => {
-  let highest = null;
-  for (let i = 0; i < OPENS; i++) {
-    const tokens = [];
-    for (let t = 0; t < tokenCount; t++) tokens.push((await env.keypair(0)).address);
-    const setup = await newSetup(env, { tokens });
-    await env.ok([systemTransfer(env.payer.address, setup.intake, V.X)]);
-    const nonce = durable ? await createNonce(env, setup.helper) : null;
-    const r = await env.ok([...before, openIx(setup)], [], { feePayer: setup.helper, nonce });
-    if (r.bytes > I.MAX_TRANSACTION_BYTES) throw new Error(`open: ${r.bytes} bytes do not fit in a transaction`);
-    if (!highest || r.cu > highest.cu) highest = r;
-  }
-  return highest;
-};
-const openNote = `highest of ${OPENS} setups; no compute-budget instruction`;
-for (const n of [1, V.MAX_TOKENS_PER_SLEEVE]) {
-  const label = `open (${n} listed token${n === 1 ? '' : 's'}`;
-  add(`${label}, recent blockhash)`, await measureOpen(n, { durable: false }), openNote);
-  add(`${label}, durable nonce)`, await measureOpen(n, { durable: true }), `${openNote}; advance nonce + open`);
-}
-add(`open (${V.MAX_TOKENS_PER_SLEEVE} listed tokens, durable nonce, compute-unit price)`,
-  await measureOpen(V.MAX_TOKENS_PER_SLEEVE, { durable: true, before: [CU_PRICE] }), 'the price is optional; a compute-unit limit as well would not fit (open.test.mjs)');
-
+const openNote = `highest of ${OPENS} setups`;
 const starterMints = [];
 for (let i = 0; i < V.MAX_TOKENS_PER_SLEEVE; i++) starterMints.push(await env.createMint());
 for (const count of [1, V.MAX_TOKENS_PER_SLEEVE]) {
   let highest;
   for (let i = 0; i < OPENS; i++) {
     const tokens = starterMints.slice(0, count);
-    const result = await sendWalletOpen(await newSetup(env, { tokens, openingMode: 'wallet' }));
+    const result = await sendWalletOpen(await newSetup(env, { tokens }));
     if (result.err) throw new Error(result.logs.join('\n'));
     if (!highest || result.cu > highest.cu) highest = result;
   }
-  add(`wallet_open (${count} listed, v0 lookup table)`, highest, openNote);
+  add(`wallet_open (${count} listed, v0 lookup table)`, highest, `${openNote}; no compute-budget instruction`);
 }
+add(`wallet_open (${V.MAX_TOKENS_PER_SLEEVE} listed, v0 lookup table, Chrome + two budgets)`,
+  await sendWalletOpen(await newSetup(env, { tokens: starterMints }), chrome, budget), 'precompile + wallet_open + two compute-budget instructions');
 
-const opened = await openedVault(env);
+const opened = await confirmedVault(env);
 await env.ok([systemTransfer(env.payer.address, opened.intake, V.X)]);
 add('sweep_in', await env.ok([I.sweepIn({ programId: PROGRAM_ID, setup: opened.setup })]));
-add('confirm_creator', await env.ok(act.confirmCreator(opened)), 'precompile + confirm_creator');
 add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, authority: opened.refundKey.address, vault: opened.vault })], [opened.refundKey]), 'the payer also signs, to pay the fee');
 
 // The other instructions, on an opened vault: one strict wrapped-SOL sleeve,

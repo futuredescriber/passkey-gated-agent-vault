@@ -14,11 +14,11 @@ import { KEYS, passkeyCode } from '../../../../packages/kit/test/sample.mjs';
 const pk = { pubkey: Uint8Array.of(2, ...new Array(32).fill(0xab)), rpIdHash: V.rpIdHash('localhost'), origin: 'http://localhost:47811' };
 const OLDER = 'This link is for an older kind of vault. This page cannot use it. Nothing was sent.';
 
-test('links: enrol, confirm, check and wallet-open; an old setup link stops before the passkey', () => {
+test('links: enrol, check and wallet-open; old setup and confirm links stop before the passkey', () => {
   assert.equal(T.parseLink('', '#do=enrol', S.ACTIONS, S.OLDER_ACTIONS).action, 'enrol');
   assert.equal(T.parseLink('', '#do=wallet-open', S.ACTIONS, S.OLDER_ACTIONS).action, 'wallet-open');
-  assert.deepEqual(Object.keys(S.ACTIONS).sort(), ['check', 'confirm', 'enrol', 'wallet-open']);
-  for (const h of ['#do=setup&rpc=http%3A%2F%2F127.0.0.1%3A1&cfg=AAAA&more=AAAA', '#do=setup']) {
+  assert.deepEqual(Object.keys(S.ACTIONS).sort(), ['check', 'enrol', 'wallet-open']);
+  for (const h of ['#do=setup&rpc=http%3A%2F%2F127.0.0.1%3A1&cfg=AAAA&more=AAAA', '#do=setup', '#do=confirm&setup=AAAA&depositSig=1&openSig=1', '#do=confirm']) {
     assert.throws(() => T.parseLink('', h, S.ACTIONS, S.OLDER_ACTIONS), (e) => e instanceof T.LinkError && e.message === OLDER, h);
   }
   assert.throws(() => T.parseLink('', '#do=approve', S.ACTIONS, S.OLDER_ACTIONS), (e) => e.message === 'The link names no action this page knows.');
@@ -47,7 +47,7 @@ test('parseFundingAmount parses SOL and lamports and enforces the minimum', () =
   assert.throws(() => S.parseFundingAmount('1.5', 'lamports'), /whole number/);
 });
 
-test('wallet-open prepares kind-14 challenge, rejects invalid inputs, and builds a proof accepted by kit checkOpening', async () => {
+test('wallet-open prepares kind-14 challenge, rejects invalid inputs and v1 codes, and builds a proof accepted by kit checkOpening', async () => {
   const chain = new FakeRpc({});
   const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const origin = 'https://vault.example';
@@ -61,61 +61,76 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs, and builds
   const deployments = { [programId]: chain.genesis };
   const token = address('starter mint');
   const walletBytes = buildSetup({
-    openingMode: 'wallet',
     network: chain.genesis,
     agent: KEYS.agent,
     refundKey: KEYS.refundKey,
-    helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient,
     passkeyCode: passkeyCode(passkey),
     expandable: true,
     tokens: [token],
   });
-  const settingsCode = ['vault-settings-v1', programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(walletBytes)].join('.');
-  const receiptBytes = buildSetup({
-    openingMode: 'receipt',
-    network: chain.genesis,
-    agent: KEYS.agent,
-    refundKey: KEYS.refundKey,
-    helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient,
-    passkeyCode: passkeyCode(passkey),
-  });
-  const receiptCode = ['vault-settings-v1', programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(receiptBytes)].join('.');
+  const settingsCode = ['vault-settings-v2', programId, V.base64urlEncode(walletBytes)].join('.');
+  const oldV1Code = ['vault-settings-v1', programId, KEYS.other, KEYS.sniper, V.base64urlEncode(walletBytes)].join('.');
 
-  // Refusals: receipt-mode, wrong network, wrong origin, forbidden wallet, wrong deployment pins
+  // Refusals: old v1 code, wrong network, wrong origin, forbidden wallet, wrong deployment pin
   assert.throws(() => S.prepareWalletOpen({
-    settings: receiptCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
-  }), /receipt opening/);
+    settings: oldV1Code, wallet: KEYS.owner, amount: V.X, programId, deployments, origin, now: chain.time,
+  }), /older helper version \(vault-settings-v1\)/);
   assert.throws(() => S.prepareWalletOpen({
-    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient, deployments: { [programId]: address('other net') }, origin, now: chain.time,
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId,
+    deployments: { [programId]: address('other net') }, origin, now: chain.time,
   }), /another network/);
   assert.throws(() => S.prepareWalletOpen({
-    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient, deployments, origin: 'https://other.example', now: chain.time,
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId,
+    deployments, origin: 'https://other.example', now: chain.time,
   }), /another page address/);
   assert.throws(() => S.prepareWalletOpen({
-    settings: settingsCode, wallet: KEYS.agent, amount: V.X, programId, helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
+    settings: settingsCode, wallet: KEYS.agent, amount: V.X, programId,
+    deployments, origin, now: chain.time,
   }), /cannot be the agent/);
   assert.throws(() => S.prepareWalletOpen({
-    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId: address('other prog'), helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId: address('other prog'),
+    deployments, origin, now: chain.time,
   }), /pinned program/);
+
+  // More refusals: prototype-refused networks, malformed codes and wallets, every forbidden wallet, too little.
+  const base = { settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, deployments, origin, now: chain.time };
+  for (const mainnetOrTestnet of ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']) {
+    const netBytes = buildSetup({ network: mainnetOrTestnet, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(passkey) });
+    assert.throws(() => S.prepareWalletOpen({
+      ...base, settings: ['vault-settings-v2', programId, V.base64urlEncode(netBytes)].join('.'), deployments: { [programId]: mainnetOrTestnet },
+    }), /require devnet or a local test network/);
+  }
+  assert.throws(() => S.prepareWalletOpen({ ...base, settings: settingsCode.slice(0, -1) }), /Incomplete settings code|opening mode|setup/);
+  assert.throws(() => S.prepareWalletOpen({ ...base, settings: `${settingsCode}.extra` }), /pinned program/);
+  assert.throws(() => S.prepareWalletOpen({ ...base, settings: '' }), /Paste a vault-settings-v2/);
+  const ws = S.prepareWalletOpen(base).setup;
+  assert.throws(() => S.prepareWalletOpen({ ...base, wallet: KEYS.refundKey }), /cannot be the agent, refund key, or a vault address/);
+  // The vault's address is off the curve, so it is refused as a wallet that cannot sign.
+  assert.throws(() => S.prepareWalletOpen({ ...base, wallet: ws.vault }), /cannot sign/);
+  for (const bad of ['', 'not-an-address', `${KEYS.owner}x`]) assert.throws(() => S.prepareWalletOpen({ ...base, wallet: bad }), Error, bad);
+  assert.throws(() => S.prepareWalletOpen({ ...base, amount: V.X - 1n }), /at least/);
+  assert.throws(() => S.prepareWalletOpen({ ...base, now: Number.NaN }), /clock/);
 
   // Happy path: prepare, summarize, sign, build proof.json
   const prepared = S.prepareWalletOpen({
-    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, helper: KEYS.helper,
-    cyclesRecipient: KEYS.recipient, deployments, origin, now: chain.time,
+    settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId,
+    deployments, origin, now: chain.time,
   });
+  // The challenge is exactly the kind-14 message for this setup and funding wallet, valid for WALLET_OPEN_TTL_SECS.
+  assert.equal(V.MESSAGE.walletOpen, 14);
+  assert.equal(prepared.expiresAt, chain.time + S.WALLET_OPEN_TTL_SECS);
+  assert.deepEqual(prepared.challenge, V.challenge({
+    network: prepared.setup.config.network, programId, vault: prepared.setup.vault, kind: 14, actionCounter: 0n,
+    expiresAt: prepared.expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(walletBytes), creator: KEYS.owner }),
+  }));
+  assert.notDeepEqual(prepared.challenge, S.prepareWalletOpen({ ...base, wallet: KEYS.other }).challenge);
   const summary = S.walletOpenSummary({ ...prepared, now: chain.time }).join('\n');
   assert.match(summary, new RegExp(KEYS.owner));
   assert.match(summary, new RegExp(KEYS.agent));
   assert.match(summary, new RegExp(KEYS.refundKey));
   assert.match(summary, /expandable by passkey/);
   assert.match(summary, new RegExp(token));
+  assert.match(summary, /Funding amount \(your wallet signs this, not the passkey\): /);
 
   const clientDataJSON = V.clientDataJSON({ challenge: prepared.challenge, origin });
   const authenticatorData = V.concat(passkey.rpIdHash, V.u8(5), new Uint8Array(4));
@@ -125,12 +140,19 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs, and builds
   const otherKey = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const wrongSig = new Uint8Array(crypto.sign('sha256', V.concat(authenticatorData, V.sha256(clientDataJSON)), otherKey.privateKey));
   await assert.rejects(S.buildWalletOpenProof({
-    setup: prepared.setup, expiresAt: prepared.expiresAt, authenticatorData, clientDataJSON, signatureDer: wrongSig, origin, hostname,
+    setup: prepared.setup, expiresAt: prepared.expiresAt, challenge: prepared.challenge, authenticatorData, clientDataJSON, signatureDer: wrongSig, origin, hostname,
   }), /not enrolled/);
 
   const proof = await S.buildWalletOpenProof({
-    setup: prepared.setup, expiresAt: prepared.expiresAt, authenticatorData, clientDataJSON, signatureDer, origin, hostname,
+    setup: prepared.setup, expiresAt: prepared.expiresAt, challenge: prepared.challenge, authenticatorData, clientDataJSON, signatureDer, origin, hostname,
   });
+  // The page refuses a proof that could not open the vault: another relying party, or client data for another challenge or origin.
+  const proofArgs = { setup: prepared.setup, expiresAt: prepared.expiresAt, challenge: prepared.challenge, authenticatorData, clientDataJSON, signatureDer, origin, hostname };
+  await assert.rejects(S.buildWalletOpenProof({ ...proofArgs, hostname: 'other.example' }), /relying party/);
+  await assert.rejects(S.buildWalletOpenProof({ ...proofArgs, challenge: V.sha256(V.utf8('another challenge')) }), /something other/);
+  await assert.rejects(S.buildWalletOpenProof({ ...proofArgs, origin: 'https://other.example' }), /something other/);
+  await assert.rejects(S.buildWalletOpenProof({ ...proofArgs, clientDataJSON: V.utf8('not json') }), /unreadable/);
+
   assert.equal(proof.expiresAt, prepared.expiresAt);
   assert.equal(typeof proof.clientDataJSON, 'string');
   assert.equal(typeof proof.secp256r1, 'string');
@@ -153,8 +175,8 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs, and builds
   chain.getLatestBlockhash = () => ({ value: { blockhash: address('blockhash'), lastValidBlockHeight: 500 } });
   chain.getFeeForMessage = () => ({ context: { slot: chain.slot }, value: 10000 });
   const manifest = {
-    programId, network: chain.genesis, helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
-    origin, defaults: { agentFee: 5_000_000, perTradeCap: 10_000_000, dayCap: 50_000_000 },
+    programId, network: chain.genesis, origin,
+    defaults: { agentFee: 5_000_000, perTradeCap: 10_000_000, dayCap: 50_000_000 },
   };
   const checked = await checkOpening({
     rpc: chain.rpc, manifest, fingerprint: 'pin',

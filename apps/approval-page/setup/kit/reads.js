@@ -1,4 +1,4 @@
-// Reads that the kit, the helper and the setup page share. Nothing here needs
+// Reads that the kit and the setup page share. Nothing here needs
 // Node: the page carries an exact copy of this file.
 //
 // An RPC is a function: rpc(method, params) resolves to the result or throws.
@@ -48,7 +48,7 @@ function readAccount(a) {
 }
 
 // A pooled endpoint may route each request to a different node. Keep the highest
-// finalized context for the lifetime of this RPC, including receipt-hint retries.
+// finalized context for the lifetime of this RPC, including the re-read after the opening transaction.
 const finalizedSlots = new WeakMap();
 
 /** Several accounts (null if one does not exist), all read at the same slot. */

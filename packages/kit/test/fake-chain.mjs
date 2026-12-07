@@ -5,14 +5,14 @@
 
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
-import { address } from './fake-rpc.mjs';
+import { address, toRaw } from './fake-rpc.mjs';
 import { KEYS, fixture } from './sample.mjs';
 
 const { vault: AT } = V.OFFSETS;
 export const SOURCE = KEYS.owner;
 export const FEE = 5_000n;
 export const rent = (size) => BigInt((size + 128) * 6960);
-const HISTORY = ['getSignaturesForAddress', 'getTransaction', 'getBlock'];
+const HISTORY = ['getSignaturesForAddress', 'getBlock'];
 export const ata = (owner, mint, tokenProgram = V.TOKEN_PROGRAM) => V.associatedTokenAddress(owner, mint, tokenProgram);
 
 /** A legacy transaction's parts. Throws unless its one signature is valid. */
@@ -41,7 +41,10 @@ export class FakeChain {
     /** Token accounts that cannot be transferred, or closed. */
     Object.assign(this, { frozen: new Set(), stuckOpen: new Set() });
     this.wsol = ata(s.sleeve, V.WSOL_MINT);
-    this.accounts = new Map([[s.vault, { owner: s.programId, lamports: rent(V.VAULT_LEN), data: fixture(s).vaultData({ creator, confirmed, closed }) }]]);
+    const f = fixture(s);
+    this.opening = f.walletOpening(100, { wallet: creator });
+    this.openSignature = this.opening.signature;
+    this.accounts = new Map([[s.vault, { owner: s.programId, lamports: rent(V.VAULT_LEN), data: f.vaultData({ creator, confirmed, closed }) }]]);
     if (payer) this.give(s.refundKey, payer);
     if (source) this.give(SOURCE, source);
     this.rpc = async (method, params = []) => {
@@ -117,6 +120,9 @@ export class FakeChain {
   }
   getSignatureStatuses([signature]) {
     return { context: { slot: this.slot }, value: [this.landed.get(signature) ?? null] };
+  }
+  getTransaction(sig) {
+    return sig === this.opening.signature ? toRaw(this.opening, this.s.vault) : null;
   }
   /** Like a real RPC, it tries the transaction first, and refuses it if it would fail. */
   sendTransaction(text) {

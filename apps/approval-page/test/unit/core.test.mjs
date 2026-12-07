@@ -216,12 +216,11 @@ test('every kind but a trade approval needs the typed step; the kind is the sign
   assert.equal(C.describeApprove(proposalBytes(), { now: T0 }).confirmWord, null);
 });
 
-test('opened vaults: what the refund key can do is true before the vault is on, while it is on and once it is closed', () => {
-  const v = { creatorConfirmed: false, exiting: false, recoveryDelay: 3 * 86_400, creatorWallet: WALLET };
+test('opened vaults: what the refund key can do is true while the vault is on and once it is closed', () => {
+  const v = { creatorConfirmed: true, exiting: false, recoveryDelay: 3 * 86_400, creatorWallet: WALLET };
   const can = 'It can close this vault at once and send everything to the source wallet. It can do nothing else.';
-  assert.equal(T.openedRecoveryPowers({ ...v, creatorConfirmed: true }), can);
-  assert.equal(T.openedRecoveryPowers(v), `${can} It does not work until the vault is on.`);
-  assert.equal(T.openedRecoveryPowers({ ...v, creatorConfirmed: true, exiting: true }), `${can} This vault is already closed.`);
+  assert.equal(T.openedRecoveryPowers(v), can);
+  assert.equal(T.openedRecoveryPowers({ ...v, exiting: true }), `${can} This vault is already closed.`);
 });
 
 test('opened vaults: the words about closing and the source wallet name the whole address, and never promise anything false', () => {
@@ -232,10 +231,9 @@ test('opened vaults: the words about closing and the source wallet name the whol
   assert.ok(closed.includes(T.NOT_YOURS) && closed.indexOf(T.NOT_YOURS) < closed.indexOf('agent-vault close'), closed);
   assert.match(T.SEE_REFUND_KEY, /If the source wallet is not yours, never use the key\./);
   assert.ok(T.SEE_REFUND_KEY.indexOf('never use the key') > T.SEE_REFUND_KEY.indexOf('agent-vault refund-key'));
-  for (const words of [closed, T.SOURCE_LIMITS, T.REFUND_KEY, T.WRONG_WALLET, T.NOT_YOURS]) {
+  for (const words of [closed, T.SOURCE_LIMITS, T.REFUND_KEY, T.NOT_YOURS]) {
     assert.doesNotMatch(words, /backup|delay|later|cancel|\bsafe\b|secure|audited|unbreakable/i);
   }
-  assert.equal(T.WRONG_WALLET, 'If this is not the wallet you sent from, stop. Do not turn on the vault or send more. The money already sent cannot be recovered.');
-  for (const words of [T.WRONG_WALLET, T.NOT_YOURS]) assert.doesNotMatch(words, /agent-vault|close|exit|reject|refund/i);
+  assert.doesNotMatch(T.NOT_YOURS, /agent-vault|close|exit|reject|refund/i);
   assert.match(T.SOURCE_LIMITS, /only place.*lose access.*lose the money.*[Aa]pproved trades can .*lose money/);
 });

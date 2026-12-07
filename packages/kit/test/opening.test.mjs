@@ -20,12 +20,12 @@ function fixture(agent = KEYS.agent) {
   const origin = 'https://rrkah-fqaaa-aaaaa-aaaaq-cai.icp0.io', wallet = KEYS.owner;
   const passkey = { origin, rpIdHash: V.rpIdHash(new URL(origin).hostname),
     pubkey: V.compressP256(publicKey.export({ type: 'spki', format: 'der' })) };
-  const manifest = { programId: address('local vault'), network: chain.genesis, helper: KEYS.helper, cyclesRecipient: KEYS.recipient,
+  const manifest = { programId: address('local vault'), network: chain.genesis,
     origin: passkey.origin, defaults: { agentFee: 0, perTradeCap: 1, dayCap: 2 } };
   const makeSettings = () => {
-    const bytes = buildSetup({ openingMode: 'wallet', network: manifest.network, agent, refundKey: KEYS.refundKey, helper: KEYS.helper,
-      cyclesRecipient: KEYS.recipient, passkeyCode: passkeyCode(passkey), expandable: true, tokens });
-    return ['vault-settings-v1', manifest.programId, KEYS.helper, KEYS.recipient, V.base64urlEncode(bytes)].join('.');
+    const bytes = buildSetup({ network: manifest.network, agent, refundKey: KEYS.refundKey,
+      passkeyCode: passkeyCode(passkey), expandable: true, tokens });
+    return ['vault-settings-v2', manifest.programId, V.base64urlEncode(bytes)].join('.');
   };
   const invitation = { settings: makeSettings(), release: 'pin', lookupTable: address('table') };
   const s = invitationSetup(invitation.settings);
@@ -69,7 +69,7 @@ test('a supplied transaction returns its exact message and shows each cap above 
   assert.equal(result.settings.networkFee, '10000');
   assert.equal(result.settings.totalDebit, String(V.X + 10000n));
   assert.equal(result.settings.preflightSlot, f.chain.slot);
-  assert.equal(result.settings.wrappedRemainder, String(V.X - BigInt(result.settings.agentFee) - V.CYCLES_CONTRIBUTION
+  assert.equal(result.settings.wrappedRemainder, String(V.X - BigInt(result.settings.agentFee)
     - BigInt(f.chain.getMinimumBalanceForRentExemption(V.VAULT_LEN)) - BigInt(f.chain.getMinimumBalanceForRentExemption(165))));
   assert.deepEqual(result.settings.starterTokens, tokens);
   assert.equal(result.warnings.length, 3);
@@ -86,6 +86,8 @@ test('an oversized priority fee is refused on the exact wire message before sign
     return { context: { slot: f.chain.slot }, value: 600_000 };
   };
   await assert.rejects(f.run({ transaction }), /Network fee 600000 exceeds the limit of 500000/);
+  // Enough that the wallet stays rent-exempt after the larger fee.
+  f.chain.accounts[f.wallet].lamports = Number(V.X) + 600_000 + 1_000_000;
   assert.equal((await f.run({ transaction, maxNetworkFee: 600_000n })).settings.totalDebit, String(V.X + 600_000n));
 });
 
@@ -112,6 +114,27 @@ test('preflight checks the vault, payer, and each starter mint in one finalized 
     account(V.TOKEN_PROGRAM, extended), account(V.TOKEN_2022_PROGRAM, extended)]) {
     f.chain.accounts[tokens[7]] = bad;
     await assert.rejects(f.run(), /Missing or invalid starter mint/);
+  }
+});
+
+test('the funding wallet must end empty or at least rent-exempt', async () => {
+  const f = fixture();
+  const debit = Number(V.X) + 10000; // the fixture's network fee
+  const minimum = f.chain.getMinimumBalanceForRentExemption(0);
+  for (const [left, ok] of [[0, true], [1, false], [minimum - 1, false], [minimum, true]]) {
+    f.chain.accounts[f.wallet].lamports = debit + left;
+    if (ok) assert.ok((await f.run()).unsignedMessage, `left ${left}`);
+    else await assert.rejects(f.run(), /below its rent minimum/, `left ${left}`);
+  }
+});
+
+test('before signing, only ComputeBudget may join the opening: Lighthouse and Memo v2 are refused here', async () => {
+  // The program and the finalized receipt check accept these (a wallet may add
+  // them while signing), but the message checked before signing must not carry them.
+  const f = fixture();
+  for (const program of ['L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95', 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr']) {
+    const transaction = f.wire({ budget: [{ programAddress: program, accounts: [], data: Uint8Array.of(1) }] });
+    await assert.rejects(f.run({ transaction }), /Instructions besides compute budget/, program);
   }
 });
 

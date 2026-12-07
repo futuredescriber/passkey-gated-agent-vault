@@ -172,14 +172,14 @@ test('challenges need the endpoint\'s genesis hash, and it must match the vault\
 });
 
 test('removed instruction numbers, message kinds and proposal kinds are gone, and nothing reuses them', () => {
-  const removedTags = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 22, 25];
+  const removedTags = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
   const tags = Object.values(V.TAG);
   assert.deepEqual(tags.filter((t) => removedTags.includes(t)), []);
-  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 21, 23, 24, 26, 27, 28, 29]);
-  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 11, 13, 14]);
+  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29]);
+  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14]);
   assert.deepEqual(V.PROPOSAL_KIND, { swap: 1 });
   for (const name of ['createVault', 'activate', 'executeMove', 'startRecoveryExit', 'cancelRecoveryExit', 'startChange', 'cancelChange',
-    'applyChange', 'recoveryLockDown', 'recoveryCancelChange', 'changeData', 'CHANGE', 'creationTransactionBytes']) {
+    'applyChange', 'recoveryLockDown', 'recoveryCancelChange', 'changeData', 'CHANGE', 'creationTransactionBytes', 'open', 'confirmCreator']) {
     assert.equal(V.instructions[name], undefined, name);
   }
   for (const name of ['CHANGE', 'padChange', 'vaultAddress', 'capsChangeIsImmediate']) assert.equal(V[name], undefined, name);

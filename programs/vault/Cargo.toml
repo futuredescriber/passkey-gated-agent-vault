@@ -8,12 +8,6 @@ description = "A passkey-approved Solana vault program (pre-release, not audited
 [lib]
 crate-type = ["cdylib"]
 
-[features]
-default = []
-# Opt-in for local test builds that use the public TEST helper key or public TEST cycles recipient.
-# Never enable for any deployed build (devnet or mainnet).
-test-keys = []
-
 [dependencies]
 # Pinocchio: entrypoint, account views, CPI and sysvars, with no other
 # runtime dependencies. Default features (alloc, sha2) are off: the program
