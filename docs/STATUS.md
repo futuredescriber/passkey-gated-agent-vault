@@ -15,7 +15,7 @@ keys.
 
 ## Direct-wallet-only verification sweep (`feat/direct-wallet-only`)
 
-Recorded on 2026-12-07 on the `feat/direct-wallet-only` working tree (branched
+Recorded on 2026-12-07 at commit `a56b9a1` on `feat/direct-wallet-only` (branched
 from `97d03d1`, Node v26 / Rust 1.100.1 / Agave 4.4.2 / Lean 4.24.0):
 
 | Suite / check | Command | Result |
