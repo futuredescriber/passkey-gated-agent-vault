@@ -23,7 +23,7 @@ use crate::cpi::transfer_checked;
 use crate::error::VaultError;
 use crate::state::*;
 use crate::token::{read_mint, read_sleeve_account, read_token_account, require_synced};
-use crate::{pda, position, require, Key, TAG_FINISH_SWAP};
+use crate::{pda, require, Key, TAG_FINISH_SWAP};
 use vault_core::trade;
 use pinocchio::{
     error::ProgramError,
@@ -122,11 +122,9 @@ pub fn finish_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u
     require!(data.is_empty(), VaultError::InvalidInstruction);
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
-    require!(v.swap.open == 1, VaultError::SwapSequence);
-    require!(key(sleeve_in) == v.swap.input_account, VaultError::SwapSequence);
-    require!(key(sleeve_out) == v.swap.output_account, VaultError::SwapSequence);
+    // A swap open, these are its two accounts, an approved swap.
+    trade::check_finish(&v, &key(sleeve_in), &key(sleeve_out)).map_err(VaultError::from)?;
     let p = v.proposal;
-    require!(p.state == PROPOSAL_APPROVED && p.kind == KIND_SWAP, VaultError::WrongProposalState);
 
     let bump = v.sleeves[p.sleeve as usize].bump;
     let sleeve_key = pda::sleeve_address(program_id, &vault_key, p.sleeve, bump)?;
@@ -139,18 +137,8 @@ pub fn finish_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u
     require_synced(sleeve_in, &tin)?;
     require_synced(sleeve_out, &tout)?;
 
-    let spent = v.swap.input_before.get().checked_sub(tin.amount).ok_or(VaultError::InputMismatch)?;
-    require!(spent == p.amount.get(), VaultError::InputMismatch);
-    let received = tout.amount.checked_sub(v.swap.output_before.get()).ok_or(VaultError::MinOutNotMet)?;
-    require!(received >= p.min_out.get(), VaultError::MinOutNotMet);
-
-    let s = v.sleeve_mut(p.sleeve)?;
-    if p.input_mint == s.reserve_mint {
-        position::record_buy(s, &p.output_mint, received, p.amount.get())?;
-    } else {
-        position::remove(s, &p.input_mint, p.amount.get())?;
-    }
-    v.swap.open = 0;
-    v.proposal.state = PROPOSAL_NONE;
+    // The input fell by exactly the amount, the output rose by at least the
+    // minimum; then the positions, and the swap and proposal are cleared.
+    trade::finish(&mut v, tin.amount, tout.amount).map_err(VaultError::from)?;
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! The plain-data rules of `begin_swap` (tag 4).
+//! The plain-data rules of `begin_swap` (tag 4) and `finish_swap` (tag 5).
 //!
 //! The program's `ix/swap.rs` checks the account count, the instruction
 //! data, the executor's signature and writability, loads the vault account
@@ -9,10 +9,16 @@
 //! next instruction of this program is the matching `finish_swap`; calls
 //! `open` with the two sleeve accounts and their balances; and transfers the
 //! input to the executor.
+//!
+//! For `finish_swap` the program checks the account count and the
+//! instruction data and loads the vault account; then calls `check_finish`
+//! with the two sleeve accounts; checks that they are the sleeve's token
+//! accounts for the proposal's two mints and synced, and reads their
+//! balances; and calls `finish` with those balances.
 
 use crate::position;
 use crate::spend_window::Window;
-use crate::state::{Vault, KIND_SWAP, PROPOSAL_APPROVED, RESERVE_COUNT};
+use crate::state::{Vault, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, RESERVE_COUNT};
 use crate::{Error, Key, LeU64};
 
 /// A reserve asset's mint and the hard ceiling on the buys of all sleeves
@@ -134,4 +140,65 @@ pub fn open(v: &mut Vault, input_account: &Key, output_account: &Key, input_befo
     v.swap.output_account = *output_account;
     v.swap.input_before = LeU64(input_before.to_le_bytes());
     v.swap.output_before = LeU64(output_before.to_le_bytes());
+}
+
+/// The checks of `finish_swap` on the vault and the two sleeve accounts, in
+/// order: a swap open, the input and output accounts are the ones
+/// `begin_swap` recorded, and an approved swap proposal.
+// Kept out of line, and `finish` inlined: the smallest program of the
+// combinations tried.
+#[inline(never)]
+pub fn check_finish(v: &Vault, input_account: &Key, output_account: &Key) -> Result<(), Error> {
+    if v.swap.open != 1 {
+        return Err(Error::SwapSequence);
+    }
+    if input_account != &v.swap.input_account {
+        return Err(Error::SwapSequence);
+    }
+    if output_account != &v.swap.output_account {
+        return Err(Error::SwapSequence);
+    }
+    let p = &v.proposal;
+    if !(p.state == PROPOSAL_APPROVED && p.kind == KIND_SWAP) {
+        return Err(Error::WrongProposalState);
+    }
+    Ok(())
+}
+
+/// Closes the swap from the two sleeve accounts' balances now, in order:
+/// the input fell by exactly the approved amount, the output rose by at
+/// least the approved minimum, the sleeve index is in range; then a buy
+/// (the reserve in) adds what was received and its cost to the output's
+/// position, a sell retires the units sold; the swap and the proposal are
+/// cleared.
+#[inline(always)]
+pub fn finish(v: &mut Vault, input_after: u64, output_after: u64) -> Result<(), Error> {
+    let p = v.proposal;
+    let amount = p.amount.get();
+    let spent = match v.swap.input_before.get().checked_sub(input_after) {
+        Some(x) => x,
+        None => return Err(Error::InputMismatch),
+    };
+    if spent != amount {
+        return Err(Error::InputMismatch);
+    }
+    let received = match output_after.checked_sub(v.swap.output_before.get()) {
+        Some(x) => x,
+        None => return Err(Error::MinOutNotMet),
+    };
+    if received < p.min_out.get() {
+        return Err(Error::MinOutNotMet);
+    }
+    if p.sleeve >= v.sleeve_count {
+        return Err(Error::InvalidInstruction);
+    }
+    let s = &mut v.sleeves[p.sleeve as usize];
+    if p.input_mint == s.reserve_mint {
+        position::record_buy(&mut s.positions, &p.output_mint, received, amount)?;
+    } else {
+        position::remove(&mut s.positions, &p.input_mint, amount)?;
+    }
+    v.swap.open = 0;
+    v.proposal.state = PROPOSAL_NONE;
+    Ok(())
 }

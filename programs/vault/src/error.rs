@@ -156,6 +156,8 @@ impl From<vault_core::Error> for VaultError {
             E::SwapSequence => VaultError::SwapSequence,
             E::ApprovalLapsed => VaultError::ApprovalLapsed,
             E::WindowCap => VaultError::WindowCap,
+            E::InputMismatch => VaultError::InputMismatch,
+            E::MinOutNotMet => VaultError::MinOutNotMet,
         }
     }
 }

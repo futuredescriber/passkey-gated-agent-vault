@@ -171,46 +171,46 @@ def exit.close_to_source
           else ok (core.result.Result.Err Error.WrongSigner, v)
 
 /-- [vault_core::{impl core::clone::Clone for vault_core::LeU64}::clone]:
-    Source: 'core/src/lib.rs', lines 38:9-38:14
+    Source: 'core/src/lib.rs', lines 39:9-39:14
     Visibility: public -/
 def LeU64.Insts.CoreCloneClone.clone (self : LeU64) : Result LeU64 := do
   ok self
 
 /-- Trait implementation: [vault_core::{impl core::clone::Clone for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 38:9-38:14 -/
+    Source: 'core/src/lib.rs', lines 39:9-39:14 -/
 @[reducible]
 def LeU64.Insts.CoreCloneClone : core.clone.Clone LeU64 := {
   clone := LeU64.Insts.CoreCloneClone.clone
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 38:22-38:29
+    Source: 'core/src/lib.rs', lines 39:22-39:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 41:4-43:5
+    Source: 'core/src/lib.rs', lines 42:4-44:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 44:4-46:5
+    Source: 'core/src/lib.rs', lines 45:4-47:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
   ok a
 
 /-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 54:4-56:5
+    Source: 'core/src/lib.rs', lines 55:4-57:5
     Visibility: public -/
 def LeI64.get (self : LeI64) : Result Std.I64 := do
   ok (core.num.I64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 57:4-59:5
+    Source: 'core/src/lib.rs', lines 58:4-60:5
     Visibility: public -/
 def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
   let a ← lift (core.num.I64.to_le_bytes v)
@@ -517,6 +517,89 @@ def position.has_room
   else
     let o1 ← position.free_slot positions
     ok (core.option.Option.is_some o1)
+
+/-- [vault_core::position::record_buy]:
+    Source: 'core/src/position.rs', lines 98:0-111:1
+    Visibility: public -/
+def position.record_buy
+  (positions : Array position.Position 8#usize) (mint : Array Std.U8 32#usize)
+  (units : Std.U64) (cost : Std.U64) :
+  Result ((core.result.Result Unit Error) × (Array position.Position 8#usize))
+  := do
+  let o ← position.find positions mint
+  match o with
+  | none =>
+    let o1 ← position.free_slot positions
+    let r ← core.option.Option.ok_or o1 Error.ListFull
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let p ← position.Position.Insts.CoreDefaultDefault.default
+      let positions1 ← Array.update positions val { p with mint }
+      let (p1, index_mut_back) ← Array.index_mut_usize positions1 val
+      let i ← LeU64.get p1.held
+      let o2 ← lift (U64.checked_add i units)
+      let r1 ← core.option.Option.ok_or o2 Error.Overflow
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let a ← lift (core.num.U64.to_le_bytes val1)
+        let i1 ← LeU64.get p1.cost
+        let o3 ← lift (U64.checked_add i1 cost)
+        let r2 ← core.option.Option.ok_or o3 Error.Overflow
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          let a1 ← lift (core.num.U64.to_le_bytes val2)
+          let positions2 := index_mut_back { p1 with held := a, cost := a1 }
+          ok (core.result.Result.Ok (), positions2)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame Error) residual
+          let positions2 := index_mut_back { p1 with held := a }
+          ok (r3, positions2)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame Error) residual
+        let positions2 := index_mut_back p1
+        ok (r2, positions2)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame Error) residual
+      ok (r1, positions)
+  | some i =>
+    let (p, index_mut_back) ← Array.index_mut_usize positions i
+    let i1 ← LeU64.get p.held
+    let o1 ← lift (U64.checked_add i1 units)
+    let r ← core.option.Option.ok_or o1 Error.Overflow
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let a ← lift (core.num.U64.to_le_bytes val)
+      let i2 ← LeU64.get p.cost
+      let o2 ← lift (U64.checked_add i2 cost)
+      let r1 ← core.option.Option.ok_or o2 Error.Overflow
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let a1 ← lift (core.num.U64.to_le_bytes val1)
+        let positions1 := index_mut_back { p with held := a, cost := a1 }
+        ok (core.result.Result.Ok (), positions1)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame Error) residual
+        let positions1 := index_mut_back { p with held := a }
+        ok (r2, positions1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame Error) residual
+      let positions1 := index_mut_back p
+      ok (r1, positions1)
 
 /-- [vault_core::position::remove]:
     Source: 'core/src/position.rs', lines 116:0-129:1
@@ -1203,7 +1286,7 @@ def sweep.check_sweep_in
   else ok (core.result.Result.Ok ())
 
 /-- [vault_core::trade::CEILINGS]
-    Source: 'core/src/trade.rs', lines 26:0-37:2
+    Source: 'core/src/trade.rs', lines 32:0-43:2
     Visibility: public -/
 @[global_simps, irreducible]
 def trade.CEILINGS : Array trade.Ceiling 2#usize :=
@@ -1221,7 +1304,7 @@ def trade.CEILINGS : Array trade.Ceiling 2#usize :=
     ]
 
 /-- [vault_core::trade::reserve_index]: loop body 0:
-    Source: 'core/src/trade.rs', lines 43:4-50:1
+    Source: 'core/src/trade.rs', lines 49:4-56:1
     Visibility: public -/
 @[rust_loop_body]
 def trade.reserve_index_loop.body
@@ -1240,7 +1323,7 @@ def trade.reserve_index_loop.body
   else ok (done none)
 
 /-- [vault_core::trade::reserve_index]: loop 0:
-    Source: 'core/src/trade.rs', lines 43:4-50:1
+    Source: 'core/src/trade.rs', lines 49:4-56:1
     Visibility: public -/
 @[rust_loop]
 def trade.reserve_index_loop
@@ -1252,7 +1335,7 @@ def trade.reserve_index_loop
     i
 
 /-- [vault_core::trade::reserve_index]:
-    Source: 'core/src/trade.rs', lines 41:0-50:1
+    Source: 'core/src/trade.rs', lines 47:0-56:1
     Visibility: public -/
 @[reducible]
 def trade.reserve_index
@@ -1260,7 +1343,7 @@ def trade.reserve_index
   trade.reserve_index_loop mint 0#usize
 
 /-- [vault_core::trade::check_begin]:
-    Source: 'core/src/trade.rs', lines 55:0-80:1
+    Source: 'core/src/trade.rs', lines 61:0-86:1
     Visibility: public -/
 def trade.check_begin
   (v : state.Vault) (executor : Array Std.U8 32#usize) (now : Std.I64) :
@@ -1298,7 +1381,7 @@ def trade.check_begin
           else ok (core.result.Result.Err Error.WrongProposalState)
 
 /-- [vault_core::trade::spend]:
-    Source: 'core/src/trade.rs', lines 86:0-92:1 -/
+    Source: 'core/src/trade.rs', lines 92:0-98:1 -/
 def trade.spend
   (window : spend_window.Window) (now : Std.I64) (amount : Std.U64)
   (cap : Std.U64) :
@@ -1310,7 +1393,7 @@ def trade.spend
   else ok (core.result.Result.Err Error.WindowCap, window1)
 
 /-- [vault_core::trade::charge]:
-    Source: 'core/src/trade.rs', lines 100:0-127:1
+    Source: 'core/src/trade.rs', lines 106:0-133:1
     Visibility: public -/
 def trade.charge
   (v : state.Vault) (now : Std.I64) :
@@ -1382,7 +1465,7 @@ def trade.charge
         ok (r1, { v with sleeves := a })
 
 /-- [vault_core::trade::open]:
-    Source: 'core/src/trade.rs', lines 131:0-137:1
+    Source: 'core/src/trade.rs', lines 137:0-143:1
     Visibility: public -/
 def trade.open
   (v : state.Vault) (input_account : Array Std.U8 32#usize)
@@ -1405,6 +1488,116 @@ def trade.open
             output_before := a1
           }
     }
+
+/-- [vault_core::trade::check_finish]:
+    Source: 'core/src/trade.rs', lines 151:0-166:1
+    Visibility: public -/
+def trade.check_finish
+  (v : state.Vault) (input_account : Array Std.U8 32#usize)
+  (output_account : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  if v.swap.open != 1#u8
+  then ok (core.result.Result.Err Error.SwapSequence)
+  else
+    let b ←
+      core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+        32#usize core.cmp.PartialEqU8) input_account v.swap.input_account
+    if b
+    then ok (core.result.Result.Err Error.SwapSequence)
+    else
+      let b1 ←
+        core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+          32#usize core.cmp.PartialEqU8) output_account v.swap.output_account
+      if b1
+      then ok (core.result.Result.Err Error.SwapSequence)
+      else
+        if v.proposal.state = state.PROPOSAL_APPROVED
+        then
+          if v.proposal.kind = state.KIND_SWAP
+          then ok (core.result.Result.Ok ())
+          else ok (core.result.Result.Err Error.WrongProposalState)
+        else ok (core.result.Result.Err Error.WrongProposalState)
+
+/-- [vault_core::trade::finish]:
+    Source: 'core/src/trade.rs', lines 175:0-204:1
+    Visibility: public -/
+def trade.finish
+  (v : state.Vault) (input_after : Std.U64) (output_after : Std.U64) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let amount ← LeU64.get v.proposal.amount
+  let i ← LeU64.get v.swap.input_before
+  let o ← lift (U64.checked_sub i input_after)
+  match o with
+  | none => ok (core.result.Result.Err Error.InputMismatch, v)
+  | some x =>
+    if x != amount
+    then ok (core.result.Result.Err Error.InputMismatch, v)
+    else
+      let i1 ← LeU64.get v.swap.output_before
+      let o1 ← lift (U64.checked_sub output_after i1)
+      match o1 with
+      | none => ok (core.result.Result.Err Error.MinOutNotMet, v)
+      | some x1 =>
+        let i2 ← LeU64.get v.proposal.min_out
+        if x1 < i2
+        then ok (core.result.Result.Err Error.MinOutNotMet, v)
+        else
+          if v.proposal.sleeve >= v.sleeve_count
+          then ok (core.result.Result.Err Error.InvalidInstruction, v)
+          else
+            let i3 ← lift (UScalar.cast .Usize v.proposal.sleeve)
+            let (s, index_mut_back) ← Array.index_mut_usize v.sleeves i3
+            let b ←
+              core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+                v.proposal.input_mint s.reserve_mint
+            if b
+            then
+              let (r, a) ←
+                position.record_buy s.positions v.proposal.output_mint x1
+                  amount
+              let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+              match cf with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let a1 := index_mut_back { s with positions := a }
+                ok (core.result.Result.Ok (),
+                  {
+                    v
+                      with
+                      sleeves := a1,
+                      proposal :=
+                        { v.proposal with state := state.PROPOSAL_NONE },
+                      swap := { v.swap with «open» := 0#u8 }
+                  })
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r1 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame Error) residual
+                let a1 := index_mut_back { s with positions := a }
+                ok (r1, { v with sleeves := a1 })
+            else
+              let (r, a) ←
+                position.remove s.positions v.proposal.input_mint amount
+              let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+              match cf with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let a1 := index_mut_back { s with positions := a }
+                ok (core.result.Result.Ok (),
+                  {
+                    v
+                      with
+                      sleeves := a1,
+                      proposal :=
+                        { v.proposal with state := state.PROPOSAL_NONE },
+                      swap := { v.swap with «open» := 0#u8 }
+                  })
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r1 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame Error) residual
+                let a1 := index_mut_back { s with positions := a }
+                ok (r1, { v with sleeves := a1 })
 
 /-- [vault_core::withdraw::withdraw]:
     Source: 'core/src/withdraw.rs', lines 28:0-46:1

@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 39:0-39:30
+    Source: 'core/src/lib.rs', lines 40:0-40:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
@@ -37,7 +37,7 @@ structure state.SwapState where
   output_before : LeU64
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 52:0-52:30
+    Source: 'core/src/lib.rs', lines 53:0-53:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
@@ -140,7 +140,7 @@ structure state.Vault where
   creator_confirmed : Std.U8
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 65:0-90:1
+    Source: 'core/src/lib.rs', lines 66:0-93:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -168,6 +168,8 @@ inductive Error where
 | SwapSequence : Error
 | ApprovalLapsed : Error
 | WindowCap : Error
+| InputMismatch : Error
+| MinOutNotMet : Error
 
 /-- [vault_core::payout::DestinationAccount]
     Source: 'core/src/payout.rs', lines 23:0-28:1
@@ -209,7 +211,7 @@ structure sweep.Plan where
   close : Bool
 
 /-- [vault_core::trade::Ceiling]
-    Source: 'core/src/trade.rs', lines 21:0-24:1
+    Source: 'core/src/trade.rs', lines 27:0-30:1
     Visibility: public -/
 structure trade.Ceiling where
   mint : Array Std.U8 32#usize
