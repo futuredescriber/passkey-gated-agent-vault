@@ -31,7 +31,9 @@ run_cmd do
      ``Proofs.check_swap_spec, ``Proofs.record_spec, ``Proofs.record_refines_model,
      ``Proofs.links_swap, ``Proofs.total_spec, ``Proofs.roll_loop_spec, ``Proofs.roll_spec,
      ``Proofs.try_spend_spec, ``Proofs.spend_spec, ``Proofs.check_begin_spec, ``Proofs.reserve_index_spec,
-     ``Proofs.charge_spec, ``Proofs.open_spec, ``Proofs.begin_swap_refines_model]
+     ``Proofs.charge_spec, ``Proofs.open_spec, ``Proofs.begin_swap_refines_model,
+     ``Proofs.record_buy_spec, ``Proofs.check_finish_spec, ``Proofs.finish_spec, ``Proofs.swap_clean_reach,
+     ``Proofs.finish_swap_refines_model]
   let env ← getEnv
   for t in main do
     unless env.contains t do throwError "Missing theorem {t}"
