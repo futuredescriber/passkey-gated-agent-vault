@@ -117,14 +117,55 @@ One local demo at the candidate pin, with throwaway keys and test funds: run `no
 
 The demo exports a small unsigned report: the git pin, release fingerprint, commands, observed outcomes, and skipped checks. It keeps project CI results apart from the reviewer's own rerun.
 
-## Milestones
+## Verification roadmap
 
-0. **Done.** One-transaction `wallet_open` (tag 29) fits comfortably in 1,105 bytes for 8 starter mints with a per-setup lookup table, 43-byte IC origin, Chrome extra field, and two ComputeBudget instructions; legacy receipt opening and helpers removed.
-1. **Done.** The Lean 4 certificate covers direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path (22 public theorems). See [proofs and assumptions](../formal/README.md).
-2. **Done locally.** LiteSVM and the 10,000-step fuzzer covered origin, credential, network, signer, sibling allowlist (ComputeBudget, Lighthouse, Memo v2), replay, minimum funding, rollback, enrollment, and full trade-and-close runs. A local validator ran an eight-starter opening with a freshly created table, plus full Chromium E2E flows. Real wallet signing screens are not yet recorded.
-3. **Done locally.** Kit `check-opening`, `verify-release`, `prepare-table`, `close-table`, setup page `#do=wallet-open` / `#do=check`, and `scripts/reviewer-demo.mjs` all run locally. Unit and validator tests caught changes to the funding wallet, page files, upgrade authority, program bytes, invitation settings, and instructions.
-4. **Independent agent.** From the release bundle alone, rebuild via `scripts/solana-verify-build.sh` (or `Dockerfile.reproducible`), run the release check and proof replay, name the payout rule with its exceptions and assumptions, and catch a stale model or changed deployment.
-5. **Hermes plugin and catalog candidate.** The plugin prepares invitations and tables, and keeps the agent key behind Hermes's secret routes. Done when `hermes plugins validate` passes at the candidate pin, and someone outside the project reproduces the demo table from that pin and says which component refused each change. Submission waits for the owner.
+**This section is a plan. Only the rows marked built exist.** The aim is a release that anyone can check without trusting the project, the agent, or the chat, at the lowest possible cost to the person checking.
+
+### The chain of links
+
+The claim "this vault runs the publicly reviewed code, and that code pays out only to the funding wallet" holds only if every link below holds. Each link is either proven (Lean), checked mechanically (a command anyone can run), reviewed by a person, or assumed.
+
+| # | Link | How it is established today | Status | Who checks it, and when |
+| --- | --- | --- | --- | --- |
+| 1 | Trusted source → release fingerprint | The owner obtains the fingerprint outside the invitation. The plan is a pinned Hermes catalog entry | Planned (no plugin exists) | Each user, once per release |
+| 2 | Fingerprint → manifest | `verify-release` hashes the canonical manifest | Built | Each user, every check |
+| 3 | Manifest → on-chain program bytes and upgrade authority | `verify-release` reads the program data and authority | Built; tested on a local validator only | Each user, every check |
+| 4 | Manifest → page files | `verify-release` hashes checkout files or the hosted origin | Built | Each user, every check |
+| 5 | Manifest → IC page canister (ID, module hash, controllers) | Not checked; no canister exists | Planned | Each user, every check |
+| 6 | Transaction → invitation settings and payout wallet | `check-opening` decodes and checks the exact message | Built | Each user, before signing |
+| 7 | Source commit → `vault.so` | `scripts/solana-verify-build.sh`, cross-checked by `Dockerfile.reproducible` | Built; byte-identical on one machine. Second machine and a deployed program not compared | Anyone, once per release |
+| 8 | Lean model → theorems | `lake build`, placeholder scan, `AxiomsCheck.lean` | Built (reviewer demo row 5) | Anyone, once per release |
+| 9 | Rust rules → Lean model | Hand transcription, reviewed by reading ([source correspondence](../formal/README.md#source-correspondence)) | Reviewed by a person only | Today needs Rust and Lean expertise, once per release |
+| 10 | Solana plumbing around the rules (account parsing, CPI, instructions sysvar, secp256r1, WebAuthn parsing) | LiteSVM tests and the fuzzer | Tested, not proven | Anyone, once per release |
+| 11 | Program and canister cannot change | Upgrade authority and controllers removed | Not done; see [STATUS.md](STATUS.md) for what must happen first | Each user, every check (links 3 and 5) |
+
+Assumed by every link: the Rust compiler and SBF toolchain, the Solana runtime, the SPL Token programs, the Internet Computer and its gateways, RPC endpoints, wallet apps, browsers, and passkey providers.
+
+### Two kinds of checks
+
+- **Per-user checks (links 2–6 and 11)** read the live chain and pages and compare them with the trusted fingerprint. The kit runs them on the owner's machine for every check and shows them as the indicators above. They should stay automatic, fast, and free.
+- **Per-release checks (links 7–10)** concern the release, not any one vault. Once the program and canister are locked, a release never changes, so each independent reproduction stays valid and benefits every user of that release. Users see them as a release report: what is proven, what was checked mechanically, what is assumed, and who reproduced it.
+
+### Measure for the loop
+
+For each link: can an outsider check it mechanically, what tools and expertise does it need, and how long does it take from a clean machine? Work proceeds on the link that needs the most human judgment or costs an outsider the most. Today that is link 9.
+
+### Planned order
+
+1. **`solana-verify` build (link 7).** Done on one machine. Remaining: repeat on a second machine, and, with owner approval, compare against a devnet deployment with `solana-verify get-program-hash` and `verify-release`.
+2. **IC canister checks (link 5).** The manifest gains the canister ID, expected module hash, and expected controllers (none once locked). `verify-release` reads them from the Internet Computer's certified state rather than trusting a gateway. The asset canister build becomes reproducible like the program. This can be built and tested against a local replica; creating a real canister needs the owner's approval.
+3. **One-command reviewer check with measured cost.** Extend `scripts/reviewer-demo.mjs` to include the verified rebuild, and record per link the wall time, downloads, tools, and expertise needed. This is the loop's baseline.
+4. **Rust-to-Lean link (link 9), as a pilot on `withdraw` first.** Split the instruction's checks and state changes into a rules crate with no Solana dependencies, leaving a thin wrapper that parses accounts and performs the transfers the rules return. Extract the rules crate to Lean with Charon and Aeneas, commit the generated files, have CI regenerate and compare them, and prove that the generated function refines the existing model step. The hand-written model then becomes the specification the generated code is proven against. Kani harnesses on individual guards are an interim bridge. The pilot measures the cost before any decision to cover all 16 instructions, and it starts only with the owner's approval.
+5. **Independent reproduction.** From the release bundle alone, someone outside the project rebuilds with `scripts/solana-verify-build.sh` (or `Dockerfile.reproducible`), runs the release check and proof replay, names the payout rule with its exceptions and assumptions, and catches a stale model or changed deployment.
+6. **Hermes plugin and catalog candidate (link 1).** The plugin prepares invitations and tables, and keeps the agent key behind Hermes's secret routes. Done when `hermes plugins validate` passes at the candidate pin, and someone outside the project reproduces the demo table from that pin and says which component refused each change. Submission waits for the owner.
+7. **Lock (link 11).** Remove the program's upgrade authority and the canister's controllers, only after the conditions in [STATUS.md](STATUS.md) are met and the owner decides.
+
+### Done
+
+- **Done.** One-transaction `wallet_open` (tag 29) fits comfortably in 1,105 bytes for 8 starter mints with a per-setup lookup table, 43-byte IC origin, Chrome extra field, and two ComputeBudget instructions; legacy receipt opening and helpers removed.
+- **Done.** The Lean 4 certificate covers direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path (22 public theorems). See [proofs and assumptions](../formal/README.md).
+- **Done locally.** LiteSVM and the 10,000-step fuzzer covered origin, credential, network, signer, sibling allowlist (ComputeBudget, Lighthouse, Memo v2), replay, minimum funding, rollback, enrollment, and full trade-and-close runs. A local validator ran an eight-starter opening with a freshly created table, plus full Chromium E2E flows. Real wallet signing screens are not yet recorded.
+- **Done locally.** Kit `check-opening`, `verify-release`, `prepare-table`, `close-table`, setup page `#do=wallet-open` / `#do=check`, and `scripts/reviewer-demo.mjs` all run locally. Unit and validator tests caught changes to the funding wallet, page files, upgrade authority, program bytes, invitation settings, and instructions.
 
 ## Deferred
 
@@ -137,8 +178,8 @@ Deliver the adapter source, a short integration guide, and a reproducible run re
 ### Other deferred work
 
 - Signed verification receipts, a public log, hardware attestation, and succinct proofs, until a reviewer needs evidence that local replay cannot give.
-- Comparing Rust-oriented verifiers with Lean, until the Rust-to-model gap is the largest remaining risk.
-- Caching release results between runs, detailed benchmarks (memory, download size, RPC calls), and budgets.
+- Rust-only verifiers (Verus, Creusot, Prusti) as a replacement for the Lean proofs. The roadmap keeps Lean for the history-wide claims and uses Aeneas or Kani to tie the Rust to the model.
+- Caching release results between runs, and detailed benchmarks (memory, RPC calls) beyond the per-link reviewer cost in the roadmap.
 - Proof replay inside the release check. The Lean commands in `formal/README.md` stay a separate reviewer step.
 
 ## Design decisions and open questions

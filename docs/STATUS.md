@@ -4,7 +4,7 @@
 money.** Nothing is deployed on a public network and no pages are hosted.
 [Architecture](ARCHITECTURE.md) explains how it works, and
 [Verifiable setup](VERIFIABLE-SETUP.md) tracks release verification, the
-reviewer demo, and roadmap milestones.
+reviewer demo, and the verification roadmap.
 
 The earlier dual-opening prototype (receipt-path `open`/`confirm_creator`,
 local script helper, Internet Computer helper canister, and Fueler tip-jar
@@ -252,6 +252,9 @@ At least:
    with throwaway keys and test SOL.
 3. Build the wallet-signing handoff (Wallet Standard / MWA / iOS Universal
    Links) and the first trading-agent adapter (Hermes plugin).
+4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
+   IC canister checks in `verify-release`, a one-command reviewer check with
+   measured cost, then an Aeneas pilot on `withdraw` (with owner approval).
 
 Publishing the code, hosting pages, creating an Internet Computer canister,
 and spending money each require the project owner's approval.

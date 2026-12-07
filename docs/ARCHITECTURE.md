@@ -286,6 +286,12 @@ code: deploy each incompatible version under a new program ID.
   invitations, manages lookup tables, and proposes/executes approved trades,
   with a clean interface for other agent platforms. See
   [Verifiable setup](VERIFIABLE-SETUP.md).
+- **A fully checkable release.** Every link from a trusted release
+  fingerprint to the deployed program, the page canister, and the Lean proofs
+  should be checkable by an outsider at low cost, with what is proven, checked,
+  and assumed stated separately. The largest open link is Rust-to-model
+  correspondence; the plan is an Aeneas pilot on one instruction. See the
+  [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks 22 model-level theorems
   covering direct wallet opening, mint enrollment, payout beneficiaries, and
   debit bounds. Rust-to-model correspondence, compiler/binary verification, and
@@ -317,7 +323,7 @@ before real money.
 ## Read next
 
 - [Status](STATUS.md): tests, known limits and what is next
-- [Verifiable setup](VERIFIABLE-SETUP.md): release manifests, lookup tables, opening checks and milestones
+- [Verifiable setup](VERIFIABLE-SETUP.md): release manifests, lookup tables, opening checks and the verification roadmap
 - [Program README](../programs/vault/README.md) and
   [review guide](../programs/vault/REVIEW_GUIDE.md): the exact rules, and where
   to look for problems
