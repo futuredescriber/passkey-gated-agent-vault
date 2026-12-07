@@ -276,12 +276,16 @@ code: deploy each incompatible version under a new program ID.
   floor, topping up the static passkey-page canister so it becomes completely
   self-sustaining without coupling the vault program or charging per-vault
   opening fees.
-- **Wallet-signing handoff (Wallet Standard, MWA, and iOS Universal Links).**
-  Today `#do=wallet-open` stays wallet-free and outputs `proof.json` for the
-  kit. Future wallet integration will connect desktop wallets via Wallet
-  Standard (Phantom, Solflare, Backpack), Android wallets via Mobile Wallet
-  Adapter (MWA), and iOS wallets via Safari Universal Links—noting that iOS
-  passkeys require real Safari rather than a wallet's in-app webview.
+- **Wallet-signing handoff (Wallet Standard, MWA, and iOS Universal Links) and
+  source-wallet close.** Today `#do=wallet-open` stays wallet-free and outputs
+  `proof.json` for the kit, and closing outside tests uses only the refund key
+  (`agent-vault close`). Future wallet integration will connect desktop wallets
+  via Wallet Standard (Phantom, Solflare, Backpack), Android wallets via Mobile
+  Wallet Adapter (MWA), and iOS wallets via Safari Universal Links—noting that
+  iOS passkeys require real Safari rather than a wallet's in-app webview—and
+  provide a standalone way for the source wallet itself to sign
+  `close_to_source` and sweep funds back if both the passkey and refund key are
+  lost.
 - **Locked versions.** Once reviewed and audited, the Solana program and the
   static IC passkey-page canister can have their upgrade authority /
   controllers removed so nobody can change them. Any future change would be a

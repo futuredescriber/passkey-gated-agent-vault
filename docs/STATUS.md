@@ -692,7 +692,7 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 
 | Part | State |
 |---|---|
-| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 3,090 Rust LOC including the 1,397-line `core/` crate (account layout and plain-data rules), counted at `336c432` and again at `ec77c97` as the non-blank lines not starting with `//` in the `.rs` files of `src/` and `core/src/`, without the `#[cfg(test)] mod tests` blocks (the same count gives the earlier 2,361 at `77d88f8`), 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
+| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 3,296 Rust LOC including the 1,666-line `core/` crate (account layout, account checks and plain-data rules), counted at `bf29c20` as the non-blank lines not starting with `//` in the `.rs` files of `src/` and `core/src/`, without the `#[cfg(test)] mod tests` blocks (the same count gives the earlier 3,090 at `ec77c97` and 2,361 at `77d88f8`), 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
@@ -795,6 +795,9 @@ At least:
   Android Chrome, and target Solana wallets (Phantom, Solflare, Backpack).
 - `sweep-stray`, `sweep-in`, `close`, and `close-table` verified on devnet
   against real token mints and public RPCs.
+- A standalone source-wallet `close_to_source` interface (via the wallet
+  handoff or kit) so an owner who loses both the passkey and refund key can
+  still close a vault directly with the source wallet.
 - Parent-directory `fsync` when the kit first creates `refund-keys/`.
 - Small owner-only trial while upgradeable, followed by locking the Solana
   program and the static IC passkey-page canister (`*.icp0.io`) and verifying
@@ -827,11 +830,12 @@ At least:
    [real-device checklist](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
    with throwaway keys and test SOL.
 3. Build the wallet-signing handoff (Wallet Standard / MWA / iOS Universal
-   Links) and the first trading-agent adapter (Hermes plugin).
+   Links), a standalone source-wallet `close_to_source` interface, and the
+   first trading-agent adapter (Hermes plugin).
 4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
-   IC canister checks in `verify-release`, a one-command reviewer check with
-   measured cost, and deciding what further Rust-to-Lean evidence is needed
-   (owner's decision; see Still undecided).
+   IC canister checks in `verify-release`, a second-machine rebuild, and the
+   model changes the ledger link found (deposits, transfer-fee mints, crediting
+   token accounts).
 
 Publishing the code, hosting pages, creating an Internet Computer canister,
 and spending money each require the project owner's approval.
