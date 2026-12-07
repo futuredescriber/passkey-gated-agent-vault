@@ -52,19 +52,20 @@ the tests below, which is not proof):
   sign. The program never sees the browser's screen, and the kit and pages
   rely on their RPCs.
 
-**Latest recorded local test runs** (at `a56b9a1` on `main`; details and
-untested items in [Status](docs/STATUS.md)):
+**Latest recorded local test runs** (each at the commit on `main` its row
+names; details and untested items in [Status](docs/STATUS.md)):
 
 | Layer | Passed | Scope |
 |---|---|---|
-| Program: Rust host unit tests (`cargo test --release --locked`) | 38 of 38 | WebAuthn, layout, rolling windows, positions, token checks |
-| Program: LiteSVM instruction suite + 10k-step stateful fuzzer (`npm test`) | 192 of 192 | All 16 instructions; seed 388818: 10,000 steps, 22,743 vault checks, 0 violations |
-| Program: local validator (`npm run test:validator -- --preload`) | 5 of 5 | 8-starter `wallet_open` (1,105 B, 42,148 CU), kit check + close, `sweep_in`, program lock |
-| Client (`packages/vault-client`) and Kit (`packages/kit`) unit tests | 25 and 146 | Instruction builders, release/opening checks, ALT lifecycle, close, sweep, CLI terminal flows |
-| Pages: copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed, 53, 1, and 40 of 40 | Virtual passkey + local validator across setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
-| One-command reviewer demo (`node scripts/reviewer-demo.mjs`, live Lean 4) | 5 of 5 | Valid open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal, live Lean certificate |
-| Lean 4 formal specification (`lake clean && lake build` + `AxiomsCheck.lean`) | 11 jobs, 22 public theorems | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
-| Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210 | Working-tree leak gate also passed |
+| Program: Rust host unit tests (`cargo test --release --locked`, program and `core/`) | 38 of 38 and 4 of 4, at `ec77c97` | WebAuthn, layout, rolling windows, positions, token checks |
+| Program: LiteSVM instruction suite + 10k-step stateful fuzzer (`npm test`) | 192 of 192, at `ec77c97` | All 16 instructions, with the fuzzer's default seed 388818 and 10,000 steps |
+| Program: local validator (`npm run test:validator -- --preload`) | 5 of 5, at `a56b9a1` | 8-starter `wallet_open` (1,105 B, 42,148 CU), kit check + close, `sweep_in`, program lock |
+| Client (`packages/vault-client`) and Kit (`packages/kit`) unit tests | 25 and 147, at `a87fc0b` | Instruction builders, release/opening checks, ALT lifecycle, close, sweep, CLI terminal flows |
+| Pages: copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed, 53, 1, and 40 of 40, at `a56b9a1` | Virtual passkey + local validator across setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
+| One-command reviewer demo (`node scripts/reviewer-demo.mjs`, live Lean 4) | 5 of 5, at `f742bf5` | Valid open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal, live Lean certificate |
+| Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 20 jobs, 22 public theorems, at `f742bf5` | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
+| Rust-to-Lean extraction (`formal-extracted/extract.sh --check`, `formal-extracted/check.sh`) | Generated files match; 357 theorems, at `f742bf5` | The plain-data rules of all 16 instructions against the model's steps, and the account invariants over a run; 0 placeholders; axioms `[propext, Classical.choice, Quot.sound]` only |
+| Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, at `f742bf5` | Working-tree leak gate also passed |
 
 [Status](docs/STATUS.md) lists everything not yet tested (real phones, real
 wallet apps, devnet, public RPCs, live Docker build, and mainnet-fork routes).
@@ -73,9 +74,12 @@ A machine-checked Lean 4.36.0 specification models the direct-wallet vault
 program, certifying **22 public theorems** in `Blueprint.certified` covering
 direct wallet opening (`wallet_open`, tag 29), mint enrollment (`add_token`,
 tag 28), payout beneficiaries, replay uniqueness, ATA rent shortfall bounds,
-and every debit path. The proofs apply to the hand-written model. Rust-to-Lean
-correspondence, compilers, Solana runtime and CPIs, RPCs, and browser UI are
-outside their scope. This prototype remains unaudited.
+and every debit path. The proofs apply to the hand-written model. The
+plain-data rules of all 16 instructions are extracted from the Rust with
+Charon and Aeneas and proven against it separately
+([`formal-extracted`](formal-extracted/README.md)); the program's wrappers
+around those rules, compilers, Solana runtime and CPIs, RPCs, and browser UI
+are outside both. This prototype remains unaudited.
 [Specification and trust boundaries](formal/README.md)
 
 ## Read next
@@ -119,7 +123,7 @@ outside their scope. This prototype remains unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (2,473 lines of Rust, including the `core/` crate), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (3,090 lines of Rust, including the `core/` crate, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
