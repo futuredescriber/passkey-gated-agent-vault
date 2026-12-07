@@ -32,80 +32,21 @@ def Array.Insts.CoreCmpPartialEqArray {T : Type _} {U : Type _} (N : Std.Usize)
   ne := core.array.equality.PartialEqArray.ne cmpPartialEqInst
 }
 
-/-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 28:22-28:29
+/-- [vault_core::state::MAX_DESTINATIONS]
+    Source: 'core/src/state.rs', lines 28:0-28:38
     Visibility: public -/
-def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
-  let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
-  ok a
+@[global_simps, irreducible] def state.MAX_DESTINATIONS : Std.Usize := 1#usize
 
-/-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 31:4-33:5
+/-- [vault_core::state::{vault_core::state::Vault}::destinations]:
+    Source: 'core/src/state.rs', lines 250:4-252:5
     Visibility: public -/
-def LeU64.get (self : LeU64) : Result Std.U64 := do
-  ok (core.num.U64.from_le_bytes self)
-
-/-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 34:4-36:5
-    Visibility: public -/
-def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
-  let a ← lift (core.num.U64.to_le_bytes v)
-  ok a
-
-/-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 44:4-46:5
-    Visibility: public -/
-def LeI64.get (self : LeI64) : Result Std.I64 := do
-  ok (core.num.I64.from_le_bytes self)
-
-/-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 47:4-49:5
-    Visibility: public -/
-def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
-  let a ← lift (core.num.I64.to_le_bytes v)
-  ok a
-
-/-- [vault_core::lock::check_lock_down]:
-    Source: 'core/src/lock.rs', lines 12:0-17:1
-    Visibility: public -/
-def lock.check_lock_down
-  (v : state.Vault) : Result (core.result.Result Unit Error) := do
-  if v.locked_down != 0#u8
-  then ok (core.result.Result.Err Error.LockedDown)
-  else ok (core.result.Result.Ok ())
-
-/-- [vault_core::state::PROPOSAL_NONE]
-    Source: 'core/src/state.rs', lines 111:0-111:32
-    Visibility: public -/
-@[global_simps, irreducible] def state.PROPOSAL_NONE : Std.U8 := 0#u8
-
-/-- [vault_core::lock::lock]:
-    Source: 'core/src/lock.rs', lines 23:0-30:1
-    Visibility: public -/
-def lock.lock
-  (v : state.Vault) :
-  Result ((core.result.Result Unit Error) × state.Vault)
-  := do
-  if v.opened = 0#u8
-  then
-    ok (core.result.Result.Ok (),
-      {
-        v
-          with
-          locked_down := 1#u8,
-          proposal := { v.proposal with state := state.PROPOSAL_NONE }
-      })
-  else
-    if v.creator_confirmed = 1#u8
-    then
-      ok (core.result.Result.Ok (),
-        {
-          v
-            with
-            locked_down := 1#u8,
-            proposal := { v.proposal with state := state.PROPOSAL_NONE }
-        })
-    else ok (core.result.Result.Err Error.CreatorNotConfirmed, v)
+def state.Vault.impl.destinations
+  (self : state.Vault) : Result (Slice (Array Std.U8 32#usize)) := do
+  let i ← lift (UScalar.cast .Usize self.destination_count)
+  let i1 ← lift (core.cmp.impls.OrdUsize.min i state.MAX_DESTINATIONS)
+  core.array.Array.index (core.ops.index.IndexSlice
+    (core.slice.index.SliceIndexRangeToUsizeSlice (Array Std.U8 32#usize)))
+    self.destinations { «end» := i1 }
 
 /-- [vault_core::payout::is_enrolled]: loop body 0:
     Source: 'core/src/payout.rs', lines 10:4-17:1
@@ -151,6 +92,153 @@ def payout.is_enrolled
   Result Bool
   := do
   payout.is_enrolled_loop destinations wallet 0#usize
+
+/-- [vault_core::state::{vault_core::state::Vault}::is_destination]:
+    Source: 'core/src/state.rs', lines 256:4-258:5
+    Visibility: public -/
+def state.Vault.is_destination
+  (self : state.Vault) (wallet : Array Std.U8 32#usize) : Result Bool := do
+  let s ← state.Vault.impl.destinations self
+  payout.is_enrolled s wallet
+
+/-- [vault_core::exit::check_exit]:
+    Source: 'core/src/exit.rs', lines 15:0-24:1
+    Visibility: public -/
+def exit.check_exit
+  (v : state.Vault) (destination : Array Std.U8 32#usize) :
+  Result (core.result.Result (Option (Array Std.U8 32#usize)) Error)
+  := do
+  let b ← state.Vault.is_destination v destination
+  if b
+  then
+    if v.exiting = 1#u8
+    then ok (core.result.Result.Ok (some v.exit_destination))
+    else ok (core.result.Result.Ok none)
+  else ok (core.result.Result.Err Error.DestinationNotEnrolled)
+
+/-- [vault_core::state::PROPOSAL_NONE]
+    Source: 'core/src/state.rs', lines 111:0-111:32
+    Visibility: public -/
+@[global_simps, irreducible] def state.PROPOSAL_NONE : Std.U8 := 0#u8
+
+/-- [vault_core::state::{vault_core::state::Vault}::begin_exit]:
+    Source: 'core/src/state.rs', lines 261:4-265:5
+    Visibility: public -/
+def state.Vault.begin_exit
+  (self : state.Vault) (destination : Array Std.U8 32#usize) :
+  Result state.Vault
+  := do
+  ok
+    {
+      self
+        with
+        exiting := 1#u8,
+        exit_destination := destination,
+        proposal := { self.proposal with state := state.PROPOSAL_NONE }
+    }
+
+/-- [vault_core::exit::close_to_source]:
+    Source: 'core/src/exit.rs', lines 31:0-47:1
+    Visibility: public -/
+def exit.close_to_source
+  (v : state.Vault) (authority : Array Std.U8 32#usize) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  if v.opened != 1#u8
+  then ok (core.result.Result.Err Error.VaultNotOpened, v)
+  else
+    if v.creator_confirmed != 1#u8
+    then ok (core.result.Result.Err Error.CreatorNotConfirmed, v)
+    else
+      if v.exiting != 0#u8
+      then ok (core.result.Result.Err Error.Exiting, v)
+      else
+        let b ←
+          core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 authority
+            v.creator_wallet
+        if b
+        then
+          let v1 ← state.Vault.begin_exit v v.creator_wallet
+          ok (core.result.Result.Ok (), v1)
+        else
+          let b1 ←
+            core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+              authority v.recovery
+          if b1
+          then
+            let v1 ← state.Vault.begin_exit v v.creator_wallet
+            ok (core.result.Result.Ok (), v1)
+          else ok (core.result.Result.Err Error.WrongSigner, v)
+
+/-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
+    Source: 'core/src/lib.rs', lines 30:22-30:29
+    Visibility: public -/
+def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
+  let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
+  ok a
+
+/-- [vault_core::{vault_core::LeU64}::get]:
+    Source: 'core/src/lib.rs', lines 33:4-35:5
+    Visibility: public -/
+def LeU64.get (self : LeU64) : Result Std.U64 := do
+  ok (core.num.U64.from_le_bytes self)
+
+/-- [vault_core::{vault_core::LeU64}::set]:
+    Source: 'core/src/lib.rs', lines 36:4-38:5
+    Visibility: public -/
+def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
+  let a ← lift (core.num.U64.to_le_bytes v)
+  ok a
+
+/-- [vault_core::{vault_core::LeI64}::get]:
+    Source: 'core/src/lib.rs', lines 46:4-48:5
+    Visibility: public -/
+def LeI64.get (self : LeI64) : Result Std.I64 := do
+  ok (core.num.I64.from_le_bytes self)
+
+/-- [vault_core::{vault_core::LeI64}::set]:
+    Source: 'core/src/lib.rs', lines 49:4-51:5
+    Visibility: public -/
+def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
+  let a ← lift (core.num.I64.to_le_bytes v)
+  ok a
+
+/-- [vault_core::lock::check_lock_down]:
+    Source: 'core/src/lock.rs', lines 12:0-17:1
+    Visibility: public -/
+def lock.check_lock_down
+  (v : state.Vault) : Result (core.result.Result Unit Error) := do
+  if v.locked_down != 0#u8
+  then ok (core.result.Result.Err Error.LockedDown)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::lock::lock]:
+    Source: 'core/src/lock.rs', lines 23:0-30:1
+    Visibility: public -/
+def lock.lock
+  (v : state.Vault) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  if v.opened = 0#u8
+  then
+    ok (core.result.Result.Ok (),
+      {
+        v
+          with
+          locked_down := 1#u8,
+          proposal := { v.proposal with state := state.PROPOSAL_NONE }
+      })
+  else
+    if v.creator_confirmed = 1#u8
+    then
+      ok (core.result.Result.Ok (),
+        {
+          v
+            with
+            locked_down := 1#u8,
+            proposal := { v.proposal with state := state.PROPOSAL_NONE }
+        })
+    else ok (core.result.Result.Err Error.CreatorNotConfirmed, v)
 
 /-- [vault_core::payout::check_destination_fields]:
     Source: 'core/src/payout.rs', lines 32:0-38:1
@@ -372,30 +460,6 @@ def proposal.approve
           { v.proposal with state := state.PROPOSAL_APPROVED, approved_at := li
           }
     }
-
-/-- [vault_core::state::MAX_DESTINATIONS]
-    Source: 'core/src/state.rs', lines 28:0-28:38
-    Visibility: public -/
-@[global_simps, irreducible] def state.MAX_DESTINATIONS : Std.Usize := 1#usize
-
-/-- [vault_core::state::{vault_core::state::Vault}::destinations]:
-    Source: 'core/src/state.rs', lines 250:4-252:5
-    Visibility: public -/
-def state.Vault.impl.destinations
-  (self : state.Vault) : Result (Slice (Array Std.U8 32#usize)) := do
-  let i ← lift (UScalar.cast .Usize self.destination_count)
-  let i1 ← lift (core.cmp.impls.OrdUsize.min i state.MAX_DESTINATIONS)
-  core.array.Array.index (core.ops.index.IndexSlice
-    (core.slice.index.SliceIndexRangeToUsizeSlice (Array Std.U8 32#usize)))
-    self.destinations { «end» := i1 }
-
-/-- [vault_core::state::{vault_core::state::Vault}::is_destination]:
-    Source: 'core/src/state.rs', lines 256:4-258:5
-    Visibility: public -/
-def state.Vault.is_destination
-  (self : state.Vault) (wallet : Array Std.U8 32#usize) : Result Bool := do
-  let s ← state.Vault.impl.destinations self
-  payout.is_enrolled s wallet
 
 /-- [vault_core::withdraw::withdraw]:
     Source: 'core/src/withdraw.rs', lines 28:0-46:1

@@ -21,36 +21,10 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 29:0-29:30
+    Source: 'core/src/lib.rs', lines 31:0-31:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
-
-/-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 42:0-42:30
-    Visibility: public -/
-@[reducible]
-def LeI64 := Array Std.U8 8#usize
-
-/-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 55:0-70:1
-    Visibility: public -/
-@[discriminant isize]
-inductive Error where
-| InvalidInstruction : Error
-| WrongTokenAccount : Error
-| TradeCap : Error
-| ListFull : Error
-| DestinationNotEnrolled : Error
-| Overflow : Error
-| NoPosition : Error
-| WrongSigner : Error
-| WrongProposalState : Error
-| LockedDown : Error
-| Inactive : Error
-| Exiting : Error
-| ProposalExpired : Error
-| CreatorNotConfirmed : Error
 
 /-- [vault_core::state::SwapState]
     Source: 'core/src/state.rs', lines 168:0-175:1
@@ -61,6 +35,12 @@ structure state.SwapState where
   output_account : Array Std.U8 32#usize
   input_before : LeU64
   output_before : LeU64
+
+/-- [vault_core::LeI64]
+    Source: 'core/src/lib.rs', lines 44:0-44:30
+    Visibility: public -/
+@[reducible]
+def LeI64 := Array Std.U8 8#usize
 
 /-- [vault_core::state::Proposal]
     Source: 'core/src/state.rs', lines 122:0-143:1
@@ -158,6 +138,27 @@ structure state.Vault where
   opened : Std.U8
   creator_wallet : Array Std.U8 32#usize
   creator_confirmed : Std.U8
+
+/-- [vault_core::Error]
+    Source: 'core/src/lib.rs', lines 57:0-73:1
+    Visibility: public -/
+@[discriminant isize]
+inductive Error where
+| InvalidInstruction : Error
+| WrongTokenAccount : Error
+| TradeCap : Error
+| ListFull : Error
+| DestinationNotEnrolled : Error
+| Overflow : Error
+| NoPosition : Error
+| WrongSigner : Error
+| WrongProposalState : Error
+| LockedDown : Error
+| Inactive : Error
+| Exiting : Error
+| ProposalExpired : Error
+| CreatorNotConfirmed : Error
+| VaultNotOpened : Error
 
 /-- [vault_core::payout::DestinationAccount]
     Source: 'core/src/payout.rs', lines 22:0-27:1

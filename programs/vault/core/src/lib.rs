@@ -6,12 +6,14 @@
 //! (`formal-extracted/`). Pre-release, not audited.
 //!
 //! Covered so far: `withdraw` (tag 7, `withdraw.rs`), `cancel_proposal`
-//! (2) and `approve` (3) in `proposal.rs`, and `lock_down` (13) in `lock.rs`,
-//! over the vault account's layout in `state.rs`.
+//! (2) and `approve` (3) in `proposal.rs`, `lock_down` (13) in `lock.rs`,
+//! and `exit` (8) and `close_to_source` (26) in `exit.rs`, over the vault
+//! account's layout in `state.rs`.
 
 #![cfg_attr(not(test), no_std)]
 
 pub mod bytes;
+pub mod exit;
 pub mod lock;
 pub mod payout;
 pub mod position;
@@ -67,4 +69,5 @@ pub enum Error {
     Exiting,
     ProposalExpired,
     CreatorNotConfirmed,
+    VaultNotOpened,
 }

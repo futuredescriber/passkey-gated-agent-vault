@@ -42,11 +42,15 @@ pub fn exit(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> 
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    require!(v.is_destination(&destination), VaultError::DestinationNotEnrolled);
+    // The destination is enrolled; returns the exit destination in effect.
+    let in_effect = vault_core::exit::check_exit(&v, &destination).map_err(VaultError::from)?;
     // Starting an exit and switching one are signed as different kinds, and
     // both name the exit destination in effect (zeros: none), so what the
     // owner was told about the current state is part of what was signed.
-    let (kind, current) = if v.exiting == 1 { (KIND_SWITCH_EXIT, v.exit_destination) } else { (KIND_EXIT, [0; 32]) };
+    let (kind, current) = match in_effect {
+        Some(current) => (KIND_SWITCH_EXIT, current),
+        None => (KIND_EXIT, [0; 32]),
+    };
     let mut payload = [0u8; 64];
     payload[..32].copy_from_slice(&destination);
     payload[32..].copy_from_slice(&current);
@@ -71,12 +75,9 @@ pub fn close_to_source(program_id: &Address, accounts: &mut [AccountView], data:
     require_writable(vault_acc)?;
     require!(data.is_empty(), VaultError::InvalidInstruction);
     let mut v = load_vault(program_id, vault_acc)?;
-    require!(v.opened == 1, VaultError::VaultNotOpened);
-    require!(v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
-    require!(v.exiting == 0, VaultError::Exiting);
-    let source = v.creator_wallet;
-    require!(key(authority) == source || key(authority) == v.recovery, VaultError::WrongSigner);
-    v.begin_exit(source);
+    // Opened, creator confirmed, not exiting, and signed by the opening
+    // wallet or the refund key; then the exit to the opening wallet starts.
+    vault_core::exit::close_to_source(&mut v, &key(authority)).map_err(VaultError::from)?;
     Ok(())
 }
 
