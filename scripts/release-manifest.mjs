@@ -7,6 +7,7 @@ import { canonical, executableHash, expect, hash, ROOT } from '../packages/kit/s
 import { DEFAULTS } from '../packages/kit/src/setup.js';
 import { checkUrl } from '../packages/kit/src/rpc.js';
 import { SYSTEM_PROGRAM } from '../packages/kit/src/client.js';
+import { principalFromText, principalToText } from '../packages/kit/src/ic.js';
 import * as page from '../apps/approval-page/site/config.js';
 
 const flags = ['out', 'network', 'program-id', 'upgrade-authority', 'origin'];
@@ -15,6 +16,23 @@ const read = file => readFileSync(path.join(ROOT, file));
 const claim = (claim, theorem, test) => ({
   claim, theorem: 'Vault.' + theorem, source: 'formal/Vault/Safety.lean', test: 'programs/vault/test/' + test + '.test.mjs',
 });
+
+// The page canister: its ID, the module hash of the pinned asset canister
+// Wasm (apps/approval-page/canister/asset-canister.json), and its controllers
+// (none once locked). A release names an IC mainnet canister served at
+// https://<id>.icp0.io; a local-validator bundle names a local replica's.
+function pageCanister(id, controllers, local, origin) {
+  if (id === undefined && controllers === undefined) return null;
+  if (id === undefined || controllers === undefined) throw new Error('--canister-id and --canister-controllers go together');
+  const text = (p) => principalToText(principalFromText(p.trim()));
+  const list = controllers === 'none' ? [] : controllers.split(',').map(text).sort();
+  if (new Set(list).size !== list.length) throw new Error('--canister-controllers lists a controller twice');
+  const canisterId = text(id);
+  if (!local) expect('Passkey origin for canister ' + canisterId, `https://${canisterId}.icp0.io`, origin);
+  const pin = JSON.parse(read('apps/approval-page/canister/asset-canister.json'));
+  return { network: local ? 'local' : 'ic', id: canisterId, moduleHash: pin.wasm.sha256.replaceAll(' ', ''), controllers: list,
+    wasm: { release: pin.wasm.release, url: pin.wasm.url } };
+}
 
 // Reads build-info.json from scripts/solana-verify-build.sh. The deployed
 // binary must be exactly that build's output, built from this revision.
@@ -39,7 +57,7 @@ function solanaVerifyBuild(file, program) {
 
 try {
   const { values } = parseArgs({ options: { ...Object.fromEntries(flags.map(f => [f, { type: 'string' }])),
-    'build-container': { type: 'string' }, 'build-image-digest': { type: 'string' }, 'verified-build': { type: 'string' },
+    'build-container': { type: 'string' }, 'canister-id': { type: 'string' }, 'canister-controllers': { type: 'string' }, 'build-image-digest': { type: 'string' }, 'verified-build': { type: 'string' },
     'local-validator': { type: 'boolean' }, 'allow-dirty': { type: 'boolean' } } });
   for (const f of flags) if (!values[f]) throw new Error(`Expected --${f}, found no value`);
   const base58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -68,6 +86,7 @@ try {
       throw new Error('Release pages require deployment pins for a non-placeholder network');
     }
   }
+  const canister = pageCanister(values['canister-id'], values['canister-controllers'], local, values.origin);
   const pages = {};
   for (const dir of ['site', 'setup']) {
     for (const line of read('apps/approval-page/' + dir + '.PAGE_HASHES').toString().trimEnd().split('\n')) {
@@ -91,7 +110,7 @@ try {
       claim('A trade spends its approved input and receives at least its signed minimum.', 'swap_authorized', 'swap'),
       claim('Adding a mint spends nothing.', 'enrollment_no_spend', 'wallet-opening'),
     ],
-    buildContainer, verifiedBuild,
+    buildContainer, verifiedBuild, canister,
     note: local ? 'Local validator binary. Page deployment pins may differ from the validator.'
       : buildContainer || verifiedBuild ? 'Direct wallet opening build.'
       : 'There is no reproducible build container pinned in this manifest.',

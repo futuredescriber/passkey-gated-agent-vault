@@ -8,6 +8,7 @@
     "test": "TZ=UTC node --test test/unit/*.test.mjs",
     "test:phone": "node --test test/phone/*.test.mjs",
     "test:e2e": "test/e2e/run.sh",
+    "test:canister": "node --test test/canister/*.test.mjs",
     "hashes": "node scripts/page.mjs hashes",
     "check": "node scripts/page.mjs check",
     "copy": "node scripts/page.mjs copy"

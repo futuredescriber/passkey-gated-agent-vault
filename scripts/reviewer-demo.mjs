@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { canonical, checkPages, executableHash, hash } from '../packages/kit/src/release.js';
+import { checkCanister, MAINNET_API, MAINNET_ROOT_KEY } from '../packages/kit/src/ic.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HOST_SO = path.join(ROOT, 'programs/vault/target/deploy/vault.so');
@@ -34,6 +35,10 @@ wall time, downloads, tools and expertise, and writes an unsigned JSON report.
   cited theorem         formal/: lake build, placeholder scan, axioms            link 8
   Rust-to-Lean          scripts/check-extracted.sh: extraction diff and proofs   link 9
   release manifest      offline: fingerprint, program vs rebuild, page files     links 2, 4, 7
+  IC page canister      the manifest's canister on the IC: certified module hash,
+                        controllers, asset permissions and page files            links 5, 11
+  same, local replica   --ic-local: the same checks against the pinned asset canister,
+                        deployed and locked on a local PocketIC replica          links 5, 11
   not checked           links that need a network, a deployment or a second machine
 
 Options:
@@ -42,6 +47,8 @@ Options:
   --skip-rebuild       skip the verified rebuild (behaviour rows then use target/deploy/vault.so)
   --skip-extracted     skip the Rust-to-Lean check
   --skip-lean          skip the formal/ build
+  --ic-local           also deploy the pages to a local PocketIC replica and run the canister
+                       checks against it (downloads the pinned PocketIC, about 52 MB)
   --record-build       after a rebuild of HEAD, write scripts/expected-build.json (maintainers)
   --check-build-inputs only check that scripts/expected-build.json was recorded from HEAD's
                        build inputs (no Docker; CI runs this), then exit
@@ -58,6 +65,8 @@ const COLD = {
   npm: 'about 10 MB of npm packages (45 MB installed), 4 s: npm ci with an empty cache, measured 2026-12-07 at bf29c20',
   lean: `${LEAN_TOOLCHAIN}: 648 MB download (macOS x86_64; 608 MB on Linux), 3.3 GB installed, 43 s to install with elan, measured 2026-12-07 at bf29c20; elan itself not measured`,
   rebuild: 'image 1.27 GB compressed download (registry manifest of the pinned digest), 5.0 GB on disk; pull time not measured; plus solana-verify 0.6.1 built from source with cargo: 427 crates, 44 MB download, 5.3 min (empty Cargo home, Rust 1.100.1 already installed), measured 2026-12-07 at bf29c20',
+  kitDeps: 'about 1 MB download (@noble/curves and @noble/hashes, 2.4 MB installed): npm ci in packages/kit',
+  icLocal: 'PocketIC 16.1.0 server: 52 MB download (x86_64 macOS; 50-53 MB on other platforms), asset canister Wasm 0.48 MB, both checked against canister/asset-canister.json',
   extracted: 'about 1.1 GB download and 11.5 minutes (image build 651 s, check 39 s), 8.07 GB image: carried over from docs/STATUS.md, measured at f68e4ad; the Dockerfile has changed since',
 };
 
@@ -244,7 +253,7 @@ function kitRow() {
     id: 'changed-invitation', link: [6], title: 'Changed invitation',
     status: r.ok ? 'passed' : 'failed', commands: [r.command], durationMs: r.durationMs,
     testsPassed: r.tap.passed, testsFailed: r.tap.failed,
-    cost: { tools: ['Node 20.11 or later'], expertise: 'None to run them. Judging the tests needs reading JavaScript.', downloads: { note: 'None: the kit has no dependencies.' }, coldEstimate: 'None.' },
+    cost: { tools: ['Node 20.11 or later'], expertise: 'None to run them. Judging the tests needs reading JavaScript.', downloads: { note: "None: these tests do not load the kit's one dependency." }, coldEstimate: 'None.' },
     observed: r.ok
       ? `Passed ${r.tap.passed} kit test(s): checkOpening and verifyRelease refused altered release fingerprints, passkey enrollments, settings, funding wallet, amounts, fees, extra instructions, lookup table entries, program bytes, upgrade authority, and page hashes before signing.`
       : `Failed (exit ${r.statusCode}, ${r.tap.passed} passed, ${r.tap.failed} failed). ${tail(r.stderr, 300)}`,
@@ -378,6 +387,74 @@ async function manifestRow({ manifest, manifestPath, fingerprint, rebuild, head 
     observed: checks.map((c) => `${c.name} ${c.status}: ${c.reason}`).join(' ') };
 }
 
+// The kit's one dependency (@noble/curves, for the BLS signatures of IC certificates).
+function kitDeps() {
+  const dir = path.join(ROOT, 'packages/kit');
+  const nm = path.join(dir, 'node_modules/@noble/curves');
+  if (fs.existsSync(nm)) return { installedInThisRun: false, durationMs: 0 };
+  const start = Date.now();
+  const r = run('npm', ['ci', '--no-audit', '--no-fund'], { cwd: dir });
+  return { installedInThisRun: true, ok: r.status === 0, durationMs: Date.now() - start, error: r.status === 0 ? undefined : tail(r.stderr) };
+}
+
+const icCost = (extra = {}) => ({
+  tools: ['Node 20.19 or later', 'npm (installs @noble/curves 2.4.0 into packages/kit)', ...(extra.tools ?? [])],
+  expertise: 'None to run it. Reading the result needs comparing hashes and principal names; judging the verifier needs reading packages/kit/src/ic.js against the IC interface specification.',
+  coldEstimate: extra.cold ?? COLD.kitDeps,
+});
+const canisterSummary = (checks) => checks.map((c) => `${c.name} ${c.status}: ${c.reason}`).join(' ');
+
+// Link 5 (and the canister half of 11) on the IC mainnet: needs a manifest naming a mainnet canister.
+async function canisterRow({ manifest }) {
+  const base = {
+    id: 'ic-canister', link: [5, 11], title: 'Manifest to IC page canister (mainnet)',
+    commands: ['agent-vault verify-release --manifest FILE --fingerprint HEX (reads the canister from https://icp-api.io)'],
+    cost: icCost(),
+  };
+  if (manifest?.canister?.network !== 'ic') {
+    return { ...base, status: 'not-checked', durationMs: 0,
+      observed: `${manifest ? 'The manifest names no IC mainnet canister' : 'No --manifest given'}: no page canister exists on the IC yet. --ic-local runs the same checks against a local replica.` };
+  }
+  const deps = kitDeps();
+  if (deps.installedInThisRun && !deps.ok) return { ...base, status: 'failed', durationMs: deps.durationMs, observed: `npm ci in packages/kit failed: ${deps.error}` };
+  const start = Date.now();
+  const { checks } = await checkCanister({ canister: manifest.canister, pages: manifest.pages, apiUrl: MAINNET_API, rootKey: MAINNET_ROOT_KEY });
+  return { ...base, cost: { ...base.cost, downloads: { kitDepsInstalledInThisRun: deps.installedInThisRun, kitDepsInstallMs: deps.durationMs } },
+    status: checks.every((c) => c.status === 'passed') ? 'passed' : 'failed', durationMs: Date.now() - start, checks,
+    observed: `Canister ${manifest.canister.id}, read through ${MAINNET_API} and verified against the pinned mainnet root key. ${canisterSummary(checks)}` };
+}
+
+// The same checks on a local replica: the pinned asset canister, the checkout's pages, locked.
+async function canisterLocalRow({ local }) {
+  const base = {
+    id: 'ic-canister-local', link: [5, 11], title: 'IC page canister checks on a local replica (not the IC)',
+    commands: ['node apps/approval-page/canister/local-replica.mjs demo', 'cd apps/approval-page && npm run test:canister'],
+    cost: icCost({ tools: ['PocketIC 16.1.0 (downloaded and checked by the command)'], cold: `${COLD.kitDeps}; ${COLD.icLocal}` }),
+  };
+  if (!local) return { ...base, status: 'skipped', durationMs: 0, observed: 'Skipped: add --ic-local to run it.' };
+  const deps = kitDeps();
+  if (deps.installedInThisRun && !deps.ok) return { ...base, status: 'failed', durationMs: deps.durationMs, observed: `npm ci in packages/kit failed: ${deps.error}` };
+  const replicaModule = await import('../apps/approval-page/canister/local-replica.mjs');
+  const cache = path.join(ROOT, 'apps/approval-page/canister/.cache');
+  const cachedAtStart = fs.existsSync(cache) && fs.readdirSync(cache).some((f) => f.startsWith('pocket-ic-') && !f.endsWith('.gz'));
+  const start = Date.now();
+  let deployed;
+  try {
+    deployed = await replicaModule.deployLocal({ lock: true });
+    const deployMs = Date.now() - start;
+    const canister = { network: 'local', id: deployed.canisterId, moduleHash: replicaModule.PIN.wasm.sha256.replaceAll(' ', ''), controllers: [] };
+    const checkStart = Date.now();
+    const { checks } = await checkCanister({ canister, pages: replicaModule.manifestPages(), apiUrl: deployed.replica.apiUrl, rootKey: deployed.replica.rootKey });
+    return { ...base, status: checks.every((c) => c.status === 'passed') ? 'passed' : 'failed', durationMs: Date.now() - start, checks,
+      cost: { ...base.cost, downloads: { kitDepsInstalledInThisRun: deps.installedInThisRun, pocketIcCachedAtStart: process.env.POCKET_IC_BIN ? 'POCKET_IC_BIN' : cachedAtStart, deployMs, checkMs: Date.now() - checkStart } },
+      observed: `Local replica only, its root key given locally; says nothing about any canister on the IC. Pinned asset canister ${canister.moduleHash.slice(0, 16)}… with the checkout's pages, Commit permission revoked and controllers removed. ${canisterSummary(checks)}` };
+  } catch (e) {
+    return { ...base, status: 'failed', durationMs: Date.now() - start, observed: `Local replica run failed: ${e.message}` };
+  } finally {
+    await deployed?.replica.stop();
+  }
+}
+
 // Hashes are stored in 8-character groups, as in the PAGE_HASHES files.
 const ungroup = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll(' ', '') : v && typeof v === 'object' ? ungroup(v) : v]));
 
@@ -398,12 +475,11 @@ export function checkBuildInputs() {
 const NOT_CHECKED = [
   { id: 'trusted-fingerprint', link: [1], title: 'Trusted source to release fingerprint', observed: 'No Hermes plugin or catalog entry exists to obtain the fingerprint from.' },
   { id: 'deployed-program', link: [3], title: 'Manifest to on-chain program and upgrade authority', observed: 'Nothing is deployed. With a deployment: agent-vault verify-release --rpc URL, and solana-verify get-program-hash.' },
-  { id: 'ic-canister', link: [5], title: 'Manifest to IC page canister', observed: 'No canister exists and the manifest has no canister fields yet.' },
   { id: 'second-machine', link: [7], title: 'Rebuild on an independent second machine', observed: 'Needs another person or machine to run this command and compare the hashes.' },
-  { id: 'locked', link: [11], title: 'Program and canister cannot change', observed: 'Nothing is deployed or locked.' },
+  { id: 'locked', link: [11], title: 'Program cannot change', observed: 'Nothing is deployed or locked. The canister half of link 11 is in the canister rows.' },
 ];
 
-export async function runReviewerDemo({ skipLean = false, skipRebuild = false, skipExtracted = false, recordBuild = false, manifestPath = null, fingerprint = null } = {}) {
+export async function runReviewerDemo({ skipLean = false, skipRebuild = false, skipExtracted = false, recordBuild = false, manifestPath = null, fingerprint = null, icLocal = false } = {}) {
   const started = Date.now();
   const info = gitInfo();
   const manifest = manifestPath ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : null;
@@ -421,6 +497,8 @@ export async function runReviewerDemo({ skipLean = false, skipRebuild = false, s
     leanRow(skipLean),
     extractedRow(skipExtracted),
     await manifestRow({ manifest, manifestPath, fingerprint, rebuild, head: info.revision }),
+    await canisterRow({ manifest }),
+    await canisterLocalRow({ local: icLocal }),
     ...NOT_CHECKED.map((r) => ({ ...r, status: 'not-checked', durationMs: 0 })),
   ];
   const count = (s) => rows.filter((r) => r.status === s).length;
@@ -441,7 +519,8 @@ export async function runReviewerDemo({ skipLean = false, skipRebuild = false, s
       '"not-checked" rows were not checked by this run; they are not passes.',
       'Behaviour rows run selected LiteSVM tests on the binary named in each row, in an in-memory simulator, not the full suite or the fuzzer.',
       'The Lean proofs are about the model and the extracted rules, with the assumptions listed in formal/README.md and formal-extracted/README.md.',
-      'Real wallets, phones, devnet, mainnet and public RPC providers are not used.',
+      'Real wallets, phones, devnet, mainnet and public RPC providers are not used. The IC mainnet is read only when the manifest names a mainnet canister.',
+      'The local replica row runs on PocketIC with its own root key: it tests the canister checks, not any canister on the IC.',
     ],
   };
 }
@@ -453,6 +532,8 @@ function downloadsLine(d) {
   const parts = [];
   if ('imageCachedAtStart' in d) parts.push(`image ${d.imageCachedAtStart ? 'cached' : 'pulled/built'} (${mb(d.imageBytesOnDisk)} on disk${d.imageCompressedBytes ? `, ${mb(d.imageCompressedBytes)} compressed` : ''})`);
   if ('toolchainCachedAtStart' in d) parts.push(`Lean ${d.toolchainCachedAtStart ? 'cached' : 'installed'} (${mb(d.toolchainBytesOnDisk)})`);
+  if ('kitDepsInstalledInThisRun' in d) parts.push(`kit packages ${d.kitDepsInstalledInThisRun ? 'installed' : 'cached'}`);
+  if ('pocketIcCachedAtStart' in d) parts.push(`PocketIC ${d.pocketIcCachedAtStart === true ? 'cached' : d.pocketIcCachedAtStart || 'downloaded'}; deploy ${seconds(d.deployMs)}, checks ${seconds(d.checkMs)}`);
   if ('npmInstalledInThisRun' in d) parts.push(`npm packages ${d.npmInstalledInThisRun ? `installed in ${seconds(d.npmInstallMs)}` : 'cached'} (${mb(d.nodeModulesBytesOnDisk)})`);
   if (!parts.length && d.note) parts.push(d.note);
   return parts.join('; ');
@@ -463,7 +544,7 @@ if (process.argv[1] === import.meta.filename) {
     options: {
       out: { type: 'string' }, manifest: { type: 'string' }, fingerprint: { type: 'string' },
       'skip-lean': { type: 'boolean' }, 'skip-rebuild': { type: 'boolean' }, 'skip-extracted': { type: 'boolean' },
-      'record-build': { type: 'boolean' }, 'check-build-inputs': { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      'record-build': { type: 'boolean' }, 'ic-local': { type: 'boolean' }, 'check-build-inputs': { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
@@ -477,7 +558,7 @@ if (process.argv[1] === import.meta.filename) {
   }
   const report = await runReviewerDemo({
     skipLean: values['skip-lean'], skipRebuild: values['skip-rebuild'], skipExtracted: values['skip-extracted'],
-    recordBuild: values['record-build'], manifestPath: values.manifest ? path.resolve(values.manifest) : null, fingerprint: values.fingerprint ?? null,
+    recordBuild: values['record-build'], icLocal: values['ic-local'], manifestPath: values.manifest ? path.resolve(values.manifest) : null, fingerprint: values.fingerprint ?? null,
   });
   const text = `${JSON.stringify(report, null, 2)}\n`;
   if (values.out) fs.writeFileSync(path.resolve(values.out), text);

@@ -11,3 +11,4 @@ __pycache__/
 !*.env.example
 test-ledger/
 .local/
+apps/approval-page/canister/.cache/

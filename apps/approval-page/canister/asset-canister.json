@@ -1,0 +1,17 @@
+{
+  "wasm": {
+    "release": "dfx 0.33.1 (github.com/dfinity/sdk)",
+    "url": "https://github.com/dfinity/sdk/releases/download/0.33.1/assetstorage.wasm.gz",
+    "sha256": "aa4d4bf3 02178a28 1b7590e2 bf8a275f bcfb3a17 ba0eb27b d0442912 4d06edb0"
+  },
+  "pocketIc": {
+    "version": "16.1.0",
+    "url": "https://github.com/dfinity/pocketic/releases/download/16.1.0",
+    "sha256": {
+      "pocket-ic-x86_64-darwin.gz": "af9ad2d7 81530a43 556ef2d1 c8f93db9 9a2425c6 cabdc785 20f61922 399ed530",
+      "pocket-ic-arm64-darwin.gz": "9ae843fb b7ae6c6e b3013767 1c8629a8 0ef53b3a 3652eb85 b344847a c39f9fcd",
+      "pocket-ic-x86_64-linux.gz": "131219d9 0dcf9bf6 f3ed8ee0 2d8f5550 4ea24a6d b382f568 0675b7bd 6b7ed3bf",
+      "pocket-ic-arm64-linux.gz": "83e16ef9 2cafab5a 0b155b8d b868c281 91b92915 e4fba04c 76544cca 09081ab1"
+    }
+  }
+}

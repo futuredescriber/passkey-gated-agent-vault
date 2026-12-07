@@ -5,7 +5,10 @@ The owner's command, `agent-vault`. It builds a direct wallet-opening setup
 pinned release manifest and exact wallet-opening transaction before signing,
 verifies finalized vaults through your own RPC, manages the vault's refund
 key, closes vaults, sweeps stray tokens, and wraps later plain-SOL top-ups. It
-has zero runtime dependencies and requires Node 20.11 or later.
+requires Node 20.19 or later. Its one runtime dependency, `@noble/curves`
+2.4.0 (pinned in `package-lock.json`; install with `npm ci`), checks the BLS
+signatures of Internet Computer certificates; only the canister checks of
+`verify-release` and `check-opening` load it.
 
 Pre-release and not audited. It works only on devnet and local networks, and
 refuses mainnet and testnet. Use test money only.
@@ -76,12 +79,40 @@ to a test key.
   `--i-have-not-sent-anything` with `--json`) before creating another. Legacy
   setups (backup-wallet, v1, v2, or `vault-settings-v1`) are always refused
   with their file path and never modified.
-- **`verify-release --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]`**
+- **`verify-release --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL] [--ic-url URL] [--ic-root-key HEX]`**
   checks the manifest fingerprint, on-chain program bytes against
   `programs/vault/target/deploy/vault.so` (or the manifest hash/length),
   upgrade authority, and page files (local checkout or hosted `--page-url`
   including `/` and `/setup/` navigation routes). Reads the chain fresh each
-  run.
+  run. When the manifest names a page canister (`canister`), it adds four
+  checks, each read from Internet Computer certificates whose BLS signature
+  is checked against the root key (`src/ic.js`):
+  - `canister module`: the module hash at `/canister/<id>/module_hash`
+    (a `read_state` request) equals the manifest's.
+  - `canister controllers`: the controllers at `/canister/<id>/controllers`
+    equal the manifest's list (empty once locked).
+  - `canister permissions`: who holds the asset canister's own `Commit`,
+    `Prepare` and `ManagePermissions` permissions, from the certified replies
+    of anonymous `list_permitted` update calls. With no controllers in the
+    manifest, all three lists must be empty: a principal holding one can still
+    change the pages.
+  - `canister pages`: the canister's `certified_tree` (a query whose reply
+    carries the canister's certified data in a certificate) must hash to that
+    certified data, and its `http_assets` entries must equal the manifest's
+    page hashes, with only aliases of HTML files extra.
+
+  For an IC mainnet canister (`"network": "ic"`) the root key is the mainnet
+  key pinned in `src/ic.js`, the requests go to `--ic-url` (default
+  `https://icp-api.io`; any gateway works, as nothing it says is trusted
+  without a certificate), and the manifest's origin must be
+  `https://<id>.icp0.io`. For a local replica (`"network": "local"`, only in
+  `local-validator` manifests) `--ic-url` must be on this computer and
+  `--ic-root-key` gives that replica's DER-encoded root key in hex; the report
+  labels it as a local key. What is not covered: response headers (the asset
+  canister's v2 certification), which only the HTTP gateway checks, and
+  `--page-url` responses, which are hashed but not certificate-checked by the
+  kit. A manifest without canister fields gets no canister checks and a note
+  saying so.
 - **`prepare-table --invitation FILE [--state-dir DIR] [--rpc URL]`** uses
   `agent.json` to create and extend a per-setup address lookup table holding
   the 9 non-signer fixed `wallet_open` accounts and starter mints. Add the
@@ -179,6 +210,17 @@ or a custom container with `--build-container` and `--build-image-digest`. Use `
 program. Obtain the expected fingerprint from a trusted channel outside the
 invitation.
 
+`--canister-id ID --canister-controllers none|ID,ID` adds the page canister:
+`canister` holds its ID, the expected module hash (the SHA-256 of the pinned
+asset canister Wasm in
+[`apps/approval-page/canister/asset-canister.json`](../../apps/approval-page/canister/asset-canister.json)),
+the sorted controllers (`none` once locked), and where the Wasm comes from.
+A release names an IC mainnet canister and needs `--origin
+https://<id>.icp0.io`; a `--local-validator` manifest names a local replica's.
+Without the flags, `canister` is `null`. Manifests made before this field
+existed have no `canister` key; they keep their fingerprints and get no
+canister checks.
+
 ## Closing a vault
 
 `close` ends an open vault for good, without its passkey, and moves everything
@@ -275,11 +317,20 @@ and `check`.
 cd packages/kit && npm test     # needs python3 for the terminal tests
 ```
 
-Covers setup rules, release manifests, lookup table preparation/closing,
+Covers setup rules, release manifests, the IC certificate checks
+(`test/ic.test.mjs`, on certificates recorded from the IC mainnet and a local
+replica in `test/fixtures`; `node test/record-ic-fixtures.mjs local|mainnet`
+records them again), lookup table preparation/closing,
 `check-opening` preflight, tag-29 receipt verification (including Lighthouse
 and Memo v2 siblings), `close`, `sweep-in`, `sweep-stray`, and CLI terminal
 flows against simulated RPCs. `programs/vault/test/kit.test.mjs` checks kit
 rules against the real program in LiteSVM.
 
+The canister checks against a running local replica are in
+`apps/approval-page` (`npm run test:canister`, see its README).
+
 Not tested: devnet, public RPC providers, real wallets or passkeys, and
-Windows. Nobody independent has audited this code.
+Windows. The canister checks have not run against a canister on the IC
+mainnet (none exists); only a mainnet `read_state` certificate for another
+canister is checked, and the certified update call (`list_permitted`) has run
+only against a local replica. Nobody independent has audited this code.

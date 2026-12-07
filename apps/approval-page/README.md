@@ -53,9 +53,11 @@ authenticator against a local validator. See [REAL_DEVICE_CHECKLIST.md](REAL_DEV
   `tools/pin.mjs` (pins `--program-id` and `--genesis`, then regenerates the
   copies and hash lists): for real-device tests, see
   [REAL_DEVICE_SETUP.md](REAL_DEVICE_SETUP.md).
+- `canister/`: the pinned asset canister and PocketIC (`asset-canister.json`)
+  and the local replica deployment (`local-replica.mjs`); see below.
 - `test/unit/` (Node only), `test/phone/` (offline Chromium virtual
-  authenticator test for `#do=wallet-open`), and `test/e2e/` (real browser,
-  local validator).
+  authenticator test for `#do=wallet-open`), `test/e2e/` (real browser,
+  local validator), and `test/canister/` (local replica).
 
 `config.js` holds a placeholder program ID and pins it to one network
 (`PINNED_GENESIS`): passkey messages are built only for an endpoint of that
@@ -86,6 +88,45 @@ When publishing, the host should also send, where it can:
 `Cross-Origin-Opener-Policy: same-origin` (so a page that opened the approval
 page cannot later navigate it), `X-Content-Type-Options: nosniff`, and
 long-lived immutable caching. Nothing may rewrite the files.
+
+## The page canister (Internet Computer)
+
+Nothing is hosted on the Internet Computer yet. The plan is one canister
+running the official asset canister Wasm, serving `site/` at `/` and `setup/`
+at `/setup/`.
+
+- **Pinned Wasm.** `canister/asset-canister.json` pins `assetstorage.wasm.gz`
+  from the dfx 0.33.1 release by SHA-256. A canister running it reports that
+  same SHA-256 as its module hash (installed gzipped, as released), so the
+  expected module hash needs no build: download the file and hash it. This
+  repository does not rebuild that Wasm from source.
+- **Upload.** Each file goes up with `content_encoding` `identity` and the
+  headers recommended above. The certified hash of each path is the SHA-256 of
+  the file, which is the one in `site.PAGE_HASHES` and `setup.PAGE_HASHES`.
+  The asset canister also certifies aliases of the HTML files (`/`, `/index`,
+  `/setup`, `/setup/`, `/setup/index`) with their file's hash.
+- **Locking.** The asset canister grants its installer a `Commit` permission
+  of its own. Removing the controllers alone leaves that permission, and the
+  former controller can still change the pages (the local test shows it). To
+  lock: revoke the installer's `Commit`, then remove every controller.
+  `agent-vault verify-release` checks both (see
+  [packages/kit/README.md](../../packages/kit/README.md#commands)).
+
+`canister/local-replica.mjs` does this on a local PocketIC replica, never on
+the IC: it downloads PocketIC 16.1.0 and the Wasm into `canister/.cache`
+(git-ignored), checks both against the pinned SHA-256, starts a replica
+(an NNS and an application subnet, so certificates carry a subnet
+delegation), installs, uploads, and locks. `POCKET_IC_BIN` overrides the
+binary.
+
+```bash
+cd packages/kit && npm ci && cd ../../apps/approval-page
+node canister/local-replica.mjs demo   # deploy, lock, run the four canister checks, stop
+npm run test:canister                  # the checks' pass and fail cases on a local replica
+```
+
+The replica stops when the command ends; PocketIC also exits by itself 60 s
+after its last request and 15 minutes after launch.
 
 ## Check a copy against this repository
 
@@ -251,5 +292,8 @@ tap and the WebAuthn call. `E2E_SCREENSHOTS=<dir>`, `LINKS_SHOTS=<dir>`, and
 `wallet_open` setup, and a practice swap where the agent supplies the output
 tokens itself (no exchange is involved). Real phones, real wallet apps,
 devnet, and public endpoints are not tested.
+
+`npm run test:canister` runs the canister checks against a local PocketIC
+replica (see above).
 
 CI runs `page.mjs check` and `npm test` (unit tests only).

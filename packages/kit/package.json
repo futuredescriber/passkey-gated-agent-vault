@@ -2,9 +2,18 @@
   "name": "@agent-vault/kit",
   "version": "0.1.0",
   "private": true,
-  "description": "Builds a vault's setup, shows its deposit address, and checks the opened vault. No dependencies.",
+  "description": "Builds a vault's setup, shows its deposit address, and checks the opened vault. One dependency, @noble/curves, checks the BLS signatures of Internet Computer certificates.",
   "type": "module",
-  "bin": { "agent-vault": "bin/agent-vault.mjs" },
-  "engines": { "node": ">=20.11" },
-  "scripts": { "test": "node --test test/*.test.mjs" }
+  "bin": {
+    "agent-vault": "bin/agent-vault.mjs"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@noble/curves": "2.4.0"
+  }
 }

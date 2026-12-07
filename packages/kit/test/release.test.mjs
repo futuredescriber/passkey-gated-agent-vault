@@ -93,6 +93,7 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   for (const file of ['scripts/release-manifest.mjs', 'packages/kit/src', 'packages/vault-client/src',
     'apps/approval-page/site', 'apps/approval-page/setup', 'apps/approval-page/scripts/page.mjs',
     'apps/approval-page/site.PAGE_HASHES', 'apps/approval-page/setup.PAGE_HASHES', 'formal/lake-manifest.json',
+    'apps/approval-page/canister/asset-canister.json',
     'packages/kit/package.json', 'packages/vault-client/package.json', 'apps/approval-page/package.json']) copy(file);
   const deployDir = path.join(root, 'programs/vault/target/deploy');
   fs.mkdirSync(deployDir, { recursive: true });
@@ -112,7 +113,17 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   const result = run('--local-validator');
   assert.equal(result.status, 0, result.stderr);
   const read = () => JSON.parse(fs.readFileSync(out));
-  assert.deepEqual([read().bundle, read().dirty, read().programHash], ['local-validator', false, hash('target')]);
+  assert.deepEqual([read().bundle, read().dirty, read().programHash, read().canister], ['local-validator', false, hash('target'), null]);
+  const canisterId = 'dllsh-pd777-77776-qaaaa-cai', controller = 'rdmx6-jaaaa-aaaaa-aaadq-cai';
+  const pin = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps/approval-page/canister/asset-canister.json'), 'utf8'));
+  assert.equal(run('--local-validator', '--canister-id', canisterId, '--canister-controllers', `${controller},aaaaa-aa`).status, 0);
+  assert.deepEqual(read().canister, { network: 'local', id: canisterId, moduleHash: pin.wasm.sha256.replaceAll(' ', ''),
+    controllers: ['aaaaa-aa', controller], wasm: { release: pin.wasm.release, url: pin.wasm.url } });
+  assert.equal(run('--local-validator', '--canister-id', canisterId, '--canister-controllers', 'none').status, 0);
+  assert.deepEqual(read().canister.controllers, []);
+  assert.match(run('--local-validator', '--canister-id', canisterId).stderr, /go together/);
+  assert.match(run('--local-validator', '--canister-id', 'dllsh-pd777-77776-qaaaa-caa', '--canister-controllers', 'none').stderr, /valid checksum/);
+  assert.match(run('--local-validator', '--canister-id', canisterId, '--canister-controllers', `${controller},${controller}`).stderr, /twice/);
   fs.writeFileSync(path.join(root, 'extra'), 'untracked');
   assert.match(run('--local-validator').stderr, /clean checkout/);
   assert.match(run('--allow-dirty').stderr, /requires --local-validator/);
@@ -133,6 +144,8 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   const normal = run();
   assert.equal(normal.status, 0, normal.stderr);
   assert.deepEqual([read().bundle, read().dirty, read().programHash, read().buildContainer], ['release', false, hash('target'), null]);
+  assert.match(run('--canister-id', 'dllsh-pd777-77776-qaaaa-cai', '--canister-controllers', 'none').stderr,
+    /Passkey origin for canister dllsh-pd777-77776-qaaaa-cai expected https:\/\/dllsh-pd777-77776-qaaaa-cai.icp0.io/);
   assert.match(run('--build-image-digest', 'sha256:' + '0'.repeat(64)).stderr, /requires --build-container/);
   assert.match(run('--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', 'not-a-digest').stderr, /Expected --build-image-digest/);
   const withSpec = run('--build-container', 'programs/vault/Dockerfile.reproducible');

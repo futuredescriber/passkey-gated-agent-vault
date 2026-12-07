@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import * as V from './client.js';
-import { checkNetwork, checkUrl, getAccounts, plain, requireTestNetwork } from './rpc.js';
+import { MAINNET_API, MAINNET_ROOT_KEY, checkCanister } from './ic.js';
+import { checkNetwork, checkUrl, getAccounts, isLoopback, plain, requireTestNetwork } from './rpc.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../../..');
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -52,7 +53,7 @@ export async function checkPages({ pages, origin }, root, pageUrl) {
   return `${files.length} files match${hosted ? ' including both navigation routes' : ''}`;
 }
 
-export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, root = ROOT }) {
+export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, icUrl, icRootKey, icNowMs, root = ROOT }) {
   const checks = [];
   let slot = null;
   const run = async (name, check, skip) => {
@@ -94,7 +95,45 @@ export async function verifyRelease({ manifest, readError, fingerprint, rpc, url
   await run('pages', () => checkPages(manifest, root, pageUrl), untrusted);
   const pages = checks.at(-1);
   if (!untrusted) pages.reason = `${pageUrl === undefined ? 'Checkout' : 'Hosted origin ' + checkUrlForReport(pageUrl)}: ${pages.reason}`;
-  return { rpc: checkUrl(url).origin, slot, time: new Date().toISOString(), checks };
+  const report = { rpc: checkUrl(url).origin, slot, time: new Date().toISOString(), checks };
+  if (untrusted) return report;
+  // Manifests made before the canister fields existed, or naming no canister, have no canister checks.
+  if (manifest.canister === undefined || manifest.canister === null) {
+    report.notes = [`No canister checks: ${manifest.canister === undefined ? 'this manifest has no canister fields' : 'the manifest names no canister'}`];
+    return report;
+  }
+  let target;
+  try {
+    target = icTarget(manifest, icUrl, icRootKey);
+  } catch (e) {
+    for (const name of ['canister module', 'canister controllers', 'canister permissions', 'canister pages']) checks.push({ name, status: 'failed', reason: plain(e.message) });
+    return report;
+  }
+  const result = await checkCanister({ canister: manifest.canister, pages: manifest.pages, apiUrl: target.apiUrl, rootKey: target.rootKey, nowMs: icNowMs });
+  checks.push(...result.checks.map((c) => ({ ...c, reason: plain(c.reason) })));
+  report.ic = { api: new URL(target.apiUrl).origin, rootKey: target.label, certifiedTime: result.timeMs === null ? null : new Date(result.timeMs).toISOString() };
+  return report;
+}
+
+// Where to read the canister, and which root key its certificates must chain to.
+function icTarget({ canister, bundle, origin }, icUrl, icRootKey) {
+  const shape = canister && typeof canister === 'object' && typeof canister.id === 'string' && /^[0-9a-f]{64}$/.test(canister.moduleHash)
+    && Array.isArray(canister.controllers) && canister.controllers.every((c) => typeof c === 'string');
+  if (!shape) throw new Error('Expected canister fields id, moduleHash (hex) and controllers (a list)');
+  if (canister.network === 'ic') {
+    if (icRootKey !== undefined) throw new Error('--ic-root-key is only for a local replica manifest; the IC mainnet root key is pinned in the kit');
+    expect('Passkey origin for canister ' + canister.id, `https://${canister.id}.icp0.io`, origin);
+    const apiUrl = checkUrl(icUrl ?? MAINNET_API).href;
+    return { apiUrl, rootKey: MAINNET_ROOT_KEY, label: 'IC mainnet root key, pinned in packages/kit/src/ic.js' };
+  }
+  if (canister.network === 'local') {
+    expect('Bundle for a local replica canister', 'local-validator', bundle);
+    if (icUrl === undefined || icRootKey === undefined) throw new Error('A local replica canister needs --ic-url and --ic-root-key');
+    if (!isLoopback(icUrl)) throw new Error(`Expected a local replica URL on this computer, found ${checkUrl(icUrl).origin}`);
+    if (!/^[0-9a-f]{266}$/.test(icRootKey)) throw new Error('Expected --ic-root-key as the replica\'s DER-encoded root key in hex');
+    return { apiUrl: checkUrl(icUrl).href, rootKey: icRootKey, label: 'LOCAL replica root key from --ic-root-key (local testing only; not the IC mainnet key)' };
+  }
+  throw new Error(`Expected canister network "ic" or "local", found ${plain(String(canister.network))}`);
 }
 
 function checkUrlForReport(value) {

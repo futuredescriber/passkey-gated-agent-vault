@@ -29,8 +29,9 @@ import { kitHome, privateDir, readPrivate, writeBoth, writeNew } from '../src/st
 const USAGE = `Usage: agent-vault <command> [options]
 
   agent-key   make the agent's key and show its public key
-  verify-release  check the pinned manifest, program, upgrade authority and pages
+  verify-release  check the pinned manifest, program, upgrade authority, pages and page canister
                 --manifest FILE --fingerprint HEX [--page-url URL] [--rpc URL]
+                [--ic-url URL] [--ic-root-key HEX (local replica manifests only)]
   prepare-table   use the agent key to create the setup's address table
                 --invitation FILE [--state-dir DIR] [--rpc URL]
   close-table     deactivate or close a setup's address table to reclaim rent
@@ -624,7 +625,7 @@ function demo(options) {
 // ---------------------------------------------------------------- arguments and output
 
 const NETWORK_FLAGS = ['program-id', 'network', 'rpc'];
-const RELEASE_FLAGS = ['manifest', 'fingerprint', 'page-url', 'rpc'];
+const RELEASE_FLAGS = ['manifest', 'fingerprint', 'page-url', 'rpc', 'ic-url', 'ic-root-key'];
 function jsonFile(file) {
   let value;
   try { value = JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -640,7 +641,8 @@ async function releaseCommand(options) {
   const fingerprint = required(options, 'fingerprint');
   let manifest, readError;
   try { manifest = jsonFile(file); } catch (e) { readError = e; }
-  const report = await verifyRelease({ manifest, readError, fingerprint, url, rpc, pageUrl: options['page-url'] });
+  const report = await verifyRelease({ manifest, readError, fingerprint, url, rpc, pageUrl: options['page-url'],
+    icUrl: options['ic-url'], icRootKey: options['ic-root-key'] });
   if (name === 'check-opening' && report.checks.every(c => c.status === 'passed')) {
     try {
       const amount = required(options, 'amount');
@@ -658,7 +660,9 @@ async function releaseCommand(options) {
   if (report.checks.some(c => c.status === 'failed')) process.exitCode = 1;
   return { ...report, text: r => [
     `RPC ${r.rpc}  Slot ${r.slot ?? 'unavailable'}  Time ${r.time}`,
+    ...(r.ic ? [`IC ${r.ic.api}  Certified time ${r.ic.certifiedTime ?? 'unavailable'}  Root key: ${r.ic.rootKey}`] : []),
     ...r.checks.map(c => `${c.name} ${c.status} — ${c.reason}`),
+    ...(r.notes ?? []),
     ...(r.settings ? ['Opening settings (amounts in lamports)', ...Object.entries(r.settings).map(([k, v]) =>
       `  ${k}  ${typeof v === 'object' ? JSON.stringify(v) : v}`), ...r.warnings.map(w => 'Warning: ' + w),
       'Unsigned message (base64)', r.unsignedMessage] : []),
