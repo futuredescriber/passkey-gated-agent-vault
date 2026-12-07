@@ -16,4 +16,5 @@ import Proofs.Open
 import Proofs.Invariants
 import Proofs.Account
 import Proofs.Accounts
+import Proofs.Ledger
 import Proofs.Simulation

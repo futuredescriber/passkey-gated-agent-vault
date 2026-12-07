@@ -63,7 +63,11 @@ run_cmd do
      ``Proofs.add_token_accounts, ``Proofs.signer_accounts, ``Proofs.record_accounts,
      ``Proofs.sweep_accounts, ``Proofs.payout_account, ``Proofs.sweep_sol_accounts,
      ``Proofs.stray_accounts, ``Proofs.stray_authority, ``Proofs.wrap_accounts,
-     ``Proofs.sweep_in_accounts, ``Proofs.open_accounts]
+     ``Proofs.sweep_in_accounts, ``Proofs.open_accounts,
+     ``Proofs.Op.apply_spec, ``Proofs.Op.runs_of_pre, ``Proofs.Op.spec_satisfiable, ``Proofs.token_transfer_example, ``Proofs.withdraw_ledger, ``Proofs.begin_ledger,
+     ``Proofs.finish_ledger, ``Proofs.sweep_ledger, ``Proofs.sweep_sol_ledger, ``Proofs.wrap_ledger,
+     ``Proofs.vault_excess_spec, ``Proofs.exec_ledger, ``Proofs.program_step_balances,
+     ``Proofs.program_lamports_conserved, ``Proofs.program_wrap_scope, ``Proofs.program_stray_scope]
   let env ← getEnv
   for t in main do
     unless env.contains t do throwError "Missing theorem {t}"
