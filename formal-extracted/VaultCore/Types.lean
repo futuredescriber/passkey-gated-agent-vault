@@ -20,8 +20,52 @@ set_option maxRecDepth 2048
 
 namespace vault_core
 
+/-- [vault_core::bytes::Reader]
+    Source: 'core/src/bytes.rs', lines 7:0-9:1
+    Visibility: public -/
+structure bytes.Reader where
+  data : Slice Std.U8
+
+/-- [vault_core::Error]
+    Source: 'core/src/lib.rs', lines 68:0-101:1
+    Visibility: public -/
+@[discriminant isize]
+inductive Error where
+| InvalidInstruction : Error
+| WrongTokenAccount : Error
+| TradeCap : Error
+| ListFull : Error
+| DestinationNotEnrolled : Error
+| Overflow : Error
+| NoPosition : Error
+| WrongSigner : Error
+| WrongProposalState : Error
+| LockedDown : Error
+| Inactive : Error
+| Exiting : Error
+| ProposalExpired : Error
+| CreatorNotConfirmed : Error
+| VaultNotOpened : Error
+| NotExiting : Error
+| ProposalSlotBusy : Error
+| BadConfig : Error
+| WrongMint : Error
+| ReserveNotOnOneSide : Error
+| TokenNotListed : Error
+| SwapSequence : Error
+| ApprovalLapsed : Error
+| WindowCap : Error
+| InputMismatch : Error
+| MinOutNotMet : Error
+| WrongSetupAccount : Error
+| BadCreator : Error
+| WouldStrand : Error
+| CeilingExceeded : Error
+| WrongPasskey : Error
+| BadPrecompile : Error
+
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 40:0-40:30
+    Source: 'core/src/lib.rs', lines 42:0-42:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
@@ -37,7 +81,7 @@ structure state.SwapState where
   output_before : LeU64
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 53:0-53:30
+    Source: 'core/src/lib.rs', lines 55:0-55:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
@@ -139,37 +183,23 @@ structure state.Vault where
   creator_wallet : Array Std.U8 32#usize
   creator_confirmed : Std.U8
 
-/-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 66:0-93:1
+/-- Trait declaration: [vault_core::opening::Host]
+    Source: 'core/src/opening.rs', lines 75:0-88:1
     Visibility: public -/
-@[discriminant isize]
-inductive Error where
-| InvalidInstruction : Error
-| WrongTokenAccount : Error
-| TradeCap : Error
-| ListFull : Error
-| DestinationNotEnrolled : Error
-| Overflow : Error
-| NoPosition : Error
-| WrongSigner : Error
-| WrongProposalState : Error
-| LockedDown : Error
-| Inactive : Error
-| Exiting : Error
-| ProposalExpired : Error
-| CreatorNotConfirmed : Error
-| VaultNotOpened : Error
-| NotExiting : Error
-| ProposalSlotBusy : Error
-| BadConfig : Error
-| WrongMint : Error
-| ReserveNotOnOneSide : Error
-| TokenNotListed : Error
-| SwapSequence : Error
-| ApprovalLapsed : Error
-| WindowCap : Error
-| InputMismatch : Error
-| MinOutNotMet : Error
+structure opening.Host (Self : Type _) where
+  slot_commitment : Self → Array Std.U8 32#usize → Array Std.U8 32#usize
+    → Result (Array Std.U8 32#usize)
+  passkey_commitment : Self → state.Passkey → Result (Array Std.U8
+    32#usize)
+  passkey_ok : Self → state.Passkey → Result Bool
+  sleeve_bump : Self → Std.U8 → Result Std.U8
+
+/-- [vault_core::trade::Ceiling]
+    Source: 'core/src/trade.rs', lines 27:0-30:1
+    Visibility: public -/
+structure trade.Ceiling where
+  mint : Array Std.U8 32#usize
+  max_day_total : Std.U64
 
 /-- [vault_core::payout::DestinationAccount]
     Source: 'core/src/payout.rs', lines 23:0-28:1
@@ -209,13 +239,6 @@ structure sweep.Plan where
   unwrap : Bool
   transfer : Std.U64
   close : Bool
-
-/-- [vault_core::trade::Ceiling]
-    Source: 'core/src/trade.rs', lines 27:0-30:1
-    Visibility: public -/
-structure trade.Ceiling where
-  mint : Array Std.U8 32#usize
-  max_day_total : Std.U64
 
 /-- [vault_core::withdraw::Payout]
     Source: 'core/src/withdraw.rs', lines 18:0-21:1

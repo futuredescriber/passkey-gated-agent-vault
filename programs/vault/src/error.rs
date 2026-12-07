@@ -82,7 +82,7 @@ pub enum VaultError {
     ChangeNotReady = 37,
     /// A cap exceeds the hard ceiling for its reserve asset.
     CeilingExceeded = 38,
-    /// The vault would have no way out for its owner (see `config::check_way_out`).
+    /// The vault would have no way out for its owner (see `vault_core::opening`).
     WouldStrand = 39,
     /// The instruction needs the vault to be exiting.
     NotExiting = 40,
@@ -158,6 +158,12 @@ impl From<vault_core::Error> for VaultError {
             E::WindowCap => VaultError::WindowCap,
             E::InputMismatch => VaultError::InputMismatch,
             E::MinOutNotMet => VaultError::MinOutNotMet,
+            E::WrongSetupAccount => VaultError::WrongSetupAccount,
+            E::BadCreator => VaultError::BadCreator,
+            E::WouldStrand => VaultError::WouldStrand,
+            E::CeilingExceeded => VaultError::CeilingExceeded,
+            E::WrongPasskey => VaultError::WrongPasskey,
+            E::BadPrecompile => VaultError::BadPrecompile,
         }
     }
 }

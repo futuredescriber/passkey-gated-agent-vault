@@ -13,8 +13,9 @@
 //! `exit` (8) and `close_to_source` (26) in `exit.rs`, and the vault-data
 //! checks of `sweep` (11), `sweep_sol` (12), `sweep_stray` (27) and
 //! `sweep_in` (23) in `sweep.rs` and of every sleeve address
-//! (`Vault::sleeve_bump`, the only one `wrap_sol` (17) has), over the vault
-//! account's layout in `state.rs`.
+//! (`Vault::sleeve_bump`, the only one `wrap_sol` (17) has), and
+//! `wallet_open` (29) in `opening.rs`, over the vault account's layout in
+//! `state.rs`.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -22,6 +23,7 @@ pub mod bytes;
 pub mod exit;
 pub mod listing;
 pub mod lock;
+pub mod opening;
 pub mod payout;
 pub mod position;
 pub mod proposal;
@@ -90,4 +92,10 @@ pub enum Error {
     WindowCap,
     InputMismatch,
     MinOutNotMet,
+    WrongSetupAccount,
+    BadCreator,
+    WouldStrand,
+    CeilingExceeded,
+    WrongPasskey,
+    BadPrecompile,
 }

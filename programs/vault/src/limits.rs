@@ -41,7 +41,17 @@ const _: () = {
     while i < RESERVE_COUNT {
         let (ours, core) = (&RESERVE_TABLE[i], &vault_core::trade::CEILINGS[i]);
         assert!(same_key(ours.mint.as_array(), &core.mint) && ours.max_day_total == core.max_day_total);
+        assert!(ours.max_per_trade == vault_core::opening::MAX_PER_TRADE[i]);
         i += 1;
+    }
+    // The opening rules' copies of the setup bounds.
+    {
+        use vault_core::opening as o;
+        assert!(MIN_AGENT_FEE == o::MIN_AGENT_FEE && AGENT_FEE_CAP == o::AGENT_FEE_CAP);
+        assert!(MIN_SETTINGS_DELAY_SECS == o::MIN_SETTINGS_DELAY_SECS && MAX_SETTINGS_DELAY_SECS == o::MAX_SETTINGS_DELAY_SECS);
+        assert!(MIN_RECOVERY_DELAY_SECS == o::MIN_RECOVERY_DELAY_SECS && MAX_RECOVERY_DELAY_SECS == o::MAX_RECOVERY_DELAY_SECS);
+        assert!(MIN_EXECUTION_WINDOW_SECS == o::MIN_EXECUTION_WINDOW_SECS);
+        assert!(MAX_EXECUTION_WINDOW_SECS == o::MAX_EXECUTION_WINDOW_SECS);
     }
 };
 
@@ -104,14 +114,11 @@ pub const USDC_MINT: Address = address!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwy
 pub const WSOL_MINT: Address = address!("So11111111111111111111111111111111111111112");
 
 pub const RESERVE_COUNT: usize = 2;
-pub static RESERVES: [Reserve; RESERVE_COUNT] = RESERVE_TABLE;
+/// `vault-core` keeps its own copies (`trade::CEILINGS` and
+/// `opening::MAX_PER_TRADE`), checked equal above.
 const RESERVE_TABLE: [Reserve; RESERVE_COUNT] = [
     // USDC, 6 decimals: 50 USDC per trade, 250 USDC per 24 hours in total.
     Reserve { mint: USDC_MINT, max_per_trade: 50_000_000, max_day_total: 250_000_000 },
     // SOL, 9 decimals: 0.25 SOL per trade, 1.25 SOL per 24 hours in total.
     Reserve { mint: WSOL_MINT, max_per_trade: 250_000_000, max_day_total: 1_250_000_000 },
 ];
-
-pub fn reserve(mint: &Address) -> Option<&'static Reserve> {
-    RESERVES.iter().find(|r| &r.mint == mint)
-}

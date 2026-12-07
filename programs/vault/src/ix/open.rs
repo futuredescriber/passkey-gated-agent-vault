@@ -20,15 +20,16 @@
 
 use crate::bytes::Reader;
 use crate::common::*;
-use crate::config::{add_destination, add_passkey, apply_starting_config, check_way_out, slot_commitment};
+use crate::config::{check_passkey, slot_commitment};
 use crate::cpi::{create_vault_account, create_wsol_account, intake_transfer_sol, sync_native, IntakeSeeds, SYSTEM_PROGRAM};
 use crate::error::VaultError;
 use crate::limits::*;
 use crate::passkey::verify_by;
 use crate::pda::ATA_PROGRAM;
-use crate::state::{load_vault, vault_from_bytes_mut, Passkey, Vault, VAULT_LEN, VAULT_TAG};
+use crate::state::{load_vault, vault_from_bytes_mut, Passkey, Vault, VAULT_LEN};
 use crate::token::{read_sleeve_account, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use crate::{pda, require, Key};
+use vault_core::opening::{self, Host, SETUP_TAIL_LEN};
 use pinocchio::{
     cpi::Seed,
     error::ProgramError,
@@ -36,41 +37,6 @@ use pinocchio::{
     AccountView, Address, ProgramResult,
 };
 use solana_sha256_hasher::hashv;
-
-/// The agent fee and the salt, after the configuration.
-const SETUP_TAIL_LEN: usize = 8 + 32;
-
-/// Splits a setup into its configuration and agent fee, and checks the fee,
-/// opening mode byte (`fee[7]`), and salt. `check_setup_shape` checks the
-/// configuration once it is read.
-fn read_setup(setup: &[u8], opening_mode: u8) -> Result<(&[u8], u64), ProgramError> {
-    let mut r = Reader::new(setup);
-    let config = r.take(setup.len().saturating_sub(SETUP_TAIL_LEN))?;
-    // `fee[7]` carries the opening mode domain separator and is part of both PDA seeds.
-    let mut fee = r.array::<8>()?;
-    require!(fee[7] == opening_mode, VaultError::BadConfig);
-    fee[7] = 0;
-    let agent_fee = u64::from_le_bytes(fee);
-    let salt: [u8; 32] = r.array()?;
-    r.finish()?;
-    require!((MIN_AGENT_FEE..=AGENT_FEE_CAP).contains(&agent_fee), VaultError::BadConfig);
-    require!(salt != [0; 32], VaultError::BadConfig);
-    Ok((config, agent_fee))
-}
-
-/// The rules a setup's configuration keeps besides those of every
-/// configuration.
-fn check_setup_shape(v: &Vault) -> ProgramResult {
-    require!(v.unproven_count == 1, VaultError::BadConfig);
-    // No destination, and a refund key (stored as the recovery key).
-    require!(v.destination_count == 0 && v.has_recovery == 1, VaultError::BadConfig);
-    require!(v.sleeve_count == 1 && matches!(v.sleeves[0].strict, 1 | 2), VaultError::BadConfig);
-    require!(&v.sleeves[0].reserve_mint == WSOL_MINT.as_array(), VaultError::BadConfig);
-    // One agent key, which must not hold the refund key's power.
-    require!(v.proposer == v.executor && v.proposer != [0; 32], VaultError::BadConfig);
-    require!(v.proposer != v.recovery, VaultError::BadConfig);
-    Ok(())
-}
 
 /// Checks that `intake` is the setup's deposit address, and returns the
 /// seeds to sign for it.
@@ -95,44 +61,27 @@ fn require_not_created(vault_acc: &AccountView) -> ProgramResult {
     Ok(())
 }
 
-/// Enrols `passkey`, whose signature the caller has checked, if it is a
-/// starting passkey the configuration names (its page address and bytes)
-/// that has not been enrolled yet. Returns whether it was.
-fn enrol_starting_passkey(v: &mut Vault, mut passkey: Passkey) -> Result<bool, ProgramError> {
-    let hash = slot_commitment(&hashv(&[passkey.origin()]).to_bytes(), &hashv(&[&passkey.wire()]).to_bytes());
-    let n = v.unproven_count as usize;
-    let Some(i) = v.unproven[..n].iter().position(|h| h == &hash) else { return Ok(false) };
-    v.unproven.copy_within(i + 1..n, i);
-    v.unproven[n - 1] = [0; 32];
-    v.unproven_count -= 1;
-    passkey.proven = 1; // a starting passkey: enrolled_seq 0
-    add_passkey(v, passkey)?;
-    Ok(true)
+/// The syscalls `vault_core::opening` needs: SHA-256 and the sleeve
+/// address search.
+struct Syscalls<'a> {
+    program_id: &'a Address,
+    vault_key: &'a Key,
 }
 
-/// Fills a freshly created vault from its setup. `wallet` both paid for the
-/// account and becomes its only destination.
-#[allow(clippy::too_many_arguments)]
-fn initialize(program_id: &Address, v: &mut Vault, vault_key: Key, vault_bump: u8,
-    setup_hash: Key, config: &[u8], wallet: Key, intake: Key,
-    agent: &AccountView, sleeve: &AccountView) -> ProgramResult {
-    v.tag = VAULT_TAG;
-    v.bump = vault_bump;
-    v.creator = wallet;
-    v.config_hash = setup_hash;
-    apply_starting_config(program_id, &vault_key, v, config)?;
-    check_setup_shape(v)?;
-    require!(key(agent) == v.proposer, VaultError::WrongSetupAccount);
-    sleeve_authority(program_id, &vault_key, v, 0, sleeve)?;
-    // Zero is also the system program. The wallet becomes the only
-    // destination, so it must not be one of the vault's own addresses, nor a
-    // key with another role. (A signer can never be one of the program
-    // addresses; they stay listed as a backstop.)
-    let forbidden = [[0; 32], intake, vault_key, key(sleeve), v.recovery, v.proposer];
-    require!(!forbidden.contains(&wallet), VaultError::BadCreator);
-    v.opened = 1;
-    v.creator_wallet = wallet;
-    Ok(())
+impl Host for Syscalls<'_> {
+    fn slot_commitment(&self, origin_hash: &Key, wire_hash: &Key) -> Key {
+        slot_commitment(origin_hash, wire_hash)
+    }
+    fn passkey_commitment(&self, passkey: &Passkey) -> Key {
+        slot_commitment(&hashv(&[passkey.origin()]).to_bytes(), &hashv(&[&passkey.wire()]).to_bytes())
+    }
+    fn passkey_ok(&self, passkey: &Passkey) -> bool {
+        // `check_passkey` raises only `BadConfig`.
+        check_passkey(passkey).is_ok()
+    }
+    fn sleeve_bump(&self, index: u8) -> u8 {
+        pda::find_sleeve_address(self.program_id, self.vault_key, index).1
+    }
 }
 
 /// `sweep_in` (anyone): wraps everything at an opened vault's deposit
@@ -168,20 +117,15 @@ pub fn sweep_in(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     sync_native(token_program, wsol_account)
 }
 
+/// Checks the passkey's signature of the opening: the setup's hash and the
+/// creator wallet, as kind 14.
 #[allow(clippy::too_many_arguments)]
-fn activate(program_id: &Address, vault_key: &Key, v: &mut Vault, instructions: &AccountView,
-    now: i64, kind: u8, expires_at: i64, passkey: Passkey, client_data: &[u8]) -> ProgramResult {
-    let creator = v.creator_wallet;
+fn verify_opening(program_id: &Address, vault_key: &Key, v: &mut Vault, instructions: &AccountView,
+    now: i64, kind: u8, expires_at: i64, passkey: &Passkey, client_data: &[u8]) -> ProgramResult {
     let mut payload = [0u8; 64];
     payload[..32].copy_from_slice(&v.config_hash);
-    payload[32..].copy_from_slice(&creator);
-    verify_by(program_id, vault_key, v, instructions, now, kind, &passkey, expires_at, client_data, &payload)?;
-    require!(enrol_starting_passkey(v, passkey)?, VaultError::WrongPasskey);
-    add_destination(v, creator)?;
-    check_way_out(v)?;
-    v.creator_confirmed = 1;
-    v.active = 1;
-    Ok(())
+    payload[32..].copy_from_slice(&v.creator_wallet);
+    verify_by(program_id, vault_key, v, instructions, now, kind, passkey, expires_at, client_data, &payload)
 }
 
 /// Checks the opening transaction's shape and returns the passkey public key
@@ -192,26 +136,40 @@ fn activate(program_id: &Address, vault_key: &Key, v: &mut Vault, instructions: 
 /// move the wallet's or the new vault's funds can share the transaction.
 fn wallet_transaction(program_id: &Address, instructions: &AccountView) -> Result<[u8; 33], ProgramError> {
     use pinocchio::sysvars::instructions::{Instructions, INSTRUCTIONS_ID};
-    const BUDGET: Address = solana_address::address!("ComputeBudget111111111111111111111111111111");
-    const LIGHTHOUSE: Address = solana_address::address!("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
-    const MEMO: Address = solana_address::address!("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
     require!(instructions.address() == &INSTRUCTIONS_ID, VaultError::WrongProgramAccount);
     let ixs = Instructions::try_from(instructions)?;
     let current = ixs.load_current_index() as usize;
     require!(current > 0, VaultError::BadPrecompile);
     require!(ixs.load_instruction_at(current)?.get_program_id() == program_id, VaultError::NotTopLevel);
     let pre = ixs.load_instruction_at(current - 1)?;
-    require!(pre.get_program_id().as_array() == &crate::webauthn::SECP256R1_PROGRAM, VaultError::BadPrecompile);
-    require!(pre.num_account_metas() == 0, VaultError::BadPrecompile);
+    opening::check_precompile(pre.get_program_id().as_array(), pre.num_account_metas()).map_err(VaultError::from)?;
     let (pubkey, _) = crate::webauthn::parse_precompile(pre.get_instruction_data())?;
     for index in 0..ixs.num_instructions() {
-        if index == current || index + 1 == current { continue; }
-        let ix = ixs.load_instruction_at(index)?;
-        let pid = ix.get_program_id();
-        require!(pid == &BUDGET || pid == &LIGHTHOUSE || pid == &MEMO, VaultError::InvalidInstruction);
+        if opening::is_opening_pair(index, current) { continue; }
+        opening::check_sibling(ixs.load_instruction_at(index)?.get_program_id().as_array()).map_err(VaultError::from)?;
     }
     pubkey.try_into().map_err(|_| VaultError::BadPrecompile.into())
 }
+
+/// `vault_core::opening`'s copies of the programs an opening transaction
+/// may hold.
+const _: () = {
+    const fn same(a: &Address, b: &Key) -> bool {
+        let a = a.as_array();
+        let mut i = 0;
+        while i < 32 {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    assert!(same(&solana_address::address!("ComputeBudget111111111111111111111111111111"), &opening::COMPUTE_BUDGET));
+    assert!(same(&solana_address::address!("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95"), &opening::LIGHTHOUSE));
+    assert!(same(&solana_address::address!("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"), &opening::MEMO));
+    assert!(same(&Address::new_from_array(crate::webauthn::SECP256R1_PROGRAM), &opening::SECP256R1));
+};
 
 /// `wallet_open` (the funding wallet and the setup's passkey): creates,
 /// funds and activates a vault in one transaction. The wallet spends exactly
@@ -262,7 +220,7 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     }
     w.put(&compact[PREFIX..]);
     w.done();
-    let (config, agent_fee) = read_setup(setup, crate::TAG_WALLET_OPEN)?;
+    let (config, agent_fee) = opening::read_setup(setup, crate::TAG_WALLET_OPEN).map_err(VaultError::from)?;
     let expiry = r.i64()?;
     let client_data = r.rest();
     let origin = crate::webauthn::client_origin(client_data)?;
@@ -284,8 +242,13 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     {
         let mut bytes = vault.try_borrow_mut()?;
         let v = vault_from_bytes_mut(&mut bytes)?;
-        initialize(program_id, v, vault_key, bump, hash, config, key(wallet), intake, agent, sleeve)?;
-        activate(program_id, &vault_key, v, instructions, now()?, crate::message::KIND_WALLET_OPEN, expiry, passkey, client_data)?;
+        let host = Syscalls { program_id, vault_key: &vault_key };
+        let creator = key(wallet);
+        opening::initialize(&host, v, bump, &hash, config, &creator, &key(agent)).map_err(VaultError::from)?;
+        sleeve_authority(program_id, &vault_key, v, 0, sleeve)?;
+        opening::check_creator(v, &creator, &intake, &vault_key, &key(sleeve)).map_err(VaultError::from)?;
+        verify_opening(program_id, &vault_key, v, instructions, now()?, crate::message::KIND_WALLET_OPEN, expiry, &passkey, client_data)?;
+        opening::activate(&host, v, passkey).map_err(VaultError::from)?;
     }
     let ata_before = wsol.lamports();
     let payer_before = wallet.lamports();

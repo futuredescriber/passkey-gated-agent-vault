@@ -32,6 +32,127 @@ def Array.Insts.CoreCmpPartialEqArray {T : Type _} {U : Type _} (N : Std.Usize)
   ne := core.array.equality.PartialEqArray.ne cmpPartialEqInst
 }
 
+/-- Trait implementation: [core::slice::cmp::{impl core::cmp::PartialEq<[U]> for [T]}]
+    Source: '/rustc/library/core/src/slice/cmp.rs', lines 14:0-16:28
+    Name pattern: [core::cmp::PartialEq<[@T], [@U]>] -/
+@[reducible, rust_trait_impl "core::cmp::PartialEq<[@T], [@U]>"]
+impl_def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
+  (cmpPartialEqInst : core.cmp.PartialEq T U) : core.cmp.PartialEq (Slice T)
+  (Slice U) := {
+  eq := core.slice.cmp.PartialEqSlice.eq cmpPartialEqInst
+  ne := core.cmp.PartialEq.ne.trait_default (Slice.Insts.CoreCmpPartialEqSlice
+    cmpPartialEqInst)
+}
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::new]:
+    Source: 'core/src/bytes.rs', lines 12:4-14:5
+    Visibility: public -/
+def bytes.Reader.new (data : Slice Std.U8) : Result bytes.Reader := do
+  ok { data }
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::take]:
+    Source: 'core/src/bytes.rs', lines 15:4-22:5
+    Visibility: public -/
+def bytes.Reader.take
+  (self : bytes.Reader) (n : Std.Usize) :
+  Result ((core.result.Result (Slice Std.U8) Error) × bytes.Reader)
+  := do
+  let i := Slice.len self.data
+  if n > i
+  then ok (core.result.Result.Err Error.InvalidInstruction, self)
+  else
+    let (head, tail) ← core.slice.Slice.split_at self.data n
+    ok (core.result.Result.Ok head, { data := tail })
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::array]:
+    Source: 'core/src/bytes.rs', lines 23:4-27:5
+    Visibility: public -/
+def bytes.Reader.array
+  (N : Std.Usize) (self : bytes.Reader) :
+  Result ((core.result.Result (Array Std.U8 N) Error) × bytes.Reader)
+  := do
+  let out := Array.repeat N 0#u8
+  let (s, to_slice_mut_back) ← lift (Array.to_slice_mut out)
+  let (r, self1) ← bytes.Reader.take self N
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let s1 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s val
+    let out1 := to_slice_mut_back s1
+    ok (core.result.Result.Ok out1, self1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        (Array Std.U8 N) (core.convert.FromSame Error) residual
+    ok (r1, self1)
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::u8]:
+    Source: 'core/src/bytes.rs', lines 28:4-30:5
+    Visibility: public -/
+def bytes.Reader.u8
+  (self : bytes.Reader) :
+  Result ((core.result.Result Std.U8 Error) × bytes.Reader)
+  := do
+  let (r, self1) ← bytes.Reader.array 1#usize self
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← Array.index_usize val 0#usize
+    ok (core.result.Result.Ok i, self1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Std.U8 (core.convert.FromSame Error) residual
+    ok (r1, self1)
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::u64]:
+    Source: 'core/src/bytes.rs', lines 34:4-36:5
+    Visibility: public -/
+def bytes.Reader.u64
+  (self : bytes.Reader) :
+  Result ((core.result.Result Std.U64 Error) × bytes.Reader)
+  := do
+  let (r, self1) ← bytes.Reader.array 8#usize self
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (core.num.U64.from_le_bytes val)
+    ok (core.result.Result.Ok i, self1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Std.U64 (core.convert.FromSame Error) residual
+    ok (r1, self1)
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::i64]:
+    Source: 'core/src/bytes.rs', lines 37:4-39:5
+    Visibility: public -/
+def bytes.Reader.i64
+  (self : bytes.Reader) :
+  Result ((core.result.Result Std.I64 Error) × bytes.Reader)
+  := do
+  let (r, self1) ← bytes.Reader.array 8#usize self
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (core.num.I64.from_le_bytes val)
+    ok (core.result.Result.Ok i, self1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Std.I64 (core.convert.FromSame Error) residual
+    ok (r1, self1)
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::finish]:
+    Source: 'core/src/bytes.rs', lines 45:4-51:5
+    Visibility: public -/
+def bytes.Reader.finish
+  (self : bytes.Reader) : Result (core.result.Result Unit Error) := do
+  let b ← core.slice.Slice.is_empty self.data
+  if b
+  then ok (core.result.Result.Ok ())
+  else ok (core.result.Result.Err Error.InvalidInstruction)
+
 /-- [vault_core::state::MAX_DESTINATIONS]
     Source: 'core/src/state.rs', lines 28:0-28:38
     Visibility: public -/
@@ -171,46 +292,53 @@ def exit.close_to_source
           else ok (core.result.Result.Err Error.WrongSigner, v)
 
 /-- [vault_core::{impl core::clone::Clone for vault_core::LeU64}::clone]:
-    Source: 'core/src/lib.rs', lines 39:9-39:14
+    Source: 'core/src/lib.rs', lines 41:9-41:14
     Visibility: public -/
 def LeU64.Insts.CoreCloneClone.clone (self : LeU64) : Result LeU64 := do
   ok self
 
 /-- Trait implementation: [vault_core::{impl core::clone::Clone for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 39:9-39:14 -/
+    Source: 'core/src/lib.rs', lines 41:9-41:14 -/
 @[reducible]
 def LeU64.Insts.CoreCloneClone : core.clone.Clone LeU64 := {
   clone := LeU64.Insts.CoreCloneClone.clone
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 39:22-39:29
+    Source: 'core/src/lib.rs', lines 41:22-41:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
+/-- Trait implementation: [vault_core::{impl core::default::Default for vault_core::LeU64}]
+    Source: 'core/src/lib.rs', lines 41:22-41:29 -/
+@[reducible]
+def LeU64.Insts.CoreDefaultDefault : core.default.Default LeU64 := {
+  default := LeU64.Insts.CoreDefaultDefault.default
+}
+
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 42:4-44:5
+    Source: 'core/src/lib.rs', lines 44:4-46:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 45:4-47:5
+    Source: 'core/src/lib.rs', lines 47:4-49:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
   ok a
 
 /-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 55:4-57:5
+    Source: 'core/src/lib.rs', lines 57:4-59:5
     Visibility: public -/
 def LeI64.get (self : LeI64) : Result Std.I64 := do
   ok (core.num.I64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 58:4-60:5
+    Source: 'core/src/lib.rs', lines 60:4-62:5
     Visibility: public -/
 def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
   let a ← lift (core.num.I64.to_le_bytes v)
@@ -323,6 +451,1758 @@ def lock.lock
         })
     else ok (core.result.Result.Err Error.CreatorNotConfirmed, v)
 
+/-- [vault_core::opening::SETUP_TAIL_LEN]
+    Source: 'core/src/opening.rs', lines 33:0-33:37
+    Visibility: public -/
+@[global_simps, irreducible] def opening.SETUP_TAIL_LEN : Std.Usize := 40#usize
+
+/-- [vault_core::opening::MIN_AGENT_FEE]
+    Source: 'core/src/opening.rs', lines 36:0-36:41
+    Visibility: public -/
+@[global_simps, irreducible] def opening.MIN_AGENT_FEE : Std.U64 := 1000000#u64
+
+/-- [vault_core::opening::AGENT_FEE_CAP]
+    Source: 'core/src/opening.rs', lines 37:0-37:42
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.AGENT_FEE_CAP : Std.U64 := 10000000#u64
+
+/-- [vault_core::opening::MIN_SETTINGS_DELAY_SECS]
+    Source: 'core/src/opening.rs', lines 40:0-40:48
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MIN_SETTINGS_DELAY_SECS : Std.I64 := 86400#i64
+
+/-- [vault_core::opening::MAX_SETTINGS_DELAY_SECS]
+    Source: 'core/src/opening.rs', lines 41:0-41:51
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MAX_SETTINGS_DELAY_SECS : Std.I64 := 2592000#i64
+
+/-- [vault_core::opening::MIN_RECOVERY_DELAY_SECS]
+    Source: 'core/src/opening.rs', lines 42:0-42:49
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MIN_RECOVERY_DELAY_SECS : Std.I64 := 259200#i64
+
+/-- [vault_core::opening::MAX_RECOVERY_DELAY_SECS]
+    Source: 'core/src/opening.rs', lines 43:0-43:51
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MAX_RECOVERY_DELAY_SECS : Std.I64 := 7776000#i64
+
+/-- [vault_core::opening::MIN_EXECUTION_WINDOW_SECS]
+    Source: 'core/src/opening.rs', lines 44:0-44:46
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MIN_EXECUTION_WINDOW_SECS : Std.I64 := 30#i64
+
+/-- [vault_core::opening::MAX_EXECUTION_WINDOW_SECS]
+    Source: 'core/src/opening.rs', lines 45:0-45:47
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MAX_EXECUTION_WINDOW_SECS : Std.I64 := 600#i64
+
+/-- [vault_core::opening::MAX_PER_TRADE]
+    Source: 'core/src/opening.rs', lines 48:0-48:62
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MAX_PER_TRADE : Array Std.U64 2#usize :=
+  Array.make 2#usize [ 50000000#u64, 250000000#u64 ]
+
+/-- [vault_core::opening::COMPUTE_BUDGET]
+    Source: 'core/src/opening.rs', lines 56:0-59:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.COMPUTE_BUDGET : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    3#u8, 6#u8, 70#u8, 111#u8, 229#u8, 33#u8, 23#u8, 50#u8, 255#u8, 236#u8,
+    173#u8, 186#u8, 114#u8, 195#u8, 155#u8, 231#u8, 188#u8, 140#u8, 229#u8,
+    187#u8, 197#u8, 247#u8, 18#u8, 107#u8, 44#u8, 67#u8, 155#u8, 58#u8, 64#u8,
+    0#u8, 0#u8, 0#u8
+    ]
+
+/-- [vault_core::opening::LIGHTHOUSE]
+    Source: 'core/src/opening.rs', lines 60:0-63:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.LIGHTHOUSE : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    4#u8, 223#u8, 173#u8, 121#u8, 98#u8, 255#u8, 177#u8, 221#u8, 146#u8, 93#u8,
+    10#u8, 159#u8, 181#u8, 230#u8, 208#u8, 12#u8, 230#u8, 25#u8, 91#u8, 168#u8,
+    187#u8, 58#u8, 145#u8, 253#u8, 7#u8, 239#u8, 152#u8, 96#u8, 197#u8, 233#u8,
+    123#u8, 184#u8
+    ]
+
+/-- [vault_core::opening::MEMO]
+    Source: 'core/src/opening.rs', lines 64:0-67:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.MEMO : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    5#u8, 74#u8, 83#u8, 90#u8, 153#u8, 41#u8, 33#u8, 6#u8, 77#u8, 36#u8,
+    232#u8, 113#u8, 96#u8, 218#u8, 56#u8, 124#u8, 124#u8, 53#u8, 181#u8,
+    221#u8, 188#u8, 146#u8, 187#u8, 129#u8, 228#u8, 31#u8, 168#u8, 64#u8,
+    65#u8, 5#u8, 68#u8, 141#u8
+    ]
+
+/-- [vault_core::opening::SECP256R1]
+    Source: 'core/src/opening.rs', lines 68:0-71:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def opening.SECP256R1 : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    6#u8, 146#u8, 13#u8, 236#u8, 47#u8, 234#u8, 113#u8, 181#u8, 183#u8, 35#u8,
+    129#u8, 77#u8, 116#u8, 45#u8, 169#u8, 3#u8, 28#u8, 131#u8, 231#u8, 95#u8,
+    219#u8, 121#u8, 93#u8, 86#u8, 142#u8, 117#u8, 71#u8, 128#u8, 32#u8, 0#u8,
+    0#u8, 0#u8
+    ]
+
+/-- [vault_core::opening::read_setup]:
+    Source: 'core/src/opening.rs', lines 94:0-112:1
+    Visibility: public -/
+def opening.read_setup
+  (setup : Slice Std.U8) (opening_mode : Std.U8) :
+  Result (core.result.Result ((Slice Std.U8) × Std.U64) Error)
+  := do
+  let r ← bytes.Reader.new setup
+  let i := Slice.len setup
+  let i1 ← lift (core.num.Usize.saturating_sub i opening.SETUP_TAIL_LEN)
+  let (r1, r2) ← bytes.Reader.take r i1
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← bytes.Reader.array 8#usize r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let i2 ← Array.index_usize val1 7#usize
+      if i2 != opening_mode
+      then ok (core.result.Result.Err Error.BadConfig)
+      else
+        let val2 ← Array.update val1 7#usize 0#u8
+        let agent_fee ← lift (core.num.U64.from_le_bytes val2)
+        let (r5, r6) ← bytes.Reader.array 32#usize r4
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let r7 ← bytes.Reader.finish r6
+          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            if agent_fee >= opening.MIN_AGENT_FEE
+            then
+              if agent_fee <= opening.AGENT_FEE_CAP
+              then
+                let a := Array.repeat 32#usize 0#u8
+                let b ←
+                  core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+                    val3 a
+                if b
+                then ok (core.result.Result.Err Error.BadConfig)
+                else ok (core.result.Result.Ok (val, agent_fee))
+              else ok (core.result.Result.Err Error.BadConfig)
+            else ok (core.result.Result.Err Error.BadConfig)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              ((Slice Std.U8) × Std.U64) (core.convert.FromSame Error)
+              residual
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            ((Slice Std.U8) × Std.U64) (core.convert.FromSame Error) residual
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        ((Slice Std.U8) × Std.U64) (core.convert.FromSame Error) residual
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      ((Slice Std.U8) × Std.U64) (core.convert.FromSame Error) residual
+
+/-- [vault_core::opening::check_range]:
+    Source: 'core/src/opening.rs', lines 114:0-119:1 -/
+def opening.check_range
+  (value : Std.I64) (min : Std.I64) (max : Std.I64) :
+  Result (core.result.Result Unit Error)
+  := do
+  if value >= min
+  then
+    if value <= max
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err Error.BadConfig)
+  else ok (core.result.Result.Err Error.BadConfig)
+
+/-- [vault_core::opening::add_destination]:
+    Source: 'core/src/opening.rs', lines 123:0-134:1 -/
+def opening.add_destination
+  (v : state.Vault) (wallet : Array Std.U8 32#usize) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let a := Array.repeat 32#usize 0#u8
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) wallet a
+  if b
+  then
+    let b1 ← state.Vault.is_destination v wallet
+    if b1
+    then ok (core.result.Result.Err Error.BadConfig, v)
+    else
+      let n ← lift (UScalar.cast .Usize v.destination_count)
+      if n >= state.MAX_DESTINATIONS
+      then ok (core.result.Result.Err Error.ListFull, v)
+      else
+        let a1 ← Array.update v.destinations n wallet
+        let i ← v.destination_count + 1#u8
+        ok (core.result.Result.Ok (),
+          { v with destination_count := i, destinations := a1 })
+  else ok (core.result.Result.Err Error.BadConfig, v)
+
+/-- [vault_core::opening::day_total]: loop body 0:
+    Source: 'core/src/opening.rs', lines 141:4-151:1 -/
+@[rust_loop_body]
+def opening.day_total_loop.body
+  (sleeves : Slice state.Sleeve) (reserve_mint : Array Std.U8 32#usize)
+  (total : Std.U64) (i : Std.Usize) :
+  Result (ControlFlow (Std.U64 × Std.Usize) (Option Std.U64))
+  := do
+  let i1 := Slice.len sleeves
+  if i < i1
+  then
+    let s ← Slice.index_usize sleeves i
+    let b ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 s.reserve_mint
+        reserve_mint
+    if b
+    then
+      let i2 ← LeU64.get s.day_cap
+      let o ← lift (U64.checked_add total i2)
+      match o with
+      | none => ok (done none)
+      | some t => let i3 ← i + 1#usize
+                  ok (cont (t, i3))
+    else let i2 ← i + 1#usize
+         ok (cont (total, i2))
+  else ok (done (some total))
+
+/-- [vault_core::opening::day_total]: loop 0:
+    Source: 'core/src/opening.rs', lines 141:4-151:1 -/
+@[rust_loop]
+def opening.day_total_loop
+  (sleeves : Slice state.Sleeve) (reserve_mint : Array Std.U8 32#usize)
+  (total : Std.U64) (i : Std.Usize) :
+  Result (Option Std.U64)
+  := do
+  loop
+    (fun (total1, i1) => opening.day_total_loop.body sleeves reserve_mint
+      total1 i1)
+    (total, i)
+
+/-- [vault_core::opening::day_total]:
+    Source: 'core/src/opening.rs', lines 138:0-151:1 -/
+@[reducible]
+def opening.day_total
+  (sleeves : Slice state.Sleeve) (reserve_mint : Array Std.U8 32#usize)
+  (day_cap : Std.U64) :
+  Result (Option Std.U64)
+  := do
+  opening.day_total_loop sleeves reserve_mint day_cap 0#usize
+
+/-- [vault_core::sweep::WSOL_MINT]
+    Source: 'core/src/sweep.rs', lines 18:0-21:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def sweep.WSOL_MINT : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    6#u8, 155#u8, 136#u8, 87#u8, 254#u8, 171#u8, 129#u8, 132#u8, 251#u8,
+    104#u8, 127#u8, 99#u8, 70#u8, 24#u8, 192#u8, 53#u8, 218#u8, 196#u8, 57#u8,
+    220#u8, 26#u8, 235#u8, 59#u8, 85#u8, 152#u8, 160#u8, 240#u8, 0#u8, 0#u8,
+    0#u8, 0#u8, 1#u8
+    ]
+
+/-- [vault_core::trade::CEILINGS]
+    Source: 'core/src/trade.rs', lines 32:0-43:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def trade.CEILINGS : Array trade.Ceiling 2#usize :=
+  Array.make 2#usize [
+    {
+      mint :=
+        (Array.make 32#usize [
+          198#u8, 250#u8, 122#u8, 243#u8, 190#u8, 219#u8, 173#u8, 58#u8, 61#u8,
+          101#u8, 243#u8, 106#u8, 171#u8, 201#u8, 116#u8, 49#u8, 177#u8,
+          187#u8, 228#u8, 194#u8, 210#u8, 246#u8, 224#u8, 228#u8, 124#u8,
+          166#u8, 2#u8, 3#u8, 69#u8, 47#u8, 93#u8, 97#u8
+          ]),
+      max_day_total := 250000000#u64
+    }, { mint := sweep.WSOL_MINT, max_day_total := 1250000000#u64 }
+    ]
+
+/-- [vault_core::state::RESERVE_COUNT]
+    Source: 'core/src/state.rs', lines 38:0-38:35
+    Visibility: public -/
+@[global_simps, irreducible] def state.RESERVE_COUNT : Std.Usize := 2#usize
+
+/-- [vault_core::trade::reserve_index]: loop body 0:
+    Source: 'core/src/trade.rs', lines 49:4-56:1
+    Visibility: public -/
+@[rust_loop_body]
+def trade.reserve_index_loop.body
+  (mint : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option Std.Usize))
+  := do
+  if i < state.RESERVE_COUNT
+  then
+    let c ← Array.index_usize trade.CEILINGS i
+    let b ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 c.mint mint
+    if b
+    then ok (done (some i))
+    else let i1 ← i + 1#usize
+         ok (cont i1)
+  else ok (done none)
+
+/-- [vault_core::trade::reserve_index]: loop 0:
+    Source: 'core/src/trade.rs', lines 49:4-56:1
+    Visibility: public -/
+@[rust_loop]
+def trade.reserve_index_loop
+  (mint : Array Std.U8 32#usize) (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  loop
+    (fun i1 => trade.reserve_index_loop.body mint i1)
+    i
+
+/-- [vault_core::trade::reserve_index]:
+    Source: 'core/src/trade.rs', lines 47:0-56:1
+    Visibility: public -/
+@[reducible]
+def trade.reserve_index
+  (mint : Array Std.U8 32#usize) : Result (Option Std.Usize) := do
+  trade.reserve_index_loop mint 0#usize
+
+/-- [vault_core::state::MAX_SLEEVES]
+    Source: 'core/src/state.rs', lines 30:0-30:33
+    Visibility: public -/
+@[global_simps, irreducible] def state.MAX_SLEEVES : Std.Usize := 1#usize
+
+/-- [vault_core::state::{vault_core::state::Vault}::sleeves]:
+    Source: 'core/src/state.rs', lines 265:4-267:5
+    Visibility: public -/
+def state.Vault.impl.sleeves
+  (self : state.Vault) : Result (Slice state.Sleeve) := do
+  let i ← lift (UScalar.cast .Usize self.sleeve_count)
+  let i1 ← lift (core.cmp.impls.OrdUsize.min i state.MAX_SLEEVES)
+  core.array.Array.index (core.ops.index.IndexSlice
+    (core.slice.index.SliceIndexRangeToUsizeSlice state.Sleeve)) self.sleeves
+    { «end» := i1 }
+
+/-- [vault_core::opening::check_caps]:
+    Source: 'core/src/opening.rs', lines 157:0-176:1 -/
+def opening.check_caps
+  (v : state.Vault) (reserve_mint : Array Std.U8 32#usize)
+  (per_trade : Std.U64) (day_cap : Std.U64) :
+  Result (core.result.Result Unit Error)
+  := do
+  let o ← trade.reserve_index reserve_mint
+  match o with
+  | none => ok (core.result.Result.Err Error.BadConfig)
+  | some r =>
+    if per_trade > day_cap
+    then ok (core.result.Result.Err Error.BadConfig)
+    else
+      let i ← Array.index_usize opening.MAX_PER_TRADE r
+      if per_trade > i
+      then ok (core.result.Result.Err Error.CeilingExceeded)
+      else
+        let s ← state.Vault.impl.sleeves v
+        let o1 ← opening.day_total s reserve_mint day_cap
+        match o1 with
+        | none => ok (core.result.Result.Err Error.Overflow)
+        | some t =>
+          let c ← Array.index_usize trade.CEILINGS r
+          if t > c.max_day_total
+          then ok (core.result.Result.Err Error.CeilingExceeded)
+          else ok (core.result.Result.Ok ())
+
+/-- [vault_core::position::{impl core::default::Default for vault_core::position::Position}::default]:
+    Source: 'core/src/position.rs', lines 26:22-26:29
+    Visibility: public -/
+def position.Position.Insts.CoreDefaultDefault.default
+  : Result position.Position := do
+  let a ← core.default.DefaultArray.default 32#usize core.default.DefaultU8
+  let lu ← LeU64.Insts.CoreDefaultDefault.default
+  ok { mint := a, held := lu, cost := lu }
+
+/-- Trait implementation: [vault_core::position::{impl core::default::Default for vault_core::position::Position}]
+    Source: 'core/src/position.rs', lines 26:22-26:29 -/
+@[reducible]
+def position.Position.Insts.CoreDefaultDefault : core.default.Default
+  position.Position := {
+  default := position.Position.Insts.CoreDefaultDefault.default
+}
+
+/-- [vault_core::opening::add_sleeve]:
+    Source: 'core/src/opening.rs', lines 178:0-207:1 -/
+def opening.add_sleeve
+  {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
+  (reserve_mint : Array Std.U8 32#usize) (per_trade : Std.U64)
+  (day_cap : Std.U64) (strict : Std.U8) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let n ← lift (UScalar.cast .Usize v.sleeve_count)
+  if n >= state.MAX_SLEEVES
+  then ok (core.result.Result.Err Error.ListFull, v)
+  else
+    if strict > 2#u8
+    then ok (core.result.Result.Err Error.BadConfig, v)
+    else
+      let r ← opening.check_caps v reserve_mint per_trade day_cap
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let i ← lift (UScalar.cast .U8 n)
+        let bump ← HostInst.sleeve_bump host i
+        let (s, index_mut_back) ← Array.index_mut_usize v.sleeves n
+        let lu ← LeU64.set s.per_trade_cap per_trade
+        let lu1 ← LeU64.set s.day_cap day_cap
+        let lu2 ← LeU64.Insts.CoreDefaultDefault.default
+        let a ←
+          core.default.DefaultArray.default 25#usize
+            LeU64.Insts.CoreDefaultDefault
+        let a1 := Array.repeat 32#usize 0#u8
+        let a2 := Array.repeat 8#usize a1
+        let a3 ←
+          core.default.DefaultArray.default 8#usize
+            position.Position.Insts.CoreDefaultDefault
+        let i1 ← v.sleeve_count + 1#u8
+        let a4 :=
+          index_mut_back
+            {
+              s
+                with
+                reserve_mint,
+                per_trade_cap := lu,
+                day_cap := lu1,
+                window := { hour := lu2, spent := a },
+                strict,
+                token_count := 0#u8,
+                bump,
+                tokens := a2,
+                positions := a3
+            }
+        ok (core.result.Result.Ok (),
+          { v with sleeve_count := i1, sleeves := a4 })
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame Error) residual
+        ok (r1, v)
+
+/-- [vault_core::opening::read_passkey_slot]:
+    Source: 'core/src/opening.rs', lines 212:0-222:1 -/
+def opening.read_passkey_slot
+  {H : Type _} (HostInst : opening.Host H) (host : H) (r : bytes.Reader)
+  (v : state.Vault) (i : Std.Usize) :
+  Result ((core.result.Result (Array Std.U8 32#usize) Error) × bytes.Reader ×
+    state.Vault)
+  := do
+  let (r1, r2) ← bytes.Reader.array 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← bytes.Reader.array 32#usize r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let h ← HostInst.slot_commitment host val val1
+      let s ←
+        core.array.Array.index (core.ops.index.IndexSlice
+          (core.slice.index.SliceIndexRangeToUsizeSlice (Array Std.U8
+          32#usize))) v.unproven { «end» := i }
+      let b ← payout.is_enrolled s h
+      if b
+      then ok (core.result.Result.Err Error.BadConfig, r4, v)
+      else
+        let a ← Array.update v.unproven i h
+        ok (core.result.Result.Ok val, r4, { v with unproven := a })
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          (Array Std.U8 32#usize) (core.convert.FromSame Error) residual
+      ok (r5, r4, v)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        (Array Std.U8 32#usize) (core.convert.FromSame Error) residual
+    ok (r3, r2, v)
+
+/-- [vault_core::opening::read_passkey_slots]: loop body 0:
+    Source: 'core/src/opening.rs', lines 233:4-248:5 -/
+@[rust_loop_body]
+def opening.read_passkey_slots_loop.body
+  {H : Type _} (HostInst : opening.Host H) (host : H) (count : Std.Usize)
+  (s : Slice Std.U8) (v : state.Vault) (first_origin : Array Std.U8 32#usize)
+  (two_pages : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((Slice Std.U8) × state.Vault × (Array Std.U8 32#usize)
+    × Bool × Std.Usize) (bytes.Reader × state.Vault × Bool ×
+    (core.result.Result Unit Error)))
+  := do
+  if i < count
+  then
+    let (r, r1, v1) ←
+      opening.read_passkey_slot HostInst host { data := s } v i
+    match r with
+    | core.result.Result.Ok origin_hash =>
+      let (r2, v2, first_origin1, two_pages1) ←
+        if i = 0#usize
+        then ok (r1, v1, origin_hash, two_pages)
+        else
+          do
+          let b ←
+            core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
+              origin_hash first_origin
+          let b1 ← if b
+                     then ok true
+                     else ok two_pages
+          ok (r1, v1, first_origin, b1)
+      let i1 ← i + 1#usize
+      ok (cont (r2.data, v2, first_origin1, two_pages1, i1))
+    | core.result.Result.Err e =>
+      ok (done (r1, v1, two_pages, core.result.Result.Err e))
+  else ok (done ({ data := s }, v, two_pages, core.result.Result.Ok ()))
+
+/-- [vault_core::opening::read_passkey_slots]: loop 0:
+    Source: 'core/src/opening.rs', lines 233:4-248:5 -/
+@[rust_loop]
+def opening.read_passkey_slots_loop
+  {H : Type _} (HostInst : opening.Host H) (host : H) (s : Slice Std.U8)
+  (v : state.Vault) (count : Std.Usize) (first_origin : Array Std.U8 32#usize)
+  (two_pages : Bool) (i : Std.Usize) :
+  Result (bytes.Reader × state.Vault × Bool × (core.result.Result Unit
+    Error))
+  := do
+  loop
+    (fun (s1, v1, first_origin1, two_pages1, i1) =>
+      opening.read_passkey_slots_loop.body HostInst host count s1 v1
+      first_origin1 two_pages1 i1)
+    (s, v, first_origin, two_pages, i)
+
+/-- [vault_core::opening::read_passkey_slots]:
+    Source: 'core/src/opening.rs', lines 228:0-253:1 -/
+def opening.read_passkey_slots
+  {H : Type _} (HostInst : opening.Host H) (host : H) (r : bytes.Reader)
+  (v : state.Vault) (count : Std.Usize) :
+  Result ((core.result.Result Bool Error) × bytes.Reader × state.Vault)
+  := do
+  let first_origin := Array.repeat 32#usize 0#u8
+  let (r1, v1, two_pages, result) ←
+    opening.read_passkey_slots_loop HostInst host r.data v count first_origin
+      false 0#usize
+  match result with
+  | core.result.Result.Ok _ => ok (core.result.Result.Ok two_pages, r1, v1)
+  | core.result.Result.Err e => ok (core.result.Result.Err e, r1, v1)
+
+/-- [vault_core::opening::read_destination]:
+    Source: 'core/src/opening.rs', lines 256:0-259:1 -/
+def opening.read_destination
+  (r : bytes.Reader) (v : state.Vault) :
+  Result ((core.result.Result Unit Error) × bytes.Reader × state.Vault)
+  := do
+  let (r1, r2) ← bytes.Reader.array 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, v1) ← opening.add_destination v val
+    ok (r3, r2, v1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (r3, r2, v)
+
+/-- [vault_core::opening::read_destinations]: loop body 0:
+    Source: 'core/src/opening.rs', lines 266:4-272:5 -/
+@[rust_loop_body]
+def opening.read_destinations_loop.body
+  (count : Std.U8) (r : bytes.Reader) (v : state.Vault) (j : Std.U8) :
+  Result (ControlFlow (bytes.Reader × state.Vault × Std.U8) (bytes.Reader ×
+    state.Vault × (core.result.Result Unit Error)))
+  := do
+  if j < count
+  then
+    let (r1, r2, v1) ← opening.read_destination r v
+    match r1 with
+    | core.result.Result.Ok _ => let j1 ← j + 1#u8
+                                 ok (cont (r2, v1, j1))
+    | core.result.Result.Err _ => ok (done (r2, v1, r1))
+  else ok (done (r, v, core.result.Result.Ok ()))
+
+/-- [vault_core::opening::read_destinations]: loop 0:
+    Source: 'core/src/opening.rs', lines 266:4-272:5 -/
+@[rust_loop]
+def opening.read_destinations_loop
+  (r : bytes.Reader) (v : state.Vault) (count : Std.U8) (j : Std.U8) :
+  Result (bytes.Reader × state.Vault × (core.result.Result Unit Error))
+  := do
+  loop
+    (fun (r1, v1, j1) => opening.read_destinations_loop.body count r1 v1 j1)
+    (r, v, j)
+
+/-- [vault_core::opening::read_destinations]:
+    Source: 'core/src/opening.rs', lines 262:0-274:1 -/
+def opening.read_destinations
+  (r : bytes.Reader) (v : state.Vault) :
+  Result ((core.result.Result Unit Error) × bytes.Reader × state.Vault)
+  := do
+  let (r1, r2) ← bytes.Reader.u8 r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, v1, result) ← opening.read_destinations_loop r2 v val 0#u8
+    ok (result, r3, v1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let result ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (result, r2, v)
+
+/-- [vault_core::opening::read_token]:
+    Source: 'core/src/opening.rs', lines 277:0-280:1 -/
+def opening.read_token
+  (r : bytes.Reader) (v : state.Vault) (i : Std.U8) :
+  Result ((core.result.Result Unit Error) × bytes.Reader × state.Vault)
+  := do
+  let (r1, r2) ← bytes.Reader.array 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i1 ← lift (UScalar.cast .Usize i)
+    let (s, index_mut_back) ← Array.index_mut_usize v.sleeves i1
+    let (r3, s1) ← listing.add_token s val
+    let a := index_mut_back s1
+    ok (r3, r2, { v with sleeves := a })
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (r3, r2, v)
+
+/-- [vault_core::opening::read_sleeve]: loop body 0:
+    Source: 'core/src/opening.rs', lines 293:4-299:5 -/
+@[rust_loop_body]
+def opening.read_sleeve_loop.body
+  (i : Std.U8) (tokens : Std.U8) (r : bytes.Reader) (v : state.Vault)
+  (j : Std.U8) :
+  Result (ControlFlow (bytes.Reader × state.Vault × Std.U8) (bytes.Reader ×
+    state.Vault × (core.result.Result Unit Error)))
+  := do
+  if j < tokens
+  then
+    let (r1, r2, v1) ← opening.read_token r v i
+    match r1 with
+    | core.result.Result.Ok _ => let j1 ← j + 1#u8
+                                 ok (cont (r2, v1, j1))
+    | core.result.Result.Err _ => ok (done (r2, v1, r1))
+  else ok (done (r, v, core.result.Result.Ok ()))
+
+/-- [vault_core::opening::read_sleeve]: loop 0:
+    Source: 'core/src/opening.rs', lines 293:4-299:5 -/
+@[rust_loop]
+def opening.read_sleeve_loop
+  (r : bytes.Reader) (v : state.Vault) (i : Std.U8) (tokens : Std.U8)
+  (j : Std.U8) :
+  Result (bytes.Reader × state.Vault × (core.result.Result Unit Error))
+  := do
+  loop
+    (fun (r1, v1, j1) => opening.read_sleeve_loop.body i tokens r1 v1 j1)
+    (r, v, j)
+
+/-- [vault_core::opening::read_sleeve]:
+    Source: 'core/src/opening.rs', lines 284:0-301:1 -/
+def opening.read_sleeve
+  {H : Type _} (HostInst : opening.Host H) (host : H) (r : bytes.Reader)
+  (v : state.Vault) (i : Std.U8) :
+  Result ((core.result.Result Unit Error) × bytes.Reader × state.Vault)
+  := do
+  let (r1, r2) ← bytes.Reader.array 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← bytes.Reader.u64 r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let (r5, r6) ← bytes.Reader.u64 r4
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let (r7, r8) ← bytes.Reader.u8 r6
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let (r9, v1) ←
+            opening.add_sleeve HostInst host v val val1 val2 val3
+          let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r9
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let (r10, r11) ← bytes.Reader.u8 r8
+            let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r10
+            match cf5 with
+            | core.ops.control_flow.ControlFlow.Continue val4 =>
+              let (r12, v2, result) ←
+                opening.read_sleeve_loop r11 v1 i val4 0#u8
+              ok (result, r12, v2)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let result ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame Error) residual
+              ok (result, r11, v1)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let result ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame Error) residual
+            ok (result, r8, v1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let result ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame Error) residual
+          ok (result, r8, v)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let result ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame Error) residual
+        ok (result, r6, v)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let result ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame Error) residual
+      ok (result, r4, v)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let result ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (result, r2, v)
+
+/-- [vault_core::opening::read_sleeves]: loop body 0:
+    Source: 'core/src/opening.rs', lines 308:4-314:5 -/
+@[rust_loop_body]
+def opening.read_sleeves_loop.body
+  {H : Type _} (HostInst : opening.Host H) (host : H) (count : Std.U8)
+  (r : bytes.Reader) (v : state.Vault) (i : Std.U8) :
+  Result (ControlFlow (bytes.Reader × state.Vault × Std.U8) (bytes.Reader ×
+    state.Vault × (core.result.Result Unit Error)))
+  := do
+  if i < count
+  then
+    let (r1, r2, v1) ← opening.read_sleeve HostInst host r v i
+    match r1 with
+    | core.result.Result.Ok _ => let i1 ← i + 1#u8
+                                 ok (cont (r2, v1, i1))
+    | core.result.Result.Err _ => ok (done (r2, v1, r1))
+  else ok (done (r, v, core.result.Result.Ok ()))
+
+/-- [vault_core::opening::read_sleeves]: loop 0:
+    Source: 'core/src/opening.rs', lines 308:4-314:5 -/
+@[rust_loop]
+def opening.read_sleeves_loop
+  {H : Type _} (HostInst : opening.Host H) (host : H) (r : bytes.Reader)
+  (v : state.Vault) (count : Std.U8) (i : Std.U8) :
+  Result (bytes.Reader × state.Vault × (core.result.Result Unit Error))
+  := do
+  loop
+    (fun (r1, v1, i1) => opening.read_sleeves_loop.body HostInst host count r1
+      v1 i1)
+    (r, v, i)
+
+/-- [vault_core::opening::read_sleeves]:
+    Source: 'core/src/opening.rs', lines 304:0-316:1 -/
+def opening.read_sleeves
+  {H : Type _} (HostInst : opening.Host H) (host : H) (r : bytes.Reader)
+  (v : state.Vault) :
+  Result ((core.result.Result Unit Error) × bytes.Reader × state.Vault)
+  := do
+  let (r1, r2) ← bytes.Reader.u8 r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, v1, result) ←
+      opening.read_sleeves_loop HostInst host r2 v val 0#u8
+    ok (result, r3, v1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let result ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (result, r2, v)
+
+/-- [vault_core::state::MAX_PASSKEYS]
+    Source: 'core/src/state.rs', lines 27:0-27:34
+    Visibility: public -/
+@[global_simps, irreducible] def state.MAX_PASSKEYS : Std.Usize := 1#usize
+
+/-- [vault_core::opening::apply_starting_config]:
+    Source: 'core/src/opening.rs', lines 323:0-366:1
+    Visibility: public -/
+def opening.apply_starting_config
+  {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
+  (config : Slice Std.U8) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let r ← bytes.Reader.new config
+  let (r1, r2) ← bytes.Reader.array 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← bytes.Reader.array 32#usize r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let (r5, r6) ← bytes.Reader.array 32#usize r4
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let (r7, r8) ← bytes.Reader.array 32#usize r6
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let a := Array.repeat 32#usize 0#u8
+          let b ←
+            core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 val3 a
+          let i ← lift (UScalar.cast_fromBool .U8 b)
+          let (r9, r10) ← bytes.Reader.i64 r8
+          let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r9
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue val4 =>
+            let li ← LeI64.set v.settings_delay val4
+            let (r11, r12) ← bytes.Reader.i64 r10
+            let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r11
+            match cf5 with
+            | core.ops.control_flow.ControlFlow.Continue val5 =>
+              let li1 ← LeI64.set v.recovery_delay val5
+              let (r13, r14) ← bytes.Reader.i64 r12
+              let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r13
+              match cf6 with
+              | core.ops.control_flow.ControlFlow.Continue val6 =>
+                let li2 ← LeI64.set v.execution_window val6
+                let i1 ← LeI64.get li
+                let r15 ←
+                  opening.check_range i1 opening.MIN_SETTINGS_DELAY_SECS
+                    opening.MAX_SETTINGS_DELAY_SECS
+                let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r15
+                match cf7 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let i2 ← LeI64.get li1
+                  let r16 ←
+                    opening.check_range i2 opening.MIN_RECOVERY_DELAY_SECS
+                      opening.MAX_RECOVERY_DELAY_SECS
+                  let cf8 ← core.result.Result.Insts.CoreOpsTry.branch r16
+                  match cf8 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    let i3 ← LeI64.get li2
+                    let r17 ←
+                      opening.check_range i3 opening.MIN_EXECUTION_WINDOW_SECS
+                        opening.MAX_EXECUTION_WINDOW_SECS
+                    let cf9 ← core.result.Result.Insts.CoreOpsTry.branch r17
+                    match cf9 with
+                    | core.ops.control_flow.ControlFlow.Continue _ =>
+                      let (r18, r19) ← bytes.Reader.u8 r14
+                      let cf10 ←
+                        core.result.Result.Insts.CoreOpsTry.branch r18
+                      match cf10 with
+                      | core.ops.control_flow.ControlFlow.Continue val7 =>
+                        if val7 > 1#u8
+                        then
+                          ok (core.result.Result.Err Error.BadConfig,
+                            {
+                              v
+                                with
+                                has_recovery := i,
+                                network := val,
+                                proposer := val1,
+                                executor := val2,
+                                recovery := val3,
+                                settings_delay := li,
+                                recovery_delay := li1,
+                                execution_window := li2
+                            })
+                        else
+                          let (r20, r21) ← bytes.Reader.u8 r19
+                          let cf11 ←
+                            core.result.Result.Insts.CoreOpsTry.branch r20
+                          match cf11 with
+                          | core.ops.control_flow.ControlFlow.Continue val8 =>
+                            let count ← lift (UScalar.cast .Usize val8)
+                            if count < 1#usize
+                            then
+                              ok (core.result.Result.Err Error.BadConfig,
+                                {
+                                  v
+                                    with
+                                    has_recovery := i,
+                                    network := val,
+                                    proposer := val1,
+                                    executor := val2,
+                                    recovery := val3,
+                                    settings_delay := li,
+                                    recovery_delay := li1,
+                                    execution_window := li2
+                                })
+                            else
+                              if count > state.MAX_PASSKEYS
+                              then
+                                ok (core.result.Result.Err Error.ListFull,
+                                  {
+                                    v
+                                      with
+                                      has_recovery := i,
+                                      network := val,
+                                      proposer := val1,
+                                      executor := val2,
+                                      recovery := val3,
+                                      settings_delay := li,
+                                      recovery_delay := li1,
+                                      execution_window := li2
+                                  })
+                              else
+                                let (r22, r23, v1) ←
+                                  opening.read_passkey_slots HostInst host r21
+                                    {
+                                      v
+                                        with
+                                        has_recovery := i,
+                                        network := val,
+                                        proposer := val1,
+                                        executor := val2,
+                                        recovery := val3,
+                                        settings_delay := li,
+                                        recovery_delay := li1,
+                                        execution_window := li2
+                                    } count
+                                let cf12 ←
+                                  core.result.Result.Insts.CoreOpsTry.branch
+                                    r22
+                                match cf12 with
+                                | core.ops.control_flow.ControlFlow.Continue
+                                  val9 =>
+                                  let i4 ← lift (UScalar.cast .U8 count)
+                                  let (r24, r25, v2) ←
+                                    opening.read_destinations r23
+                                      { v1 with unproven_count := i4 }
+                                  let cf13 ←
+                                    core.result.Result.Insts.CoreOpsTry.branch
+                                      r24
+                                  match cf13 with
+                                  | core.ops.control_flow.ControlFlow.Continue
+                                    _ =>
+                                    if v2.destination_count = 0#u8
+                                    then
+                                      if val7 = 1#u8
+                                      then
+                                        let (r26, r27, v3) ←
+                                          opening.read_sleeves HostInst host
+                                            r25 v2
+                                        let cf14 ←
+                                          core.result.Result.Insts.CoreOpsTry.branch
+                                            r26
+                                        match cf14 with
+                                        |
+                                          core.ops.control_flow.ControlFlow.Continue
+                                          _ =>
+                                          let r28 ← bytes.Reader.finish r27
+                                          let cf15 ←
+                                            core.result.Result.Insts.CoreOpsTry.branch
+                                              r28
+                                          match cf15 with
+                                          |
+                                            core.ops.control_flow.ControlFlow.Continue
+                                            _ =>
+                                            if v3.sleeve_count < 1#u8
+                                            then
+                                              ok (core.result.Result.Err
+                                                Error.BadConfig, v3)
+                                            else
+                                              if val9
+                                              then
+                                                ok (core.result.Result.Ok (),
+                                                  v3)
+                                              else
+                                                if v3.has_recovery = 1#u8
+                                                then
+                                                  ok (core.result.Result.Ok (),
+                                                    v3)
+                                                else
+                                                  ok (core.result.Result.Err
+                                                    Error.WouldStrand, v3)
+                                          |
+                                            core.ops.control_flow.ControlFlow.Break
+                                            residual =>
+                                            let r29 ←
+                                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                                Unit (core.convert.FromSame
+                                                Error) residual
+                                            ok (r29, v3)
+                                        |
+                                          core.ops.control_flow.ControlFlow.Break
+                                          residual =>
+                                          let r28 ←
+                                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                              Unit (core.convert.FromSame
+                                              Error) residual
+                                          ok (r28, v3)
+                                      else
+                                        ok (core.result.Result.Err
+                                          Error.BadConfig, v2)
+                                    else
+                                      ok (core.result.Result.Err
+                                        Error.BadConfig, v2)
+                                  | core.ops.control_flow.ControlFlow.Break
+                                    residual =>
+                                    let r26 ←
+                                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                        Unit (core.convert.FromSame Error)
+                                        residual
+                                    ok (r26, v2)
+                                | core.ops.control_flow.ControlFlow.Break
+                                  residual =>
+                                  let r24 ←
+                                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                      Unit (core.convert.FromSame Error)
+                                      residual
+                                  ok (r24, v1)
+                          | core.ops.control_flow.ControlFlow.Break residual =>
+                            let r22 ←
+                              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                                Unit (core.convert.FromSame Error) residual
+                            ok (r22,
+                              {
+                                v
+                                  with
+                                  has_recovery := i,
+                                  network := val,
+                                  proposer := val1,
+                                  executor := val2,
+                                  recovery := val3,
+                                  settings_delay := li,
+                                  recovery_delay := li1,
+                                  execution_window := li2
+                              })
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r20 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            Unit (core.convert.FromSame Error) residual
+                        ok (r20,
+                          {
+                            v
+                              with
+                              has_recovery := i,
+                              network := val,
+                              proposer := val1,
+                              executor := val2,
+                              recovery := val3,
+                              settings_delay := li,
+                              recovery_delay := li1,
+                              execution_window := li2
+                          })
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r18 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Unit (core.convert.FromSame Error) residual
+                      ok (r18,
+                        {
+                          v
+                            with
+                            has_recovery := i,
+                            network := val,
+                            proposer := val1,
+                            executor := val2,
+                            recovery := val3,
+                            settings_delay := li,
+                            recovery_delay := li1,
+                            execution_window := li2
+                        })
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r17 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame Error) residual
+                    ok (r17,
+                      {
+                        v
+                          with
+                          has_recovery := i,
+                          network := val,
+                          proposer := val1,
+                          executor := val2,
+                          recovery := val3,
+                          settings_delay := li,
+                          recovery_delay := li1,
+                          execution_window := li2
+                      })
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r16 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame Error) residual
+                  ok (r16,
+                    {
+                      v
+                        with
+                        has_recovery := i,
+                        network := val,
+                        proposer := val1,
+                        executor := val2,
+                        recovery := val3,
+                        settings_delay := li,
+                        recovery_delay := li1,
+                        execution_window := li2
+                    })
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r15 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame Error) residual
+                ok (r15,
+                  {
+                    v
+                      with
+                      has_recovery := i,
+                      network := val,
+                      proposer := val1,
+                      executor := val2,
+                      recovery := val3,
+                      settings_delay := li,
+                      recovery_delay := li1
+                  })
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r13 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame Error) residual
+              ok (r13,
+                {
+                  v
+                    with
+                    has_recovery := i,
+                    network := val,
+                    proposer := val1,
+                    executor := val2,
+                    recovery := val3,
+                    settings_delay := li
+                })
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r11 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Unit (core.convert.FromSame Error) residual
+            ok (r11,
+              {
+                v
+                  with
+                  has_recovery := i,
+                  network := val,
+                  proposer := val1,
+                  executor := val2,
+                  recovery := val3
+              })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r9 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame Error) residual
+          ok (r9,
+            { v with network := val, proposer := val1, executor := val2 })
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r7 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame Error) residual
+        ok (r7, { v with network := val, proposer := val1 })
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame Error) residual
+      ok (r5, { v with network := val })
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (r3, v)
+
+/-- [vault_core::opening::check_setup_shape]:
+    Source: 'core/src/opening.rs', lines 373:0-393:1
+    Visibility: public -/
+def opening.check_setup_shape
+  (v : state.Vault) : Result (core.result.Result Unit Error) := do
+  if v.unproven_count != 1#u8
+  then ok (core.result.Result.Err Error.BadConfig)
+  else
+    if v.destination_count = 0#u8
+    then
+      if v.has_recovery = 1#u8
+      then
+        if v.sleeve_count = 1#u8
+        then
+          let s ← Array.index_usize v.sleeves 0#usize
+          if s.strict = 1#u8
+          then
+            let b ←
+              core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
+                s.reserve_mint sweep.WSOL_MINT
+            if b
+            then ok (core.result.Result.Err Error.BadConfig)
+            else
+              let b1 ←
+                core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+                  v.proposer v.executor
+              if b1
+              then
+                let a := Array.repeat 32#usize 0#u8
+                let b2 ←
+                  core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
+                    v.proposer a
+                if b2
+                then
+                  let b3 ←
+                    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+                      v.proposer v.recovery
+                  if b3
+                  then ok (core.result.Result.Err Error.BadConfig)
+                  else ok (core.result.Result.Ok ())
+                else ok (core.result.Result.Err Error.BadConfig)
+              else ok (core.result.Result.Err Error.BadConfig)
+          else
+            if s.strict = 2#u8
+            then
+              let b ←
+                core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
+                  s.reserve_mint sweep.WSOL_MINT
+              if b
+              then ok (core.result.Result.Err Error.BadConfig)
+              else
+                let b1 ←
+                  core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+                    v.proposer v.executor
+                if b1
+                then
+                  let a := Array.repeat 32#usize 0#u8
+                  let b2 ←
+                    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
+                      v.proposer a
+                  if b2
+                  then
+                    let b3 ←
+                      core.array.equality.PartialEqArray.eq
+                        core.cmp.PartialEqU8 v.proposer v.recovery
+                    if b3
+                    then ok (core.result.Result.Err Error.BadConfig)
+                    else ok (core.result.Result.Ok ())
+                  else ok (core.result.Result.Err Error.BadConfig)
+                else ok (core.result.Result.Err Error.BadConfig)
+            else ok (core.result.Result.Err Error.BadConfig)
+        else ok (core.result.Result.Err Error.BadConfig)
+      else ok (core.result.Result.Err Error.BadConfig)
+    else ok (core.result.Result.Err Error.BadConfig)
+
+/-- [vault_core::state::VAULT_TAG]
+    Source: 'core/src/state.rs', lines 41:0-41:44
+    Visibility: public -/
+@[global_simps, irreducible]
+def state.VAULT_TAG : Array Std.U8 8#usize :=
+  Array.make 8#usize [
+    118#u8, 97#u8, 117#u8, 108#u8, 116#u8, 47#u8, 118#u8, 49#u8
+    ]
+
+/-- [vault_core::opening::initialize]:
+    Source: 'core/src/opening.rs', lines 400:0-419:1
+    Visibility: public -/
+def opening.initialize
+  {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
+  (vault_bump : Std.U8) (setup_hash : Array Std.U8 32#usize)
+  (config : Slice Std.U8) (wallet : Array Std.U8 32#usize)
+  (agent : Array Std.U8 32#usize) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let (r, v1) ←
+    opening.apply_starting_config HostInst host
+      {
+        v
+          with
+          tag := state.VAULT_TAG,
+          bump := vault_bump,
+          config_hash := setup_hash,
+          creator := wallet
+      } config
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let r1 ← opening.check_setup_shape v1
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let b ←
+        core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+          32#usize core.cmp.PartialEqU8) agent v1.proposer
+      if b
+      then ok (core.result.Result.Err Error.WrongSetupAccount, v1)
+      else ok (core.result.Result.Ok (), v1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r2 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame Error) residual
+      ok (r2, v1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (r1, v1)
+
+/-- [vault_core::opening::check_creator]:
+    Source: 'core/src/opening.rs', lines 426:0-434:1
+    Visibility: public -/
+def opening.check_creator
+  (v : state.Vault) (wallet : Array Std.U8 32#usize)
+  (intake : Array Std.U8 32#usize) (vault_key : Array Std.U8 32#usize)
+  (sleeve : Array Std.U8 32#usize) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let a := Array.repeat 32#usize 0#u8
+  let s ←
+    lift (Array.to_slice
+      (Array.make 6#usize [
+        a, intake, vault_key, sleeve, v.recovery, v.proposer
+        ]))
+  let b ← payout.is_enrolled s wallet
+  if b
+  then ok (core.result.Result.Err Error.BadCreator, v)
+  else
+    ok (core.result.Result.Ok (),
+      { v with opened := 1#u8, creator_wallet := wallet })
+
+/-- [vault_core::state::MAX_ORIGIN_LEN]
+    Source: 'core/src/state.rs', lines 35:0-35:37
+    Visibility: public -/
+@[global_simps, irreducible] def state.MAX_ORIGIN_LEN : Std.Usize := 96#usize
+
+/-- [vault_core::state::{vault_core::state::Passkey}::origin]:
+    Source: 'core/src/state.rs', lines 67:4-69:5
+    Visibility: public -/
+def state.Passkey.impl.origin
+  (self : state.Passkey) : Result (Slice Std.U8) := do
+  let i ← lift (UScalar.cast .Usize self.origin_len)
+  let i1 ← lift (core.cmp.impls.OrdUsize.min i state.MAX_ORIGIN_LEN)
+  core.array.Array.index (core.ops.index.IndexSlice
+    (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8)) self.origin
+    { «end» := i1 }
+
+/-- [vault_core::state::{vault_core::state::Passkey}::same]:
+    Source: 'core/src/state.rs', lines 81:4-83:5
+    Visibility: public -/
+def state.Passkey.same
+  (self : state.Passkey) (other : state.Passkey) : Result Bool := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.pubkey
+      other.pubkey
+  if b
+  then
+    let s ← state.Passkey.impl.origin self
+    let s1 ← state.Passkey.impl.origin other
+    core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU8 s s1
+  else ok false
+
+/-- [vault_core::opening::has_same]: loop body 0:
+    Source: 'core/src/opening.rs', lines 439:4-446:1 -/
+@[rust_loop_body]
+def opening.has_same_loop.body
+  (keys : Slice state.Passkey) (p : state.Passkey) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i1 := Slice.len keys
+  if i < i1
+  then
+    let p1 ← Slice.index_usize keys i
+    let b ← state.Passkey.same p1 p
+    if b
+    then ok (done true)
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+  else ok (done false)
+
+/-- [vault_core::opening::has_same]: loop 0:
+    Source: 'core/src/opening.rs', lines 439:4-446:1 -/
+@[rust_loop]
+def opening.has_same_loop
+  (keys : Slice state.Passkey) (p : state.Passkey) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun i1 => opening.has_same_loop.body keys p i1)
+    i
+
+/-- [vault_core::opening::has_same]:
+    Source: 'core/src/opening.rs', lines 437:0-446:1 -/
+@[reducible]
+def opening.has_same
+  (keys : Slice state.Passkey) (p : state.Passkey) : Result Bool := do
+  opening.has_same_loop keys p 0#usize
+
+/-- [vault_core::state::{vault_core::state::Vault}::passkeys]:
+    Source: 'core/src/state.rs', lines 259:4-261:5
+    Visibility: public -/
+def state.Vault.impl.passkeys
+  (self : state.Vault) : Result (Slice state.Passkey) := do
+  let i ← lift (UScalar.cast .Usize self.passkey_count)
+  let i1 ← lift (core.cmp.impls.OrdUsize.min i state.MAX_PASSKEYS)
+  core.array.Array.index (core.ops.index.IndexSlice
+    (core.slice.index.SliceIndexRangeToUsizeSlice state.Passkey)) self.passkeys
+    { «end» := i1 }
+
+/-- [vault_core::opening::add_passkey]:
+    Source: 'core/src/opening.rs', lines 450:0-464:1 -/
+def opening.add_passkey
+  {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
+  (p : state.Passkey) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let b ← HostInst.passkey_ok host p
+  if b
+  then
+    let s ← state.Vault.impl.passkeys v
+    let b1 ← opening.has_same s p
+    if b1
+    then ok (core.result.Result.Err Error.BadConfig, v)
+    else
+      let n ← lift (UScalar.cast .Usize v.passkey_count)
+      if n >= state.MAX_PASSKEYS
+      then ok (core.result.Result.Err Error.ListFull, v)
+      else
+        let a ← Array.update v.passkeys n p
+        let i ← v.passkey_count + 1#u8
+        ok (core.result.Result.Ok (),
+          { v with passkey_count := i, passkeys := a })
+  else ok (core.result.Result.Err Error.BadConfig, v)
+
+/-- [vault_core::opening::slot_index]: loop body 0:
+    Source: 'core/src/opening.rs', lines 469:4-476:1 -/
+@[rust_loop_body]
+def opening.slot_index_loop.body
+  (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize)
+  (i : Std.Usize) :
+  Result (ControlFlow Std.Usize (Option Std.Usize))
+  := do
+  let i1 := Slice.len slots
+  if i < i1
+  then
+    let a ← Slice.index_usize slots i
+    let b ← core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 a hash
+    if b
+    then ok (done (some i))
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+  else ok (done none)
+
+/-- [vault_core::opening::slot_index]: loop 0:
+    Source: 'core/src/opening.rs', lines 469:4-476:1 -/
+@[rust_loop]
+def opening.slot_index_loop
+  (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize)
+  (i : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  loop
+    (fun i1 => opening.slot_index_loop.body slots hash i1)
+    i
+
+/-- [vault_core::opening::slot_index]:
+    Source: 'core/src/opening.rs', lines 467:0-476:1 -/
+@[reducible]
+def opening.slot_index
+  (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize) :
+  Result (Option Std.Usize)
+  := do
+  opening.slot_index_loop slots hash 0#usize
+
+/-- [vault_core::opening::enrol_starting_passkey]: loop body 0:
+    Source: 'core/src/opening.rs', lines 491:4-494:5 -/
+@[rust_loop_body]
+def opening.enrol_starting_passkey_loop.body
+  (n : Std.Usize) (a : Array (Array Std.U8 32#usize) 1#usize) (j : Std.Usize) :
+  Result (ControlFlow ((Array (Array Std.U8 32#usize) 1#usize) × Std.Usize)
+    (Array (Array Std.U8 32#usize) 1#usize))
+  := do
+  let i ← j + 1#usize
+  if i < n
+  then
+    let a1 ← Array.index_usize a i
+    let a2 ← Array.update a j a1
+    ok (cont (a2, i))
+  else ok (done a)
+
+/-- [vault_core::opening::enrol_starting_passkey]: loop 0:
+    Source: 'core/src/opening.rs', lines 491:4-494:5 -/
+@[rust_loop]
+def opening.enrol_starting_passkey_loop
+  (a : Array (Array Std.U8 32#usize) 1#usize) (n : Std.Usize) (j : Std.Usize) :
+  Result (Array (Array Std.U8 32#usize) 1#usize)
+  := do
+  loop
+    (fun (a1, j1) => opening.enrol_starting_passkey_loop.body n a1 j1)
+    (a, j)
+
+/-- [vault_core::opening::enrol_starting_passkey]:
+    Source: 'core/src/opening.rs', lines 482:0-500:1 -/
+def opening.enrol_starting_passkey
+  {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
+  (passkey : state.Passkey) :
+  Result ((core.result.Result Bool Error) × state.Vault)
+  := do
+  let hash ← HostInst.passkey_commitment host passkey
+  let n ← lift (UScalar.cast .Usize v.unproven_count)
+  let s ←
+    core.array.Array.index (core.ops.index.IndexSlice
+      (core.slice.index.SliceIndexRangeToUsizeSlice (Array Std.U8 32#usize)))
+      v.unproven { «end» := n }
+  let o ← opening.slot_index s hash
+  match o with
+  | none => ok (core.result.Result.Ok false, v)
+  | some i =>
+    let a ← opening.enrol_starting_passkey_loop v.unproven n i
+    let i1 ← n - 1#usize
+    let a1 := Array.repeat 32#usize 0#u8
+    let a2 ← Array.update a i1 a1
+    let i2 ← v.unproven_count - 1#u8
+    let (r, v1) ←
+      opening.add_passkey HostInst host
+        { v with unproven_count := i2, unproven := a2 }
+        { passkey with proven := 1#u8 }
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      ok (core.result.Result.Ok true, v1)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Bool (core.convert.FromSame Error) residual
+      ok (r1, v1)
+
+/-- [vault_core::opening::other_page]: loop body 0:
+    Source: 'core/src/opening.rs', lines 505:4-512:1 -/
+@[rust_loop_body]
+def opening.other_page_loop.body
+  (keys : Slice state.Passkey) (a : state.Passkey) (b : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i := Slice.len keys
+  if b < i
+  then
+    let p ← Slice.index_usize keys b
+    if p.proven = 1#u8
+    then
+      let s ← state.Passkey.impl.origin a
+      let s1 ← state.Passkey.impl.origin p
+      let b1 ←
+        core.cmp.impls.PartialEqShared.ne (Slice.Insts.CoreCmpPartialEqSlice
+          core.cmp.PartialEqU8) s s1
+      if b1
+      then ok (done true)
+      else let b2 ← b + 1#usize
+           ok (cont b2)
+    else let b1 ← b + 1#usize
+         ok (cont b1)
+  else ok (done false)
+
+/-- [vault_core::opening::other_page]: loop 0:
+    Source: 'core/src/opening.rs', lines 505:4-512:1 -/
+@[rust_loop]
+def opening.other_page_loop
+  (keys : Slice state.Passkey) (a : state.Passkey) (b : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun b1 => opening.other_page_loop.body keys a b1)
+    b
+
+/-- [vault_core::opening::other_page]:
+    Source: 'core/src/opening.rs', lines 503:0-512:1 -/
+@[reducible]
+def opening.other_page
+  (keys : Slice state.Passkey) (a : state.Passkey) : Result Bool := do
+  opening.other_page_loop keys a 0#usize
+
+/-- [vault_core::opening::two_pages]: loop body 0:
+    Source: 'core/src/opening.rs', lines 517:4-524:1 -/
+@[rust_loop_body]
+def opening.two_pages_loop.body
+  (keys : Slice state.Passkey) (a : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i := Slice.len keys
+  if a < i
+  then
+    let p ← Slice.index_usize keys a
+    if p.proven = 1#u8
+    then
+      let b ← opening.other_page keys p
+      if b
+      then ok (done true)
+      else let a1 ← a + 1#usize
+           ok (cont a1)
+    else let a1 ← a + 1#usize
+         ok (cont a1)
+  else ok (done false)
+
+/-- [vault_core::opening::two_pages]: loop 0:
+    Source: 'core/src/opening.rs', lines 517:4-524:1 -/
+@[rust_loop]
+def opening.two_pages_loop
+  (keys : Slice state.Passkey) (a : Std.Usize) : Result Bool := do
+  loop
+    (fun a1 => opening.two_pages_loop.body keys a1)
+    a
+
+/-- [vault_core::opening::two_pages]:
+    Source: 'core/src/opening.rs', lines 515:0-524:1 -/
+@[reducible]
+def opening.two_pages (keys : Slice state.Passkey) : Result Bool := do
+  opening.two_pages_loop keys 0#usize
+
+/-- [vault_core::opening::any_proven]: loop body 0:
+    Source: 'core/src/opening.rs', lines 529:4-536:1 -/
+@[rust_loop_body]
+def opening.any_proven_loop.body
+  (keys : Slice state.Passkey) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i1 := Slice.len keys
+  if i < i1
+  then
+    let p ← Slice.index_usize keys i
+    if p.proven = 1#u8
+    then ok (done true)
+    else let i2 ← i + 1#usize
+         ok (cont i2)
+  else ok (done false)
+
+/-- [vault_core::opening::any_proven]: loop 0:
+    Source: 'core/src/opening.rs', lines 529:4-536:1 -/
+@[rust_loop]
+def opening.any_proven_loop
+  (keys : Slice state.Passkey) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun i1 => opening.any_proven_loop.body keys i1)
+    i
+
+/-- [vault_core::opening::any_proven]:
+    Source: 'core/src/opening.rs', lines 527:0-536:1 -/
+@[reducible]
+def opening.any_proven (keys : Slice state.Passkey) : Result Bool := do
+  opening.any_proven_loop keys 0#usize
+
+/-- [vault_core::opening::check_way_out]:
+    Source: 'core/src/opening.rs', lines 543:0-555:1 -/
+def opening.check_way_out
+  (v : state.Vault) : Result (core.result.Result Unit Error) := do
+  if v.destination_count < 1#u8
+  then ok (core.result.Result.Err Error.WouldStrand)
+  else
+    let keys ← state.Vault.impl.passkeys v
+    let b ← opening.any_proven keys
+    if b
+    then
+      if v.has_recovery = 1#u8
+      then ok (core.result.Result.Ok ())
+      else
+        let b1 ← opening.two_pages keys
+        if b1
+        then ok (core.result.Result.Ok ())
+        else ok (core.result.Result.Err Error.WouldStrand)
+    else ok (core.result.Result.Err Error.WouldStrand)
+
+/-- [vault_core::opening::activate]:
+    Source: 'core/src/opening.rs', lines 561:0-571:1
+    Visibility: public -/
+def opening.activate
+  {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
+  (passkey : state.Passkey) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let (r, v1) ← opening.enrol_starting_passkey HostInst host v passkey
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    if val
+    then
+      let (r1, v2) ← opening.add_destination v1 v1.creator_wallet
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let r2 ← opening.check_way_out v2
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue _ =>
+          ok (core.result.Result.Ok (),
+            { v2 with active := 1#u8, creator_confirmed := 1#u8 })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame Error) residual
+          ok (r3, v2)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r2 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Unit (core.convert.FromSame Error) residual
+        ok (r2, v2)
+    else ok (core.result.Result.Err Error.WrongPasskey, v1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame Error) residual
+    ok (r1, v1)
+
+/-- [vault_core::opening::check_precompile]:
+    Source: 'core/src/opening.rs', lines 575:0-583:1
+    Visibility: public -/
+def opening.check_precompile
+  (program : Array Std.U8 32#usize) (account_metas : Std.Usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) program opening.SECP256R1
+  if b
+  then ok (core.result.Result.Err Error.BadPrecompile)
+  else
+    if account_metas != 0#usize
+    then ok (core.result.Result.Err Error.BadPrecompile)
+    else ok (core.result.Result.Ok ())
+
+/-- [vault_core::opening::is_opening_pair]:
+    Source: 'core/src/opening.rs', lines 587:0-589:1
+    Visibility: public -/
+def opening.is_opening_pair
+  (index : Std.Usize) (current : Std.Usize) : Result Bool := do
+  if index = current
+  then ok true
+  else let i ← index + 1#usize
+       ok (i = current)
+
+/-- [vault_core::opening::check_sibling]:
+    Source: 'core/src/opening.rs', lines 593:0-598:1
+    Visibility: public -/
+def opening.check_sibling
+  (program : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 program
+      opening.COMPUTE_BUDGET
+  if b
+  then ok (core.result.Result.Ok ())
+  else
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 program
+        opening.LIGHTHOUSE
+    if b1
+    then ok (core.result.Result.Ok ())
+    else
+      let b2 ←
+        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 program
+          opening.MEMO
+      if b2
+      then ok (core.result.Result.Ok ())
+      else ok (core.result.Result.Err Error.InvalidInstruction)
+
 /-- [vault_core::payout::check_destination_fields]:
     Source: 'core/src/payout.rs', lines 33:0-39:1
     Visibility: public -/
@@ -351,15 +2231,6 @@ def payout.check_destination_fields
     Source: 'core/src/position.rs', lines 21:0-21:35
     Visibility: public -/
 @[global_simps, irreducible] def position.MAX_POSITIONS : Std.Usize := 8#usize
-
-/-- [vault_core::position::{impl core::default::Default for vault_core::position::Position}::default]:
-    Source: 'core/src/position.rs', lines 26:22-26:29
-    Visibility: public -/
-def position.Position.Insts.CoreDefaultDefault.default
-  : Result position.Position := do
-  let a ← core.default.DefaultArray.default 32#usize core.default.DefaultU8
-  let lu ← LeU64.Insts.CoreDefaultDefault.default
-  ok { mint := a, held := lu, cost := lu }
 
 /-- [vault_core::position::find]: loop body 0:
     Source: 'core/src/position.rs', lines 40:4-47:1 -/
@@ -1084,11 +2955,6 @@ def spend_window.Window.try_spend
           let a := index_mut_back lu2
           ok (true, { self1 with spent := a })
 
-/-- [vault_core::state::RESERVE_COUNT]
-    Source: 'core/src/state.rs', lines 38:0-38:35
-    Visibility: public -/
-@[global_simps, irreducible] def state.RESERVE_COUNT : Std.Usize := 2#usize
-
 /-- [vault_core::state::{vault_core::state::Vault}::sleeve_bump]:
     Source: 'core/src/state.rs', lines 274:4-279:5
     Visibility: public -/
@@ -1102,18 +2968,6 @@ def state.Vault.sleeve_bump
     let i ← lift (UScalar.cast .Usize index)
     let s ← Array.index_usize self.sleeves i
     ok (core.result.Result.Ok s.bump)
-
-/-- [vault_core::sweep::WSOL_MINT]
-    Source: 'core/src/sweep.rs', lines 18:0-21:2
-    Visibility: public -/
-@[global_simps, irreducible]
-def sweep.WSOL_MINT : Array Std.U8 32#usize :=
-  Array.make 32#usize [
-    6#u8, 155#u8, 136#u8, 87#u8, 254#u8, 171#u8, 129#u8, 132#u8, 251#u8,
-    104#u8, 127#u8, 99#u8, 70#u8, 24#u8, 192#u8, 53#u8, 218#u8, 196#u8, 57#u8,
-    220#u8, 26#u8, 235#u8, 59#u8, 85#u8, 152#u8, 160#u8, 240#u8, 0#u8, 0#u8,
-    0#u8, 0#u8, 1#u8
-    ]
 
 /-- [vault_core::sweep::TOKEN_PROGRAM]
     Source: 'core/src/sweep.rs', lines 24:0-27:2
@@ -1284,63 +3138,6 @@ def sweep.check_sweep_in
   if v.opened != 1#u8
   then ok (core.result.Result.Err Error.VaultNotOpened)
   else ok (core.result.Result.Ok ())
-
-/-- [vault_core::trade::CEILINGS]
-    Source: 'core/src/trade.rs', lines 32:0-43:2
-    Visibility: public -/
-@[global_simps, irreducible]
-def trade.CEILINGS : Array trade.Ceiling 2#usize :=
-  Array.make 2#usize [
-    {
-      mint :=
-        (Array.make 32#usize [
-          198#u8, 250#u8, 122#u8, 243#u8, 190#u8, 219#u8, 173#u8, 58#u8, 61#u8,
-          101#u8, 243#u8, 106#u8, 171#u8, 201#u8, 116#u8, 49#u8, 177#u8,
-          187#u8, 228#u8, 194#u8, 210#u8, 246#u8, 224#u8, 228#u8, 124#u8,
-          166#u8, 2#u8, 3#u8, 69#u8, 47#u8, 93#u8, 97#u8
-          ]),
-      max_day_total := 250000000#u64
-    }, { mint := sweep.WSOL_MINT, max_day_total := 1250000000#u64 }
-    ]
-
-/-- [vault_core::trade::reserve_index]: loop body 0:
-    Source: 'core/src/trade.rs', lines 49:4-56:1
-    Visibility: public -/
-@[rust_loop_body]
-def trade.reserve_index_loop.body
-  (mint : Array Std.U8 32#usize) (i : Std.Usize) :
-  Result (ControlFlow Std.Usize (Option Std.Usize))
-  := do
-  if i < state.RESERVE_COUNT
-  then
-    let c ← Array.index_usize trade.CEILINGS i
-    let b ←
-      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 c.mint mint
-    if b
-    then ok (done (some i))
-    else let i1 ← i + 1#usize
-         ok (cont i1)
-  else ok (done none)
-
-/-- [vault_core::trade::reserve_index]: loop 0:
-    Source: 'core/src/trade.rs', lines 49:4-56:1
-    Visibility: public -/
-@[rust_loop]
-def trade.reserve_index_loop
-  (mint : Array Std.U8 32#usize) (i : Std.Usize) :
-  Result (Option Std.Usize)
-  := do
-  loop
-    (fun i1 => trade.reserve_index_loop.body mint i1)
-    i
-
-/-- [vault_core::trade::reserve_index]:
-    Source: 'core/src/trade.rs', lines 47:0-56:1
-    Visibility: public -/
-@[reducible]
-def trade.reserve_index
-  (mint : Array Std.U8 32#usize) : Result (Option Std.Usize) := do
-  trade.reserve_index_loop mint 0#usize
 
 /-- [vault_core::trade::check_begin]:
     Source: 'core/src/trade.rs', lines 61:0-86:1

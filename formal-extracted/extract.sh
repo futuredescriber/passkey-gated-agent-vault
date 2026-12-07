@@ -46,6 +46,15 @@ START_FROM=(
   vault_core::trade::open
   vault_core::trade::check_finish
   vault_core::trade::finish
+  vault_core::opening::read_setup
+  vault_core::opening::apply_starting_config
+  vault_core::opening::check_setup_shape
+  vault_core::opening::initialize
+  vault_core::opening::check_creator
+  vault_core::opening::activate
+  vault_core::opening::check_precompile
+  vault_core::opening::is_opening_pair
+  vault_core::opening::check_sibling
 )
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)

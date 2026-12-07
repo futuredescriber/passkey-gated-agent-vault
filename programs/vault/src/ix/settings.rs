@@ -35,7 +35,8 @@ pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     vault_core::listing::check_add_token(&v).map_err(VaultError::from)?;
     crate::token::read_mint(mint_acc, &mint)?;
     passkey::verify(program_id, &vault_key, &mut v, instructions, now()?, crate::message::KIND_ADD_TOKEN, &approval(header, r.rest()), &mint)?;
-    crate::config::add_token(&mut v.sleeves[0], mint)
+    vault_core::listing::add_token(&mut v.sleeves[0], &mint).map_err(VaultError::from)?;
+    Ok(())
 }
 
 /// `lock_down` (passkey): cancels the pending proposal, and refuses new
