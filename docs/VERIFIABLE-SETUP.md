@@ -121,6 +121,8 @@ The demo exports a small unsigned report: the git pin, release fingerprint, comm
 
 **This section is a plan. Only the rows marked built exist.** The aim is a release that anyone can check without trusting the project, the agent, or the chat, at the lowest possible cost to the person checking.
 
+**Design principle: elegance over sophistication.** The goal is a verification chain that is cheap to check in public, not an impressive one. Prefer a few strong claims, each tied to one named theorem, over many small ones; keep the Lean small and fast to check; and keep the trusted base short and listed in one place. A new tool, proof layer, or check earns its place only by removing trust or outsider cost elsewhere: Aeneas does, by replacing the hand-copied model, while a second verifier for the same link usually does not. The target is one pinned container and one command that, given a commit and a program address, rebuilds the program, regenerates and checks the proofs, compares the deployed bytes, and prints one report in minutes on an ordinary laptop.
+
 ### The chain of links
 
 The claim "this vault runs the publicly reviewed code, and that code pays out only to the funding wallet" holds only if every link below holds. Each link is either proven (Lean), checked mechanically (a command anyone can run), reviewed by a person, or assumed.
