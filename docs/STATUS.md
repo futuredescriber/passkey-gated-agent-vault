@@ -9,14 +9,15 @@ reviewer demo, and roadmap milestones.
 The earlier dual-opening prototype (receipt-path `open`/`confirm_creator`,
 local script helper, Internet Computer helper canister, and Fueler tip-jar
 prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
-`feat/direct-wallet-only`, direct wallet opening (`wallet_open`, tag 29) is
+`main`, direct wallet opening (`wallet_open`, tag 29) is
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
-## Direct-wallet-only verification sweep (`feat/direct-wallet-only`)
+## Direct-wallet-only verification sweep (`main`)
 
-Recorded on 2026-12-07 at commit `a56b9a1` on `feat/direct-wallet-only` (branched
-from `97d03d1`, Node v26 / Rust 1.100.1 / Agave 4.4.2 / Lean 4.24.0):
+Recorded on 2026-12-07 at commit `a56b9a1` on `main` (following a 4-stage
+independent AI review across program, client, kit, pages, formal model, and
+scripts; Node v26 / Rust 1.100.1 / Agave 4.4.2 / Lean 4.24.0):
 
 | Suite / check | Command | Result |
 |---|---|---|
@@ -35,7 +36,7 @@ from `97d03d1`, Node v26 / Rust 1.100.1 / Agave 4.4.2 / Lean 4.24.0):
 | Working-tree leak gate | `scripts/leak-gate.sh` | **Passed** (verified after all doc edits) |
 | Markdown relative links | All tracked and untracked `*.md` files | **45 links, 0 broken** |
 
-### Measurements (`feat/direct-wallet-only`)
+### Measurements (`main`)
 
 - **Rust program size:** 2,123 non-blank/non-comment lines of Rust across
   `programs/vault/src/**/*.rs`; compiled `target/deploy/vault.so` = **85,792
@@ -116,7 +117,7 @@ correspondence and source-to-binary verification remain unproved.
   `close`, `sweep-stray`, `sweep-in`, `prepare-table`, `close-table`, and
   browser CORS RPC calls have not been tested against public RPC endpoints.
 - **Mainnet-fork Jupiter routes (`programs/vault/test/fork`):** not run on
-  `feat/direct-wallet-only`.
+  `main`.
 - **Node 20 and Linux local full suites:** `engines` declares Node >=20.11,
   but local runs used Node 26 on macOS (CI runs unit suites on Ubuntu + Node
   22).
@@ -162,8 +163,6 @@ and what must be trusted. Highlights:
 
 ## Before a devnet test
 
-- Run a full AI review of the final `feat/direct-wallet-only` diff across
-  program, client, kit, pages, formal model, and scripts.
 - Verify `programs/vault/Dockerfile.reproducible` end-to-end in Docker and
   pin the base image digest (`debian:bookworm-slim@sha256:...`).
 - With owner approval, deploy to devnet under a fresh program ID, host the
@@ -216,14 +215,12 @@ At least:
 
 ## What is next
 
-1. Commit and review the `feat/direct-wallet-only` branch cleanly (including
-   full leak-gate and history checks).
-2. Run a live Docker build of `programs/vault/Dockerfile.reproducible` and
+1. Run a live Docker build of `programs/vault/Dockerfile.reproducible` and
    test `scripts/verify-program-build.sh --build`.
-3. With owner approval, run the devnet +
+2. With owner approval, run the devnet +
    [real-device checklist](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
    with throwaway keys and test SOL.
-4. Build the wallet-signing handoff (Wallet Standard / MWA / iOS Universal
+3. Build the wallet-signing handoff (Wallet Standard / MWA / iOS Universal
    Links) and the first trading-agent adapter (Hermes plugin).
 
 Publishing the code, hosting pages, creating an Internet Computer canister,

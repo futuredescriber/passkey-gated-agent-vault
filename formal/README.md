@@ -55,7 +55,7 @@ Tags 8 and 26 set the exit target. Rust dispatches 26 to `close_to_source`, whic
 
 ## Source correspondence
 
-Paths and line numbers are relative to the repository root at commit `a56b9a1` on `feat/direct-wallet-only`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
+Paths and line numbers are relative to the repository root at commit `a56b9a1` on `main`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
 
 | Check or operation | Production source | Lean specification or proof |
 |---|---|---|

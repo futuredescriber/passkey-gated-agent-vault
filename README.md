@@ -52,7 +52,7 @@ the tests below, which is not proof):
   sign. The program never sees the browser's screen, and the kit and pages
   rely on their RPCs.
 
-**Latest recorded local test runs** (at `a56b9a1` on `feat/direct-wallet-only`; details and
+**Latest recorded local test runs** (at `a56b9a1` on `main`; details and
 untested items in [Status](docs/STATUS.md)):
 
 | Layer | Passed | Scope |
