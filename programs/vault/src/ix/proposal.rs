@@ -107,6 +107,7 @@ pub fn record_proposal(program_id: &Address, accounts: &mut [AccountView], data:
 }
 
 /// `cancel_proposal` (proposer). Accounts: proposer (signer), vault (writable).
+/// The proposer and proposal checks are `vault_core::proposal::cancel`.
 pub fn cancel_proposal(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [proposer, vault_acc] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
@@ -114,9 +115,7 @@ pub fn cancel_proposal(program_id: &Address, accounts: &mut [AccountView], data:
     require!(data.is_empty(), VaultError::InvalidInstruction);
     require_signer(proposer)?;
     let mut v = load_vault(program_id, vault_acc)?;
-    require!(key(proposer) == v.proposer, VaultError::WrongSigner);
-    require!(v.proposal.state != PROPOSAL_NONE, VaultError::WrongProposalState);
-    v.proposal.state = PROPOSAL_NONE;
+    vault_core::proposal::cancel(&mut v, &key(proposer)).map_err(VaultError::from)?;
     Ok(())
 }
 
@@ -132,17 +131,13 @@ pub fn approve(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) 
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    require!(v.locked_down == 0, VaultError::LockedDown);
-    require!(v.active == 1, VaultError::Inactive);
-    require!(v.exiting == 0, VaultError::Exiting);
-    require!(v.proposal.state == PROPOSAL_PENDING, VaultError::WrongProposalState);
-    require!(now <= v.proposal.approve_by.get(), VaultError::ProposalExpired);
+    // Not locked down, active, not exiting, a pending proposal, not expired.
+    vault_core::proposal::check_approve(&v, now).map_err(VaultError::from)?;
 
     let mut r = Reader::new(data);
     let header = read_approval_header(&mut r)?;
     let payload = v.proposal.signed_bytes();
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_APPROVE, &approval(header, r.rest()), &payload)?;
-    v.proposal.state = PROPOSAL_APPROVED;
-    v.proposal.approved_at.set(now);
+    vault_core::proposal::approve(&mut v, now);
     Ok(())
 }

@@ -21,19 +21,19 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 26:0-26:30
+    Source: 'core/src/lib.rs', lines 28:0-28:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 39:0-39:30
+    Source: 'core/src/lib.rs', lines 41:0-41:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 52:0-60:1
+    Source: 'core/src/lib.rs', lines 54:0-68:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -44,6 +44,12 @@ inductive Error where
 | DestinationNotEnrolled : Error
 | Overflow : Error
 | NoPosition : Error
+| WrongSigner : Error
+| WrongProposalState : Error
+| LockedDown : Error
+| Inactive : Error
+| Exiting : Error
+| ProposalExpired : Error
 
 /-- [vault_core::payout::DestinationAccount]
     Source: 'core/src/payout.rs', lines 22:0-27:1
@@ -61,38 +67,15 @@ structure position.Position where
   held : LeU64
   cost : LeU64
 
-/-- [vault_core::spend_window::Window]
-    Source: 'core/src/spend_window.rs', lines 17:0-22:1
+/-- [vault_core::state::SwapState]
+    Source: 'core/src/state.rs', lines 168:0-175:1
     Visibility: public -/
-structure spend_window.Window where
-  hour : LeU64
-  spent : Array LeU64 25#usize
-
-/-- [vault_core::state::Passkey]
-    Source: 'core/src/state.rs', lines 46:0-60:1
-    Visibility: public -/
-structure state.Passkey where
-  pubkey : Array Std.U8 33#usize
-  rp_id_hash : Array Std.U8 32#usize
-  origin_len : Std.U8
-  origin : Array Std.U8 96#usize
-  proven : Std.U8
-  enrolled_seq : LeU64
-
-/-- [vault_core::state::Sleeve]
-    Source: 'core/src/state.rs', lines 89:0-109:1
-    Visibility: public -/
-structure state.Sleeve where
-  reserve_mint : Array Std.U8 32#usize
-  per_trade_cap : LeU64
-  day_cap : LeU64
-  window : spend_window.Window
-  sell_window : spend_window.Window
-  strict : Std.U8
-  token_count : Std.U8
-  bump : Std.U8
-  tokens : Array (Array Std.U8 32#usize) 8#usize
-  positions : Array position.Position 8#usize
+structure state.SwapState where
+  «open» : Std.U8
+  input_account : Array Std.U8 32#usize
+  output_account : Array Std.U8 32#usize
+  input_before : LeU64
+  output_before : LeU64
 
 /-- [vault_core::state::Proposal]
     Source: 'core/src/state.rs', lines 122:0-143:1
@@ -113,15 +96,38 @@ structure state.Proposal where
   approve_by : LeI64
   approved_at : LeI64
 
-/-- [vault_core::state::SwapState]
-    Source: 'core/src/state.rs', lines 168:0-175:1
+/-- [vault_core::spend_window::Window]
+    Source: 'core/src/spend_window.rs', lines 17:0-22:1
     Visibility: public -/
-structure state.SwapState where
-  «open» : Std.U8
-  input_account : Array Std.U8 32#usize
-  output_account : Array Std.U8 32#usize
-  input_before : LeU64
-  output_before : LeU64
+structure spend_window.Window where
+  hour : LeU64
+  spent : Array LeU64 25#usize
+
+/-- [vault_core::state::Sleeve]
+    Source: 'core/src/state.rs', lines 89:0-109:1
+    Visibility: public -/
+structure state.Sleeve where
+  reserve_mint : Array Std.U8 32#usize
+  per_trade_cap : LeU64
+  day_cap : LeU64
+  window : spend_window.Window
+  sell_window : spend_window.Window
+  strict : Std.U8
+  token_count : Std.U8
+  bump : Std.U8
+  tokens : Array (Array Std.U8 32#usize) 8#usize
+  positions : Array position.Position 8#usize
+
+/-- [vault_core::state::Passkey]
+    Source: 'core/src/state.rs', lines 46:0-60:1
+    Visibility: public -/
+structure state.Passkey where
+  pubkey : Array Std.U8 33#usize
+  rp_id_hash : Array Std.U8 32#usize
+  origin_len : Std.U8
+  origin : Array Std.U8 96#usize
+  proven : Std.U8
+  enrolled_seq : LeU64
 
 /-- [vault_core::state::Vault]
     Source: 'core/src/state.rs', lines 178:0-239:1

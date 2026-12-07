@@ -139,6 +139,12 @@ impl From<vault_core::Error> for VaultError {
             E::DestinationNotEnrolled => VaultError::DestinationNotEnrolled,
             E::Overflow => VaultError::Overflow,
             E::NoPosition => VaultError::NoPosition,
+            E::WrongSigner => VaultError::WrongSigner,
+            E::WrongProposalState => VaultError::WrongProposalState,
+            E::LockedDown => VaultError::LockedDown,
+            E::Inactive => VaultError::Inactive,
+            E::Exiting => VaultError::Exiting,
+            E::ProposalExpired => VaultError::ProposalExpired,
         }
     }
 }

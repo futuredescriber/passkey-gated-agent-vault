@@ -29,26 +29,40 @@ def Array.Insts.CoreCmpPartialEqArray {T : Type _} {U : Type _} (N : Std.Usize)
   (cmpPartialEqInst : core.cmp.PartialEq T U) : core.cmp.PartialEq (Array T N)
   (Array U N) := {
   eq := core.array.equality.PartialEqArray.eq cmpPartialEqInst
+  ne := core.array.equality.PartialEqArray.ne cmpPartialEqInst
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 25:22-25:29
+    Source: 'core/src/lib.rs', lines 27:22-27:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 28:4-30:5
+    Source: 'core/src/lib.rs', lines 30:4-32:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 31:4-33:5
+    Source: 'core/src/lib.rs', lines 33:4-35:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
+  ok a
+
+/-- [vault_core::{vault_core::LeI64}::get]:
+    Source: 'core/src/lib.rs', lines 43:4-45:5
+    Visibility: public -/
+def LeI64.get (self : LeI64) : Result Std.I64 := do
+  ok (core.num.I64.from_le_bytes self)
+
+/-- [vault_core::{vault_core::LeI64}::set]:
+    Source: 'core/src/lib.rs', lines 46:4-48:5
+    Visibility: public -/
+def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
+  let a ← lift (core.num.I64.to_le_bytes v)
   ok a
 
 /-- [vault_core::payout::is_enrolled]: loop body 0:
@@ -248,6 +262,79 @@ def position.remove
           Unit (core.convert.FromSame Error) residual
       let positions1 := index_mut_back p
       ok (r1, positions1)
+
+/-- [vault_core::state::PROPOSAL_NONE]
+    Source: 'core/src/state.rs', lines 111:0-111:32
+    Visibility: public -/
+@[global_simps, irreducible] def state.PROPOSAL_NONE : Std.U8 := 0#u8
+
+/-- [vault_core::proposal::cancel]:
+    Source: 'core/src/proposal.rs', lines 14:0-23:1
+    Visibility: public -/
+def proposal.cancel
+  (v : state.Vault) (signer : Array Std.U8 32#usize) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) signer v.proposer
+  if b
+  then ok (core.result.Result.Err Error.WrongSigner, v)
+  else
+    if v.proposal.state = state.PROPOSAL_NONE
+    then ok (core.result.Result.Err Error.WrongProposalState, v)
+    else
+      ok (core.result.Result.Ok (),
+        { v with proposal := { v.proposal with state := state.PROPOSAL_NONE } })
+
+/-- [vault_core::state::PROPOSAL_PENDING]
+    Source: 'core/src/state.rs', lines 112:0-112:35
+    Visibility: public -/
+@[global_simps, irreducible] def state.PROPOSAL_PENDING : Std.U8 := 1#u8
+
+/-- [vault_core::proposal::check_approve]:
+    Source: 'core/src/proposal.rs', lines 28:0-45:1
+    Visibility: public -/
+def proposal.check_approve
+  (v : state.Vault) (now : Std.I64) :
+  Result (core.result.Result Unit Error)
+  := do
+  if v.locked_down != 0#u8
+  then ok (core.result.Result.Err Error.LockedDown)
+  else
+    if v.active != 1#u8
+    then ok (core.result.Result.Err Error.Inactive)
+    else
+      if v.exiting != 0#u8
+      then ok (core.result.Result.Err Error.Exiting)
+      else
+        if v.proposal.state != state.PROPOSAL_PENDING
+        then ok (core.result.Result.Err Error.WrongProposalState)
+        else
+          let i ← LeI64.get v.proposal.approve_by
+          if now > i
+          then ok (core.result.Result.Err Error.ProposalExpired)
+          else ok (core.result.Result.Ok ())
+
+/-- [vault_core::state::PROPOSAL_APPROVED]
+    Source: 'core/src/state.rs', lines 113:0-113:36
+    Visibility: public -/
+@[global_simps, irreducible] def state.PROPOSAL_APPROVED : Std.U8 := 2#u8
+
+/-- [vault_core::proposal::approve]:
+    Source: 'core/src/proposal.rs', lines 49:0-52:1
+    Visibility: public -/
+def proposal.approve
+  (v : state.Vault) (now : Std.I64) : Result state.Vault := do
+  let li ← LeI64.set v.proposal.approved_at now
+  ok
+    {
+      v
+        with
+        proposal :=
+          { v.proposal with state := state.PROPOSAL_APPROVED, approved_at := li
+          }
+    }
 
 /-- [vault_core::state::MAX_DESTINATIONS]
     Source: 'core/src/state.rs', lines 28:0-28:38

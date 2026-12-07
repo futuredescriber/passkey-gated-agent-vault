@@ -21,6 +21,9 @@ START_FROM=(
   vault_core::state::Vault::destinations
   vault_core::state::Vault::is_destination
   vault_core::withdraw::withdraw
+  vault_core::proposal::cancel
+  vault_core::proposal::check_approve
+  vault_core::proposal::approve
 )
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)

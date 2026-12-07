@@ -5,14 +5,16 @@
 //! plain data live here so that Charon and Aeneas can translate them to Lean
 //! (`formal-extracted/`). Pre-release, not audited.
 //!
-//! Covered so far: `withdraw` (tag 7, `withdraw.rs`), over the vault
-//! account's layout in `state.rs`.
+//! Covered so far: `withdraw` (tag 7, `withdraw.rs`), and `cancel_proposal`
+//! (2) and `approve` (3) in `proposal.rs`, over the vault account's layout
+//! in `state.rs`.
 
 #![cfg_attr(not(test), no_std)]
 
 pub mod bytes;
 pub mod payout;
 pub mod position;
+pub mod proposal;
 pub mod spend_window;
 pub mod state;
 pub mod withdraw;
@@ -57,4 +59,10 @@ pub enum Error {
     DestinationNotEnrolled,
     Overflow,
     NoPosition,
+    WrongSigner,
+    WrongProposalState,
+    LockedDown,
+    Inactive,
+    Exiting,
+    ProposalExpired,
 }
