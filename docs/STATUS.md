@@ -13,6 +13,70 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## IC page canister checks in `verify-release` (`main`)
+
+Roadmap step 2 (link 5), checked against a local replica only: no
+canister exists on the Internet Computer. `cfedd75`:
+
+- **`packages/kit/src/ic.js`** reads the canister through the IC's HTTP
+  API and trusts only what a certificate covers. Each certificate's BLS
+  signature is checked against the root key, through the subnet's
+  delegation (whose canister ranges must include the canister), and its
+  time must be within 5 minutes. The module hash and controllers come from
+  an anonymous `read_state` request; the asset canister's `Commit`,
+  `Prepare` and `ManagePermissions` lists from the certified replies of
+  anonymous `list_permitted` update calls; the page hashes from the
+  `certified_tree` query, whose tree must hash to the canister's certified
+  data. The mainnet root key is pinned in the file; a local replica's is
+  given with `--ic-root-key` and the report labels it local.
+- **`verify-release`** adds four checks when the manifest names a canister:
+  `canister module`, `canister controllers`, `canister permissions` (all
+  three lists empty when the manifest lists no controllers) and
+  `canister pages` (every page file certified with its `PAGE_HASHES` hash;
+  other certified paths only aliases of the HTML files). A manifest without
+  canister fields keeps its fingerprint and gets a note instead.
+- **Manifest.** `release-manifest.mjs --canister-id ID
+  --canister-controllers none|ID,...` adds `canister` (network, ID,
+  expected module hash, sorted controllers, Wasm source); a release needs
+  the origin `https://<id>.icp0.io`.
+- **Pinned build.** `apps/approval-page/canister/asset-canister.json` pins
+  `assetstorage.wasm.gz` from the dfx 0.33.1 release by SHA-256
+  (`aa4d4bf3...4d06edb0`), and PocketIC 16.1.0 for each platform. A
+  canister running that file reports its SHA-256 as the module hash, so the
+  expected module hash is the file's hash. The Wasm is not rebuilt from
+  source here. The certified page hashes equal `PAGE_HASHES` because each
+  file is uploaded unencoded.
+- **Locking needs two steps.** The asset canister grants its installer its
+  own `Commit` permission. With only the controllers removed, the former
+  controller still changed a page on the local replica. Locking revokes
+  that permission, then removes the controllers; `canister permissions`
+  fails on the first state and passes on the second.
+- **Dependency.** `@noble/curves` 2.4.0 (with `@noble/hashes` 2.4.0; 0.6 MB
+  download, 2.4 MB installed), pinned in the new
+  `packages/kit/package-lock.json`, checks the BLS12-381 signatures; the
+  rest is in `ic.js` (CBOR, hash trees, principals, a small Candid
+  decoder). Only the canister checks load it. 2.4.0 rather than 2.5.0,
+  which was released the same day. CI's `kit` job now runs `npm ci`.
+
+Recorded on 2026-12-07, x86_64 macOS host, Node 26, at `cfedd75`.
+
+| Check | Command | Result |
+|---|---|---|
+| Kit | `npm test` in `packages/kit` | **155 passed** (8 new in `test/ic.test.mjs`) |
+| Certificates, offline | `test/ic.test.mjs` on certificates recorded from the IC mainnet (the Internet Identity canister, through its subnet's delegation) and from a local replica | Pass with the pinned mainnet key; **refused**: another root key, a time 6 minutes off either way, a canister outside the delegation's ranges, a flipped signature bit, a changed module hash in the tree, a removed delegation, a changed asset tree, a reply for another request id |
+| Local replica | `npm run test:canister` in `apps/approval-page` (PocketIC 16.1.0, NNS and application subnets) | **9 passed**: all four checks pass when everything matches; **failed** as expected for: controllers present but none in the manifest, and none present but one in the manifest; the mainnet root key; a tampered signature; a changed page file (and passed again once restored); an extra file; another module; `Commit` still held after the controllers were removed. After revoking it, an upload was refused |
+| CLI | `agent-vault verify-release ... --ic-url URL --ic-root-key HEX` against a locked local canister | The four canister checks passed (the Solana checks failed: no validator ran) |
+| Reviewer demo | `node scripts/reviewer-demo.mjs --skip-rebuild --skip-extracted --ic-local` | **6 passed**, 0 failed, 2 skipped, 6 not checked, 17.0 s; the local canister row 4.3 s warm (deploy 3.1 s, checks 1.2 s); 15.3 s with PocketIC and the Wasm downloaded (an earlier run on the same code) |
+| Page, client | `node scripts/page.mjs check` and `npm test` in `apps/approval-page`; `npm test` in `packages/vault-client` | **Passed**, **53 passed**; **25 passed** |
+
+Not run: any canister on the IC mainnet (none exists; creating one needs
+the owner's approval), the certified `list_permitted` call against the
+mainnet (it has run only on the local replica), the IC HTTP gateway and
+`*.icp0.io` serving the pages, the full LiteSVM suite, the local validator
+and Playwright suites, Linux and arm64. Not checked by the kit: the
+response headers (the asset canister's v2 certification, checked only by
+the gateway), and whether the pinned Wasm builds from the dfx sources.
+
 ## Lean model: deposits, transfer fees and token-account payees (`main`)
 
 `49581cc` adds a CI job, `expected-build`, that fails when
@@ -752,8 +816,8 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 |---|---|
 | Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 3,296 Rust LOC including the 1,666-line `core/` crate (account layout, account checks and plain-data rules), counted at `bf29c20` as the non-blank lines not starting with `//` in the `.rs` files of `src/` and `core/src/`, without the `#[cfg(test)] mod tests` blocks (the same count gives the earlier 3,090 at `ec77c97` and 2,361 at `77d88f8`), 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
-| Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
-| Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
+| Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo`. One dependency, `@noble/curves`, for IC certificate signatures |
+| Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Deployed and locked on a local PocketIC replica in tests; not hosted |
 | Lean 4 formal model (`formal/`) | Built and checked locally and in CI on Lean 4.36.0: 22 public theorems in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and debit bounds |
 | Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see above) |
 | CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `formal-extracted` (the extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
@@ -782,8 +846,8 @@ assumed) and source-to-binary verification remain unproved.
   browser CORS RPC calls have not been tested against public RPC endpoints.
 - **Mainnet-fork Jupiter routes (`programs/vault/test/fork`):** not run on
   `main`.
-- **Node 20 and Linux local full suites:** `engines` declares Node >=20.11,
-  but local runs used Node 26 on macOS (CI runs unit suites on Ubuntu + Node
+- **Node 20 and Linux local full suites:** `engines` declares Node >=20.11
+  (>=20.19 for the kit), but local runs used Node 26 on macOS (CI runs unit suites on Ubuntu + Node
   22).
 - **Interactive typed `close` prompt against a real validator:** tested
   against simulated RPCs in `packages/kit`; local-validator tests use
@@ -792,7 +856,8 @@ assumed) and source-to-binary verification remain unproved.
   mints naming a hook program; Token-2022 rejects before invoking any hook
   because `sweep_stray` supplies no extra accounts.
 - **Static IC page hosting (`*.icp0.io`):** pages have not been deployed to
-  an Internet Computer canister or tested through IC HTTP gateways.
+  an Internet Computer canister or tested through IC HTTP gateways. The
+  canister checks have run only against a local PocketIC replica.
 - **Trading-agent adapters:** no Hermes plugin or external trading adapter
   exists yet.
 
@@ -858,8 +923,9 @@ At least:
   still close a vault directly with the source wallet.
 - Parent-directory `fsync` when the kit first creates `refund-keys/`.
 - Small owner-only trial while upgradeable, followed by locking the Solana
-  program and the static IC passkey-page canister (`*.icp0.io`) and verifying
-  locks publicly.
+  program and the static IC passkey-page canister (`*.icp0.io`: revoke the
+  asset canister's own permissions, then remove its controllers) and
+  verifying locks publicly with `verify-release`.
 
 ## Before going public
 
@@ -891,7 +957,8 @@ At least:
    Links), a standalone source-wallet `close_to_source` interface, and the
    first trading-agent adapter (Hermes plugin).
 4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
-   IC canister checks in `verify-release` and a second-machine rebuild.
+   a second-machine rebuild, and, with the owner's approval, an IC mainnet
+   page canister to run the canister checks against.
    (Transfer-fee mints stay accepted in `withdraw` and the sweeps, so they
    can't be trapped in the vault; the model charges the fee.)
 
