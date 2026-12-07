@@ -69,7 +69,7 @@ untested items in [Status](docs/STATUS.md)):
 [Status](docs/STATUS.md) lists everything not yet tested (real phones, real
 wallet apps, devnet, public RPCs, live Docker build, and mainnet-fork routes).
 
-A machine-checked Lean 4.24.0 specification models the direct-wallet vault
+A machine-checked Lean 4.36.0 specification models the direct-wallet vault
 program, certifying **22 public theorems** in `Blueprint.certified` covering
 direct wallet opening (`wallet_open`, tag 29), mint enrollment (`add_token`,
 tag 28), payout beneficiaries, replay uniqueness, ATA rent shortfall bounds,

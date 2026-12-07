@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Builds the withdraw pilot (README.md here): copies ../formal's sources
-# unchanged into .lake/vault-spec, builds the generated code and the proofs
-# with this project's Lean, scans for placeholders and checks the axioms.
+# Builds the withdraw pilot (README.md here): the generated code, ../formal
+# (a path dependency, built from its own sources) and the proofs, then scans
+# for placeholders and checks the axioms.
 #
 #   formal-extracted/check.sh
 #
-# ../formal itself is not modified or built here.
+# Both projects pin the same Lean (lean-toolchain); this script refuses any
+# other. scripts/check-extracted.sh runs it in the pinned container.
 
 set -euo pipefail
 
@@ -13,19 +14,19 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 cd "$here"
 export PATH="$HOME/.elan/bin:$PATH"
 
-spec=".lake/vault-spec"
-rm -rf "$spec"
-mkdir -p "$spec"
-# Tracked files only, so local build output never leaks in.
-(cd ../formal && git ls-files -- . ':!lean-toolchain') | while IFS= read -r f; do
-  mkdir -p "$spec/$(dirname "$f")"
-  cp "../formal/$f" "$spec/$f"
-done
+die() { echo "Error: $*" >&2; exit 1; }
+
+want=$(sed -n 's/^leanprover\/lean4:v//p' lean-toolchain)
+cmp -s lean-toolchain ../formal/lean-toolchain \
+  || die "formal and formal-extracted pin different Lean versions"
+lean --version | grep -q "version $want," \
+  || die "lean is not $want (got: $(lean --version))"
+
+rm -rf .lake/vault-spec # left by the earlier copy-based layout
 
 lake build
 
-if rg -n --glob '*.lean' --glob '!.lake/**' '\b(sorry|admit|sorryAx)\b' .; then
-  echo "Error: placeholder found" >&2
-  exit 1
+if rg -n --glob '*.lean' --glob '!**/.lake/**' '\b(sorry|admit|sorryAx)\b' . ../formal; then
+  die "placeholder found"
 fi
 lake env lean -DwarningAsError=true AxiomsCheck.lean

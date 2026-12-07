@@ -6,7 +6,7 @@
    "name": "«vault-spec»",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
-   "dir": "./.lake/vault-spec",
+   "dir": "../formal",
    "copy": false,
    "configFile": "lakefile.lean"},
   {"url": "https://github.com/AeneasVerif/aeneas.git",

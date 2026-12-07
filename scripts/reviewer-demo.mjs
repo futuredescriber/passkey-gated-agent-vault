@@ -89,7 +89,7 @@ function readFormalMetadata() {
     publicTheoremCount,
     readmeTheoremCount,
     countsAgree: publicTheoremCount !== null && publicTheoremCount === readmeTheoremCount,
-    coverage: `Hand-written Lean 4.24.0 model (${publicTheoremCount ?? 'unknown number of'} public theorems in Blueprint.certified) covering direct wallet opening (tag 29), mint enrollment (tag 28), payout beneficiaries, and debit/allocation bounds.`,
+    coverage: `Hand-written Lean 4.36.0 model (${publicTheoremCount ?? 'unknown number of'} public theorems in Blueprint.certified) covering direct wallet opening (tag 29), mint enrollment (tag 28), payout beneficiaries, and debit/allocation bounds.`,
     assumptions: 'Proves properties of the hand-written Lean model at the pinned source-correspondence revision. Rust-to-Lean correspondence, compiler/binary refinement, and independent audit remain separate.',
   };
 }

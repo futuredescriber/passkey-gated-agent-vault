@@ -6,10 +6,9 @@ open Lake DSL
 require aeneas from git
   "https://github.com/AeneasVerif/aeneas.git" @ "7d2dc3990a5947c7769da8ef5e16c028fc49b592" / "backends/lean"
 
--- The hand-written model in ../formal, copied unchanged into .lake/vault-spec
--- by check.sh so that it builds here with this project's Lean without
--- touching ../formal's own build (which stays on its pinned Lean).
-require «vault-spec» from "./.lake/vault-spec"
+-- The hand-written model in ../formal, built from its own sources on the same
+-- Lean version (its build stays free of Mathlib and Aeneas).
+require «vault-spec» from "../formal"
 
 package «vault-extracted»
 
