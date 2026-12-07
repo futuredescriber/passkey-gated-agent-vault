@@ -139,32 +139,32 @@ structure Links (addr : Bytes32 → Spec.Address) (v : state.Vault) (s : Vault.S
 def CounterLinked (v : state.Vault) (s : Vault.State) : Prop := s.counter = u64 v.action_counter
 
 /-- The flag and state bytes hold only the values the program writes:
-    `exiting` 0 or 1, and the proposal state 0, 1 or 2. Every writer in the
-    program writes only those values and a new account starts zeroed; that
-    is checked by reading, not proven. -/
+    `exiting` 0 or 1, and the proposal state 0, 1 or 2. Holds for every
+    account `wallet_open` and the later steps can produce (`reachable_inv`
+    in `Invariants.lean`). -/
 def WellFormed (v : state.Vault) : Prop := v.exiting.val ≤ 1 ∧ v.proposal.state.val ≤ 2
 
 /-- The vault was made by `wallet_open`, which sets `opened`,
     `creator_confirmed` and `active` to 1 in the transaction that creates
-    the account; nothing clears them. Checked by reading, not proven. Some
-    instructions check only some of these bytes (`active` is not in the
-    model), so their refinement assumes this. -/
+    the account; nothing clears them (`reachable_inv`). Some instructions
+    check only some of these bytes (`active` is not in the model), so their
+    refinement assumes this. -/
 def Opened (v : state.Vault) : Prop :=
   v.opened = 1#u8 ∧ v.creator_confirmed = 1#u8 ∧ v.active = 1#u8
 
 /-- The vault has at most one sleeve. `wallet_open` requires exactly one
-    (`check_setup_shape` in `ix/open.rs`) and nothing changes `sleeve_count`
-    afterwards; checked by reading, not proven. (The account has room for
-    `MAX_SLEEVES` = 1 sleeve, so a larger count would make the program's
-    sleeve index out of bounds.) -/
+    (`check_setup_shape`) and nothing changes `sleeve_count` afterwards
+    (`reachable_inv`). (The account has room for `MAX_SLEEVES` = 1 sleeve,
+    so a larger count would make the program's sleeve index out of
+    bounds.) -/
 def OneSleeve (v : state.Vault) : Prop := v.sleeve_count.val ≤ 1
 
 /-- The setup rules `wallet_open` checks (`check_setup_shape` and
     `apply_starting_config` in the program): sleeve 0's reserve is wrapped
     SOL, the executor is the proposer (one agent key), sleeve 0 is strict 1
     (fixed) or 2 (expandable), and the execution window is not negative (30
-    to 600 seconds). Nothing writes these fields afterwards. Checked by
-    reading, not proven. -/
+    to 600 seconds). Nothing writes these fields afterwards
+    (`reachable_inv`). -/
 structure Setup (v : state.Vault) : Prop where
   reserve : (sleeve0 v).reserve_mint = sweep.WSOL_MINT
   executor : v.executor = v.proposer

@@ -204,16 +204,18 @@ noncomputable def ChargeResult (v : state.Vault) (now : I64)
 
 /-- `charge` never fails on a vault with at most one sleeve and returns
     `ChargeResult`. Whatever it returns, it changes only the sleeves'
-    windows and the reserve windows, so sleeve 0's token list and mode are
-    unchanged (`SameListing`). On `Ok`, a buy leaves sleeve 0's window at its
-    total after rolling plus the amount; a sell leaves the sell window at
-    its total after rolling plus the cost `check_sell` returned. -/
+    windows and the reserve windows, so sleeve 0's token list, mode and
+    reserve are unchanged (`SameListing`, `reserve_mint`). On `Ok`, a buy
+    leaves sleeve 0's window at its total after rolling plus the amount; a
+    sell leaves the sell window at its total after rolling plus the cost
+    `check_sell` returned. -/
 @[step]
 theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
     trade.charge v now ⦃ r v' =>
       ChargeResult v now r ∧
       (∃ sl rw, v' = { v with sleeves := sl, reserve_windows := rw } ∧
-        SameListing (sl.val[0]'(by simp)) (sleeve0 v)) ∧
+        SameListing (sl.val[0]'(by simp)) (sleeve0 v) ∧
+        (sl.val[0]'(by simp)).reserve_mint = (sleeve0 v).reserve_mint) ∧
       (r = .Ok () →
         if v.proposal.input_mint = (sleeve0 v).reserve_mint then
           ∃ w1, RollOf (sleeve0 v).window now w1 ∧
@@ -228,7 +230,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
   by_cases hsc : v.proposal.sleeve ≥ v.sleeve_count
   · have : v.sleeve_count.val ≤ v.proposal.sleeve.val := by scalar_tac
     simp only [hsc, ↓reduceIte, WP.spec_ok, WP.uncurry', this]
-    refine ⟨by simp, ⟨v.sleeves, v.reserve_windows, by simp, ⟨rfl, rfl, rfl⟩⟩, by simp⟩
+    refine ⟨by simp, ⟨v.sleeves, v.reserve_windows, by simp, ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩, by simp⟩
   · have hlt : ¬ v.sleeve_count.val ≤ v.proposal.sleeve.val := by scalar_tac
     simp only [hsc, ↓reduceIte, hlt]
     unfold OneSleeve at hone
@@ -252,7 +254,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
       · have : (core.num.U64.from_le_bytes (sleeve0 v).per_trade_cap).val <
             (core.num.U64.from_le_bytes v.proposal.amount).val := by scalar_tac
         simp only [hcap, this, ↓reduceIte, WP.spec_ok, WP.uncurry']
-        exact ⟨trivial, ⟨back (sleeve0 v), v.reserve_windows, rfl, by rw [hb0]; exact ⟨rfl, rfl, rfl⟩⟩,
+        exact ⟨trivial, ⟨back (sleeve0 v), v.reserve_windows, rfl, by rw [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩,
           by simp⟩
       have hcap' : ¬ (core.num.U64.from_le_bytes (sleeve0 v).per_trade_cap).val <
           (core.num.U64.from_le_bytes v.proposal.amount).val := by scalar_tac
@@ -279,7 +281,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
             have hc' : c = trade.CEILINGS.val[0]'(by simp) := by simpa using hc
             subst hw1' hc'
             refine ⟨?_, ⟨back { sleeve0 v with window := w }, back1 w2, rfl,
-              by simp only [hb0]; exact ⟨rfl, rfl, rfl⟩⟩, fun _ => ⟨wr, hwr, by simp only [sleeve0, hb0]; exact hwsum⟩⟩
+              by simp only [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, trivial⟩⟩, fun _ => ⟨wr, hwr, by simp only [sleeve0, hb0]; exact hwsum⟩⟩
             by_cases hf : Fits (v.reserve_windows.val[0]'(by simp)) now (core.num.U64.from_le_bytes v.proposal.amount)
                 (trade.CEILINGS.val[0]'(by simp)).max_day_total
             · simp only [hf, ↓reduceIte]; exact f1.mpr hf
@@ -298,7 +300,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
               have hc' : c = trade.CEILINGS.val[1]'(by simp) := by simpa using hc
               subst hw1' hc'
               refine ⟨?_, ⟨back { sleeve0 v with window := w }, back1 w2, rfl,
-                by simp only [hb0]; exact ⟨rfl, rfl, rfl⟩⟩, fun _ => ⟨wr, hwr, by simp only [sleeve0, hb0]; exact hwsum⟩⟩
+                by simp only [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, trivial⟩⟩, fun _ => ⟨wr, hwr, by simp only [sleeve0, hb0]; exact hwsum⟩⟩
               by_cases hf : Fits (v.reserve_windows.val[1]'(by simp)) now (core.num.U64.from_le_bytes v.proposal.amount)
                   (trade.CEILINGS.val[1]'(by simp)).max_day_total
               · simp only [hf, ↓reduceIte]; exact f1.mpr hf
@@ -310,7 +312,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
               subst ho
               simp only [WP.spec_ok, WP.uncurry']
               refine ⟨trivial, ⟨back { sleeve0 v with window := w }, v.reserve_windows, rfl,
-                by simp only [hb0]; exact ⟨rfl, rfl, rfl⟩⟩, by simp⟩
+                by simp only [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, trivial⟩⟩, by simp⟩
         · have hnf : ¬ Fits (sleeve0 v).window now (core.num.U64.from_le_bytes v.proposal.amount)
               (core.num.U64.from_le_bytes (sleeve0 v).day_cap) := fun h => by
             have := g1.mpr h; cases this
@@ -325,7 +327,7 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
           · exact absurd (hb1.mp rfl) hroom
         subst this
         simp only [hroom, not_false_eq_true, ↓reduceIte, Bool.false_eq_true, WP.spec_ok, WP.uncurry']
-        exact ⟨trivial, ⟨back (sleeve0 v), v.reserve_windows, rfl, by rw [hb0]; exact ⟨rfl, rfl, rfl⟩⟩,
+        exact ⟨trivial, ⟨back (sleeve0 v), v.reserve_windows, rfl, by rw [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩,
           by simp⟩
     · have : b = false := by simp [hb, hbuy]
       subst this
@@ -337,12 +339,12 @@ theorem charge_spec (v : state.Vault) (now : I64) (hone : OneSleeve v) :
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
           core.convert.FromSame, core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
         exact ⟨⟨_, hr0, rfl⟩, ⟨back (sleeve0 v), v.reserve_windows, rfl,
-          by rw [hb0]; exact ⟨rfl, rfl, rfl⟩⟩, by simp⟩
+          by rw [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, rfl⟩⟩, by simp⟩
       | Ok c =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
         step as ⟨ r1, w, f1, f2, f3 ⟩
         refine ⟨⟨_, hr0, ?_⟩, ⟨back { sleeve0 v with sell_window := w }, v.reserve_windows, rfl,
-          by simp only [hb0]; exact ⟨rfl, rfl, rfl⟩⟩, fun h => ?_⟩
+          by simp only [hb0]; exact ⟨⟨rfl, rfl, rfl⟩, trivial⟩⟩, fun h => ?_⟩
         · by_cases hf : Fits (sleeve0 v).sell_window now c (core.num.U64.from_le_bytes (sleeve0 v).day_cap)
           · simp only [hf, ↓reduceIte]; exact f1.mpr hf
           · simp only [hf, ↓reduceIte]
@@ -415,7 +417,7 @@ theorem begin_swap_refines_model
   -- What charge established: only the sleeves and reserve windows changed.
   have c2 := charge_spec v now hone
   rw [h2] at c2; simp only [WP.spec_ok, WP.uncurry'] at c2
-  obtain ⟨-, ⟨sl, rw, hv1, hsame⟩, -⟩ := c2
+  obtain ⟨-, ⟨sl, rw, hv1, hsame, -⟩, -⟩ := c2
   subst hv1
   obtain ⟨hl1, hc1⟩ := links_sleeves sl rw hsame hl hc
   apply WP.spec_mono (open_spec _ ia oa ib ob)
