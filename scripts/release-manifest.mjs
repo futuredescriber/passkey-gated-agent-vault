@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { canonical, expect, hash, ROOT } from '../packages/kit/src/release.js';
+import { canonical, executableHash, expect, hash, ROOT } from '../packages/kit/src/release.js';
 import { DEFAULTS } from '../packages/kit/src/setup.js';
 import { checkUrl } from '../packages/kit/src/rpc.js';
 import { SYSTEM_PROGRAM } from '../packages/kit/src/client.js';
@@ -16,9 +16,30 @@ const claim = (claim, theorem, test) => ({
   claim, theorem: 'Vault.' + theorem, source: 'formal/Vault/Safety.lean', test: 'programs/vault/test/' + test + '.test.mjs',
 });
 
+// Reads build-info.json from scripts/solana-verify-build.sh. The deployed
+// binary must be exactly that build's output, built from this revision.
+function solanaVerifyBuild(file, program) {
+  const info = JSON.parse(readFileSync(file, 'utf8'));
+  const checks = [
+    ['tool', info.tool === 'solana-verify'],
+    ['version', typeof info.version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(info.version)],
+    ['image', typeof info.image === 'string' && /^[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$/.test(info.image)],
+    ['arch', ['v0', 'v1', 'v2', 'v3'].includes(info.arch)],
+    ['mountPath', info.mountPath === 'programs/vault'],
+    ['libraryName', info.libraryName === 'vault'],
+  ];
+  for (const [key, ok] of checks) if (!ok) throw new Error(`--verified-build has an unexpected ${key}`);
+  expect('Verified build revision', git('rev-parse', 'HEAD'), info.revision);
+  expect('Verified build program hash', hash(program), info.programHash);
+  expect('Verified build program length', program.length, info.programLength);
+  expect('Verified build executable hash', executableHash(program), info.executableHash);
+  const { tool, version, image, arch, mountPath, libraryName } = info;
+  return { tool, version, image, arch, mountPath, libraryName, executableHash: info.executableHash };
+}
+
 try {
   const { values } = parseArgs({ options: { ...Object.fromEntries(flags.map(f => [f, { type: 'string' }])),
-    'build-container': { type: 'string' }, 'build-image-digest': { type: 'string' },
+    'build-container': { type: 'string' }, 'build-image-digest': { type: 'string' }, 'verified-build': { type: 'string' },
     'local-validator': { type: 'boolean' }, 'allow-dirty': { type: 'boolean' } } });
   for (const f of flags) if (!values[f]) throw new Error(`Expected --${f}, found no value`);
   const base58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -56,6 +77,7 @@ try {
   }
   const locks = git('ls-files', '*Cargo.lock', '*package-lock.json', '*lake-manifest.json').split('\n').filter((f) => f && existsSync(path.join(ROOT, f)));
   const program = read('programs/vault/target/deploy/vault.so');
+  const verifiedBuild = values['verified-build'] === undefined ? null : solanaVerifyBuild(values['verified-build'], program);
   const manifest = {
     bundle: local ? 'local-validator' : 'release', dirty,
     revision: git('rev-parse', 'HEAD'), lockfiles: Object.fromEntries(locks.map(f => [f, hash(read(f))])),
@@ -69,9 +91,9 @@ try {
       claim('A trade spends its approved input and receives at least its signed minimum.', 'swap_authorized', 'swap'),
       claim('Adding a mint spends nothing.', 'enrollment_no_spend', 'wallet-opening'),
     ],
-    buildContainer,
+    buildContainer, verifiedBuild,
     note: local ? 'Local validator binary. Page deployment pins may differ from the validator.'
-      : buildContainer ? 'Direct wallet opening build.'
+      : buildContainer || verifiedBuild ? 'Direct wallet opening build.'
       : 'There is no reproducible build container pinned in this manifest.',
   };
   const bytes = canonical(manifest);

@@ -5,7 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as V from '../src/client.js';
-import { canonical, hash, ROOT, verifyRelease } from '../src/release.js';
+import { canonical, executableHash, hash, ROOT, verifyRelease } from '../src/release.js';
 import { account, address, FakeRpc } from './fake-rpc.mjs';
 import { tempDir } from './temp.mjs';
 
@@ -143,4 +143,34 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   const withDigest = run('--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', fakeDigest);
   assert.equal(withDigest.status, 0, withDigest.stderr);
   assert.deepEqual(read().buildContainer, { image: 'programs/vault/Dockerfile.reproducible', digest: fakeDigest });
+  assert.equal(read().verifiedBuild, null);
+  const image = 'solanafoundation/solana-verifiable-build@sha256:' + 'ab'.repeat(32);
+  const good = {
+    revision: git('rev-parse', 'HEAD').toString().trim(), tool: 'solana-verify', version: '0.6.1', image, arch: 'v3',
+    mountPath: 'programs/vault', libraryName: 'vault', programHash: hash('target'), programLength: 6, executableHash: hash('target'),
+  };
+  const info = path.join(tempDir(), 'build-info.json');
+  const verified = changes => {
+    fs.writeFileSync(info, JSON.stringify({ ...good, ...changes }));
+    return run('--verified-build', info);
+  };
+  const ok = verified({});
+  assert.equal(ok.status, 0, ok.stderr);
+  const { revision: _revision, programHash: _hash, programLength: _length, ...recorded } = good;
+  assert.deepEqual(read().verifiedBuild, recorded);
+  assert.equal(read().note, 'Direct wallet opening build.');
+  assert.match(verified({ revision: '0'.repeat(40) }).stderr, /Verified build revision/);
+  assert.match(verified({ programHash: hash('other') }).stderr, /Verified build program hash/);
+  assert.match(verified({ programLength: 7 }).stderr, /Verified build program length/);
+  assert.match(verified({ executableHash: hash('other') }).stderr, /Verified build executable hash/);
+  assert.match(verified({ image: 'solanafoundation/solana-verifiable-build:4.3.0' }).stderr, /unexpected image/);
+  assert.match(verified({ tool: 'docker' }).stderr, /unexpected tool/);
+  assert.match(verified({ arch: 'v9' }).stderr, /unexpected arch/);
+});
+
+test('the solana-verify executable hash drops only trailing zero bytes', () => {
+  const bytes = Buffer.from([0, 1, 0, 2, 0, 0, 0]);
+  assert.equal(executableHash(bytes), hash(Buffer.from([0, 1, 0, 2])));
+  assert.equal(executableHash(Buffer.from('target')), hash('target'));
+  assert.equal(executableHash(Buffer.alloc(3)), hash(Buffer.alloc(0)));
 });

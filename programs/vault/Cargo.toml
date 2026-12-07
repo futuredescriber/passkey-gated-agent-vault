@@ -32,3 +32,15 @@ opt-level = 2
 
 [lints.rust]
 unexpected_cfgs = { level = "allow" }
+
+# A workspace of its own so `solana-verify` can read the build image version
+# below. The test-only attacker crate stays a separate package.
+[workspace]
+exclude = ["test/evil"]
+
+# Picks the `solana-verify` build image (solanafoundation/solana-verifiable-build
+# 4.3.0: cargo-build-sbf 4.3.0, platform-tools v1.57). That image's
+# cargo-build-sbf still defaults to SBPFv0, so every solana-verify build of this
+# program passes `--arch v3`; see scripts/solana-verify-build.sh.
+[workspace.metadata.cli]
+solana = "4.3.0"

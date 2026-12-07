@@ -9,6 +9,7 @@ MANIFEST=""
 FINGERPRINT=""
 ARTIFACT=""
 DO_BUILD=0
+DO_SV_BUILD=0
 OUT_DIR=""
 RPC_URL=""
 USE_SOLANA_VERIFY=0
@@ -17,20 +18,23 @@ EXTRA_BUILD_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: scripts/verify-program-build.sh --manifest <FILE> (--artifact <VAULT_SO> | --build) [options]
+Usage: scripts/verify-program-build.sh --manifest <FILE> (--artifact <VAULT_SO> | --build | --solana-verify-build) [options]
 
 Required:
   --manifest <FILE>        Path to a release manifest JSON file
   --artifact <VAULT_SO>    Path to a locally built vault.so to compare against the manifest
   --build                  Run scripts/reproducible-build.sh, then compare the resulting vault.so
+  --solana-verify-build    Run scripts/solana-verify-build.sh at the manifest's revision, then
+                           compare the resulting vault.so
 
 Options:
   --fingerprint <HEX>      Verify the manifest's canonical SHA-256 fingerprint before reading it
-  --out-dir <DIR>          Output directory when using --build
+  --out-dir <DIR>          Output directory when using --build or --solana-verify-build
   --no-cache               Pass --no-cache to scripts/reproducible-build.sh (with --build)
   --rpc <URL>              Also verify the on-chain program against the manifest via
                            `agent-vault verify-release` (requires --fingerprint)
-  --solana-verify          With --rpc, also run `solana-verify get-program-hash` if installed
+  --solana-verify          With --rpc, also compare `solana-verify get-program-hash` with the
+                           artifact's solana-verify hash (SHA-256 without trailing zero bytes)
   --dry-run                Validate inputs and print planned verification steps without running
                            Docker or RPC calls
   -h, --help               Show this help message
@@ -61,6 +65,10 @@ while [ $# -gt 0 ]; do
       ;;
     --build)
       DO_BUILD=1
+      shift
+      ;;
+    --solana-verify-build)
+      DO_SV_BUILD=1
       shift
       ;;
     --out-dir)
@@ -97,11 +105,16 @@ done
 
 [ -n "$MANIFEST" ] || die "--manifest is required"
 [ -f "$MANIFEST" ] || die "manifest file not found: $MANIFEST"
-if [ "$DO_BUILD" -eq 1 ] && [ -n "$ARTIFACT" ]; then
-  die "use either --artifact or --build, not both"
+SOURCES=$(( DO_BUILD + DO_SV_BUILD ))
+[ -n "$ARTIFACT" ] && SOURCES=$(( SOURCES + 1 ))
+if [ "$SOURCES" -gt 1 ]; then
+  die "use only one of --artifact, --build and --solana-verify-build"
 fi
-if [ "$DO_BUILD" -eq 0 ] && [ -z "$ARTIFACT" ]; then
-  die "specify either --artifact <VAULT_SO> or --build"
+if [ "$SOURCES" -eq 0 ]; then
+  die "specify --artifact <VAULT_SO>, --build or --solana-verify-build"
+fi
+if [ "${#EXTRA_BUILD_ARGS[@]}" -gt 0 ] && [ "$DO_BUILD" -eq 0 ]; then
+  die "--no-cache only applies to --build"
 fi
 if [ -n "$RPC_URL" ] && [ -z "$FINGERPRINT" ]; then
   die "--rpc requires --fingerprint so the manifest is verified before checking on-chain state"
@@ -135,12 +148,19 @@ for (const key of ["programId", "programHash", "programLength"]) {
 const digest = manifest.buildContainer && typeof manifest.buildContainer === "object"
   ? (manifest.buildContainer.digest || "")
   : "";
+const verified = manifest.verifiedBuild && typeof manifest.verifiedBuild === "object" ? manifest.verifiedBuild : {};
+const executableHash = verified.executableHash || "";
+const verifiedImage = verified.image || "";
+const revision = manifest.revision || "";
 // Strict formats, so nothing in the manifest can shift the tab-separated fields read below.
 const formats = [
   ["programId", typeof manifest.programId === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(manifest.programId)],
   ["programHash", typeof manifest.programHash === "string" && /^[0-9a-f]{64}$/.test(manifest.programHash)],
   ["programLength", Number.isSafeInteger(manifest.programLength) && manifest.programLength > 0],
   ["buildContainer.digest", digest === "" || /^sha256:[0-9a-f]{64}$/.test(digest)],
+  ["verifiedBuild.executableHash", executableHash === "" || /^[0-9a-f]{64}$/.test(executableHash)],
+  ["verifiedBuild.image", verifiedImage === "" || /^[a-z0-9][a-z0-9._\/-]*@sha256:[0-9a-f]{64}$/.test(verifiedImage)],
+  ["revision", revision === "" || /^[0-9a-f]{40}$/.test(revision)],
 ];
 for (const [key, ok] of formats) {
   if (!ok) {
@@ -153,11 +173,19 @@ console.log([
   manifest.programId,
   manifest.programHash,
   String(manifest.programLength),
-  digest,
+  digest || "-",
+  executableHash || "-",
+  verifiedImage || "-",
+  revision || "-",
 ].join("\t"));
 ' "$ROOT" "$MANIFEST" "$FINGERPRINT")
 
-IFS=$'\t' read -r ACTUAL_FP PROGRAM_ID EXPECTED_HASH EXPECTED_LEN EXPECTED_IMAGE_DIGEST <<< "$MANIFEST_INFO"
+IFS=$'\t' read -r ACTUAL_FP PROGRAM_ID EXPECTED_HASH EXPECTED_LEN EXPECTED_IMAGE_DIGEST EXPECTED_EXEC_HASH EXPECTED_SV_IMAGE REVISION <<< "$MANIFEST_INFO"
+# "-" marks an empty field: `read` would merge empty tab-separated fields.
+[ "$EXPECTED_IMAGE_DIGEST" = "-" ] && EXPECTED_IMAGE_DIGEST=""
+[ "$EXPECTED_EXEC_HASH" = "-" ] && EXPECTED_EXEC_HASH=""
+[ "$EXPECTED_SV_IMAGE" = "-" ] && EXPECTED_SV_IMAGE=""
+[ "$REVISION" = "-" ] && REVISION=""
 
 echo "Manifest fingerprint: $ACTUAL_FP"
 echo "Expected programHash: $EXPECTED_HASH ($EXPECTED_LEN bytes)"
@@ -177,6 +205,17 @@ if [ "$DO_BUILD" -eq 1 ]; then
     "$ROOT/scripts/reproducible-build.sh" "${BUILD_ARGS[@]}"
     ARTIFACT="$BUILD_OUT/vault.so"
   fi
+fi
+
+if [ "$DO_SV_BUILD" -eq 1 ]; then
+  [ -n "$REVISION" ] || die "--solana-verify-build needs the manifest's revision"
+  SV_OUT="${OUT_DIR:-$ROOT/programs/vault/target/solana-verify}"
+  SV_ARGS=(--rev "$REVISION" --out-dir "$SV_OUT")
+  if [ "$DRY_RUN" -eq 1 ]; then
+    SV_ARGS+=(--dry-run)
+  fi
+  "$ROOT/scripts/solana-verify-build.sh" "${SV_ARGS[@]}"
+  ARTIFACT="$SV_OUT/vault.so"
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
@@ -209,6 +248,32 @@ if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
 fi
 echo "PASS: local artifact matches manifest ($ACTUAL_LEN bytes, sha256 $ACTUAL_HASH)"
 
+# solana-verify hashes program bytes without their trailing zero bytes.
+ACTUAL_EXEC_HASH=$(node --input-type=module -e '
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const [root, file] = process.argv.slice(1);
+const { executableHash } = await import(pathToFileURL(path.join(root, "packages/kit/src/release.js")).href);
+console.log(executableHash(readFileSync(file)));
+' "$ROOT" "$ARTIFACT")
+if [ -n "$EXPECTED_EXEC_HASH" ]; then
+  [ "$ACTUAL_EXEC_HASH" = "$EXPECTED_EXEC_HASH" ] \
+    || die "solana-verify executable hash mismatch: manifest expects $EXPECTED_EXEC_HASH, artifact is $ACTUAL_EXEC_HASH"
+  echo "PASS: solana-verify executable hash matches manifest ($ACTUAL_EXEC_HASH)"
+else
+  echo "solana-verify executable hash: $ACTUAL_EXEC_HASH (manifest has no verifiedBuild)"
+fi
+
+if [ "$DO_SV_BUILD" -eq 1 ] && [ -n "$EXPECTED_SV_IMAGE" ]; then
+  BUILT_SV_IMAGE=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).image || "")' "$SV_OUT/build-info.json")
+  if [ "$BUILT_SV_IMAGE" != "$EXPECTED_SV_IMAGE" ]; then
+    echo "NOTE: solana-verify image differs (manifest: $EXPECTED_SV_IMAGE, local: $BUILT_SV_IMAGE), though output vault.so matched." >&2
+  else
+    echo "PASS: solana-verify image matches manifest ($BUILT_SV_IMAGE)"
+  fi
+fi
+
 if [ "$DO_BUILD" -eq 1 ] && [ -n "$EXPECTED_IMAGE_DIGEST" ] && [ -f "$BUILD_OUT/build-info.json" ]; then
   BUILT_IMAGE_DIGEST=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).buildImageDigest || "")' "$BUILD_OUT/build-info.json")
   if [ "$BUILT_IMAGE_DIGEST" != "$EXPECTED_IMAGE_DIGEST" ]; then
@@ -228,8 +293,8 @@ if [ -n "$RPC_URL" ]; then
     command -v solana-verify >/dev/null 2>&1 || die "solana-verify not found in PATH"
     echo "Checking on-chain program hash via solana-verify..."
     ONCHAIN_HASH=$(solana-verify get-program-hash -u "$RPC_URL" "$PROGRAM_ID" | tail -n 1 | tr -d '[:space:]')
-    if [ "$ONCHAIN_HASH" != "$EXPECTED_HASH" ]; then
-      die "solana-verify on-chain hash mismatch: expected $EXPECTED_HASH, found $ONCHAIN_HASH"
+    if [ "$ONCHAIN_HASH" != "$ACTUAL_EXEC_HASH" ]; then
+      die "solana-verify on-chain hash mismatch: expected $ACTUAL_EXEC_HASH, found $ONCHAIN_HASH"
     fi
     echo "PASS: solana-verify on-chain hash matches ($ONCHAIN_HASH)"
   fi

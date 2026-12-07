@@ -6,6 +6,13 @@ import { checkNetwork, checkUrl, getAccounts, plain, requireTestNetwork } from '
 
 export const ROOT = path.resolve(import.meta.dirname, '../../..');
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+// The hash `solana-verify` reports (get-executable-hash, get-program-hash):
+// SHA-256 of the program bytes with trailing zero bytes dropped.
+export function executableHash(bytes) {
+  let end = bytes.length;
+  while (end > 0 && bytes[end - 1] === 0) end--;
+  return hash(bytes.subarray(0, end));
+}
 
 export function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';

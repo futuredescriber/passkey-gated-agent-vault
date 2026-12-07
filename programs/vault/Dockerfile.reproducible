@@ -7,13 +7,22 @@
 # Cargo.lock (--locked).
 #
 # Build with scripts/reproducible-build.sh (forces --platform linux/amd64 and
-# records the built image digest). For a public release, pin the base image
-# below to a specific @sha256:<digest> verified on your build host.
+# records the built image digest). This is an independent second build next to
+# scripts/solana-verify-build.sh: different base image and toolchain installers.
+#
+# Pinned downloads: the base image by digest, rustup-init by its published
+# SHA-256, and the Agave installer script by SHA-256. Not pinned: Debian
+# packages from apt, the Agave release the installer script fetches, and the
+# platform-tools archive cargo-build-sbf fetches. Changing RUSTUP_VERSION or
+# AGAVE_VERSION needs the matching checksum argument changed too.
 
-FROM debian:bookworm-slim AS builder
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS builder
 
 ARG RUST_VERSION=1.100.1
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 ARG AGAVE_VERSION=4.4.2
+ARG AGAVE_INSTALL_SHA256=f64981b307e3c02f3e1b555624beebce0d9c0475d145e451c6dc0a3ca6a494bd
 ARG PLATFORM_TOOLS_VERSION=v1.57
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -39,15 +48,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-# Install pinned Rust toolchain (minimal profile).
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}" --no-modify-path \
+# Install pinned Rust toolchain (minimal profile) with a checksum-pinned rustup-init.
+RUN curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+    && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --profile minimal --default-toolchain "${RUST_VERSION}" --no-modify-path \
+    && rm -f /tmp/rustup-init \
     && rustc --version \
     && cargo --version
 
-# Install pinned Agave release (provides cargo-build-sbf).
-RUN curl -sSfL "https://release.anza.xyz/v${AGAVE_VERSION}/install" \
-      | sh -s -- --data-dir "${SOLANA_INSTALL_DIR}" --no-modify-path \
+# Install pinned Agave release (provides cargo-build-sbf) with a checksum-pinned installer script.
+RUN curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/agave-install.sh "https://release.anza.xyz/v${AGAVE_VERSION}/install" \
+    && echo "${AGAVE_INSTALL_SHA256}  /tmp/agave-install.sh" | sha256sum -c - \
+    && sh /tmp/agave-install.sh --data-dir "${SOLANA_INSTALL_DIR}" --no-modify-path \
+    && rm -f /tmp/agave-install.sh \
     && cargo-build-sbf --version
 
 WORKDIR /work/programs/vault
