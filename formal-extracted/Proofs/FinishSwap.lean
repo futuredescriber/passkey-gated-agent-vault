@@ -307,7 +307,7 @@ theorem finish_spec (v : state.Vault) (ia oa : U64) (hone : OneSleeve v) :
 /-- While the model holds a swap snapshot, the vault is not locked down or
     exiting and the snapshot names the deployment's vault: `beginSwap`
     requires all three, and the model's `Step` allows only `finishSwap`
-    while a snapshot is held. `swap_clean_reach` proves this for every
+    and deposits from outside while a snapshot is held. `swap_clean_reach` proves this for every
     reachable model state. (In the program, `begin_swap` checks the first
     two, and `require_finish_next` makes `finish_swap` the next instruction
     of the program, so nothing of it runs in between.) -/
@@ -323,7 +323,7 @@ theorem swap_clean_reach {env : Vault.Env} {hist : List Vault.Event} {s : Vault.
     cases step with | commit now g runtime funds seq =>
     intro w hw
     cases e with
-    | beginSwap signer p a following =>
+    | beginSwap signer p a following payee =>
       simp only [Vault.after, Vault.controlAfter, Option.some.injEq] at hw
       subst hw
       obtain ⟨-, lock, ex, -, -, hv, -⟩ := g
@@ -331,10 +331,12 @@ theorem swap_clean_reach {env : Vault.Env} {hist : List Vault.Event} {s : Vault.
       exact ⟨by simpa using lock, ex, hv⟩
     | finishSwap p a route n => simp [Vault.after, Vault.controlAfter] at hw
     | walletOpen o t => simp [Vault.after, Vault.controlAfter] at hw
+    | deposit => exact ih w hw
     | _ =>
       simp only [Vault.after, Vault.controlAfter] at hw
-      rcases seq with h | ⟨p, a, route, n, h⟩
+      rcases seq with h | ⟨p, a, route, n, h⟩ | ⟨src, b, n, m, u, h⟩
       · simp [h] at hw
+      · cases h
       · cases h
 
 /-- Whenever `check_finish` returned `Ok` for a vault linked to `s` and

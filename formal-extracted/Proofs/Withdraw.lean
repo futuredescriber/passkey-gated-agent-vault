@@ -280,9 +280,10 @@ choice). The passkey check (`verify`) is done by the program's wrapper
 
 /-- Whenever the extracted Rust `withdraw` rules return `Ok payout` for a
     vault whose enrolled destinations are `ds`, then, if the passkey approval
-    checks out, the model allows the withdrawal step with the checked
-    token-account owner as `ataOwner`; its single beneficiary is the
-    destination wallet, and the amount transferred is the approved amount. -/
+    checks out, the model allows the withdrawal step to any token account
+    whose owner, as the program read it, is the checked beneficiary; its
+    single beneficiary is the destination wallet, and the amount
+    transferred is the approved amount. -/
 theorem withdraw_refines_model_guard
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (t : Vault.Ticket) (decimals : Nat)
@@ -290,15 +291,15 @@ theorem withdraw_refines_model_guard
     (amount : U64) (ps : Array position.Position 8#usize)
     (hdest : s.destinations = ds.val.map addr) :
     withdraw.withdraw ds dest acct mint amount ps ⦃ r ps' =>
-      ∀ payout, r = .Ok payout →
+      ∀ payout, r = .Ok payout → ∀ (account : Spec.Address) (fee : Vault.TransferFee),
         let w : Vault.Withdrawal :=
           { wallet := addr dest, mint := addr mint, decimals, amount := amount.val }
         (Vault.verify d sig s now 3 t (.withdraw w) →
-          Vault.Allowed d sig now s (.withdraw w (addr payout.beneficiary) t)) ∧
-        Vault.beneficiaries d (.withdraw w (addr payout.beneficiary) t) = [addr dest] ∧
+          Vault.Allowed d sig now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ∧
+        Vault.beneficiaries d (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t) = [addr dest] ∧
         payout.amount.val = w.amount ∧ Removed ps mint amount ps' ⦄ := by
   apply WP.spec_mono (withdraw_spec ds dest acct mint amount ps)
-  rintro ⟨r, ps'⟩ h payout hr
+  rintro ⟨r, ps'⟩ h payout hr account fee
   subst hr
   simp only [WP.uncurry'] at h
   obtain ⟨⟨hpos, hmem, -, -, -⟩, hpay, hrem⟩ := h
@@ -321,20 +322,20 @@ theorem withdraw_refines_model
     (amount : U64) (ps : Array position.Position 8#usize) :
     (do let ds ← state.Vault.impl.destinations v
         withdraw.withdraw ds dest acct mint amount ps) ⦃ r ps' =>
-      ∀ payout, r = .Ok payout →
+      ∀ payout, r = .Ok payout → ∀ (account : Spec.Address) (fee : Vault.TransferFee),
         let w : Vault.Withdrawal :=
           { wallet := addr dest, mint := addr mint, decimals, amount := amount.val }
         (Vault.verify d sig s now 3 t (.withdraw w) →
-          Vault.Allowed d sig now s (.withdraw w (addr payout.beneficiary) t)) ∧
-        Vault.beneficiaries d (.withdraw w (addr payout.beneficiary) t) = [addr dest] ∧
+          Vault.Allowed d sig now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ∧
+        Vault.beneficiaries d (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t) = [addr dest] ∧
         payout.amount.val = w.amount ∧ Removed ps mint amount ps' ∧
         Links addr { v with sleeves := Array.make 1#usize [{ sleeve0 v with positions := ps' }] }
-          (Vault.controlAfter now s (.withdraw w (addr payout.beneficiary) t)) ⦄ := by
+          (Vault.controlAfter now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ⦄ := by
   step as ⟨ ds, hds ⟩
   apply WP.spec_mono (withdraw_refines_model_guard addr d sig now s t decimals ds dest acct mint amount ps
     (by rw [hl.destinations, hds]))
-  rintro ⟨r, ps'⟩ h payout hr
-  obtain ⟨h1, h2, h3, h4⟩ := h payout hr
+  rintro ⟨r, ps'⟩ h payout hr account fee
+  obtain ⟨h1, h2, h3, h4⟩ := h payout hr account fee
   exact ⟨h1, h2, h3, h4, hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12,
     hl.13, hl.14⟩
 

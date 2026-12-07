@@ -34,6 +34,48 @@ structure Deployment where
 def treasury (d : Deployment) (mint : Address) :=
   if mint = d.nativeMint then d.wrapped else d.sleeveToken mint
 
+/-- A mint's transfer-fee setting in effect for one transfer (Token-2022's
+    `TransferFeeConfig`): a rate in basis points, at most 10,000 (Token-2022
+    refuses more, `MAX_FEE_BASIS_POINTS`), capped at `maximum` units. The
+    default, no fee, is every other mint's. -/
+structure TransferFee where
+  basisPoints : Fin 10001 := 0
+  maximum : Nat := 0
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The units withheld from a transfer of `n`: the rate, rounded up, capped
+    at the maximum (Token-2022's `calculate_fee`). -/
+def TransferFee.on (c : TransferFee) (n : Nat) : Nat :=
+  min c.maximum ((n * c.basisPoints.val + 9999) / 10000)
+
+/-- The fee never exceeds the amount transferred. -/
+theorem TransferFee.on_le (c : TransferFee) (n : Nat) : c.on n ≤ n := by
+  have hm : n * c.basisPoints.val ≤ n * 10000 := Nat.mul_le_mul_left n (Nat.le_of_lt_succ c.basisPoints.isLt)
+  have hlt : (n * c.basisPoints.val + 9999) / 10000 < n + 1 := by
+    rw [Nat.div_lt_iff_lt_mul (by decide)]
+    generalize n * c.basisPoints.val = q at hm ⊢
+    omega
+  exact Nat.le_trans (Nat.min_le_right _ _) (by omega)
+
+/-- What a transfer of `n` units of `mint` out of the vault withholds at its
+    destination: nothing for wrapped SOL, else the mint's fee. -/
+def charge (d : Deployment) (mint : Address) (c : TransferFee) (n : Nat) : Nat :=
+  if mint = d.nativeMint then 0 else c.on n
+
+theorem charge_le (d : Deployment) (mint : Address) (c : TransferFee) (n : Nat) :
+    charge d mint c n ≤ n := by
+  unfold charge; split
+  · exact Nat.zero_le n
+  · exact TransferFee.on_le c n
+
+/-- Where a token transfer out of the vault goes: the token account
+    credited, its owner as the program read it, and the mint's transfer fee. -/
+structure Payee where
+  account : Address
+  owner : Address
+  fee : TransferFee := {}
+  deriving DecidableEq, Repr
+
 structure Opening where
   cfg : Config
   signer : Address
@@ -130,10 +172,12 @@ structure Sweep where
   owner : Address
   tokenAccount : Address
   ataOwner : Address
+  dest : Address  -- the wallet's token account a transfer credits
   mint : Address
   tokens : Nat
   rent : Nat
   close : Bool
+  fee : TransferFee := {}
   deriving DecidableEq, Repr
 
 inductive Event
@@ -143,9 +187,9 @@ inductive Event
   | cancel (signer : Address)
   | approve (p : Proposal) (t : Ticket)
   | beginSwap (executor : Address) (p : Proposal) (accounts : SwapAccounts)
-      (firstFollowing : Option (Nat × SwapAccounts))
+      (firstFollowing : Option (Nat × SwapAccounts)) (to : Payee)
   | finishSwap (p : Proposal) (accounts : SwapAccounts) (routeSource : Address) (received : Nat)
-  | withdraw (w : Withdrawal) (ataOwner : Address) (t : Ticket)
+  | withdraw (w : Withdrawal) (to : Payee) (t : Ticket)
   | exit (wallet : Address) (t : Ticket)
   | close (signer : Address)
   | sweep (w : Sweep)
@@ -155,6 +199,9 @@ inductive Event
   | wrap (source dest held : Nat)
   | sweepIn (source dest held : Nat)
   | invalid (tag : Nat)
+  /-- Not an instruction of the program: anyone outside it credits `account`
+      with `lamports` from `source` and with `units` of `mint`. -/
+  | deposit (source account : Address) (lamports : Nat) (mint : Address) (units : Nat)
   deriving DecidableEq, Repr
 
 def Event.tags : Event → List Nat
@@ -162,7 +209,7 @@ def Event.tags : Event → List Nat
   | .record .. => [1] | .cancel _ => [2]
   | .approve .. => [3] | .beginSwap .. => [4] | .finishSwap .. => [5] | .withdraw .. => [7] | .exit .. => [8]
   | .close _ => [26] | .sweep _ => [11] | .sweepSol .. => [12] | .stray .. => [27]
-  | .lock _ => [13] | .wrap .. => [17] | .sweepIn .. => [23] | .invalid k => [k]
+  | .lock _ => [13] | .wrap .. => [17] | .sweepIn .. => [23] | .invalid k => [k] | .deposit .. => []
 
 def free (s : State) (now : Int) : Prop :=
   match s.slot with
@@ -213,14 +260,14 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
   | .cancel signer => s.opened ∧ signer = s.cfg.agent ∧ s.slot ≠ .empty
   | .approve p t => Active s ∧ s.slot = .pending p ∧ now ≤ p.approveBy ∧
       verify d sig s now 2 t (.approve p)
-  | .beginSwap signer p a following => signer = s.cfg.agent ∧ !s.locked ∧ s.exitTo = none ∧
+  | .beginSwap signer p a following _ => signer = s.cfg.agent ∧ !s.locked ∧ s.exitTo = none ∧
       (∃ atTime, s.slot = .approved p atTime ∧ atTime + s.cfg.window < 2^63 ∧
         now ≤ atTime + s.cfg.window) ∧ following = some (5, a) ∧
       a.vault = d.vault ∧ a.input = treasury d p.input ∧ a.output = treasury d p.output ∧
       a.input ≠ a.output
   | .finishSwap p a route n => !s.locked ∧ s.exitTo = none ∧
       (∃ tm, s.slot = .approved p tm) ∧ route ≠ a.output ∧ Settles s p a n
-  | .withdraw w owner t => w.wallet ∈ s.destinations ∧ owner = w.wallet ∧ w.amount > 0 ∧ w.amount ≤ max64 ∧
+  | .withdraw w to t => w.wallet ∈ s.destinations ∧ to.owner = w.wallet ∧ w.amount > 0 ∧ w.amount ≤ max64 ∧
       verify d sig s now 3 t (.withdraw w)
   | .exit w t => w ∈ s.destinations ∧
       verify d sig s now (if s.exitTo.isSome then 10 else 4) t (.exit w s.exitTo)
@@ -235,13 +282,14 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
   | .wrap a b _ => s.opened ∧ a = d.sleeve ∧ b = d.wrapped
   | .sweepIn a b _ => s.opened ∧ a = d.intake ∧ b = d.wrapped
   | .invalid _ => False
+  | .deposit .. => True
 
 def controlAfter (now : Int) (s : State) : Event → State
   | .walletOpen o _ => { opened := true, cfg := o.cfg, creator := o.signer, listed := o.cfg.starterTokens,
                          confirmed := true, counter := s.counter + 1, destinations := [o.signer] }
   | .enroll m _ => { s with listed := s.listed ++ [m], counter := s.counter+1 }
   | .record _ p => { s with seq := p.seq, slot := .pending p }
-  | .beginSwap _ p a _ => { s with swap := some (snapshot s p a) }
+  | .beginSwap _ p a _ _ => { s with swap := some (snapshot s p a) }
   | .finishSwap .. => { s with slot := .empty, swap := none }
   | .cancel _ => { s with slot := .empty }
   | .approve p _ => { s with slot := .approved p now, counter := s.counter+1 }
@@ -263,15 +311,16 @@ def Event.wallet : Event → Option Address
   | .sweepSol w .. => some w
   | _ => none
 
-/-- Beneficiaries of actual payout operations. A token transfer uses the
-    owner read from the destination account. Closing or unwrapping names
-    the wallet directly. A zero-balance sweep can have no payout at all. -/
+/-- Beneficiaries of actual payout operations: the owner of each account
+    credited. A token transfer credits the destination token account, whose
+    owner the program read. Closing or unwrapping credits the wallet
+    directly. A zero-balance sweep can have no payout at all. -/
 def sweepBeneficiaries (d : Deployment) (w : Sweep) : List Address :=
   if w.close && w.mint == d.nativeMint then [w.wallet]
   else (if w.tokens > 0 then [w.ataOwner] else []) ++ (if w.close then [w.wallet] else [])
 
 def beneficiaries (d : Deployment) : Event → List Address
-  | .withdraw _ ataOwner _ => [ataOwner]
+  | .withdraw _ to _ => [to.owner]
   | .sweep w | .stray _ w => sweepBeneficiaries d w
   | .sweepSol w sleeveHeld excess => if sleeveHeld + excess > 0 then [w] else []
   | _ => []
@@ -279,24 +328,30 @@ def beneficiaries (d : Deployment) : Event → List Address
 def wrapAmount (o : Opening) :=
   o.held - (o.vaultRentCharge + o.ataRentCharge + o.float)
 
-/-- Wallet token accounts are projected to their checked beneficiary. The
-    route's external SOL delivery is separate from the program's own CPIs. -/
+/-- A sweep's lamports go to the wallet when it closes the account
+    (unwrapping wrapped SOL), and, for wrapped SOL moved without a close,
+    with the units to the destination token account. -/
+def sweepTo (d : Deployment) (w : Sweep) : Address :=
+  if w.mint = d.nativeMint ∧ w.close = false then w.dest else w.wallet
+
+/-- The route's external SOL delivery is separate from the program's own CPIs. -/
 def sweepMoves (d : Deployment) (w : Sweep) : List Move :=
-  [⟨w.tokenAccount, w.wallet,
+  [⟨w.tokenAccount, sweepTo d w,
     (if w.mint = d.nativeMint then w.tokens else 0) + (if w.close then w.rent else 0)⟩]
 
 def moves (d : Deployment) : Event → List Move
   | .walletOpen o _ => [⟨o.signer, d.vault, o.vaultRentCharge⟩, ⟨o.signer, d.wrapped, o.ataRentCharge⟩,
       ⟨o.signer, o.cfg.agent, o.float⟩, ⟨o.signer, d.wrapped, wrapAmount o⟩]
   | .sweepIn a b n | .wrap a b n => [⟨a,b,n⟩]
-  | .beginSwap signer p a _ =>
-    if p.input = d.nativeMint then [⟨a.input, signer, p.amount⟩] else []
+  | .beginSwap _ p a _ to =>
+    if p.input = d.nativeMint then [⟨a.input, to.account, p.amount⟩] else []
   | .finishSwap p a route n =>
     if p.output = d.nativeMint then [⟨route, a.output, n⟩] else []
-  | .withdraw w .. =>
-    if w.mint = d.nativeMint then [⟨d.wrapped, w.wallet, w.amount⟩] else []
+  | .withdraw w to _ =>
+    if w.mint = d.nativeMint then [⟨d.wrapped, to.account, w.amount⟩] else []
   | .sweep w | .stray _ w => sweepMoves d w
   | .sweepSol w a b => [⟨d.sleeve,w,a⟩, ⟨d.vault,w,b⟩]
+  | .deposit src b n _ _ => [⟨src, b, n⟩]
   | _ => []
 
 /-- Debit and credit each transfer in order with checked u64 endpoints. -/
@@ -306,14 +361,26 @@ def funded (l : Ledger) : List Move → Prop
       0 ≤ l m.dst ∧ l m.src ≤ max64 ∧
       applyMoves l [m] m.dst ≤ max64 ∧ funded (applyMoves l [m]) ms
 
+/-- The units each token transfer takes from its source. A transfer out of
+    the vault credits a token account, which receives them less the units
+    withheld (`withheld`). -/
 def tokenTransfer (d : Deployment) : Event → Option (Address × Move)
-  | .beginSwap signer p a _ => some (p.input, ⟨a.input, signer, p.amount⟩)
+  | .beginSwap _ p a _ to => some (p.input, ⟨a.input, to.account, p.amount⟩)
   | .finishSwap p a route n => some (p.output, ⟨route, a.output, n⟩)
-  | .withdraw w owner _ => some (w.mint, ⟨treasury d w.mint, owner, w.amount⟩)
+  | .withdraw w to _ => some (w.mint, ⟨treasury d w.mint, to.account, w.amount⟩)
   | .sweep w | .stray _ w =>
     if w.close && w.mint == d.nativeMint then none
-    else some (w.mint, ⟨w.tokenAccount, w.ataOwner, w.tokens⟩)
+    else some (w.mint, ⟨w.tokenAccount, w.dest, w.tokens⟩)
   | _ => none
+
+/-- The units the token program withholds at the destination of an event's
+    token transfer (its mint's transfer fee). `finishSwap`'s `received` is
+    what reached the output account. -/
+def withheld (d : Deployment) : Event → Nat
+  | .beginSwap _ p _ _ to => charge d p.input to.fee p.amount
+  | .withdraw w to _ => charge d w.mint to.fee w.amount
+  | .sweep w | .stray _ w => charge d w.mint w.fee w.tokens
+  | _ => 0
 
 def wrappedCredit (d : Deployment) : Event → Option (Address × Nat)
   | .walletOpen o _ => some (d.wrapped, wrapAmount o)
@@ -322,16 +389,24 @@ def wrappedCredit (d : Deployment) : Event → Option (Address × Nat)
 
 def tokenAfter (d : Deployment) (s : State) (e : Event) (mint : Address) : Ledger :=
   match tokenTransfer d e with
-  | some (m, transfer) => if m = mint then applyMoves (s.tokens m) [transfer] else s.tokens mint
+  | some (m, transfer) =>
+    if m = mint then fun a => applyMoves (s.tokens m) [transfer] a -
+      (if a = transfer.dst then (withheld d e : Int) else 0)
+    else s.tokens mint
   | none => fun a =>
     match wrappedCredit d e with
     | some (b, n) => s.tokens mint a + (if mint = d.nativeMint ∧ a = b then (n : Int) else 0)
     | none => match e with
       | .sweep w | .stray _ w => if mint = w.mint ∧ a = w.tokenAccount then 0 else s.tokens mint a
+      | .deposit _ b _ m u => s.tokens mint a + (if mint = m ∧ a = b then (u : Int) else 0)
       | _ => s.tokens mint a
 
+/-- A deposit's source is outside the vault: the model does not check what
+    it holds, only that the credited balances stay `u64`s. -/
 def balancesOK (d : Deployment) (s : State) (e : Event) : Prop :=
-  funded s.lamports (moves d e) ∧
+  (match e with
+    | .deposit _ b n _ _ => 0 ≤ s.lamports b ∧ s.lamports b + n ≤ max64
+    | _ => funded s.lamports (moves d e)) ∧
   (match tokenTransfer d e with
     | some (m, t) => funded (s.tokens m) [t] ∧ t.src ≠ t.dst
     | none => True) ∧
@@ -339,7 +414,7 @@ def balancesOK (d : Deployment) (s : State) (e : Event) : Prop :=
     | some (b, n) => 0 ≤ s.tokens d.nativeMint b ∧ s.tokens d.nativeMint b + n ≤ max64
     | none => True) ∧
   match e with
-  | .beginSwap _ p a _ => 0 ≤ s.tokens p.output a.output ∧ s.tokens p.output a.output ≤ max64
+  | .beginSwap _ p a _ _ => 0 ≤ s.tokens p.output a.output ∧ s.tokens p.output a.output ≤ max64
   | .walletOpen o _ => o.held ≤ s.lamports o.signer ∧
       o.vaultRentCharge = d.vaultRent - (s.lamports d.vault).toNat ∧
       o.ataRentCharge ≤ d.ataRent - (s.lamports d.wrapped).toNat
@@ -349,6 +424,7 @@ def balancesOK (d : Deployment) (s : State) (e : Event) : Prop :=
   | .sweep w | .stray _ w => s.tokens w.mint w.tokenAccount = w.tokens ∧
       (w.close = true → s.lamports w.tokenAccount =
         (w.rent : Int) + (if w.mint = d.nativeMint then (w.tokens : Int) else 0))
+  | .deposit _ b _ m u => 0 ≤ s.tokens m b ∧ s.tokens m b + u ≤ max64
   | _ => True
 
 def after (d : Deployment) (now : Int) (s : State) (e : Event) : State :=
@@ -369,7 +445,8 @@ structure Env where
 inductive Step (env : Env) : State → Event → State → Prop
   | commit (now : Int) (guards : Allowed env.deployment env.signed now s e)
       (runtime : env.runtimeOK now s e) (funds : balancesOK env.deployment s e)
-      (sequence : s.swap = none ∨ (∃ p a route n, e = .finishSwap p a route n)) :
+      (sequence : s.swap = none ∨ (∃ p a route n, e = .finishSwap p a route n) ∨
+        ∃ src b n m u, e = .deposit src b n m u) :
       Step env s e (after env.deployment now s e)
 
 def initial (env : Env) : State := { lamports := env.initialLamports, tokens := env.initialTokens }

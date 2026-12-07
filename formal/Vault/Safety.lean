@@ -103,15 +103,18 @@ theorem payout_to_confirmed_wallet (r : Reach env hist s) (step : Step env s e z
     case sweepSol => split at paid <;> simp_all
 
 /-- Before `walletOpen`, every other instruction fails its guards, so nothing
-    moves, pays out or executes. -/
+    moves, pays out or executes. Only deposits from outside can happen. -/
 theorem unopened_no_outflow (r : Reach env hist s) (ho : s.opened = false)
-    (step : Step env s e z) (notWalletOpen : ∀ o t, e ≠ .walletOpen o t) : False := by
+    (step : Step env s e z) (notWalletOpen : ∀ o t, e ≠ .walletOpen o t)
+    (notDeposit : ∀ src b n m u, e ≠ .deposit src b n m u) : False := by
   have hc : s.confirmed = false := by rw [← opened_iff_confirmed r, ho]
   obtain ⟨ex, slot⟩ := reachable_modes r
   have empty := unconfirmed_destinations r hc
   specialize slot hc
   cases step with | commit _ g _ =>
-    cases e <;> simp_all [Allowed, Active]
+    cases e
+    case deposit => exact notDeposit _ _ _ _ _ rfl
+    all_goals simp_all [Allowed, Active]
 
 theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
     o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
@@ -139,9 +142,9 @@ theorem enrollment_no_spend (step : Step env s (.enroll m t) z) :
     exact ⟨now, g.1, g.2.1, g.2.2.2.2.2, rfl, by funext k; simp [after, moves, applyMoves, net],
       rfl, rfl, rfl, rfl⟩
 
-theorem withdrawal_authorized (r : Reach env hist s) (step : Step env s (.withdraw w owner t) z) :
+theorem withdrawal_authorized (r : Reach env hist s) (step : Step env s (.withdraw w to t) z) :
     ∃ now, verify env.deployment env.signed s now 3 t (.withdraw w) ∧
-      s.confirmed ∧ w.wallet = s.creator ∧ owner = w.wallet ∧
+      s.confirmed ∧ w.wallet = s.creator ∧ to.owner = w.wallet ∧
       w.amount > 0 ∧ w.amount ≤ max64 ∧ (w.amount : Int) ≤ s.tokens w.mint (treasury env.deployment w.mint) ∧
       z.counter = t.counter+1 := by
   cases step with | commit now g _ funds _ =>
@@ -167,7 +170,7 @@ private theorem approval_origin (r : Reach env hist s) :
         exact ⟨t, .tail _ mem, sig⟩
 
 theorem begin_authorized (r : Reach env hist s)
-    (step : Step env s (.beginSwap signer p a following) z) :
+    (step : Step env s (.beginSwap signer p a following to) z) :
     ApprovedBy env s.cfg p hist ∧ signer = s.cfg.agent ∧ s.locked = false ∧ s.exitTo = none ∧
     following = some (5, a) ∧ z.swap = some (snapshot s p a) := by
   cases step with | commit _ g _ _ _ =>
@@ -181,7 +184,7 @@ theorem swap_authorized (r : Reach env hist s) (step : Step env s (.finishSwap p
   cases step with | commit _ g _ _ _ =>
     obtain ⟨lock, ex, ⟨tm, hs⟩, distinct, settled⟩ := g
     refine ⟨approval_origin r _ _ hs, settled, by simpa using lock, ex, rfl, rfl, ?_⟩
-    simp [after, tokenAfter, tokenTransfer, applyMoves, net, distinct]
+    simp [after, tokenAfter, tokenTransfer, withheld, applyMoves, net, distinct]
 
 private theorem fixed_step (st : Step env s e z) (h : s.opened = true) :
     z.opened = true ∧ z.cfg = s.cfg ∧ z.creator = s.creator := by

@@ -20,13 +20,13 @@ excess, a lamport move the wrapper makes itself), and `Runs ops W W'` says
 that running `ops` in order from `W` gives `W'` with each call behaving as
 its specification says.
 
-The model credits a payout to the wallet that owns the destination token
-account (its "projection"), while the token program credits the token
-account itself. So the link is split: `VaultLinked VS` holds for a set of
-accounts `VS` the model tracks exactly (the vault's own accounts), and the
-accounts a payout reaches (the wallet, its token accounts, the executor's
-token account) are outside `VS`; for those, the per-instruction theorems
-state the real change next to the model's.
+The link is split: `VaultLinked VS` holds for a set of accounts `VS` the
+model tracks exactly (the vault's own accounts), and the accounts a payout
+reaches (the wallet, its token accounts, the executor's token account) are
+outside `VS`, whose model entries are not linked; for those, the
+per-instruction theorems state the real change next to the model's.
+Between instructions, the accounts of `VS` change only by deposits
+(`DepositSpec`), each one a model `deposit` event (`deposit_ledger`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -63,13 +63,29 @@ structure SystemTransferSpec (src dst : Bytes32) (n : Nat) (W W' : Bal) : Prop w
   amt : W'.amt = W.amt
   mint : W'.mint = W.mint
 
+/-- The units the token program withholds at the destination of a transfer
+    of `n`: none for wrapped SOL (`native`), else the mint's transfer fee
+    in effect (`fee`, Token-2022's `TransferFeeConfig`; the default, no fee,
+    for every other mint). Never more than `n` (`withheldBy_le`). -/
+def withheldBy (native : Bool) (fee : Vault.TransferFee) (n : Nat) : Nat :=
+  if native then 0 else fee.on n
+
+theorem withheldBy_le (native : Bool) (fee : Vault.TransferFee) (n : Nat) : withheldBy native fee n ≤ n := by
+  unfold withheldBy; split
+  · exact Nat.zero_le n
+  · exact Vault.TransferFee.on_le fee n
+
 /-- Token `TransferChecked` (12) of `n` units from token account `src` to
-    `dst`, for a mint without a transfer fee: `src` held `n`, and the units
-    moved; for wrapped SOL (`native`) the same lamports moved with them;
-    nothing else changes. -/
-structure TokenTransferSpec (native : Bool) (src dst : Bytes32) (n : Nat) (W W' : Bal) : Prop where
+    `dst`, for a mint whose transfer fee in effect is `fee`: `src` held
+    `n`, and `n` units left it; `dst` received them less the fee
+    (`withheldBy`: Token-2022 keeps the fee in the destination account,
+    outside its `amount`); for wrapped SOL (`native`, no fee) the same
+    lamports moved with them; nothing else changes. -/
+structure TokenTransferSpec (native : Bool) (fee : Vault.TransferFee) (src dst : Bytes32) (n : Nat)
+    (W W' : Bal) : Prop where
   funded : n ≤ W.amt src
-  amt : ∀ k, (W'.amt k : Int) = W.amt k + moved src dst n k
+  amt : ∀ k, (W'.amt k : Int) = W.amt k + moved src dst n k -
+    (if k = dst then (withheldBy native fee n : Int) else 0)
   lam : ∀ k, (W'.lam k : Int) = W.lam k + (if native then moved src dst n k else 0)
   mint : W'.mint = W.mint
 
@@ -97,7 +113,7 @@ structure SyncNativeSpec (acct : Bytes32) (reserve : Nat) (W W' : Bal) : Prop wh
     the lamport move `sweep_sol` makes itself (`set_lamports`). -/
 inductive Op
   | system (src dst : Bytes32) (n : Nat)
-  | token (native : Bool) (src dst : Bytes32) (n : Nat)
+  | token (native : Bool) (fee : Vault.TransferFee) (src dst : Bytes32) (n : Nat)
   | close (native : Bool) (acct dst : Bytes32)
   | sync (acct : Bytes32) (reserve : Nat)
   | direct (src dst : Bytes32) (n : Nat)
@@ -105,7 +121,7 @@ inductive Op
 /-- The specification each call is assumed to meet. -/
 def Op.Spec : Op → Bal → Bal → Prop
   | .system s d n => SystemTransferSpec s d n
-  | .token nat s d n => TokenTransferSpec nat s d n
+  | .token nat f s d n => TokenTransferSpec nat f s d n
   | .close nat a d => CloseAccountSpec nat a d
   | .sync a r => SyncNativeSpec a r
   | .direct s d n => SystemTransferSpec s d n
@@ -145,10 +161,20 @@ theorem moveNat_int (f : Bytes32 → Nat) (src dst : Bytes32) (n : Nat) (h : n �
   unfold moveNat moved
   split_ifs <;> subst_vars <;> omega
 
+/-- Units after moving `n` from `src` to `dst`, which keeps `w` of them. -/
+def moveNatFee (f : Bytes32 → Nat) (src dst : Bytes32) (n w : Nat) (k : Bytes32) : Nat :=
+  (f k + (if k = dst then n - w else 0)) - (if k = src then n else 0)
+
+theorem moveNatFee_int (f : Bytes32 → Nat) (src dst : Bytes32) (n w : Nat) (h : n ≤ f src) (hw : w ≤ n)
+    (k : Bytes32) :
+    (moveNatFee f src dst n w k : Int) = f k + moved src dst n k - (if k = dst then (w : Int) else 0) := by
+  unfold moveNatFee moved
+  split_ifs <;> subst_vars <;> omega
+
 /-- The preconditions under which each call succeeds. -/
 def Op.Pre : Op → Bal → Prop
   | .system s d n, W | .direct s d n, W => n ≤ W.lam s ∧ (s ≠ d → W.lam d + n ≤ Spec.max64)
-  | .token nat s d n, W => n ≤ W.amt s ∧ (s ≠ d → W.amt d + n ≤ Spec.max64) ∧
+  | .token nat _ s d n, W => n ≤ W.amt s ∧ (s ≠ d → W.amt d + n ≤ Spec.max64) ∧
       (nat = true → n ≤ W.lam s ∧ (s ≠ d → W.lam d + n ≤ Spec.max64))
   | .close nat a d, W => a ≠ d ∧ (nat = false → W.amt a = 0) ∧ W.lam d + W.lam a ≤ Spec.max64
   | .sync a r, W => W.amt a + r ≤ W.lam a
@@ -156,6 +182,16 @@ def Op.Pre : Op → Bal → Prop
 private theorem moveNat_le (f : Bytes32 → Nat) (src dst : Bytes32) (n : Nat) (hf : ∀ k, f k ≤ Spec.max64)
     (hd : src ≠ dst → f dst + n ≤ Spec.max64) (k : Bytes32) : moveNat f src dst n k ≤ Spec.max64 := by
   unfold moveNat
+  have := hf k
+  split_ifs with h1 h2 h2
+  · omega
+  · subst h1; have := hd (Ne.symm h2); omega
+  · omega
+  · omega
+
+private theorem moveNatFee_le (f : Bytes32 → Nat) (src dst : Bytes32) (n w : Nat) (hf : ∀ k, f k ≤ Spec.max64)
+    (hd : src ≠ dst → f dst + n ≤ Spec.max64) (k : Bytes32) : moveNatFee f src dst n w k ≤ Spec.max64 := by
+  unfold moveNatFee
   have := hf k
   split_ifs with h1 h2 h2
   · omega
@@ -194,9 +230,9 @@ def Op.apply (op : Op) (W : Bal) (h : op.Pre W) : Bal :=
   | .system s d n, h | .direct s d n, h =>
     ⟨moveNat W.lam s d n, W.amt, W.mint,
       fun k => ⟨moveNat_le W.lam s d n (fun j => (W.u64 j).1) h.2 k, (W.u64 k).2⟩⟩
-  | .token nat s d n, h =>
-    ⟨if nat = true then moveNat W.lam s d n else W.lam, moveNat W.amt s d n, W.mint,
-      fun k => ⟨token_lam_le W nat s d n h.2.2 k, moveNat_le W.amt s d n (fun j => (W.u64 j).2) h.2.1 k⟩⟩
+  | .token nat f s d n, h =>
+    ⟨if nat = true then moveNat W.lam s d n else W.lam, moveNatFee W.amt s d n (withheldBy nat f n), W.mint,
+      fun k => ⟨token_lam_le W nat s d n h.2.2 k, moveNatFee_le W.amt s d n _ (fun j => (W.u64 j).2) h.2.1 k⟩⟩
   | .close _ a d, h =>
     ⟨fun k => if k = a then 0 else if k = d then W.lam d + W.lam a else W.lam k,
       fun k => if k = a then 0 else W.amt k, W.mint,
@@ -212,8 +248,8 @@ theorem Op.apply_spec (op : Op) (W : Bal) (h : op.Pre W) : op.Spec W (op.apply W
     exact ⟨h.1, moveNat_int W.lam s d n h.1, rfl, rfl⟩
   | .direct s d n, h =>
     exact ⟨h.1, moveNat_int W.lam s d n h.1, rfl, rfl⟩
-  | .token nat s d n, h =>
-    refine ⟨h.1, moveNat_int W.amt s d n h.1, fun k => ?_, rfl⟩
+  | .token nat f s d n, h =>
+    refine ⟨h.1, moveNatFee_int W.amt s d n _ h.1 (withheldBy_le nat f n), fun k => ?_, rfl⟩
     cases nat
     · simp [Op.apply]
     · simp only [Op.apply, ↓reduceIte]
@@ -242,12 +278,24 @@ theorem Op.spec_satisfiable (op : Op) (W : Bal) (h : op.Pre W) : ∃ W', op.Spec
     units, a 5-unit token transfer between two different accounts meets
     `TokenTransferSpec` and really credits 5. -/
 theorem token_transfer_example (a b : Bytes32) (hab : a ≠ b) :
-    ∃ W W', TokenTransferSpec false a b 5 W W' ∧ W'.amt b = W.amt b + 5 := by
+    ∃ W W', TokenTransferSpec false {} a b 5 W W' ∧ W'.amt b = W.amt b + 5 := by
   let W : Bal := ⟨fun _ => 10, fun _ => 10, fun _ => a, fun _ => by unfold Spec.max64; omega⟩
-  have h : (Op.token false a b 5).Pre W := by
+  have h : (Op.token false {} a b 5).Pre W := by
     refine ⟨Nat.le_succ_of_le (by omega), fun _ => by unfold Spec.max64; show 10 + 5 ≤ _; omega, fun h => by cases h⟩
-  refine ⟨W, (Op.token false a b 5).apply W h, (Op.token false a b 5).apply_spec W h, ?_⟩
-  simp [Op.apply, moveNat, W, hab.symm]
+  refine ⟨W, (Op.token false {} a b 5).apply W h, (Op.token false {} a b 5).apply_spec W h, ?_⟩
+  simp [Op.apply, moveNatFee, withheldBy, Vault.TransferFee.on, W, hab.symm]
+
+/-- With a transfer fee of 100 basis points (at most 1,000 units), a
+    500-unit transfer takes 500 from its source and credits 495. -/
+theorem token_fee_example (a b : Bytes32) (hab : a ≠ b) :
+    ∃ W W', TokenTransferSpec false ⟨100, 1000⟩ a b 500 W W' ∧
+      W'.amt b = W.amt b + 495 ∧ W'.amt a + 500 = W.amt a := by
+  let W : Bal := ⟨fun _ => 1000, fun _ => 1000, fun _ => a, fun _ => by unfold Spec.max64; omega⟩
+  have h : (Op.token false ⟨100, 1000⟩ a b 500).Pre W := by
+    refine ⟨by show 500 ≤ 1000; omega, fun _ => by unfold Spec.max64; show 1000 + 500 ≤ _; omega,
+      fun h => by cases h⟩
+  refine ⟨W, _, (Op.token false ⟨100, 1000⟩ a b 500).apply_spec W h, ?_, ?_⟩ <;>
+    simp [Op.apply, moveNatFee, withheldBy, Vault.TransferFee.on, W, hab, hab.symm]
 
 /-! ## The link -/
 
@@ -258,17 +306,6 @@ def VaultLinked (VS : Bytes32 → Prop) (addr : Bytes32 → Spec.Address) (s : V
   ∀ k, VS k → s.lamports (addr k) = W.lam k ∧
     ∀ m, s.tokens (addr m) (addr k) = if W.mint k = m then (W.amt k : Int) else 0
 
-/-- Nothing outside the program changed an account of `VS` between two
-    instructions: no deposit, no other program's transfer. -/
-def Untouched (VS : Bytes32 → Prop) (W W' : Bal) : Prop :=
-  ∀ k, VS k → W'.lam k = W.lam k ∧ W'.amt k = W.amt k ∧ W'.mint k = W.mint k
-
-theorem VaultLinked.untouched {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} {s : Vault.State} {W W' : Bal}
-    (h : VaultLinked VS addr s W) (f : Untouched VS W W') : VaultLinked VS addr s W' := by
-  intro k hk
-  obtain ⟨hl, ht⟩ := h k hk
-  obtain ⟨fl, fa, fm⟩ := f k hk
-  exact ⟨by rw [fl]; exact hl, fun m => by rw [fa, fm]; exact ht m⟩
 
 /-- The model's ledger at an account of `VS` after a move: with `addr`
     injective, a move whose source is `src` and whose destination is
@@ -327,6 +364,109 @@ theorem tok_after_move {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address}
     · simp only [moved, kd, hks, ↓reduceIte, sub_self, add_zero] at post
       split <;> simp [post]
 
+/-- `tok_after_move` for a transfer that keeps a fee at its destination
+    outside `VS`: the fee changes no account of `VS`. -/
+theorem tok_after_move_fee {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
+    {tokens : Spec.Address → Spec.Ledger} {W W' : Bal} {src dst mint : Bytes32} {n f f' : Nat}
+    (hnd : ¬ VS dst) (hmint : W.mint src = mint) {k : Bytes32} (hk : VS k)
+    (pre : ∀ m, tokens (addr m) (addr k) = if W.mint k = m then (W.amt k : Int) else 0)
+    (post : (W'.amt k : Int) = W.amt k + moved src dst n k - (if k = dst then (f' : Int) else 0))
+    (pm : W'.mint = W.mint) (m : Bytes32) :
+    (if addr mint = addr m then Spec.applyMoves (tokens (addr mint)) [⟨addr src, addr dst, n⟩] (addr k) -
+        (if addr k = addr dst then (f : Int) else 0)
+      else tokens (addr m) (addr k)) = if W'.mint k = m then (W'.amt k : Int) else 0 := by
+  have kd : k ≠ dst := fun h => hnd (h ▸ hk)
+  have akd : addr k ≠ addr dst := fun h => kd (inj h)
+  simp only [kd, akd, ↓reduceIte, sub_zero] at post ⊢
+  exact tok_after_move inj (.inl rfl) hnd hmint hk pre post pm m
+
+/-! ## Deposits
+
+Between two instructions, anyone outside the program can credit the
+vault's accounts: send lamports to any account (a System transfer), send
+or mint units to a token account, call `SyncNative` on a wrapped-SOL
+account after sending it SOL, or create a token account at an address with
+no data. None of these needs the program's signature. Debiting an account
+of the vault does: the vault account is the program's, the deposit
+address and the sleeve are addresses only the program signs for, and the
+token accounts they hold have no delegate or close authority (the program
+sets none, and checks the sleeve's accounts for it). `DepositSpec` names
+this assumption, one account at a time; `deposit_ledger` shows each is a
+model `deposit` event. One debit from outside is not covered: a
+Token-2022 mint's permanent delegate (extension 12) can transfer or burn
+units from any account of its mint. `read_mint` refuses that extension
+for every listed mint, but `withdraw`, `sweep` and `sweep_stray` read
+their mint with `read_mint_base`, which does not check extensions. -/
+
+/-- Something outside the program credited account `k` of `VS` (a named
+    assumption): its lamports and units did not decrease, its mint is the
+    same unless it held no units (an account created at an address with
+    none), and no other account of `VS` changed. -/
+structure DepositSpec (VS : Bytes32 → Prop) (k : Bytes32) (W W' : Bal) : Prop where
+  lam : W.lam k ≤ W'.lam k
+  amt : W.amt k ≤ W'.amt k
+  mint : W'.mint k = W.mint k ∨ W.amt k = 0
+  others : ∀ j, VS j → j ≠ k → W'.lam j = W.lam j ∧ W'.amt j = W.amt j ∧ W'.mint j = W.mint j
+
+/-- The model's event for a deposit into `k` from `src`. -/
+def depositOf (addr : Bytes32 → Spec.Address) (src k : Bytes32) (W W' : Bal) : Vault.Event :=
+  .deposit (addr src) (addr k) (W'.lam k - W.lam k) (addr (W'.mint k)) (W'.amt k - W.amt k)
+
+/-- A deposit into an account of `VS` from an account outside it: if the
+    model's ledgers are the real balances on `VS` before, the model's
+    balance conditions for its `deposit` event hold, and its ledgers after
+    it are the real balances on `VS` after. -/
+theorem deposit_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
+    {d : Vault.Deployment} (now : Int) {s : Vault.State} {W W' : Bal} {src k : Bytes32}
+    (hk : VS k) (nsrc : ¬ VS src) (inv : VaultLinked VS addr s W) (dep : DepositSpec VS k W W') :
+    Vault.balancesOK d s (depositOf addr src k W W') ∧
+      VaultLinked VS addr (Vault.after d now s (depositOf addr src k W W')) W' := by
+  obtain ⟨kl, kt⟩ := inv k hk
+  have u := W'.u64 k
+  have dl := dep.lam
+  have da := dep.amt
+  have hsk : src ≠ k := fun h => nsrc (h ▸ hk)
+  have cl : ((W'.lam k - W.lam k : Nat) : Int) = (W'.lam k : Int) - W.lam k := Nat.cast_sub dl
+  have ca : ((W'.amt k - W.amt k : Nat) : Int) = (W'.amt k : Int) - W.amt k := Nat.cast_sub da
+  have htm : s.tokens (addr (W'.mint k)) (addr k) = W.amt k := by
+    rw [kt]
+    rcases dep.mint with hm | h0
+    · simp [hm]
+    · split <;> simp [h0]
+  refine ⟨⟨⟨by rw [kl]; omega, by rw [kl, cl]; omega⟩, trivial, trivial, by rw [htm]; omega,
+    by rw [htm, ca]; omega⟩, ?_⟩
+  intro j hj
+  obtain ⟨pl, pt⟩ := inv j hj
+  have hsj : src ≠ j := fun h => nsrc (h ▸ hj)
+  refine ⟨?_, fun m => ?_⟩
+  · show Spec.applyMoves s.lamports [⟨addr src, addr k, W'.lam k - W.lam k⟩] (addr j) = W'.lam j
+    refine lam_after_move inj (.inl rfl) hj pl ?_
+    by_cases hjk : j = k
+    · subst hjk; simp only [moved, ↓reduceIte, hsj.symm, cl]; omega
+    · simp only [moved, hjk, hsj.symm, ↓reduceIte, sub_self, add_zero]
+      exact_mod_cast (dep.others j hj hjk).1
+  · show s.tokens (addr m) (addr j) + (if addr m = addr (W'.mint k) ∧ addr j = addr k then
+        ((W'.amt k - W.amt k : Nat) : Int) else 0) = _
+    simp only [inj.eq_iff]
+    by_cases hjk : j = k
+    · subst hjk
+      rw [pt m, ca]
+      by_cases h1 : W'.mint j = m
+      · rw [ite_eq_left (⟨h1.symm, rfl⟩ : m = W'.mint j ∧ j = j), ite_eq_left h1]
+        by_cases h2 : W.mint j = m
+        · rw [ite_eq_left h2]; omega
+        · rw [ite_eq_right h2]
+          have h0 : W.amt j = 0 := dep.mint.resolve_left (fun h => h2 (h.symm.trans h1))
+          rw [h0]; simp
+      · rw [ite_eq_right (fun h : m = W'.mint j ∧ j = j => h1 h.1.symm), ite_eq_right h1]
+        by_cases h2 : W.mint j = m
+        · rw [ite_eq_left h2]
+          have h0 : W.amt j = 0 := dep.mint.resolve_left (fun h => h1 (h.trans h2))
+          rw [h0]; simp
+        · rw [ite_eq_right h2]; simp
+    · obtain ⟨ol, oa, om⟩ := dep.others j hj hjk
+      simp [hjk, pt m, oa, om]
+
 /-! ## The model's conditions outside the vault
 
 The model's `balancesOK` also bounds its ledgers at the addresses a payout
@@ -349,50 +489,53 @@ def sweepPaid (d : Vault.Deployment) (w : Vault.Sweep) : Nat :=
 
 /-- The model's conditions at the addresses outside the vault. -/
 def Outside (d : Vault.Deployment) (s : Vault.State) : Vault.Event → Prop
-  | .withdraw w owner _ => DstOK (s.tokens w.mint) owner w.amount ∧
-      (w.mint = d.nativeMint → DstOK s.lamports w.wallet w.amount)
-  | .beginSwap signer p _ _ => DstOK (s.tokens p.input) signer p.amount ∧
-      (p.input = d.nativeMint → DstOK s.lamports signer p.amount)
+  | .withdraw w payee _ => DstOK (s.tokens w.mint) payee.account w.amount ∧
+      (w.mint = d.nativeMint → DstOK s.lamports payee.account w.amount)
+  | .beginSwap _ p _ _ payee => DstOK (s.tokens p.input) payee.account p.amount ∧
+      (p.input = d.nativeMint → DstOK s.lamports payee.account p.amount)
   | .finishSwap p _ route n => SrcOK (s.tokens p.output) route n ∧
       (p.output = d.nativeMint → SrcOK s.lamports route n)
-  | .sweep w | .stray _ w => DstOK s.lamports w.wallet (sweepPaid d w) ∧
-      (¬ (w.close = true ∧ w.mint = d.nativeMint) → DstOK (s.tokens w.mint) w.ataOwner w.tokens)
+  | .sweep w | .stray _ w => DstOK s.lamports (Vault.sweepTo d w) (sweepPaid d w) ∧
+      (¬ (w.close = true ∧ w.mint = d.nativeMint) → DstOK (s.tokens w.mint) w.dest w.tokens)
   | .sweepSol w held excess => DstOK s.lamports w (held + excess)
   | _ => True
 
 /-! ## `withdraw` -/
 
 /-- `withdraw`: the wrapper transfers the payout's amount of the mint from
-    the treasury account `src` to the destination token account `dst`. If
+    the treasury account `src` to the destination token account `dst`
+    (the model's `payee.account`), with the mint's transfer fee `payee.fee`. If
     the model's ledgers are the real balances on `VS` before, and the
     transfer behaves as `TokenTransferSpec` says, then the model's balance
     conditions hold (given `Outside`), its ledgers after the step are the
-    real balances on `VS`, and the destination account gained exactly the
-    units (and, for wrapped SOL, the lamports) the model credits to the
-    wallet. -/
+    real balances on `VS`, and the destination account gained the amount
+    less the fee withheld (and, for wrapped SOL, the lamports), as the
+    model credits it. -/
 theorem withdraw_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
     {d : Vault.Deployment} (hwsol : addr sweep.WSOL_MINT = d.nativeMint) (now : Int) {s : Vault.State}
-    {W W' : Bal} {w : Vault.Withdrawal} {owner : Spec.Address} {t : Vault.Ticket}
-    {src dst wallet mint : Bytes32}
-    (hsrc : addr src = Vault.treasury d w.mint) (hmint : w.mint = addr mint) (hwallet : w.wallet = addr wallet)
-    (howner : owner = w.wallet) (hamt : w.amount ≤ Spec.max64)
-    (vsrc : VS src) (ndst : ¬ VS dst) (nwal : ¬ VS wallet) (hsm : W.mint src = mint)
+    {W W' : Bal} {w : Vault.Withdrawal} {payee : Vault.Payee} {t : Vault.Ticket}
+    {src dst mint : Bytes32}
+    (hsrc : addr src = Vault.treasury d w.mint) (hmint : w.mint = addr mint) (hdst : payee.account = addr dst)
+    (hamt : w.amount ≤ Spec.max64)
+    (vsrc : VS src) (ndst : ¬ VS dst) (hsm : W.mint src = mint)
     (inv : VaultLinked VS addr s W)
-    (ops : Runs [.token (decide (mint = sweep.WSOL_MINT)) src dst w.amount] W W')
-    (out : Outside d s (.withdraw w owner t)) :
-    Vault.balancesOK d s (.withdraw w owner t) ∧
-      VaultLinked VS addr (Vault.after d now s (.withdraw w owner t)) W' ∧
-      (W'.amt dst : Int) = W.amt dst + w.amount ∧
+    (ops : Runs [.token (decide (mint = sweep.WSOL_MINT)) payee.fee src dst w.amount] W W')
+    (out : Outside d s (.withdraw w payee t)) :
+    Vault.balancesOK d s (.withdraw w payee t) ∧
+      VaultLinked VS addr (Vault.after d now s (.withdraw w payee t)) W' ∧
+      (W'.amt dst : Int) = W.amt dst + w.amount - Vault.charge d w.mint payee.fee w.amount ∧
       (W'.lam dst : Int) = W.lam dst + (if w.mint = d.nativeMint then w.amount else 0) := by
-  have sp : TokenTransferSpec _ src dst w.amount W W' := ops.single
+  have sp : TokenTransferSpec _ _ src dst w.amount W W' := ops.single
   have hsd : src ≠ dst := fun h => ndst (h ▸ vsrc)
-  have hsw : addr src ≠ addr wallet := fun h => nwal (inj h ▸ vsrc)
+  have hsw : addr src ≠ addr dst := fun h => hsd (inj h)
   have hnat : (mint = sweep.WSOL_MINT) ↔ w.mint = d.nativeMint := by
     rw [hmint, ← hwsol]; exact inj.eq_iff.symm
+  have hfee : withheldBy (decide (mint = sweep.WSOL_MINT)) payee.fee w.amount = Vault.charge d w.mint payee.fee w.amount := by
+    unfold withheldBy Vault.charge; by_cases hn : w.mint = d.nativeMint <;> simp [hn, hnat]
   obtain ⟨il, it⟩ := inv src vsrc
   have hts : s.tokens w.mint (addr src) = W.amt src := by rw [hmint, it mint]; simp [hsm]
-  have hdst_amt : (W'.amt dst : Int) = W.amt dst + w.amount := by
-    rw [sp.amt dst]; simp [moved, hsd.symm]
+  have hdst_amt : (W'.amt dst : Int) = W.amt dst + w.amount - Vault.charge d w.mint payee.fee w.amount := by
+    rw [sp.amt dst, hfee]; simp [moved, hsd.symm]
   have hdst_lam : (W'.lam dst : Int) = W.lam dst + (if w.mint = d.nativeMint then w.amount else 0) := by
     rw [sp.lam dst]; by_cases hn : w.mint = d.nativeMint <;> simp [moved, hsd.symm, hn, hnat]
   have hsrc_amt := sp.amt src
@@ -401,37 +544,35 @@ theorem withdraw_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address
   have u := W.u64 src
   have u' := W'.u64 src
   obtain ⟨o1, o2⟩ := out
+  rw [hdst] at o1 o2
   refine ⟨⟨?_, ?_, trivial, trivial⟩, ?_, hdst_amt, hdst_lam⟩
   · -- lamports: wrapped SOL moves from the wrapped-SOL account
     simp only [Vault.moves]
     split
     · rename_i hn
       have hw : Vault.treasury d w.mint = d.wrapped := by simp [Vault.treasury, hn]
-      rw [← hw, ← hsrc, hwallet, funded_one _ hsw]
+      rw [← hw, ← hsrc, hdst, funded_one _ hsw]
       have hl : (W'.lam src : Int) = W.lam src - w.amount := by
         rw [hsrc_lam]; simp [hnat.mpr hn]; omega
       obtain ⟨d1, d2⟩ := o2 hn
-      rw [hwallet] at d1 d2
       refine ⟨hamt, ?_, d1, ?_, d2⟩ <;> rw [il] <;> omega
     · trivial
-  · -- units: from the treasury account to the destination's owner
+  · -- units: from the treasury account to the destination account
     simp only [Vault.tokenTransfer]
-    rw [← hsrc, howner, hwallet, funded_one _ hsw]
-    rw [howner, hwallet] at o1
+    rw [← hsrc, hdst, funded_one _ hsw]
     obtain ⟨d1, d2⟩ := o1
     refine ⟨⟨hamt, ?_, d1, ?_, d2⟩, hsw⟩
     · rw [hts]; have := sp.funded; omega
     · rw [hts]; omega
   · intro k hk
     obtain ⟨pl, pt⟩ := inv k hk
-    have hb : wallet = dst ∨ (¬ VS wallet ∧ ¬ VS dst) := .inr ⟨nwal, ndst⟩
     refine ⟨?_, fun m => ?_⟩
     · simp only [Vault.after, Vault.moves]
       split
       · rename_i hn
         have hw : Vault.treasury d w.mint = d.wrapped := by simp [Vault.treasury, hn]
-        rw [← hw, ← hsrc, hwallet]
-        refine lam_after_move inj hb hk pl ?_
+        rw [← hw, ← hsrc, hdst]
+        refine lam_after_move inj (.inl rfl) hk pl ?_
         rw [sp.lam k]; simp [hnat.mpr hn]
       · rename_i hn
         rw [Spec.applyMoves, pl]
@@ -439,42 +580,42 @@ theorem withdraw_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address
         simp only [show decide (mint = sweep.WSOL_MINT) = false by simpa [hnat] using hn] at this
         simp [Spec.net, this]
     · simp only [Vault.after, Vault.tokenAfter, Vault.tokenTransfer]
-      rw [← hsrc, howner, hwallet, hmint]
-      rw [ite_apply]
-      exact tok_after_move inj hb ndst hsm hk pt (sp.amt k) sp.mint m
+      rw [← hsrc, hdst, hmint, ite_apply]
+      exact tok_after_move_fee inj ndst hsm hk pt (sp.amt k) sp.mint m
 
 
 /-! ## `begin_swap` -/
 
 /-- `begin_swap`: the wrapper transfers the proposal's amount of the input
     mint from the sleeve's input account `sin` to the executor's token
-    account `ein`. As `withdraw_ledger`, with the executor in place of the
-    wallet. -/
+    account `ein` (the model's `payee.account`). As `withdraw_ledger`. -/
 theorem begin_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
     {d : Vault.Deployment} (hwsol : addr sweep.WSOL_MINT = d.nativeMint) (now : Int) {s : Vault.State}
     {W W' : Bal} {signer : Spec.Address} {p : Vault.Proposal} {a : Vault.SwapAccounts}
-    {following : Option (Nat × Vault.SwapAccounts)}
-    {sin sout ein exec imint omint : Bytes32}
+    {following : Option (Nat × Vault.SwapAccounts)} {payee : Vault.Payee}
+    {sin sout ein imint omint : Bytes32}
     (hin : a.input = addr sin) (hout : a.output = addr sout) (hmint : p.input = addr imint)
     (hpo : p.output = addr omint)
-    (hsig : signer = addr exec) (hamt : p.amount ≤ Spec.max64)
-    (vin : VS sin) (vout : VS sout) (nein : ¬ VS ein) (nexec : ¬ VS exec) (hsm : W.mint sin = imint)
+    (hto : payee.account = addr ein) (hamt : p.amount ≤ Spec.max64)
+    (vin : VS sin) (vout : VS sout) (nein : ¬ VS ein) (hsm : W.mint sin = imint)
     (inv : VaultLinked VS addr s W)
-    (ops : Runs [.token (decide (imint = sweep.WSOL_MINT)) sin ein p.amount] W W')
-    (out : Outside d s (.beginSwap signer p a following)) :
-    Vault.balancesOK d s (.beginSwap signer p a following) ∧
-      VaultLinked VS addr (Vault.after d now s (.beginSwap signer p a following)) W' ∧
-      (W'.amt ein : Int) = W.amt ein + p.amount ∧
+    (ops : Runs [.token (decide (imint = sweep.WSOL_MINT)) payee.fee sin ein p.amount] W W')
+    (out : Outside d s (.beginSwap signer p a following payee)) :
+    Vault.balancesOK d s (.beginSwap signer p a following payee) ∧
+      VaultLinked VS addr (Vault.after d now s (.beginSwap signer p a following payee)) W' ∧
+      (W'.amt ein : Int) = W.amt ein + p.amount - Vault.charge d p.input payee.fee p.amount ∧
       (W'.lam ein : Int) = W.lam ein + (if p.input = d.nativeMint then p.amount else 0) := by
-  have sp : TokenTransferSpec _ sin ein p.amount W W' := ops.single
+  have sp : TokenTransferSpec _ _ sin ein p.amount W W' := ops.single
   have hsd : sin ≠ ein := fun h => nein (h ▸ vin)
-  have hsw : addr sin ≠ addr exec := fun h => nexec (inj h ▸ vin)
+  have hsw : addr sin ≠ addr ein := fun h => hsd (inj h)
   have hnat : (imint = sweep.WSOL_MINT) ↔ p.input = d.nativeMint := by
     rw [hmint, ← hwsol]; exact inj.eq_iff.symm
+  have hfee : withheldBy (decide (imint = sweep.WSOL_MINT)) payee.fee p.amount = Vault.charge d p.input payee.fee p.amount := by
+    unfold withheldBy Vault.charge; by_cases hn : p.input = d.nativeMint <;> simp [hn, hnat]
   obtain ⟨il, it⟩ := inv sin vin
   have hts : s.tokens p.input (addr sin) = W.amt sin := by rw [hmint, it imint]; simp [hsm]
-  have hdst_amt : (W'.amt ein : Int) = W.amt ein + p.amount := by
-    rw [sp.amt ein]; simp [moved, hsd.symm]
+  have hdst_amt : (W'.amt ein : Int) = W.amt ein + p.amount - Vault.charge d p.input payee.fee p.amount := by
+    rw [sp.amt ein, hfee]; simp [moved, hsd.symm]
   have hdst_lam : (W'.lam ein : Int) = W.lam ein + (if p.input = d.nativeMint then p.amount else 0) := by
     rw [sp.lam ein]; by_cases hn : p.input = d.nativeMint <;> simp [moved, hsd.symm, hn, hnat]
   have hsrc_amt := sp.amt sin
@@ -483,20 +624,19 @@ theorem begin_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
   have u := W.u64 sin
   have u' := W'.u64 sin
   obtain ⟨o1, o2⟩ := out
+  rw [hto] at o1 o2
   refine ⟨⟨?_, ?_, trivial, ?_⟩, ?_, hdst_amt, hdst_lam⟩
   · simp only [Vault.moves]
     split
     · rename_i hn
-      rw [hin, hsig, funded_one _ hsw]
+      rw [hin, hto, funded_one _ hsw]
       have hl : (W'.lam sin : Int) = W.lam sin - p.amount := by
         rw [hsrc_lam]; simp [hnat.mpr hn]; omega
       obtain ⟨d1, d2⟩ := o2 hn
-      rw [hsig] at d1 d2
       refine ⟨hamt, ?_, d1, ?_, d2⟩ <;> rw [il] <;> omega
     · trivial
   · simp only [Vault.tokenTransfer]
-    rw [hin, hsig, funded_one _ hsw]
-    rw [hsig] at o1
+    rw [hin, hto, funded_one _ hsw]
     obtain ⟨d1, d2⟩ := o1
     refine ⟨⟨hamt, ?_, d1, ?_, d2⟩, hsw⟩
     · rw [hts]; have := sp.funded; omega
@@ -508,13 +648,12 @@ theorem begin_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
     rw [hpo, ot omint]; split <;> omega
   · intro k hk
     obtain ⟨pl, pt⟩ := inv k hk
-    have hb : exec = ein ∨ (¬ VS exec ∧ ¬ VS ein) := .inr ⟨nexec, nein⟩
     refine ⟨?_, fun m => ?_⟩
     · simp only [Vault.after, Vault.moves]
       split
       · rename_i hn
-        rw [hin, hsig]
-        refine lam_after_move inj hb hk pl ?_
+        rw [hin, hto]
+        refine lam_after_move inj (.inl rfl) hk pl ?_
         rw [sp.lam k]; simp [hnat.mpr hn]
       · rename_i hn
         rw [Spec.applyMoves, pl]
@@ -522,8 +661,8 @@ theorem begin_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
         simp only [show decide (imint = sweep.WSOL_MINT) = false by simpa [hnat] using hn] at this
         simp [Spec.net, this]
     · simp only [Vault.after, Vault.tokenAfter, Vault.tokenTransfer]
-      rw [hin, hsig, hmint, ite_apply]
-      exact tok_after_move inj hb nein hsm hk pt (sp.amt k) sp.mint m
+      rw [hin, hto, hmint, ite_apply]
+      exact tok_after_move_fee inj nein hsm hk pt (sp.amt k) sp.mint m
 
 /-! ## `finish_swap` -/
 
@@ -595,7 +734,7 @@ theorem finish_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} 
         rw [hmint, ite_apply, rt.mint, hsm]
         by_cases hm : omint = m
         · subst hm
-          simp [Spec.applyMoves, Spec.net, hout, hro, pt, hsm, ra]
+          simp [Spec.applyMoves, Spec.net, Vault.withheld, hout, hro, pt, hsm, ra]
         · have hne : addr omint ≠ addr m := fun h => hm (inj h)
           simp [hne, pt, hsm, hm]
     · obtain ⟨ol, oa, om⟩ := rt.others k hk hko
@@ -606,7 +745,7 @@ theorem finish_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} 
       · simp only [Vault.after, Vault.tokenAfter, Vault.tokenTransfer]
         rw [ite_apply]
         split
-        · rename_i hx; rw [hx]; simp [Spec.applyMoves, Spec.net, hout, hks.symm, hrk.symm, pt, oa, om]
+        · rename_i hx; rw [hx]; simp [Spec.applyMoves, Spec.net, Vault.withheld, hout, hks.symm, hrk.symm, pt, oa, om]
         · simp [pt, oa, om]
 
 
@@ -614,7 +753,7 @@ theorem finish_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} 
 
 /-- The accounts a call names. -/
 def Op.keys : Op → List Bytes32
-  | .system s d _ | .token _ s d _ | .close _ s d | .direct s d _ => [s, d]
+  | .system s d _ | .token _ _ s d _ | .close _ s d | .direct s d _ => [s, d]
   | .sync a _ => [a]
 
 /-- An account no call names keeps its balances. -/
@@ -626,11 +765,11 @@ theorem Op.Spec.frame {op : Op} {W W' : Bal} (h : op.Spec W W') {k : Bytes32} (h
     have hl := h.lam k
     simp only [moved, hk.1, hk.2, ↓reduceIte, sub_self, add_zero, Nat.cast_inj] at hl
     exact ⟨hl, by rw [h.amt], by rw [h.mint]⟩
-  | token nat s d n =>
+  | token nat f s d n =>
     simp only [Op.keys, List.mem_cons, List.not_mem_nil, or_false, not_or] at hk
     have hl := h.lam k
     have ha := h.amt k
-    simp only [moved, hk.1, hk.2, ↓reduceIte, sub_self, add_zero, Nat.cast_inj, ite_self] at hl ha
+    simp only [moved, hk.1, hk.2, ↓reduceIte, sub_self, add_zero, sub_zero, Nat.cast_inj, ite_self] at hl ha
     exact ⟨hl, ha, by rw [h.mint]⟩
   | close nat a d =>
     simp only [Op.keys, List.mem_cons, List.not_mem_nil, or_false, not_or] at hk
@@ -666,14 +805,17 @@ theorem Runs.mint {ops : List Op} {W W' : Bal} (h : Runs ops W W') : W'.mint = W
 /-- The calls `sweep` and `sweep_stray` make for a plan (`ix/exit.rs`,
     `ix/stray.rs`): unwrap (close the wrapped-SOL account to the wallet), or
     transfer the units to the wallet's token account `dst` if there are
-    any, then close the account to the wallet if asked. -/
-def sweepOps (plan : sweep.Plan) (native : Bool) (acct dst wallet : Bytes32) : List Op :=
+    any (with the mint's transfer fee `fee`), then close the account to the
+    wallet if asked. -/
+def sweepOps (plan : sweep.Plan) (native : Bool) (fee : Vault.TransferFee) (acct dst wallet : Bytes32) :
+    List Op :=
   if plan.unwrap then [.close true acct wallet]
-  else (if plan.transfer.val = 0 then [] else [.token native acct dst plan.transfer.val]) ++
+  else (if plan.transfer.val = 0 then [] else [.token native fee acct dst plan.transfer.val]) ++
     (if plan.close then [.close native acct wallet] else [])
 
-theorem sweepOps_keys {plan : sweep.Plan} {native : Bool} {acct dst wallet k : Bytes32}
-    (h1 : k ≠ acct) (h2 : k ≠ dst) (h3 : k ≠ wallet) : ∀ op ∈ sweepOps plan native acct dst wallet, k ∉ op.keys := by
+theorem sweepOps_keys {plan : sweep.Plan} {native : Bool} {fee : Vault.TransferFee} {acct dst wallet k : Bytes32}
+    (h1 : k ≠ acct) (h2 : k ≠ dst) (h3 : k ≠ wallet) :
+    ∀ op ∈ sweepOps plan native fee acct dst wallet, k ∉ op.keys := by
   intro op hop
   unfold sweepOps at hop
   split at hop
@@ -690,8 +832,9 @@ def sweptLam (W : Bal) (acct : Bytes32) (native close : Bool) (amount : Nat) : N
 /-- What a sweep's calls do to the swept account: it ends empty, having
     lost `sweptLam`. -/
 theorem sweep_effect {W W' : Bal} {mint program acct dst wallet : Bytes32} {amount : U64} {close : Bool}
+    {fee : Vault.TransferFee}
     (hda : acct ≠ dst) (hwa : acct ≠ wallet) (hamt : W.amt acct = amount.val)
-    (ops : Runs (sweepOps (planOf mint program amount close) (decide (mint = sweep.WSOL_MINT)) acct dst wallet)
+    (ops : Runs (sweepOps (planOf mint program amount close) (decide (mint = sweep.WSOL_MINT)) fee acct dst wallet)
       W W') :
     W'.amt acct = 0 ∧
       (W'.lam acct : Int) = W.lam acct - sweptLam W acct (decide (mint = sweep.WSOL_MINT)) close amount.val ∧
@@ -714,10 +857,10 @@ theorem sweep_effect {W W' : Bal} {mint program acct dst wallet : Bytes32} {amou
         cases r1
         simp [h0, hamt]
       · simp only [h0, ↓reduceIte] at r1
-        have sp : TokenTransferSpec _ acct dst amount.val W W1 := r1.single
+        have sp : TokenTransferSpec _ _ acct dst amount.val W W1 := r1.single
         have ha := sp.amt acct
         have hl := sp.lam acct
-        simp only [moved, hda, ↓reduceIte, zero_sub] at ha hl
+        simp only [moved, hda, ↓reduceIte, zero_sub, sub_zero] at ha hl
         refine ⟨by omega, ?_⟩
         rw [hl]; by_cases hn : decide (mint = sweep.WSOL_MINT) = true <;> simp only [hn, ↓reduceIte, Bool.false_eq_true] <;> push_cast <;> omega
     cases close
@@ -736,29 +879,32 @@ theorem sweep_effect {W W' : Bal} {mint program acct dst wallet : Bytes32} {amou
 /-- The model's lamports after a sweep event. -/
 theorem sweep_lamports_after {d : Vault.Deployment} {now : Int} {s : Vault.State} {w : Vault.Sweep}
     {e : Vault.Event} (he : e = .sweep w ∨ ∃ kind, e = .stray kind w) :
-    (Vault.after d now s e).lamports = Spec.applyMoves s.lamports [⟨w.tokenAccount, w.wallet, sweepPaid d w⟩] := by
+    (Vault.after d now s e).lamports =
+      Spec.applyMoves s.lamports [⟨w.tokenAccount, Vault.sweepTo d w, sweepPaid d w⟩] := by
   rcases he with rfl | ⟨kind, rfl⟩ <;> rfl
 
 /-- The model's units after a sweep event: with an unwrap, the account's
-    units are gone; otherwise they move to the destination's owner. -/
+    units are gone; otherwise they move to the destination token account,
+    which keeps them less the fee. -/
 theorem sweep_tokens_after {d : Vault.Deployment} {now : Int} {s : Vault.State} {w : Vault.Sweep}
     {e : Vault.Event} (he : e = .sweep w ∨ ∃ kind, e = .stray kind w) (m a : Spec.Address) :
     (Vault.after d now s e).tokens m a =
       if (w.close && w.mint == d.nativeMint) = true then
         (if m = w.mint ∧ a = w.tokenAccount then 0 else s.tokens m a)
-      else if w.mint = m then Spec.applyMoves (s.tokens w.mint) [⟨w.tokenAccount, w.ataOwner, w.tokens⟩] a
+      else if w.mint = m then Spec.applyMoves (s.tokens w.mint) [⟨w.tokenAccount, w.dest, w.tokens⟩] a -
+        (if a = w.dest then (Vault.charge d w.mint w.fee w.tokens : Int) else 0)
       else s.tokens m a := by
   by_cases hc : (w.close && w.mint == d.nativeMint) = true <;>
     rcases he with rfl | ⟨kind, rfl⟩ <;>
-    simp only [Vault.after, Vault.tokenAfter, Vault.tokenTransfer, hc, ↓reduceIte, Bool.false_eq_true,
-      Vault.wrappedCredit] <;> split <;> rfl
+    simp only [Vault.after, Vault.tokenAfter, Vault.tokenTransfer, Vault.withheld, hc, ↓reduceIte,
+      Bool.false_eq_true, Vault.wrappedCredit] <;> split <;> rfl
 
 /-- The model's balance conditions for a sweep event. -/
 theorem sweep_balancesOK {d : Vault.Deployment} {s : Vault.State} {w : Vault.Sweep} {e : Vault.Event}
     (he : e = .sweep w ∨ ∃ kind, e = .stray kind w)
-    (h1 : Vault.funded s.lamports [⟨w.tokenAccount, w.wallet, sweepPaid d w⟩])
+    (h1 : Vault.funded s.lamports [⟨w.tokenAccount, Vault.sweepTo d w, sweepPaid d w⟩])
     (h2 : ¬ (w.close && w.mint == d.nativeMint) = true →
-      Vault.funded (s.tokens w.mint) [⟨w.tokenAccount, w.ataOwner, w.tokens⟩] ∧ w.tokenAccount ≠ w.ataOwner)
+      Vault.funded (s.tokens w.mint) [⟨w.tokenAccount, w.dest, w.tokens⟩] ∧ w.tokenAccount ≠ w.dest)
     (h3 : s.tokens w.mint w.tokenAccount = w.tokens)
     (h4 : w.close = true → s.lamports w.tokenAccount =
       (w.rent : Int) + (if w.mint = d.nativeMint then (w.tokens : Int) else 0)) :
@@ -775,22 +921,23 @@ theorem sweep_balancesOK {d : Vault.Deployment} {s : Vault.State} {w : Vault.Swe
     and its token account `dst`. If the model's ledgers are the real
     balances on `VS` before and the calls behave as specified, the model's
     balance conditions hold (given `Outside`) and its ledgers after are the
-    real balances on `VS`; the model's lamport payout to the wallet is what
-    the account lost (`sweptLam`), and no account other than the swept
-    one, the wallet and `dst` changes. The model's `rent` is the account's
-    lamports beyond its wrapped-SOL units when it is closed. -/
+    real balances on `VS`; the model's lamport payout (to the wallet, or
+    to `dst` for wrapped SOL moved without a close) is what the account
+    lost (`sweptLam`), and no account other than the swept one, the
+    wallet and `dst` changes. The model's `rent` is the account's lamports
+    beyond its wrapped-SOL units when it is closed. -/
 theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
     {d : Vault.Deployment} (hwsol : addr sweep.WSOL_MINT = d.nativeMint) (now : Int) {s : Vault.State}
     {W W' : Bal} {w : Vault.Sweep} {e : Vault.Event} (he : e = .sweep w ∨ ∃ kind, e = .stray kind w)
     {acct dst wallet mint program : Bytes32} {amount : U64}
-    (hwal : w.wallet = addr wallet) (hacct : w.tokenAccount = addr acct) (hown : w.ataOwner = addr wallet)
+    (hwal : w.wallet = addr wallet) (hacct : w.tokenAccount = addr acct) (hdst : w.dest = addr dst)
     (hmint : w.mint = addr mint) (htok : w.tokens = amount.val)
     (hrent : w.close = true → w.rent + (if w.mint = d.nativeMint then w.tokens else 0) = W.lam acct)
     (vacct : VS acct) (ndst : ¬ VS dst) (nwal : ¬ VS wallet) (hsm : W.mint acct = mint)
     (hamt : W.amt acct = amount.val)
     (inv : VaultLinked VS addr s W)
-    (ops : Runs (sweepOps (planOf mint program amount w.close) (decide (mint = sweep.WSOL_MINT)) acct dst wallet)
-      W W')
+    (ops : Runs (sweepOps (planOf mint program amount w.close) (decide (mint = sweep.WSOL_MINT)) w.fee
+      acct dst wallet) W W')
     (out : Outside d s e) :
     Vault.balancesOK d s e ∧ VaultLinked VS addr (Vault.after d now s e) W' ∧
       sweepPaid d w = sweptLam W acct (decide (mint = sweep.WSOL_MINT)) w.close amount.val ∧
@@ -798,6 +945,11 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
   have hda : acct ≠ dst := fun h => ndst (h ▸ vacct)
   have hwa : acct ≠ wallet := fun h => nwal (h ▸ vacct)
   have haw : addr acct ≠ addr wallet := fun h => hwa (inj h)
+  have had : addr acct ≠ addr dst := fun h => hda (inj h)
+  have hto : addr acct ≠ Vault.sweepTo d w := by
+    unfold Vault.sweepTo; split
+    · rw [hdst]; exact had
+    · rw [hwal]; exact haw
   have hnat : (mint = sweep.WSOL_MINT) ↔ w.mint = d.nativeMint := by
     rw [hmint, ← hwsol]; exact inj.eq_iff.symm
   have hdec : decide (mint = sweep.WSOL_MINT) = decide (w.mint = d.nativeMint) := by simp [hnat]
@@ -817,32 +969,37 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
   have fr : ∀ k, k ≠ acct → k ≠ dst → k ≠ wallet →
       W'.lam k = W.lam k ∧ W'.amt k = W.amt k ∧ W'.mint k = W.mint k :=
     fun k h1 h2 h3 => ops.frame (sweepOps_keys h1 h2 h3)
-  obtain ⟨o1, o2⟩ : DstOK s.lamports w.wallet (sweepPaid d w) ∧
-      (¬ (w.close = true ∧ w.mint = d.nativeMint) → DstOK (s.tokens w.mint) w.ataOwner w.tokens) := by
+  obtain ⟨o1, o2⟩ : DstOK s.lamports (Vault.sweepTo d w) (sweepPaid d w) ∧
+      (¬ (w.close = true ∧ w.mint = d.nativeMint) → DstOK (s.tokens w.mint) w.dest w.tokens) := by
     rcases he with rfl | ⟨kind, rfl⟩ <;> exact out
   have hp : (sweepPaid d w : Int) ≤ W.lam acct := by rw [hpaid]; exact_mod_cast ele
   have bal : Vault.balancesOK d s e := by
     refine sweep_balancesOK he ?_ (fun hc => ?_) (by rw [hacct, hts, hamt, htok]) (fun hc => ?_)
-    · rw [hacct, hwal, funded_one _ haw]
-      rw [hwal] at o1
+    · rw [hacct, funded_one _ hto]
       obtain ⟨d1, d2⟩ := o1
       refine ⟨by omega, by rw [il]; exact hp, d1, by rw [il]; omega, d2⟩
     · simp only [Bool.and_eq_true, beq_iff_eq] at hc
-      refine ⟨?_, by rw [hacct, hown]; exact haw⟩
-      rw [hacct, hown, funded_one _ haw]
+      refine ⟨?_, by rw [hacct, hdst]; exact had⟩
+      rw [hacct, hdst, funded_one _ had]
       obtain ⟨d1, d2⟩ := o2 hc
-      rw [hown] at d1 d2
+      rw [hdst] at d1 d2
       refine ⟨by rw [htok]; unfold Spec.max64; scalar_tac, by rw [hts, hamt, htok], d1, by rw [hts]; omega, d2⟩
     · rw [hacct, il, ← hrent hc]; split <;> simp
   refine ⟨bal, ?_, hpaid.trans (by rw [hdec]), fun k h1 h2 h3 => ⟨(fr k h1 h2 h3).1, (fr k h1 h2 h3).2.1⟩⟩
   intro k hk
   obtain ⟨pl, pt⟩ := inv k hk
   have hkw : k ≠ wallet := fun h => nwal (h ▸ hk)
+  have hkd : k ≠ dst := fun h => ndst (h ▸ hk)
   have hk2 : addr wallet ≠ addr k := fun h => hkw (inj h).symm
+  have hk3 : addr dst ≠ addr k := fun h => hkd (inj h).symm
+  have hk4 : Vault.sweepTo d w ≠ addr k := by
+    unfold Vault.sweepTo; split
+    · rw [hdst]; exact hk3
+    · rw [hwal]; exact hk2
   rw [sweep_lamports_after he]
   refine ⟨?_, fun m => ?_⟩
   · simp only [Spec.applyMoves, Spec.net, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
-      hacct, hwal, beq_iff_eq, hk2, ↓reduceIte, add_zero, zero_sub, pl]
+      hacct, beq_iff_eq, hk4, ↓reduceIte, add_zero, zero_sub, pl]
     by_cases hka : k = acct
     · subst hka; simp only [↓reduceIte, el]; omega
     · have hk1 : addr acct ≠ addr k := fun h => hka (inj h).symm
@@ -857,7 +1014,7 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
       · subst hm
         split
         · simp [hmint, hacct]
-        · simp [Spec.applyMoves, Spec.net, hacct, hown, haw.symm, pt, hsm, hamt, htok, hmint]
+        · simp [Spec.applyMoves, Spec.net, hacct, hdst, had, had.symm, pt, hsm, hamt, htok, hmint]
       · have hne : addr m ≠ addr mint := fun h => hm (inj h).symm
         split
         · simp [hmint, hne, pt, hsm, hm]
@@ -868,7 +1025,7 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
       split
       · simp [hacct, hk1.symm, pt]
       · split
-        · rename_i hx; rw [hx]; simp [Spec.applyMoves, Spec.net, hacct, hown, hk1, hk2, pt]
+        · rename_i hx; rw [hx]; simp [Spec.applyMoves, Spec.net, hacct, hdst, hk1, hk3, hk3.symm, pt]
         · simp [pt]
 
 
@@ -969,10 +1126,51 @@ theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Addres
 def wrapOps (held reserve : Nat) (src wsol : Bytes32) : List Op :=
   (if held = 0 then [] else [.system src wsol held]) ++ [.sync wsol reserve]
 
+/-- SOL sent straight to the wrapped-SOL account since its last
+    `SyncNative` (a deposit of lamports) is wrapped by the next `wrap_sol`
+    or `sweep_in`. Such an instruction is a deposit of the extra units
+    (what `SyncNative` would have credited at once), then the same calls
+    from the synced account `Ws`: the account's lamports, mints and
+    everything else stay as in `W`. Assumes the token program's invariant
+    that a wrapped-SOL account's lamports cover its units and its rent
+    reserve (`backed`). -/
+theorem wrap_unsynced {VS : Bytes32 → Prop} {W W' : Bal} {held reserve : Nat} {src wsol : Bytes32}
+    (hne : src ≠ wsol) (backed : W.amt wsol + reserve ≤ W.lam wsol)
+    (ops : Runs (wrapOps held reserve src wsol) W W') :
+    ∃ Ws : Bal, DepositSpec VS wsol W Ws ∧ Ws.lam = W.lam ∧ Ws.mint = W.mint ∧
+      Ws.lam wsol = Ws.amt wsol + reserve ∧ Runs (wrapOps held reserve src wsol) Ws W' := by
+  let amtS : Bytes32 → Nat := fun k => if k = wsol then W.lam wsol - reserve else W.amt k
+  have amtS_le : ∀ k, amtS k ≤ Spec.max64 := fun k => by
+    have := (W.u64 k).2; have := (W.u64 wsol).1
+    simp only [amtS]; split <;> omega
+  let Ws : Bal := ⟨W.lam, amtS, W.mint, fun k => ⟨(W.u64 k).1, amtS_le k⟩⟩
+  have dep : DepositSpec VS wsol W Ws := by
+    refine ⟨le_refl _, by simp [Ws, amtS]; omega, .inl rfl, fun j _ hj => ⟨rfl, by simp [Ws, amtS, hj], rfl⟩⟩
+  refine ⟨Ws, dep, rfl, rfl, by simp [Ws, amtS]; omega, ?_⟩
+  obtain ⟨W1, r1, r2⟩ := ops.append
+  have sp2 : SyncNativeSpec wsol reserve W1 W' := r2.single
+  unfold wrapOps
+  by_cases h0 : held = 0
+  · simp only [h0, ↓reduceIte] at r1 ⊢
+    cases r1
+    refine .cons (op := .sync wsol reserve) ?_ (.nil _)
+    refine ⟨by simp [Ws, amtS]; omega, sp2.lam, fun k => ?_, sp2.mint⟩
+    rw [sp2.amt k]; by_cases hk : k = wsol <;> simp [Ws, amtS, hk]
+  · simp only [h0, ↓reduceIte] at r1 ⊢
+    have sp1 : SystemTransferSpec src wsol held W W1 := r1.single
+    let W1s : Bal := ⟨W1.lam, amtS, W1.mint, fun k => ⟨(W1.u64 k).1, amtS_le k⟩⟩
+    have l1 := sp1.lam wsol
+    simp only [moved, hne.symm, ↓reduceIte, sub_zero] at l1
+    refine .cons (W1 := W1s) (op := .system src wsol held) ⟨sp1.funded, sp1.lam, rfl, sp1.mint⟩
+      (.cons (op := .sync wsol reserve) ⟨?_, sp2.lam, fun k => ?_, sp2.mint⟩ (.nil _))
+    · simp [W1s, amtS]; omega
+    · rw [sp2.amt k]; by_cases hk : k = wsol <;> simp [W1s, amtS, hk, sp1.amt]
+
 /-- `wrap_sol` (the sleeve's lamports) and `sweep_in` (the deposit
     address's): if the model's ledgers are the real balances on `VS`
     before, the wrapped-SOL account is synced (its lamports are its units
-    plus its rent reserve: no SOL was sent to it directly), and the calls
+    plus its rent reserve: SOL sent to it directly is first a deposit, by
+    `wrap_unsynced`), and the calls
     behave as specified, then the model's balance conditions hold and its
     ledgers after are the real balances on `VS`. -/
 theorem wrap_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)

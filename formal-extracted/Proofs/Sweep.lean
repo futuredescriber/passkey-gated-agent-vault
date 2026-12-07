@@ -46,10 +46,12 @@ theorem plan_spec (mint program : Bytes32) (amount : U64) (close : Bool) :
 
 /-- The model's `Sweep` record for a sweep of a token account with fields
     `a` (owner, mint, units) at address `account`, by the authority
-    `authority`, paying `wallet`, whose destination token account's owner
-    is `ataOwner`. `rent` (the account's lamports) is not read by the rules. -/
+    `authority`, paying `wallet`, whose destination token account `dest`'s
+    owner is `ataOwner`, with the mint's transfer fee `fee`. `rent` (the
+    account's lamports), `dest` and `fee` are not read by the rules. -/
 def sweepOf (addr : Bytes32 → Spec.Address) (wallet authority account ataOwner mint : Bytes32)
-    (a : sweep.HeldAccount) (rent : Nat) (close : Bool) : Vault.Sweep where
+    (a : sweep.HeldAccount) (rent : Nat) (close : Bool) (dest : Spec.Address) (fee : Vault.TransferFee) :
+    Vault.Sweep where
   wallet := addr wallet
   authority := addr authority
   owner := addr a.owner
@@ -59,6 +61,8 @@ def sweepOf (addr : Bytes32 → Spec.Address) (wallet authority account ataOwner
   tokens := a.amount.val
   rent := rent
   close := close
+  dest := dest
+  fee := fee
 
 /-- The plan pays only the wallet (the model's `tokenTarget`): tokens are
     transferred, to a token account that must then be owned by the wallet,
@@ -67,10 +71,10 @@ def sweepOf (addr : Bytes32 → Spec.Address) (wallet authority account ataOwner
 theorem plan_tokenTarget (addr : Bytes32 → Spec.Address) (d : Vault.Deployment)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
     (wallet authority account mint program : Bytes32) (a : sweep.HeldAccount) (rent : Nat) (close : Bool)
-    (dacc : payout.DestinationAccount)
+    (dacc : payout.DestinationAccount) (dest : Spec.Address) (fee : Vault.TransferFee)
     (hdest : (planOf mint program a.amount close).transfer.val ≠ 0 →
       payout.check_destination_fields dacc wallet mint = ok (.Ok ())) :
-    Vault.tokenTarget d (sweepOf addr wallet authority account dacc.owner mint a rent close) := by
+    Vault.tokenTarget d (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee) := by
   intro hpos hnot
   simp only [sweepOf] at hpos hnot ⊢
   by_cases hu : mint = sweep.WSOL_MINT ∧ program = sweep.TOKEN_PROGRAM ∧ close = true
@@ -161,6 +165,7 @@ theorem sweep_refines_model
     (s : Vault.State) (v : state.Vault) (index : U8) (bump : U8)
     (wallet sleeve account mint program : Bytes32) (a : sweep.HeldAccount) (rent : Nat) (close : Bool)
     (ps : Array position.Position 8#usize) (dacc : payout.DestinationAccount)
+    (dest : Spec.Address) (fee : Vault.TransferFee)
     (hl : Links addr v s) (hc : CounterLinked v s) (hone : OneSleeve v)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
     (hsleeve : index.val = 0 → addr sleeve = d.sleeve)
@@ -169,12 +174,12 @@ theorem sweep_refines_model
     (h3 : sweep.check_exit_wallet v wallet = ok (.Ok ())) :
     sweep.take ps a sleeve mint program close ⦃ r _ => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
-      Vault.Allowed d sig now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close)) ∧
+      Vault.Allowed d sig now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee)) ∧
       ∀ sl, SameListing (sl.val[0]'(by simp)) (sleeve0 v) →
           Links addr { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close))) ∧
+              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ∧
             CounterLinked { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close))) ⦄ := by
+              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ⦄ := by
   have he : v.exiting = 1#u8 := by
     have := check_exiting_spec v; rw [h1] at this
     by_cases h : v.exiting = 1#u8 <;> simp_all
@@ -196,7 +201,7 @@ theorem sweep_refines_model
     obtain ⟨hp, -⟩ := h
     subst hp
     refine ⟨⟨?_, hsleeve hi, ?_, plan_tokenTarget addr d hw wallet sleeve account mint program a rent close
-      dacc hdest⟩, fun sl hsl => links_sleeves sl v.reserve_windows hsl hl hc⟩
+      dacc dest fee hdest⟩, fun sl hsl => links_sleeves sl v.reserve_windows hsl hl hc⟩
     · rw [hl.exitTo, exitToOf]; simp [he, sweepOf, hwe]
     · simp [sweepOf, hok.1]
   · simp [hok] at h
@@ -288,18 +293,18 @@ theorem sweep_stray_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (v : state.Vault) (kind : Nat)
     (wallet authority account mint program : Bytes32) (a : sweep.HeldAccount) (rent : Nat) (close : Bool)
-    (dacc : payout.DestinationAccount)
+    (dacc : payout.DestinationAccount) (dest : Spec.Address) (fee : Vault.TransferFee)
     (hl : Links addr v s) (hc : CounterLinked v s)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
     (hauth : (kind = 0 ∧ addr authority = d.intake) ∨ (kind = 1 ∧ addr authority = d.vault))
     (h1 : sweep.check_stray v wallet = ok (.Ok ())) :
     sweep.check_stray_account a authority mint program close ⦃ r => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
-      Vault.Allowed d sig now s (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close)) ∧
+      Vault.Allowed d sig now s (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee)) ∧
       Links addr v (Vault.controlAfter now s
-        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close))) ∧
+        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee))) ∧
       CounterLinked v (Vault.controlAfter now s
-        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close))) ⦄ := by
+        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee))) ⦄ := by
   have hs := check_stray_spec v wallet
   rw [h1] at hs
   simp only [WP.spec_ok] at hs
@@ -325,7 +330,7 @@ theorem sweep_stray_refines_model
         core.result.Result.Ok.injEq] at h
       subst h
       refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, plan_tokenTarget addr d hw wallet authority account mint program a
-        rent close dacc hdest⟩, hl, hc⟩
+        rent close dacc dest fee hdest⟩, hl, hc⟩
       · simp [hl.opened, ho]
       · simp [hl.confirmed, hcf]
       · simp [sweepOf, hl.creator, hwc]

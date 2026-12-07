@@ -33,10 +33,12 @@ between the core calls where the wrapper makes it.
 
 Joining steps into a run needs three facts that no single refinement
 needed, which `ProgramStep` adds as named hypotheses (see its fields):
-`runtime` (the model's `runtimeOK`), `funds` (the model's `balancesOK`: the
-model's ledgers are not linked to the accounts, so the wrapper's CPIs are
-assumed to agree with them) and `sequence` (while a swap is open, the
-instruction is `finish_swap`).
+`runtime` (the model's `runtimeOK`), `outside` (the model's balance
+conditions at the accounts outside the vault, whose model entries are not
+linked) and `sequence` (while a swap is open, the instruction is
+`finish_swap`). Between instructions, a run may take deposits into the
+vault's accounts (`ProgramTrace.deposit`, `DepositSpec`), each a model
+`deposit` event.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -125,7 +127,8 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       `following`), `open`; then the transfer of the proposal's amount from
       the sleeve's input account to the executor's, the input account
       (read as `tin`) in `VS`, the output account in `VS`, the executor and
-      its account not. -/
+      its account not; the executor's account receives the amount less the
+      input mint's transfer fee `fee` (the model's payee). -/
   | beginSwap (now : I64) (v : state.Vault) (s : Vault.State)
       (executor vault sleeve sin sout ein imint omint tprog ixs : Acct) (bump di dout : U8)
       (tin tout te : account.TokenAccount)
@@ -141,12 +144,13 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (hnext : following = some (5, ⟨env.deployment.vault, addr sin.key, addr sout.key⟩))
       (h3 : trade.open v1 sin.key sout.key tin.amount tout.amount = ok v')
       (W W' : Bal) (rin : Reads W sin tin)
-      (vin : VS sin.key) (vout : VS sout.key) (nein : ¬ VS ein.key) (nexec : ¬ VS executor.key)
-      (ops : Runs [.token (decide (v.proposal.input_mint = sweep.WSOL_MINT)) sin.key ein.key
+      (vin : VS sin.key) (vout : VS sout.key) (nein : ¬ VS ein.key) (fee : Vault.TransferFee)
+      (ops : Runs [.token (decide (v.proposal.input_mint = sweep.WSOL_MINT)) fee sin.key ein.key
         (u64 v.proposal.amount)] W W') :
       Exec env C addr VS now.val v s
         (.beginSwap (addr executor.key) (proposalOf addr v.proposal)
-          ⟨env.deployment.vault, addr sin.key, addr sout.key⟩ following) v' W W'
+          ⟨env.deployment.vault, addr sin.key, addr sout.key⟩ following ⟨addr ein.key, addr te.owner, fee⟩)
+        v' W W'
   /-- `finish_swap` (5): `check_finish`, the sleeve check, the account reads
       (the input balance the model's entry, the output balance the model's
       entry plus what the route delivers, the route's source not the output
@@ -172,7 +176,7 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       0's positions, the passkey check, the positions stored in sleeve 0;
       then the transfer of the payout's amount from the treasury account
       (`WithdrawAccounts`, read as `ts`, in `VS`) to the destination token
-      account (outside `VS`, as is the destination wallet). -/
+      account (outside `VS`), with the mint's transfer fee `fee`. -/
   | withdraw (now : Int) (v : state.Vault) (s : Vault.State) (t : Vault.Ticket) (decimals : Nat)
       (bump : U8) (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.DestinationAccount) (mint : Bytes32)
       (amount : U64) (p : withdraw.Payout) (ps' : Array position.Position 8#usize)
@@ -186,11 +190,11 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (W W' : Bal) (vault treasury src dst mintA tprog ixs : Acct) (b2 dec : U8) (ts td : account.TokenAccount)
       (accts : WithdrawAccounts C v vault treasury src dst mintA tprog ixs dest b2 dec ts td)
       (hmk : mintA.key = mint) (hmo : mintA.owner = C.mintOwner mint) (rsrc : Reads W src ts)
-      (vsrc : VS src.key) (ndst : ¬ VS dst.key) (ndest : ¬ VS dest)
-      (ops : Runs [.token (decide (mint = sweep.WSOL_MINT)) src.key dst.key p.amount.val] W W') :
+      (vsrc : VS src.key) (ndst : ¬ VS dst.key) (fee : Vault.TransferFee)
+      (ops : Runs [.token (decide (mint = sweep.WSOL_MINT)) fee src.key dst.key p.amount.val] W W') :
       Exec env C addr VS now v s
         (.withdraw { wallet := addr dest, mint := addr mint, decimals, amount := amount.val }
-          (addr p.beneficiary) t)
+          ⟨addr dst.key, addr p.beneficiary, fee⟩ t)
         { passkeyWrite v c ps with sleeves := Array.make 1#usize [{ sleeve0 v with positions := ps' }] } W W'
   /-- `exit` (8): `check_exit`, the passkey check (kind 10 when an exit is
       in effect, else 4, with the exit in effect in the payload),
@@ -214,7 +218,7 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       wallet and its token account `dst` (both outside `VS`). With no units
       moving the destination account is not read, and its owner is taken to
       be the wallet. The model's `rent` is the account's lamports beyond
-      its wrapped-SOL units. -/
+      its wrapped-SOL units; `fee` is the mint's transfer fee. -/
   | sweep (now : Int) (v : state.Vault) (s : Vault.State) (index bump dec : U8)
       (vault sleeve acct mint wallet tprog : Acct) (t : account.TokenAccount)
       (a : sweep.HeldAccount) (rent : Nat) (close : Bool)
@@ -229,9 +233,10 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (vacct : VS acct.key) (ndst : ¬ VS dst.key) (nwal : ¬ VS wallet.key)
       (hdacc : plan.transfer.val = 0 → dacc.owner = wallet.key)
       (hrent : close = true → rent + (if mint.key = sweep.WSOL_MINT then t.amount.val else 0) = W.lam acct.key)
-      (ops : Runs (sweepOps plan (decide (mint.key = sweep.WSOL_MINT)) acct.key dst.key wallet.key) W W') :
+      (fee : Vault.TransferFee)
+      (ops : Runs (sweepOps plan (decide (mint.key = sweep.WSOL_MINT)) fee acct.key dst.key wallet.key) W W') :
       Exec env C addr VS now v s
-        (.sweep (sweepOf addr wallet.key sleeve.key acct.key dacc.owner mint.key a rent close))
+        (.sweep (sweepOf addr wallet.key sleeve.key acct.key dacc.owner mint.key a rent close (addr dst.key) fee))
         { v with sleeves := Array.make 1#usize [{ sleeve0 v with positions := ps' }] } W W'
   /-- `sweep_sol` (12): `check_sweep_sol`, the sleeve check (the accounts,
       `SweepSolAccounts`); then the sleeve's lamports `held` to the wallet,
@@ -267,9 +272,11 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (vacct : VS acct.key) (ndst : ¬ VS dst.key) (nwal : ¬ VS wallet.key)
       (hdacc : plan.transfer.val = 0 → dacc.owner = wallet.key)
       (hrent : close = true → rent + (if mint.key = sweep.WSOL_MINT then t.amount.val else 0) = W.lam acct.key)
-      (ops : Runs (sweepOps plan (decide (mint.key = sweep.WSOL_MINT)) acct.key dst.key wallet.key) W W') :
+      (fee : Vault.TransferFee)
+      (ops : Runs (sweepOps plan (decide (mint.key = sweep.WSOL_MINT)) fee acct.key dst.key wallet.key) W W') :
       Exec env C addr VS now v s
-        (.stray kind (sweepOf addr wallet.key authority.key acct.key dacc.owner mint.key a rent close)) v W W'
+        (.stray kind (sweepOf addr wallet.key authority.key acct.key dacc.owner mint.key a rent close
+          (addr dst.key) fee)) v W W'
   /-- `lock_down` (13): `check_lock_down`, the passkey check, `lock`. -/
   | lock (now : Int) (v : state.Vault) (s : Vault.State) (t : Vault.Ticket)
       (c : LeU64) (ps : Array state.Passkey 1#usize) (v' : state.Vault)
@@ -280,13 +287,14 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       Exec env C addr VS now v s (.lock t) v' W W
   /-- `wrap_sol` (17): the account checks (`WrapAccounts`: the sleeve, its
       wrapped-SOL account, the system and token programs); then the
-      sleeve's lamports `held` to the wrapped-SOL account (read as `t`) and
-      `SyncNative`. Both are in `VS` (different accounts), and the
-      wrapped-SOL account holds no SOL beyond its units and reserve. -/
+      sleeve's lamports `held` to the wrapped-SOL account (read as `t`, of
+      the mint it holds) and `SyncNative`. Both are in `VS` (different
+      accounts), and the wrapped-SOL account is synced: SOL sent to it
+      directly since is first a deposit of its units (`wrap_unsynced`). -/
   | wrap (now : Int) (v : state.Vault) (s : Vault.State) (index bump : U8)
       (vault sleeve wsol system tprog : Acct) (t : account.TokenAccount) (held : Nat)
       (accts : WrapAccounts C v vault sleeve wsol system tprog index bump t)
-      (W W' : Bal) (rw : Reads W wsol t) (hheld : held = W.lam sleeve.key)
+      (W W' : Bal) (rmint : W.mint wsol.key = t.mint) (hheld : held = W.lam sleeve.key)
       (vsl : VS sleeve.key) (vw : VS wsol.key) (hne : sleeve.key ≠ wsol.key)
       (hsync : W.lam wsol.key = W.amt wsol.key + t.native_reserve.val)
       (ops : Runs (wrapOps held t.native_reserve.val sleeve.key wsol.key) W W') :
@@ -300,7 +308,7 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (vault intake sleeve wsol system tprog : Acct) (t : account.TokenAccount) (held : Nat)
       (h : sweep.check_sweep_in v = ok (.Ok ()))
       (accts : SweepInAccounts C v vault intake sleeve wsol system tprog bump t)
-      (W W' : Bal) (rw : Reads W wsol t) (hheld : held = W.lam intake.key)
+      (W W' : Bal) (rmint : W.mint wsol.key = t.mint) (hheld : held = W.lam intake.key)
       (vin : VS intake.key) (vw : VS wsol.key) (hne : intake.key ≠ wsol.key)
       (hsync : W.lam wsol.key = W.amt wsol.key + t.native_reserve.val)
       (ops : Runs (wrapOps held t.native_reserve.val intake.key wsol.key) W W') :
@@ -330,11 +338,13 @@ structure ProgramStep (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Add
     opening's float, and `Derived`: the model's addresses are those `C`
     derives from the opened account's seeds), after which the model's
     ledgers are the real balances `W` on `VS` (`linked`); then any sequence
-    of `ProgramStep`s, between which nothing outside the program changes an
-    account of `VS` (`Untouched`). The history is newest first, as in the
-    model's `Run`. The model states are the ones the model's `after`
-    computes from its initial state; `W` is the real balances after the
-    last instruction. -/
+    of `ProgramStep`s and deposits from outside the program into an
+    account of `VS` (`DepositSpec`, from an account outside `VS`), each
+    deposit a model `deposit` event (`depositOf`). Between instructions,
+    the accounts of `VS` change only by such deposits. The history is
+    newest first, as in the model's `Run`. The model states are the ones
+    the model's `after` computes from its initial state; `W` is the real
+    balances after the last step. -/
 inductive ProgramTrace (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (VS : Bytes32 → Prop) :
     List Vault.Event → state.Vault → Vault.State → Bal → Prop
   | opened {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h) (now : Int)
@@ -358,10 +368,16 @@ inductive ProgramTrace (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Ad
       ProgramTrace env C addr VS [.walletOpen o t] v4
         (Vault.after env.deployment now (Vault.initial env) (.walletOpen o t)) W
   | step {hist : List Vault.Event} {v : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}
-      {v' : state.Vault} {W W0 W1 : Bal}
-      (prev : ProgramTrace env C addr VS hist v s W) (frame : Untouched VS W W0)
-      (st : ProgramStep env C addr VS now v s e v' W0 W1) :
+      {v' : state.Vault} {W W1 : Bal}
+      (prev : ProgramTrace env C addr VS hist v s W)
+      (st : ProgramStep env C addr VS now v s e v' W W1) :
       ProgramTrace env C addr VS (e :: hist) v' (Vault.after env.deployment now s e) W1
+  | deposit {hist : List Vault.Event} {v : state.Vault} {s : Vault.State} {W W1 : Bal}
+      (prev : ProgramTrace env C addr VS hist v s W) (now : Int) (src k : Bytes32)
+      (hk : VS k) (nsrc : ¬ VS src) (dep : DepositSpec VS k W W1)
+      (runtime : env.runtimeOK now s (depositOf addr src k W W1)) :
+      ProgramTrace env C addr VS (depositOf addr src k W W1 :: hist) v
+        (Vault.after env.deployment now s (depositOf addr src k W W1)) W1
 
 /-! ## One instruction -/
 
@@ -417,10 +433,11 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     show s.counter + 1 = u64 v'.action_counter
     rw [hac, hc, hctr]
   | beginSwap now v s executor vault sleeve sin sout ein imint omint tprog ixs bump di dout tin tout te
-      following v1 v' h1 accts hmi hmo hne hib hob h2 hnext h3 =>
+      following v1 v' h1 accts hmi hmo hne hib hob h2 hnext h3 W W' rin vin vout nein fee =>
     obtain ⟨hin, hout⟩ := begin_swap_treasury accts hone hd hmi hmo
     have h := begin_swap_refines_model_reach addr env.deployment env.signed now s v v1 executor.key sin.key
-      sout.key tin.amount tout.amount following hl hc hr h1 h2 hnext hin hout hne hib hob
+      sout.key tin.amount tout.amount following ⟨addr ein.key, addr te.owner, fee⟩ hl hc hr h1 h2 hnext hin
+      hout hne hib hob
     rw [h3, WP.spec_ok] at h
     obtain ⟨ha, hl', hc'⟩ := h
     have hr1 : Reachable v1 := .step hr (.charge v v1 now h2)
@@ -432,11 +449,12 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     rw [h2, WP.spec_ok] at h
     obtain ⟨ha, hl', hc'⟩ := h rfl
     exact ⟨ha, hl', hc', .step hr (.finish v v' ib ob h2), seeds_step hr (.finish v v' ib ob h2)⟩
-  | withdraw now v s t decimals bump ds dest acct mint amount p ps' c ps _ hds h1 pk hctr =>
+  | withdraw now v s t decimals bump ds dest acct mint amount p ps' c ps _ hds h1 pk hctr W W'
+      vault treasury src dst mintA tprog ixs b2 dec ts td accts hmk hmo rsrc vsrc ndst fee =>
     have h := withdraw_refines_model addr env.deployment env.signed now s t decimals v hl dest acct mint amount
       (sleeve0 v).positions
     rw [hds, bind_ok, h1, WP.spec_ok] at h
-    obtain ⟨ha, -, -, -, hl'⟩ := h p rfl
+    obtain ⟨ha, -, -, -, hl'⟩ := h p rfl (addr dst.key) fee
     have hrp : Reachable (passkeyWrite v c ps) := .step hr (.passkey v c ps)
     refine ⟨ha pk, links_passkey c ps hl', ?_, .step hrp (.withdraw _ ds dest acct mint amount p ps' h1),
       (seeds_step hrp (.withdraw _ ds dest acct mint amount p ps' h1)).trans (seeds_step hr (.passkey v c ps))⟩
@@ -460,12 +478,13 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     obtain ⟨ha, hl', hc'⟩ := hcr rfl
     exact ⟨ha, hl', hc', .step hr (.close v v' authority h), seeds_step hr (.close v v' authority h)⟩
   | sweep now v s index bump dec vault sleeve acct mint wallet tprog t a rent close dacc plan ps' accts h1 h3 h4
-      hdest =>
+      hdest W W' dst rd vacct ndst nwal hdacc hrent fee =>
     obtain ⟨-, -, -, -, -, -, hsl, -⟩ := sweep_accounts accts hone
     have hsleeve : index.val = 0 → addr sleeve.key = env.deployment.sleeve := fun _ => by
       rw [hsl]; exact hd.sleeve
     have h := sweep_refines_model_reach addr env.deployment env.signed now s v index bump wallet.key sleeve.key
-      acct.key mint.key mint.owner a rent close (sleeve0 v).positions dacc hl hc hr hk.wsol hsleeve h1
+      acct.key mint.key mint.owner a rent close (sleeve0 v).positions dacc (addr dst.key) fee hl hc hr hk.wsol
+      hsleeve h1
       accts.auth.bump h3
     rw [h4, WP.spec_ok] at h
     obtain ⟨ha, hlk⟩ := h plan rfl hdest
@@ -477,9 +496,10 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     rw [h, WP.spec_ok] at hcr
     obtain ⟨ha, hl', hc'⟩ := hcr rfl
     exact ⟨ha, hl', hc', hr, rfl⟩
-  | stray now v s kind dec vault authority acct mint wallet tprog t a rent close dacc plan accts h1 h2 hdest =>
+  | stray now v s kind dec vault authority acct mint wallet tprog t a rent close dacc plan accts h1 h2 hdest
+      W W' dst rd vacct ndst nwal hdacc hrent fee =>
     have h := sweep_stray_refines_model addr env.deployment env.signed now s v kind wallet.key authority.key
-      acct.key mint.key mint.owner a rent close dacc hl hc hk.wsol (stray_authority accts hd) h1
+      acct.key mint.key mint.owner a rent close dacc (addr dst.key) fee hl hc hk.wsol (stray_authority accts hd) h1
     rw [h2, WP.spec_ok] at h
     obtain ⟨ha, hl', hc'⟩ := h plan rfl hdest
     exact ⟨ha, hl', hc', hr, rfl⟩
@@ -558,16 +578,16 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
   | close => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | lock => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | beginSwap now v s executor vault sleeve sin sout ein imint omint tprog ixs bump di dout tin tout te
-      following v1 v' h1 accts hmi hmo hne hib hob h2 hnext h3 W W' rin vin vout nein nexec ops =>
+      following v1 v' h1 accts hmi hmo hne hib hob h2 hnext h3 W W' rin vin vout nein fee ops =>
     have hf := (accts.inAcct.right).2.2.2.2
     have hsm : W.mint sin.key = v.proposal.input_mint := rin.2.2.trans hf.2.1
     obtain ⟨bal, link, -, -⟩ := begin_ledger (p := proposalOf addr v.proposal) hk.inj hk.wsol now.val
-      rfl rfl rfl rfl rfl (u64_le _) vin vout nein nexec hsm inv ops out
+      rfl rfl rfl rfl rfl (u64_le _) vin vout nein hsm inv ops out
     exact ⟨bal, link⟩
   | finishSwap now v s ia oa bump ib ob route n v' h1 hbump hroute hib hob h2 W W' vout hsource hsm rt =>
     exact finish_ledger (p := proposalOf addr v.proposal) hk.inj hk.wsol now rfl rfl vout hsource hsm inv rt out
   | withdraw now v s t decimals bump ds dest acct mint amount p ps' c ps hbump hds h1 pk hctr W W'
-      vault treasury src dst mintA tprog ixs b2 dec ts td accts hmk hmo rsrc vsrc ndst ndest ops =>
+      vault treasury src dst mintA tprog ixs b2 dec ts td accts hmk hmo rsrc vsrc ndst fee ops =>
     have hw := withdraw_spec ds dest acct mint amount (sleeve0 v).positions
     rw [h1, WP.spec_ok] at hw
     obtain ⟨-, hp, -⟩ := hw
@@ -577,11 +597,12 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
     have hsf := (accts.source.right).2.2.2.2
     have hsm : W.mint src.key = mint := rsrc.2.2.trans (hsf.2.1.trans hmk)
     obtain ⟨bal, link, -, -⟩ := withdraw_ledger
-      (w := { wallet := addr dest, mint := addr mint, decimals, amount := amount.val }) (owner := addr dest)
-      hk.inj hk.wsol now htr rfl rfl rfl (by unfold Spec.max64; scalar_tac) vsrc ndst ndest hsm inv ops out
+      (w := { wallet := addr dest, mint := addr mint, decimals, amount := amount.val })
+      (payee := ⟨addr dst.key, addr dest, fee⟩)
+      hk.inj hk.wsol now htr rfl rfl (by unfold Spec.max64; scalar_tac) vsrc ndst hsm inv ops out
     exact ⟨bal, link⟩
   | sweep now v s index bump dec vault sleeve acct mint wallet tprog t a rent close dacc plan ps' accts h1 h3 h4
-      hdest W W' dst rd vacct ndst nwal hdacc hrent ops =>
+      hdest W W' dst rd vacct ndst nwal hdacc hrent fee ops =>
     have ht := take_spec (sleeve0 v).positions a sleeve.key mint.key mint.owner close
     rw [h4, WP.spec_ok] at ht
     split at ht
@@ -592,14 +613,8 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
       obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, ha⟩ := sweep_accounts accts hone
       have hnat : (mint.key = sweep.WSOL_MINT) ↔ addr mint.key = env.deployment.nativeMint := by
         rw [← hk.wsol]; exact hk.inj.eq_iff.symm
-      have hown : addr dacc.owner = addr wallet.key := by
-        by_cases hz : (planOf mint.key mint.owner a.amount close).transfer.val = 0
-        · rw [hdacc hz]
-        · have hc := check_destination_fields_spec dacc wallet.key mint.key
-          rw [hdest hz, WP.spec_ok] at hc
-          rw [(hc.1.mp rfl).1]
       refine (fun h => ⟨h.1, h.2.1⟩) (sweep_ledger hk.inj hk.wsol now (.inl rfl) (amount := a.amount)
-        (program := mint.owner) rfl rfl hown rfl rfl (fun hc => ?_) vacct ndst nwal
+        (program := mint.owner) rfl rfl rfl rfl rfl (fun hc => ?_) vacct ndst nwal
         (by rw [rd.2.2]; simpa [ha] using hok.2) (by rw [rd.2.1, ha]) inv ops out)
       have := hrent hc
       simp only [sweepOf, ha] at this ⊢
@@ -608,7 +623,7 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
       · simpa [hm, (hnat.not).mp hm] using this
     · simp at ht
   | stray now v s kind dec vault authority acct mint wallet tprog t a rent close dacc plan accts h1 h2 hdest
-      W W' dst rd vacct ndst nwal hdacc hrent ops =>
+      W W' dst rd vacct ndst nwal hdacc hrent fee ops =>
     have ht := check_stray_account_spec a authority.key mint.key mint.owner close
     rw [h2, WP.spec_ok] at ht
     split at ht
@@ -621,14 +636,8 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
         obtain ⟨-, -, -, -, -, -, -, -, -, -, -, ha⟩ := stray_accounts accts
         have hnat : (mint.key = sweep.WSOL_MINT) ↔ addr mint.key = env.deployment.nativeMint := by
           rw [← hk.wsol]; exact hk.inj.eq_iff.symm
-        have hown : addr dacc.owner = addr wallet.key := by
-          by_cases hz : (planOf mint.key mint.owner a.amount close).transfer.val = 0
-          · rw [hdacc hz]
-          · have hc := check_destination_fields_spec dacc wallet.key mint.key
-            rw [hdest hz, WP.spec_ok] at hc
-            rw [(hc.1.mp rfl).1]
         refine (fun h => ⟨h.1, h.2.1⟩) (sweep_ledger hk.inj hk.wsol now (.inr ⟨kind, rfl⟩) (amount := a.amount)
-          (program := mint.owner) rfl rfl hown rfl rfl (fun hc => ?_) vacct ndst nwal
+          (program := mint.owner) rfl rfl rfl rfl rfl (fun hc => ?_) vacct ndst nwal
           (by rw [rd.2.2]; simpa [ha] using hok.2) (by rw [rd.2.1, ha]) inv ops out)
         have := hrent hc
         simp only [sweepOf, ha] at this ⊢
@@ -643,12 +652,12 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
     obtain ⟨bal, link, -⟩ := sweep_sol_ledger hk.inj now (by rw [hsk]; exact hd.sleeve) (by rw [hvk]; exact hd.vault)
       rfl hheld (by rw [hex, hxs, ← hlam, hmin]) vsl vvt hsv nwal inv ops out
     exact ⟨bal, link⟩
-  | wrap now v s index bump vault sleeve wsol system tprog t held accts W W' rw hheld vsl vw hne hsync ops =>
+  | wrap now v s index bump vault sleeve wsol system tprog t held accts W W' rmint hheld vsl vw hne hsync ops =>
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hf, -, -⟩ := wrap_accounts accts hone
-    exact wrap_ledger hk.inj hk.wsol now (.inl rfl) rfl rfl hheld vsl vw hne (rw.2.2.trans hf.2.1) hsync inv ops
-  | sweepIn now v s bump vault intake sleeve wsol system tprog t held h accts W W' rw hheld vin vw hne hsync ops =>
+    exact wrap_ledger hk.inj hk.wsol now (.inl rfl) rfl rfl hheld vsl vw hne (rmint.trans hf.2.1) hsync inv ops
+  | sweepIn now v s bump vault intake sleeve wsol system tprog t held h accts W W' rmint hheld vin vw hne hsync ops =>
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hf, -, -⟩ := sweep_in_accounts accts hone
-    exact wrap_ledger hk.inj hk.wsol now (.inr rfl) rfl rfl hheld vin vw hne (rw.2.2.trans hf.2.1) hsync inv ops
+    exact wrap_ledger hk.inj hk.wsol now (.inr rfl) rfl rfl hheld vin vw hne (rmint.trans hf.2.1) hsync inv ops
 
 /-- One `ProgramStep` from a reachable account linked to `s`, with the
     model's ledgers the real balances on `VS`, is a step of the model
@@ -669,7 +678,7 @@ theorem program_step_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.
   obtain ⟨funds, inv'⟩ := exec_ledger hk hr hd inv st.outside st.exec
   refine ⟨.commit now ha st.runtime funds ?_, links_after hl', hc', hr', derived_of_seeds hseeds hd, inv'⟩
   by_cases ho : v.swap.open = 1#u8
-  · exact .inr (st.sequence ho)
+  · exact .inr (.inl (st.sequence ho))
   · left
     have hsw := hl.swap
     cases hs : s.swap with
@@ -698,11 +707,16 @@ theorem program_trace_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec
     exact ⟨.next .nil (.commit now ha runtime funds (.inl rfl)), links_after hl, hc,
       .opened Hi h hh v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4, derived,
       linked⟩
-  | step _ frame st ih =>
+  | step _ st ih =>
     obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := ih
     obtain ⟨hs, hl', hc', hr', hd', inv'⟩ :=
-      program_step_sim hk hr hl hc (swap_clean_reach hreach) hd (inv.untouched frame) st
+      program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st
     exact ⟨.next hreach hs, hl', hc', hr', hd', inv'⟩
+  | deposit _ now src k hk' nsrc dep runtime ih =>
+    obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := ih
+    obtain ⟨funds, inv'⟩ := deposit_ledger (d := env.deployment) hk.inj now hk' nsrc inv dep
+    exact ⟨.next hreach (.commit now trivial runtime funds (.inr (.inr ⟨_, _, _, _, _, rfl⟩))),
+      links_after hl, hc, hr, hd, inv'⟩
 
 /-! ## The model's whole-run results, for the accounts a run reaches
 
@@ -762,14 +776,14 @@ theorem program_exit_target {env : Vault.Env} {C : Chain} {addr : Bytes32 → Sp
     instruction's payouts (its model event's `beneficiaries`) is the
     account's creator wallet, confirmed as above. -/
 theorem program_payout_to_confirmed_wallet {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}
     {w : Spec.Address}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s e v' W0 W1) (paid : w ∈ Vault.beneficiaries env.deployment e) :
+    (st : ProgramStep env C addr VS now v s e v' W W1) (paid : w ∈ Vault.beneficiaries env.deployment e) :
     w = addr v.creator_wallet ∧ Vault.ConfirmedBy env s.cfg w hist := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
-  have hs := (program_step_sim hk hr hl hc (swap_clean_reach hreach) hd (inv.untouched frame) st).1
+  have hs := (program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st).1
   have := Vault.payout_to_confirmed_wallet hreach hs paid
   rw [hl.creator] at this
   exact this
@@ -796,17 +810,17 @@ theorem program_executed_proposals_unique {env : Vault.Env} {C : Chain} {addr : 
     after the model's passkey check, and the account's counter moves past
     the ticket's. -/
 theorem program_withdrawal_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int}
-    {w : Vault.Withdrawal} {owner : Spec.Address} {t : Vault.Ticket}
+    {w : Vault.Withdrawal} {payee : Vault.Payee} {t : Vault.Ticket}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s (.withdraw w owner t) v' W0 W1) :
+    (st : ProgramStep env C addr VS now v s (.withdraw w payee t) v' W W1) :
     ∃ now', Vault.verify env.deployment env.signed s now' 3 t (.withdraw w) ∧
-      w.wallet = addr v.creator_wallet ∧ owner = w.wallet ∧ w.amount > 0 ∧ w.amount ≤ Spec.max64 ∧
+      w.wallet = addr v.creator_wallet ∧ payee.owner = w.wallet ∧ w.amount > 0 ∧ w.amount ≤ Spec.max64 ∧
       (w.amount : Int) ≤ s.tokens w.mint (Vault.treasury env.deployment w.mint) ∧
       u64 v'.action_counter = t.counter + 1 := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
-  obtain ⟨hs, -, hc', -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd (inv.untouched frame) st
+  obtain ⟨hs, -, hc', -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st
   obtain ⟨now', hv, -, hw, ho, hpos, hmax, hbal, hz⟩ := Vault.withdrawal_authorized hreach hs
   refine ⟨now', hv, hl.creator ▸ hw, ho, hpos, hmax, hbal, ?_⟩
   rw [← hz]; exact hc'.symm
@@ -815,16 +829,16 @@ theorem program_withdrawal_authorized {env : Vault.Env} {C : Chain} {addr : Byte
     approved in the run (`ApprovedBy`), by the agent key, on an account
     neither locked down nor exiting, with `finish_swap` next. -/
 theorem program_begin_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int}
     {signer : Spec.Address} {p : Vault.Proposal} {a : Vault.SwapAccounts}
-    {following : Option (Nat × Vault.SwapAccounts)}
+    {following : Option (Nat × Vault.SwapAccounts)} {payee : Vault.Payee}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s (.beginSwap signer p a following) v' W0 W1) :
+    (st : ProgramStep env C addr VS now v s (.beginSwap signer p a following payee) v' W W1) :
     Vault.ApprovedBy env s.cfg p hist ∧ signer = addr v.proposer ∧ v.locked_down = 0#u8 ∧
       v.exiting ≠ 1#u8 ∧ following = some (5, a) := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
-  obtain ⟨hs, -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd (inv.untouched frame) st
+  obtain ⟨hs, -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st
   obtain ⟨happ, hsig, hlock, hex, hnext, -⟩ := Vault.begin_authorized hreach hs
   refine ⟨happ, hl.agent ▸ hsig, ?_, ?_, hnext⟩
   · exact unlocked_of_links hl hlock
@@ -835,15 +849,15 @@ theorem program_begin_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 �
     its output rose by at least its minimum (`Settles`), on an account
     neither locked down nor exiting. -/
 theorem program_swap_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int}
     {p : Vault.Proposal} {a : Vault.SwapAccounts} {route : Spec.Address} {n : Nat}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s (.finishSwap p a route n) v' W0 W1) :
+    (st : ProgramStep env C addr VS now v s (.finishSwap p a route n) v' W W1) :
     Vault.ApprovedBy env s.cfg p hist ∧ Vault.Settles s p a n ∧ v.locked_down = 0#u8 ∧
       v.exiting ≠ 1#u8 := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
-  obtain ⟨hs, -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd (inv.untouched frame) st
+  obtain ⟨hs, -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st
   obtain ⟨happ, hset, hlock, hex, -⟩ := Vault.swap_authorized hreach hs
   refine ⟨happ, hset, ?_, ?_⟩
   · exact unlocked_of_links hl hlock
@@ -854,15 +868,15 @@ theorem program_swap_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 �
     neither locked down nor exiting, and keeps the model's configuration
     and the creator wallet. -/
 theorem program_final_flags {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s e v' W0 W1) :
+    (st : ProgramStep env C addr VS now v s e v' W W1) :
     (v.locked_down ≠ 0#u8 → v'.locked_down ≠ 0#u8) ∧ (v.exiting = 1#u8 → v'.exiting = 1#u8) ∧
       (Vault.Trades e → v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8) ∧
       (Vault.after env.deployment now s e).cfg = s.cfg ∧ addr v'.creator_wallet = addr v.creator_wallet := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
-  obtain ⟨hs, hl', -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd (inv.untouched frame) st
+  obtain ⟨hs, hl', -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st
   obtain ⟨fl, fe, ft⟩ := Vault.final_flags hs
   have hopen : s.opened = true := by rw [hl.opened]; simpa using (reachable_inv hr).opened.1
   obtain ⟨-, hcfg, -, hcr⟩ := Vault.settings_fixed (.next .nil hs) hopen
@@ -884,17 +898,17 @@ theorem program_final_flags {env : Vault.Env} {C : Chain} {addr : Bytes32 → Sp
     model's ledger after the event (`Vault.tokenAfter`) for the mint it
     holds. -/
 theorem program_step_balances {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s e v' W0 W1) :
+    (st : ProgramStep env C addr VS now v s e v' W W1) :
     Vault.Step env s e (Vault.after env.deployment now s e) ∧
     ∀ k, VS k →
-      (W1.lam k : Int) = W0.lam k + Spec.net (· == addr k) (Vault.moves env.deployment e) ∧
-      (W0.amt k : Int) = s.tokens (addr (W0.mint k)) (addr k) ∧
+      (W1.lam k : Int) = W.lam k + Spec.net (· == addr k) (Vault.moves env.deployment e) ∧
+      (W.amt k : Int) = s.tokens (addr (W.mint k)) (addr k) ∧
       (W1.amt k : Int) = Vault.tokenAfter env.deployment s e (addr (W1.mint k)) (addr k) := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
-  have inv0 := inv.untouched frame
+  have inv0 := inv
   obtain ⟨hs, -, -, -, -, inv'⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv0 st
   refine ⟨hs, fun k hk' => ⟨?_, ?_, ?_⟩⟩
   · rw [← (inv' k hk').1, ← (inv0 k hk').1]; rfl
@@ -905,15 +919,15 @@ theorem program_step_balances {env : Vault.Env} {C : Chain} {addr : Bytes32 → 
     every model move of a further step goes from and to, the step keeps
     the sum of their lamports. -/
 theorem program_lamports_conserved {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s e v' W0 W1)
+    (st : ProgramStep env C addr VS now v s e v' W W1)
     (ks : List Bytes32) (unique : ks.Nodup) (hvs : ∀ k ∈ ks, VS k)
     (covered : ∀ m ∈ Vault.moves env.deployment e, m.src ∈ ks.map addr ∧ m.dst ∈ ks.map addr) :
-    (ks.map fun k => (W1.lam k : Int)).sum = (ks.map fun k => (W0.lam k : Int)).sum := by
+    (ks.map fun k => (W1.lam k : Int)).sum = (ks.map fun k => (W.lam k : Int)).sum := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
-  have inv0 := inv.untouched frame
+  have inv0 := inv
   obtain ⟨hs, -, -, -, -, inv'⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv0 st
   have hcon := Vault.lamports_conserved (.next .nil hs) (ks.map addr) (unique.map hk.inj)
     (by intro e' he' m hm; rw [List.mem_singleton] at he'; subst he'; exact covered m hm)
@@ -921,7 +935,7 @@ theorem program_lamports_conserved {env : Vault.Env} {C : Chain} {addr : Bytes32
   have h1 : ks.map (fun k => (W1.lam k : Int)) =
       ks.map ((Vault.after env.deployment now s e).lamports ∘ addr) :=
     List.map_congr_left fun k hk' => ((inv' k (hvs k hk')).1).symm
-  have h0 : ks.map (fun k => (W0.lam k : Int)) = ks.map (s.lamports ∘ addr) :=
+  have h0 : ks.map (fun k => (W.lam k : Int)) = ks.map (s.lamports ∘ addr) :=
     List.map_congr_left fun k hk' => ((inv0 k (hvs k hk')).1).symm
   rw [h1, h0]; exact hcon
 
@@ -930,16 +944,16 @@ theorem program_lamports_conserved {env : Vault.Env} {C : Chain} {addr : Bytes32
     only by the one move from the sleeve (`wrap_sol`) or the deposit
     address (`sweep_in`) to the wrapped-SOL account, on an opened vault. -/
 theorem program_wrap_scope {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}
     {a b : Spec.Address} {n : Nat}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s e v' W0 W1)
+    (st : ProgramStep env C addr VS now v s e v' W W1)
     (he : e = .wrap a b n ∨ e = .sweepIn a b n) :
-    s.opened ∧ ∀ k, VS k → (W1.lam k : Int) = W0.lam k + Spec.net (· == addr k)
+    s.opened ∧ ∀ k, VS k → (W1.lam k : Int) = W.lam k + Spec.net (· == addr k)
       [⟨if e = .wrap a b n then env.deployment.sleeve else env.deployment.intake,
         env.deployment.wrapped, n⟩] := by
-  obtain ⟨hs, hb⟩ := program_step_balances hk tr frame st
+  obtain ⟨hs, hb⟩ := program_step_balances hk tr st
   rcases he with rfl | rfl
   · obtain ⟨ho, hm⟩ := Vault.wrap_scope hs
     refine ⟨ho, fun k hk' => ?_⟩
@@ -952,16 +966,16 @@ theorem program_wrap_scope {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spe
     creator wallet, sweeps an account the deposit address (kind 0) or the
     vault (kind 1) owns, and its tokens go to the wallet's own account. -/
 theorem program_stray_scope {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
-    {VS : Bytes32 → Prop} {W W0 W1 : Bal}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int}
     {kind : Nat} {w : Vault.Sweep}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
-    (frame : Untouched VS W W0) (st : ProgramStep env C addr VS now v s (.stray kind w) v' W0 W1) :
+    (st : ProgramStep env C addr VS now v s (.stray kind w) v' W W1) :
     w.wallet = addr v.creator_wallet ∧ w.owner = w.authority ∧
       ((kind = 0 ∧ w.authority = env.deployment.intake) ∨ (kind = 1 ∧ w.authority = env.deployment.vault)) ∧
       Vault.tokenTarget env.deployment w := by
   obtain ⟨-, hl, -⟩ := program_trace_sim hk tr
-  obtain ⟨hs, -⟩ := program_step_balances hk tr frame st
+  obtain ⟨hs, -⟩ := program_step_balances hk tr st
   obtain ⟨-, hw, ho, hkd, ht⟩ := Vault.stray_scope hs
   exact ⟨hl.creator ▸ hw, ho, hkd, ht⟩
 

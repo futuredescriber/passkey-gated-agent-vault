@@ -19,7 +19,8 @@ structure Claims : Prop where
       Vault.Reach env hist s →
         s.opened = false →
           Vault.Step env s e z →
-            (∀ o t, e ≠ Vault.Event.walletOpen o t) → False
+            (∀ o t, e ≠ Vault.Event.walletOpen o t) →
+              (∀ src b n m u, e ≠ Vault.Event.deposit src b n m u) → False
 
   wallet_allocations :
     ∀ {env : Vault.Env} {s : Vault.State} {o : Vault.Opening} {t : Vault.Ticket} {z : Vault.State},
@@ -67,23 +68,24 @@ structure Claims : Prop where
 
   withdrawal_authorized :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {w : Vault.Withdrawal}
-      {owner : Spec.Address} {t : Vault.Ticket} {z : Vault.State},
+      {to : Vault.Payee} {t : Vault.Ticket} {z : Vault.State},
       Vault.Reach env hist s →
-        Vault.Step env s (Vault.Event.withdraw w owner t) z →
+        Vault.Step env s (Vault.Event.withdraw w to t) z →
           ∃ now,
             Vault.verify env.deployment env.signed s now 3 t (Vault.Payload.withdraw w) ∧
             s.confirmed = true ∧
             w.wallet = s.creator ∧
-            owner = w.wallet ∧
+            to.owner = w.wallet ∧
             w.amount > 0 ∧
             w.amount ≤ Spec.max64 ∧
             ↑w.amount ≤ s.tokens w.mint (Vault.treasury env.deployment w.mint) ∧ z.counter = t.counter + 1
 
   begin_authorized :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {signer : Spec.Address}
-      {p : Vault.Proposal} {a : Vault.SwapAccounts} {following : Option (Nat × Vault.SwapAccounts)} {z : Vault.State},
+      {p : Vault.Proposal} {a : Vault.SwapAccounts} {following : Option (Nat × Vault.SwapAccounts)}
+      {to : Vault.Payee} {z : Vault.State},
       Vault.Reach env hist s →
-        Vault.Step env s (Vault.Event.beginSwap signer p a following) z →
+        Vault.Step env s (Vault.Event.beginSwap signer p a following to) z →
           Vault.ApprovedBy env s.cfg p hist ∧
             signer = s.cfg.agent ∧
             s.locked = false ∧ s.exitTo = none ∧ following = some (5, a) ∧ z.swap = some (Vault.snapshot s p a)
@@ -166,18 +168,18 @@ structure Claims : Prop where
             z.counter = 3 ∧
             z.seq = 1 ∧
             z.tokens 8 5 = 52199000 ∧
-            z.tokens 12 13 = 45 ∧ z.tokens 12 11 = 20 ∧ z.lamports 11 = 0 ∧ z.lamports 5 = 52999000
+            z.tokens 12 13 = 45 ∧ z.tokens 12 15 = 20 ∧ z.lamports 11 = 0 ∧ z.lamports 5 = 52999000
 
   overdraw_rejected :
     ∀ (amount : Nat),
       65 < amount →
-        ∀ (sig : Vault.Signatures) (t : Vault.Ticket) (z : Vault.State),
+        ∀ (sig : Vault.Signatures) (to : Vault.Payee) (t : Vault.Ticket) (z : Vault.State),
           ¬Vault.Step
             { Vault.Example.env with signed := sig }
             Vault.Example.settled
             (Vault.Event.withdraw
             { Vault.Example.request with amount }
-            11 t)
+            to t)
             z
 
 theorem certified : Claims where

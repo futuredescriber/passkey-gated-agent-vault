@@ -23,18 +23,21 @@ def env : Env := {
   runtimeOK := fun _ _ _ => True
 }
 
-def beginTrade := Event.beginSwap 9 proposal accounts (some (5, accounts))
+/-- The executor's token account (16) and the wallet's (15). -/
+def executorAccount : Payee := ⟨16, 9, {}⟩
+def walletAccount : Payee := ⟨15, 11, {}⟩
+def beginTrade := Event.beginSwap 9 proposal accounts (some (5, accounts)) executorAccount
 def finishTrade := Event.finishSwap proposal accounts 14 65
 def events : List Event :=
   [.walletOpen opening t0, .record 9 proposal, .approve proposal t1,
-   beginTrade, finishTrade, .withdraw request 11 t2, .close 10]
+   beginTrade, finishTrade, .withdraw request walletAccount t2, .close 10]
 
 def opened := after deployment 0 (initial env) (.walletOpen opening t0)
 def recorded := after deployment 1 opened (.record 9 proposal)
 def approved := after deployment 2 recorded (.approve proposal t1)
 def begun := after deployment 3 approved beginTrade
 def settled := after deployment 3 begun finishTrade
-def withdrawn := after deployment 4 settled (.withdraw request 11 t2)
+def withdrawn := after deployment 4 settled (.withdraw request walletAccount t2)
 def closed := after deployment 5 withdrawn (.close 10)
 end Example
 
@@ -42,12 +45,13 @@ open Example
 
 local macro "funded_step" : tactic =>
   `(tactic| (simp +decide only [balancesOK, env, moves, tokenTransfer, wrappedCredit,
-    funded, beginTrade, finishTrade, proposal, deployment, request, ↓reduceIte]; try decide))
+    funded, beginTrade, finishTrade, proposal, deployment, request, executorAccount, walletAccount,
+    ↓reduceIte]; try decide))
 
 theorem positive_reachability :
     ∃ z, Reach env events.reverse z ∧ events.flatMap Event.tags = [29,1,3,4,5,7,26] ∧
       z.confirmed ∧ z.exitTo = some 11 ∧ z.counter = 3 ∧ z.seq = 1 ∧
-      z.tokens 8 5 = 52199000 ∧ z.tokens 12 13 = 45 ∧ z.tokens 12 11 = 20 ∧
+      z.tokens 8 5 = 52199000 ∧ z.tokens 12 13 = 45 ∧ z.tokens 12 15 = 20 ∧
       z.lamports 11 = 0 ∧ z.lamports 5 = 52999000 := by
   have c₀ : Step env (initial env) (.walletOpen opening t0) opened :=
     .commit 0 (by
@@ -64,19 +68,20 @@ theorem positive_reachability :
       trivial (by funded_step) (.inl rfl)
   have c₄ : Step env begun finishTrade settled :=
     .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, snapshot approved proposal accounts,
-      rfl, rfl, by decide, by decide⟩ trivial (by funded_step) (.inr ⟨_, _, _, _, rfl⟩)
-  have c₅ : Step env settled (.withdraw request 11 t2) withdrawn :=
+      rfl, rfl, by decide, by decide⟩ trivial (by funded_step) (.inr (.inl ⟨_, _, _, _, rfl⟩))
+  have c₅ : Step env settled (.withdraw request walletAccount t2) withdrawn :=
     .commit 4 (by unfold Allowed verify env; decide) trivial (by funded_step) (.inl rfl)
   have c₆ : Step env withdrawn (.close 10) closed :=
     .commit 5 ⟨rfl, rfl, rfl, Or.inr rfl⟩ trivial (by funded_step) (.inl rfl)
   exact ⟨closed, (((((((Run.nil.next c₀).next c₁).next c₂).next c₃).next c₄).next c₅).next c₆),
     rfl, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide, by decide⟩
 
-/-- Even with arbitrary signature evidence, overdrawing withdrawals fail the balance check. -/
+/-- Even with arbitrary signature evidence and any destination account,
+    overdrawing withdrawals fail the balance check. -/
 theorem overdraw_rejected (amount : Nat) (tooLarge : 65 < amount) :
-    ∀ sig t z, ¬ Step { env with signed := sig } settled
-      (.withdraw { request with amount } 11 t) z := by
-  intro sig t z step
+    ∀ sig to t z, ¬ Step { env with signed := sig } settled
+      (.withdraw { request with amount } to t) z := by
+  intro sig to t z step
   cases step with | commit _ _ _ funds _ =>
     have enough : (amount : Int) ≤ settled.tokens 12 13 := funds.2.1.1.2.1
     have balance : settled.tokens 12 13 = 65 := by decide

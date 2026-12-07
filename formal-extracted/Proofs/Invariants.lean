@@ -356,6 +356,7 @@ theorem sweep_refines_model_reach
     (s : Vault.State) (v : state.Vault) (index : U8) (bump : U8)
     (wallet sleeve account mint program : Bytes32) (a : sweep.HeldAccount) (rent : Nat) (close : Bool)
     (ps : Array position.Position 8#usize) (dacc : payout.DestinationAccount)
+    (dest : Spec.Address) (fee : Vault.TransferFee)
     (hl : Links addr v s) (hc : CounterLinked v s) (hr : Reachable v)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
     (hsleeve : index.val = 0 → addr sleeve = d.sleeve)
@@ -364,14 +365,14 @@ theorem sweep_refines_model_reach
     (h3 : sweep.check_exit_wallet v wallet = ok (.Ok ())) :
     sweep.take ps a sleeve mint program close ⦃ r _ => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
-      Vault.Allowed d sig now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close)) ∧
+      Vault.Allowed d sig now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee)) ∧
       ∀ sl, SameListing (sl.val[0]'(by simp)) (sleeve0 v) →
           Links addr { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close))) ∧
+              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ∧
             CounterLinked { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close))) ⦄ :=
+              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ⦄ :=
   sweep_refines_model addr d sig now s v index bump wallet sleeve account mint program a rent close ps dacc
-    hl hc (reachable_inv hr).one hw hsleeve h1 h2 h3
+    dest fee hl hc (reachable_inv hr).one hw hsleeve h1 h2 h3
 
 theorem wrap_sol_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
@@ -421,7 +422,7 @@ theorem record_refines_model_reach
 theorem begin_swap_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
     (s : Vault.State) (v v1 : state.Vault) (executor ia oa : Bytes32) (ib ob : U64)
-    (following : Option (Nat × Vault.SwapAccounts))
+    (following : Option (Nat × Vault.SwapAccounts)) (payee : Vault.Payee)
     (hl : Links addr v s) (hc : CounterLinked v s) (hr : Reachable v)
     (h1 : trade.check_begin v executor now = ok (.Ok ()))
     (h2 : trade.charge v now = ok (.Ok (), v1))
@@ -433,12 +434,12 @@ theorem begin_swap_refines_model_reach
     (hob : s.tokens (addr v.proposal.output_mint) (addr oa) = (ob.val : Int)) :
     trade.open v1 ia oa ib ob ⦃ v' =>
       Vault.Allowed d sig now.val s
-        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following) ∧
+        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following payee) ∧
       Links addr v' (Vault.controlAfter now.val s
-        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following)) ∧
+        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following payee)) ∧
       CounterLinked v' (Vault.controlAfter now.val s
-        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following)) ⦄ :=
-  begin_swap_refines_model addr d sig now s v v1 executor ia oa ib ob following hl hc
+        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following payee)) ⦄ :=
+  begin_swap_refines_model addr d sig now s v v1 executor ia oa ib ob following payee hl hc
     (reachable_inv hr).setup (reachable_inv hr).one h1 h2 hnext hin hout hne hib hob
 
 theorem finish_swap_refines_model_reach

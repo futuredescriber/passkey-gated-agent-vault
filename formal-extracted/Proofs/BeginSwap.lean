@@ -384,7 +384,7 @@ theorem open_spec (v : state.Vault) (ia oa : Bytes32) (ib ob : U64) :
 theorem begin_swap_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
     (s : Vault.State) (v v1 : state.Vault) (executor ia oa : Bytes32) (ib ob : U64)
-    (following : Option (Nat × Vault.SwapAccounts))
+    (following : Option (Nat × Vault.SwapAccounts)) (payee : Vault.Payee)
     (hl : Links addr v s) (hc : CounterLinked v s) (hset : Setup v) (hone : OneSleeve v)
     (h1 : trade.check_begin v executor now = ok (.Ok ()))
     (h2 : trade.charge v now = ok (.Ok (), v1))
@@ -396,11 +396,11 @@ theorem begin_swap_refines_model
     (hob : s.tokens (addr v.proposal.output_mint) (addr oa) = (ob.val : Int)) :
     trade.open v1 ia oa ib ob ⦃ v' =>
       Vault.Allowed d sig now.val s
-        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following) ∧
+        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following payee) ∧
       Links addr v' (Vault.controlAfter now.val s
-        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following)) ∧
+        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following payee)) ∧
       CounterLinked v' (Vault.controlAfter now.val s
-        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following)) ⦄ := by
+        (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following payee)) ⦄ := by
   -- What check_begin established.
   have c1 := check_begin_spec v executor now
   rw [h1] at c1; simp only [WP.spec_ok] at c1
