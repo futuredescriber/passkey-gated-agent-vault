@@ -4,6 +4,10 @@
 #
 #   scripts/check-extracted.sh            # extraction diff, then the proofs
 #   scripts/check-extracted.sh --proofs   # the proofs only (no Charon/Aeneas run)
+#   scripts/check-extracted.sh --from-source [--proofs]
+#       # compile the Mathlib modules Aeneas needs from the pinned source
+#       # instead of downloading Mathlib's compiled cache (much slower; its
+#       # own image tag, so the default image is kept)
 #
 # Builds formal-extracted/Dockerfile (cached after the first run), then runs,
 # with no network, formal-extracted/extract.sh --check (regenerate the Lean
@@ -19,13 +23,20 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 image="${AGENT_VAULT_EXTRACTED_IMAGE:-agent-vault-extracted:local}"
 
 run='formal-extracted/extract.sh --check && formal-extracted/check.sh'
-case "${1:-}" in
-  --proofs) run='formal-extracted/check.sh' ;;
-  "") ;;
-  *) echo "Error: unknown option: $1" >&2; exit 1 ;;
-esac
+from_source=0
+for arg in "$@"; do
+  case "$arg" in
+    --proofs) run='formal-extracted/check.sh' ;;
+    --from-source) from_source=1 ;;
+    *) echo "Error: unknown option: $arg" >&2; exit 1 ;;
+  esac
+done
+if [ "$from_source" = 1 ]; then
+  image="${AGENT_VAULT_EXTRACTED_IMAGE:-agent-vault-extracted:from-source}"
+fi
 
-docker build --platform linux/amd64 -f "$root/formal-extracted/Dockerfile" -t "$image" "$root"
+docker build --platform linux/amd64 -f "$root/formal-extracted/Dockerfile" \
+  --build-arg MATHLIB_FROM_SOURCE="$from_source" -t "$image" "$root"
 
 # Pass the tracked sources in on stdin; the container keeps nothing.
 git -C "$root" ls-files -z -- programs/vault formal formal-extracted \

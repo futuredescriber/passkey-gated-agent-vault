@@ -212,7 +212,7 @@ Both must exit 0, `extract.sh --check` must print `Generated files match.`, and 
 
 The checks then run with `--network none`, on the tracked files of `programs/vault`, `formal` and `formal-extracted` from the working tree. The image is not published anywhere; each checker builds it. Measured cost: see [`docs/STATUS.md`](../docs/STATUS.md).
 
-Trusted in addition to the tools above: Docker, the Debian packages, the Mathlib cache server (its compiled `.olean` files are not pinned by hash here, and Lean does not recheck the proofs inside them: a wrong file would be trusted as Mathlib; building those Mathlib modules from source instead removes this, at the cost of much longer builds), and GitHub and the Rust and Lean release servers for serving the pinned files.
+Trusted in addition to the tools above: Docker, the Debian packages, the Mathlib cache server (its compiled `.olean` files are not pinned by hash here, and Lean does not recheck the proofs inside them: a wrong file would be trusted as Mathlib; `scripts/check-extracted.sh --from-source` removes this by compiling those Mathlib modules from the pinned source instead, at the cost of a much longer first build: about 41 minutes from scratch on the Mac this was tried on, against about 12 for the default), and GitHub and the Rust and Lean release servers for serving the pinned files.
 
 ## Restructuring the Rust needed
 

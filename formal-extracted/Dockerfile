@@ -105,7 +105,10 @@ RUN mkdir -p programs/vault/src programs/vault/core/src \
 
 # The Lean packages, shallow-cloned at the manifest's revisions; Mathlib's
 # compiled files for the modules Aeneas imports, from Mathlib's cache; then
-# Aeneas's library, compiled from source.
+# Aeneas's library, compiled from source. With MATHLIB_FROM_SOURCE=1 the
+# cache is skipped and those Mathlib modules are compiled here too, so no
+# compiled file is downloaded (much slower).
+ARG MATHLIB_FROM_SOURCE=0
 COPY --chown=verifier formal/lakefile.lean formal/lake-manifest.json formal/lean-toolchain formal/
 COPY --chown=verifier formal-extracted/lakefile.lean formal-extracted/lake-manifest.json formal-extracted/lean-toolchain formal-extracted/
 RUN cd formal-extracted \
@@ -116,7 +119,9 @@ RUN cd formal-extracted \
         && git -C "$dir" fetch -q --depth 1 origin "$rev" \
         && git -C "$dir" -c advice.detachedHead=false checkout -q FETCH_HEAD || exit 1; \
       done \
- && lake exe cache get $(rg -o --no-filename -r '$2' \
-      '^(public )?import (Mathlib[.A-Za-z0-9_]*)' .lake/packages/aeneas/backends/lean | sort -u) \
- && rm -rf "$HOME/.cache/mathlib" \
+ && if [ "$MATHLIB_FROM_SOURCE" != 1 ]; then \
+      lake exe cache get $(rg -o --no-filename -r '$2' \
+        '^(public )?import (Mathlib[.A-Za-z0-9_]*)' .lake/packages/aeneas/backends/lean | sort -u) \
+      && rm -rf "$HOME/.cache/mathlib"; \
+    fi \
  && lake build Aeneas
