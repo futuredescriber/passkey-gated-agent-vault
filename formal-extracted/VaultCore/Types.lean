@@ -21,19 +21,19 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 28:0-28:30
+    Source: 'core/src/lib.rs', lines 29:0-29:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 41:0-41:30
+    Source: 'core/src/lib.rs', lines 42:0-42:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 54:0-68:1
+    Source: 'core/src/lib.rs', lines 55:0-70:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -50,22 +50,7 @@ inductive Error where
 | Inactive : Error
 | Exiting : Error
 | ProposalExpired : Error
-
-/-- [vault_core::payout::DestinationAccount]
-    Source: 'core/src/payout.rs', lines 22:0-27:1
-    Visibility: public -/
-structure payout.DestinationAccount where
-  owner : Array Std.U8 32#usize
-  mint : Array Std.U8 32#usize
-  state : Std.U8
-
-/-- [vault_core::position::Position]
-    Source: 'core/src/position.rs', lines 27:0-31:1
-    Visibility: public -/
-structure position.Position where
-  mint : Array Std.U8 32#usize
-  held : LeU64
-  cost : LeU64
+| CreatorNotConfirmed : Error
 
 /-- [vault_core::state::SwapState]
     Source: 'core/src/state.rs', lines 168:0-175:1
@@ -102,6 +87,14 @@ structure state.Proposal where
 structure spend_window.Window where
   hour : LeU64
   spent : Array LeU64 25#usize
+
+/-- [vault_core::position::Position]
+    Source: 'core/src/position.rs', lines 27:0-31:1
+    Visibility: public -/
+structure position.Position where
+  mint : Array Std.U8 32#usize
+  held : LeU64
+  cost : LeU64
 
 /-- [vault_core::state::Sleeve]
     Source: 'core/src/state.rs', lines 89:0-109:1
@@ -165,6 +158,14 @@ structure state.Vault where
   opened : Std.U8
   creator_wallet : Array Std.U8 32#usize
   creator_confirmed : Std.U8
+
+/-- [vault_core::payout::DestinationAccount]
+    Source: 'core/src/payout.rs', lines 22:0-27:1
+    Visibility: public -/
+structure payout.DestinationAccount where
+  owner : Array Std.U8 32#usize
+  mint : Array Std.U8 32#usize
+  state : Std.U8
 
 /-- [vault_core::withdraw::Payout]
     Source: 'core/src/withdraw.rs', lines 18:0-21:1

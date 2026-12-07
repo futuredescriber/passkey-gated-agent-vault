@@ -5,13 +5,14 @@
 //! plain data live here so that Charon and Aeneas can translate them to Lean
 //! (`formal-extracted/`). Pre-release, not audited.
 //!
-//! Covered so far: `withdraw` (tag 7, `withdraw.rs`), and `cancel_proposal`
-//! (2) and `approve` (3) in `proposal.rs`, over the vault account's layout
-//! in `state.rs`.
+//! Covered so far: `withdraw` (tag 7, `withdraw.rs`), `cancel_proposal`
+//! (2) and `approve` (3) in `proposal.rs`, and `lock_down` (13) in `lock.rs`,
+//! over the vault account's layout in `state.rs`.
 
 #![cfg_attr(not(test), no_std)]
 
 pub mod bytes;
+pub mod lock;
 pub mod payout;
 pub mod position;
 pub mod proposal;
@@ -65,4 +66,5 @@ pub enum Error {
     Inactive,
     Exiting,
     ProposalExpired,
+    CreatorNotConfirmed,
 }

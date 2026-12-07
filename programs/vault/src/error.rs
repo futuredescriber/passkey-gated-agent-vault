@@ -145,6 +145,7 @@ impl From<vault_core::Error> for VaultError {
             E::Inactive => VaultError::Inactive,
             E::Exiting => VaultError::Exiting,
             E::ProposalExpired => VaultError::ProposalExpired,
+            E::CreatorNotConfirmed => VaultError::CreatorNotConfirmed,
         }
     }
 }

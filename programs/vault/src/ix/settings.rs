@@ -53,17 +53,9 @@ pub fn lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    require!(v.locked_down == 0, VaultError::LockedDown);
+    vault_core::lock::check_lock_down(&v).map_err(VaultError::from)?;
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_LOCK_DOWN, &approval(header, r.rest()), &[])?;
-    lock(&mut v)
-}
-
-/// Locks the vault down; nothing else sets `locked_down`. The
-/// `creator_confirmed` check is a backstop: `wallet_open` sets it in the
-/// transaction that creates the vault, so no vault reaches here without it.
-fn lock(v: &mut Vault) -> ProgramResult {
-    require!(v.opened == 0 || v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
-    v.locked_down = 1;
-    v.proposal.state = PROPOSAL_NONE;
+    // Locks it down (nothing else sets `locked_down`) and cancels the proposal.
+    vault_core::lock::lock(&mut v).map_err(VaultError::from)?;
     Ok(())
 }

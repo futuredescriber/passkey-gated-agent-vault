@@ -33,37 +33,79 @@ def Array.Insts.CoreCmpPartialEqArray {T : Type _} {U : Type _} (N : Std.Usize)
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 27:22-27:29
+    Source: 'core/src/lib.rs', lines 28:22-28:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 30:4-32:5
+    Source: 'core/src/lib.rs', lines 31:4-33:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 33:4-35:5
+    Source: 'core/src/lib.rs', lines 34:4-36:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
   ok a
 
 /-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 43:4-45:5
+    Source: 'core/src/lib.rs', lines 44:4-46:5
     Visibility: public -/
 def LeI64.get (self : LeI64) : Result Std.I64 := do
   ok (core.num.I64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 46:4-48:5
+    Source: 'core/src/lib.rs', lines 47:4-49:5
     Visibility: public -/
 def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
   let a ← lift (core.num.I64.to_le_bytes v)
   ok a
+
+/-- [vault_core::lock::check_lock_down]:
+    Source: 'core/src/lock.rs', lines 12:0-17:1
+    Visibility: public -/
+def lock.check_lock_down
+  (v : state.Vault) : Result (core.result.Result Unit Error) := do
+  if v.locked_down != 0#u8
+  then ok (core.result.Result.Err Error.LockedDown)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::state::PROPOSAL_NONE]
+    Source: 'core/src/state.rs', lines 111:0-111:32
+    Visibility: public -/
+@[global_simps, irreducible] def state.PROPOSAL_NONE : Std.U8 := 0#u8
+
+/-- [vault_core::lock::lock]:
+    Source: 'core/src/lock.rs', lines 23:0-30:1
+    Visibility: public -/
+def lock.lock
+  (v : state.Vault) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  if v.opened = 0#u8
+  then
+    ok (core.result.Result.Ok (),
+      {
+        v
+          with
+          locked_down := 1#u8,
+          proposal := { v.proposal with state := state.PROPOSAL_NONE }
+      })
+  else
+    if v.creator_confirmed = 1#u8
+    then
+      ok (core.result.Result.Ok (),
+        {
+          v
+            with
+            locked_down := 1#u8,
+            proposal := { v.proposal with state := state.PROPOSAL_NONE }
+        })
+    else ok (core.result.Result.Err Error.CreatorNotConfirmed, v)
 
 /-- [vault_core::payout::is_enrolled]: loop body 0:
     Source: 'core/src/payout.rs', lines 10:4-17:1
@@ -262,11 +304,6 @@ def position.remove
           Unit (core.convert.FromSame Error) residual
       let positions1 := index_mut_back p
       ok (r1, positions1)
-
-/-- [vault_core::state::PROPOSAL_NONE]
-    Source: 'core/src/state.rs', lines 111:0-111:32
-    Visibility: public -/
-@[global_simps, irreducible] def state.PROPOSAL_NONE : Std.U8 := 0#u8
 
 /-- [vault_core::proposal::cancel]:
     Source: 'core/src/proposal.rs', lines 14:0-23:1

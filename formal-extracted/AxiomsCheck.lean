@@ -14,7 +14,8 @@ run_cmd do
      ``Proofs.withdraw_refines_model, ``Proofs.remove_spec,
      ``Proofs.destinations_spec, ``Proofs.is_destination_spec, ``Proofs.stateOf_links,
      ``Proofs.cancel_spec, ``Proofs.cancel_refines_model,
-     ``Proofs.check_approve_spec, ``Proofs.approve_spec, ``Proofs.approve_refines_model]
+     ``Proofs.check_approve_spec, ``Proofs.approve_spec, ``Proofs.approve_refines_model,
+     ``Proofs.check_lock_down_spec, ``Proofs.lock_spec, ``Proofs.lock_down_refines_model]
   let env ← getEnv
   for t in main do
     unless env.contains t do throwError "Missing theorem {t}"

@@ -3,3 +3,4 @@ import Proofs.Basic
 import Proofs.State
 import Proofs.Withdraw
 import Proofs.Proposal
+import Proofs.LockDown
