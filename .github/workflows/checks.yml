@@ -111,6 +111,21 @@ jobs:
       - run: node scripts/page.mjs check
       - run: npm test
 
+  expected-build:
+    # scripts/expected-build.json must be keyed on the current build inputs
+    # (programs/vault Cargo.toml, Cargo.lock, src, core). Git ids only; the
+    # Docker rebuild itself runs in the local reviewer check.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: node scripts/reviewer-demo.mjs --check-build-inputs
+
   vault-unit:
     # Host unit tests of the vault program's pure modules. The instruction-level
     # tests need the Solana toolchain; see programs/vault/README.md.

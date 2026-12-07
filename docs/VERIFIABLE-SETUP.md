@@ -105,7 +105,7 @@ It prints the unsigned v0 message for a wallet to sign, and a report. The check 
 
 ## What a reviewer can reproduce
 
-One local command at the candidate pin, with throwaway keys and test funds: `node scripts/reviewer-demo.mjs [--manifest FILE --fingerprint HEX] [--out REPORT.json]` (`--help` lists `--skip-rebuild`, `--skip-extracted` and `--skip-lean`). It runs the five rows below on the verified rebuild of the program, compares that rebuild with `scripts/expected-build.json`, runs `scripts/check-extracted.sh`, checks a given manifest offline, lists the links it cannot check as not checked, and writes an unsigned JSON report, kept apart from project CI, with each check's cost (see [Measure for the loop](#measure-for-the-loop)).
+One local command at the candidate pin, with throwaway keys and test funds: `node scripts/reviewer-demo.mjs [--manifest FILE --fingerprint HEX] [--out REPORT.json]` (`--help` lists `--skip-rebuild`, `--skip-extracted` and `--skip-lean`). It runs the five rows below on the verified rebuild of the program, compares that rebuild with `scripts/expected-build.json`, runs `scripts/check-extracted.sh`, checks a given manifest offline, lists the links it cannot check as not checked, and writes an unsigned JSON report, kept apart from project CI, with each check's cost (see [Measure for the loop](#measure-for-the-loop)). CI's `expected-build` job runs `node scripts/reviewer-demo.mjs --check-build-inputs`, which fails when `scripts/expected-build.json` was recorded from other `programs/vault` build inputs than the commit's; `--record-build` (Docker) refreshes it.
 
 | Run | Expected observation | Backed by |
 | --- | --- | --- |

@@ -43,6 +43,8 @@ Options:
   --skip-extracted     skip the Rust-to-Lean check
   --skip-lean          skip the formal/ build
   --record-build       after a rebuild of HEAD, write scripts/expected-build.json (maintainers)
+  --check-build-inputs only check that scripts/expected-build.json was recorded from HEAD's
+                       build inputs (no Docker; CI runs this), then exit
   --out FILE           write the JSON report to FILE
   --json               print the JSON report instead of the summary
   -h, --help           show this help
@@ -174,8 +176,6 @@ function rebuildRow({ skip, revision, recordBuild }) {
     fs.writeFileSync(EXPECTED_BUILD, `${JSON.stringify(record, null, 2)}\n`);
     return { ...base, cost, built, status: 'not-checked', durationMs, observed: `Built and recorded in scripts/expected-build.json (not a check): vault.so ${info.programLength} bytes, SHA-256 ${info.programHash}.` };
   }
-  // Hashes are stored in 8-character groups, as in the PAGE_HASHES files.
-  const ungroup = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll(' ', '') : v && typeof v === 'object' ? ungroup(v) : v]));
   const expected = fs.existsSync(EXPECTED_BUILD) ? ungroup(JSON.parse(fs.readFileSync(EXPECTED_BUILD, 'utf8'))) : null;
   const changed = expected ? BUILD_INPUTS.filter((f) => expected.sources?.[f] !== sources[f]) : BUILD_INPUTS;
   const what = `vault.so ${info.programLength} bytes, SHA-256 ${info.programHash}, solana-verify hash ${info.executableHash}`;
@@ -378,6 +378,23 @@ async function manifestRow({ manifest, manifestPath, fingerprint, rebuild, head 
     observed: checks.map((c) => `${c.name} ${c.status}: ${c.reason}`).join(' ') };
 }
 
+// Hashes are stored in 8-character groups, as in the PAGE_HASHES files.
+const ungroup = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'string' ? v.replaceAll(' ', '') : v && typeof v === 'object' ? ungroup(v) : v]));
+
+// The cheap half of the rebuild row: is scripts/expected-build.json keyed on
+// the build inputs at HEAD? Needs only git, so CI runs it on every push.
+export function checkBuildInputs() {
+  const sources = Object.fromEntries(BUILD_INPUTS.map((f) => [f, git('rev-parse', `HEAD:programs/vault/${f}`)]));
+  const expected = fs.existsSync(EXPECTED_BUILD) ? ungroup(JSON.parse(fs.readFileSync(EXPECTED_BUILD, 'utf8'))) : null;
+  const changed = expected ? BUILD_INPUTS.filter((f) => expected.sources?.[f] !== sources[f]) : BUILD_INPUTS;
+  const refresh = 'Refresh it with `node scripts/reviewer-demo.mjs --record-build` (needs Docker and solana-verify 0.6.1) and commit the result.';
+  if (!expected) return { ok: false, message: `scripts/expected-build.json is missing. ${refresh}` };
+  if (changed.length) {
+    return { ok: false, message: `scripts/expected-build.json is stale: it was recorded at ${expected.recordedAt.slice(0, 7)}, and programs/vault/{${changed.join(',')}} changed since. ${refresh}` };
+  }
+  return { ok: true, message: `scripts/expected-build.json matches HEAD's programs/vault/{${BUILD_INPUTS.join(',')}} (recorded at ${expected.recordedAt.slice(0, 7)}).` };
+}
+
 const NOT_CHECKED = [
   { id: 'trusted-fingerprint', link: [1], title: 'Trusted source to release fingerprint', observed: 'No Hermes plugin or catalog entry exists to obtain the fingerprint from.' },
   { id: 'deployed-program', link: [3], title: 'Manifest to on-chain program and upgrade authority', observed: 'Nothing is deployed. With a deployment: agent-vault verify-release --rpc URL, and solana-verify get-program-hash.' },
@@ -446,12 +463,17 @@ if (process.argv[1] === import.meta.filename) {
     options: {
       out: { type: 'string' }, manifest: { type: 'string' }, fingerprint: { type: 'string' },
       'skip-lean': { type: 'boolean' }, 'skip-rebuild': { type: 'boolean' }, 'skip-extracted': { type: 'boolean' },
-      'record-build': { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+      'record-build': { type: 'boolean' }, 'check-build-inputs': { type: 'boolean' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
     },
   });
   if (values.help) {
     console.log(USAGE);
     process.exit(0);
+  }
+  if (values['check-build-inputs']) {
+    const { ok, message } = checkBuildInputs();
+    (ok ? console.log : console.error)(message);
+    process.exit(ok ? 0 : 1);
   }
   const report = await runReviewerDemo({
     skipLean: values['skip-lean'], skipRebuild: values['skip-rebuild'], skipExtracted: values['skip-extracted'],
