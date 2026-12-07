@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 31:0-31:30
+    Source: 'core/src/lib.rs', lines 35:0-35:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
@@ -37,7 +37,7 @@ structure state.SwapState where
   output_before : LeU64
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 44:0-44:30
+    Source: 'core/src/lib.rs', lines 48:0-48:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
@@ -140,7 +140,7 @@ structure state.Vault where
   creator_confirmed : Std.U8
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 57:0-73:1
+    Source: 'core/src/lib.rs', lines 61:0-78:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -159,6 +159,7 @@ inductive Error where
 | ProposalExpired : Error
 | CreatorNotConfirmed : Error
 | VaultNotOpened : Error
+| NotExiting : Error
 
 /-- [vault_core::payout::DestinationAccount]
     Source: 'core/src/payout.rs', lines 22:0-27:1
@@ -167,6 +168,22 @@ structure payout.DestinationAccount where
   owner : Array Std.U8 32#usize
   mint : Array Std.U8 32#usize
   state : Std.U8
+
+/-- [vault_core::sweep::HeldAccount]
+    Source: 'core/src/sweep.rs', lines 32:0-36:1
+    Visibility: public -/
+structure sweep.HeldAccount where
+  owner : Array Std.U8 32#usize
+  mint : Array Std.U8 32#usize
+  amount : Std.U64
+
+/-- [vault_core::sweep::Plan]
+    Source: 'core/src/sweep.rs', lines 43:0-47:1
+    Visibility: public -/
+structure sweep.Plan where
+  unwrap : Bool
+  transfer : Std.U64
+  close : Bool
 
 /-- [vault_core::withdraw::Payout]
     Source: 'core/src/withdraw.rs', lines 18:0-21:1

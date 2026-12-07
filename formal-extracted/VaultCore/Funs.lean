@@ -171,33 +171,33 @@ def exit.close_to_source
           else ok (core.result.Result.Err Error.WrongSigner, v)
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 30:22-30:29
+    Source: 'core/src/lib.rs', lines 34:22-34:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 33:4-35:5
+    Source: 'core/src/lib.rs', lines 37:4-39:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 36:4-38:5
+    Source: 'core/src/lib.rs', lines 40:4-42:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
   ok a
 
 /-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 46:4-48:5
+    Source: 'core/src/lib.rs', lines 50:4-52:5
     Visibility: public -/
 def LeI64.get (self : LeI64) : Result Std.I64 := do
   ok (core.num.I64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 49:4-51:5
+    Source: 'core/src/lib.rs', lines 53:4-55:5
     Visibility: public -/
 def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
   let a ← lift (core.num.I64.to_le_bytes v)
@@ -474,6 +474,188 @@ def state.Vault.sleeve_bump
     let i ← lift (UScalar.cast .Usize index)
     let s ← Array.index_usize self.sleeves i
     ok (core.result.Result.Ok s.bump)
+
+/-- [vault_core::sweep::WSOL_MINT]
+    Source: 'core/src/sweep.rs', lines 18:0-21:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def sweep.WSOL_MINT : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    6#u8, 155#u8, 136#u8, 87#u8, 254#u8, 171#u8, 129#u8, 132#u8, 251#u8,
+    104#u8, 127#u8, 99#u8, 70#u8, 24#u8, 192#u8, 53#u8, 218#u8, 196#u8, 57#u8,
+    220#u8, 26#u8, 235#u8, 59#u8, 85#u8, 152#u8, 160#u8, 240#u8, 0#u8, 0#u8,
+    0#u8, 0#u8, 1#u8
+    ]
+
+/-- [vault_core::sweep::TOKEN_PROGRAM]
+    Source: 'core/src/sweep.rs', lines 24:0-27:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def sweep.TOKEN_PROGRAM : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    6#u8, 221#u8, 246#u8, 225#u8, 215#u8, 101#u8, 161#u8, 147#u8, 217#u8,
+    203#u8, 225#u8, 70#u8, 206#u8, 235#u8, 121#u8, 172#u8, 28#u8, 180#u8,
+    133#u8, 237#u8, 95#u8, 91#u8, 55#u8, 145#u8, 58#u8, 140#u8, 245#u8, 133#u8,
+    126#u8, 255#u8, 0#u8, 169#u8
+    ]
+
+/-- [vault_core::sweep::plan]:
+    Source: 'core/src/sweep.rs', lines 51:0-56:1
+    Visibility: public -/
+def sweep.plan
+  (mint : Array Std.U8 32#usize) (program : Array Std.U8 32#usize)
+  (amount : Std.U64) (close : Bool) :
+  Result sweep.Plan
+  := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 mint
+      sweep.WSOL_MINT
+  if b
+  then
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 program
+        sweep.TOKEN_PROGRAM
+    if b1
+    then
+      if close
+      then ok { unwrap := true, transfer := 0#u64, close := false }
+      else ok { unwrap := false, transfer := amount, close }
+    else ok { unwrap := false, transfer := amount, close }
+  else ok { unwrap := false, transfer := amount, close }
+
+/-- [vault_core::sweep::check_exiting]:
+    Source: 'core/src/sweep.rs', lines 59:0-64:1
+    Visibility: public -/
+def sweep.check_exiting
+  (v : state.Vault) : Result (core.result.Result Unit Error) := do
+  if v.exiting != 1#u8
+  then ok (core.result.Result.Err Error.NotExiting)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::sweep::check_exit_wallet]:
+    Source: 'core/src/sweep.rs', lines 67:0-72:1
+    Visibility: public -/
+def sweep.check_exit_wallet
+  (v : state.Vault) (wallet : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) wallet v.exit_destination
+  if b
+  then ok (core.result.Result.Err Error.DestinationNotEnrolled)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::sweep::check_sweep_sol]:
+    Source: 'core/src/sweep.rs', lines 76:0-79:1
+    Visibility: public -/
+def sweep.check_sweep_sol
+  (v : state.Vault) (wallet : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let r ← sweep.check_exiting v
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    sweep.check_exit_wallet v wallet
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame Error) residual
+
+/-- [vault_core::sweep::take]:
+    Source: 'core/src/sweep.rs', lines 84:0-97:1
+    Visibility: public -/
+def sweep.take
+  (positions : Array position.Position 8#usize) (account : sweep.HeldAccount)
+  (sleeve : Array Std.U8 32#usize) (mint : Array Std.U8 32#usize)
+  (program : Array Std.U8 32#usize) (close : Bool) :
+  Result ((core.result.Result sweep.Plan Error) × (Array position.Position
+    8#usize))
+  := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 account.owner
+      sleeve
+  if b
+  then
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 account.mint
+        mint
+    if b1
+    then
+      let (r, positions1) ← position.remove positions mint account.amount
+      let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+      match cf with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let p ← sweep.plan mint program account.amount close
+        ok (core.result.Result.Ok p, positions1)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r1 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            sweep.Plan (core.convert.FromSame Error) residual
+        ok (r1, positions1)
+    else ok (core.result.Result.Err Error.WrongTokenAccount, positions)
+  else ok (core.result.Result.Err Error.WrongTokenAccount, positions)
+
+/-- [vault_core::sweep::check_stray]:
+    Source: 'core/src/sweep.rs', lines 102:0-113:1
+    Visibility: public -/
+def sweep.check_stray
+  (v : state.Vault) (wallet : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  if v.opened != 1#u8
+  then ok (core.result.Result.Err Error.VaultNotOpened)
+  else
+    if v.creator_confirmed != 1#u8
+    then ok (core.result.Result.Err Error.CreatorNotConfirmed)
+    else
+      let b ←
+        core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+          32#usize core.cmp.PartialEqU8) wallet v.creator_wallet
+      if b
+      then ok (core.result.Result.Err Error.DestinationNotEnrolled)
+      else ok (core.result.Result.Ok ())
+
+/-- [vault_core::sweep::check_stray_account]:
+    Source: 'core/src/sweep.rs', lines 118:0-132:1
+    Visibility: public -/
+def sweep.check_stray_account
+  (account : sweep.HeldAccount) (authority : Array Std.U8 32#usize)
+  (mint : Array Std.U8 32#usize) (program : Array Std.U8 32#usize)
+  (close : Bool) :
+  Result (core.result.Result sweep.Plan Error)
+  := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 account.owner
+      authority
+  if b
+  then
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 account.mint
+        mint
+    if b1
+    then
+      if account.amount > 0#u64
+      then
+        let p ← sweep.plan mint program account.amount close
+        ok (core.result.Result.Ok p)
+      else
+        if close
+        then
+          let p ← sweep.plan mint program account.amount close
+          ok (core.result.Result.Ok p)
+        else ok (core.result.Result.Err Error.WrongTokenAccount)
+    else ok (core.result.Result.Err Error.WrongTokenAccount)
+  else ok (core.result.Result.Err Error.WrongTokenAccount)
+
+/-- [vault_core::sweep::check_sweep_in]:
+    Source: 'core/src/sweep.rs', lines 135:0-140:1
+    Visibility: public -/
+def sweep.check_sweep_in
+  (v : state.Vault) : Result (core.result.Result Unit Error) := do
+  if v.opened != 1#u8
+  then ok (core.result.Result.Err Error.VaultNotOpened)
+  else ok (core.result.Result.Ok ())
 
 /-- [vault_core::withdraw::withdraw]:
     Source: 'core/src/withdraw.rs', lines 28:0-46:1

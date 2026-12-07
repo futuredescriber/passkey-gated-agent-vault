@@ -12,11 +12,10 @@ use crate::bytes::Reader;
 use crate::common::*;
 use crate::cpi::{close_account_signed, transfer_checked_signed, IntakeSeeds, VaultSeeds};
 use crate::error::VaultError;
-use crate::limits::WSOL_MINT;
 use crate::pda;
 use crate::require;
 use crate::state::load_vault;
-use crate::token::{check_destination_account, read_mint_base, read_token_account, TOKEN_PROGRAM};
+use crate::token::{check_destination_account, read_mint_base, read_token_account};
 use pinocchio::{AccountView, Address, ProgramResult};
 
 /// The authority byte: the token account is owned by the deposit address.
@@ -57,9 +56,8 @@ pub fn sweep_stray(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let vault_key = key(vault_acc);
     let (setup_hash, vault_bump) = {
         let v = load_vault(program_id, vault_acc)?;
-        require!(v.opened == 1, VaultError::VaultNotOpened);
-        require!(v.creator_confirmed == 1, VaultError::CreatorNotConfirmed);
-        require!(key(wallet) == v.creator_wallet, VaultError::DestinationNotEnrolled);
+        // Opened, creator confirmed, and `wallet` is the opening wallet.
+        vault_core::sweep::check_stray(&v, &key(wallet)).map_err(VaultError::from)?;
         (v.config_hash, v.bump)
     };
     // The authority is this vault's deposit address or its address, nothing
@@ -81,18 +79,20 @@ pub fn sweep_stray(program_id: &Address, accounts: &mut [AccountView], data: &[u
     require_key(token_program, &program)?;
     require!(account.owner().as_array() == &program, VaultError::WrongTokenAccount);
     let t = read_token_account(account)?;
-    require!(t.owner == key(authority) && t.mint == mint_key, VaultError::WrongTokenAccount);
-    require!(t.amount > 0 || close == 1, VaultError::WrongTokenAccount);
+    // Owned by the authority, of this mint, and not empty unless closed.
+    // Returns what to do (unwrap, transfer, close).
+    let plan = vault_core::sweep::check_stray_account(&t.held_fields(), &key(authority), &mint_key, &program, close == 1)
+        .map_err(VaultError::from)?;
 
-    if mint_key == *WSOL_MINT.as_array() && program == TOKEN_PROGRAM && close == 1 {
+    if plan.unwrap {
         return close_account_signed(token_program, account, wallet, authority, &seeds);
     }
-    if t.amount > 0 {
+    if plan.transfer > 0 {
         require_writable(wallet_account)?;
         check_destination_account(wallet_account, &key(wallet), &mint_key, &program)?;
-        transfer_checked_signed(token_program, account, mint, wallet_account, authority, &seeds, t.amount, decimals)?;
+        transfer_checked_signed(token_program, account, mint, wallet_account, authority, &seeds, plan.transfer, decimals)?;
     }
-    if close == 1 {
+    if plan.close {
         close_account_signed(token_program, account, wallet, authority, &seeds)?;
     }
     Ok(())

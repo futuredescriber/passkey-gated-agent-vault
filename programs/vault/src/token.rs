@@ -13,6 +13,7 @@ use crate::{require, Key};
 use pinocchio::{error::ProgramError, AccountView};
 use solana_address::address;
 use vault_core::payout::{check_destination_fields, DestinationAccount};
+use vault_core::sweep::HeldAccount;
 
 pub const TOKEN_PROGRAM: Key = *address!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA").as_array();
 pub const TOKEN_2022_PROGRAM: Key = *address!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb").as_array();
@@ -187,6 +188,10 @@ impl TokenAccount {
     /// The fields the payout rules check.
     pub fn destination_fields(&self) -> DestinationAccount {
         DestinationAccount { owner: self.owner, mint: self.mint, state: self.state }
+    }
+    /// The fields the sweep rules check (`vault_core::sweep`).
+    pub fn held_fields(&self) -> HeldAccount {
+        HeldAccount { owner: self.owner, mint: self.mint, amount: self.amount }
     }
 }
 

@@ -12,12 +12,11 @@ use crate::bytes::Reader;
 use crate::common::*;
 use crate::cpi::{close_account, sleeve_transfer_sol, transfer_checked, SYSTEM_PROGRAM};
 use crate::error::VaultError;
-use crate::limits::WSOL_MINT;
 use crate::message::{KIND_EXIT, KIND_SWITCH_EXIT};
 use crate::passkey;
 use crate::state::*;
-use crate::token::{check_destination_account, read_mint_base, read_token_account, TOKEN_PROGRAM};
-use crate::{position, require};
+use crate::token::{check_destination_account, read_mint_base, read_token_account};
+use crate::require;
 use pinocchio::{
     sysvars::{rent::Rent, Sysvar},
     AccountView, Address, ProgramResult,
@@ -104,29 +103,32 @@ pub fn sweep(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     require_writable(wallet)?;
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
-    require!(v.exiting == 1, VaultError::NotExiting);
+    vault_core::sweep::check_exiting(&v).map_err(VaultError::from)?;
     let seeds = sleeve_authority(program_id, &vault_key, &v, index, sleeve)?;
-    require!(key(wallet) == v.exit_destination, VaultError::DestinationNotEnrolled);
+    vault_core::sweep::check_exit_wallet(&v, &key(wallet)).map_err(VaultError::from)?;
 
     let mint_key = key(mint);
     let (decimals, program) = read_mint_base(mint)?;
     require_key(token_program, &program)?;
     require!(account.owner().as_array() == &program, VaultError::WrongTokenAccount);
     let t = read_token_account(account)?;
-    require!(t.owner == key(sleeve) && t.mint == mint_key, VaultError::WrongTokenAccount);
-    // Swept units leave the sleeve's position.
-    position::remove(v.sleeve_mut(index)?, &mint_key, t.amount)?;
+    // (`sleeve_mut` cannot fail here: `sleeve_authority` checked the index.)
+    let positions = &mut v.sleeve_mut(index)?.positions;
+    // Owned by the sleeve and of this mint; the swept units leave the
+    // sleeve's position. Returns what to do (unwrap, transfer, close).
+    let plan = vault_core::sweep::take(positions, &t.held_fields(), &key(sleeve), &mint_key, &program, close == 1)
+        .map_err(VaultError::from)?;
     drop(v);
 
-    if mint_key == *WSOL_MINT.as_array() && program == TOKEN_PROGRAM && close == 1 {
+    if plan.unwrap {
         return close_account(token_program, account, wallet, sleeve, &seeds);
     }
-    if t.amount > 0 {
+    if plan.transfer > 0 {
         require_writable(wallet_account)?;
         check_destination_account(wallet_account, &key(wallet), &mint_key, &program)?;
-        transfer_checked(token_program, account, mint, wallet_account, sleeve, &seeds, t.amount, decimals)?;
+        transfer_checked(token_program, account, mint, wallet_account, sleeve, &seeds, plan.transfer, decimals)?;
     }
-    if close == 1 {
+    if plan.close {
         close_account(token_program, account, wallet, sleeve, &seeds)?;
     }
     Ok(())
@@ -151,8 +153,8 @@ pub fn sweep_sol(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let vault_key = key(vault_acc);
     let seeds = {
         let v = load_vault(program_id, vault_acc)?;
-        require!(v.exiting == 1, VaultError::NotExiting);
-        require!(key(wallet) == v.exit_destination, VaultError::DestinationNotEnrolled);
+        // An exit is in effect and `wallet` is its destination.
+        vault_core::sweep::check_sweep_sol(&v, &key(wallet)).map_err(VaultError::from)?;
         sleeve_authority(program_id, &vault_key, &v, index, sleeve)?
     };
     let held = sleeve.lamports();

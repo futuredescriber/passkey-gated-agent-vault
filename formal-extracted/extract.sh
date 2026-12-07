@@ -29,6 +29,13 @@ START_FROM=(
   vault_core::exit::check_exit
   vault_core::exit::close_to_source
   vault_core::state::Vault::sleeve_bump
+  vault_core::sweep::check_exiting
+  vault_core::sweep::check_exit_wallet
+  vault_core::sweep::check_sweep_sol
+  vault_core::sweep::take
+  vault_core::sweep::check_stray
+  vault_core::sweep::check_stray_account
+  vault_core::sweep::check_sweep_in
 )
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)

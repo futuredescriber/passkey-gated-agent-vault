@@ -18,7 +18,12 @@ run_cmd do
      ``Proofs.check_lock_down_spec, ``Proofs.lock_spec, ``Proofs.lock_down_refines_model,
      ``Proofs.check_exit_spec, ``Proofs.begin_exit_spec, ``Proofs.exit_refines_model,
      ``Proofs.close_to_source_spec, ``Proofs.close_to_source_refines_model,
-     ``Proofs.sleeve_bump_spec, ``Proofs.links_sleeves]
+     ``Proofs.sleeve_bump_spec, ``Proofs.plan_spec, ``Proofs.plan_tokenTarget,
+     ``Proofs.check_exiting_spec, ``Proofs.check_exit_wallet_spec, ``Proofs.take_spec,
+     ``Proofs.sweep_refines_model, ``Proofs.check_sweep_sol_spec, ``Proofs.sweep_sol_refines_model,
+     ``Proofs.check_stray_spec, ``Proofs.check_stray_account_spec, ``Proofs.sweep_stray_refines_model,
+     ``Proofs.wrap_sol_refines_model, ``Proofs.check_sweep_in_spec, ``Proofs.sweep_in_refines_model,
+     ``Proofs.links_sleeves]
   let env ← getEnv
   for t in main do
     unless env.contains t do throwError "Missing theorem {t}"

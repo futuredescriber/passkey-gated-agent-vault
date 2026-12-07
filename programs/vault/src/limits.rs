@@ -31,7 +31,21 @@ const _: () = {
     assert!(MAX_POSITIONS_PER_SLEEVE == layout::MAX_POSITIONS_PER_SLEEVE);
     assert!(MAX_POSITIONS_PER_SLEEVE == vault_core::position::MAX_POSITIONS);
     assert!(MAX_ORIGIN_LEN == layout::MAX_ORIGIN_LEN && RESERVE_COUNT == layout::RESERVE_COUNT);
+    // The sweep rules' copies of the wrapped-SOL mint and the token program.
+    assert!(same_key(WSOL_MINT.as_array(), &vault_core::sweep::WSOL_MINT));
+    assert!(same_key(&crate::token::TOKEN_PROGRAM, &vault_core::sweep::TOKEN_PROGRAM));
 };
+
+const fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut i = 0;
+    while i < 32 {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
 
 /// The rolling windows count spending in hourly buckets (`window.rs`).
 pub use crate::window::{BUCKETS as WINDOW_BUCKETS, BUCKET_SECS as WINDOW_BUCKET_SECS};

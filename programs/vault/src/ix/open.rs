@@ -156,7 +156,7 @@ pub fn sweep_in(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let vault_key = key(vault_acc);
     let seeds = {
         let v = load_vault(program_id, vault_acc)?;
-        require!(v.opened == 1, VaultError::VaultNotOpened);
+        vault_core::sweep::check_sweep_in(&v).map_err(VaultError::from)?;
         sleeve_authority(program_id, &vault_key, &v, 0, sleeve)?;
         intake_seeds(program_id, &v.config_hash, intake)?
     };
