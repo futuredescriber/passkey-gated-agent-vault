@@ -17,8 +17,10 @@ pub const MAX_DESTINATIONS: usize = 1;
 /// Sleeve 0 is the treasury.
 pub const MAX_SLEEVES: usize = 1;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
-/// Tokens a sleeve can hold bought positions in at the same time.
+/// Tokens a sleeve can hold bought positions in at the same time. The
+/// position rules in `vault-core` use their own copy, checked equal here.
 pub const MAX_POSITIONS_PER_SLEEVE: usize = 8;
+const _: () = assert!(MAX_POSITIONS_PER_SLEEVE == vault_core::position::MAX_POSITIONS);
 /// Longest page address (WebAuthn origin) a passkey can be enrolled for.
 pub const MAX_ORIGIN_LEN: usize = 96;
 

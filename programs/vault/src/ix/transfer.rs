@@ -8,8 +8,8 @@ use crate::error::VaultError;
 use crate::message::KIND_WITHDRAW;
 use crate::passkey;
 use crate::state::*;
-use crate::token::{check_destination_account, read_mint_base, read_sleeve_account};
-use crate::{position, require};
+use crate::require;
+use crate::token::{read_destination_account, read_mint_base, read_sleeve_account};
 use pinocchio::{AccountView, Address, ProgramResult};
 
 /// `withdraw` (passkey): sends tokens from the treasury (sleeve 0) to the
@@ -36,18 +36,35 @@ pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let destination = r.array::<32>()?;
     let amount = r.u64()?;
     let client_data = r.rest();
+    // Early exit, kept so errors come in the same order; `vault_core::withdraw`
+    // checks it again.
     require!(amount > 0, VaultError::InvalidInstruction);
 
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
+    // Early exit, kept for the error order; checked again below.
     require!(v.is_destination(&destination), VaultError::DestinationNotEnrolled);
     let seeds = sleeve_authority(program_id, &vault_key, &v, 0, treasury)?;
     let mint_key = key(mint);
     let (decimals, program) = read_mint_base(mint)?;
     require_key(token_program, &program)?;
     read_sleeve_account(treasury_account, &key(treasury), &mint_key, &program)?;
-    check_destination_account(destination_account, &destination, &mint_key, &program)?;
+    let t = read_destination_account(destination_account, &destination, &mint_key, &program)?;
+
+    // The plain-data rules: amount, enrolled destination, the token account's
+    // owner, mint and state, and the treasury's positions after the withdrawal
+    // (stored only once the passkey approval checks out).
+    let mut positions = v.sleeve_mut(0)?.positions;
+    let payout = vault_core::withdraw::withdraw(
+        v.destinations(),
+        &destination,
+        &t.destination_fields(),
+        &mint_key,
+        amount,
+        &mut positions,
+    )
+    .map_err(VaultError::from)?;
 
     // The decimals are signed too, so the amount reads the same on every page.
     let mut payload = [0u8; 73];
@@ -56,8 +73,7 @@ pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     payload[40] = decimals;
     payload[41..].copy_from_slice(&destination);
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_WITHDRAW, &approval(header, client_data), &payload)?;
-    // Withdrawn units leave the treasury's position.
-    position::remove(v.sleeve_mut(0)?, &mint_key, amount)?;
+    v.sleeve_mut(0)?.positions = positions;
     drop(v);
-    transfer_checked(token_program, treasury_account, mint, destination_account, treasury, &seeds, amount, decimals)
+    transfer_checked(token_program, treasury_account, mint, destination_account, treasury, &seeds, payout.amount, decimals)
 }

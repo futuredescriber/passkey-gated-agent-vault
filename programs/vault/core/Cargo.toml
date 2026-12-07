@@ -1,0 +1,13 @@
+[package]
+name = "vault-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pure rules of the vault program (no Solana dependencies), for Charon/Aeneas extraction"
+
+# No dependencies: plain data in, a decision out. The program (`..`) wraps
+# these functions with account reads, the passkey check and the CPI.
+[dependencies]
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }

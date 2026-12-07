@@ -451,7 +451,12 @@ dependencies = [
  "serde_json",
  "solana-address",
  "solana-sha256-hasher",
+ "vault-core",
 ]
+
+[[package]]
+name = "vault-core"
+version = "0.1.0"
 
 [[package]]
 name = "version_check"

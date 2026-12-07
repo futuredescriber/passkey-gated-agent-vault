@@ -67,10 +67,13 @@ RUN curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/agave-install.sh "https://rele
 
 WORKDIR /work/programs/vault
 
-# Copy only the crate manifest, lockfile, and program source so unrelated files
-# in the repository cannot influence the build.
+# Copy only the crate manifests, lockfile, and program source (with the pure
+# rules crate in core/) so unrelated files in the repository cannot influence
+# the build.
 COPY programs/vault/Cargo.toml programs/vault/Cargo.lock ./
 COPY programs/vault/src ./src
+COPY programs/vault/core/Cargo.toml ./core/Cargo.toml
+COPY programs/vault/core/src ./core/src
 
 # Build the deployable SBF binary.
 # - Uses --locked so Cargo.lock is strictly honored.

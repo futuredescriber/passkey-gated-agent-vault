@@ -1,8 +1,8 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **2,123 lines of Rust** without comments or
-blank lines, one account type, no framework macros, zero compile-time key
+reviewed. It is small on purpose: **2,254 lines of Rust** (2,107 in `src/`, 147
+in the `core/` rules crate) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
 through earlier revisions and found issues that were fixed, but they are not a
@@ -238,7 +238,7 @@ swap beyond this.
   all indexes `0xFFFF`), and `ix/swap.rs::require_finish_next` (next
   instruction of this program is `finish_swap` with the same three accounts).
 - **Arithmetic.** `checked_*` where overflow is possible, `u128` in
-  `position.rs`, and `overflow-checks = true` in the release profile.
+  `core/src/position.rs`, and `overflow-checks = true` in the release profile.
 - **Wrapped SOL.** `begin_swap` and `finish_swap` refuse unsynced wSOL
   accounts (`token.rs::require_synced`).
 - **Token-account authorities.** The program never signs `Approve` or
@@ -340,8 +340,8 @@ Use the first. If an agent's provider refuses it as a possible security risk,
 use the second.
 
 > You are reviewing a Solana program meant to be locked (no upgrade authority)
-> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 2,123 lines).
-> Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/`.
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 2,254 lines).
+> Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/`.
 > Your goal is to find any way to move funds anywhere other than the enrolled
 > funding wallet or the input of an approved swap; to open, approve, or execute
 > anything without the owner's passkey; to make an approval do something
@@ -358,10 +358,10 @@ use the second.
 > run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, 2,123 lines), before we lock it (remove
+> `programs/vault/` (Rust, Pinocchio, 2,254 lines), before we lock it (remove
 > its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven
 > guarantees it must uphold (destinations, approval, swap bounds, no reuse,
-> caps, exit, locked). Read the guide, then all of `programs/vault/src/`. For
+> caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/`. For
 > each guarantee, check that the code upholds it in every case: every
 > instruction, every account it may be given (including accounts that look
 > valid but are not the expected ones), every order of instructions within a

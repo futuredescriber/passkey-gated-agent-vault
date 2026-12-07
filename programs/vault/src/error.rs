@@ -128,6 +128,21 @@ pub enum VaultError {
     CreatorNotConfirmed = 57,
 }
 
+impl From<vault_core::Error> for VaultError {
+    fn from(e: vault_core::Error) -> Self {
+        use vault_core::Error as E;
+        match e {
+            E::InvalidInstruction => VaultError::InvalidInstruction,
+            E::WrongTokenAccount => VaultError::WrongTokenAccount,
+            E::TradeCap => VaultError::TradeCap,
+            E::ListFull => VaultError::ListFull,
+            E::DestinationNotEnrolled => VaultError::DestinationNotEnrolled,
+            E::Overflow => VaultError::Overflow,
+            E::NoPosition => VaultError::NoPosition,
+        }
+    }
+}
+
 impl From<VaultError> for ProgramError {
     fn from(e: VaultError) -> Self {
         ProgramError::Custom(e as u32)

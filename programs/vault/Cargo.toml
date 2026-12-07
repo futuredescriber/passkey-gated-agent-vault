@@ -17,6 +17,9 @@ pinocchio = { version = "=0.12.0", default-features = false, features = ["cpi"] 
 solana-address = { version = "=2.9.1", default-features = false, features = ["decode", "syscalls"] }
 # SHA-256 through the runtime's syscall.
 solana-sha256-hasher = { version = "=3.1.0", default-features = false }
+# The pure rules (positions, payout checks, withdraw), with no dependencies,
+# kept apart so Charon/Aeneas can translate them (`formal-extracted/`).
+vault-core = { path = "core" }
 
 [dev-dependencies]
 # Host-side unit tests of the pure modules (parser, window, token checks).
@@ -34,8 +37,12 @@ opt-level = 2
 unexpected_cfgs = { level = "allow" }
 
 # A workspace of its own so `solana-verify` can read the build image version
-# below. The test-only attacker crate stays a separate package.
+# below. `core` (the pure rules) is a member; the test-only attacker crate
+# stays a separate package.
 [workspace]
+members = ["core"]
+# `cargo test` here runs both packages' host tests.
+default-members = [".", "core"]
 exclude = ["test/evil"]
 
 # Picks the `solana-verify` build image (solanafoundation/solana-verifiable-build

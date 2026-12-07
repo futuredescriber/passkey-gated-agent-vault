@@ -26,11 +26,17 @@ and how to attack it.
 
 ## Layout
 
-- `src/` the program (Pinocchio, 2,123 non-blank/non-comment lines of Rust, no
-  other runtime dependencies than its address and SHA-256 crates). `lib.rs`
+- `src/` the program (Pinocchio, 2,107 non-blank/non-comment lines of Rust, no
+  other runtime dependencies than its address and SHA-256 crates and
+  `core/`). `lib.rs`
   dispatches 16 instructions; `src/ix/` holds one file per group of
   instructions; `state.rs` is the only account type; `limits.rs` holds every
   hard limit.
+- `core/` the `vault-core` crate: rules that need only plain data
+  (positions, the payout checks, and `withdraw`'s rules), with no
+  dependencies, so that Charon and Aeneas can translate them to Lean
+  (`../../formal-extracted/`). 147 non-blank/non-comment lines without its
+  tests. The program calls them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn
   parsing (real Chromium fixtures and a property test), the rolling window
   (property test), positions (property test), token checks, account layout.

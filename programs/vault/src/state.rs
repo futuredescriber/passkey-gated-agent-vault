@@ -20,18 +20,8 @@ use crate::{require, Key};
 use core::mem::size_of;
 use pinocchio::{account::RefMut, error::ProgramError, AccountView, Address};
 
-/// Little-endian u64 stored as bytes.
-#[repr(transparent)]
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub struct LeU64(pub [u8; 8]);
-impl LeU64 {
-    pub fn get(&self) -> u64 {
-        u64::from_le_bytes(self.0)
-    }
-    pub fn set(&mut self, v: u64) {
-        self.0 = v.to_le_bytes();
-    }
-}
+/// Little-endian u64 stored as bytes (defined in `vault-core`).
+pub use vault_core::LeU64;
 
 /// Little-endian i64 stored as bytes.
 #[repr(transparent)]
@@ -93,14 +83,8 @@ impl Passkey {
 }
 
 /// Units of a token a sleeve bought and still holds, and what those units
-/// cost in its reserve. A slot holding nothing is free.
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Position {
-    pub mint: Key,
-    pub held: LeU64,
-    pub cost: LeU64,
-}
+/// cost (defined in `vault-core`).
+pub use vault_core::position::Position;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -285,7 +269,7 @@ impl Vault {
         Ok(&mut self.sleeves[index as usize])
     }
     pub fn is_destination(&self, wallet: &Key) -> bool {
-        self.destinations().iter().any(|d| d == wallet)
+        vault_core::payout::is_enrolled(self.destinations(), wallet)
     }
 
     /// Puts the vault into its exiting state for good.

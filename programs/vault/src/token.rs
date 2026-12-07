@@ -12,6 +12,7 @@ use crate::error::VaultError;
 use crate::{require, Key};
 use pinocchio::{error::ProgramError, AccountView};
 use solana_address::address;
+use vault_core::payout::{check_destination_fields, DestinationAccount};
 
 pub const TOKEN_PROGRAM: Key = *address!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA").as_array();
 pub const TOKEN_2022_PROGRAM: Key = *address!("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb").as_array();
@@ -166,6 +167,29 @@ pub fn require_synced(account: &AccountView, t: &TokenAccount) -> Result<(), Pro
     Ok(())
 }
 
+/// Reads the account an outgoing transfer pays into after checking its
+/// program and that it is the associated token account of `wallet` for
+/// `mint` under `token_program`. Its owner, mint and state are checked by
+/// `vault_core::payout::check_destination_fields`.
+pub fn read_destination_account(
+    account: &AccountView,
+    wallet: &Key,
+    mint: &Key,
+    token_program: &Key,
+) -> Result<TokenAccount, ProgramError> {
+    require!(account.owner().as_array() == token_program, VaultError::WrongTokenAccount);
+    let expected = crate::pda::associated_token_address(wallet, mint, token_program);
+    require!(account.address().as_array() == &expected, VaultError::WrongTokenAccount);
+    read_token_account(account)
+}
+
+impl TokenAccount {
+    /// The fields the payout rules check.
+    pub fn destination_fields(&self) -> DestinationAccount {
+        DestinationAccount { owner: self.owner, mint: self.mint, state: self.state }
+    }
+}
+
 /// Checks the account an outgoing transfer pays into: the associated token
 /// account of the enrolled `wallet` for `mint`, of `token_program`,
 /// initialised, and still owned by `wallet` (a classic token account's owner
@@ -176,10 +200,6 @@ pub fn check_destination_account(
     mint: &Key,
     token_program: &Key,
 ) -> Result<(), ProgramError> {
-    require!(account.owner().as_array() == token_program, VaultError::WrongTokenAccount);
-    let expected = crate::pda::associated_token_address(wallet, mint, token_program);
-    require!(account.address().as_array() == &expected, VaultError::WrongTokenAccount);
-    let t = read_token_account(account)?;
-    require!(&t.owner == wallet && &t.mint == mint && t.state == 1, VaultError::WrongTokenAccount);
-    Ok(())
+    let t = read_destination_account(account, wallet, mint, token_program)?;
+    Ok(check_destination_fields(&t.destination_fields(), wallet, mint).map_err(VaultError::from)?)
 }
