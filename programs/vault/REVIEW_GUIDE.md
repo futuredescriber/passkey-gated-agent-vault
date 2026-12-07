@@ -1,7 +1,7 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **2,361 lines of Rust** (1,893 in `src/`, 468
+reviewed. It is small on purpose: **2,473 lines of Rust** (1,905 in `src/`, 568
 in the `core/` crate: the account layout and the plain-data rules) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
@@ -54,8 +54,8 @@ were removed and are never reused (`lib.rs`, `message.rs`).
 | Kind-14 assertion binds `setup_hash || creator_wallet` at counter 0, verifies canonical origin and `rpIdHash`, enrolls the matching passkey slot, adds `creator_wallet` as sole destination, checks way-out, and activates the vault | `ix/open.rs::activate`, `enrol_starting_passkey`, `passkey.rs::verify_by` |
 | `close_to_source` (tag 26) works only on a confirmed vault not already exiting, only for `creator_wallet` or `recovery` (refund key), and always exits to `creator_wallet` | `ix/exit.rs::close_to_source` |
 | The refund key has no other power: no other instruction accepts it as a signer | `ix/exit.rs::close_to_source` |
-| `sweep_in` (tag 23) moves only the `intake` PDA's SOL into its own vault's sleeve 0 wSOL account, and never inside a swap | `ix/open.rs::sweep_in`, `ix/swap.rs::require_finish_next` |
-| `sweep_stray` (tag 27, anyone) moves the full balance of a token account owned by `intake` or `vault` only to `creator_wallet`'s ATA (and unwraps classic wSOL or closes only to `creator_wallet`); never touches sleeve accounts, vault data, or `intake` SOL | `ix/stray.rs::sweep_stray`, `token.rs::check_destination_account` |
+| `sweep_in` (tag 23) moves only the `intake` PDA's SOL into its own vault's sleeve 0 wSOL account, and never inside a swap | `ix/open.rs::sweep_in`, `core/src/sweep.rs::check_sweep_in`, `ix/swap.rs::require_finish_next` |
+| `sweep_stray` (tag 27, anyone) moves the full balance of a token account owned by `intake` or `vault` only to `creator_wallet`'s ATA (and unwraps classic wSOL or closes only to `creator_wallet`); never touches sleeve accounts, vault data, or `intake` SOL | `ix/stray.rs::sweep_stray`, `core/src/sweep.rs` (`check_stray`, `check_stray_account`, `plan`), `token.rs::check_destination_account` |
 | List mode, caps, passkey, and payout wallet stay fixed after opening; only mode 2 accepts passkey-signed `add_token` (tag 28, kind 13) on an active vault with a free slot | `ix/settings.rs::add_token`, `config.rs::add_token` |
 
 **SOL sent early.** Anyone can send SOL to the vault, sleeve, or wSOL ATA
@@ -174,7 +174,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
      frozen, paused, or hook accounts fail only their own sweep and never
      block the rest.
    - Enforced: `ix/exit.rs` (`exit`, `close_to_source`, `sweep`, `sweep_sol`),
-     `core/src/exit.rs`, `core/src/state.rs::Vault::begin_exit`, `config.rs::check_way_out`.
+     `core/src/exit.rs`, `core/src/sweep.rs`, `core/src/state.rs::Vault::begin_exit`, `config.rs::check_way_out`.
    - Attacked: `exit.test.mjs`, `open.test.mjs`, `wallet-opening.test.mjs`,
      `settings.test.mjs`.
 

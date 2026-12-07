@@ -13,6 +13,54 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: the sweeps, `wrap_sol` and `sweep_in` (`main`)
+
+Roadmap step 4, not done: the rules of 11 of the 16 instructions are now
+extracted and proven (`sweep`, `sweep_sol`, `sweep_stray`, `wrap_sol` and
+`sweep_in` added here; for `wrap_sol` only its sleeve index check, its one
+vault-data rule). Scope, theorems and assumptions are in
+[`formal-extracted/README.md`](../formal-extracted/README.md). Merged to
+`main` from `feat/aeneas-batch3`: `44c3648` moves the sleeve index check
+into `vault-core` (`Vault::sleeve_bump`, used by every `sleeve_authority`
+call) and proves it; `bd734be` adds `core/src/sweep.rs` and
+`Proofs/Sweep.lean`. No error code changed and the error order is the same
+(`sweep` borrows the sleeve's positions just before its owner check instead
+of just after; that call cannot fail there). Refinements that need an
+address the wrappers derive (sleeve 0, deposit or vault address, the
+wrapped-SOL account, the native mint) take it as a named hypothesis;
+`wrap_sol`'s assumes `opened = 1`, which the Rust does not check and the
+model requires; `sweep` and `wrap_sol` assume `OneSleeve` (`sleeve_count` at
+most 1).
+
+Recorded on 2026-12-07, x86_64 macOS host, at `bd734be` unless the row says
+otherwise.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked`; `cd programs/vault/core && cargo test --release` | **38 passed** (program) + **4 passed** (`vault-core`, 2 new for `sweep.rs`), 0 failed; at `44c3648` 38 + 2 |
+| SBF build | `programs/vault/test/build.sh` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0, macOS host) | **88,616 bytes** (87,368 at `77d88f8`). Not rebuilt with `solana-verify` |
+| LiteSVM instruction suite + stateful fuzzer | `npm test --prefix programs/vault/test` | **192 passed**, 0 failed, no test changed. Fuzzer seed 388818: 10,000 steps, 22,743 vault checks, 0 violations |
+| Compute units | `node measure.mjs` in `programs/vault/test`, 3 runs each with the `77d88f8` binary and this one; `measurements.json` not updated | Fixed part (apart from the 1,500-CU steps of PDA bump searches): `sweep` +91 (transfer and close) and +90 (unwrap); `sweep_stray` +71 (deposit address and vault address, transfer and close) and +69 (unwrap); `sweep_sol`, `sweep_in`, `wrap_sol`, `withdraw`, the swaps and `wallet_open` the same; the other rows the same |
+| Vault client and kit tests | `npm test --prefix packages/vault-client`; `npm test --prefix packages/kit` | **25 passed**; **147 passed**; 0 failed |
+| Approval-page copy and hash check | `node scripts/page.mjs check` in `apps/approval-page` | **Passed** (nothing it copies changed) |
+| Lean 4 formal specification | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; 0 placeholders; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `formal-extracted/extract.sh --check` | **Generated files match**; also at `44c3648` |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed** (3,642 jobs), 0 placeholders; all **100** theorems in `Proofs` (generated equation lemmas included) depend only on `[propext, Classical.choice, Quot.sound]`; 76 at `44c3648` |
+| Mutation checks, one per instruction | In `vault-core`, change one check, `extract.sh`, `lake build`, restore | Each **failed** as expected, in that function's spec: `take` without the owner check (`sweep`) → `take_spec` (`Sweep.lean:149`); `check_sweep_sol` without the exit check → `check_sweep_sol_spec` (`Sweep.lean:116`, `:121`); `check_stray` without the opening-wallet check (`sweep_stray`) → `check_stray_spec` (`Sweep.lean:245`); `sleeve_bump` with `>` for `>=` (`wrap_sol`, every sleeve check) → `sleeve_bump_spec` (`State.lean:162`); `check_sweep_in` testing `opened == 7` → `check_sweep_in_spec` (`Sweep.lean:371`). After restoring: `extract.sh --check` matched and `lake build` passed |
+| One command, image cached (the container's inputs did not change) | `scripts/check-extracted.sh`, on the tree of `bd734be` | **Generated files match**; **Build completed** (3,606 jobs); all 100 theorems' axioms as above. **69 s** |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | `scripts/test-leak-gate.sh` **210 of 210 passed**; working tree **Passed**; `origin/main..HEAD` **Passed** (run before the docs commit and again on the merged commits) |
+
+Not run for this merge: the local validator suite, the Playwright E2E suite,
+the long property tests, a `solana-verify` build of the changed program, the
+container with a rebuilt image or on a second machine. Not proven: the
+wrappers in `programs/vault/src/ix/` (account reads, address derivations,
+passkey checks, CPIs, carrying out the returned sweep plan), the account
+invariants the refinements assume (`WellFormed`, `Opened`, `opened = 1` for
+`wrap_sol`, `OneSleeve`), the model's ledgers (the amounts in the sweep
+events) and the parts of `State` not linked yet, and the other 5
+instructions (`record_proposal`, `begin_swap`, `finish_swap`, `add_token`,
+`wallet_open`).
+
 ## Rust-to-Lean extraction: account state link and five more instructions (`main`)
 
 Roadmap step 4, not done: the rules of 6 of the 16 instructions are now

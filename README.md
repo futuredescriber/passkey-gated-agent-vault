@@ -119,12 +119,12 @@ outside their scope. This prototype remains unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (2,361 lines of Rust, including the `core/` crate), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (2,473 lines of Rust, including the `core/` crate), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
 | `formal` | Machine-checked Lean 4 specification (22 public theorems) |
-| `formal-extracted` | The plain-data rules of 6 of the 16 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
+| `formal-extracted` | The plain-data rules of 11 of the 16 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
 | `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |
 
 The earlier receipt/helper/Fueler prototype is preserved on the
