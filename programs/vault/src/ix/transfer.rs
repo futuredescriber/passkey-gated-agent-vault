@@ -8,7 +8,6 @@ use crate::error::VaultError;
 use crate::message::KIND_WITHDRAW;
 use crate::passkey;
 use crate::state::*;
-use crate::require;
 use crate::token::{read_destination_account, read_mint_base, read_sleeve_account};
 use pinocchio::{AccountView, Address, ProgramResult};
 
@@ -36,15 +35,10 @@ pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let destination = r.array::<32>()?;
     let amount = r.u64()?;
     let client_data = r.rest();
-    // Early exit, kept so errors come in the same order; `vault_core::withdraw`
-    // checks it again.
-    require!(amount > 0, VaultError::InvalidInstruction);
 
     let vault_key = key(vault_acc);
     let mut v = load_vault(program_id, vault_acc)?;
     let now = now()?;
-    // Early exit, kept for the error order; checked again below.
-    require!(v.is_destination(&destination), VaultError::DestinationNotEnrolled);
     let seeds = sleeve_authority(program_id, &vault_key, &v, 0, treasury)?;
     let mint_key = key(mint);
     let (decimals, program) = read_mint_base(mint)?;
@@ -52,9 +46,9 @@ pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     read_sleeve_account(treasury_account, &key(treasury), &mint_key, &program)?;
     let t = read_destination_account(destination_account, &destination, &mint_key, &program)?;
 
-    // The plain-data rules: amount, enrolled destination, the token account's
-    // owner, mint and state, and the treasury's positions after the withdrawal
-    // (stored only once the passkey approval checks out).
+    // The plain-data rules, checked only here: amount, enrolled destination,
+    // the token account's owner, mint and state, and the treasury's positions
+    // after the withdrawal (stored only once the passkey approval checks out).
     let mut positions = v.sleeve_mut(0)?.positions;
     let payout = vault_core::withdraw::withdraw(
         v.destinations(),
