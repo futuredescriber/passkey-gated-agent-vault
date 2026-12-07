@@ -34,6 +34,9 @@ const _: () = {
     // The sweep rules' copies of the wrapped-SOL mint and the token program.
     assert!(same_key(WSOL_MINT.as_array(), &vault_core::sweep::WSOL_MINT));
     assert!(same_key(&crate::token::TOKEN_PROGRAM, &vault_core::sweep::TOKEN_PROGRAM));
+    // The account checks' copies of Token-2022 and the system program.
+    assert!(same_key(&crate::token::TOKEN_2022_PROGRAM, &vault_core::account::TOKEN_2022_PROGRAM));
+    assert!(same_key(&crate::cpi::SYSTEM_PROGRAM, &vault_core::account::SYSTEM_PROGRAM));
     // The swap and proposal rules' copies of the reserve ceilings and the
     // approve-by limit.
     assert!(MAX_APPROVE_BY_SECS == vault_core::proposal::MAX_APPROVE_BY_SECS);

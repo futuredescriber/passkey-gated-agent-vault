@@ -55,6 +55,30 @@ START_FROM=(
   vault_core::opening::check_precompile
   vault_core::opening::is_opening_pair
   vault_core::opening::check_sibling
+  vault_core::account::require_signer
+  vault_core::account::require_writable
+  vault_core::account::require_key
+  vault_core::account::check_vault_owner
+  vault_core::account::check_vault_tag
+  vault_core::account::check_vault_key
+  vault_core::account::check_sleeve_key
+  vault_core::account::check_setup_key
+  vault_core::account::check_not_created
+  vault_core::account::check_mint_account
+  vault_core::account::check_mint_data
+  vault_core::account::check_mint_base_owner
+  vault_core::account::check_mint_base_data
+  vault_core::account::check_decimals
+  vault_core::account::parse_token_account
+  vault_core::account::check_token_owner
+  vault_core::account::check_owned_by
+  vault_core::account::check_token_address
+  vault_core::account::check_holder
+  vault_core::account::check_sleeve_fields
+  vault_core::account::require_native
+  vault_core::account::check_synced
+  vault_core::account::TokenAccount::destination_fields
+  vault_core::account::TokenAccount::held_fields
 )
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)

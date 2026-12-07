@@ -11,7 +11,7 @@
 use crate::bytes::Reader;
 use crate::common::*;
 use crate::cpi::{close_account, sleeve_transfer_sol, transfer_checked, SYSTEM_PROGRAM};
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
 use crate::message::{KIND_EXIT, KIND_SWITCH_EXIT};
 use crate::passkey;
 use crate::state::*;
@@ -110,7 +110,7 @@ pub fn sweep(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) ->
     let mint_key = key(mint);
     let (decimals, program) = read_mint_base(mint)?;
     require_key(token_program, &program)?;
-    require!(account.owner().as_array() == &program, VaultError::WrongTokenAccount);
+    core(vault_core::account::check_owned_by(account.owner().as_array(), &program))?;
     let t = read_token_account(account)?;
     // (`sleeve_mut` cannot fail here: `sleeve_authority` checked the index.)
     let positions = &mut v.sleeve_mut(index)?.positions;

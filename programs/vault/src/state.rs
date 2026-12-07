@@ -6,7 +6,7 @@
 //! runtime: viewing account bytes as a `Vault` (the one cast), the sleeve
 //! lookup with the program's error type, and loading the vault account.
 
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
 use crate::require;
 use pinocchio::{account::RefMut, error::ProgramError, AccountView, Address};
 
@@ -42,13 +42,13 @@ pub fn load_vault<'a>(
     program_id: &Address,
     account: &'a mut AccountView,
 ) -> Result<RefMut<'a, Vault>, ProgramError> {
-    require!(account.is_writable(), VaultError::NotWritable);
-    require!(account.owned_by(program_id), VaultError::WrongVaultAccount);
+    use vault_core::account::{check_vault_key, check_vault_owner, check_vault_tag};
+    core(check_vault_owner(account.is_writable(), account.owner().as_array(), program_id.as_array()))?;
     let address = account.address().clone();
     let data = account.try_borrow_mut()?;
     let vault = RefMut::try_map(data, |d| vault_from_bytes_mut(d)).map_err(|(_, e)| e)?;
-    require!(vault.tag == VAULT_TAG, VaultError::WrongVaultAccount);
+    core(check_vault_tag(&vault))?;
     let expected = crate::pda::vault_address(program_id, &vault.config_hash, vault.bump)?;
-    require!(&expected == address.as_array(), VaultError::WrongVaultAccount);
+    core(check_vault_key(address.as_array(), &expected))?;
     Ok(vault)
 }

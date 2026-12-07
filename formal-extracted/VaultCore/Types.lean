@@ -20,14 +20,8 @@ set_option maxRecDepth 2048
 
 namespace vault_core
 
-/-- [vault_core::bytes::Reader]
-    Source: 'core/src/bytes.rs', lines 7:0-9:1
-    Visibility: public -/
-structure bytes.Reader where
-  data : Slice Std.U8
-
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 68:0-101:1
+    Source: 'core/src/lib.rs', lines 71:0-112:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -63,9 +57,17 @@ inductive Error where
 | CeilingExceeded : Error
 | WrongPasskey : Error
 | BadPrecompile : Error
+| MissingSigner : Error
+| NotWritable : Error
+| WrongProgramAccount : Error
+| WrongVaultAccount : Error
+| WrongSleeveAuthority : Error
+| RefusedToken : Error
+| NotSynced : Error
+| AccountInUse : Error
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 42:0-42:30
+    Source: 'core/src/lib.rs', lines 45:0-45:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
@@ -81,7 +83,7 @@ structure state.SwapState where
   output_before : LeU64
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 55:0-55:30
+    Source: 'core/src/lib.rs', lines 58:0-58:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
@@ -183,6 +185,41 @@ structure state.Vault where
   creator_wallet : Array Std.U8 32#usize
   creator_confirmed : Std.U8
 
+/-- [vault_core::account::TokenAccount]
+    Source: 'core/src/account.rs', lines 239:0-250:1
+    Visibility: public -/
+structure account.TokenAccount where
+  mint : Array Std.U8 32#usize
+  owner : Array Std.U8 32#usize
+  amount : Std.U64
+  has_delegate : Bool
+  state : Std.U8
+  has_close_authority : Bool
+  is_native : Bool
+  native_reserve : Std.U64
+
+/-- [vault_core::payout::DestinationAccount]
+    Source: 'core/src/payout.rs', lines 23:0-28:1
+    Visibility: public -/
+structure payout.DestinationAccount where
+  owner : Array Std.U8 32#usize
+  mint : Array Std.U8 32#usize
+  state : Std.U8
+
+/-- [vault_core::sweep::HeldAccount]
+    Source: 'core/src/sweep.rs', lines 32:0-36:1
+    Visibility: public -/
+structure sweep.HeldAccount where
+  owner : Array Std.U8 32#usize
+  mint : Array Std.U8 32#usize
+  amount : Std.U64
+
+/-- [vault_core::bytes::Reader]
+    Source: 'core/src/bytes.rs', lines 7:0-9:1
+    Visibility: public -/
+structure bytes.Reader where
+  data : Slice Std.U8
+
 /-- Trait declaration: [vault_core::opening::Host]
     Source: 'core/src/opening.rs', lines 75:0-88:1
     Visibility: public -/
@@ -201,14 +238,6 @@ structure trade.Ceiling where
   mint : Array Std.U8 32#usize
   max_day_total : Std.U64
 
-/-- [vault_core::payout::DestinationAccount]
-    Source: 'core/src/payout.rs', lines 23:0-28:1
-    Visibility: public -/
-structure payout.DestinationAccount where
-  owner : Array Std.U8 32#usize
-  mint : Array Std.U8 32#usize
-  state : Std.U8
-
 /-- [vault_core::proposal::Terms]
     Source: 'core/src/proposal.rs', lines 79:0-90:1
     Visibility: public -/
@@ -223,14 +252,6 @@ structure proposal.Terms where
   output_mint : Array Std.U8 32#usize
   input_decimals : Std.U8
   output_decimals : Std.U8
-
-/-- [vault_core::sweep::HeldAccount]
-    Source: 'core/src/sweep.rs', lines 32:0-36:1
-    Visibility: public -/
-structure sweep.HeldAccount where
-  owner : Array Std.U8 32#usize
-  mint : Array Std.U8 32#usize
-  amount : Std.U64
 
 /-- [vault_core::sweep::Plan]
     Source: 'core/src/sweep.rs', lines 43:0-47:1

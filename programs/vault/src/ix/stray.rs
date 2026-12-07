@@ -11,7 +11,8 @@
 use crate::bytes::Reader;
 use crate::common::*;
 use crate::cpi::{close_account_signed, transfer_checked_signed, IntakeSeeds, VaultSeeds};
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
+use vault_core::account::{check_owned_by, check_setup_key};
 use crate::pda;
 use crate::require;
 use crate::state::load_vault;
@@ -65,11 +66,11 @@ pub fn sweep_stray(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let (intake_seeds, vault_seeds);
     let seeds = if kind == STRAY_DEPOSIT {
         let (intake, bump) = pda::find_intake_address(program_id, &setup_hash);
-        require!(key(authority) == intake, VaultError::WrongSetupAccount);
+        core(check_setup_key(authority.address().as_array(), &intake))?;
         intake_seeds = IntakeSeeds { setup_hash, bump: [bump] };
         intake_seeds.seeds()
     } else {
-        require!(key(authority) == vault_key, VaultError::WrongSetupAccount);
+        core(check_setup_key(authority.address().as_array(), &vault_key))?;
         vault_seeds = VaultSeeds { setup_hash, bump: [vault_bump] };
         vault_seeds.seeds()
     };
@@ -77,7 +78,7 @@ pub fn sweep_stray(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let mint_key = key(mint);
     let (decimals, program) = read_mint_base(mint)?;
     require_key(token_program, &program)?;
-    require!(account.owner().as_array() == &program, VaultError::WrongTokenAccount);
+    core(check_owned_by(account.owner().as_array(), &program))?;
     let t = read_token_account(account)?;
     // Owned by the authority, of this mint, and not empty unless closed.
     // Returns what to do (unwrap, transfer, close).

@@ -20,7 +20,8 @@
 
 use crate::common::*;
 use crate::cpi::transfer_checked;
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
+use vault_core::account;
 use crate::state::*;
 use crate::token::{read_mint, read_sleeve_account, read_token_account, require_synced};
 use crate::{pda, require, Key, TAG_FINISH_SWAP};
@@ -40,7 +41,7 @@ fn require_finish_next(
     input_account: &Key,
     output_account: &Key,
 ) -> Result<(), ProgramError> {
-    require!(instructions.address() == &INSTRUCTIONS_ID, VaultError::WrongProgramAccount);
+    require_key(instructions, INSTRUCTIONS_ID.as_array())?;
     let ixs = Instructions::try_from(instructions)?;
     let current = ixs.load_current_index() as usize;
     for i in current + 1..ixs.num_instructions() {
@@ -87,7 +88,7 @@ pub fn begin_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     let sleeve_key = key(sleeve);
     let (in_decimals, in_program) = read_mint(input_mint, &p.input_mint)?;
     let (out_decimals, out_program) = read_mint(output_mint, &p.output_mint)?;
-    require!(in_decimals == p.input_decimals && out_decimals == p.output_decimals, VaultError::WrongMint);
+    core(account::check_decimals(in_decimals, p.input_decimals, out_decimals, p.output_decimals))?;
     require_key(token_program, &in_program)?;
     let tin = read_sleeve_account(sleeve_in, &sleeve_key, &p.input_mint, &in_program)?;
     let tout = read_sleeve_account(sleeve_out, &sleeve_key, &p.output_mint, &out_program)?;
@@ -95,9 +96,9 @@ pub fn begin_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     // account can never be counted as delivered.
     require_synced(sleeve_in, &tin)?;
     require_synced(sleeve_out, &tout)?;
-    require!(executor_in.owner().as_array() == &in_program, VaultError::WrongTokenAccount);
+    core(account::check_owned_by(executor_in.owner().as_array(), &in_program))?;
     let te = read_token_account(executor_in)?;
-    require!(te.mint == p.input_mint && te.owner == v.executor, VaultError::WrongTokenAccount);
+    core(account::check_holder(&te, &v.executor, &p.input_mint))?;
 
     let amount = p.amount.get();
     // A buy counts the reserve spent against the sleeve's caps and the

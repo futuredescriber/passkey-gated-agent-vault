@@ -3,11 +3,10 @@
 use crate::bytes::Reader;
 use crate::common::*;
 use crate::cpi::{sleeve_transfer_sol, sync_native, SYSTEM_PROGRAM};
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
 use crate::limits::WSOL_MINT;
 use crate::state::load_vault;
 use crate::token::{read_sleeve_account, TOKEN_PROGRAM};
-use crate::require;
 use pinocchio::{AccountView, Address, ProgramResult};
 
 /// `wrap_sol` (anyone): moves SOL sent to a sleeve address into the
@@ -35,7 +34,7 @@ pub fn wrap_sol(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         sleeve_authority(program_id, &vault_key, &v, index, sleeve)?
     };
     let t = read_sleeve_account(wsol_account, &key(sleeve), WSOL_MINT.as_array(), &TOKEN_PROGRAM)?;
-    require!(t.is_native, VaultError::WrongTokenAccount);
+    core(vault_core::account::require_native(&t))?;
     let held = sleeve.lamports();
     if held > 0 {
         sleeve_transfer_sol(sleeve, wsol_account, &seeds, held)?;

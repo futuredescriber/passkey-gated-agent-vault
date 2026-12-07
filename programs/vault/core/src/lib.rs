@@ -15,10 +15,13 @@
 //! `sweep_in` (23) in `sweep.rs` and of every sleeve address
 //! (`Vault::sleeve_bump`, the only one `wrap_sol` (17) has), and
 //! `wallet_open` (29) in `opening.rs`, over the vault account's layout in
-//! `state.rs`.
+//! `state.rs`; and every instruction's account checks in `account.rs`
+//! (flags, owners, derived addresses, token accounts and mints), over the
+//! facts the program reads from each account.
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod account;
 pub mod bytes;
 pub mod exit;
 pub mod listing;
@@ -98,4 +101,12 @@ pub enum Error {
     CeilingExceeded,
     WrongPasskey,
     BadPrecompile,
+    MissingSigner,
+    NotWritable,
+    WrongProgramAccount,
+    WrongVaultAccount,
+    WrongSleeveAuthority,
+    RefusedToken,
+    NotSynced,
+    AccountInUse,
 }

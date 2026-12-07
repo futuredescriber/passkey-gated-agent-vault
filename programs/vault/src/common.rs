@@ -2,10 +2,10 @@
 
 use crate::bytes::Reader;
 use crate::cpi::SleeveSeeds;
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
 use crate::passkey::Approval;
 use crate::state::Vault;
-use crate::{pda, require, Key};
+use crate::{pda, Key};
 use pinocchio::{
     error::ProgramError,
     sysvars::{clock::Clock, Sysvar},
@@ -17,18 +17,15 @@ pub fn now() -> Result<i64, ProgramError> {
 }
 
 pub fn require_signer(account: &AccountView) -> Result<(), ProgramError> {
-    require!(account.is_signer(), VaultError::MissingSigner);
-    Ok(())
+    core(vault_core::account::require_signer(account.is_signer()))
 }
 
 pub fn require_writable(account: &AccountView) -> Result<(), ProgramError> {
-    require!(account.is_writable(), VaultError::NotWritable);
-    Ok(())
+    core(vault_core::account::require_writable(account.is_writable()))
 }
 
 pub fn require_key(account: &AccountView, expected: &Key) -> Result<(), ProgramError> {
-    require!(account.address().as_array() == expected, VaultError::WrongProgramAccount);
-    Ok(())
+    core(vault_core::account::require_key(account.address().as_array(), expected))
 }
 
 pub fn key(account: &AccountView) -> Key {
@@ -47,7 +44,7 @@ pub fn sleeve_authority(
     // The vault has sleeve `index` (`InvalidInstruction` otherwise).
     let bump = vault.sleeve_bump(index).map_err(VaultError::from)?;
     let expected = pda::sleeve_address(program_id, vault_key, index, bump)?;
-    require!(account.address().as_array() == &expected, VaultError::WrongSleeveAuthority);
+    core(vault_core::account::check_sleeve_key(account.address().as_array(), &expected))?;
     Ok(SleeveSeeds::new(vault_key, index, bump))
 }
 

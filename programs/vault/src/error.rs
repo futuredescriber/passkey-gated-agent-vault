@@ -164,8 +164,21 @@ impl From<vault_core::Error> for VaultError {
             E::CeilingExceeded => VaultError::CeilingExceeded,
             E::WrongPasskey => VaultError::WrongPasskey,
             E::BadPrecompile => VaultError::BadPrecompile,
+            E::MissingSigner => VaultError::MissingSigner,
+            E::NotWritable => VaultError::NotWritable,
+            E::WrongProgramAccount => VaultError::WrongProgramAccount,
+            E::WrongVaultAccount => VaultError::WrongVaultAccount,
+            E::WrongSleeveAuthority => VaultError::WrongSleeveAuthority,
+            E::RefusedToken => VaultError::RefusedToken,
+            E::NotSynced => VaultError::NotSynced,
+            E::AccountInUse => VaultError::AccountInUse,
         }
     }
+}
+
+/// A `vault-core` result with the program's error type.
+pub fn core<T>(r: Result<T, vault_core::Error>) -> Result<T, ProgramError> {
+    r.map_err(|e| VaultError::from(e).into())
 }
 
 impl From<VaultError> for ProgramError {

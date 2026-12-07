@@ -39,7 +39,7 @@ pub fn check_signature(
     challenge: &[u8; 32],
     client_data: &[u8],
 ) -> ProgramResult {
-    require!(instructions.address() == &INSTRUCTIONS_ID, VaultError::WrongProgramAccount);
+    crate::common::require_key(instructions, INSTRUCTIONS_ID.as_array())?;
     let ixs = Instructions::try_from(instructions)?;
     let current = ixs.load_current_index() as usize;
     require!(current >= 1, VaultError::BadPrecompile);

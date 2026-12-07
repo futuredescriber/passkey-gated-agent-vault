@@ -44,11 +44,419 @@ impl_def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
     cmpPartialEqInst)
 }
 
-/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::new]:
-    Source: 'core/src/bytes.rs', lines 12:4-14:5
+/-- [vault_core::account::TOKEN_2022_PROGRAM]
+    Source: 'core/src/account.rs', lines 19:0-22:2
     Visibility: public -/
-def bytes.Reader.new (data : Slice Std.U8) : Result bytes.Reader := do
-  ok { data }
+@[global_simps, irreducible]
+def account.TOKEN_2022_PROGRAM : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    6#u8, 221#u8, 246#u8, 225#u8, 238#u8, 117#u8, 143#u8, 222#u8, 24#u8, 66#u8,
+    93#u8, 188#u8, 228#u8, 108#u8, 205#u8, 218#u8, 182#u8, 26#u8, 252#u8,
+    77#u8, 131#u8, 185#u8, 13#u8, 39#u8, 254#u8, 189#u8, 249#u8, 40#u8, 216#u8,
+    161#u8, 139#u8, 252#u8
+    ]
+
+/-- [vault_core::account::SYSTEM_PROGRAM]
+    Source: 'core/src/account.rs', lines 24:0-24:40
+    Visibility: public -/
+@[global_simps, irreducible]
+def account.SYSTEM_PROGRAM : Array Std.U8 32#usize :=
+  Array.repeat 32#usize 0#u8
+
+/-- [vault_core::account::MINT_LEN]
+    Source: 'core/src/account.rs', lines 26:0-26:31
+    Visibility: public -/
+@[global_simps, irreducible] def account.MINT_LEN : Std.Usize := 82#usize
+
+/-- [vault_core::account::TOKEN_ACCOUNT_LEN]
+    Source: 'core/src/account.rs', lines 27:0-27:41
+    Visibility: public -/
+@[global_simps, irreducible]
+def account.TOKEN_ACCOUNT_LEN : Std.Usize := 165#usize
+
+/-- [vault_core::account::ACCOUNT_TYPE_OFFSET]
+    Source: 'core/src/account.rs', lines 29:0-29:39 -/
+@[global_simps, irreducible]
+def account.ACCOUNT_TYPE_OFFSET : Std.Usize := 165#usize
+
+/-- [vault_core::account::ACCOUNT_TYPE_MINT]
+    Source: 'core/src/account.rs', lines 30:0-30:32 -/
+@[global_simps, irreducible] def account.ACCOUNT_TYPE_MINT : Std.U8 := 1#u8
+
+/-- [vault_core::account::ACCOUNT_TYPE_ACCOUNT]
+    Source: 'core/src/account.rs', lines 31:0-31:35 -/
+@[global_simps, irreducible] def account.ACCOUNT_TYPE_ACCOUNT : Std.U8 := 2#u8
+
+/-- [vault_core::account::require_signer]:
+    Source: 'core/src/account.rs', lines 36:0-41:1
+    Visibility: public -/
+def account.require_signer
+  (is_signer : Bool) : Result (core.result.Result Unit Error) := do
+  if is_signer
+  then ok (core.result.Result.Ok ())
+  else ok (core.result.Result.Err Error.MissingSigner)
+
+/-- [vault_core::account::require_writable]:
+    Source: 'core/src/account.rs', lines 44:0-49:1
+    Visibility: public -/
+def account.require_writable
+  (is_writable : Bool) : Result (core.result.Result Unit Error) := do
+  if is_writable
+  then ok (core.result.Result.Ok ())
+  else ok (core.result.Result.Err Error.NotWritable)
+
+/-- [vault_core::account::require_key]:
+    Source: 'core/src/account.rs', lines 52:0-57:1
+    Visibility: public -/
+def account.require_key
+  (key : Array Std.U8 32#usize) (expected : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) key expected
+  if b
+  then ok (core.result.Result.Err Error.WrongProgramAccount)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::account::check_vault_owner]:
+    Source: 'core/src/account.rs', lines 63:0-69:1
+    Visibility: public -/
+def account.check_vault_owner
+  (is_writable : Bool) (owner : Array Std.U8 32#usize)
+  (program_id : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let r ← account.require_writable is_writable
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let b ←
+      core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+        32#usize core.cmp.PartialEqU8) owner program_id
+    if b
+    then ok (core.result.Result.Err Error.WrongVaultAccount)
+    else ok (core.result.Result.Ok ())
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame Error) residual
+
+/-- [vault_core::state::VAULT_TAG]
+    Source: 'core/src/state.rs', lines 41:0-41:44
+    Visibility: public -/
+@[global_simps, irreducible]
+def state.VAULT_TAG : Array Std.U8 8#usize :=
+  Array.make 8#usize [
+    118#u8, 97#u8, 117#u8, 108#u8, 116#u8, 47#u8, 118#u8, 49#u8
+    ]
+
+/-- [vault_core::account::check_vault_tag]:
+    Source: 'core/src/account.rs', lines 72:0-77:1
+    Visibility: public -/
+def account.check_vault_tag
+  (v : state.Vault) : Result (core.result.Result Unit Error) := do
+  let b ←
+    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 v.tag
+      state.VAULT_TAG
+  if b
+  then ok (core.result.Result.Err Error.WrongVaultAccount)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::account::check_vault_key]:
+    Source: 'core/src/account.rs', lines 81:0-86:1
+    Visibility: public -/
+def account.check_vault_key
+  (key : Array Std.U8 32#usize) (expected : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) key expected
+  if b
+  then ok (core.result.Result.Err Error.WrongVaultAccount)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::account::check_sleeve_key]:
+    Source: 'core/src/account.rs', lines 90:0-95:1
+    Visibility: public -/
+def account.check_sleeve_key
+  (key : Array Std.U8 32#usize) (expected : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) key expected
+  if b
+  then ok (core.result.Result.Err Error.WrongSleeveAuthority)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::account::check_setup_key]:
+    Source: 'core/src/account.rs', lines 99:0-104:1
+    Visibility: public -/
+def account.check_setup_key
+  (key : Array Std.U8 32#usize) (expected : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) key expected
+  if b
+  then ok (core.result.Result.Err Error.WrongSetupAccount)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::account::check_not_created]:
+    Source: 'core/src/account.rs', lines 108:0-116:1
+    Visibility: public -/
+def account.check_not_created
+  (owner : Array Std.U8 32#usize) (data_len : Std.Usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) owner account.SYSTEM_PROGRAM
+  if b
+  then ok (core.result.Result.Err Error.AccountInUse)
+  else
+    if data_len != 0#usize
+    then ok (core.result.Result.Err Error.AccountInUse)
+    else ok (core.result.Result.Ok ())
+
+/-- [vault_core::sweep::TOKEN_PROGRAM]
+    Source: 'core/src/sweep.rs', lines 24:0-27:2
+    Visibility: public -/
+@[global_simps, irreducible]
+def sweep.TOKEN_PROGRAM : Array Std.U8 32#usize :=
+  Array.make 32#usize [
+    6#u8, 221#u8, 246#u8, 225#u8, 215#u8, 101#u8, 161#u8, 147#u8, 217#u8,
+    203#u8, 225#u8, 70#u8, 206#u8, 235#u8, 121#u8, 172#u8, 28#u8, 180#u8,
+    133#u8, 237#u8, 95#u8, 91#u8, 55#u8, 145#u8, 58#u8, 140#u8, 245#u8, 133#u8,
+    126#u8, 255#u8, 0#u8, 169#u8
+    ]
+
+/-- [vault_core::account::is_token_program]:
+    Source: 'core/src/account.rs', lines 121:0-123:1
+    Visibility: public -/
+def account.is_token_program (key : Array Std.U8 32#usize) : Result Bool := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 key
+      sweep.TOKEN_PROGRAM
+  if b
+  then ok true
+  else
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 key
+      account.TOKEN_2022_PROGRAM
+
+/-- [vault_core::account::check_mint_account]:
+    Source: 'core/src/account.rs', lines 128:0-136:1
+    Visibility: public -/
+def account.check_mint_account
+  (key : Array Std.U8 32#usize) (expected : Array Std.U8 32#usize)
+  (owner : Array Std.U8 32#usize) :
+  Result (core.result.Result Bool Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) key expected
+  if b
+  then ok (core.result.Result.Err Error.WrongMint)
+  else
+    let b1 ← account.is_token_program owner
+    if b1
+    then
+      let b2 ←
+        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 owner
+          account.TOKEN_2022_PROGRAM
+      ok (core.result.Result.Ok b2)
+    else ok (core.result.Result.Err Error.RefusedToken)
+
+/-- [vault_core::account::extension_allowed]:
+    Source: 'core/src/account.rs', lines 148:0-150:1
+    Visibility: public -/
+def account.extension_allowed (kind : Std.Usize) : Result Bool := do
+  if 18#usize <= kind
+  then ok (kind <= 23#usize)
+  else ok false
+
+/-- [vault_core::account::extensions_allowed]: loop body 0:
+    Source: 'core/src/account.rs', lines 159:4-175:5 -/
+@[rust_loop_body]
+def account.extensions_allowed_loop.body
+  (data : Slice Std.U8) («at» : Std.Usize) :
+  Result (ControlFlow Std.Usize Bool)
+  := do
+  let i := Slice.len data
+  if «at» <= i
+  then
+    let i1 := Slice.len data
+    let i2 ← i1 - «at»
+    if i2 >= 4#usize
+    then
+      let i3 ← Slice.index_usize data «at»
+      let i4 ← lift (UScalar.cast .Usize i3)
+      let i5 ← «at» + 1#usize
+      let i6 ← Slice.index_usize data i5
+      let i7 ← lift (UScalar.cast .Usize i6)
+      let i8 ← 256#usize * i7
+      let kind ← i4 + i8
+      let i9 ← «at» + 2#usize
+      let i10 ← Slice.index_usize data i9
+      let i11 ← lift (UScalar.cast .Usize i10)
+      let i12 ← «at» + 3#usize
+      let i13 ← Slice.index_usize data i12
+      let i14 ← lift (UScalar.cast .Usize i13)
+      let i15 ← 256#usize * i14
+      let len ← i11 + i15
+      if kind = 0#usize
+      then ok (done true)
+      else
+        let b ← account.extension_allowed kind
+        if b
+        then
+          let i16 := Slice.len data
+          let i17 ← i16 - «at»
+          let i18 ← i17 - 4#usize
+          if len > i18
+          then ok (done true)
+          else let i19 ← «at» + 4#usize
+               let at1 ← i19 + len
+               ok (cont at1)
+        else ok (done false)
+    else ok (done true)
+  else ok (done true)
+
+/-- [vault_core::account::extensions_allowed]: loop 0:
+    Source: 'core/src/account.rs', lines 159:4-175:5 -/
+@[rust_loop]
+def account.extensions_allowed_loop
+  (data : Slice Std.U8) («at» : Std.Usize) : Result Bool := do
+  loop
+    (fun at1 => account.extensions_allowed_loop.body data at1)
+    «at»
+
+/-- [vault_core::account::extensions_allowed]:
+    Source: 'core/src/account.rs', lines 156:0-177:1 -/
+@[reducible]
+def account.extensions_allowed
+  (data : Slice Std.U8) (start : Std.Usize) : Result Bool := do
+  account.extensions_allowed_loop data start
+
+/-- [vault_core::account::check_mint_data]:
+    Source: 'core/src/account.rs', lines 185:0-200:1
+    Visibility: public -/
+def account.check_mint_data
+  (is_token_2022 : Bool) (data : Slice Std.U8) :
+  Result (core.result.Result Std.U8 Error)
+  := do
+  let i := Slice.len data
+  if i < account.MINT_LEN
+  then ok (core.result.Result.Err Error.WrongMint)
+  else
+    let i1 ← Slice.index_usize data 45#usize
+    if i1 != 1#u8
+    then ok (core.result.Result.Err Error.WrongMint)
+    else
+      let decimals ← Slice.index_usize data 44#usize
+      let i2 := Slice.len data
+      if i2 = account.MINT_LEN
+      then ok (core.result.Result.Ok decimals)
+      else
+        if is_token_2022
+        then
+          let i3 := Slice.len data
+          if i3 <= account.ACCOUNT_TYPE_OFFSET
+          then ok (core.result.Result.Err Error.WrongMint)
+          else
+            let i4 ← Slice.index_usize data account.ACCOUNT_TYPE_OFFSET
+            if i4 != account.ACCOUNT_TYPE_MINT
+            then ok (core.result.Result.Err Error.WrongMint)
+            else
+              let i5 ← account.ACCOUNT_TYPE_OFFSET + 1#usize
+              let b ← account.extensions_allowed data i5
+              if b
+              then ok (core.result.Result.Ok decimals)
+              else ok (core.result.Result.Err Error.RefusedToken)
+        else ok (core.result.Result.Err Error.WrongMint)
+
+/-- [vault_core::account::check_mint_base_owner]:
+    Source: 'core/src/account.rs', lines 204:0-209:1
+    Visibility: public -/
+def account.check_mint_base_owner
+  (owner : Array Std.U8 32#usize) :
+  Result (core.result.Result Bool Error)
+  := do
+  let b ← account.is_token_program owner
+  if b
+  then
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 owner
+        account.TOKEN_2022_PROGRAM
+    ok (core.result.Result.Ok b1)
+  else ok (core.result.Result.Err Error.WrongMint)
+
+/-- [vault_core::account::check_mint_base_data]:
+    Source: 'core/src/account.rs', lines 214:0-224:1
+    Visibility: public -/
+def account.check_mint_base_data
+  (is_token_2022 : Bool) (data : Slice Std.U8) :
+  Result (core.result.Result Std.U8 Error)
+  := do
+  let i := Slice.len data
+  if i >= account.MINT_LEN
+  then
+    let i1 ← Slice.index_usize data 45#usize
+    if i1 = 1#u8
+    then
+      let i2 := Slice.len data
+      let is_mint ←
+        if i2 = account.MINT_LEN
+        then ok true
+        else
+          if is_token_2022
+          then
+            let i3 := Slice.len data
+            if i3 > account.ACCOUNT_TYPE_OFFSET
+            then
+              do
+              let i4 ← Slice.index_usize data account.ACCOUNT_TYPE_OFFSET
+              ok (i4 = account.ACCOUNT_TYPE_MINT)
+            else ok false
+          else ok false
+      if is_mint
+      then
+        let i3 ← Slice.index_usize data 44#usize
+        ok (core.result.Result.Ok i3)
+      else ok (core.result.Result.Err Error.WrongMint)
+    else ok (core.result.Result.Err Error.WrongMint)
+  else ok (core.result.Result.Err Error.WrongMint)
+
+/-- [vault_core::account::check_decimals]:
+    Source: 'core/src/account.rs', lines 228:0-233:1
+    Visibility: public -/
+def account.check_decimals
+  (input : Std.U8) (input_signed : Std.U8) (output : Std.U8)
+  (output_signed : Std.U8) :
+  Result (core.result.Result Unit Error)
+  := do
+  if input = input_signed
+  then
+    if output = output_signed
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err Error.WrongMint)
+  else ok (core.result.Result.Err Error.WrongMint)
+
+/-- [vault_core::account::{vault_core::account::TokenAccount}::destination_fields]:
+    Source: 'core/src/account.rs', lines 254:4-256:5
+    Visibility: public -/
+def account.TokenAccount.destination_fields
+  (self : account.TokenAccount) : Result payout.DestinationAccount := do
+  ok { owner := self.owner, mint := self.mint, state := self.state }
+
+/-- [vault_core::account::{vault_core::account::TokenAccount}::held_fields]:
+    Source: 'core/src/account.rs', lines 258:4-260:5
+    Visibility: public -/
+def account.TokenAccount.held_fields
+  (self : account.TokenAccount) : Result sweep.HeldAccount := do
+  ok { owner := self.owner, mint := self.mint, amount := self.amount }
 
 /-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::take]:
     Source: 'core/src/bytes.rs', lines 15:4-22:5
@@ -86,6 +494,25 @@ def bytes.Reader.array
         (Array Std.U8 N) (core.convert.FromSame Error) residual
     ok (r1, self1)
 
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::u64]:
+    Source: 'core/src/bytes.rs', lines 34:4-36:5
+    Visibility: public -/
+def bytes.Reader.u64
+  (self : bytes.Reader) :
+  Result ((core.result.Result Std.U64 Error) × bytes.Reader)
+  := do
+  let (r, self1) ← bytes.Reader.array 8#usize self
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (core.num.U64.from_le_bytes val)
+    ok (core.result.Result.Ok i, self1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Std.U64 (core.convert.FromSame Error) residual
+    ok (r1, self1)
+
 /-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::u8]:
     Source: 'core/src/bytes.rs', lines 28:4-30:5
     Visibility: public -/
@@ -105,24 +532,289 @@ def bytes.Reader.u8
         Std.U8 (core.convert.FromSame Error) residual
     ok (r1, self1)
 
-/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::u64]:
-    Source: 'core/src/bytes.rs', lines 34:4-36:5
-    Visibility: public -/
-def bytes.Reader.u64
-  (self : bytes.Reader) :
-  Result ((core.result.Result Std.U64 Error) × bytes.Reader)
+/-- [vault_core::account::read_token_fields]:
+    Source: 'core/src/account.rs', lines 267:0-288:1 -/
+def account.read_token_fields
+  (r : bytes.Reader) :
+  Result ((core.result.Result account.TokenAccount Error) × bytes.Reader)
   := do
-  let (r, self1) ← bytes.Reader.array 8#usize self
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  let (r1, r2) ← bytes.Reader.array 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
-    let i ← lift (core.num.U64.from_le_bytes val)
-    ok (core.result.Result.Ok i, self1)
+    let (r3, r4) ← bytes.Reader.array 32#usize r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let (r5, r6) ← bytes.Reader.u64 r4
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let (r7, r8) ← bytes.Reader.array 4#usize r6
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let (r9, r10) ← bytes.Reader.take r8 32#usize
+          let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r9
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue _ =>
+            let (r11, r12) ← bytes.Reader.u8 r10
+            let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r11
+            match cf5 with
+            | core.ops.control_flow.ControlFlow.Continue val4 =>
+              let (r13, r14) ← bytes.Reader.array 4#usize r12
+              let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r13
+              match cf6 with
+              | core.ops.control_flow.ControlFlow.Continue val5 =>
+                let (r15, r16) ← bytes.Reader.u64 r14
+                let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r15
+                match cf7 with
+                | core.ops.control_flow.ControlFlow.Continue val6 =>
+                  let (r17, r18) ← bytes.Reader.take r16 8#usize
+                  let cf8 ← core.result.Result.Insts.CoreOpsTry.branch r17
+                  match cf8 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    let (r19, r20) ← bytes.Reader.array 4#usize r18
+                    let cf9 ← core.result.Result.Insts.CoreOpsTry.branch r19
+                    match cf9 with
+                    | core.ops.control_flow.ControlFlow.Continue val7 =>
+                      let a := Array.repeat 4#usize 0#u8
+                      let b ←
+                        core.array.equality.PartialEqArray.ne
+                          core.cmp.PartialEqU8 val3 a
+                      let a1 := Array.repeat 4#usize 0#u8
+                      let b1 ←
+                        core.array.equality.PartialEqArray.ne
+                          core.cmp.PartialEqU8 val7 a1
+                      let a2 := Array.repeat 4#usize 0#u8
+                      let b2 ←
+                        core.array.equality.PartialEqArray.ne
+                          core.cmp.PartialEqU8 val5 a2
+                      ok (core.result.Result.Ok
+                        {
+                          mint := val,
+                          owner := val1,
+                          amount := val2,
+                          has_delegate := b,
+                          state := val4,
+                          has_close_authority := b1,
+                          is_native := b2,
+                          native_reserve := val6
+                        }, r20)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r21 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          account.TokenAccount (core.convert.FromSame Error)
+                          residual
+                      ok (r21, r20)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r19 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        account.TokenAccount (core.convert.FromSame Error)
+                        residual
+                    ok (r19, r18)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r17 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      account.TokenAccount (core.convert.FromSame Error)
+                      residual
+                  ok (r17, r16)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r15 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    account.TokenAccount (core.convert.FromSame Error) residual
+                ok (r15, r14)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r13 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  account.TokenAccount (core.convert.FromSame Error) residual
+              ok (r13, r12)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r11 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                account.TokenAccount (core.convert.FromSame Error) residual
+            ok (r11, r10)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r9 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              account.TokenAccount (core.convert.FromSame Error) residual
+          ok (r9, r8)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r7 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            account.TokenAccount (core.convert.FromSame Error) residual
+        ok (r7, r6)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          account.TokenAccount (core.convert.FromSame Error) residual
+      ok (r5, r4)
   | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
+    let r3 ←
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Std.U64 (core.convert.FromSame Error) residual
-    ok (r1, self1)
+        account.TokenAccount (core.convert.FromSame Error) residual
+    ok (r3, r2)
+
+/-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::new]:
+    Source: 'core/src/bytes.rs', lines 12:4-14:5
+    Visibility: public -/
+def bytes.Reader.new (data : Slice Std.U8) : Result bytes.Reader := do
+  ok { data }
+
+/-- [vault_core::account::parse_token_account]:
+    Source: 'core/src/account.rs', lines 294:0-306:1
+    Visibility: public -/
+def account.parse_token_account
+  (is_token_2022 : Bool) (data : Slice Std.U8) :
+  Result (core.result.Result account.TokenAccount Error)
+  := do
+  let i := Slice.len data
+  let length_ok ←
+    if i = account.TOKEN_ACCOUNT_LEN
+    then ok true
+    else
+      if is_token_2022
+      then
+        let i1 := Slice.len data
+        if i1 > account.ACCOUNT_TYPE_OFFSET
+        then
+          do
+          let i2 ← Slice.index_usize data account.ACCOUNT_TYPE_OFFSET
+          ok (i2 = account.ACCOUNT_TYPE_ACCOUNT)
+        else ok false
+      else ok false
+  if length_ok
+  then
+    let r ← bytes.Reader.new data
+    let (r1, _) ← account.read_token_fields r
+    match r1 with
+    | core.result.Result.Ok _ => ok r1
+    | core.result.Result.Err _ =>
+      ok (core.result.Result.Err Error.WrongTokenAccount)
+  else ok (core.result.Result.Err Error.WrongTokenAccount)
+
+/-- [vault_core::account::check_token_owner]:
+    Source: 'core/src/account.rs', lines 311:0-316:1
+    Visibility: public -/
+def account.check_token_owner
+  (owner : Array Std.U8 32#usize) :
+  Result (core.result.Result Bool Error)
+  := do
+  let b ← account.is_token_program owner
+  if b
+  then
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 owner
+        account.TOKEN_2022_PROGRAM
+    ok (core.result.Result.Ok b1)
+  else ok (core.result.Result.Err Error.WrongTokenAccount)
+
+/-- [vault_core::account::check_owned_by]:
+    Source: 'core/src/account.rs', lines 319:0-324:1
+    Visibility: public -/
+def account.check_owned_by
+  (owner : Array Std.U8 32#usize) (program : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+      32#usize core.cmp.PartialEqU8) owner program
+  if b
+  then ok (core.result.Result.Err Error.WrongTokenAccount)
+  else ok (core.result.Result.Ok ())
+
+/-- [vault_core::account::check_token_address]:
+    Source: 'core/src/account.rs', lines 328:0-334:1
+    Visibility: public -/
+def account.check_token_address
+  (owner : Array Std.U8 32#usize) (key : Array Std.U8 32#usize)
+  (program : Array Std.U8 32#usize) (expected : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let r ← account.check_owned_by owner program
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let b ←
+      core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+        32#usize core.cmp.PartialEqU8) key expected
+    if b
+    then ok (core.result.Result.Err Error.WrongTokenAccount)
+    else ok (core.result.Result.Ok ())
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame Error) residual
+
+/-- [vault_core::account::check_holder]:
+    Source: 'core/src/account.rs', lines 338:0-343:1
+    Visibility: public -/
+def account.check_holder
+  (t : account.TokenAccount) (holder : Array Std.U8 32#usize)
+  (mint : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 t.owner holder
+  if b
+  then
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 t.mint mint
+    if b1
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err Error.WrongTokenAccount)
+  else ok (core.result.Result.Err Error.WrongTokenAccount)
+
+/-- [vault_core::account::check_sleeve_fields]:
+    Source: 'core/src/account.rs', lines 348:0-357:1
+    Visibility: public -/
+def account.check_sleeve_fields
+  (t : account.TokenAccount) (sleeve : Array Std.U8 32#usize)
+  (mint : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let r ← account.check_holder t sleeve mint
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    if t.state != 1#u8
+    then ok (core.result.Result.Err Error.WrongTokenAccount)
+    else
+      if t.has_delegate
+      then ok (core.result.Result.Err Error.WrongTokenAccount)
+      else
+        if t.has_close_authority
+        then ok (core.result.Result.Err Error.WrongTokenAccount)
+        else ok (core.result.Result.Ok ())
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame Error) residual
+
+/-- [vault_core::account::require_native]:
+    Source: 'core/src/account.rs', lines 361:0-366:1
+    Visibility: public -/
+def account.require_native
+  (t : account.TokenAccount) : Result (core.result.Result Unit Error) := do
+  if t.is_native
+  then ok (core.result.Result.Ok ())
+  else ok (core.result.Result.Err Error.WrongTokenAccount)
+
+/-- [vault_core::account::check_synced]:
+    Source: 'core/src/account.rs', lines 371:0-382:1
+    Visibility: public -/
+def account.check_synced
+  (t : account.TokenAccount) (lamports : Std.U64) :
+  Result (core.result.Result Unit Error)
+  := do
+  if t.is_native
+  then
+    let o ← lift (U64.checked_add t.amount t.native_reserve)
+    match o with
+    | none => ok (core.result.Result.Err Error.Overflow)
+    | some b =>
+      if lamports != b
+      then ok (core.result.Result.Err Error.NotSynced)
+      else ok (core.result.Result.Ok ())
+  else ok (core.result.Result.Ok ())
 
 /-- [vault_core::bytes::{vault_core::bytes::Reader<'a>}::i64]:
     Source: 'core/src/bytes.rs', lines 37:4-39:5
@@ -292,53 +984,53 @@ def exit.close_to_source
           else ok (core.result.Result.Err Error.WrongSigner, v)
 
 /-- [vault_core::{impl core::clone::Clone for vault_core::LeU64}::clone]:
-    Source: 'core/src/lib.rs', lines 41:9-41:14
+    Source: 'core/src/lib.rs', lines 44:9-44:14
     Visibility: public -/
 def LeU64.Insts.CoreCloneClone.clone (self : LeU64) : Result LeU64 := do
   ok self
 
 /-- Trait implementation: [vault_core::{impl core::clone::Clone for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 41:9-41:14 -/
+    Source: 'core/src/lib.rs', lines 44:9-44:14 -/
 @[reducible]
 def LeU64.Insts.CoreCloneClone : core.clone.Clone LeU64 := {
   clone := LeU64.Insts.CoreCloneClone.clone
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 41:22-41:29
+    Source: 'core/src/lib.rs', lines 44:22-44:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- Trait implementation: [vault_core::{impl core::default::Default for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 41:22-41:29 -/
+    Source: 'core/src/lib.rs', lines 44:22-44:29 -/
 @[reducible]
 def LeU64.Insts.CoreDefaultDefault : core.default.Default LeU64 := {
   default := LeU64.Insts.CoreDefaultDefault.default
 }
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 44:4-46:5
+    Source: 'core/src/lib.rs', lines 47:4-49:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 47:4-49:5
+    Source: 'core/src/lib.rs', lines 50:4-52:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
   ok a
 
 /-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 57:4-59:5
+    Source: 'core/src/lib.rs', lines 60:4-62:5
     Visibility: public -/
 def LeI64.get (self : LeI64) : Result Std.I64 := do
   ok (core.num.I64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 60:4-62:5
+    Source: 'core/src/lib.rs', lines 63:4-65:5
     Visibility: public -/
 def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
   let a ← lift (core.num.I64.to_le_bytes v)
@@ -1695,15 +2387,6 @@ def opening.check_setup_shape
       else ok (core.result.Result.Err Error.BadConfig)
     else ok (core.result.Result.Err Error.BadConfig)
 
-/-- [vault_core::state::VAULT_TAG]
-    Source: 'core/src/state.rs', lines 41:0-41:44
-    Visibility: public -/
-@[global_simps, irreducible]
-def state.VAULT_TAG : Array Std.U8 8#usize :=
-  Array.make 8#usize [
-    118#u8, 97#u8, 117#u8, 108#u8, 116#u8, 47#u8, 118#u8, 49#u8
-    ]
-
 /-- [vault_core::opening::initialize]:
     Source: 'core/src/opening.rs', lines 400:0-419:1
     Visibility: public -/
@@ -2968,18 +3651,6 @@ def state.Vault.sleeve_bump
     let i ← lift (UScalar.cast .Usize index)
     let s ← Array.index_usize self.sleeves i
     ok (core.result.Result.Ok s.bump)
-
-/-- [vault_core::sweep::TOKEN_PROGRAM]
-    Source: 'core/src/sweep.rs', lines 24:0-27:2
-    Visibility: public -/
-@[global_simps, irreducible]
-def sweep.TOKEN_PROGRAM : Array Std.U8 32#usize :=
-  Array.make 32#usize [
-    6#u8, 221#u8, 246#u8, 225#u8, 215#u8, 101#u8, 161#u8, 147#u8, 217#u8,
-    203#u8, 225#u8, 70#u8, 206#u8, 235#u8, 121#u8, 172#u8, 28#u8, 180#u8,
-    133#u8, 237#u8, 95#u8, 91#u8, 55#u8, 145#u8, 58#u8, 140#u8, 245#u8, 133#u8,
-    126#u8, 255#u8, 0#u8, 169#u8
-    ]
 
 /-- [vault_core::sweep::plan]:
     Source: 'core/src/sweep.rs', lines 51:0-56:1

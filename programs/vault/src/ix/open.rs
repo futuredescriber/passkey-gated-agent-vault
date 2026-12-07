@@ -22,13 +22,14 @@ use crate::bytes::Reader;
 use crate::common::*;
 use crate::config::{check_passkey, slot_commitment};
 use crate::cpi::{create_vault_account, create_wsol_account, intake_transfer_sol, sync_native, IntakeSeeds, SYSTEM_PROGRAM};
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
 use crate::limits::*;
 use crate::passkey::verify_by;
 use crate::pda::ATA_PROGRAM;
 use crate::state::{load_vault, vault_from_bytes_mut, Passkey, Vault, VAULT_LEN};
 use crate::token::{read_sleeve_account, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use crate::{pda, require, Key};
+use vault_core::account;
 use vault_core::opening::{self, Host, SETUP_TAIL_LEN};
 use pinocchio::{
     cpi::Seed,
@@ -42,23 +43,20 @@ use solana_sha256_hasher::hashv;
 /// seeds to sign for it.
 fn intake_seeds(program_id: &Address, setup_hash: &Key, intake: &AccountView) -> Result<IntakeSeeds, ProgramError> {
     let (address, bump) = pda::find_intake_address(program_id, setup_hash);
-    require!(key(intake) == address, VaultError::WrongSetupAccount);
+    core(account::check_setup_key(intake.address().as_array(), &address))?;
     Ok(IntakeSeeds { setup_hash: *setup_hash, bump: [bump] })
 }
 
-/// Checks that `account` is the sleeve's wrapped-SOL account, and nothing else can move its funds.
-fn check_wsol_account(account: &AccountView, sleeve: &Key) -> ProgramResult {
-    let t = read_sleeve_account(account, sleeve, WSOL_MINT.as_array(), &TOKEN_PROGRAM)?;
-    require!(t.is_native, VaultError::WrongTokenAccount);
-    Ok(())
+/// Checks that `wsol` is the sleeve's wrapped-SOL account, and nothing else can move its funds.
+fn check_wsol_account(wsol: &AccountView, sleeve: &Key) -> ProgramResult {
+    let t = read_sleeve_account(wsol, sleeve, WSOL_MINT.as_array(), &TOKEN_PROGRAM)?;
+    core(account::require_native(&t))
 }
 
 /// Checks that nothing has been created at a vault's address. Lamports may
 /// already be there.
 fn require_not_created(vault_acc: &AccountView) -> ProgramResult {
-    require!(vault_acc.owned_by(&Address::new_from_array(SYSTEM_PROGRAM)), VaultError::AccountInUse);
-    require!(vault_acc.is_data_empty(), VaultError::AccountInUse);
-    Ok(())
+    core(account::check_not_created(vault_acc.owner().as_array(), vault_acc.data_len()))
 }
 
 /// The syscalls `vault_core::opening` needs: SHA-256 and the sleeve
@@ -136,7 +134,7 @@ fn verify_opening(program_id: &Address, vault_key: &Key, v: &mut Vault, instruct
 /// move the wallet's or the new vault's funds can share the transaction.
 fn wallet_transaction(program_id: &Address, instructions: &AccountView) -> Result<[u8; 33], ProgramError> {
     use pinocchio::sysvars::instructions::{Instructions, INSTRUCTIONS_ID};
-    require!(instructions.address() == &INSTRUCTIONS_ID, VaultError::WrongProgramAccount);
+    require_key(instructions, INSTRUCTIONS_ID.as_array())?;
     let ixs = Instructions::try_from(instructions)?;
     let current = ixs.load_current_index() as usize;
     require!(current > 0, VaultError::BadPrecompile);
