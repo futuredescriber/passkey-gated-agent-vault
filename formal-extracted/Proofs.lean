@@ -11,3 +11,5 @@ import Proofs.Record
 import Proofs.Window
 import Proofs.BeginSwap
 import Proofs.FinishSwap
+import Proofs.OpenSetup
+import Proofs.Open
