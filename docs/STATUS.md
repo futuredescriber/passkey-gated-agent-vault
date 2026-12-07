@@ -13,6 +13,46 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## One-command reviewer check with measured cost (`main`)
+
+Roadmap step 3. `d707447` extends `scripts/reviewer-demo.mjs`: it rebuilds
+the program with `scripts/solana-verify-build.sh` in the pinned image and
+compares the result with `scripts/expected-build.json` (new: the hashes of
+the last recorded rebuild, keyed by the git ids of `programs/vault`'s
+`Cargo.toml`, `Cargo.lock`, `src` and `core`; `b09a5a4`), runs the three
+LiteSVM rows on that rebuilt binary (`VAULT_SO` in the test harness), the
+kit row, the `formal/` row and `scripts/check-extracted.sh`, checks a
+release manifest offline (fingerprint, program and `verifiedBuild` against
+the rebuild, page files; the kit's `checkPages` is now exported), and lists
+links 1, 3, 5, 11 and the second-machine rebuild as not checked. Each row
+records wall time, what was cached or downloaded, a cold estimate with its
+source, tools and expertise. `8c36c42` recounts the program's Rust by the
+method under [What is built](#what-is-built): **3,296** lines at
+`bf29c20` (1,630 in `src/`, 1,666 in `core/`); the same count gives the
+recorded 3,090 at `ec77c97` and 2,361 at `77d88f8`; the row under What is
+built still cites `ec77c97`.
+
+Recorded on 2026-12-07, x86_64 macOS host (Docker Desktop 29.10.1, Node 26).
+
+| Check | Command | Result |
+|---|---|---|
+| One command, end to end, warm | `node scripts/reviewer-demo.mjs --manifest M --fingerprint F` at `b09a5a4`, `M` from `release-manifest.mjs --local-validator --verified-build` at the same commit | **8 passed**, 0 failed, 0 skipped, 5 not checked, in **2.8 min**: rebuild 6.4 s, equal to `expected-build.json` (`vault.so` 89,840 bytes, SHA-256 `31a8d463...`, `solana-verify` hash `23181edc...`); LiteSVM 3 tests 1.1 s on the rebuilt binary; kit 19 tests 6.5 s; `formal/` 16.2 s; `check-extracted.sh` 2.2 min, 680 theorems; manifest fingerprint, program, `verifiedBuild` and 37 page files passed |
+| Same, first run | same, at `d707447` | 7 passed, rebuild **not checked** (the expected build was then keyed on the whole `programs/vault` tree, which the harness change had changed; fixed in `b09a5a4`); `formal/` 25.2 s (first build), `check-extracted.sh` 2.6 min; 3.3 min in all |
+| Rebuild repeatability | `scripts/solana-verify-build.sh` in every run of this work, at `bf29c20`, `8c36c42`, `d707447` and `b09a5a4` | Byte-identical each time, on this one machine |
+| Refusals | Changed `programHash` in `expected-build.json`; `--fingerprint 00` | Rebuild row **failed** (exit 1); manifest row **failed** on the fingerprint |
+| Cold costs | `npm ci` with an empty cache; `elan toolchain install` into an empty home; `cargo install solana-verify --version 0.6.1 --locked` into an empty Cargo home; `docker manifest inspect -v` of the pinned image | 4 s, 10 MB; 43 s, 648 MB (3.3 GB installed); 5.3 min, 427 crates, 44 MB; 1.27 GB compressed. Image pull and the extracted image's cold build not re-measured (the images were kept); the extracted figure is carried over from `f68e4ad` |
+| Report | The JSON written by `--out` | No absolute paths or host names; not committed |
+| Kit, client, page | `npm test` in `packages/kit` and `packages/vault-client`; `node scripts/page.mjs check` | **147 passed**; **25 passed**; **Passed** |
+
+The baseline table is in
+[VERIFIABLE-SETUP.md](VERIFIABLE-SETUP.md#measure-for-the-loop). Not run:
+the full LiteSVM suite and fuzzer, the Rust host tests, the local
+validator and Playwright suites, `Dockerfile.reproducible`, the command on
+a second machine, on Linux or on arm64, and anything against a network.
+`scripts/expected-build.json` and the comparison against it were made on
+the same machine, so they show repeatability here, not independent
+reproduction.
+
 ## Rust-to-Lean extraction: the ledgers linked to real balances (`main`)
 
 `e67b45c` moves `sweep_sol`'s vault excess into `vault-core`
