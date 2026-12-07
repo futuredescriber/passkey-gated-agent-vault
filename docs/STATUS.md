@@ -13,6 +13,53 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: the account checks (`main`)
+
+`700d999` moves the wrappers' account checks into `vault-core`
+(`programs/vault/core/src/account.rs`): signer and writable flags, program
+accounts, the vault account's owner, tag and derived address, the sleeve
+authority, the deposit address, mint accounts with the Token-2022
+extension allowlist, token accounts parsed from their bytes (associated
+address, holder, mint, state, delegate, close authority) and the
+wrapped-SOL sync. The wrappers keep the account reads, the address
+derivations and the CPIs. Error codes and order are unchanged; the
+associated address of a sleeve or destination token account is now
+derived before its owner check (the derivation cannot fail). `fcbf689`
+proves each check's exact result (`Proofs/Account.lean`) and, per
+instruction, that accepted accounts are the right ones
+(`Proofs/Accounts.lean`, `*_accounts`), and replaces the address
+hypotheses of `begin_swap`, `sweep`, `sweep_stray`, `wrap_sol` and
+`sweep_in` in `Simulation.lean`'s `Exec` by those checks, with `Derived`
+(the model's addresses are the ones derived from the opened account's
+seeds) assumed at the opening and kept by every step. `edcdc7c` documents
+it ([`formal-extracted/README.md`](../formal-extracted/README.md#the-account-checks-accountlean-accountslean)).
+No wrapper was found to be missing a check.
+
+Recorded on 2026-12-07, x86_64 macOS host, at `edcdc7c`.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked`; `cd programs/vault/core && cargo test --locked` | **38 passed** (program) + **4 passed** (`vault-core`), 0 failed |
+| SBF build | `programs/vault/test/build.sh` (cargo-build-sbf 4.5.0) | `vault.so` **89,840 bytes**, 136 more than at `10d9f47` (89,704) |
+| LiteSVM suite and fuzzer | `cd programs/vault/test && npm test` (after `cd test/evil && cargo build-sbf`) | **192 passed**, 0 failed |
+| Compute units | `node test/measure.mjs`, three runs each with the `10d9f47` and the new binary; `measurements.json` not updated | Excluding the 1,500-CU steps of the address searches, which vary with the random keys: `close_to_source`, `record_proposal`, `cancel_proposal`, `approve`, `lock_down`, `exit`, `sweep_sol` **−20**; `sweep_in` +5, `sweep` +9 to +19, `sweep_stray` +2 to +13, `wrap_sol` +15, `wallet_open` +24 to +38, `withdraw` +64, `begin_swap` + `finish_swap` +48 to +68 |
+| Client and kit | `npm test` in `packages/vault-client` and `packages/kit` | **25 passed**; **147 passed** |
+| Approval page | `cd apps/approval-page && node scripts/page.mjs check` | **Passed** (no shared code changed) |
+| Lean 4 formal specification | `cd formal && lake build`, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `formal-extracted/extract.sh --check` | **Generated files match** |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed** (3,668 jobs), 0 placeholders; all **590** theorems in `Proofs` depend only on `[propext, Classical.choice, Quot.sound]`; 383 at `10d9f47` |
+| Mutation checks | In `account.rs`, drop one check, `extract.sh`, `lake build Proofs.Account`, restore | Each **failed** as expected: vault owner (`check_vault_owner` accepts another owner) → `check_vault_owner_eq`; signer (`require_signer` accepts a non-signer) → `require_signer_eq`; sleeve authority (`check_sleeve_key` accepts any address) → `check_sleeve_key_eq`; associated token address (`check_token_address` accepts any address) → `check_token_address_eq`; mint (`check_mint_account` accepts another mint) → `check_mint_account_eq`; extension allowlist (type 24 accepted) → `extension_allowed_eq`; deposit address (`check_setup_key` accepts any address) → `check_setup_key_eq`; delegate (`check_sleeve_fields` accepts a delegate) → `check_sleeve_fields_eq`. After restoring: `extract.sh --check` and `check.sh` passed |
+| One command | `scripts/check-extracted.sh`, on the tree of `edcdc7c` | **Generated files match**; **Build completed** (3,632 jobs); all 590 theorems' axioms as above |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | Working tree **Passed**; `origin/main..HEAD` **Passed** |
+
+Not run: the reviewer demo, the local validator suite, the Playwright E2E
+suite, the long property tests. Not proven: that the wrappers read each
+account and pass what they read to these checks (`Acct`), that the address
+derivations return `Chain`'s functions, `Derived` for the opened account
+(the opening's checks are not yet linked to it), each mint account's owner
+as `Chain.mintOwner` (`begin_swap`), and the rest of the
+[list](../formal-extracted/README.md#everything-still-assumed).
+
 ## Rust-to-Lean extraction: a run of the program as a run of the model (`main`)
 
 Proofs and docs only: no Rust, generated Lean or model definition changed.
