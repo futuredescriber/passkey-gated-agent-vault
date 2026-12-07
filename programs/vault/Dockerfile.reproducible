@@ -61,7 +61,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/rustup-init \
 # Install pinned Agave release (provides cargo-build-sbf) with a checksum-pinned installer script.
 RUN curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/agave-install.sh "https://release.anza.xyz/v${AGAVE_VERSION}/install" \
     && echo "${AGAVE_INSTALL_SHA256}  /tmp/agave-install.sh" | sha256sum -c - \
-    && sh /tmp/agave-install.sh --data-dir "${SOLANA_INSTALL_DIR}" --no-modify-path \
+    && sh /tmp/agave-install.sh "v${AGAVE_VERSION}" --data-dir "${SOLANA_INSTALL_DIR}" --no-modify-path \
     && rm -f /tmp/agave-install.sh \
     && cargo-build-sbf --version
 
