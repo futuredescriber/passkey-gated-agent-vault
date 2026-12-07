@@ -64,7 +64,7 @@ names; details and untested items in [Status](docs/STATUS.md)):
 | Pages: copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed, 53, 1, and 40 of 40, at `a56b9a1` | Virtual passkey + local validator across setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
 | One-command reviewer demo (`node scripts/reviewer-demo.mjs`, live Lean 4) | 5 of 5, at `f742bf5` | Valid open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal, live Lean certificate |
 | Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 20 jobs, 22 public theorems, at `f742bf5` | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
-| Rust-to-Lean extraction (`formal-extracted/extract.sh --check`, `formal-extracted/check.sh`) | Generated files match; 357 theorems, at `f742bf5` | The plain-data rules of all 16 instructions against the model's steps, and the account invariants over a run; 0 placeholders; axioms `[propext, Classical.choice, Quot.sound]` only |
+| Rust-to-Lean extraction (`formal-extracted/extract.sh --check`, `formal-extracted/check.sh`) | Generated files match; 383 theorems, at `9a5d477` | The plain-data rules of all 16 instructions against the model's steps, the account invariants over a run, and a run of the program as a run of the model (under the hypotheses in `formal-extracted/README.md`); 0 placeholders; axioms `[propext, Classical.choice, Quot.sound]` only |
 | Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, at `f742bf5` | Working-tree leak gate also passed |
 
 [Status](docs/STATUS.md) lists everything not yet tested (real phones, real

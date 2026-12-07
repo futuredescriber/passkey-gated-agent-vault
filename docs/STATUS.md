@@ -13,6 +13,52 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Rust-to-Lean extraction: a run of the program as a run of the model (`main`)
+
+Proofs and docs only: no Rust, generated Lean or model definition changed.
+`da01ef8` adds `formal-extracted/Proofs/Simulation.lean`. `Exec` lists each
+instruction's core calls in the wrapper's order with the wrapper facts the
+refinements name; `ProgramStep` adds three hypotheses that joining steps
+needs (the model's `runtimeOK`, the model's `balancesOK` on its own
+ledgers, and `finish_swap` as the instruction while a swap is open);
+`ProgramTrace` is `wallet_open` on a zeroed account followed by any
+sequence of `ProgramStep`s. `program_trace_sim` proves that such a run is a
+run of the model (`Vault.Reach`) with every account linked (counter
+included) and `Reachable`, discharging `SwapClean` by `swap_clean_reach`.
+The `program_*` corollaries state `enrolled_origin`, `exit_target`,
+`payout_to_confirmed_wallet`, `action_counters_unique`,
+`executed_proposals_unique`, `withdrawal_authorized`, `begin_authorized`,
+`swap_authorized`, `final_flags` and `settings_fixed` for the accounts such
+a run reaches. Every instruction maps to exactly one model event; none is
+excluded. No disagreement between the model and the extracted rules was
+found. `9a5d477` documents the theorems and their hypotheses
+([`formal-extracted/README.md`](../formal-extracted/README.md#a-run-of-the-program-and-a-run-of-the-model-simulationlean)).
+
+Recorded on 2026-12-07, x86_64 macOS host, at `9a5d477` (the Lean is that
+of `da01ef8`).
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cd programs/vault && cargo test --release --locked`; `cd programs/vault/core && cargo test --locked` | **38 passed** (program) + **4 passed** (`vault-core`), 0 failed |
+| Lean 4 formal specification | `cd formal && lake build`, `AxiomsCheck.lean` | **Build completed** (20 jobs), sources unchanged; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extraction reproducible (host tools) | `formal-extracted/extract.sh --check` | **Generated files match** |
+| Proofs (host) | `formal-extracted/check.sh` | **Build completed**, 0 placeholders; all **383** theorems in `Proofs` (generated equation lemmas included) depend only on `[propext, Classical.choice, Quot.sound]`; 357 at `f742bf5` |
+| Mutation checks | In `Simulation.lean`, drop one hypothesis, check the file, restore | Each **failed** as expected: `lock_down` without the passkey hypothesis → `exec_sim`, `lock` case (the model's `verify`); `ProgramStep` without `sequence` → `program_step_sim` (the model's sequence condition); `withdraw` without the counter step → `exec_sim`, `withdraw` case (`CounterLinked`). After restoring: `check.sh` passed |
+| One command | `scripts/check-extracted.sh`, on the tree of `9a5d477` | **Generated files match**; **Build completed** (3,628 jobs); all 383 theorems' axioms as above |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | Working tree **Passed**; `origin/main..HEAD` **Passed** |
+
+Not run (nothing outside `formal-extracted` and the docs changed): the SBF
+build, the LiteSVM suite and fuzzer, the client, kit and approval-page
+checks, the reviewer demo, the local validator suite, the Playwright E2E
+suite, the long property tests. No mutation of the Rust was made for this
+change: any change to a core guard fails in that instruction's spec or
+refinement theorem first (the earlier sections' mutation checks). Not
+proven: the wrappers in `programs/vault/src/ix/` (including the call order
+`Exec` lists and the `sequence` hypothesis), SHA-256 and secp256r1, the
+model's ledgers against the accounts (the `funds` hypothesis), and that no
+24-hour period exceeds a window's cap. No concrete `ProgramTrace` is
+constructed in Lean.
+
 ## Rust-to-Lean extraction: review follow-up (`main`)
 
 Follow-up to an outside review of the extraction. One Rust change, with no
