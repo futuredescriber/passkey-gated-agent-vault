@@ -36,7 +36,9 @@ and how to attack it.
   that need only plain data (positions, the payout checks, the rolling
   window, the sleeve index check, and the rules of `withdraw`,
   `cancel_proposal`, `approve`, `lock_down`, `exit`, `close_to_source`,
-  `sweep`, `sweep_sol`, `sweep_stray` and `sweep_in`), with no
+  `sweep`, `sweep_sol`, `sweep_stray` and `sweep_in`, and the account
+  checks in `account.rs`: flags, owners, derived addresses, token accounts
+  and mints), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
   (`../../formal-extracted/`). 568 non-blank/non-comment lines without its tests. The program calls
   them; `cargo test` here runs its tests too.
