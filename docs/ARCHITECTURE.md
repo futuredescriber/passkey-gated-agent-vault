@@ -273,10 +273,11 @@ code: deploy each incompatible version under a new program ID.
   static IC passkey-page canister can have their upgrade authority /
   controllers removed so nobody can change them. Any future change would be a
   new deployment.
-- **Live reproducible build verification.** `programs/vault/Dockerfile.reproducible`
-  and `scripts/{reproducible-build,verify-program-build}.sh` exist and are
-  syntax/dry-run tested, but have not yet been executed end-to-end in Docker or
-  checked for cross-host determinism against a live deployment.
+- **Reproducible build verification against a deployment.** The
+  `solana-verify` build (`scripts/solana-verify-build.sh`) and the second
+  container build (`Dockerfile.reproducible`) run in Docker and agree on one
+  machine; a second machine and `solana-verify verify-from-repo` against a
+  deployed program remain.
 - **Optional token discovery.** Owners or agents could pick starter or
   expandable mints from configurable token directories or paste mints directly,
   with the setup committing to exact mint addresses.

@@ -180,61 +180,121 @@ fee-recipient addresses.
 
 ## Reproducible container build and verification
 
-Deployable builds can be produced inside a pinned Linux/amd64 container using
-`Dockerfile.reproducible` and the repository wrapper scripts:
+There are two container builds. Both build only `Cargo.toml`, `Cargo.lock`
+and `src/` with `cargo-build-sbf -- --locked`, embed no compile-time keys and
+do not strip or post-process the output. Build on Linux/amd64 containers only:
+a macOS host build of the same commit lays out functions in a different order
+and gives a different hash (same length).
 
-- `programs/vault/Dockerfile.reproducible` pins Rust (`1.100.1`), Agave
-  (`4.4.2`), and Solana platform tools (`v1.57`), sets `TZ=UTC`, `LC_ALL=C`,
-  `SOURCE_DATE_EPOCH=0`, and `RUSTFLAGS` path remapping, copies only
-  `Cargo.toml`, `Cargo.lock`, and `src/`, and runs `cargo-build-sbf -- --locked`
-  with no compile-time key arguments or post-processing/stripping.
-- `scripts/reproducible-build.sh` builds that container for `--platform linux/amd64`,
-  extracts the unmodified `vault.so` to
-  `programs/vault/target/reproducible/vault.so`, and writes `build-info.json`
-  with the artifact SHA-256, byte length, and container image digest:
+### Main path: `solana-verify` (Solana verified builds)
 
-  ```bash
-  scripts/reproducible-build.sh
-  ```
+[`solana-verify`](https://github.com/solana-foundation/solana-verifiable-build)
+is the standard tool for checking that a deployed program matches a public
+repository. Install the pinned version and start Docker:
 
-- Record the container spec and digest in a release manifest with
-  `scripts/release-manifest.mjs`:
+```bash
+cargo install solana-verify --version 0.6.1 --locked
+```
 
-  ```bash
-  cp programs/vault/target/reproducible/vault.so programs/vault/target/deploy/vault.so
-  node scripts/release-manifest.mjs \
-    --out manifest.json \
-    --network <GENESIS_HASH> \
-    --program-id <PROGRAM_ID> \
-    --upgrade-authority <AUTHORITY_OR_null> \
-    --origin <PASSKEY_ORIGIN> \
-    --build-container "<BUILD_SPEC>" \
-    --build-image-digest "<IMAGE_DIGEST>"
-  ```
+- `Cargo.toml` has `[workspace.metadata.cli] solana = "4.3.0"`, which makes
+  `solana-verify` 0.6.1 pick
+  `solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd`
+  (cargo-build-sbf 4.3.0, platform-tools v1.57). That is the newest image
+  `solana-verify` knows; there is none for Agave 4.4.x yet.
+- Always pass `--arch v3`. cargo-build-sbf 4.3.0 still defaults to SBPFv0,
+  while the Agave 4.4.2 tools used everywhere else here default to SBPFv3.
+  Without it the build succeeds but gives a different (SBPFv0) program.
+- `test/evil` is a second crate, so pass `--library-name vault`, and
+  `--mount-path programs/vault` to `verify-from-repo`.
 
-- Verify a locally built `.so` (or rebuild from source via `--build`) against a
-  pinned release manifest, and optionally against an on-chain program via
-  `agent-vault verify-release` (or `solana-verify get-program-hash` with
-  `--solana-verify`):
+`scripts/solana-verify-build.sh` does this from a commit: it exports
+`programs/vault` at `--rev` (default `HEAD`) with `git archive` into a fresh
+temporary folder, runs `solana-verify build` with the image pinned by digest,
+and writes `vault.so` and `build-info.json` (revision, tool version, image,
+arch, SHA-256, length, and the `solana-verify` hash) to
+`target/solana-verify/`:
 
-  ```bash
-  scripts/verify-program-build.sh \
-    --manifest manifest.json \
-    --fingerprint <MANIFEST_FINGERPRINT> \
-    --build \
-    --rpc <RPC_URL>
-  ```
+```bash
+scripts/solana-verify-build.sh            # or --rev <COMMIT>, --dry-run
+```
 
-**Current verification status:** `Dockerfile.reproducible`,
-`scripts/reproducible-build.sh`, and `scripts/verify-program-build.sh` have been
-syntax-checked and exercised in `--dry-run` / local-artifact verification modes,
-and `scripts/release-manifest.mjs` `--build-container` / `--build-image-digest`
-handling is covered by unit tests in `packages/kit/test/release.test.mjs`. The
-container build itself has **not** yet been run end-to-end in Docker, compared
-for byte-for-byte determinism across independent hosts, or verified against a
-live devnet/mainnet deployment or `solana-verify`. For a public release, also
-pin the `FROM debian:bookworm-slim` line in `Dockerfile.reproducible` to a
-specific `@sha256:<digest>` recorded on the release build host.
+The same build by hand, from a clean checkout:
+
+```bash
+cd programs/vault
+solana-verify build --library-name vault --arch v3
+solana-verify get-executable-hash target/deploy/vault.so
+```
+
+`solana-verify` hashes program bytes with trailing zero bytes dropped
+(`get-executable-hash`, `get-program-hash`), so its hash differs from the
+plain SHA-256 of `vault.so` that the release manifest's `programHash` holds.
+Both are recorded.
+
+Against a deployment (not run yet; nothing is deployed):
+
+```bash
+solana-verify get-program-hash -u <RPC_URL> <PROGRAM_ID>
+solana-verify verify-from-repo -u <RPC_URL> --program-id <PROGRAM_ID> \
+  --commit-hash <COMMIT> --mount-path programs/vault --library-name vault \
+  --arch v3 https://github.com/<OWNER>/<REPO>
+```
+
+`verify-from-repo` clones the repository, so it needs a URL the verifier can
+read, and after a match it offers to write the build parameters on chain
+(a transaction signed by the upgrade authority). OtterSec's remote verifier
+(`solana-verify remote submit-job`) needs a public repository.
+
+### Second path: `Dockerfile.reproducible`
+
+An independent build with different provenance, kept to cross-check the
+`solana-verify` image:
+
+- `Dockerfile.reproducible` pins `debian:bookworm-slim` by digest, Rust
+  `1.100.1` through a checksum-pinned `rustup-init` 1.29.3, Agave `4.4.2`
+  through a checksum-pinned installer script, and platform-tools `v1.57`; it
+  sets `TZ=UTC`, `LC_ALL=C`, `SOURCE_DATE_EPOCH=0`, and `RUSTFLAGS` path
+  remapping. Not pinned: Debian packages from `apt`, the Agave release the
+  installer downloads, and the platform-tools archive `cargo-build-sbf`
+  downloads. Changing `--agave-version` needs a new `AGAVE_INSTALL_SHA256`.
+- `scripts/reproducible-build.sh` builds it for `--platform linux/amd64` and
+  writes `vault.so` and `build-info.json` (SHA-256, length, image ID) to
+  `target/reproducible/`.
+
+### Release manifest and checks
+
+```bash
+cp programs/vault/target/solana-verify/vault.so programs/vault/target/deploy/vault.so
+node scripts/release-manifest.mjs \
+  --out manifest.json \
+  --network <GENESIS_HASH> \
+  --program-id <PROGRAM_ID> \
+  --upgrade-authority <AUTHORITY_OR_null> \
+  --origin <PASSKEY_ORIGIN> \
+  --verified-build programs/vault/target/solana-verify/build-info.json
+```
+
+`--verified-build` refuses a `build-info.json` from another revision or a
+`vault.so` other than that build's output, and records `verifiedBuild`
+(`tool`, `version`, `image`, `arch`, `mountPath`, `libraryName`,
+`executableHash`). The custom container can still be recorded with
+`--build-container "<BUILD_SPEC>" --build-image-digest "<IMAGE_ID>"`.
+
+`scripts/verify-program-build.sh` rebuilds and compares against a manifest:
+`--solana-verify-build` (at the manifest's revision), `--build` (custom
+container), or `--artifact <FILE>`. With `--rpc` it also runs
+`agent-vault verify-release`, and with `--solana-verify` it compares
+`solana-verify get-program-hash` against the artifact's `solana-verify` hash:
+
+```bash
+scripts/verify-program-build.sh \
+  --manifest manifest.json \
+  --fingerprint <MANIFEST_FINGERPRINT> \
+  --solana-verify-build \
+  --rpc <RPC_URL> --solana-verify
+```
+
+Results, with commits, are in [docs/STATUS.md](../../docs/STATUS.md).
 
 ## Opening directly from a wallet (`wallet_open`, tag 29)
 

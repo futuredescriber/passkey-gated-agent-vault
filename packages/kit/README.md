@@ -172,8 +172,10 @@ node scripts/release-manifest.mjs --local-validator --allow-dirty \
 
 An ordinary release omits `--local-validator` and `--allow-dirty`, requires a
 clean checkout, deployment-matched page pins, and
-`programs/vault/target/deploy/vault.so`, and optionally records
-`--build-container` and `--build-image-digest`. Use `null` for a locked
+`programs/vault/target/deploy/vault.so`, and optionally records a
+`solana-verify` build with `--verified-build <build-info.json>` (see
+[programs/vault/README.md](../../programs/vault/README.md#reproducible-container-build-and-verification))
+or a custom container with `--build-container` and `--build-image-digest`. Use `null` for a locked
 program. Obtain the expected fingerprint from a trusted channel outside the
 invitation.
 

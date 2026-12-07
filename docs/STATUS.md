@@ -13,6 +13,34 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Reproducible build with `solana-verify` (`feat/solana-verify`)
+
+Recorded on 2026-12-06 on branch `feat/solana-verify`, x86_64 macOS host with
+Docker Desktop (server 29.10.1, linux/x86_64). Program source is the same in
+every row (`programs/vault/src` and `Cargo.lock` unchanged since `2368047`).
+`solana-verify` 0.6.1 was installed with `cargo install solana-verify
+--version 0.6.1 --locked`.
+
+| Check | Commit | Command | Result |
+|---|---|---|---|
+| `solana-verify` build, run 1 | `b1c4b84` | `scripts/solana-verify-build.sh` | SHA-256 `ddf9acae5ea9019fad2deb6e31afc0b00a050994f3df2e3558f4b95ce13cb8a5`, 85,792 bytes; `solana-verify` hash `530d85bb1c5da2c829a9fab9b500bc007faa4e99d2edbe627c725e7ad8ada407` |
+| `solana-verify` build, run 2 (fresh `git archive` export) | `b1c4b84` | same | Byte-identical to run 1 |
+| `solana-verify` build without the wrapper, image picked from `Cargo.toml` metadata | `b1c4b84` | `solana-verify build --library-name vault --arch v3` | Same `solana-verify` hash `530d85bb...` |
+| Same, without `--arch v3` | `b1c4b84` | `solana-verify build --library-name vault` | Different program (SBPFv0, ELF flags 0): `solana-verify` hash `719f8c42...`. Shows `--arch v3` is required |
+| Custom container (`Dockerfile.reproducible`: Debian, Rust 1.100.1, Agave 4.4.2 = cargo-build-sbf 4.5.0, platform-tools v1.57) | `b1c4b84` + the installer fix committed as `dec5096` | `scripts/reproducible-build.sh` | Byte-identical to the `solana-verify` build (`ddf9acae...`). First run failed at the Agave installer step (fixed in `dec5096`); the Debian and rustup layers of the passing run were cached from that run |
+| Full release chain in a fresh clone | `dec5096` | `scripts/solana-verify-build.sh`, then `node scripts/release-manifest.mjs --local-validator ... --verified-build ...`, then `scripts/verify-program-build.sh --fingerprint ... --solana-verify-build` and `... --build` | Manifest recorded `verifiedBuild`; both rebuilds **PASS** program hash, length and `solana-verify` hash (`--build` used cached Docker layers) |
+| macOS host build, for comparison | `2368047` | `cargo-build-sbf -- --locked` (Agave 4.4.2 CLI, cargo-build-sbf 4.5.0) in two folders | Identical to each other, but SHA-256 `940f9f0d...`: same length and sections, `.text` functions in a different order. Host builds are not the reference |
+| cargo-build-sbf 4.3.0 vs 4.5.0 on the macOS host | `2368047` | `cargo-build-sbf --arch v3` (4.3.0) vs default (4.5.0) | Identical (`940f9f0d...`); 4.3.0 without `--arch` gives SBPFv0 |
+| Rust host tests (Cargo.toml changed) | `b1c4b84` | `cd programs/vault && cargo test --release --locked` | **38 passed**, 0 failed |
+| Kit unit tests (release code changed) | `b1c4b84` | `npm test --prefix packages/kit` | **147 passed**, 0 failed |
+| Vault client tests, page check | `b1c4b84` | `npm test --prefix packages/vault-client`; `node apps/approval-page/scripts/page.mjs check` | **25 passed**, 0 failed; **Passed** |
+| Leak gate | `b1c4b84` | `scripts/test-leak-gate.sh`; `scripts/leak-gate.sh` | **210 of 210 passed**; **Passed** |
+
+Not run: `solana-verify get-program-hash` and `verify-from-repo` against a
+deployment (nothing is deployed), the OtterSec remote verifier (needs a public
+repository and an on-chain upload), a build on a second, independent machine,
+and an uncached `Dockerfile.reproducible` build from scratch.
+
 ## Direct-wallet-only verification sweep (`main`)
 
 Recorded on 2026-12-07 at commit `a56b9a1` on `main` (following a 4-stage
@@ -92,7 +120,7 @@ runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release`, `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo` |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Not hosted |
 | Lean 4 formal model (`formal/`) | Built and checked locally: 22 public theorems in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and debit bounds |
-| Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5); `Dockerfile.reproducible` and `scripts/{reproducible-build,verify-program-build}.sh` are syntax- and dry-run/local-artifact verified only |
+| Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5). On `feat/solana-verify`, `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see above) |
 | CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
 | Devnet deployment / real-device run | Not started |
 
@@ -109,10 +137,9 @@ correspondence and source-to-binary verification remain unproved.
   Universal Links, real wallet signing screens, and any extra instructions
   specific wallets might append beyond `ComputeBudget`, `Lighthouse`, and
   `SPL Memo v2`.
-- **Live Docker reproducible build:** `programs/vault/Dockerfile.reproducible`,
-  `scripts/reproducible-build.sh`, and `scripts/verify-program-build.sh` have
-  not yet been executed end-to-end in Docker, compared across independent
-  hosts, or checked with `solana-verify` against a live deployment.
+- **Reproducible build across machines and against a deployment:** the
+  `solana-verify` and custom container builds have run on one machine only,
+  and neither has been compared with a deployed program.
 - **Devnet and public RPC providers:** nothing is deployed to devnet;
   `close`, `sweep-stray`, `sweep-in`, `prepare-table`, `close-table`, and
   browser CORS RPC calls have not been tested against public RPC endpoints.
@@ -163,8 +190,8 @@ and what must be trusted. Highlights:
 
 ## Before a devnet test
 
-- Verify `programs/vault/Dockerfile.reproducible` end-to-end in Docker and
-  pin the base image digest (`debian:bookworm-slim@sha256:...`).
+- Rebuild with `scripts/solana-verify-build.sh` on a second machine and
+  compare hashes; deploy only that build's `vault.so`.
 - With owner approval, deploy to devnet under a fresh program ID, host the
   pinned static pages over HTTPS, and run
   [REAL_DEVICE_CHECKLIST.md](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
@@ -183,8 +210,8 @@ At least:
 
 - Independent human security audit of the program, client, kit, pages, and
   deployment/release workflow.
-- End-to-end cross-host reproducible build verification (`Dockerfile.reproducible`
-  + `solana-verify`) before locking the program.
+- Cross-machine `solana-verify` build check, and `verify-from-repo` /
+  `get-program-hash` against the deployed program, before locking it.
 - Real-device passkey and wallet-app signing checks across iOS Safari,
   Android Chrome, and target Solana wallets (Phantom, Solflare, Backpack).
 - `sweep-stray`, `sweep-in`, `close`, and `close-table` verified on devnet
@@ -209,14 +236,17 @@ At least:
 - What further Rust-to-Lean correspondence evidence is required before
   locking.
 - Whether trade proposals should remain public on-chain or be made private.
+- Whether to keep `Dockerfile.reproducible` as a second build next to
+  `solana-verify`, and when to move to a `solana-verify` image for Agave 4.4.x
+  (none exists yet; the 4.3.0 image with `--arch v3` gives the same bytes).
 - How larger-value approvals might be verified outside the browser page.
 - Which wallet apps and versions to target first for Wallet Standard, Android
   MWA, and iOS Safari Universal Links handoff.
 
 ## What is next
 
-1. Run a live Docker build of `programs/vault/Dockerfile.reproducible` and
-   test `scripts/verify-program-build.sh --build`.
+1. Repeat `scripts/solana-verify-build.sh` on a second machine and compare
+   with the hashes above.
 2. With owner approval, run the devnet +
    [real-device checklist](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
    with throwaway keys and test SOL.
