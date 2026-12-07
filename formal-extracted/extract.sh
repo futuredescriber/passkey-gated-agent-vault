@@ -36,6 +36,7 @@ START_FROM=(
   vault_core::sweep::check_stray
   vault_core::sweep::check_stray_account
   vault_core::sweep::check_sweep_in
+  vault_core::sweep::vault_excess
   vault_core::proposal::check_record
   vault_core::proposal::check_terms
   vault_core::proposal::record

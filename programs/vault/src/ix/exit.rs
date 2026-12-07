@@ -172,7 +172,7 @@ pub fn sweep_sol(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
 /// Moves the vault account's lamports above its rent-exempt minimum to `to`.
 fn move_vault_excess(vault_acc: &mut AccountView, to: &mut AccountView) -> ProgramResult {
     let minimum = Rent::get()?.try_minimum_balance(VAULT_LEN)?;
-    let excess = vault_acc.lamports().saturating_sub(minimum);
+    let excess = vault_core::sweep::vault_excess(vault_acc.lamports(), minimum);
     if excess > 0 {
         vault_acc.set_lamports(minimum);
         to.set_lamports(to.lamports().checked_add(excess).ok_or(VaultError::Overflow)?);

@@ -131,6 +131,17 @@ pub fn check_stray_account(
     Ok(plan(mint, program, account.amount, close))
 }
 
+/// `sweep_sol` for sleeve 0, after the sleeve's transfer: the vault
+/// account's lamports above its rent-exempt `minimum`, which move to the
+/// exit destination (none if it holds no more).
+pub fn vault_excess(lamports: u64, minimum: u64) -> u64 {
+    if lamports > minimum {
+        lamports - minimum
+    } else {
+        0
+    }
+}
+
 /// `sweep_in`: the vault is opened.
 pub fn check_sweep_in(v: &Vault) -> Result<(), Error> {
     if v.opened != 1 {
@@ -153,6 +164,13 @@ mod tests {
         assert_eq!(plan(&WSOL_MINT, &TOKEN_PROGRAM, 7, false), Plan { unwrap: false, transfer: 7, close: false });
         assert_eq!(plan(&WSOL_MINT, &[1; 32], 7, true), Plan { unwrap: false, transfer: 7, close: true });
         assert_eq!(plan(&MINT, &TOKEN_PROGRAM, 0, true), Plan { unwrap: false, transfer: 0, close: true });
+    }
+
+    #[test]
+    fn vault_excess_is_saturating_sub() {
+        for (l, m) in [(0, 0), (5, 3), (3, 5), (7, 7), (u64::MAX, 0), (0, u64::MAX)] {
+            assert_eq!(vault_excess(l, m), l.saturating_sub(m));
+        }
     }
 
     #[test]

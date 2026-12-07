@@ -3801,8 +3801,17 @@ def sweep.check_stray_account
     else ok (core.result.Result.Err Error.WrongTokenAccount)
   else ok (core.result.Result.Err Error.WrongTokenAccount)
 
+/-- [vault_core::sweep::vault_excess]:
+    Source: 'core/src/sweep.rs', lines 137:0-143:1
+    Visibility: public -/
+def sweep.vault_excess
+  (lamports : Std.U64) (minimum : Std.U64) : Result Std.U64 := do
+  if lamports > minimum
+  then lamports - minimum
+  else ok 0#u64
+
 /-- [vault_core::sweep::check_sweep_in]:
-    Source: 'core/src/sweep.rs', lines 135:0-140:1
+    Source: 'core/src/sweep.rs', lines 146:0-151:1
     Visibility: public -/
 def sweep.check_sweep_in
   (v : state.Vault) : Result (core.result.Result Unit Error) := do
