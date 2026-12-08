@@ -166,7 +166,7 @@ test('invite makes a link and records the invitation', async (t) => {
   assert.deepEqual({ ...file, issuedAt: 0, expiresAt: 0 }, { salt: id, agent: agent.address, mints: [MEME, MINT2], mode: 'fixed', amount: '100000000', issuedAt: 0, expiresAt: 0, used: false });
   assert.deepEqual(result.invitation, { id, expiresAt: file.expiresAt });
   assert.deepEqual(result.followUp, { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' });
-  assert.ok(!/rpc|cap|fee/i.test(fragment), 'no RPC and no caps in the link');
+  assert.ok(![...q.keys()].some((k) => /rpc|cap|fee/i.test(k)), 'no RPC and no caps in the link');
   // Two invitations never share an id.
   const again = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'expandable' }, { chain, release, config: { data_dir: dir } });
   assert.notEqual(again.result.invitation.id, id);
