@@ -5,8 +5,9 @@
 // phone's browser. The first sign is the one that matters: a phone browser
 // with no WebAuthn at all (Telegram's iOS browser has no PublicKeyCredential).
 // Then Telegram's injected proxy, and user-agent tokens. Leaving uses
-// Safari's `x-safari-https:` scheme on iOS (iOS 17 and later) and an Android `intent:` link with no package (the default browser).
-// An app may refuse either; the page then shows how to leave by hand.
+// Safari's `x-safari-https:` scheme on iOS (iOS 17 and later) and an Android
+// `intent:` link with no package (the default browser), each tried once at
+// load. An app may refuse either; the page then shows how to leave by hand.
 
 /** User-agent markers of chat and social apps' own browsers, with the app's name ('' when unnamed). */
 const APPS = [
@@ -66,6 +67,10 @@ export function browserLink(loc, os) {
 
 /** The words of the "Open in your browser" screen. */
 export function inAppText({ app, os }) {
+  // Off a phone (a computer browser without WebAuthn) there is no app and no phone browser to name.
+  if (os === 'other' && !app) {
+    return { why: "Passkeys don't work in this browser.", go: null, hint: 'Copy the link and open it in a browser that has passkeys.', note: '' };
+  }
   const where = app ? `${app}'s` : "this app's";
   const browser = os === 'ios' ? 'Safari' : 'browser';
   const dots = os === 'android' ? '⋮' : '⋯';
@@ -73,12 +78,14 @@ export function inAppText({ app, os }) {
   // Telegram on iOS can open every link in Safari from now on. An unnamed iOS app browser is most
   // likely Telegram's (its user agent says only Safari), so it gets the same path, said as an "if".
   const path = 'Telegram → Settings → Data and Storage → Open Links In → Safari.';
-  const setting = os !== 'ios' ? '' : app === 'Telegram' ? `To open links in Safari from now on: ${path}` : app ? '' : `In Telegram, to open links in Safari from now on: ${path}`;
+  const setting = app === 'Telegram' ? `To open links in Safari from now on: ${path}` : app ? '' : `In Telegram, to open links in Safari from now on: ${path}`;
+  // On Android the automatic attempt can leave an error page in the app's browser; Back returns here.
+  const note = os === 'ios' ? setting : 'If you see an error page, go back and tap Open in browser.';
   return {
     why: `Passkeys don't work inside ${where} browser.`,
     go: os === 'ios' ? 'Open in Safari' : os === 'android' ? 'Open in browser' : null,
     hint: menu,
-    setting,
+    note,
   };
 }
 

@@ -107,23 +107,27 @@ test('the link is built from the location given, nothing else', () => {
 test('the screen names the app (when known) and the browser, and the way through the menu', () => {
   assert.deepEqual(inAppText({ app: 'Telegram', os: 'ios' }), {
     why: "Passkeys don't work inside Telegram's browser.", go: 'Open in Safari', hint: 'Or tap ⋯ and choose Open in Safari.',
-    setting: 'To open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.',
+    note: 'To open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.',
   });
   assert.deepEqual(inAppText({ app: 'Telegram', os: 'android' }), {
-    why: "Passkeys don't work inside Telegram's browser.", go: 'Open in browser', hint: 'Or tap ⋮ and choose Open in browser.', setting: '',
+    why: "Passkeys don't work inside Telegram's browser.", go: 'Open in browser', hint: 'Or tap ⋮ and choose Open in browser.', note: 'If you see an error page, go back and tap Open in browser.',
   });
   assert.deepEqual(inAppText({ app: '', os: 'ios' }), {
     why: "Passkeys don't work inside this app's browser.", go: 'Open in Safari', hint: "Or open this app's menu (⋯) and choose Open in Safari.",
-    setting: 'In Telegram, to open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.',
+    note: 'In Telegram, to open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.',
   });
-  assert.equal(inAppText({ app: 'Instagram', os: 'ios' }).setting, '', "no path we have not seen for another app");
+  assert.equal(inAppText({ app: 'Instagram', os: 'ios' }).note, '', "no path we have not seen for another app");
   assert.deepEqual(inAppText({ app: 'Instagram', os: 'android' }), {
-    why: "Passkeys don't work inside Instagram's browser.", go: 'Open in browser', hint: "Or open this app's menu (⋮) and choose Open in browser.", setting: '',
+    why: "Passkeys don't work inside Instagram's browser.", go: 'Open in browser', hint: "Or open this app's menu (⋮) and choose Open in browser.", note: 'If you see an error page, go back and tap Open in browser.',
   });
   assert.deepEqual(inAppText({ app: '', os: 'android' }), {
-    why: "Passkeys don't work inside this app's browser.", go: 'Open in browser', hint: "Or open this app's menu (⋮) and choose Open in browser.", setting: '',
+    why: "Passkeys don't work inside this app's browser.", go: 'Open in browser', hint: "Or open this app's menu (⋮) and choose Open in browser.", note: 'If you see an error page, go back and tap Open in browser.',
   });
   assert.equal(inAppText({ app: 'Discord', os: 'other' }).go, null);
+  // Off a phone, with no app known: "this browser", no button, no app menu.
+  assert.deepEqual(inAppText({ app: '', os: 'other' }), {
+    why: "Passkeys don't work in this browser.", go: null, hint: 'Copy the link and open it in a browser that has passkeys.', note: '',
+  });
 });
 
 test('a refused passkey shows the screen only in an in-app browser, or where there is no WebAuthn', () => {

@@ -264,7 +264,7 @@ body[data-state="done"] #status { font-size: 1.05rem; font-weight: 600; padding:
 body[data-state="done"] #status::after { top: calc(1rem + 12px); }
 /* Once an action is over, its button and typed step have nothing left to do. */
 body:is([data-state="done"], [data-state="not-done"], [data-state="unknown"], [data-state="sweeping"], [data-state="swept"]) :is(#go, #step2, #choose) { display: none; }
-#status:empty, #open-msg:empty, #restore-msg:empty, #inapp-copied:empty, #inapp-setting:empty, #endpoint-msg:empty, #wo-message:empty { display: none; }
+#status:empty, #open-msg:empty, #restore-msg:empty, #inapp-copied:empty, #inapp-note:empty, #endpoint-msg:empty, #wo-message:empty { display: none; }
 #status, #open-msg { margin: .75rem 0; }
 #open-msg, body:is([data-state="not-done"], [data-state="unknown"], [data-state="retry"], [data-state="ready"]) #status:not(:empty) {
   padding: .75rem 1rem;

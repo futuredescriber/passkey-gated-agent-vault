@@ -59,28 +59,42 @@ const inAppHere = () => inAppBrowser(navigator.userAgent, {
   telegram: Boolean(window.TelegramWebviewProxy || window.TelegramWebview),
   touchPoints: navigator.maxTouchPoints,
 });
-// The tab's name marks when this page last tried to leave (a time only; never the link). It outlives a
-// reload of the same page, as when an Android fallback reopens it here, so that cannot loop.
+// The tab's name marks when this page made its automatic attempt (a time only; never the link), so
+// that a reload of the same page in this tab does not try again: on iOS, an app reopening it here
+// instead of in Safari; on Android, Back from the app's error page for the intent link. On iOS the
+// screen clears it (from there every attempt is the owner's tap). On Android it is still needed while
+// Back can return here, so it stays, and is ignored after ten minutes.
 const TRIED = 'agent-vault-left:';
 
 /**
- * In a chat app's own browser, where passkeys do not work: before any screen
- * renders, one attempt to reopen this same page (built from `location` only)
- * in the phone's browser, then, 1.5 s later if the page is still here, the
- * "Open in your browser" screen. Nothing else renders and nothing is kept.
- * The attempt is not repeated within a minute in this tab (see TRIED).
+ * In a chat app's own browser, where passkeys do not work: nothing of the
+ * flow renders, and one automatic attempt reopens this same page (built from
+ * `location` only) in the phone's browser, unless this tab already made it
+ * (see TRIED).
+ * - iOS: the attempt first (`replace`; a refused `x-safari-https:` leaves the
+ *   page as it is), then, 1.5 s later if the page is still here, the
+ *   "Open in your browser" screen.
+ * - Android: the screen first, then the attempt as a new history entry
+ *   (`assign`), so that if the app's browser shows an error page for the
+ *   `intent:` link, Back returns to the screen.
  * Returns true when the page should go no further.
  */
 export function leaveInAppBrowser() {
   const here = inAppHere();
   if (!here) return false;
   const link = browserLink(location, here.os);
-  const recent = window.name.startsWith(TRIED) && Date.now() - Number(window.name.slice(TRIED.length)) < 60_000;
-  window.name = `${TRIED}${Date.now()}`;
+  const recent = window.name.startsWith(TRIED) && Date.now() - Number(window.name.slice(TRIED.length)) < 600_000;
   if (!link || recent) {
     showInApp(here);
     return true;
   }
+  if (here.os === 'android') {
+    showInApp(here);
+    window.name = `${TRIED}${Date.now()}`;
+    location.assign(link);
+    return true;
+  }
+  window.name = `${TRIED}${Date.now()}`;
   setState('inapp-leaving');
   location.replace(link);
   setTimeout(() => showInApp(here), 1500);
@@ -94,7 +108,7 @@ export function showInApp(here = inAppHere() ?? { app: '', os: phoneOs(navigator
   show('inapp');
   $('inapp-why').textContent = t.why;
   $('inapp-hint').textContent = t.hint;
-  $('inapp-setting').textContent = t.setting;
+  $('inapp-note').textContent = t.note;
   $('inapp-copied').textContent = '';
   // A plain link to the same attempt: a tap on a link is what an app is likeliest to let through.
   const go = $('inapp-go');
@@ -107,9 +121,10 @@ export function showInApp(here = inAppHere() ?? { app: '', os: phoneOs(navigator
       await navigator.clipboard.writeText(location.href);
       $('inapp-copied').textContent = 'Copied.';
     } catch {
-      $('inapp-copied').textContent = "This app doesn't allow copying here. Use its menu instead.";
+      $('inapp-copied').textContent = "Copying isn't allowed here. Use the app's menu, or copy the address by hand.";
     }
   };
+  if (here.os === 'ios' && window.name.startsWith(TRIED)) window.name = '';
   setState('inapp');
 }
 
@@ -515,10 +530,16 @@ export async function runAction({ rpc, fee }, spec) {
   $('confirm').addEventListener('input', update);
   // Re-read while the screen is open (every minute, and whenever it comes back into view), so a
   // change on Solana, such as another tab's approval, shows before the tap rather than after it.
+  // Once the "Open in your browser" screen shows, this screen reads nothing more.
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    clearInterval(timer);
+  };
   function again() {
-    if (!busy) refresh().catch((e) => {
+    if (!busy && !stopped) refresh().catch((e) => {
       clearInterval(timer);
-      fail(e, rpc.url);
+      if (!stopped) fail(e, rpc.url);
     });
   }
   const timer = setInterval(again, REFRESH_MS);
@@ -528,7 +549,7 @@ export async function runAction({ rpc, fee }, spec) {
 
   $('go').addEventListener('click', () => {
     if (!ready()) return;
-    if (inAppStop()) return clearInterval(timer);
+    if (inAppStop()) return stop();
     acted = ++started;
     setBusy(true);
     const p = prepared;
@@ -547,7 +568,7 @@ export async function runAction({ rpc, fee }, spec) {
     try {
       cred = await asking;
     } catch (e) {
-      if (inAppStop(e)) return clearInterval(timer);
+      if (inAppStop(e)) return stop();
       status('You cancelled, or the passkey timed out. Nothing was sent.');
       setState('ready');
       return setBusy(false);

@@ -304,19 +304,31 @@ passkeys do not work. Both pages, on every link, first look for one: a phone
 browser with no WebAuthn at all (`PublicKeyCredential` missing, as in
 Telegram's iOS browser), Telegram's injected proxy (`TelegramWebviewProxy`),
 or the user-agent markers of Telegram, Facebook, Instagram, LINE, WeChat,
-Snapchat, LinkedIn, X, Discord and Android's WebView (`; wv)`). If so, before
-anything renders, they try once to reopen the same address, fragment
-included, in the phone's browser: `x-safari-https://…` on iOS (iOS 17 and
-later) and an Android
+Snapchat, LinkedIn, X, Discord and Android's WebView (`; wv)`). If so,
+nothing of the flow renders. On iOS the page tries once to reopen the same
+address, fragment included, in Safari (`x-safari-https://…`, iOS 17 and
+later), and 1.5 s later, if it is still there, shows `Open in your browser`.
+On Android it shows that screen first, then tries once with an
 `intent://…#Intent;scheme=https;S.browser_fallback_url=…;end` link with no
-package (the default browser). This is best effort: an app may refuse both,
-and no web API promises either. 1.5 s later, if the page is still there, it
-shows `Open in your browser` (naming the app when known), with a link making
-the same attempt, `Copy link`, and the app's own menu. On iOS, in Telegram or
-an unnamed app, it also gives Telegram's setting for good: Telegram →
-Settings → Data and Storage → Open Links In → Safari. It also appears instead
-of an error if a passkey call finds no WebAuthn. Safari's in-app view and
-Chrome Custom Tabs, where passkeys work, are not flagged.
+package (the default browser), as a new history entry: if the app's browser
+shows an error page for it, Back returns to the screen, whose button tries
+again, and the page does not try by itself a second time (the tab's name
+holds the time of the attempt for ten minutes). The screen names the
+app when known and has `Copy link`, the app's own menu, and on iOS (in
+Telegram or an unnamed app) Telegram's setting for good: Telegram → Settings
+→ Data and Storage → Open Links In → Safari. It also appears instead of an
+error if a passkey call finds no WebAuthn (on a computer it says "this
+browser"). Safari's in-app view and Chrome Custom Tabs, where passkeys work,
+are not flagged. This is best effort, with known limits:
+
+- An app may refuse both links, and no web API promises either.
+- The guard against repeating the attempt lives in the tab's name, so a
+  new tab that is itself flagged (for example a page served over plain
+  `http://` from a LAN address, where browsers hide WebAuthn) tries once more.
+- `x-safari-https:` always opens Safari. If Safari is not the phone's default
+  browser, Phantom may return the owner to the default one, where the page
+  shows its existing screen for that ("Open the agent's link again in the
+  browser you started in.").
 
 The page builds the setup itself: the link's agent, mints, mode and salt, the
 new passkey, a new refund key (WebCrypto Ed25519), and the release defaults
