@@ -65,11 +65,11 @@ names; details and untested items in [Status](docs/STATUS.md)):
 | Pages: copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed, 53, 1, and 40 of 40, at `a56b9a1` | Virtual passkey + local validator across setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
 | One-command reviewer check (`node scripts/reviewer-demo.mjs`) | 8 passed, 5 links not checked, in 2.8 min warm, at `b09a5a4` | Verified rebuild against the recorded hashes, open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal on the rebuilt binary, live Lean certificate, Rust-to-Lean proofs, manifest offline |
 | Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 20 jobs, 22 public theorems, at `f742bf5` | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
-| Rust-to-Lean extraction (`formal-extracted/extract.sh --check`, `formal-extracted/check.sh`) | Generated files match; 383 theorems, at `9a5d477` | The plain-data rules of all 16 instructions against the model's steps, the account invariants over a run, and a run of the program as a run of the model (under the hypotheses in `formal-extracted/README.md`); 0 placeholders; axioms `[propext, Classical.choice, Quot.sound]` only |
+| Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 20 certified claims, 719 theorems, at `7dea2a0` | Plain-data rules and account-check decisions of all 16 instructions, whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour rolling window cap (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
 | Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, at `f742bf5` | Working-tree leak gate also passed |
 
-[Status](docs/STATUS.md) lists everything not yet tested (real phones, real
-wallet apps, devnet, public RPCs, live Docker build, and mainnet-fork routes).
+[Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
+locked authorities, second-machine rebuilds, Android, and real swap routers).
 
 A machine-checked Lean 4.36.0 specification models the direct-wallet vault
 program, certifying **22 public theorems** in `Blueprint.certified` covering

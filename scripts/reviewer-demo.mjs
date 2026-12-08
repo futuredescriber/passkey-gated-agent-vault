@@ -267,14 +267,35 @@ function readFormalMetadata() {
   // Counted from the proof itself: one `field := proof` line per certified claim.
   const blueprint = fs.readFileSync(path.join(ROOT, 'formal/Blueprint.lean'), 'utf8');
   const certified = /^theorem certified : Claims where\n((?:[ \t]+\w+ := .+\n)+)/m.exec(blueprint);
-  const publicTheoremCount = certified ? certified[1].trimEnd().split('\n').length : null;
+  const certifiedNames = certified ? certified[1].trimEnd().split('\n').map((l) => l.trim().split(' := ')[0]) : [];
+  const publicTheoremCount = certified ? certifiedNames.length : null;
   const readmeTheoremCount = countMatch ? Number(countMatch[1]) : null;
+  const missingClaims = CLAIMS.filter((c) => c.modelTheorem && !certifiedNames.includes(c.modelTheorem.split('.').pop())).map((c) => c.modelTheorem);
   return {
     theorem: 'Blueprint.certified',
     sourceCorrespondenceRevision: revMatch ? revMatch[1] : null,
     publicTheoremCount,
     readmeTheoremCount,
-    countsAgree: publicTheoremCount !== null && publicTheoremCount === readmeTheoremCount,
+    countsAgree: publicTheoremCount !== null && publicTheoremCount === readmeTheoremCount && missingClaims.length === 0,
+    missingClaims,
+  };
+}
+
+function readExtractedMetadata() {
+  const readme = fs.readFileSync(path.join(ROOT, 'formal-extracted/README.md'), 'utf8');
+  const countMatch = /\((\d+) certified claims\)/.exec(readme);
+  const blueprint = fs.readFileSync(path.join(ROOT, 'formal-extracted/Proofs/Blueprint.lean'), 'utf8');
+  const certified = /^theorem certified : Claims where\n((?:[ \t]+\w+ := .+\n)+)/m.exec(blueprint);
+  const certifiedNames = certified ? certified[1].trimEnd().split('\n').map((l) => l.trim().split(' := ')[0]) : [];
+  const claimCount = certified ? certifiedNames.length : null;
+  const readmeClaimCount = countMatch ? Number(countMatch[1]) : null;
+  const missingClaims = CLAIMS.filter((c) => c.extractedTheorem && !certifiedNames.includes(c.extractedTheorem.split('.').pop())).map((c) => c.extractedTheorem);
+  return {
+    theorem: 'Proofs.Blueprint.certified',
+    claimCount,
+    readmeClaimCount,
+    countsAgree: claimCount !== null && claimCount === readmeClaimCount && missingClaims.length === 0,
+    missingClaims,
   };
 }
 
@@ -316,8 +337,9 @@ function leanRow(skip) {
 }
 
 function extractedRow(skip) {
+  const meta = readExtractedMetadata();
   const base = {
-    id: 'rust-to-lean', link: [9], title: 'Rust rules to Lean model',
+    id: 'rust-to-lean', link: [9], title: 'Rust rules to Lean model', theorem: meta,
     commands: ['scripts/check-extracted.sh'],
     cost: {
       tools: ['Docker (x86_64 host, or emulation)'],
@@ -325,7 +347,8 @@ function extractedRow(skip) {
       coldEstimate: COLD.extracted,
     },
   };
-  if (skip) return { ...base, status: 'skipped', durationMs: 0, observed: 'Skipped (--skip-extracted).' };
+  if (!meta.countsAgree) return { ...base, status: 'failed', durationMs: 0, observed: `formal-extracted/Proofs/Blueprint.lean certifies ${meta.claimCount ?? 'an unreadable number of'} claims, formal-extracted/README.md says ${meta.readmeClaimCount ?? 'nothing'}, missing CLAIMS entries: ${meta.missingClaims.join(', ') || 'none'}.` };
+  if (skip) return { ...base, status: 'skipped', durationMs: 0, observed: 'Skipped (--skip-extracted). Claim count read from formal-extracted/Proofs/Blueprint.lean and matched against formal-extracted/README.md.' };
   if (!dockerReady()) return { ...base, status: 'skipped', durationMs: 0, observed: 'Skipped: needs a running Docker daemon.' };
   const image = dockerImage(EXTRACTED_IMAGE);
   const start = Date.now();
@@ -507,14 +530,14 @@ const CLAIMS = [
     modelTheorem: 'Blueprint.Claims.action_counters_unique',
     extractedTheorem: 'Proofs.Blueprint.Claims.program_action_counters_unique',
     litesvmTest: 'programs/vault/test/webauthn.test.mjs',
-    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside'],
+    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside', 'RouteSpec', 'Op'],
   },
   {
     claim: 'No proposal sequence number is executed twice along any run.',
     modelTheorem: 'Blueprint.Claims.executed_proposals_unique',
     extractedTheorem: 'Proofs.Blueprint.Claims.program_executed_proposals_unique',
     litesvmTest: 'programs/vault/test/swap.test.mjs',
-    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside'],
+    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside', 'RouteSpec', 'Op'],
   },
   {
     claim: 'Total spending accepted by the rolling window in any 24-hour interval never exceeds the configured cap.',
@@ -528,14 +551,14 @@ const CLAIMS = [
     modelTheorem: null,
     extractedTheorem: 'Proofs.Blueprint.Claims.opening_transaction_allowed',
     litesvmTest: 'programs/vault/test/wallet-opening.test.mjs',
-    assumptions: [],
+    assumptions: ['instructions-sysvar decoding (ix/open.rs::wallet_transaction)', 'ids.length <= 65536', 'program not in [ComputeBudget, Lighthouse, Memo, Secp256r1]'],
   },
   {
     claim: 'The whole-run extracted trace relation (ProgramTrace with Keys) is inhabited by a concrete wallet_open run.',
     modelTheorem: 'Blueprint.Claims.positive_reachability',
     extractedTheorem: 'Proofs.Blueprint.Claims.program_trace_inhabited',
     litesvmTest: 'programs/vault/test/wallet-opening.test.mjs',
-    assumptions: ['Keys', 'Derived', 'OpeningWrapper', 'ProgramTrace', 'VaultLinked'],
+    assumptions: [],
   },
 ];
 

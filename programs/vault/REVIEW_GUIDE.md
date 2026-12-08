@@ -341,8 +341,8 @@ Use the first. If an agent's provider refuses it as a possible security risk,
 use the second.
 
 > You are reviewing a Solana program meant to be locked (no upgrade authority)
-> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 2,254 lines).
-> Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/`.
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,296 lines).
+> Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/` (note that `formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` document which pure rules in `core/src/` are already machine-checked in Lean, so focus especially on the unproven `src/` wrappers, CPIs, `webauthn.rs`, `passkey.rs`, and `unsafe` byte casts).
 > Your goal is to find any way to move funds anywhere other than the enrolled
 > funding wallet or the input of an approved swap; to open, approve, or execute
 > anything without the owner's passkey; to make an approval do something
@@ -359,10 +359,10 @@ use the second.
 > run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, 2,254 lines), before we lock it (remove
+> `programs/vault/` (Rust, Pinocchio, 3,296 lines), before we lock it (remove
 > its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven
 > guarantees it must uphold (destinations, approval, swap bounds, no reuse,
-> caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/`. For
+> caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/` (`formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` show what is already checked in Lean for `core/src/`, so pay special attention to the unproven `src/` wrappers, CPIs, `webauthn.rs`, `passkey.rs`, and `unsafe` casts). For
 > each guarantee, check that the code upholds it in every case: every
 > instruction, every account it may be given (including accounts that look
 > valid but are not the expected ones), every order of instructions within a

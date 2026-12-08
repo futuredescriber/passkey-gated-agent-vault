@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-07. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-08. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -72,12 +72,14 @@ Recorded on 2026-12-08, x86_64 macOS host (working tree on top of `8ae5d2c`).
 | Lean 4 formal specification | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` | **Build completed** (20 jobs); scan found nothing; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
 | Extracted proofs (host) | `formal-extracted/check.sh` | **Build completed** (3,672 jobs); scan found nothing; `'Proofs.Blueprint.certified'` and all **719** theorems in `Proofs` depend only on `[propext, Classical.choice, Quot.sound]` |
 | One command (pinned container) | `scripts/check-extracted.sh` (`--network none`) | **Passed** (2m55s): `Generated files match.`, build completed (3,636 jobs), `'Proofs.Blueprint.certified'` and all **719** theorems depend only on `[propext, Classical.choice, Quot.sound]` |
+| Reviewer demo | `node scripts/reviewer-demo.mjs --skip-rebuild` | **6 passed**, 0 failed, 2 skipped, 6 not checked, in **4.1 min** (LiteSVM 3 tests, kit 19 tests, `formal/` 22 public theorems, `scripts/check-extracted.sh` 20 certified claims / 719 theorems, and both Blueprint ↔ README ↔ `CLAIMS` self-checks) |
 | Linter suppressions | `rg -n 'set_option' formal/ formal-extracted/Proofs/ formal-extracted/AxiomsCheck.lean` | **0 matches** |
 | Expected-build inputs | `node scripts/reviewer-demo.mjs --check-build-inputs` | **Passed** (`programs/vault` build inputs unchanged) |
 | Leak gate | `scripts/leak-gate.sh` (with private pattern file) | **Passed** |
 
-Not run: Rust/LiteSVM/fuzzer, kit/client/page/Hermes suites, and reviewer demo
-(none of those areas changed).
+Not run: verified rebuild (`--skip-rebuild`), full LiteSVM/fuzzer, Rust host
+tests, and local validator / Playwright / IC replica suites (no Rust, kit,
+page, or canister code changed).
 
 ## Phone owner flow on a phone (`phone-run-1`)
 
@@ -421,7 +423,7 @@ the local validator and Playwright suites, and the kit and client tests
 (not touched). Not proven: that the other programs behave as the named
 specifications say, no permanent-delegate debit, the backing invariant
 `wrap_unsynced` takes, and the rest of the
-[list](../formal-extracted/README.md#everything-still-assumed).
+[list](../formal-extracted/README.md#trust-boundary-and-assumptions).
 
 ## One-command reviewer check with measured cost (`main`)
 
@@ -514,7 +516,7 @@ model's balance conditions at the payout accounts (`Outside`), the ledgers
 after `wallet_open` (`linked`), `Derived` (the opening's checks do not
 determine the treasury and wrapped-SOL accounts), the model's
 `runtimeOK` (undefined in the model), and the rest of the
-[list](../formal-extracted/README.md#everything-still-assumed).
+[list](../formal-extracted/README.md#trust-boundary-and-assumptions).
 
 ## Rust-to-Lean extraction: the account checks (`main`)
 
@@ -561,7 +563,7 @@ account and pass what they read to these checks (`Acct`), that the address
 derivations return `Chain`'s functions, `Derived` for the opened account
 (the opening's checks are not yet linked to it), each mint account's owner
 as `Chain.mintOwner` (`begin_swap`), and the rest of the
-[list](../formal-extracted/README.md#everything-still-assumed).
+[list](../formal-extracted/README.md#trust-boundary-and-assumptions).
 
 ## Rust-to-Lean extraction: a run of the program as a run of the model (`main`)
 
@@ -716,7 +718,7 @@ refined at a time), and that no 24-hour period exceeds a window's cap.
 
 Roadmap step 4, done in this sense: each of the 16 instructions' plain-data
 rules is extracted and proven, with the listed assumptions
-([`formal-extracted/README.md`](../formal-extracted/README.md#everything-still-assumed)).
+([`formal-extracted/README.md`](../formal-extracted/README.md#trust-boundary-and-assumptions)).
 The wrappers' account handling, transfers and CPIs, the syscalls (SHA-256,
 secp256r1, address derivation), the passkey check and the cast from account
 bytes stay assumed, as does that the other instructions keep the account
