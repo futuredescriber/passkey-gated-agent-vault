@@ -89,15 +89,19 @@ the sentence) turns. System fonts only, light and dark from the phone's
 setting, no images. Light washes from stone to sand, with walnut ink, lapis
 buttons and accents, and the welcome lines and `Details` on a tinted panel;
 dark is espresso with light lapis. Every page uses the same `style.css`, including the
-kit's own screens (`#do=enrol`, `#do=wallet-open`, the fee-key box), which the
-phone flow never links to.
+computer kit's own screens, which the phone flow never links to: the setup
+start screen (a heading, a line, and one row per action), `#do=enrol`,
+`#do=wallet-open`, the endpoint question and `#do=check`. Each has a heading,
+at most one short line, its fields, and the rest under `Details`.
 
 - Step 1 of the phone flow starts with a short welcome (three lines) above the
   step's sentence and button; it adds no tap.
 - A small row at the top of the card names this page's host. On the approval
   page and the overview it says whether one of the vault's passkeys (read from
-  Solana) was made on this page address, or warns that it was not; on the
-  setup page it only names the address. Its `How you're protected` screen
+  Solana) was made on this page address, or warns that it was not, and so
+  does the setup page's `#do=check`; elsewhere on the setup page it only
+  names the address (`the address your agent sent`, or on the kit's screens
+  `the address your kit links to`). Its `How you're protected` screen
   says what the passkey and the agent check, and that the address bar is the
   owner's one check: a copy of the page can print the same row.
 - A result is one short sentence on the card; every word of it (`Done —
@@ -109,17 +113,20 @@ phone flow never links to.
   the wordmark and the button, so it may sit at a different height from step
   to step; opening `Details` does not move it (the tap fixes its top, and
   `Details` grows downward). The step's main button (`#open-go`, `#go`,
-  `#sweep`, `#inapp-go`) is pinned at the bottom, above the home bar, and the content
+  `#sweep`, `#inapp-go`, and on the kit's screens `#enrol-go`, then
+  `#enrol-copy`; `#wo-review-btn`, then `#wo-sign`, then `#wo-copy`;
+  `#endpoint-go`) is pinned at the bottom, above the home bar, and the content
   scrolls above it; it is never hidden. On a lock-down or exit screen it
   stays full width right under the typed word, so an on-screen keyboard
   never covers it; other fields have their own button beside them. Waiting
-  and result screens have no pinned button. Other buttons (including the
-  kit's own screens) stay inline; wider screens, and browsers without
-  `:has()`, keep the card and the button in it.
+  and result screens have no pinned button. Other buttons stay inline; wider
+  screens, and browsers without `:has()`, keep the card and the button in
+  it.
 
 Phone-size screenshots of every owner screen, light and dark (375 by 812,
-scale 3), on a local validator; not a test of behaviour, and skipped without
-`SCREENS_DIR`:
+scale 3), and the kit's screens and the extension path of `#do=open` also in
+a computer's window (`d-` shots, 1280 wide), on a local validator; not a
+test of behaviour, and skipped without `SCREENS_DIR`:
 
 ```bash
 SCREENS_DIR=<directory outside the repository> test/e2e/run.sh test/phone/screens.test.mjs
@@ -333,6 +340,9 @@ are not flagged. This is best effort, with known limits:
   and Brave, which says it is Safari, is sent to Safari. There, and on
   Android, a return to another browser shows "Open the agent's link again in
   the browser you started in."
+- If Safari is in Private Browsing, a link opened from a chat app lands in a
+  private tab, whose storage is separate, so the setup cannot continue there:
+  use a normal tab.
 
 The page builds the setup itself: the link's agent, mints, mode and salt, the
 new passkey, a new refund key (WebCrypto Ed25519), and the release defaults

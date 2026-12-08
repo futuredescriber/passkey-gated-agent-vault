@@ -24,6 +24,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const DIR = process.env.SCREENS_DIR;
+const DESK = { width: 1280, height: 800 };
 const EXTRA_CSS = process.env.SCREENS_CSS
   ? process.env.SCREENS_CSS.split(',').map((n) => fs.readFileSync(new URL(`./${path.basename(n)}.css`, import.meta.url), 'utf8')).join('\n')
   : null;
@@ -46,8 +47,9 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
   const rpcOrigin = new URL(RPC).origin;
 
   /** A phone: 375 x 812 at 3x, touch, a virtual authenticator, and gates that hold an answer open. */
-  async function phone(userAgent = undefined) {
-    const context = await E.browser.newContext({ userAgent, viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ, bypassCSP: Boolean(EXTRA_CSS) });
+  async function phone(userAgent = undefined, { desktop = false } = {}) {
+    const size = desktop ? { viewport: DESK, deviceScaleFactor: 1 } : { viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+    const context = await E.browser.newContext({ userAgent, ...size, timezoneId: process.env.TZ, bypassCSP: Boolean(EXTRA_CSS) });
     if (EXTRA_CSS) {
       await context.addInitScript((css) => {
         document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: css })));
@@ -98,6 +100,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
   const shots = [];
   async function shot(page, name) {
     if (only && !only.test(name)) return;
+    if (name.startsWith('d-')) return deskShot(page, name);
     await page.evaluate(() => document.activeElement?.blur?.());
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
@@ -109,6 +112,17 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
       const file = path.join(DIR, `${name}-${scheme}.png`);
       await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
       if (height > 812) await page.setViewportSize({ width: 375, height: 812 });
+      shots.push(file);
+    }
+    await page.emulateMedia({ colorScheme: null, reducedMotion: null });
+  }
+  /** A computer's browser window (`d-` shots): the whole page at 1280 CSS pixels wide. */
+  async function deskShot(page, name) {
+    await page.evaluate(() => document.activeElement?.blur?.());
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      const file = path.join(DIR, `${name}-${scheme}.png`);
+      await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
       shots.push(file);
     }
     await page.emulateMedia({ colorScheme: null, reducedMotion: null });
@@ -234,6 +248,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     A.gates.send = null;
     await waitState(page, ['open-done'], 90_000);
     await shot(page, '06-vault-open');
+    const checkHash = new URL(await page.locator('#open-check').getAttribute('href'), page.url()).hash; // for the kit's check screen
     await openFold(page, '#open-details');
     await page.click('#open-save-key');
     await shot(page, '06b-vault-open-details-refund-key');
@@ -358,12 +373,62 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await E.open(P.page, link(PORT_A, { do: 'overview', vault: vault.vault }));
     await shot(P.page, '18-overview');
 
-    // The kit path's pages (same styling).
+    // The kit's pages, on a phone and on a computer (`d-`): start, enrol, the
+    // wallet-opening proof (empty, reviewed, signed), the endpoint, the check.
+    const { buildSetup } = await import('../../../../packages/kit/src/setup.js');
+    for (const prefix of ['', 'd-']) {
+      const D = await phone(undefined, { desktop: prefix === 'd-' });
+      const k = (n) => `${prefix}${n}`;
+      await E.open(D.page, `${ORIGIN_A}/setup/`);
+      await shot(D.page, k('21-kit-start'));
+      await E.open(D.page, `${ORIGIN_A}/setup/#do=enrol`);
+      await shot(D.page, k('21b-kit-enrol'));
+      await D.page.click('#enrol-go');
+      await waitState(D.page, ['enrolled'], 20_000);
+      await shot(D.page, k('21c-kit-enrol-done'));
+      const code = await D.page.locator('#enrol-code').textContent(); // the enrolment code the kit is given
+      await E.open(D.page, `${ORIGIN_A}/setup/#do=wallet-open`);
+      await shot(D.page, k('21d-kit-wallet-open'));
+      const bytes = buildSetup({ network: await E.genesis(), agent: O.newWallet().address, refundKey: O.newWallet().address, passkeyCode: code, expandable: true, tokens: [token] });
+      const payer = O.newWallet().address;
+      await D.page.goto('about:blank');
+      await D.page.goto(`${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'wallet-open', setup: V.base64urlEncode(bytes), wallet: payer, amount: '100000000' })}`);
+      await waitState(D.page, ['review'], 20_000);
+      await shot(D.page, k('21e-kit-wallet-open-review'));
+      await D.page.click('#wo-sign');
+      await waitState(D.page, ['signed'], 20_000);
+      await shot(D.page, k('21f-kit-wallet-open-signed'));
+      const check = new URLSearchParams(checkHash.slice(1));
+      check.delete('rpc');
+      await E.open(D.page, `${ORIGIN_A}/setup/#${check}`);
+      await shot(D.page, k('21g-kit-endpoint'));
+      check.set('rpc', RPC);
+      await D.page.goto('about:blank');
+      await D.page.goto(`${ORIGIN_A}/setup/#${check}`);
+      await waitState(D.page, ['check-confirmed', 'check-waiting', 'check-changing', 'check-closed', 'check-stop'], 60_000);
+      await shot(D.page, k('21h-kit-check'));
+      await D.context.close();
+    }
+
+    // The agent's link on a computer with a browser wallet extension (no Phantom app).
+    {
+      const X = await phone(undefined, { desktop: true });
+      const owner = O.newWallet();
+      await env.fund(owner.address, O.AMOUNT + 1_000_000_000n);
+      await O.fakeExtension(X.page, owner);
+      await O.go(X.page, O.invitation({ mints: [mint], mode: 'fixed' }).url);
+      await shot(X.page, 'd-22-open-step1-create-passkey');
+      await O.tap(X.page);
+      await shot(X.page, 'd-22b-open-step2-connect-extension');
+      await O.tap(X.page);
+      await shot(X.page, 'd-22c-open-step3-confirm');
+      await O.tap(X.page);
+      await waitState(X.page, ['open-done'], 90_000);
+      await shot(X.page, 'd-22d-open-done');
+      await X.context.close();
+    }
+
     const K = await phone();
-    await E.open(K.page, `${ORIGIN_A}/setup/#do=enrol`);
-    await shot(K.page, '19-kit-enrol');
-    await E.open(K.page, `${ORIGIN_A}/setup/#do=wallet-open`);
-    await shot(K.page, '19b-kit-wallet-open');
     const third = await E.confirmedVault(pk, { tokens: [token] });
     await H.fundSleeve(third, 0, token, 0n);
     const q = await E.propose(third, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });

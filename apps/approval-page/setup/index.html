@@ -25,10 +25,13 @@
 </section>
 
 <section id="start" hidden>
-  <p>This page creates passkeys, signs wallet-opening proofs, and checks a vault once it is open (your kit has the link). Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
-  <p><a class="button" href="#do=enrol">Create a passkey on this page</a></p>
-  <p><a class="button" href="#do=wallet-open">Sign a wallet-opening proof</a></p>
-  <button id="restore-open" class="quiet" type="button">Restore a refund key</button>
+  <h2 class="title">Vault setup</h2>
+  <p class="lead">Your kit's links open the right step here. Approvals happen on the <a href="../">approval page</a>.</p>
+  <ul class="actions">
+    <li><a class="action" href="#do=enrol"><span class="text"><span>Create a passkey</span><span class="small">The first step: your kit needs its enrolment code.</span></span></a></li>
+    <li><a class="action" href="#do=wallet-open"><span class="text"><span>Sign a wallet-opening proof</span><span class="small">For the vault settings your kit made.</span></span></a></li>
+    <li><button id="restore-open" class="action" type="button"><span class="text"><span>Restore a refund key</span><span class="small">If this browser lost a vault's refund key.</span></span></button></li>
+  </ul>
 </section>
 
 <section id="open" hidden>
@@ -68,26 +71,31 @@
 </section>
 
 <section id="enrol" hidden>
-  <h2>Create a passkey for this page</h2>
-  <p>The passkey will be bound to this page address:</p>
+  <h2 id="enrol-title" class="sentence">Create a passkey for this page</h2>
+  <p id="enrol-bound">The passkey will be bound to this page address:</p>
   <p id="enrol-origin" class="addr big"></p>
-  <p>It can approve only on exactly this address (this setup page and the approval page next to it). A copy of the pages at any other address cannot use it.</p>
   <button id="enrol-go" type="button">Create passkey</button>
   <p id="enrol-status" role="status"></p>
   <div id="enrol-done" hidden>
-    <p>Passkey created. Give this enrolment code to your kit when it sets up your vault. It holds only the passkey's public key and this page address; it is not secret.</p>
+    <p>Give this enrolment code to your kit:</p>
     <p id="enrol-code" class="addr code"></p>
     <button id="enrol-copy" type="button">Copy the code</button>
-    <p id="enrol-key" class="small"></p>
-    <h2>Next: open your vault from your wallet</h2>
-    <p>Run <code>agent-vault setup</code> with the enrolment code above to get your <code>vault-settings-v2</code> invitation settings, then sign a wallet-opening proof on this page.</p>
-    <p><a class="button" href="#do=wallet-open">Sign a wallet-opening proof</a></p>
+    <a class="button quiet" href="#do=wallet-open">Next: sign a wallet-opening proof</a>
   </div>
+  <details id="enrol-details">
+    <summary>Details</summary>
+    <p>It can approve only on exactly this address (this setup page and the approval page next to it). A copy of the pages at any other address cannot use it.</p>
+    <div id="enrol-more">
+      <p>The enrolment code holds only the passkey's public key and this page address; it is not secret.</p>
+      <p id="enrol-key" class="small"></p>
+      <p>Next, run <code>agent-vault setup</code> with the enrolment code to get your <code>vault-settings-v2</code> invitation settings, then sign a wallet-opening proof on this page.</p>
+    </div>
+  </details>
 </section>
 
 <section id="wallet-open" hidden>
-  <h2>Sign a wallet-opening proof</h2>
-  <p>This page signs a passkey proof (message kind 14) for a direct wallet-opening setup. It does not connect to any wallet or send anything to Solana. Give the resulting <code>proof.json</code> to <code>agent-vault check-opening --proof FILE</code>.</p>
+  <h2 class="sentence">Sign a wallet-opening proof</h2>
+  <p class="lead">Paste what your kit gave you, then review it.</p>
   <label for="wo-settings">Vault settings code (<code>vault-settings-v2…</code>)</label>
   <textarea id="wo-settings" rows="3" maxlength="4096" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
   <label for="wo-wallet">Funding wallet public address (becomes the sole payout wallet)</label>
@@ -112,20 +120,28 @@
     <p>Pass this file to <code>agent-vault check-opening --proof proof.json</code> before signing the funding transaction in your wallet.</p>
     <div class="outside"><pre id="wo-proof" class="addr code"></pre></div>
     <button id="wo-copy" type="button">Copy proof.json</button>
-    <button id="wo-download" type="button">Download proof.json</button>
+    <button id="wo-download" class="quiet" type="button">Download proof.json</button>
     <p id="wo-copy-status" role="status"></p>
   </div>
+  <details id="wo-details">
+    <summary>Details</summary>
+    <p>This page signs a passkey proof (message kind 14) for a direct wallet-opening setup. It does not connect to any wallet or send anything to Solana. Give the resulting <code>proof.json</code> to <code>agent-vault check-opening --proof FILE</code>.</p>
+  </details>
 </section>
 
 <section id="endpoint" hidden>
-  <h2>Choose a network endpoint</h2>
-  <p>This page reads Solana through a network endpoint (an RPC URL). Type one that is different from the one your kit uses, so that one endpoint cannot mislead both.</p>
+  <h2 class="sentence">Choose a network endpoint</h2>
+  <p class="lead">Type one that is different from the one your kit uses, so that one endpoint cannot mislead both.</p>
   <form id="endpoint-form">
     <label for="endpoint-rpc">Network endpoint (https)</label>
     <input id="endpoint-rpc" required autocomplete="off" autocapitalize="none" spellcheck="false">
     <button id="endpoint-go" type="submit">Use this endpoint</button>
   </form>
   <p id="endpoint-msg" role="status"></p>
+  <details id="endpoint-details">
+    <summary>Details</summary>
+    <p>This page reads Solana through a network endpoint (an RPC URL).</p>
+  </details>
 </section>
 
 <section id="check" hidden></section>
@@ -145,7 +161,7 @@
   <ol class="protect">
     <li>Your passkey only works on this exact address. Your phone won't offer it on any other site, and your vault refuses approvals from any other page address.</li>
     <li>Your agent checks this page's files before it sends you a link.</li>
-    <li>Your one check: the address bar should show <strong class="host"></strong>, the same address your agent sent in the chat. A fake page can copy the address row, but it can't use your passkey.</li>
+    <li>Your one check: the address bar should show <strong class="host"></strong>, <span class="sent">the same address your agent sent in the chat</span>. A fake page can copy the address row, but it can't use your passkey.</li>
   </ol>
   <button id="protect-back" class="quiet" type="button">Back</button>
 </section>

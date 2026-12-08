@@ -48,7 +48,9 @@ test('the setup page enrols a passkey and signs wallet-opening proofs, and refus
   const page = A.page;
   // The start screen offers enrolment, wallet-opening proofs and the approval page, and nothing to create or activate drafts.
   assert.equal(await open(page, `${ORIGIN_A}/setup/`), 'ready');
-  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['../', '#do=enrol', '#do=wallet-open', 'restore-open']);
+  // (With the address row's "How you're protected" first.)
+  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['protect-open', '../', '#do=enrol', '#do=wallet-open', 'restore-open']);
+  assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address your kit links to`);
   for (const id of ['draft', 'draft-go', 'deposit', 'identify', 'activation']) assert.equal(await page.locator(`#${id}`).count(), 0, id);
   assert.doesNotMatch(await textOf(page, 'main'), /activate|draft|configuration/i);
   // Older setup and confirm links stop before reading or signing anything.

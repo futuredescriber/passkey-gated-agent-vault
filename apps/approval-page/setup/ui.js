@@ -191,15 +191,18 @@ export function showWhere() {
  * The small address row at the top of a card, and its "How you're protected"
  * screen. With a vault read from Solana (`v`), it says whether one of the
  * vault's passkeys was made on this page address; without one (setup), it
- * only names the address. A copy of the page can print any row: it is a
- * pointer to the address bar, never a check by itself.
+ * only names the address: the one the agent sent, or (`from` 'kit', the
+ * computer kit's screens) the one the kit links to. A copy of the page can
+ * print any row: it is a pointer to the address bar, never a check by itself.
  */
-export function showAddress(card, v = null) {
+export function showAddress(card, v = null, from = 'agent') {
   const row = $('address-row');
   const match = !v || v.passkeys.some((k) => k.origin === location.origin);
+  const named = from === 'kit' ? 'the address your kit links to' : 'the address your agent sent';
   row.classList.toggle('mismatch', !match);
   $('address-text').replaceChildren(...(!match ? ["This vault's passkey was made on a different page address."]
-    : [el('strong', {}, location.host), v ? ' matches your vault' : ', the address your agent sent']));
+    : [el('strong', {}, location.host), v ? ' matches your vault' : `, ${named}`]));
+  for (const s of document.querySelectorAll('#protect .sent')) s.textContent = from === 'kit' ? named : 'the same address your agent sent in the chat';
   card.prepend(row);
   row.hidden = false;
   $('protect-open').onclick = () => {

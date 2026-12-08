@@ -9,16 +9,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import { checkVault } from '../../../../packages/kit/src/check.js';
 import { createRpc } from '../../../../packages/kit/src/rpc.js';
-import { splitV1Wire, v1Wire } from '../../setup/kit/v1.js';
 import { readSetup } from '../../setup/kit/setup-rules.js';
 import {
   PROGRAM_ID, RPC, V, env, genesis, newDevice, noRequestBeforePrompt, pins, setup, sleep, teardown, textOf, waitState,
 } from './env.mjs';
 import {
-  AMOUNT, go, invitation, newWallet, refundOf, sends, short, step, tap, waitFinalized, withTransfer,
+  AMOUNT, fakeExtension, go, invitation, newWallet, refundOf, sends, short, step, tap, waitFinalized, withTransfer,
 } from './opening.mjs';
 
 test.before(async () => {
@@ -26,66 +24,6 @@ test.before(async () => {
   pins.pageRpc = RPC;
 });
 test.after(teardown);
-
-/**
- * A fake browser wallet extension in one tab: a Wallet Standard wallet with
- * `standard:connect` and `solana:signTransaction` on `chains`, registered as
- * `registerWallet` of @wallet-standard/wallet does (the register-wallet event,
- * and again on app-ready). It signs in this process with the wallet's key.
- * `change(message)` alters what it signs; `refuse` makes it throw, as a
- * wallet does when its user rejects; `hold` (a promise) delays its answer.
- */
-async function fakeExtension(page, wallet, { chains = ['solana:localnet'] } = {}) {
-  const fake = { change: null, refuse: false, hold: null, calls: [] };
-  await page.exposeFunction('__fakeWallet', async (what, arg) => {
-    fake.calls.push({ what, ...arg });
-    if (what === 'connect') return wallet.address;
-    if (fake.hold) await fake.hold;
-    if (fake.refuse) throw new Error('User rejected the request.');
-    let { message } = splitV1Wire(V.base64urlDecode(arg.transaction));
-    if (fake.change) message = fake.change(message);
-    const signature = new Uint8Array(crypto.sign(null, message, wallet.privateKey));
-    return V.base64urlEncode(v1Wire(message, [signature]));
-  });
-  await page.addInitScript(({ address, publicKey, chains }) => {
-    const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-    const unb64u = (s) => Uint8Array.from(atob(s.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
-    const account = Object.freeze({ address, publicKey: Uint8Array.from(publicKey), chains, features: ['solana:signTransaction'] });
-    const wallet = {
-      version: '1.0.0',
-      name: 'Fake Wallet',
-      icon: 'data:image/svg+xml;base64,',
-      chains,
-      accounts: [],
-      features: {
-        'standard:connect': {
-          version: '1.0.0',
-          connect: async () => {
-            await window.__fakeWallet('connect', {});
-            wallet.accounts = [account];
-            return { accounts: wallet.accounts };
-          },
-        },
-        'standard:events': { version: '1.0.0', on: () => () => {} },
-        'solana:signTransaction': {
-          version: '1.0.0',
-          supportedTransactionVersions: ['legacy', 0],
-          signTransaction: async (...inputs) => {
-            const out = [];
-            for (const { account: a, transaction, chain } of inputs) {
-              out.push({ signedTransaction: unb64u(await window.__fakeWallet('signTransaction', { address: a.address, chain, transaction: b64u(transaction) })) });
-            }
-            return out;
-          },
-        },
-      },
-    };
-    const callback = ({ register }) => register(wallet);
-    window.dispatchEvent(new CustomEvent('wallet-standard:register-wallet', { detail: callback }));
-    window.addEventListener('wallet-standard:app-ready', ({ detail }) => callback(detail));
-  }, { address: wallet.address, publicKey: [...V.base58Decode(wallet.address)], chains });
-  return fake;
-}
 
 /** The vault of the flow this page holds (it is not open yet). */
 const flowVault = (page) => page.evaluate(() => {

@@ -12,7 +12,7 @@ import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
 import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
-import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showWhere, stop } from './ui.js';
+import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showWhere, stop } from './ui.js';
 
 const hex = V.hexEncode;
 
@@ -20,6 +20,7 @@ const hex = V.hexEncode;
 
 function showEnrol() {
   show('enrol');
+  showAddress($('enrol'), null, 'kit');
   $('enrol-origin').textContent = location.origin;
   let options;
   try {
@@ -42,6 +43,8 @@ function showEnrol() {
       const code = S.enrolmentCode({ pubkey, rpIdHash, origin: location.origin });
       $('enrol-code').textContent = code;
       $('enrol-key').textContent = `Public key: ${hex(pubkey)}. Page address: ${location.origin}.`;
+      $('enrol-title').textContent = 'Passkey created';
+      $('enrol-bound').textContent = 'It is bound to this page address:';
       $('enrol-done').hidden = false;
       $('enrol-copy').addEventListener('click', () => navigator.clipboard.writeText(code).then(() => ($('enrol-copy').textContent = 'Copied'), () => getSelection().selectAllChildren($('enrol-code'))));
       setState('enrolled');
@@ -59,6 +62,7 @@ function showEnrol() {
 
 function showWalletOpen(link) {
   show('wallet-open');
+  showAddress($('wallet-open'), null, 'kit');
   try {
     S.checkOrigin(location.origin);
   } catch (e) {
@@ -230,6 +234,7 @@ function askEndpoint() {
     location.hash = params.toString();
   });
   show('endpoint');
+  showAddress($('endpoint'), null, 'kit');
   setState('endpoint');
 }
 
@@ -256,6 +261,7 @@ async function main() {
   }
   if (link.action === 'start') {
     show('start');
+    showAddress($('start'), null, 'kit');
     $('restore-open').onclick = () => showRestore(true);
     return setState('ready');
   }
