@@ -125,7 +125,7 @@ test('tools/pin.mjs pins the program and network together, and refuses missing, 
 
 test('only page files are shipped; the approval page holds no setup code', () => {
   for (const [page, dir] of Object.entries(PAGES)) {
-    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^kit\/[a-z0-9-]+\.js$/, `${page}: ${f}`);
+    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^vendor\/(nacl-fast\.min\.js|VENDOR\.json)$|^kit\/[a-z0-9-]+\.js$/, `${page}: ${f}`);
   }
   assert.ok(!siteFiles(PAGES.site).some((f) => f.startsWith('kit/')));
   const app = siteFiles(PAGES.site).filter((f) => !f.startsWith('vault-client/')).map((f) => read(PAGES.site, f)).join('\n');
@@ -153,7 +153,7 @@ test('pages don\'t use removed actions', () => {
 test('pages never ask for the refund key: only known fields, no wallet connection, and nothing that signs with it', () => {
   const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
   for (const [page, dir] of Object.entries(PAGES)) {
-    const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.endsWith('.css'));
+    const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.startsWith('vendor/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');
     const html = [...code.matchAll(/<(?:input|textarea|select)\b[^>]*\bid="([^"]+)"/g)];
     const made = [...code.matchAll(/el\('(?:input|textarea|select)', \{[^}]*\bid: ['`]([a-z-]+)/g)];
@@ -161,8 +161,10 @@ test('pages never ask for the refund key: only known fields, no wallet connectio
     assert.deepEqual([...html, ...made].map((m) => m[1]).sort(), fields[page], page);
     assert.doesNotMatch(code, /contenteditable|type: 'file'|type="file"|prompt\(/i, page);
     // The kit's opening rules name Phantom in one refusal (opening-rules.js); that is no wallet connection.
-    const named = code.replaceAll('Phantom changed the transaction, so nothing was sent.', '');
+    // The setup page's phantom.js speaks Phantom's documented deeplinks (no injected provider, nothing that signs with the refund key); no other file names it.
+    const named = own.filter((f) => f !== 'phantom.js').map((f) => read(dir, f)).join('\n').replaceAll('Phantom changed the transaction, so nothing was sent.', '');
     assert.doesNotMatch(named, /window\.solana|phantom|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
+    assert.doesNotMatch(code, /window\.solana|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
     assert.doesNotMatch(code, /closeToSource\(|refundKeyFile|refund-keys/, page);
     assert.ok(!own.some((f) => /kit\/(keys|close|store)\.js/.test(f)), page);
   }
@@ -192,7 +194,7 @@ test('no URL outside the page except the connect-src placeholders; no storage, c
     for (const f of siteFiles(dir)) {
       const s = read(dir, f);
       const urls = [...s.matchAll(/(?:https?|wss?):\/\/[^\s'"`<>);,]+/g)].map((m) => m[0]);
-      for (const u of urls) assert.ok(['http://localhost:*', 'http://127.0.0.1:*', 'https://host[:port]', 'http://localhost[:port]'].includes(u), `${page}/${f}: ${u}`);
+      for (const u of urls) assert.ok(['http://localhost:*', 'http://127.0.0.1:*', 'https://host[:port]', 'http://localhost[:port]', 'https://phantom.app/ul/v1'].includes(u), `${page}/${f}: ${u}`);
       assert.doesNotMatch(s, /localStorage|sessionStorage|indexedDB|document\.cookie|\beval\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write|import\(|@import|url\(/, `${page}/${f}`);
     }
   }

@@ -1,5 +1,6 @@
 66df7793 ee1f9c0a 59d0a18a c26e0834 9ade280c 61a64177 dffa870b 2acc3d09  chain.js
 4a9eb358 356d6fdd 002cc8d6 dfb42204 0bd34a18 c3b4713b c8cd6558 7badd535  config.js
+452d6741 5eadf2c7 60c7775a fa9a9a59 e7c269b6 cc644cd6 cb68160b f63be24d  flow-store.js
 8c485097 6b704809 07aa1fc0 658ece2d 6b82768b a1184d06 97804034 28bb57c1  index.html
 59375f9d 26f37440 4ccf57dd 3977104b 905c1676 6a75594e 65e6e85e 64342f09  kit/check.js
 d2277f8b 75d7e3a5 1ba6cf24 b8821fcb 0f6e9401 9a660c24 57184333 9f154b7e  kit/client.js
@@ -9,7 +10,9 @@ ab9e8698 e0dee31c 82a3eecc c9d5f133 b8c85639 2a9f4f19 18c3a34c df262193  kit/rec
 deaa89e1 bb1014af c9b0d8be dd82fca2 0591c5e6 780c2f7b 06c16026 9ee5c7e6  kit/setup-rules.js
 16dade57 7183538e 95e6adba 9807c2c1 89dc7bf5 ff0b16de 2899105e 8a715a04  kit/v1.js
 beecc6db 84bbc5a5 b6f3edf9 b5b0e661 80b5f3f6 22fadb41 8aeec10a 439a2ef0  opened.js
+dff9dd6c 9aaaf244 8c3c7a3d 91c04408 bf5f0325 a14dbf8b 674dc79b 42938694  phantom.js
 d46dd5f7 ba62657e 080d2638 38289f10 62e5d1f2 555f3d9c 6e50740b 6bb9b0cd  recover-key.js
+550cca36 78045380 3c0a9dc0 bf919eb3 4f6c2559 e08ad9ea 3b14f310 051253e0  refund-store.js
 aca0a408 466d699b 31cf8a4b a8d75701 c8cadb48 350bf46b cbfd0cc0 d55fbba0  setup-core.js
 edb5900f 6a11a7c3 8a64a25e e94fb02f 7bbc2591 fb3c2f5a 233d17a1 ce5f0f24  setup.js
 a4094e45 6f4eb726 7fab3c29 11b273a3 be7439bb ff0787e9 b3f5a003 ff900487  style.css
@@ -22,3 +25,5 @@ e6c450bb 8e1ef2c2 aeb4e369 23336da9 c94ab68a 4e9a729c 8e51c366 a069154a  vault-c
 680f9121 086d3170 b1c47600 faa0a29b 600a081d 67da9476 622d33a3 b1951bb8  vault-client/layout.js
 f31534ee 090e8ba5 cc1d3cb4 61c24ea4 1d2a3399 79308828 7313f045 37cc56d9  vault-client/message.js
 949a1857 0f884ed9 26f5ab28 00bf761c ff8b109f 88766ea0 1ab8fd95 4548e7fe  vault-client/webauthn.js
+cf0b4a66 83067a36 f76a97a0 8c4cda9b 8f64859b 1de2afad ab1904fd 975721d8  vendor/VENDOR.json
+3ec535c0 04aeeb22 5785d8e9 3fb33bf9 9f52e399 bd7dfc01 969b5629 baea5131  vendor/nacl-fast.min.js

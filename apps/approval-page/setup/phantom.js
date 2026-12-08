@@ -1,0 +1,95 @@
+// Phantom's documented mobile deeplinks: connect, then signTransaction.
+// Payloads are encrypted with a nacl box (x25519, XSalsa20-Poly1305) and
+// written in base58. The page keeps one encryption key pair per flow in
+// storage (persistent, not per-tab: Phantom returns the owner in a new tab), derives the
+// shared secret from the key Phantom sends with the connect reply, and reuses
+// it for signTransaction together with Phantom's `session` string.
+// Needs tweetnacl (vendor/nacl-fast.min.js, a classic script) as globalThis.nacl.
+
+import { base58Encode, base58Decode } from './vault-client/index.js';
+
+export const PHANTOM_BASE = 'https://phantom.app/ul/v1';
+const NO_FLOW = "Open the agent's link again in the browser you started in.";
+const key = (flowId) => `agent-vault:phantom:${flowId}`;
+
+const load = (storage, flowId) => {
+  const raw = storage.getItem(key(flowId));
+  if (raw === null) throw new Error(NO_FLOW);
+  return JSON.parse(raw);
+};
+const save = (storage, flowId, state) => storage.setItem(key(flowId), JSON.stringify(state));
+
+/** Throws `Phantom: <message>` for a reply that carries an error. */
+function refuseError(params) {
+  if (params.get('errorCode') !== null || params.get('errorMessage') !== null) {
+    throw new Error(`Phantom: ${params.get('errorMessage') ?? `error ${params.get('errorCode')}`}`);
+  }
+}
+
+function open(params, shared) {
+  const nonce = params.get('nonce');
+  const data = params.get('data');
+  if (!nonce || !data) throw new Error('Phantom: the reply is incomplete.');
+  let plain = null;
+  try {
+    plain = globalThis.nacl.box.open.after(base58Decode(data), base58Decode(nonce), shared);
+  } catch {
+    plain = null;
+  }
+  if (!plain) throw new Error('Phantom: the reply could not be decrypted.');
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+/** Makes this flow's encryption key pair; returns the public half to send to Phantom. */
+export function newSession(storage, flowId) {
+  const kp = globalThis.nacl.box.keyPair();
+  save(storage, flowId, { secret: base58Encode(kp.secretKey), public: base58Encode(kp.publicKey) });
+  return { dappPublicKey: base58Encode(kp.publicKey) };
+}
+
+export function connectUrl({ appUrl, redirectLink, dappPublicKey }) {
+  const q = new URLSearchParams({ app_url: appUrl, dapp_encryption_public_key: dappPublicKey, cluster: 'devnet', redirect_link: redirectLink });
+  return `${PHANTOM_BASE}/connect?${q}`;
+}
+
+/** Reads Phantom's connect reply; keeps the shared key and session in storage. */
+export function readConnectReply(params, storage, flowId) {
+  const state = load(storage, flowId);
+  refuseError(params);
+  const phantomKey = params.get('phantom_encryption_public_key');
+  if (!phantomKey) throw new Error('Phantom: the reply is incomplete.');
+  let shared;
+  try {
+    shared = globalThis.nacl.box.before(base58Decode(phantomKey), base58Decode(state.secret));
+  } catch {
+    throw new Error('Phantom: the reply could not be decrypted.');
+  }
+  const reply = open(params, shared);
+  if (typeof reply.public_key !== 'string' || typeof reply.session !== 'string') throw new Error('Phantom: the reply is incomplete.');
+  save(storage, flowId, { ...state, shared: base58Encode(shared), session: reply.session });
+  return { wallet: reply.public_key, phantomSession: reply.session };
+}
+
+function connectedState(storage, flowId) {
+  const state = load(storage, flowId);
+  if (!state.shared) throw new Error(NO_FLOW);
+  return state;
+}
+
+export function signTransactionUrl({ wire, storage, flowId, redirectLink }) {
+  const state = connectedState(storage, flowId);
+  const nonce = globalThis.nacl.randomBytes(24);
+  const plain = new TextEncoder().encode(JSON.stringify({ transaction: base58Encode(wire), session: state.session }));
+  const payload = globalThis.nacl.box.after(plain, nonce, base58Decode(state.shared));
+  const q = new URLSearchParams({ dapp_encryption_public_key: state.public, nonce: base58Encode(nonce), redirect_link: redirectLink, payload: base58Encode(payload) });
+  return `${PHANTOM_BASE}/signTransaction?${q}`;
+}
+
+/** Reads Phantom's signTransaction reply: the signed transaction's wire bytes. */
+export function readSignReply(params, storage, flowId) {
+  const state = connectedState(storage, flowId);
+  refuseError(params);
+  const reply = open(params, base58Decode(state.shared));
+  if (typeof reply.transaction !== 'string') throw new Error('Phantom: the reply is incomplete.');
+  return base58Decode(reply.transaction);
+}

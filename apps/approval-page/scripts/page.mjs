@@ -27,7 +27,7 @@ export const SETUP = path.join(APP, 'setup');
 export const PAGES = { site: SITE, setup: SETUP };
 const CLIENT = path.resolve(APP, '../../packages/vault-client/src');
 /** Files of site/ that setup/ ships as identical copies. */
-export const SHARED = ['chain.js', 'config.js', 'style.css', 'text.js', 'ui.js'];
+export const SHARED = ['chain.js', 'config.js', 'refund-store.js', 'style.css', 'text.js', 'ui.js'];
 const KIT = path.resolve(APP, '../../packages/kit/src');
 const PAGE_KIT = path.join(SETUP, 'kit');
 /**
@@ -69,6 +69,15 @@ export function verify(dir, page = 'site') {
   return problems;
 }
 
+/** Problems with the vendored script: its SHA-256 must be the one VENDOR.json records (as `sha256-<base64>`, the form the leak gate accepts; hex trips it). */
+export function vendorProblems() {
+  const dir = path.join(SETUP, 'vendor');
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, 'VENDOR.json'), 'utf8'));
+  const file = path.join(dir, 'nacl-fast.min.js');
+  if (!fs.existsSync(file)) return ['setup/vendor/nacl-fast.min.js is missing'];
+  return `sha256-${crypto.createHash('sha256').update(fs.readFileSync(file)).digest('base64')}` === meta.sha256 ? [] : [`setup/vendor/nacl-fast.min.js does not match the SHA-256 in VENDOR.json`];
+}
+
 /** Which copies differ from their source: the client in both pages, the shared files in setup/, the kit's in setup/kit/. */
 export function copiesDiffer() {
   const out = [];
@@ -105,6 +114,10 @@ if (process.argv[1] === import.meta.filename) {
     let ok = true;
     for (const d of copiesDiffer()) {
       console.error(`out of date: ${d} (run "node scripts/page.mjs copy")`);
+      ok = false;
+    }
+    for (const p of vendorProblems()) {
+      console.error(p);
       ok = false;
     }
     for (const [page, dir] of Object.entries(PAGES)) {
