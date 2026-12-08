@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-07. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-08. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -13,6 +13,61 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 `main`, direct wallet opening (`wallet_open`, tag 29) is
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
+
+## Phone owner flow, Tasks 9–12 and a second phone run (`phone-run-2`)
+
+Task 9 restyled the owner pages from the owner's screen reviews (Walnut
+colours, no card and a pinned main button on phones, an address row with "How
+you're protected", shorter copy, the refund-key restore only on the setup start
+screen). Task 10 made the agent refuse a vault whose passkey was made at
+another page address, re-check the page release before every approval link,
+and name the page address in its results. Task 11 sends the owner from a chat
+app's in-app browser (no WebAuthn) to Safari (`x-safari-https:`) or, on
+Android, to the default browser (`intent:`). Task 12 makes Phantom's return
+link reopen the browser the flow runs in on iOS (Safari, Chrome or Edge).
+Results at `b122f94` unless noted.
+
+| Check | Result |
+|---|---|
+| `npm test` in `apps/approval-page` | Passed: 84 |
+| Page e2e (all files) | Passed: 72 |
+| `node --test integrations/hermes/test/*.test.mjs` | Passed: 27 (on `c66ed0f`; the plugin did not change after it) |
+| Plugin Python tests | Passed: 16 (on `c66ed0f`) |
+| Plugin e2e on a local validator | Passed: 2 (on `216e1ad`; `c66ed0f` changed only the README, one test and one internal call) |
+| `page.mjs check`, `scripts/leak-gate.sh` | Passed |
+
+The second phone run, on 2026-12-08: the owner's iPhone on Solana devnet,
+with the same throwaway program and serving setup as `phone-run-1` (local
+branch `phone-run-2`, pages from `b122f94` plus the same pin; the release pin
+names the owner's private network address and was not committed). Links were
+opened from a Telegram chat.
+
+| Step | Result |
+|---|---|
+| `agent_vault_invite` | **Passed**: fingerprint, program bytes, authority and the hosted page files |
+| Setup link tapped in Telegram | **Passed**: the page jumped from Telegram's in-app browser to Safari |
+| Setup in Safari with the Phantom app | **Passed**: both Phantom returns (connect, sign) came back to Safari through the `x-safari-https:` return link; the page said the vault was open |
+| `agent_vault_find_vault` | **Passed**: vault found, refund key topped up |
+| `agent_vault_propose_trade` | **Passed**: the release check ran before the proposal; the result named the page address |
+| Approval link tapped in Telegram, Face ID | **Passed** |
+| `agent_vault_execute_trade` (stand-in route) | **Passed**: 1,000,000 lamports of wrapped SOL in, 1,500 test-token units out |
+| Exit and `Send everything` in Safari | **Passed**: the SOL and test tokens reached the Phantom account; 6,180,000 lamports stayed in the vault account |
+
+Found on the phone:
+- With Safari in Private Browsing, the jump from Telegram lands in a private
+  tab, whose storage is separate, and the setup cannot continue there. In a
+  normal tab the whole flow worked.
+- A link opened from another app went to Chrome (the phone's default browser),
+  which cannot see the refund key kept in Safari's storage, so the exit
+  button stayed disabled and the page's sentence was misleading. A fix is
+  queued.
+- Earlier in the run, before Task 12, Phantom's plain https return opened
+  Chrome instead of Safari, and the page stopped as designed.
+
+Not run: Android; Chrome or Edge as the starting browser; a browser without
+CSS `:has()`; the page's rendering as the iPhone's toolbars come and go was
+looked at only by the owner, not recorded; tap counts; a Hermes agent session;
+closing the vault account; mainnet.
 
 ## Phone owner flow, Tasks 1–7 (`phone-owner-flow`)
 
