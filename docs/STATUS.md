@@ -14,6 +14,35 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Phone owner flow on a phone (`phone-run-1`)
+
+The owner's own phone, once, on Solana devnet: Safari, the Phantom app with a
+devnet account, and a real passkey with Face ID. The pages and plugin ran from
+`phone-owner-flow` at `cc4684a`; the local branch `phone-run-1` (`c5421ea`, not
+pushed) only pins the page config to the throwaway devnet program of the first
+devnet run and to the public devnet endpoint. Pages were served from this
+computer and reached from the phone over the owner's private network address;
+the release pin names that origin and was not committed. Tools ran through
+`integrations/hermes/test/call_tool.py`. This computer could not reach its own
+private network address, so for the agent's origin check only, a test shim sent
+those requests to the local server behind it (the same files). Recorded on
+2026-12-08.
+
+| Step | Result |
+|---|---|
+| `agent_vault_invite` (0.1 SOL, one test mint, fixed) | **Passed**: fingerprint, program bytes, authority and 47 hosted page files; one link sent to the owner |
+| Setup page on the phone, Phantom app by deeplink | **Passed**: the owner went through the five steps and the page said the vault was open. The opening is one **v1 transaction of 1,223 bytes**, fee 10,000 lamports, 42,345 compute units |
+| `agent_vault_find_vault` | **Passed**: vault found with the owner's Phantom account as source wallet; refund key topped up |
+| `agent_vault_propose_trade`, then the approval link on the phone | **Passed**: approved with one Face ID tap; the fee was paid by the refund key the page keeps |
+| `agent_vault_execute_trade` (stand-in route: the agent's own test tokens) | **Passed**: 1,000,000 lamports of wrapped SOL in, 1,500 test-token units out |
+| Exit with the passkey and `Send everything` on the phone | **Passed**: exit to the Phantom account; the SOL and 1,500 test-token units reached it. 6,180,000 lamports stayed in the vault account |
+
+Found, not fixed: as in the Chrome rehearsal, a phone-opened vault cannot be
+fully closed from the pages (the vault account's rent stays).
+
+Not run: tap and app-switch counts were not recorded; a Hermes agent session;
+a real router; closing the vault account; Android; and any mainnet step.
+
 ## Chrome rehearsal (`rehearsal-1`)
 
 The phone owner flow on Solana devnet, once, in a desktop Chrome, with a CDP
