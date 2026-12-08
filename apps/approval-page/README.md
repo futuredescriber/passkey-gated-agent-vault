@@ -41,6 +41,7 @@ authenticator against a local validator. See [REAL_DEVICE_CHECKLIST.md](REAL_DEV
 - `setup/`: `index.html`, `setup.js` (start, enrolment, `#do=wallet-open`,
   and refusing older links), `open.js` (the phone flow, `#do=open`, and the
   `Restore refund key` box), `phantom.js` (Phantom's encrypted deeplinks),
+`extension.js` (a Wallet Standard browser extension: discovery, connect, sign),
   `flow-store.js` and `refund-store.js` (what the phone flow keeps in the
   browser), `vendor/` (tweetnacl 1.0.3, pinned by SHA-256 in `VENDOR.json`,
   for the deeplinks' encryption), `setup-core.js` (links, enrolment codes,
@@ -217,8 +218,10 @@ is in a link of the approval page, the page refuses it before signing or
 sending anything. Only the setup page's phone flow gives the pages the key:
 it makes the key and keeps it in the browser, and its `Restore refund key` box
 takes a saved copy back. The only
-wallet any page talks to is the Phantom app, through its deeplinks, in the
-phone flow; no page uses a browser wallet extension.
+wallet any page talks to is the one that pays in the phone flow: the Phantom
+app through its deeplinks, or a Wallet Standard browser extension, asked only
+to connect and to sign. No page reads an injected provider (`window.solana`,
+`window.phantom`).
 
 `agent-vault links` (see `packages/kit/README.md`) prints `#do=enrol`,
 `#do=wallet-open`, and—once verified—`#do=check` links. Links never carry an
@@ -256,6 +259,20 @@ tab, which resumes the flow (`You can close the other tab.`). A browser that
 does not hold the flow says `Open the agent's link again in the browser you
 started in.` and builds nothing. Opening the link again after the vault is
 open says `This vault is already open.`
+
+**A browser wallet extension.** When a Wallet Standard wallet that has
+`solana:signTransaction` and the release network's chain (`solana:devnet`
+for devnet; `solana:localnet` for a network the page does not name) is
+registered in the page, as in a desktop browser with the Phantom extension,
+step 2 reads `Connect wallet` and connects to it in the same tab
+(`standard:connect`, `setup/extension.js`). After Face ID the page asks it
+at once to sign the same v1 transaction (`solana:signTransaction`); step 4
+reads `Approve the transaction in your wallet.` with no button, as the
+extension prompts by itself. The signed transaction is checked as on the
+deeplink path (`The wallet changed the transaction, so nothing was sent.`)
+and sent by the page. A refusal, a rejection (`The wallet did not sign, so
+nothing was sent.`) or an expired proof sends nothing and asks for Face ID
+again. Without such a wallet, the page uses Phantom's deeplinks as above.
 
 **The endpoint.** `PAGE_RPC` in `config.js` is the endpoint a release pins for
 its network, so the agent's link cannot choose it; `null` (this checkout) asks
@@ -366,10 +383,11 @@ test/e2e/run.sh                    # full end-to-end suite (local validator + Ch
 test/e2e/run.sh test/e2e/wallet-open.test.mjs  # one file: wallet-open + #do=check
 test/e2e/run.sh test/e2e/demo.test.mjs         # local demo: setup to practice swap
 AGAVE_BIN=DIR test/e2e/run.sh test/e2e/open-phone.test.mjs  # the phone flow, with a fake Phantom app
+AGAVE_BIN=DIR test/e2e/run.sh test/e2e/open-extension.test.mjs  # the same, with a fake browser wallet extension
 ```
 
 `run.sh` requires the Solana tools and Rust on `PATH` (see
-`programs/vault/README.md`; `open-phone.test.mjs` sends a v1 transaction, so
+`programs/vault/README.md`; `open-phone.test.mjs` and `open-extension.test.mjs` send a v1 transaction, so
 its validator must be Agave 4.5 or later, and `AGAVE_BIN` names that
 validator's bin directory when it is not first on `PATH`) and installs Playwright and its headless Chromium
 inside this directory (git-ignored). It starts its own `solana-test-validator`
@@ -383,8 +401,9 @@ tap and the WebAuthn call. `E2E_SCREENSHOTS=<dir>`, `LINKS_SHOTS=<dir>`, and
 `demo.test.mjs` is what `agent-vault demo` runs: virtual passkey enrolment,
 `wallet_open` setup, and a practice swap where the agent supplies the output
 tokens itself (no exchange is involved). `open-phone.test.mjs` answers
-Phantom's deeplinks with a fake Phantom app. Real phones, real wallet apps,
-devnet, and public endpoints are not tested.
+Phantom's deeplinks with a fake Phantom app; `open-extension.test.mjs`
+injects a fake Wallet Standard wallet before the page loads. Real phones,
+real wallet apps and extensions, devnet, and public endpoints are not tested.
 
 `npm run test:canister` runs the canister checks against a local PocketIC
 replica (see above).

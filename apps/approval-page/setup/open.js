@@ -4,7 +4,9 @@
 // opening as one v1 transaction and checks it (kit/opening-rules.js), has
 // Phantom sign it, checks that Phantom changed nothing, and sends it through
 // the page endpoint. One sentence and one button per step; every value is
-// under Details.
+// under Details. In a browser with a Wallet Standard wallet extension for the
+// release's network (extension.js), the page connects to it and asks it to
+// sign the same transaction instead; everything else is the same.
 //
 // Phantom answers by opening `<origin>/setup/?flow=<id>` (on a phone, in a
 // new tab), so the flow lives in the page origin's persistent storage
@@ -16,6 +18,7 @@ import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
 import * as P from './phantom.js';
+import * as X from './extension.js';
 import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
 import { promoteRefundKey, loadRefundKey, savePendingRefundKey } from './refund-store.js';
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
@@ -51,6 +54,7 @@ export const openEndpoint = () => endpointInUse;
 
 /** The agent's link: resume its flow, or start one, or say the vault is open. */
 export async function startOpen(params) {
+  X.discover();
   try {
     S.checkOrigin(location.origin);
   } catch (e) {
@@ -77,6 +81,7 @@ export async function startOpen(params) {
 
 /** Phantom's answer (`?flow=<id>&…`), or the flow's own address after one. */
 export async function resumeOpen(search) {
+  X.discover();
   const q = new URLSearchParams(search);
   if (location.hash || [...q.keys()].some((k) => !REPLY_KEYS.includes(k)) || new Set(q.keys()).size !== [...q.keys()].length) {
     return stop('This address has parameters this page does not use. Refusing it.', 'bad-link');
@@ -105,6 +110,7 @@ async function run(flowId, flow, reply) {
   const msg = (t = '') => {
     $('open-msg').textContent = t;
   };
+  const chain = X.chainOf(DEPLOYMENTS[PROGRAM_ID]); // the release network's Wallet Standard chain
   const redirectLink = `${new URL('./', location.href).href}?flow=${encodeURIComponent(flowId)}`;
   const s = flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null;
 
@@ -114,9 +120,8 @@ async function run(flowId, flow, reply) {
     try {
       if (reply.has('phantom_encryption_public_key')) {
         const { wallet } = P.readConnectReply(reply, store, flowId);
-        signingAddress(wallet, 'The wallet');
-        if (!s || forbiddenCreators(s).includes(wallet)) throw new Error('This wallet is the agent, the refund key or a vault address. Connect the wallet that pays.');
-        Object.assign(flow, { step: 'sign', wallet });
+        checkWallet(wallet, s);
+        Object.assign(flow, { step: 'sign', wallet, via: null });
         save();
       } else if (flow.step === 'signing' || flow.step === 'phantom') {
         if (flow.step === 'signing') Object.assign(flow, { step: 'phantom' }); // until the reply is checked
@@ -159,8 +164,11 @@ async function run(flowId, flow, reply) {
     details(flow, flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null, { save, flowId });
     try {
       if (flow.step === 'passkey') return say(C.passkey(flow.link.agent, solAmount(flow.link.amount)), C.passkeyButton, createPasskey, 'open-passkey');
-      if (flow.step === 'connect') return say(C.connect, C.connectButton, connect, 'open-connect');
+      if (flow.step === 'connect') {
+        return X.walletFor(chain) ? say(C.connect, C.connectWalletButton, connectExtension, 'open-connect') : say(C.connect, C.connectButton, connect, 'open-connect');
+      }
       if (flow.step === 'sign') return await showSign();
+      if (flow.step === 'phantom' && flow.via === 'extension') return await askExtension();
       if (flow.step === 'phantom') return say(C.phantom, C.phantomButton, openPhantom, 'open-phantom');
       if (flow.step === 'sent') return await confirmSent();
       throw new Error('unknown step');
@@ -219,6 +227,31 @@ async function run(flowId, flow, reply) {
     location.assign(P.connectUrl({ appUrl: location.origin, redirectLink, dappPublicKey }));
   }
 
+  // Step 2, with a browser extension: it connects in this tab.
+  function connectExtension() {
+    const undo = busy('open-connecting');
+    const wallet = X.walletFor(chain);
+    (wallet ? X.connect(wallet, chain) : Promise.reject(new Error('gone'))).then(
+      (accounts) => {
+        if (!accounts.length) throw new Error('no account');
+        return accounts[0].address;
+      },
+    ).then((address) => {
+      try {
+        checkWallet(address, readSetup({ programId: PROGRAM_ID, bytes: flow.setup }));
+      } catch (e) {
+        undo();
+        return msg(e.message);
+      }
+      Object.assign(flow, { step: 'sign', wallet: address, via: 'extension' });
+      save();
+      return render();
+    }, () => {
+      undo();
+      msg(C.walletNotConnected);
+    });
+  }
+
   // Step 3: enough SOL in the wallet, then the passkey's proof, then the checked opening.
   async function showSign() {
     const shortBy = await missing(rpc, flow.wallet, flow.link.amount);
@@ -273,12 +306,35 @@ async function run(flowId, flow, reply) {
     location.assign(url);
   }
 
-  function expired() {
+  // Step 4, with a browser extension: it prompts by itself, so the page asks it at once and shows no button.
+  async function askExtension() {
+    if (Date.now() / 1000 > flow.expiresAt - MIN_LEFT_TO_SEND - 60) return expired();
+    const wallet = X.walletFor(chain);
+    if (!wallet) {
+      Object.assign(flow, { step: 'connect', wallet: null, via: null, message: null, wire: null, expiresAt: null, blockhash: null });
+      save();
+      msg(C.walletGone);
+      return render();
+    }
+    say(C.wallet, null, null, 'open-wallet');
+    let signedWire;
+    try {
+      signedWire = await X.signTransaction(wallet, chain, flow.wallet, flow.wire);
+    } catch {
+      return signAgain(C.walletRefused);
+    }
+    return send(signedWire);
+  }
+
+  /** Nothing was sent: back to Face ID, for a fresh proof. */
+  function signAgain(sentence) {
     Object.assign(flow, { step: 'sign', message: null, wire: null, expiresAt: null });
     save();
-    msg(C.expired);
+    msg(sentence);
     return render();
   }
+
+  const expired = () => signAgain(flow.via === 'extension' ? C.walletExpired : C.expired);
 
   // Step 5: the signed transaction is the checked one, then it is sent.
   async function send(signedWire) {
@@ -286,6 +342,8 @@ async function run(flowId, flow, reply) {
     try {
       ({ signature } = await checkSignedOpening({ checkedMessage: flow.message, signedWire, wallet: flow.wallet, verify: verifyEd25519 }));
     } catch (e) {
+      // An extension has no Open Phantom step to go back to: the owner confirms again.
+      if (flow.via === 'extension') return signAgain(e.message === C.phantomChanged ? C.walletChanged : e.message);
       msg(e.message);
       return render();
     }
@@ -369,6 +427,12 @@ async function run(flowId, flow, reply) {
   return render();
 }
 
+/** The connected wallet can pay for this setup: a signing address, and not the agent, the refund key or a vault address. */
+function checkWallet(wallet, s) {
+  signingAddress(wallet, 'The wallet');
+  if (!s || forbiddenCreators(s).includes(wallet)) throw new Error('This wallet is the agent, the refund key or a vault address. Connect the wallet that pays.');
+}
+
 /** Lamports the wallet lacks to pay the amount and the fee, and to keep at least its rent minimum if anything is left. */
 async function missing(rpc, wallet, amount) {
   const [account] = await N.getAccounts(rpc, [wallet]);
@@ -441,7 +505,7 @@ function details(flow, s, { save, flowId }) {
   if (flow.rpc && flow.rpc !== PAGE_RPC) warnings.push('This network endpoint is not the one this page was released with.');
   $('open-warnings').replaceChildren(...warnings.map((w) => li(w)));
   $('open-checked').textContent = flow.message
-    ? `Checked before Phantom signs: one transaction, paid and signed only by ${flow.wallet}, holding your passkey's proof and the opening of vault ${s.vault} with ${sol(flow.link.amount)}, and nothing else.`
+    ? `Checked before ${flow.via === 'extension' ? 'the wallet' : 'Phantom'} signs: one transaction, paid and signed only by ${flow.wallet}, holding your passkey's proof and the opening of vault ${s.vault} with ${sol(flow.link.amount)}, and nothing else.`
     : '';
   $('open-done-details').hidden = true;
   $('open-rpc').value = flow.rpc ?? '';

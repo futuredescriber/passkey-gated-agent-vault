@@ -168,17 +168,30 @@ test('known fields only; the refund key is pasted only into the restore box, and
   assert.deepEqual([...open.matchAll(/\$\('restore-key'\)\.value/g)].length, 2, 'read once, cleared once');
 });
 
-test('wallets: only the Phantom app, through its documented deeplinks built in setup/phantom.js; no injected wallet anywhere', () => {
+test('wallets: the Phantom app through its deeplinks (setup/phantom.js), or a Wallet Standard extension (setup/extension.js) only to connect and sign; no injected provider anywhere', () => {
+  const standard = (page, f) => page === 'setup' && f === 'extension.js';
   for (const [page, dir] of Object.entries(PAGES)) {
     for (const f of siteFiles(dir)) {
       const s = read(dir, f);
-      // No injected provider, wallet standard or adapter: the page never asks a browser wallet for anything.
-      assert.doesNotMatch(s, /window\.(solana|phantom|backpack|solflare)|\.(solana|phantom)\.(connect|request|signTransaction)|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet|getWallets/i, `${page}/${f}`);
+      // No injected provider, adapter or wallet-side send, in any file.
+      assert.doesNotMatch(s, /window\.(solana|phantom|backpack|solflare)|\.(solana|phantom)\.(connect|request|signTransaction)|wallet-adapter|walletconnect|signAndSend|signMessage|registerWallet|getWallets/i, `${page}/${f}`);
+      // Wallet Standard only in setup/extension.js.
+      if (!standard(page, f)) assert.doesNotMatch(s, /wallet-standard|standard:|solana:sign/i, `${page}/${f}`);
       // Only phantom.js knows Phantom's address.
       if (!(page === 'setup' && f === 'phantom.js')) assert.doesNotMatch(s, /phantom\.app|PHANTOM_BASE/, `${page}/${f}`);
     }
   }
   assert.match(read(PAGES.setup, 'phantom.js'), /^export const PHANTOM_BASE = 'https:\/\/phantom\.app\/ul\/v1';$/m);
+  // extension.js: the two discovery events, connect and signTransaction, and nothing else of a wallet's.
+  const ext = read(PAGES.setup, 'extension.js');
+  assert.deepEqual([...new Set(ext.match(/'(?:wallet-standard|standard|solana):[a-zA-Z-]+'/g))].sort(),
+    ["'solana:devnet'", "'solana:localnet'", "'solana:mainnet'", "'solana:signTransaction'", "'solana:testnet'", "'standard:connect'", "'wallet-standard:app-ready'", "'wallet-standard:register-wallet'"]);
+  assert.doesNotMatch(ext, /localStorage|fetch\(|\bimport\b/);
+  // open.js words the refusal of a changed transaction for an extension by matching opening-rules.js's sentence.
+  assert.match(read(PAGES.setup, 'kit/opening-rules.js'), /^const CHANGED = 'Phantom changed the transaction, so nothing was sent\.';$/m);
+  assert.match(read(PAGES.setup, 'text.js'), /^  phantomChanged: 'Phantom changed the transaction, so nothing was sent\.',$/m);
+  // Only open.js uses it.
+  for (const f of siteFiles(PAGES.setup).filter((x) => x !== 'open.js')) assert.doesNotMatch(read(PAGES.setup, f), /extension\.js/, f);
 });
 
 test('the Content-Security-Policy: no inline script, no eval, nothing but the RPC endpoint', () => {
