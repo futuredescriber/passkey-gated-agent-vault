@@ -14,6 +14,71 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Lean proof-surface tightening (`main`)
+
+Proofs and docs only: no Rust (`programs/vault/`), generated Lean (`VaultCore/`),
+or model definitions changed.
+
+- **Minimal `Exec` (`formal-extracted/Proofs/Simulation.lean`).** Pruned
+  redundant and disconnected hypotheses from `Exec`: `withdraw` now takes
+  `td`'s fields and `dec.val` directly from `WithdrawAccounts` and drops its
+  duplicate `sleeve_bump` and `hmk`; `sweepSol` drops its duplicate
+  `sleeve_bump` and separate `wallet`/`hwk`; `finishSwap` drops `hroute`
+  (implied by `vout` and `hsource`) and unused `sleeve_bump`; `beginSwap` and
+  `finishSwap` now state all balance reads on real balances `W`/`W'` instead
+  of assuming `s.tokens`, deriving the model-ledger equalities from
+  `VaultLinked` in `exec_sim`.
+- **Reviewer entry point (`formal-extracted/Proofs/Blueprint.lean`).** Added a
+  single certificate (`Proofs.Blueprint.certified`, mirroring
+  `formal/Blueprint.lean`) fixing the exact proposition types of 20 end-to-end
+  extracted claims: all whole-run `program_*` safety, opening-allocation
+  (`program_wallet_allocations`), and real-balance ledger theorems,
+  `Op.spec_satisfiable`, `program_trace_inhabited`, `window_24h_cap`, and
+  `opening_transaction_allowed`. Registered in `Proofs.lean`, `AxiomsCheck.lean`
+  (trimmed to print only `Proofs.Blueprint.certified` and the full-namespace
+  sweep summary instead of ~140 individual lines), and
+  `scripts/reviewer-demo.mjs`.
+- **Non-vacuity witness (`formal-extracted/Proofs/Simulation.lean`).** Proved
+  `program_trace_inhabited`: a concrete 1-step `wallet_open` run on a zeroed
+  vault inhabiting `Keys addr env.deployment ∧ ProgramTrace env C addr VS hist v s W`
+  (certified in `Proofs.Blueprint.Claims`), confirming the whole-run extracted
+  theorems are not vacuously true.
+- **Machine-readable verification index (`scripts/reviewer-demo.mjs`).** Added
+  a declarative `claims` array to the JSON report mapping the 8 headline
+  security claims to their `formal/Blueprint.lean` and
+  `formal-extracted/Proofs/Blueprint.lean` theorem names, LiteSVM test files,
+  and top-level Lean assumption predicates.
+- **24-hour rolling-window cap (`formal-extracted/Proofs/Window.lean`).**
+  Proved `window_24h_cap`: along any sequence of accepted `trade::spend` calls
+  from a fresh window with non-decreasing hours (`WindowTrace`), the total
+  spent in any 24-hour interval `[t0, t0 + 86400]` is at most `cap`, closing
+  the previously open caveat in `formal-extracted/README.md`.
+- **Zero linter suppressions (`formal-extracted/Proofs/Ledger.lean`).**
+  Removed the only three `set_option linter.* false` overrides in the
+  repository (`unusedSimpArgs`, `unnecessarySeqFocus`, `unusedTactic`) and
+  cleaned up lines 1094 and 1113 so all Lean files compile under
+  `-DwarningAsError=true` with no linter suppressions.
+- **Docs refreshed and deduplicated.** Updated the source-correspondence line
+  table in `formal/README.md` from `ec77c97` to `8ae5d2c`, and deduplicated
+  `formal-extracted/README.md` from 311 lines / 75,425 bytes to 125 lines /
+  21,221 bytes by merging the two overlapping assumption sections into one
+  `## Trust boundary and assumptions` section while preserving every assumption
+  and caveat.
+
+Recorded on 2026-12-08, x86_64 macOS host (working tree on top of `8ae5d2c`).
+
+| Check | Command | Result |
+|---|---|---|
+| Lean 4 formal specification | `cd formal && lake clean && lake build`, placeholder scan, `AxiomsCheck.lean` | **Build completed** (20 jobs); scan found nothing; `Blueprint.certified` axioms `[propext, Classical.choice, Quot.sound]` |
+| Extracted proofs (host) | `formal-extracted/check.sh` | **Build completed** (3,672 jobs); scan found nothing; `'Proofs.Blueprint.certified'` and all **719** theorems in `Proofs` depend only on `[propext, Classical.choice, Quot.sound]` |
+| One command (pinned container) | `scripts/check-extracted.sh` (`--network none`) | **Passed** (2m55s): `Generated files match.`, build completed (3,636 jobs), `'Proofs.Blueprint.certified'` and all **719** theorems depend only on `[propext, Classical.choice, Quot.sound]` |
+| Linter suppressions | `rg -n 'set_option' formal/ formal-extracted/Proofs/ formal-extracted/AxiomsCheck.lean` | **0 matches** |
+| Expected-build inputs | `node scripts/reviewer-demo.mjs --check-build-inputs` | **Passed** (`programs/vault` build inputs unchanged) |
+| Leak gate | `scripts/leak-gate.sh` (with private pattern file) | **Passed** |
+
+Not run: Rust/LiteSVM/fuzzer, kit/client/page/Hermes suites, and reviewer demo
+(none of those areas changed).
+
 ## Phone owner flow on a phone (`phone-run-1`)
 
 The owner's own phone, once, on Solana devnet: Safari, the Phantom app with a

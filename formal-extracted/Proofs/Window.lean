@@ -10,8 +10,10 @@ a cap. The theorems give `roll`'s result as a relation (`RollOf`), and show
 that `try_spend` succeeds exactly when the rolled total plus the amount is
 within the cap, and that the window's total afterwards is that sum. The
 model has no windows (its `runtimeOK` may refuse any step), so these are
-spec theorems only. That no 24-hour period can exceed the cap is argued in
-`spend_window.rs`, not proven here.
+spec theorems on `vault_core::spend_window` and `trade::spend`.
+`window_24h_cap` proves that along any sequence of accepted `trade::spend`
+calls from a fresh window with non-decreasing hours, the total spent in any
+24-hour period `[t0, t0 + 86400]` is at most `cap`.
 -/
 
 open Aeneas Aeneas.Std Result
@@ -397,5 +399,277 @@ theorem spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) :
   · simp only [↓reduceIte, WP.spec_ok, WP.uncurry', true_or, forall_const, reduceCtorEq,
       false_implies, and_true, true_and, true_iff]
     exact ⟨hb.mp rfl, hs rfl⟩
+
+/-! ## The 24-hour rolling cap invariant -/
+
+/-- A window whose 25 buckets are all zero (e.g., a freshly opened vault). -/
+def FreshWindow (w : spend_window.Window) : Prop :=
+  ∀ j (hj : j < 25), u64 (w.spent.val[j]'(by simp; omega)) = 0
+
+/-- A sequence of accepted `trade.spend` calls from a fresh window under
+    non-decreasing hours. The history is newest first: `(now, amount)`. -/
+inductive WindowTrace (cap : U64) : List (I64 × Nat) → spend_window.Window → Prop
+  | init (w : spend_window.Window) (hfresh : FreshWindow w) : WindowTrace cap [] w
+  | spend {hist : List (I64 × Nat)} {w w' : spend_window.Window}
+      (prev : WindowTrace cap hist w) (now : I64) (amount : U64)
+      (hmono : u64 w.hour ≤ hourOf now)
+      (hok : trade.spend w now amount cap = ok (.Ok (), w')) :
+      WindowTrace cap ((now, amount.val) :: hist) w'
+
+/-- Total spent in `hist` during the 25-hour span `[H - 24, H]` whose hour
+    maps to bucket `j`. -/
+def bucketSum (hist : List (I64 × Nat)) (H j : Nat) : Nat :=
+  ((hist.filter fun e => H - 24 ≤ hourOf e.1 ∧ hourOf e.1 ≤ H ∧ hourOf e.1 % 25 = j).map Prod.snd).sum
+
+/-- Total spent in `hist` during the 25-hour span `[H - 24, H]`. -/
+def spanSum (hist : List (I64 × Nat)) (H : Nat) : Nat :=
+  ((hist.filter fun e => H - 24 ≤ hourOf e.1 ∧ hourOf e.1 ≤ H).map Prod.snd).sum
+
+private theorem sum_range_bucketSum (hist : List (I64 × Nat)) (H : Nat) :
+    ∀ n ≤ 25, ((List.range n).map (bucketSum hist H)).sum =
+      ((hist.filter fun e => H - 24 ≤ hourOf e.1 ∧ hourOf e.1 ≤ H ∧ hourOf e.1 % 25 < n).map Prod.snd).sum := by
+  intro n hn
+  induction n with
+  | zero =>
+    simp only [List.range_zero, List.map_nil, List.sum_nil]
+    have : (hist.filter fun e => H - 24 ≤ hourOf e.1 ∧ hourOf e.1 ≤ H ∧ hourOf e.1 % 25 < 0) = [] := by
+      induction hist with
+      | nil => rfl
+      | cons a t _ => simp
+    rw [this]; rfl
+  | succ k ih =>
+    rw [List.range_succ, List.map_append, List.sum_append, List.map_singleton, List.sum_singleton, ih (by omega)]
+    clear ih
+    unfold bucketSum
+    induction hist with
+    | nil => simp
+    | cons a t iht =>
+      simp only [List.filter_cons]
+      by_cases h1 : H - 24 ≤ hourOf a.1 ∧ hourOf a.1 ≤ H
+      · by_cases h2 : hourOf a.1 % 25 < k
+        · have h3 : ¬ (hourOf a.1 % 25 = k) := by omega
+          have h4 : hourOf a.1 % 25 < k + 1 := by omega
+          rw [decide_eq_true ⟨h1.1, h1.2, h2⟩,
+              decide_eq_false (fun ⟨_, _, hm⟩ => h3 hm),
+              decide_eq_true ⟨h1.1, h1.2, h4⟩]
+          simp only [↓reduceIte, Bool.false_eq_true, List.map_cons, List.sum_cons]; omega
+        · by_cases h3 : hourOf a.1 % 25 = k
+          · have h4 : hourOf a.1 % 25 < k + 1 := by omega
+            rw [decide_eq_false (fun ⟨_, _, hm⟩ => h2 hm),
+                decide_eq_true ⟨h1.1, h1.2, h3⟩,
+                decide_eq_true ⟨h1.1, h1.2, h4⟩]
+            simp only [↓reduceIte, Bool.false_eq_true, List.map_cons, List.sum_cons]; omega
+          · have h4 : ¬ (hourOf a.1 % 25 < k + 1) := by omega
+            rw [decide_eq_false (fun ⟨_, _, hm⟩ => h2 hm),
+                decide_eq_false (fun ⟨_, _, hm⟩ => h3 hm),
+                decide_eq_false (fun ⟨_, _, hm⟩ => h4 hm)]
+            simp only [Bool.false_eq_true, ↓reduceIte]
+            exact iht
+      · rw [decide_eq_false (fun ⟨hlo, hhi, _⟩ => h1 ⟨hlo, hhi⟩),
+            decide_eq_false (fun ⟨hlo, hhi, _⟩ => h1 ⟨hlo, hhi⟩),
+            decide_eq_false (fun ⟨hlo, hhi, _⟩ => h1 ⟨hlo, hhi⟩)]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        exact iht
+
+private theorem sumW_eq_range (w : spend_window.Window) :
+    sumW w = ((List.range 25).map fun j => if hj : j < 25 then u64 (w.spent.val[j]'(by simp; omega)) else 0).sum := by
+  unfold sumW
+  have hlen : w.spent.val.length = 25 := by simp
+  have hmap : w.spent.val.map u64 =
+      (List.range 25).map fun j => if hj : j < 25 then u64 (w.spent.val[j]'(by simp; omega)) else 0 := by
+    apply List.ext_getElem
+    · simp [hlen]
+    · intro i h1 h2
+      simp only [List.getElem_map, List.getElem_range]
+      have hi : i < 25 := by simp [hlen] at h1; exact h1
+      simp [hi]
+  rw [hmap]
+
+private theorem rollOf_sumW_eq {w w1 w1' : spend_window.Window} {now : I64}
+    (h1 : RollOf w now w1) (h2 : RollOf w now w1') : sumW w1 = sumW w1' := by
+  rw [sumW_eq_range w1, sumW_eq_range w1']
+  congr 1
+  apply List.map_congr_left
+  intro j hj
+  rw [List.mem_range] at hj
+  simp only [hj, ↓reduceDIte]
+  unfold RollOf at h1 h2
+  by_cases hle : hourOf now ≤ u64 w.hour
+  · simp only [hle, ↓reduceIte] at h1 h2
+    rw [h1, h2]
+  · simp only [hle, ↓reduceIte] at h1 h2
+    obtain ⟨-, hb1⟩ := h1
+    obtain ⟨-, hb2⟩ := h2
+    by_cases hc : Cleared (u64 w.hour) (hourOf now) j
+    · rw [(hb1 j hj).1 hc, (hb2 j hj).1 hc]
+    · rw [(hb1 j hj).2 hc, (hb2 j hj).2 hc]
+
+private theorem rollOf_hour {w w1 : spend_window.Window} {now : I64}
+    (hmono : u64 w.hour ≤ hourOf now) (hroll : RollOf w now w1) :
+    u64 w1.hour = hourOf now := by
+  unfold RollOf at hroll
+  split at hroll
+  · rename_i hle; rw [hroll]; omega
+  · exact hroll.1
+
+private theorem sum_filter_le {α : Type} (xs : List α) (f : α → Nat) (p q : α → Bool)
+    (hpq : ∀ x ∈ xs, p x = true → q x = true) :
+    ((xs.filter p).map f).sum ≤ ((xs.filter q).map f).sum := by
+  induction xs with
+  | nil => simp
+  | cons a t ih =>
+    have iht := ih (fun x hx => hpq x (List.mem_cons_of_mem _ hx))
+    simp only [List.filter_cons]
+    cases hp : p a
+    · cases q a <;> simp only [Bool.false_eq_true, ↓reduceIte, List.map_cons, List.sum_cons] <;> omega
+    · rw [hpq a (List.mem_cons_self ..) hp]
+      simp only [↓reduceIte, List.map_cons, List.sum_cons]; omega
+
+private theorem window_trace_inv {cap : U64} {hist : List (I64 × Nat)} {w : spend_window.Window}
+    (tr : WindowTrace cap hist w) :
+    (∀ e ∈ hist, hourOf e.1 ≤ u64 w.hour) ∧
+    (∀ j (hj : j < 25), u64 (w.spent.val[j]'(by simp; omega)) = bucketSum hist (u64 w.hour) j) ∧
+    (hist ≠ [] → sumW w ≤ cap.val) := by
+  induction tr with
+  | init w hfresh =>
+    refine ⟨(fun _ h => nomatch h), fun j hj => ?_, fun h => absurd rfl h⟩
+    simp [hfresh j hj, bucketSum]
+  | @spend hist w w' prev now amount hmono hok ih =>
+    obtain ⟨hhist, hbuck, _⟩ := ih
+    have hsp := spend_spec w now amount cap
+    rw [hok, WP.spec_ok] at hsp
+    obtain ⟨hfits, -, hspent, -⟩ := hsp
+    obtain ⟨w1, hroll, hsum_w', hhour', hslot⟩ := hspent rfl
+    obtain ⟨w1', hroll', hcap⟩ := hfits.mp rfl
+    have hsum_eq : sumW w1 = sumW w1' := rollOf_sumW_eq hroll hroll'
+    have hhour1 : u64 w1.hour = hourOf now := rollOf_hour hmono hroll
+    have hhour_w' : u64 w'.hour = hourOf now := by rw [hhour']; exact hhour1
+    have hle_cap : sumW w' ≤ cap.val := by omega
+    refine ⟨?_, ?_, fun _ => hle_cap⟩
+    · intro e he
+      rw [hhour_w']
+      cases he with
+      | head => exact le_refl _
+      | tail _ hmem => exact le_trans (hhist e hmem) hmono
+    · intro j hj
+      rw [hhour_w']
+      have hw1_buck : u64 (w1.spent.val[j]'(by simp; omega)) = bucketSum hist (hourOf now) j := by
+        unfold RollOf at hroll
+        split at hroll
+        · rename_i hle
+          have heq : hourOf now = u64 w.hour := by omega
+          rw [hroll, heq]; exact hbuck j hj
+        · rename_i hgt
+          obtain ⟨-, hrb⟩ := hroll
+          by_cases hc : Cleared (u64 w.hour) (hourOf now) j
+          · rw [(hrb j hj).1 hc]
+            symm
+            unfold bucketSum
+            have hnil : (hist.filter fun e => hourOf now - 24 ≤ hourOf e.1 ∧ hourOf e.1 ≤ hourOf now ∧
+                hourOf e.1 % 25 = j) = [] := by
+              rw [List.filter_eq_nil_iff]
+              intro e he
+              simp only [decide_eq_true_eq, not_and]
+              intro hlo hhi hmod
+              have hle := hhist e he
+              rcases hc with h25 | ⟨k, hk1, hk2, hkm⟩
+              · omega
+              · have h1 : hourOf e.1 < u64 w.hour + k := by omega
+                have h2 : (u64 w.hour + k) - hourOf e.1 < 25 := by omega
+                have h3 : (u64 w.hour + k) % 25 = hourOf e.1 % 25 := hkm.trans hmod.symm
+                omega
+            rw [hnil]; rfl
+          · rw [(hrb j hj).2 hc, hbuck j hj]
+            unfold bucketSum
+            congr 2
+            apply List.filter_congr
+            intro e he
+            have hle := hhist e he
+            rw [decide_eq_decide]
+            constructor
+            · rintro ⟨h1, _, h3⟩
+              refine ⟨?_, le_trans hle hmono, h3⟩
+              by_contra hlt
+              apply hc
+              right
+              refine ⟨hourOf e.1 + 25 - u64 w.hour, by omega, by omega, ?_⟩
+              have : u64 w.hour + (hourOf e.1 + 25 - u64 w.hour) = hourOf e.1 + 25 := by omega
+              rw [this]; omega
+            · rintro ⟨h1, _, h3⟩
+              exact ⟨by omega, hle, h3⟩
+      have hupd := hslot j hj
+      rw [hhour1] at hupd
+      unfold bucketSum
+      simp only [List.filter_cons]
+      by_cases hjm : j = hourOf now % 25
+      · rw [hupd.1 hjm, hw1_buck]
+        have hcond : hourOf now - 24 ≤ hourOf now ∧ hourOf now ≤ hourOf now ∧ hourOf now % 25 = j :=
+          ⟨by omega, le_refl _, hjm.symm⟩
+        rw [decide_eq_true hcond]
+        simp only [↓reduceIte, List.map_cons, List.sum_cons, bucketSum]; omega
+      · rw [hupd.2 hjm, hw1_buck]
+        have hcond : ¬ (hourOf now - 24 ≤ hourOf now ∧ hourOf now ≤ hourOf now ∧ hourOf now % 25 = j) := by
+          intro ⟨_, _, hm⟩; exact hjm hm.symm
+        rw [decide_eq_false hcond]
+        simp only [Bool.false_eq_true, ↓reduceIte]; rfl
+
+private theorem spanSum_eq_sumW {cap : U64} {hist : List (I64 × Nat)} {w : spend_window.Window}
+    (tr : WindowTrace cap hist w) :
+    spanSum hist (u64 w.hour) = sumW w := by
+  obtain ⟨-, hbuck, -⟩ := window_trace_inv tr
+  rw [sumW_eq_range]
+  have hcongr : (List.range 25).map (fun j => if hj : j < 25 then u64 (w.spent.val[j]'(by simp; omega)) else 0) =
+      (List.range 25).map (bucketSum hist (u64 w.hour)) := by
+    apply List.map_congr_left
+    intro j hj
+    rw [List.mem_range] at hj
+    simp only [hj, ↓reduceDIte]
+    exact hbuck j hj
+  rw [hcongr, sum_range_bucketSum hist (u64 w.hour) 25 (le_refl 25)]
+  unfold spanSum
+  congr 2
+  apply List.filter_congr
+  intro e _
+  have : hourOf e.1 % 25 < 25 := Nat.mod_lt _ (by omega)
+  simp [this]
+
+private theorem hourOf_le_add_24 (t0 : Int) (t1 t2 : I64)
+    (h1 : t0 ≤ t1.val) (h2 : t2.val ≤ t0 + 86400) :
+    hourOf t2 - 24 ≤ hourOf t1 := by
+  unfold hourOf
+  omega
+
+/-- **24-hour rolling cap:** along any sequence of accepted `trade.spend`
+    calls from a fresh window with non-decreasing hours, the total spent in
+    any 24-hour interval `[t0, t0 + 86400]` is at most `cap`. -/
+theorem window_24h_cap {cap : U64} {hist : List (I64 × Nat)} {w : spend_window.Window}
+    (tr : WindowTrace cap hist w) (t0 : Int) :
+    ((hist.filter fun e => t0 ≤ e.1.val ∧ e.1.val ≤ t0 + 86400).map Prod.snd).sum ≤ cap.val := by
+  induction tr with
+  | init w _ => simp
+  | @spend hist w w' prev now amount hmono hok ih =>
+    by_cases hin : t0 ≤ now.val ∧ now.val ≤ t0 + 86400
+    · have tr' := WindowTrace.spend prev now amount hmono hok
+      have hcap := (window_trace_inv tr').2.2 (List.cons_ne_nil _ _)
+      have hspan := spanSum_eq_sumW tr'
+      have hhour : u64 w'.hour = hourOf now := by
+        have hsp := spend_spec w now amount cap
+        rw [hok, WP.spec_ok] at hsp
+        obtain ⟨w1, hroll, -, hhour', -⟩ := hsp.2.2.1 rfl
+        rw [hhour']; exact rollOf_hour hmono hroll
+      rw [hhour] at hspan
+      have hall : ∀ e ∈ (now, amount.val) :: hist, hourOf e.1 ≤ hourOf now := by
+        have := (window_trace_inv tr').1; rw [hhour] at this; exact this
+      have hsub := sum_filter_le ((now, amount.val) :: hist) Prod.snd
+        (fun e => decide (t0 ≤ e.1.val ∧ e.1.val ≤ t0 + 86400))
+        (fun e => decide (hourOf now - 24 ≤ hourOf e.1 ∧ hourOf e.1 ≤ hourOf now))
+        (fun e he h => by
+          rw [decide_eq_true_eq] at h ⊢
+          exact ⟨hourOf_le_add_24 t0 e.1 now h.1 hin.2, hall e he⟩)
+      unfold spanSum at hspan
+      omega
+    · rw [List.filter_cons, decide_eq_false hin]
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      exact ih
 
 end Proofs

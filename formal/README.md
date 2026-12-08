@@ -42,7 +42,7 @@ The allocation theorem also states the funding signer's role exclusions. It boun
 
 ## Rust-to-Lean extraction
 
-The model above is a hand transcription. [`../formal-extracted`](../formal-extracted/README.md) extracts the vault account's layout and the plain-data rules of all 16 instructions (`wrap_sol` only for its sleeve index check) from the Rust (`programs/vault/core`) with Charon and Aeneas. On the same Lean version and against this folder's definitions (a Lake path dependency), it proves that whenever each returns `Ok` for an account linked to a model `State`, the model's `Vault.Allowed` holds for the matching event (given the passkey check and the wrapper's address checks, where there are any) and the account afterwards is linked to the model's state after the step. It covers the rules, not the account handling around them, proves the account invariants that `wallet_open` establishes hold over any run of the extracted functions (assuming the wrappers write the account only through them), and does not change this certificate. This folder's build stays free of Mathlib and Aeneas; only `formal-extracted` uses them. Its scope and assumptions are listed there.
+The model above is a hand transcription. [`../formal-extracted`](../formal-extracted/README.md) extracts the vault account's layout, the plain-data rules of all 16 instructions (`wrap_sol` only for its sleeve index check), and the account-check decisions from the Rust (`programs/vault/core`) with Charon and Aeneas. On the same Lean version and against this folder's definitions (a Lake path dependency), it proves per-instruction refinement, whole-run simulation with real balances linked on the vault's accounts (`Proofs/Simulation.lean`, `Proofs/Ledger.lean`), the 24-hour rolling-window cap (`window_24h_cap`), and a single 19-claim certificate (`Proofs/Blueprint.lean`). The wrappers' account reads, address derivations, passkey check, and CPIs remain assumed; this folder's build stays free of Mathlib and Aeneas (only `formal-extracted` uses them). Scope and assumptions are listed in [`../formal-extracted/README.md`](../formal-extracted/README.md).
 
 ## Debit instructions and their proofs
 
@@ -59,7 +59,7 @@ Tags 8 and 26 set the exit target. Rust dispatches 26 to `close_to_source`, whic
 
 ## Source correspondence
 
-Paths and line numbers are relative to the repository root at commit `ec77c97` on `main`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
+Paths and line numbers are relative to the repository root at commit `8ae5d2c` on `main`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
 
 | Check or operation | Production source | Lean specification or proof |
 |---|---|---|
@@ -67,24 +67,24 @@ Paths and line numbers are relative to the repository root at commit `ec77c97` o
 | 1 · record proposal | `programs/vault/src/ix/proposal.rs:28` | `formal/Vault/Model.lean:255` |
 | 2 · cancel proposal | `programs/vault/src/ix/proposal.rs:64` | `formal/Vault/Model.lean:260` |
 | 3 · approve | `programs/vault/src/ix/proposal.rs:80` | `formal/Vault/Model.lean:261` |
-| 4 · begin swap and require matching finish | `programs/vault/src/ix/swap.rs:68` | `formal/Vault/Model.lean:263` |
-| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:118` | `formal/Vault/Model.lean:240` |
+| 4 · begin swap and require matching finish | `programs/vault/src/ix/swap.rs:69` | `formal/Vault/Model.lean:263` |
+| 5 · finish swap, checked input and output deltas | `programs/vault/src/ix/swap.rs:119` | `formal/Vault/Model.lean:240` |
 | 7 · withdraw | `programs/vault/src/ix/transfer.rs:26` | `formal/Vault/Model.lean:270` |
 | 8 · start or switch exit | `programs/vault/src/ix/exit.rs:34` | `formal/Vault/Model.lean:272` |
 | 11 · sweep tokens or close account | `programs/vault/src/ix/exit.rs:94` | `formal/Vault/Model.lean:276` |
 | 12 · sweep sleeve SOL and vault excess | `programs/vault/src/ix/exit.rs:143` | `formal/Vault/Model.lean:277` |
 | 13 · lock down | `programs/vault/src/ix/settings.rs:47` | `formal/Vault/Model.lean:281` |
-| 17 · wrap sleeve SOL | `programs/vault/src/ix/housekeeping.rs:21` | `formal/Vault/Model.lean:282` |
-| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:96` | `formal/Vault/Model.lean:283` |
+| 17 · wrap sleeve SOL | `programs/vault/src/ix/housekeeping.rs:20` | `formal/Vault/Model.lean:282` |
+| 23 · sweep intake to wrapped SOL | `programs/vault/src/ix/open.rs:94` | `formal/Vault/Model.lean:283` |
 | 26 · close to source | `programs/vault/src/ix/exit.rs:69` | `formal/Vault/Model.lean:274` |
-| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:46` | `formal/Vault/Model.lean:278` |
+| 27 · sweep stray tokens | `programs/vault/src/ix/stray.rs:47` | `formal/Vault/Model.lean:278` |
 | 28 · check and enroll a new mint | `programs/vault/src/ix/settings.rs:26`, `programs/vault/core/src/listing.rs:28` | `formal/Vault/Model.lean:253`, `formal/Vault/Safety.lean:137` |
-| 29 · restore the setup from the starter mint accounts and check each mint before funding | `programs/vault/src/ix/open.rs:214`, `programs/vault/src/token.rs:73` | `formal/Vault/Model.lean:249`, `formal/Vault/Safety.lean:119` |
-| Setup commitment, role exclusions and fee limits | `programs/vault/core/src/opening.rs:94`, `programs/vault/core/src/opening.rs:373`, `programs/vault/core/src/opening.rs:427`, `programs/vault/src/limits.rs:93–97` | `formal/Vault/Model.lean:220` |
+| 29 · restore the setup from the starter mint accounts and check each mint before funding | `programs/vault/src/ix/open.rs:185`, `programs/vault/src/token.rs:36` | `formal/Vault/Model.lean:249`, `formal/Vault/Safety.lean:119` |
+| Setup commitment, role exclusions and fee limits | `programs/vault/core/src/opening.rs:94`, `programs/vault/core/src/opening.rs:373`, `programs/vault/core/src/opening.rs:426`, `programs/vault/src/limits.rs:99–103` | `formal/Vault/Model.lean:220` |
 | Counter and signature domain | `programs/vault/src/passkey.rs:71` | `formal/Vault/Model.lean:164` |
 | Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/core/src/state.rs:161` | `formal/Vault/Model.lean:88` |
 | Post-open configuration and credential | `programs/vault/core/src/opening.rs:400` | `formal/Vault/Safety.lean:194` |
-| Kind 14 takes the key from the precompile and the origin from clientDataJSON and checks the signed wallet and committed credential | `programs/vault/src/ix/open.rs:137`, `programs/vault/src/ix/open.rs:226`, `programs/vault/src/ix/open.rs:123`, `programs/vault/core/src/opening.rs:561` | `formal/Vault/Safety.lean:6` |
-| First following vault instruction | `programs/vault/src/ix/swap.rs:36` | `formal/Vault/Model.lean:263` |
-| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88`, `programs/vault/src/token.rs:202` | `formal/Vault/Model.lean:322` |
+| Kind 14 takes the key from the precompile and the origin from clientDataJSON and checks the signed wallet and committed credential | `programs/vault/src/ix/open.rs:135`, `programs/vault/src/ix/open.rs:197`, `programs/vault/src/ix/open.rs:121`, `programs/vault/core/src/opening.rs:561` | `formal/Vault/Safety.lean:15` |
+| First following vault instruction | `programs/vault/src/ix/swap.rs:37` | `formal/Vault/Model.lean:263` |
+| Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88`, `programs/vault/src/token.rs:103` | `formal/Vault/Model.lean:322` |
 | Outside deposits (System transfers, token transfers or mints in, `SyncNative`) | none: other programs | `formal/Vault/Model.lean:285` |

@@ -333,14 +333,15 @@ function extractedRow(skip) {
   const durationMs = Date.now() - start;
   const out = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
   const theorems = /All (\d+) theorems in `Proofs`/.exec(out)?.[1];
+  const certLine = "'Proofs.Blueprint.certified' depends on axioms: [propext, Classical.choice, Quot.sound]";
   const cost = { ...base.cost, downloads: {
     imageCachedAtStart: image.present,
     imageBytesOnDisk: dockerImage(EXTRACTED_IMAGE).sizeOnDisk,
     note: image.present ? 'Image already built: nothing downloaded unless its inputs changed (the build reuses cached layers).' : 'Image built in this run: the time includes the downloads and the build.',
   } };
-  const ok = res.status === 0 && out.includes('Generated files match') && theorems;
+  const ok = res.status === 0 && out.includes('Generated files match') && out.includes(certLine) && theorems;
   return { ...base, cost, status: ok ? 'passed' : 'failed', durationMs, observed: ok
-    ? `Generated files match the committed Lean; the proofs built with no placeholders, and all ${theorems} theorems in Proofs depend only on [propext, Classical.choice, Quot.sound].`
+    ? `Generated files match the committed Lean; the proofs built with no placeholders, Proofs.Blueprint.certified and all ${theorems} theorems in Proofs depend only on [propext, Classical.choice, Quot.sound].`
     : `check-extracted.sh failed (exit ${res.status}): ${tail(out)}` };
 }
 
@@ -479,6 +480,65 @@ const NOT_CHECKED = [
   { id: 'locked', link: [11], title: 'Program cannot change', observed: 'Nothing is deployed or locked. The canister half of link 11 is in the canister rows.' },
 ];
 
+const CLAIMS = [
+  {
+    claim: 'Withdrawals, sweeps, and closing pay only the opening funding wallet confirmed by the passkey.',
+    modelTheorem: 'Blueprint.Claims.payout_to_confirmed_wallet',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_payout_to_confirmed_wallet',
+    litesvmTest: 'programs/vault/test/wallet-opening.test.mjs',
+    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside', 'Op'],
+  },
+  {
+    claim: 'Wallet opening enforces role exclusions, agent float bounds, ATA rent cap, positive wrapped remainder, and exact four-move funding.',
+    modelTheorem: 'Blueprint.Claims.wallet_allocations',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_wallet_allocations',
+    litesvmTest: 'programs/vault/test/wallet-opening.test.mjs',
+    assumptions: ['Keys', 'Derived', 'OpeningWrapper', 'ProgramTrace', 'VaultLinked'],
+  },
+  {
+    claim: 'Every swap spends only an approved proposal input and settles at least its signed minimum output while neither locked down nor exiting.',
+    modelTheorem: 'Blueprint.Claims.swap_authorized',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_swap_authorized',
+    litesvmTest: 'programs/vault/test/swap.test.mjs',
+    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside', 'RouteSpec', 'Op'],
+  },
+  {
+    claim: 'No passkey action counter is accepted twice along any run.',
+    modelTheorem: 'Blueprint.Claims.action_counters_unique',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_action_counters_unique',
+    litesvmTest: 'programs/vault/test/webauthn.test.mjs',
+    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside'],
+  },
+  {
+    claim: 'No proposal sequence number is executed twice along any run.',
+    modelTheorem: 'Blueprint.Claims.executed_proposals_unique',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_executed_proposals_unique',
+    litesvmTest: 'programs/vault/test/swap.test.mjs',
+    assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside'],
+  },
+  {
+    claim: 'Total spending accepted by the rolling window in any 24-hour interval never exceeds the configured cap.',
+    modelTheorem: null,
+    extractedTheorem: 'Proofs.Blueprint.Claims.window_24h_cap',
+    litesvmTest: 'programs/vault/test/sell-cost-cap.test.mjs',
+    assumptions: ['WindowTrace'],
+  },
+  {
+    claim: 'An opening transaction contains only the secp256r1 precompile (zero account metas), this program instruction, and ComputeBudget/Lighthouse/Memo siblings.',
+    modelTheorem: null,
+    extractedTheorem: 'Proofs.Blueprint.Claims.opening_transaction_allowed',
+    litesvmTest: 'programs/vault/test/wallet-opening.test.mjs',
+    assumptions: [],
+  },
+  {
+    claim: 'The whole-run extracted trace relation (ProgramTrace with Keys) is inhabited by a concrete wallet_open run.',
+    modelTheorem: 'Blueprint.Claims.positive_reachability',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_trace_inhabited',
+    litesvmTest: 'programs/vault/test/wallet-opening.test.mjs',
+    assumptions: ['Keys', 'Derived', 'OpeningWrapper', 'ProgramTrace', 'VaultLinked'],
+  },
+];
+
 export async function runReviewerDemo({ skipLean = false, skipRebuild = false, skipExtracted = false, recordBuild = false, manifestPath = null, fingerprint = null, icLocal = false } = {}) {
   const started = Date.now();
   const info = gitInfo();
@@ -513,6 +573,7 @@ export async function runReviewerDemo({ skipLean = false, skipRebuild = false, s
     releaseManifest: { file: manifestPath ? path.basename(manifestPath) : null, fingerprint: manifest ? hash(canonical(manifest)) : null, revision: manifest?.revision ?? null },
     environment: { node: process.version, platform: process.platform, arch: process.arch, cpus: os.cpus().length },
     summary: { total: rows.length, passed, failed, skipped, notChecked, overall: failed ? 'failed' : skipped ? 'passed-with-skips' : 'passed', wallTimeMs: Date.now() - started },
+    claims: CLAIMS,
     rows,
     assumptionsAndLimits: [
       'Unsigned, produced by a local rerun, separate from project CI; not an audit or a safety certification.',

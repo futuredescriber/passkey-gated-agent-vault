@@ -34,10 +34,6 @@ open vault_core
 
 namespace Proofs
 
-set_option linter.unusedSimpArgs false
-set_option linter.unnecessarySeqFocus false
-set_option linter.unusedTactic false
-
 /-- The real balances: each account's lamports, each token account's
     `amount` and mint. All are `u64`s. -/
 structure Bal where
@@ -1095,7 +1091,7 @@ theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Addres
     rw [e2, e1]; simp [moved, hsw.symm, hvw.symm]
   refine ⟨⟨?_, trivial, trivial, ?_, ?_⟩, ?_, hwal⟩
   · simp only [Vault.moves, Vault.funded, Spec.applyMoves, Spec.net, List.map_cons, List.map_nil,
-      List.sum_cons, List.sum_nil, beq_iff_eq, ← hsl, ← hvt, hw, asw, asw.symm, avw, avw.symm, asv, asv.symm,
+      List.sum_cons, List.sum_nil, beq_iff_eq, ← hsl, ← hvt, hw, asw, avw, avw.symm, asv,
       ↓reduceIte, and_true]
     obtain ⟨d1, d2⟩ := out
     rw [hw] at d1 d2
@@ -1114,7 +1110,7 @@ theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Addres
       rw [e2, e1]
       simp only [Spec.applyMoves, Spec.net, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
         beq_iff_eq, ← hsl, ← hvt, hw, akw, ↓reduceIte, pl, moved, hkw, inj.eq_iff]
-      by_cases h1 : sleeve = k <;> by_cases h2 : vault = k <;> simp [h1, h2, eq_comm] <;> omega
+      by_cases h1 : sleeve = k <;> by_cases h2 : vault = k <;> simp [h1, h2, eq_comm] ; omega
     · show s.tokens (addr m) (addr k) = _
       rw [(amt k).1, (amt k).2]; exact pt m
 
