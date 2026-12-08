@@ -1,40 +1,49 @@
 /* System fonts only, readable at phone width, light and dark. Dangerous
    actions differ by words, a double border and a typed step, not colour alone.
    No images or fonts are loaded: marks are inline SVG or drawn here. */
+/* Light: warm stone washing down to sand, walnut ink, lapis for actions and
+   accents. Dark: espresso, warm ivory ink, light lapis. Success, danger and
+   the address row's lock keep their own green and red. */
 :root {
-  --bg: #eef1f5;
-  --card: #fff;
-  --fg: #131a24;
-  --muted: #5a6474;
-  --edge: #dde2e9;
-  --line: #7d8794;
-  --box: #f4f6f9;
-  --accent: #85641c;
-  --accent-soft: #e6dcc6;
-  --danger: #b3261e;
-  --danger-bg: #fdf0ef;
-  --ok: #1c6b3e;
-  --ok-bg: #eaf5ee;
+  --wash-top: #f2ece2;
+  --bg: #d8c8b0;
+  --panel: #e7ddcd;
+  --card: #f5efe6;
+  --fg: #25180e;
+  --muted: #514230;
+  --edge: #c6b59c;
+  --line: #75614e;
+  --box: #e0d4c2;
+  --primary: #1d4894;
   --on-fg: #fff;
+  --accent: #1d4894;
+  --accent-soft: #cdd5e8;
+  --danger: #982016;
+  --danger-bg: #f6e1da;
+  --ok: #245a1f;
+  --ok-bg: #d8e5ca;
   --radius: 22px;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0f141b;
-    --card: #1a212b;
-    --fg: #e9edf2;
-    --muted: #a3adba;
-    --edge: #2a3340;
-    --line: #7a8595;
-    --box: #222b36;
-    --accent: #d8b061;
-    --accent-soft: #4a3f2a;
-    --danger: #ff8f85;
-    --danger-bg: #3a1717;
-    --ok: #7fd49b;
-    --ok-bg: #15301f;
-    --on-fg: #131a24;
+    --wash-top: #17120e;
+    --bg: #17120e;
+    --panel: #2b221a;
+    --card: #211a14;
+    --fg: #ede6dd;
+    --muted: #b1a597;
+    --edge: #352b21;
+    --line: #887a6b;
+    --box: #2b221a;
+    --primary: #ede6dd;
+    --on-fg: #17120e;
+    --accent: #a3bbec;
+    --accent-soft: #2a3555;
+    --danger: #ff9083;
+    --danger-bg: #3c1813;
+    --ok: #90d08a;
+    --ok-bg: #1b3019;
   }
 }
 * { box-sizing: border-box; }
@@ -169,8 +178,8 @@ button, .button {
   min-height: 56px;
   font-size: 1.05rem;
   color: var(--on-fg);
-  background: var(--fg);
-  border-color: var(--fg);
+  background: var(--primary);
+  border-color: var(--primary);
 }
 /* A quiet secondary button (the setup start screen's restore button, Back):
    filled, with the same 1 px outline as the other secondary buttons, so it
@@ -212,8 +221,8 @@ body[data-state="sweeping"] #sweep::before {
 body:is([data-state="open-creating"], [data-state="open-confirming"], [data-state="open-connecting"], [data-state="open-leaving"], [data-state="open-checking"]) #open-go:disabled,
 body:is([data-state="passkey"], [data-state="checking"], [data-state="sending"]) #go:disabled {
   color: var(--on-fg);
-  background: var(--fg);
-  border-color: var(--fg);
+  background: var(--primary);
+  border-color: var(--primary);
   opacity: .72;
   cursor: progress;
 }
@@ -444,4 +453,30 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
     }
     body:has(#step2:not([hidden])) #go { position: static; width: 100%; box-shadow: none; margin: .75rem 0; }
   }
+}
+
+/* ---------------------------------------------------------------- light theme: the wash, tinted panels
+   The ground washes from light stone at the top of the screen to sand at the
+   bottom (where the pinned button's band is --bg). The layer is fixed and
+   reaches a screen's height above and below, in the end colours, so an
+   overscroll bounce shows the same colour rather than an edge. The welcome
+   lines and Details sit on a tinted panel. Dark keeps flat ground and
+   dividers. */
+@media (prefers-color-scheme: light) {
+  html { background: var(--wash-top); }
+  body { background: transparent; }
+  body::before {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    left: 0;
+    right: 0;
+    top: -100vh;
+    height: 300vh;
+    pointer-events: none;
+    background: linear-gradient(to bottom, var(--wash-top) 33.34%, var(--bg) 61.67%);
+  }
+  .intro { background: var(--panel); border-bottom: 0; border-radius: 16px; padding: .25rem 1rem; }
+  main > section > details, #action > details { background: var(--panel); border-top: 0; border-radius: 16px; margin: 1rem 0 0; padding: 0 1rem; }
+  .address-row button.linkish { color: var(--accent); }
 }

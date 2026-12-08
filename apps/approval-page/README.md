@@ -85,7 +85,9 @@ under it, on a card on wider screens and straight on the background on a
 phone. The setup page's five steps show a quiet `n of 5`; while a passkey,
 the wallet or the network works, the button (or, with no button, a ring under
 the sentence) turns. System fonts only, light and dark from the phone's
-setting, no images. Every page uses the same `style.css`, including the
+setting, no images. Light washes from stone to sand, with walnut ink, lapis
+buttons and accents, and the welcome lines and `Details` on a tinted panel;
+dark is espresso with light lapis. Every page uses the same `style.css`, including the
 kit's own screens (`#do=enrol`, `#do=wallet-open`, the fee-key box), which the
 phone flow never links to.
 
@@ -126,10 +128,8 @@ The `-keyboard` shots focus a field in a 375 by 420 viewport, about what an
 on-screen keyboard leaves; the `seq-` shots are the first screen of steps 1,
 2 and 4 and of an approval, closed and with `Details` open. With
 `SCREENS_CSS=<name>[,<name>...]` as well, the shots add each
-`test/phone/<name>.css` in turn, comparisons the pages never ship: the
-colour options `palette-petrol` and `palette-walnut`, and their light
-variants, added after them (for example
-`SCREENS_CSS=palette-petrol,palette-petrol-l1`).
+`test/phone/<name>.css` in turn, for comparing a design change the pages do
+not ship (none is kept in the folder).
 
 ## Serve them locally
 
