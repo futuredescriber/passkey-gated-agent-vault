@@ -101,6 +101,13 @@ phone flow never links to.
 - `Restore a refund key` is its own screen with `Back`, offered only by a
   button on the setup start screen (also at `setup/#do=restore`). No other
   screen offers it; the approval page never links to it.
+- On a phone (under 600 px wide) the step's main button (`#open-go`, `#go`,
+  `#sweep`) is pinned at the bottom, above the home bar, and the content
+  scrolls above it. On a lock-down or exit screen it stays right under the
+  typed word; while any other field has focus it steps aside, so an
+  on-screen keyboard never hides it. Waiting and result screens have no
+  pinned button. Other buttons stay in the card; wider screens keep the
+  button in the card.
 
 Phone-size screenshots of every owner screen, light and dark (375 by 812,
 scale 3), on a local validator; not a test of behaviour, and skipped without
@@ -109,6 +116,11 @@ scale 3), on a local validator; not a test of behaviour, and skipped without
 ```bash
 SCREENS_DIR=<directory outside the repository> test/e2e/run.sh test/phone/screens.test.mjs
 ```
+
+The `-keyboard` shots focus a field in a 375 by 420 viewport, about what an
+on-screen keyboard leaves. With `SCREENS_NOCARD=1` as well, the shots add
+`test/phone/nocard.css`, a comparison with no card on phones that the pages
+never ship.
 
 ## Serve them locally
 

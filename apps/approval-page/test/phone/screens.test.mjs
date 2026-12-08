@@ -9,6 +9,11 @@
 //
 // Waiting screens are held open by delaying the answer the page waits for
 // (the passkey's, Phantom's, or the endpoint's), never by changing the page.
+// `-keyboard` shots focus a field in a short viewport (375 x 420, about what
+// an on-screen keyboard leaves) to show the button is not hidden under it.
+// With SCREENS_NOCARD set, test/phone/nocard.css (a comparison that is never
+// shipped) is added to every page; the context then bypasses the page's CSP,
+// which would refuse an added style.
 
 import test from 'node:test';
 import crypto from 'node:crypto';
@@ -17,6 +22,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const DIR = process.env.SCREENS_DIR;
+const NOCARD = process.env.SCREENS_NOCARD ? fs.readFileSync(new URL('./nocard.css', import.meta.url), 'utf8') : null;
 
 test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS_DIR (and run through test/e2e/run.sh)', timeout: 900_000 }, async () => {
   const E = await import('../e2e/env.mjs');
@@ -37,7 +43,12 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
 
   /** A phone: 375 x 812 at 3x, touch, a virtual authenticator, and gates that hold an answer open. */
   async function phone() {
-    const context = await E.browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ });
+    const context = await E.browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ, bypassCSP: Boolean(NOCARD) });
+    if (NOCARD) {
+      await context.addInitScript((css) => {
+        document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: css })));
+      }, NOCARD);
+    }
     await context.addInitScript(() => {
       const w = window;
       w.__probe = { fetches: 0, clicks: [], webauthn: [] }; // what ownerPasskey reads (env.mjs)
@@ -86,11 +97,33 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await page.evaluate(() => document.activeElement?.blur?.());
     for (const scheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      // A page taller than the phone is shot as one tall screen, so the
+      // bottom action area shows where it ends up when scrolled to the end
+      // (a plain full-page shot draws it mid-page, at the first screen's bottom).
+      const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      if (height > 812) await page.setViewportSize({ width: 375, height });
       const file = path.join(DIR, `${name}-${scheme}.png`);
       await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
+      if (height > 812) await page.setViewportSize({ width: 375, height: 812 });
       shots.push(file);
     }
     await page.emulateMedia({ colorScheme: null, reducedMotion: null });
+  }
+  /** A field focused with an on-screen keyboard's worth of the screen gone (viewport only, not the full page). */
+  async function keyboardShot(page, name, field) {
+    if (only && !only.test(name)) return;
+    await page.setViewportSize({ width: 375, height: 420 });
+    await page.focus(field);
+    await page.evaluate((f) => document.querySelector(f).scrollIntoView({ block: 'center' }), field);
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      const file = path.join(DIR, `${name}-${scheme}.png`);
+      await page.screenshot({ path: file, animations: 'disabled' });
+      shots.push(file);
+    }
+    await page.emulateMedia({ colorScheme: null, reducedMotion: null });
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.setViewportSize({ width: 375, height: 812 });
   }
   const holdPasskey = (page) => page.evaluate(() => localStorage.setItem('screens:hold', '1'));
   const releasePasskey = (page) => page.evaluate(() => window.screensRelease?.());
@@ -242,6 +275,8 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await P.page.evaluate((k) => localStorage.removeItem(k), `agent-vault:refund:${vault.vault}`);
     await E.open(P.page, approve);
     await shot(P.page, '11d-approve-no-refund-key-here');
+    await E.openDetails(P.page);
+    await keyboardShot(P.page, '11d2-fee-key-keyboard', '#fee-key');
     // The same vault opened on another page address: the row warns instead of matching.
     await E.open(P.page, link(E.PORT_B, { do: 'approve', vault: vault.vault, seq: p.seq }));
     await shot(P.page, '11e-approve-passkey-of-another-address');
@@ -289,6 +324,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await shot(P.page, '16-exit');
     await P.page.fill('#confirm', 'EXIT');
     await shot(P.page, '16b-exit-typed');
+    await keyboardShot(P.page, '16c-exit-typing-keyboard', '#confirm');
     await P.page.click('#go');
     await waitState(P.page, ['done', 'not-done', 'unknown', 'error', 'failed', 'retry'], 90_000);
     await shot(P.page, '17-exited-send-everything');

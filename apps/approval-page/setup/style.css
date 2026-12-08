@@ -375,10 +375,6 @@ dd { margin: .1rem 0 0; }
 .facts li, .warnings li { margin: .4rem 0; }
 #price { font-weight: 600; padding: .5rem 0; border-top: 1px solid var(--edge); border-bottom: 1px solid var(--edge); }
 
-/* The restore box sits quietly under the card. */
-main > #restore { margin: 1rem 4px 0; font-size: .95rem; }
-main > #restore summary { justify-content: flex-start; gap: .6rem; }
-
 /* ---------------------------------------------------------------- text from outside, codes */
 .outside { border: 2px dashed var(--line); border-radius: 12px; padding: .5rem 1rem; margin: 1rem 0; background: var(--box); }
 .outside pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: .88rem; }
@@ -405,3 +401,33 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
 .about { margin-top: 1.25rem; padding-top: .25rem; border-top: 1px solid var(--edge); }
 .about h2 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .where { margin: 0; line-height: 1.5; }
+
+/* ---------------------------------------------------------------- phones: the one primary button in thumb reach
+   On phone widths the step's primary button sits in a fixed action area at
+   the bottom (above the home bar), in the same place on every step; the
+   content stays at the top and scrolls above it, never under it. Where the
+   owner types the word of a dangerous action, the button stays in its place
+   right under that field. While any other field has focus (an on-screen
+   keyboard is open), the pinned button steps aside without moving anything,
+   so a tap never lands on a shifted button; the field's own button is
+   inline beside it. Wider screens keep the inline button. */
+@media (max-width: 599px) {
+  main {
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+    padding-bottom: calc(104px + env(safe-area-inset-bottom));
+  }
+  #open-go, #go, #sweep {
+    position: fixed;
+    z-index: 10;
+    left: max(16px, env(safe-area-inset-left));
+    right: max(16px, env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    width: auto;
+    margin: 0;
+    /* The page background around it, down past the home bar. */
+    box-shadow: 0 0 0 16px var(--bg), 0 calc(16px + env(safe-area-inset-bottom)) 0 16px var(--bg);
+  }
+  body:has(:is(input, textarea, select):focus) :is(#open-go, #go, #sweep) { visibility: hidden; }
+  body:has(#step2:not([hidden])) #go { position: static; visibility: visible; box-shadow: none; margin: .75rem 0; }
+}
