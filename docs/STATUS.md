@@ -14,6 +14,33 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Phone owner flow, Tasks 1–7 (`phone-owner-flow`)
+
+The v1 opening (`packages/kit`), the plugin's `agent_vault_invite` and
+`agent_vault_find_vault` with the refund-key top-up and refill, the setup
+page's five-step `#do=open` flow (Phantom deeplinks, and a Wallet Standard
+extension path for desktop tests), and the one-tap approval page with the
+kept refund key. Results at `c552ab5` unless noted, x86_64 macOS host. The
+local-validator suites used Agave 4.5.0-alpha.4, the first local build that
+accepts v1 transactions.
+
+| Check | Result |
+|---|---|
+| `npm test` in `packages/kit` | Passed: 171 |
+| `npm test` in `packages/vault-client` | Passed: 25 |
+| `npm test` in `apps/approval-page` | Passed: 73 |
+| `node --test integrations/hermes/test/*.test.mjs` | Passed: 25 |
+| Plugin Python tests (`unittest discover`) | Passed: 15 |
+| `page.mjs check`, `verifier.mjs check` | Passed |
+| `scripts/leak-gate.sh` | Passed |
+| Page e2e on a local validator: `open-phone`, `open-extension`, `flow` | Passed: 34 (on `19c4946`; later changes were one code comment and one plugin test) |
+| Plugin e2e on a local validator, including the finder | Passed: 2 |
+| Chrome rehearsal on devnet | Recorded on `main` ("Chrome rehearsal (`rehearsal-1`)") |
+
+Not run: the Phantom app deeplinks on a phone, Safari, real Face ID, a
+Hermes agent session, and mainnet. `scripts/leak-gate.sh --history` fails
+on this branch and on `main` alike, on older blobs this branch did not touch.
+
 ## Phantom phone spike (2026-12-07, no repository code)
 
 A throwaway test page (not committed) served over the owner's private
