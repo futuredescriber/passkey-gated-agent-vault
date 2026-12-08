@@ -597,6 +597,11 @@ test('propose: refills the refund key only when it is low and at most once a day
   chain.override = override;
   fs.writeFileSync(file, saved);
   assert.deepEqual(await propose(0n, 25, {}), [{ sent: false, lamports: '0' }, 0]); // no data folder
+  // A record whose refund key is not this vault's is never refilled.
+  const real = readJson(file);
+  fs.writeFileSync(file, JSON.stringify({ ...real, refundKey: keyAddress('someone else') }));
+  assert.deepEqual(await propose(0n, 25), [{ sent: false, lamports: '0' }, 0]);
+  fs.writeFileSync(file, JSON.stringify(real));
   // A vault without a record (not from an invitation) never gets a refill.
   fs.rmSync(file);
   assert.deepEqual(await propose(0n, 25), [{ sent: false, lamports: '0' }, 0]);
