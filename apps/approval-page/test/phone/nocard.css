@@ -1,7 +1,0 @@
-/* Screenshot-only comparison (never shipped): the same phone screens with no
-   floating card, content straight on the background. screens.test.mjs injects
-   it when SCREENS_NOCARD is set. */
-@media (max-width: 599px) {
-  main > section, #check { background: transparent; border: 0; border-radius: 0; padding: 12px 4px 8px; }
-  main > section > details, #action > details { margin: 1rem 0 0; padding: 0; }
-}

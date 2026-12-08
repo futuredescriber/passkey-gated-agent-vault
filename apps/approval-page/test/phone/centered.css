@@ -1,0 +1,11 @@
+/* Screenshot-only comparison (never shipped): on phones, the content
+   centred vertically between the wordmark and the pinned button, instead of
+   starting in the upper third. screens.test.mjs adds it with
+   SCREENS_CSS=centered. */
+@media (max-width: 599px) {
+  @supports selector(:has(*)) {
+    main { display: flex; flex-direction: column; box-sizing: border-box; min-height: 100vh; min-height: 100svh; }
+    h1.brand { padding-bottom: 1rem; }
+    main > section:not([hidden]) { margin-block: auto; }
+  }
+}

@@ -80,8 +80,9 @@ Changing either changes the hashes, as it should.
 
 ## Look
 
-One card per screen: the step's sentence, one button, and `Details` folded
-under it. The setup page's five steps show a quiet `n of 5`; while a passkey,
+One screen at a time: the step's sentence, one button, and `Details` folded
+under it, on a card on wider screens and straight on the background on a
+phone. The setup page's five steps show a quiet `n of 5`; while a passkey,
 the wallet or the network works, the button (or, with no button, a ring under
 the sentence) turns. System fonts only, light and dark from the phone's
 setting, no images. Every page uses the same `style.css`, including the
@@ -101,14 +102,16 @@ phone flow never links to.
 - `Restore a refund key` is its own screen with `Back`, offered only by a
   button on the setup start screen (also at `setup/#do=restore`). No other
   screen offers it; the approval page never links to it.
-- On a phone (under 600 px wide) the step's main button (`#open-go`, `#go`,
+- On a phone (under 600 px wide) the content starts in the upper third: the
+  space under the wordmark grows with the screen's height and is the same
+  on every step. The step's main button (`#open-go`, `#go`,
   `#sweep`) is pinned at the bottom, above the home bar, and the content
   scrolls above it; it is never hidden. On a lock-down or exit screen it
   stays full width right under the typed word, so an on-screen keyboard
   never covers it; other fields have their own button beside them. Waiting
   and result screens have no pinned button. Other buttons (including the
-  kit's own screens) stay in the card; wider screens, and browsers without
-  `:has()`, keep the button in the card.
+  kit's own screens) stay inline; wider screens, and browsers without
+  `:has()`, keep the card and the button in it.
 
 Phone-size screenshots of every owner screen, light and dark (375 by 812,
 scale 3), on a local validator; not a test of behaviour, and skipped without
@@ -119,9 +122,10 @@ SCREENS_DIR=<directory outside the repository> test/e2e/run.sh test/phone/screen
 ```
 
 The `-keyboard` shots focus a field in a 375 by 420 viewport, about what an
-on-screen keyboard leaves. With `SCREENS_NOCARD=1` as well, the shots add
-`test/phone/nocard.css`, a comparison with no card on phones that the pages
-never ship.
+on-screen keyboard leaves; the `seq-` shots are the first screen of steps 1,
+2 and 4 and of an approval, closed and with `Details` open. With
+`SCREENS_CSS=centered` as well, the shots add `test/phone/centered.css`, a
+comparison with the content centred vertically that the pages never ship.
 
 ## Serve them locally
 

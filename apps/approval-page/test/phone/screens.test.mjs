@@ -11,9 +11,10 @@
 // (the passkey's, Phantom's, or the endpoint's), never by changing the page.
 // `-keyboard` shots focus a field in a short viewport (375 x 420, about what
 // an on-screen keyboard leaves) to show the button is not hidden under it.
-// With SCREENS_NOCARD set, test/phone/nocard.css (a comparison that is never
-// shipped) is added to every page; the context then bypasses the page's CSP,
-// which would refuse an added style.
+// `seq-` shots are the first screen only (no scrolling), for how the content
+// sits from step to step. With SCREENS_CSS=<name>, test/phone/<name>.css (a
+// comparison that is never shipped) is added to every page; the context then
+// bypasses the page's CSP, which would refuse an added style.
 
 import test from 'node:test';
 import crypto from 'node:crypto';
@@ -22,7 +23,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const DIR = process.env.SCREENS_DIR;
-const NOCARD = process.env.SCREENS_NOCARD ? fs.readFileSync(new URL('./nocard.css', import.meta.url), 'utf8') : null;
+const EXTRA_CSS = process.env.SCREENS_CSS ? fs.readFileSync(new URL(`./${path.basename(process.env.SCREENS_CSS)}.css`, import.meta.url), 'utf8') : null;
 
 test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS_DIR (and run through test/e2e/run.sh)', timeout: 900_000 }, async () => {
   const E = await import('../e2e/env.mjs');
@@ -43,11 +44,11 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
 
   /** A phone: 375 x 812 at 3x, touch, a virtual authenticator, and gates that hold an answer open. */
   async function phone() {
-    const context = await E.browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ, bypassCSP: Boolean(NOCARD) });
-    if (NOCARD) {
+    const context = await E.browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ, bypassCSP: Boolean(EXTRA_CSS) });
+    if (EXTRA_CSS) {
       await context.addInitScript((css) => {
         document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: css })));
-      }, NOCARD);
+      }, EXTRA_CSS);
     }
     await context.addInitScript(() => {
       const w = window;
@@ -105,6 +106,18 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
       const file = path.join(DIR, `${name}-${scheme}.png`);
       await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
       if (height > 812) await page.setViewportSize({ width: 375, height: 812 });
+      shots.push(file);
+    }
+    await page.emulateMedia({ colorScheme: null, reducedMotion: null });
+  }
+  /** The first screen as the phone shows it, scrolled to the top. */
+  async function seqShot(page, name) {
+    if (only && !only.test(name)) return;
+    await page.evaluate(() => { document.activeElement?.blur?.(); window.scrollTo(0, 0); });
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      const file = path.join(DIR, `${name}-${scheme}.png`);
+      await page.screenshot({ path: file, animations: 'disabled' });
       shots.push(file);
     }
     await page.emulateMedia({ colorScheme: null, reducedMotion: null });
@@ -175,6 +188,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
 
     await O.go(page, inv.url);
     await shot(page, '01-step1-create-passkey');
+    await seqShot(page, 'seq1-step1');
     await page.click('#protect-open');
     await shot(page, '01a-how-youre-protected');
     await page.click('#protect-back');
@@ -193,6 +207,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await releasePasskey(page);
     await waitState(page, ['open-connect']);
     await shot(page, '02-step2-connect-phantom');
+    await seqShot(page, 'seq2-step2');
     await page.click('#open-go');
     await waitState(page, ['open-sign'], 90_000);
     await shot(page, '03-step3-confirm-face-id');
@@ -203,6 +218,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await releasePasskey(page);
     await waitState(page, ['open-phantom'], 90_000);
     await shot(page, '04-step4-open-phantom');
+    await seqShot(page, 'seq3-step4');
     await openFold(page, '#open-details');
     await shot(page, '04b-step4-details-checked');
     await page.evaluate(() => { document.getElementById('open-details').open = false; });
@@ -266,11 +282,13 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     const approve = link(PORT_A, { do: 'approve', vault: vault.vault, seq: p.seq });
     await E.open(P.page, approve);
     await shot(P.page, '11-approve');
+    await seqShot(P.page, 'seq4-approve');
     await P.page.click('#protect-open');
     await shot(P.page, '11a-how-youre-protected');
     await P.page.click('#protect-back');
     await E.openDetails(P.page);
     await shot(P.page, '11b-approve-details');
+    await seqShot(P.page, 'seq5-approve-details');
     // This phone keeps no refund key: one sentence; the paste box is under Details.
     await P.page.evaluate((k) => localStorage.removeItem(k), `agent-vault:refund:${vault.vault}`);
     await E.open(P.page, approve);
