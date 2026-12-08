@@ -1,6 +1,8 @@
 # Phone owner flow: design
 
-Status: approved by the owner on 2026-12-07. Nothing here is built.
+Status: approved by the owner on 2026-12-07; amended the same day after
+the spike (see "Spike results"): the opening is a v1 transaction with no
+lookup table. Nothing here is built.
 
 ## Why
 
@@ -35,10 +37,9 @@ the owner does starts from that link.
 
 ## Non-goals
 
-- Phantom **embedded** (server-held key, social login) accounts. Their
-  signing service refuses lookup-table transactions. Supporting them means a
-  table-free opening (see "Later"). This design assumes a Phantom account
-  with a local key (recovery phrase or imported key).
+- Lookup tables for the phone opening. Phantom's social-login (embedded)
+  accounts cannot sign them (see "Spike results"); the v1 format makes them
+  unnecessary. The kit's table path for computer users stays as it is.
 - Other wallets. The design should not block Solflare or Backpack, but they
   are not built or tested here.
 - Desktop browser extensions. The kit's `sign-opening` stays as it is.
@@ -67,12 +68,11 @@ the owner does starts from that link.
   computer: it builds and checks the exact opening before Phantom signs.
   The independent "check from a computer" stays available through the kit
   and `#do=check`, but is optional.
-- Opening size, measured on the real devnet opening (one starter mint,
-  origin `http://localhost:48970`): per-vault table 909 bytes; shared agent
-  table 1,002 bytes, 1,054 with the two ComputeBudget instructions Phantom
-  adds; no table 1,183 bytes. Limit 1,232. A production origin
-  (`https://<canister>.icp0.io`) adds about 16 bytes; each extra starter
-  mint adds 32 bytes of settings (it stays in the shared table).
+- Opening size: about 1,230 bytes with no starter mint and 33 more per
+  mint, with a 50-character origin (measured with today's encoder, in the v0
+  format with Phantom's two added ComputeBudget instructions; v1 is a few
+  bytes smaller). That is over the 1,232-byte limit of legacy and v0
+  transactions with one mint or more, and far under v1's 4,096 with all 8.
 
 ## Hosting (owner's decision)
 
@@ -85,6 +85,29 @@ origin for test runs. It contains a hostname, so it and every release pinned
 to it stay out of the repository (throwaway pins only). No public hosting.
 A public origin (the IC canister) is a later, separate decision.
 
+## Spike results (2026-12-07, owner's iPhone, Safari, Phantom app)
+
+A throwaway page at the tailnet HTTPS origin, devnet:
+
+- Passkey create and sign on the tailnet origin: works.
+- Phantom deeplink round trip: works. Phantom returns to the same browser
+  but in a **new tab**; the page's origin storage is intact there. The flow
+  state must live in `localStorage` (not `sessionStorage`), and the page
+  should say the old tab can be closed.
+- The owner's Phantom is a social-login (embedded) wallet, and every
+  account in it, including new ones, is embedded. Its signing goes through
+  Phantom's server, which refuses any transaction that uses a lookup table
+  (`-32603 Unexpected error`; reported publicly as phantom/docs issue 540,
+  open). Legacy and v0 without a table sign. Importing a recovery phrase in
+  that app did not add an account.
+- **v1 transactions** (SIMD-0385; no lookup tables, up to 4,096 bytes;
+  active on devnet and mainnet) sign through the deeplink: a 228-byte and a
+  1,464-byte v1 transfer both landed. Phantom returned them **byte for byte
+  unchanged** (no fee instructions or config added), where it adds two
+  ComputeBudget instructions to legacy and v0 transactions.
+- The local `solana-test-validator` 4.4.2 has the SIMD-0385 feature active
+  but its RPC refuses v1 transactions; devnet runs 4.5.0-rc.1.
+
 ## Approaches considered
 
 How the page reaches Phantom on a phone:
@@ -92,7 +115,7 @@ How the page reaches Phantom on a phone:
 - **A. Phantom's deeplink protocol from the phone's browser (chosen).** The
   page stays in Safari or Chrome, where passkeys work, and switches to
   Phantom and back for Connect and for signing. Documented by Phantom,
-  supports v0 transactions with lookup tables for local-key accounts. Costs
+  and signs v1 transactions (see "Spike results"). Costs
   two app switches and new code (encrypted deeplink sessions); test one
   round trip on a real phone first.
 - **B. Open the page inside Phantom's in-app browser.** No app switching
@@ -107,8 +130,7 @@ The owner picked A, with the parts below.
 ### Setup link (agent → owner)
 
 The agent's plugin makes the setup link. It carries only public values:
-the agent's public key, the address of the agent's **shared lookup table**,
-the suggested amount, the starter mint list, the token-list mode, and an
+the agent's public key, the suggested amount, the starter mint list, the token-list mode, and an
 **invitation id that becomes the setup's 32-byte salt** (builder's call,
 below). The link carries no RPC for the opening. The page treats every value as a suggestion it shows plainly:
 caps or an agent fee above the release defaults are refused or shown as a
@@ -122,16 +144,14 @@ not choose the endpoint the owner's checks read from. The owner can replace
 it under Details. The independent "check from a computer" (kit, `#do=check`)
 keeps using an endpoint of the owner's choosing.
 
-### Shared lookup table (agent, once)
+### Opening transaction format (amended after the spike)
 
-Instead of one table per vault made after the passkey exists, the agent
-makes **one table ahead of time** holding the accounts that are the same for
-all its vaults: the agent's key, native mint, System, Token, ATA programs,
-instructions sysvar and its starter mints. The three per-vault accounts
-(vault, sleeve, wrapped-SOL account) go in the transaction itself. This
-removes the round trip where the agent had to wait for the owner's passkey
-before making a table. The table is reused across vaults and closed only
-when the agent retires it.
+The phone opening is one **v1 transaction** (SIMD-0385) with no lookup
+table: the funding wallet as fee payer and only signer, the secp256r1
+proof, then `wallet_open`, with every account in the transaction. Its
+config sets a compute-unit limit and a loaded-accounts data size and no
+priority fee. The program needs no change: it reads the proof through the
+instructions sysvar, which works the same for v1. The agent makes no table.
 
 ### Setup page (owner, on the phone)
 
@@ -160,9 +180,11 @@ Vault open. You can go back to the chat.
   result as one line, details folded.
 - Phantom is asked to **sign** (deeplink `signTransaction`), and the page
   submits through the page RPC. This lets the page check the signed
-  transaction against what it checked: only ComputeBudget instructions may
-  be added, and the fee they imply must stay under the fee ceiling. (Fixes
-  the devnet finding that the fee paid was not the fee checked.)
+  transaction against what it checked: the signed message must equal the
+  checked message byte for byte, and the signature must verify. (Phantom
+  changed nothing in the spike's v1 transactions; if it ever does, the page
+  refuses and says so. Fixes the devnet finding that the fee paid was not
+  the fee checked.)
 - Deeplink state (the page's encryption key pair, the Phantom session,
   where the flow is) survives the app switches in the origin's storage,
   keyed by a random id carried in the redirect link, and is deleted when
@@ -226,7 +248,7 @@ rewritten for the phone path.
 - `packages/kit`: settings building and opening checks reused by the page
   (moved into the shared copied files where needed). The kit's own commands
   keep working.
-- `integrations/hermes/agent-vault`: shared table tool, setup-link tool,
+- `integrations/hermes/agent-vault`: setup-link tool,
   "find my vault" by watching the agent address, refund-key top-up,
   approval links unchanged in shape. Fix the wallet-open link bug found on
   devnet (`setup=` must carry only the base64url part).
@@ -248,8 +270,7 @@ branch, as for the first devnet run) and are not committed to `main`.
    answer is no, work stops and the findings go back to the owner** with
    the options (for example `signAndSendTransaction`, approach B, or the
    table-free opening) before anything else is built.
-2. Shared table and setup-link tools in the plugin; opening built with the
-   shared table (measured 1,054 bytes with Phantom's additions).
+2. Setup-link tool in the plugin; opening built as a v1 transaction.
 3. Phone setup page.
 4. Agent finds the vault and tops up the refund key.
 5. Approval page with the refund key as fee payer.
@@ -257,11 +278,9 @@ branch, as for the first devnet run) and are not committed to `main`.
 
 ## Later (not in this design)
 
-- **Table-free opening** for embedded Phantom accounts and any wallet that
-  cannot use lookup tables: 1,183 bytes today, about 3 bytes over once a
-  wallet adds ComputeBudget instructions, and about 19 over with a
-  production origin. Small program-side savings (for example not sending
-  the agent key and starter mints twice) would cover it.
+- Packing the opening smaller (the passkey record, agent key and
+  wrapped-SOL mint are sent twice, about 130 bytes), should a wallet ever
+  need a legacy or v0 opening without a table. A program change.
 - Solflare and Backpack mobile, Android-specific checks, a real router.
 
 ## Left to the builder

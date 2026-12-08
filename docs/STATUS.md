@@ -14,6 +14,25 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Phantom phone spike (2026-12-07, no repository code)
+
+A throwaway test page (not committed) served over the owner's private
+Tailscale network at an HTTPS address, opened in Safari on the owner's
+iPhone, devnet only. It tested the phone owner flow's assumptions
+([design](superpowers/specs/2026-12-07-phone-owner-flow-design.md), "Spike
+results"):
+
+| Check | Result |
+|---|---|
+| Passkey created and used on the tailnet HTTPS address | works |
+| Phantom app deeplink connect, return to the page | works; returns to the same browser in a new tab, page storage intact |
+| v0 transaction with a lookup table, social-login Phantom account | refused (`-32603 Unexpected error`); Phantom's signing server refuses table transactions for these accounts |
+| Legacy and v0 transfers without a table, same account | signed and landed (Phantom added two compute-budget instructions; fee 80,000 lamports) |
+| v1 transfers (SIMD-0385), 228 and 1,464 bytes, same account | signed unchanged and landed (fee 5,000 lamports) |
+| Local `solana-test-validator` 4.4.2 with a v1 transaction | refused by its RPC (devnet runs 4.5.0-rc.1) |
+
+Nothing from the repository's code was run in the spike.
+
 ## First devnet run with Phantom and the Hermes plugin (`devnet-test-1`)
 
 The whole owner and agent flow on Solana devnet, once, with throwaway keys and

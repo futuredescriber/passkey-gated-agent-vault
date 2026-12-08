@@ -2,17 +2,19 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The owner sets up a vault from one chat link on a phone (passkey, Phantom app, five taps) and approves each trade with one passkey tap, while the agent prepares a shared lookup table, issues the link, finds the opened vault itself and keeps the owner's fee key topped up.
+**Goal:** The owner sets up a vault from one chat link on a phone (passkey, Phantom app, five taps) and approves each trade with one passkey tap, while the agent issues the link, finds the opened vault itself and keeps the owner's fee key topped up.
 
-**Architecture:** Browser-safe opening rules move into the kit's shared files (copied into the setup page and the plugin's verifier). The setup page gains a `#do=open` flow that talks to the Phantom app through Phantom's encrypted deeplinks and keeps the vault's refund key in the page origin's storage. The Hermes plugin gains a shared agent table, an invitation tool whose id becomes the setup salt, and a vault finder that matches openings to its own invitations. No program changes.
+**Architecture:** Browser-safe opening rules move into the kit's shared files (copied into the setup page and the plugin's verifier). The phone opening is one v1 transaction (SIMD-0385) with no lookup table, which Phantom's social-login accounts can sign. The setup page gains a `#do=open` flow that talks to the Phantom app through Phantom's encrypted deeplinks and keeps the vault's refund key in the page origin's storage. The Hermes plugin gains an invitation tool whose id becomes the setup salt, and a vault finder that matches openings to its own invitations. No program changes.
 
-**Tech Stack:** Plain ES modules (Node 20.19+ for the kit and bridge, current Safari/Chrome for the pages), WebAuthn, WebCrypto Ed25519, tweetnacl 1.0.3 (vendored, pinned by SHA-256) for Phantom's deeplink encryption, Python 3 (Hermes plugin handlers), Playwright (page tests), `solana-test-validator` (end-to-end).
+**Tech Stack:** Plain ES modules (Node 20.19+ for the kit and bridge, current Safari/Chrome for the pages), WebAuthn, WebCrypto Ed25519, tweetnacl 1.0.3 (vendored, pinned by SHA-256) for Phantom's deeplink encryption, Python 3 (Hermes plugin handlers), Playwright (page tests), `solana-test-validator` from Agave 4.5 or later (end-to-end; 4.4.2's RPC refuses v1).
 
-**Spec:** `docs/superpowers/specs/2026-12-07-phone-owner-flow-design.md` (approved, `9a83b42`).
+**Spec:** `docs/superpowers/specs/2026-12-07-phone-owner-flow-design.md` (approved, `9a83b42`; amended after the spike).
 
 ## Global Constraints
 
 - Local networks and Solana devnet only; throwaway keys; no mainnet. No program changes.
+- The phone opening is a v1 transaction (version byte 129): the funding wallet is the only signer and fee payer; instructions are exactly `[secp256r1 proof, wallet_open]`; config mask `0b1100` with compute-unit limit 400,000 (Task 1 measures the opening's use on the local validator and sets the constant to at least twice it) and loaded-accounts data size 4,194,304; no priority fee. Phantom must return the message byte for byte unchanged (it did in the spike); anything else is refused with `Phantom changed the transaction, so nothing was sent.`
+- Flow state lives in `localStorage` (Phantom returns to the same browser in a new tab); after a return the page says `You can close the other tab.` under the step sentence.
 - Pages stay static: no server, no analytics, CSP unchanged except that `setup/index.html` may load `vendor/nacl-fast.min.js` (still `script-src 'self'`).
 - Every new page file is covered by `PAGE_HASHES` (`node apps/approval-page/scripts/page.mjs hashes`, then `check`).
 - After changing `packages/kit` or `packages/vault-client`: `node apps/approval-page/scripts/page.mjs copy` (when a shared file changed), `node integrations/hermes/scripts/verifier.mjs copy`, then `check` for both.
@@ -26,7 +28,7 @@
 
 ## Review Focus
 
-1. Phantom sends the owner back to a different browser or tab than the one they started in (iOS opens the default browser): the page must say `Open the agent's link again in the browser you started in.` and never build a second setup silently. Test in Task 5.
+1. Phantom sends the owner back in a new tab (normal, seen in the spike) or in a different browser (iOS opens the default browser): a new tab resumes the flow from `localStorage`; a browser without the flow must say `Open the agent's link again in the browser you started in.` and never build a second setup silently. Test both in Task 5.
 2. The owner opens the same setup link again after the vault is open: the page must say `This vault is already open.` and offer nothing to sign. Test in Task 5.
 3. The kind-14 proof expires (600 s) while the owner is in Phantom: on return the page must not submit, and must ask for Face ID again with a fresh proof. Test in Task 5.
 4. The Phantom wallet holds less than the amount plus fee: the page says so before the second Face ID. Test in Task 5.
@@ -34,73 +36,61 @@
 
 ---
 
-### Task 0: Spike: Phantom deeplink round trip from the owner's phone (throwaway)
+### Task 0: Spike: Phantom deeplink round trip from the owner's phone (done 2026-12-07)
 
-Not merged. Answers the three spike questions in the spec. **If any answer is no, stop and report to the owner before Task 1.**
+Done; results in the spec's "Spike results". Passkey on the tailnet origin: yes. Deeplink return with storage intact: yes (same browser, new tab). Lookup-table transaction: no for the owner's social-login Phantom; v1 transactions without a table (228 and 1,464 bytes) signed unchanged and landed. The owner chose v1 with no table.
 
-**Files:** a throwaway branch `spike-phantom-deeplink`; `apps/approval-page/spike/index.html`, `spike.js` (not hashed, never merged).
-
-- [ ] **Step 1:** Serve `apps/approval-page` locally (`node <scratch>/serve.mjs <dir> 48970`, as in the first devnet run) and expose it over the tailnet: `/opt/tailscale/<version>/tailscale serve --bg --https=443 http://127.0.0.1:48970`. If this account may not change serve settings, give the owner that exact command. Expected: `https://<machine>.<tailnet>.ts.net/spike/` loads on the owner's phone.
-- [ ] **Step 2:** The spike page: create a passkey (WebAuthn) on that origin; `Connect Phantom` via `https://phantom.app/ul/v1/connect` (`cluster=devnet`, `redirect_link=<origin>/spike/?flow=<random id>`); on return decrypt the reply with tweetnacl; then `signTransaction` deeplink for a v0 devnet transfer that loads one account through an existing devnet lookup table (as in the devnet run's test "C"); on return show the decrypted signed transaction's length and submit it to devnet.
-- [ ] **Step 3:** Owner runs it on their phone. Record: same tab or not, storage survived (`localStorage` flow entry present), table transaction signed and landed. Expected: three yes answers.
-- [ ] **Step 4:** Write the answers into the plan's Task 0 as a dated note on `main` (no tailnet name) and delete the spike branch.
-
-### Task 1: Browser-safe opening rules in the kit
+### Task 1: Browser-safe v1 opening in the kit
 
 **Files:**
-- Create: `packages/kit/src/v0.js`, `packages/kit/src/opening-rules.js`
-- Modify: `packages/kit/src/transaction.js` (re-export from `v0.js`), `packages/kit/src/opening.js` (use `opening-rules.js`; no behavior change), `packages/kit/src/setup.js` and `packages/kit/src/setup-rules.js` (move `DEFAULTS` into `setup-rules.js`, re-exported from `setup.js`), `apps/approval-page/scripts/page.mjs` (`KIT_SHARED` gains `opening-rules.js`, `v0.js`)
-- Test: `packages/kit/test/opening-rules.test.mjs`
+- Create: `packages/kit/src/v1.js`, `packages/kit/src/opening-rules.js`
+- Modify: `packages/kit/src/opening.js` (use `opening-rules.js` for the shared checks; its v0 table path for `sign-opening` keeps working), `packages/kit/src/receipts.js` (accept v1 transactions: `maxSupportedTransactionVersion: 1`, `version === 1` with no loaded addresses), `packages/kit/src/setup.js` and `packages/kit/src/setup-rules.js` (move `DEFAULTS` into `setup-rules.js`, re-exported from `setup.js`), `apps/approval-page/scripts/page.mjs` (`KIT_SHARED` gains `opening-rules.js`, `v1.js`)
+- Test: `packages/kit/test/v1.test.mjs`, `packages/kit/test/opening-rules.test.mjs`, `packages/kit/test/receipts.test.mjs` (or the existing receipts test file), and one local-validator case that opens a vault with a v1 transaction (in `packages/kit/test/e2e/` or wherever the kit's validator tests live)
 
 **Interfaces:**
-- Produces (all in `opening-rules.js`, importing only `./client.js` and `./v0.js`):
-  - `sharedTableAccounts(agent: string, mints: string[]): string[]` → `[agent, V.WSOL_MINT, V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM, V.ATA_PROGRAM, V.INSTRUCTIONS_SYSVAR, ...mints]`
-  - `buildOpening({ setup, wallet, amount: bigint, passkeyInstruction: Uint8Array, approval: { expiresAt: number, clientDataJSON: Uint8Array }, origin: string, table: string, tableAddresses: string[], blockhash: string }): { message: Uint8Array, wire: Uint8Array }` (`setup` is a `readSetup` result; `wire` is one zeroed signature slot plus `message`)
-  - `checkOpeningMessage({ wire: Uint8Array, setup, wallet: string, amount: bigint, origin: string, table: string, tableAddresses: string[] }): { budget: { unitLimit?: string, microLamportsPerUnit?: string }, passkeyInstruction: Uint8Array, clientDataJSON: Uint8Array, expiresAt: bigint }` (the structural checks now inside `opening.js`'s `decode` and `checkOpening`, except network reads and signature verification)
-  - `setupBytesFromOpening({ data: Uint8Array, accounts: string[] }): Uint8Array` (splices the starter mints back, as `checkOpening` does)
-  - `checkSignedOpening({ checkedWire: Uint8Array, signedWire: Uint8Array, wallet: string, baseFee: bigint, maxNetworkFee: bigint }): { signature: string, priorityFee: bigint }`
-  - `v0.js`: `compileV0(options)` (today's `compileMessage`), `decodeV0(bytes)` (today's `decodeV0Message`)
+- Produces:
+  - `v1.js` (no imports besides `./client.js`): `encodeV1Message({ payer: string, instructions: [{ programAddress, accounts: [{ address, signer?, writable? }], data }], lifetime: string, config: { computeUnitLimit?: number, loadedAccountsDataSize?: number, priorityFeeLamports?: bigint, heapSize?: number } }): Uint8Array` (account order as SIMD-0385: writable signers, readonly signers, writable unsigned, readonly unsigned; payer first); `decodeV1Message(bytes): { header: [n, n, n], config: {...}, lifetime, addresses: string[], instructions: [{ programIndex, accounts: number[], data: Uint8Array }] }` (refuses anything SIMD-0385 calls a sanitization failure: duplicate addresses, an index out of range, one bit of the priority-fee pair, trailing bytes, more than 64 addresses or instructions); `v1Wire(message, signatures: Uint8Array[]): Uint8Array` (message then signatures, no length prefix); `splitV1Wire(wire): { message, signatures }`.
+  - `opening-rules.js` (imports only `./client.js` and `./v1.js`; no `node:`, no `Buffer`):
+    - `OPENING_CONFIG = { computeUnitLimit: 400_000, loadedAccountsDataSize: 4_194_304 }`
+    - `buildOpening({ setup, wallet, amount: bigint, passkeyInstruction: Uint8Array, approval: { expiresAt: number, clientDataJSON: Uint8Array }, blockhash: string }): { message: Uint8Array, wire: Uint8Array }` (`setup` is a `readSetup` result; `wire` = message plus one zeroed signature)
+    - `checkOpeningMessage({ message: Uint8Array, setup, wallet: string, amount: bigint, origin: string }): { passkeyInstruction: Uint8Array, clientDataJSON: Uint8Array, expiresAt: bigint }` (the structural checks `opening.js` does today for v0, for a v1 message: exactly two instructions, the accounts and data `walletOpen` would produce, config equal to `OPENING_CONFIG`, no priority fee)
+    - `setupBytesFromOpening({ data: Uint8Array, accounts: string[] }): Uint8Array` (splices the starter mints back, as the program does)
+    - `checkSignedOpening({ checkedMessage: Uint8Array, signedWire: Uint8Array, wallet: string, verify: (publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array) => Promise<boolean> }): Promise<{ signature: string }>` (the signed message must equal `checkedMessage` byte for byte, one signature, and `verify` must pass; else throws `Phantom changed the transaction, so nothing was sent.` or `The wallet's signature does not check out.`)
   - `setup-rules.js`: `DEFAULTS` (unchanged values)
 
-- [ ] **Step 1: Write the failing tests** in `opening-rules.test.mjs`, using `sample.mjs` keys and a setup with one starter mint:
-  - `shared-table opening fits and keeps the per-vault accounts static`: `buildOpening` with `tableAddresses = sharedTableAccounts(agent, [mint])` → `wire.length <= 1232`; `decodeV0(message).staticAccounts` includes `setup.vault`, `setup.sleeve`, the sleeve's wrapped-SOL ATA; `checkOpeningMessage` returns without throwing.
-  - `fits with a long origin and wallet-added budget`: origin `https://` + 27 `a` + `.icp0.io`; insert SetComputeUnitLimit and SetComputeUnitPrice before the passkey instruction → wire `<= 1232`.
-  - `checkSignedOpening accepts added compute budget only`: signed = checked with the two budget instructions inserted → returns `priorityFee = ceil(limit * price / 1e6)`.
-  - `checkSignedOpening refuses changes`: each of (amount byte changed, a System transfer added, an SPL Memo added, the passkey instruction removed, priority fee pushing `baseFee + priorityFee` above `maxNetworkFee`) throws; message names the reason.
-  - `checkOpeningMessage refuses a table missing a shared account`.
-  - `setupBytesFromOpening round-trips` the setup bytes from a built opening.
-- [ ] **Step 2:** Run `node --test packages/kit/test/opening-rules.test.mjs`. Expected: FAIL (module not found).
-- [ ] **Step 3:** Create `v0.js` and `opening-rules.js` with the signatures above; move code, do not copy it: `opening.js` and `transaction.js` import from the new files. No `node:` imports and no `Buffer` in the two new files.
-- [ ] **Step 4:** Run `npm test` in `packages/kit` and `node --test packages/kit/test/opening-rules.test.mjs`. Expected: all pass (the 155 existing kit tests unchanged).
-- [ ] **Step 5:** Add both files to `KIT_SHARED`; run `node scripts/page.mjs copy`, `hashes`, `check` in `apps/approval-page`, then `node integrations/hermes/scripts/verifier.mjs copy` and `check`, and `npm test` in `apps/approval-page`. Expected: all pass.
-- [ ] **Step 6: Commit** `Move the opening rules into browser-safe kit files`.
+- [ ] **Step 1: Local v1 toolchain.** Install an Agave release at or above devnet's (4.5.x) in user space from the official installer (`agave-install init <version>` or the release's install script), keeping 4.4.2 available. Check: a 1,464-byte v1 transfer is accepted by its `solana-test-validator`. Check whether the repo's LiteSVM (1.6.2; latest 1.6.3) runs v1 transactions; if not, the program's LiteSVM suites stay on v0 (the program does not see the format) and the v1 opening is tested on the local validator only. Record both answers in the report.
+- [ ] **Step 2: Write the failing tests:**
+  - `v1.test.mjs`: round trip of a two-instruction message with each config field; the 1,464-byte devnet transfer from the spike encodes to the same bytes (rebuild it from its parts); each sanitization failure above is refused.
+  - `opening-rules.test.mjs` (setups from `sample.mjs`, 0 and 8 starter mints): `buildOpening` → `wire.length <= 4096` with 8 mints and a 96-byte origin; `checkOpeningMessage` passes; it refuses (one test each): a changed amount, a third instruction (System transfer), a priority fee, a different compute limit, the passkey instruction removed, a different wallet as payer, the agent made writable-signer. `checkSignedOpening`: accepts the same message signed by the wallet (WebCrypto Ed25519 `verify`); refuses one changed byte, a second signature, a bad signature. `setupBytesFromOpening` round-trips `setup.bytes`.
+  - receipts: a v1 `wallet_open` transaction in `getTransaction` form is read like the v0 one.
+- [ ] **Step 3:** Run `node --test packages/kit/test/v1.test.mjs packages/kit/test/opening-rules.test.mjs`. Expected: FAIL (modules not found).
+- [ ] **Step 4:** Implement `v1.js`, `opening-rules.js`, the receipts change; move shared code rather than copying it (`opening.js` imports the shared checks).
+- [ ] **Step 5:** Run `npm test` in `packages/kit`. Expected: all pass (existing tests unchanged). Run the local-validator case: a v1 opening built by `buildOpening`, signed by a throwaway wallet, opens a vault and `checkVault` says `confirmed`.
+- [ ] **Step 6:** Add both files to `KIT_SHARED`; in `apps/approval-page` run `node scripts/page.mjs copy`, `hashes`, `check`, `npm test`; then `node integrations/hermes/scripts/verifier.mjs copy` and `check`. Expected: all pass.
+- [ ] **Step 7: Commit** `Build and check the phone opening as a v1 transaction`.
 
-### Task 2: Plugin: shared agent table, setup invitations, link fix
+### Task 2: Plugin: setup invitations, link fix
 
 **Files:**
-- Modify: `packages/kit/src/opening.js` (add `prepareAgentTable`), `integrations/hermes/agent-vault/bridge.mjs`, `tools.py`, `plugin.yaml`, `README.md`
+- Modify: `integrations/hermes/agent-vault/bridge.mjs`, `tools.py`, `plugin.yaml`, `README.md`
 - Test: `integrations/hermes/test/bridge.test.mjs`, `integrations/hermes/test/test_plugin.py`
 
 **Interfaces:**
-- Consumes: `sharedTableAccounts` (Task 1).
 - Produces:
-  - `prepareAgentTable({ agent, mints: string[], rpc, url, stateDir }): Promise<{ lookupTable: string, addresses: string[] }>` (creates or extends one table per agent; state file `tables/agent-<network>-<agent>.json`; same resume rules as `prepareTable`)
-  - Bridge tool `agent-table` → Hermes tool `agent_vault_agent_table` (args: `starter_mints: string[]`, at most 8): returns `{ lookupTable, addresses }`.
-  - Bridge tool `invite` → Hermes tool `agent_vault_invite` (args: `amount_sol: string`, `starter_mints: string[]`, `token_list: 'fixed' | 'expandable'`): runs `verifyRelease` as `prepare` does (no link if any check fails); makes or reuses the agent table; writes `invitations/<salt hex>.json` = `{ salt, agent, table, mints, mode, amount, issuedAt, expiresAt, used: false }`; returns `{ link, invitation: { id, expiresAt }, followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' } }`.
-  - Link shape: `<origin>/setup/#do=open&agent=<address>&table=<address>&salt=<base64url 32 bytes>&amount=<lamports>&mints=<comma list>&mode=<fixed|expandable>`.
+  - Bridge tool `invite` → Hermes tool `agent_vault_invite` (args: `amount_sol: string`, `starter_mints: string[]`, `token_list: 'fixed' | 'expandable'`): runs `verifyRelease` as `prepare` does (no link if any check fails); writes `invitations/<salt hex>.json` = `{ salt, agent, mints, mode, amount, issuedAt, expiresAt, used: false }`; returns `{ link, invitation: { id, expiresAt }, followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' } }`.
+  - Link shape: `<origin>/setup/#do=open&agent=<address>&salt=<base64url 32 bytes>&amount=<lamports>&mints=<comma list>&mode=<fixed|expandable>`.
   - `prepare` link fix: `setup=<base64url part of the settings code>`.
 
 - [ ] **Step 1: Write the failing tests** (bridge, simulated network):
-  - `agent table holds the shared accounts`: `addresses` equals `sharedTableAccounts(agent, mints)`; a second call with the same mints reuses the table and spends nothing.
   - `invite makes a link and records the invitation`: link parses to the shape above; the invitation file exists with `expiresAt - issuedAt === 86400`; no `rpc` and no cap parameters in the link.
   - `invite refuses`: more than 8 mints; wrapped SOL as a mint; amount below `V.X`; a failed release check (no link, invitation file not written).
   - `prepare link carries only the base64url part`: `new URLSearchParams(link.split('#')[1]).get('setup')` equals the settings code's third field.
-  - Python: the two new tools are registered and listed in `provides_tools`.
+  - Python: the new tool is registered and listed in `provides_tools`.
 - [ ] **Step 2:** Run `node --test integrations/hermes/test/*.test.mjs` and `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'`. Expected: the new tests FAIL.
-- [ ] **Step 3:** Implement `prepareAgentTable`, the two bridge tools, their `tools.py` entries (both need the key) and `plugin.yaml` entries; add the setting `refund_topup_lamports` (int, default 5000000) to `config_schema` now (used in Task 3). Fix the `prepare` link.
+- [ ] **Step 3:** Implement the bridge tool, its `tools.py` entry (needs the key) and `plugin.yaml` entry; add the setting `refund_topup_lamports` (int, default 5000000) to `config_schema` now (used in Task 3). Fix the `prepare` link.
 - [ ] **Step 4:** Rerun both test commands and `npm test` in `packages/kit`. Expected: PASS. Run `verifier.mjs copy` and `check`.
 - [ ] **Step 5:** Check how a Hermes agent schedules a job (`hermes tools list` and the cron tool's description) and write the README's "After sending a setup link" paragraph telling the agent to schedule `agent_vault_find_vault` per `followUp`; README tool list and disclosures updated (new state files, new RPC reads).
-- [ ] **Step 6: Commit** `Add the shared agent table and phone setup invitations to the plugin`.
+- [ ] **Step 6: Commit** `Add phone setup invitations to the plugin`.
 
 ### Task 3: Plugin: find the opened vault, top up and refill the refund key
 
@@ -121,7 +111,7 @@ Not merged. Answers the three spike questions in the spec. **If any answer is no
   - `refills only when low and once a day`: refund key at 29,999 lamports and last top-up 25 h ago → transfer; at 30,000 → none; at 29,999 and 23 h ago → none.
 - [ ] **Step 2:** Run `node --test integrations/hermes/test/bridge.test.mjs`. Expected: FAIL.
 - [ ] **Step 3:** Implement the `find` tool, its `tools.py` entry (needs the key) and `plugin.yaml` entry, and the refill in `propose`.
-- [ ] **Step 4:** Rerun; then add the e2e case in `e2e.test.mjs` (local validator): agent table → invite → an opening built with `buildOpening` from the link's values and the test passkey, signed by a throwaway wallet → `find` confirms it and the refund key receives 5,000,000 lamports. Run `integrations/hermes/test/e2e/run.sh`. Expected: PASS (both the existing and the new case).
+- [ ] **Step 4:** Rerun; then add the e2e case in `e2e.test.mjs` (local validator): invite → a v1 opening built with `buildOpening` from the link's values and the test passkey, signed by a throwaway wallet → `find` confirms it and the refund key receives 5,000,000 lamports. Run `integrations/hermes/test/e2e/run.sh`. Expected: PASS (both the existing and the new case).
 - [ ] **Step 5:** README: `agent_vault_find_vault`, the refill, disclosures (`getTransaction` on the agent's history, top-up transfers).
 - [ ] **Step 6: Commit** `Find vaults opened from the agent's invitations and keep their fee key funded`.
 
@@ -160,12 +150,12 @@ Not merged. Answers the three spike questions in the spec. **If any answer is no
 - Consumes: Task 1 (`buildOpening`, `checkOpeningMessage`, `checkSignedOpening`, `DEFAULTS`), Task 4 (all), existing `prepareWalletOpen`, `buildWalletOpenProof`, `enrolmentCode`, `chain.js` (`makeRpc`, `getAccounts`).
 - Produces:
   - `config.js`: `export const PAGE_RPC = null;` (a release sets it; `null` → the existing `askEndpoint` screen).
-  - `setup-core.js`: `parseOpenLink(params: URLSearchParams, { programId }): { agent, table, salt: Uint8Array, amount: bigint, mints: string[], mode: 'fixed' | 'expandable' }` (refuses: salt not 32 bytes, amount below `V.X`, more than 8 or repeated mints, wrapped SOL listed, unknown mode); `buildOpenSetup({ link, passkey, refundAddress, network }): Uint8Array` (as kit `buildSetup` with `DEFAULTS`, the link's mints and mode, and `link.salt` as the salt).
+  - `setup-core.js`: `parseOpenLink(params: URLSearchParams, { programId }): { agent, salt: Uint8Array, amount: bigint, mints: string[], mode: 'fixed' | 'expandable' }` (refuses: salt not 32 bytes, amount below `V.X`, more than 8 or repeated mints, wrapped SOL listed, unknown mode); `buildOpenSetup({ link, passkey, refundAddress, network }): Uint8Array` (as kit `buildSetup` with `DEFAULTS`, the link's mints and mode, and `link.salt` as the salt).
   - Redirect link for Phantom: `<origin>/setup/?flow=<flow id>` (the page reads `location.search` on load and resumes that flow).
   - Under `Details` once the vault is open: `Save a copy of the refund key` (shows it once as base58, never a step), and on any setup page load `Restore refund key` (a box that accepts a key only if its address equals the vault's recorded refund key, then `saveRefundKey`-equivalent via `promoteRefundKey`).
 
 - [ ] **Step 1: Write the failing unit tests** for `parseOpenLink` (each refusal above, and a good link) and `buildOpenSetup` (`readSetup` of the result has the link's salt, agent, mints, mode, the refund address and `DEFAULTS` caps).
-- [ ] **Step 2: Write the failing e2e test** `open-phone.test.mjs` (local validator via `test/e2e/env.mjs`; Playwright virtual authenticator; a fake Phantom on `page.route('https://phantom.app/ul/v1/**')` that decrypts, signs with a throwaway Ed25519 key, adds SetComputeUnitLimit and SetComputeUnitPrice, and answers with a redirect to `redirect_link`):
+- [ ] **Step 2: Write the failing e2e test** `open-phone.test.mjs` (local validator via `test/e2e/env.mjs`; Playwright virtual authenticator; a fake Phantom on `page.route('https://phantom.app/ul/v1/**')` that decrypts, signs with a throwaway Ed25519 key, returns the transaction otherwise unchanged, and answers with a redirect to `redirect_link`):
   - `opens a vault in five steps`: the five copy lines appear in order; after the last, the vault account exists, `checkVault` says `confirmed` with the fake wallet as source, and `loadRefundKey(localStorage, vault)` returns the key whose address is the setup's refund key.
   - `refuses a changed transaction`: the fake adds a System transfer → page shows `Phantom changed the transaction, so nothing was sent.`; no vault.
   - `wrong browser`: load `<origin>/setup/?flow=unknown` → `Open the agent's link again in the browser you started in.`
@@ -201,7 +191,7 @@ Not merged. Answers the three spike questions in the spec. **If any answer is no
 **Files:** `docs/STATUS.md` (on `main`); throwaway pins on a local branch only.
 
 - [ ] **Step 1:** On a local throwaway branch: set `PROGRAM_ID`, `PINNED_GENESIS`, `PAGE_RPC` in `config.js` for the devnet deployment; `hashes`; release manifest with `--origin https://<machine>.<tailnet>.ts.net`; `pin-release.mjs`. Serve and `tailscale serve` as in Task 0. Nothing from this step is pushed.
-- [ ] **Step 2:** Agent side through `call_tool.py`: `agent_vault_agent_table`, `agent_vault_invite` (0.1 SOL, the devnet test mint) → send the link to the owner.
+- [ ] **Step 2:** Agent side through `call_tool.py`: `agent_vault_invite` (0.1 SOL, the devnet test mint) → send the link to the owner.
 - [ ] **Step 3:** Owner on the phone: five steps. Then `agent_vault_find_vault` → `found` with the Phantom wallet; refund key topped up.
 - [ ] **Step 4:** `agent_vault_propose_trade` → owner approves with one tap on the phone → `agent_vault_execute_trade` with the stand-in route → `close` with the source wallet or the passkey exit.
 - [ ] **Step 5:** Record every step's result, the counts of taps and app switches, and anything not run, in `docs/STATUS.md` with the commit; leak gate; commit `Record the phone owner flow devnet run`; push `main`.
