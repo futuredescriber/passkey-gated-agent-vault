@@ -299,7 +299,7 @@ async function confirmedVault({ args, config, releaseDir, env }, beforeReading =
   const checked = await readBack(s, text(args.open_signature, 'open_signature'), rpc);
   if (checked.state !== 'confirmed') fail(`The vault is not confirmed (${checked.state}): ${checked.reasons.join('; ')}`);
   if (checked.exits.length) fail('The vault is closing, so it cannot trade');
-  return { release, agent, s, rpc };
+  return { release, agent, s, rpc, url };
 }
 
 async function readVault(rpc, s) {
@@ -339,7 +339,7 @@ async function send(rpc, agent, instructions) {
 async function propose(ctx) {
   const { args, config } = ctx;
   const terms = {};
-  const { release, agent, s, rpc } = await confirmedVault(ctx, () => {
+  const { release, agent, s, rpc, url } = await confirmedVault(ctx, () => {
     for (const name of ['input_mint', 'output_mint']) {
       terms[name] = text(args[name], name);
       try { V.addressBytes(terms[name]); } catch { fail(`${name} is not an address`); }
@@ -352,7 +352,7 @@ async function propose(ctx) {
     }
   });
   // The owner's link points at the served page: no proposal is made unless that page passes the release check now.
-  const report = await releaseReport(config, release, rpcOf(config).url, rpc);
+  const report = await releaseReport(config, release, url, rpc);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) fail(`The release check did not pass, so no proposal was made: ${failed.map((c) => `${c.name}: ${c.reason}`).join('; ')}`);
   const refundTopUp = await refill(config, agent, s, rpc);

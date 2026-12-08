@@ -635,9 +635,16 @@ test('propose: checks the served page first, sends nothing when the check fails,
   const mine = phoneSetup(issue(dir));
   const chain = finder([mine]);
   const { release } = passingRelease(t, chain);
+  assert.equal((await find(chain, dir)).result?.found.length, 1);
+  // A found vault whose refund key is low and last topped up long ago: a refill would be sent if the check did not stop it first.
+  const record = path.join(dir, 'vaults', `${mine.vault}.json`);
+  fs.writeFileSync(record, JSON.stringify({ ...readJson(record), lastTopUpAt: NOW() - 25 * 3600 }));
+  chain.accounts.set(mine.refundKey, { owner: V.SYSTEM_PROGRAM, lamports: 0n, data: new Uint8Array(0) });
   const trade = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
   const config = { data_dir: dir, page_rpc: 'http://127.0.0.1:8899' };
-  const sent = () => chain.count('sendTransaction');
+  const base = chain.count('sendTransaction');
+  const sent = () => chain.count('sendTransaction') - base;
+  const transfers = chain.transfers.length;
   // The served page differs from the pinned files: no proposal and no top-up.
   const real = globalThis.fetch;
   globalThis.fetch = async () => new Response('changed', { status: 200 });
@@ -645,13 +652,14 @@ test('propose: checks the served page first, sends nothing when the check fails,
   assert.match(bad.error, /release check did not pass, so no proposal was made: .*pages/);
   // The same check runs when no link would be made.
   assert.match((await call('propose', trade, { chain, config: { data_dir: dir }, release })).error, /no proposal was made/);
-  assert.deepEqual([sent(), chain.transfers.length], [0, 0]);
+  assert.deepEqual([sent(), chain.transfers.length - transfers], [0, 0]);
   globalThis.fetch = real;
   const good = await call('propose', trade, { chain, config, release });
   assert.ok(good.result, good.error);
   assert.equal(good.result.pageAddress, ORIGIN);
   assert.ok(good.result.approveLink.startsWith(`${ORIGIN}/#`));
   assert.ok(sent() >= 1);
+  assert.equal(chain.transfers.length - transfers, 1, 'the refill goes out only once the check passes');
 });
 
 test('unknown tools and missing release directories are refused', async () => {

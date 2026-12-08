@@ -120,7 +120,9 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   salt is one of this agent's unused invitations (also one that expired
   before the owner opened the link: the owner has funded that vault, so it
   is adopted like any other), it names this agent, its mints and mode are the invitation's, its caps and
-  agent fee are the release defaults (`defaults` in the pinned manifest), and
+  agent fee are the release defaults (`defaults` in the pinned manifest), its
+  first passkey was made at the pinned release's page origin (a vault made on
+  another page is skipped and its invitation stays unused), and
   the kit's `checkVault` says `confirmed`. Anyone can open a vault that names
   the agent's key; any other vault gets nothing. `vaults/<vault>.json`
   records the found vault's settings code, opening signature, refund key and
@@ -172,9 +174,12 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   cooldown, returning its rent to the agent key. Call again until `closed`.
 - **`agent_vault_propose_trade`** (`settings`, `open_signature`, `input_mint`,
   `output_mint`, `amount`, `min_out`, optional `approve_within_seconds`, 60 to
-  1,800, default 600): checks the vault is confirmed and not closing, then
-  records the proposal (`record_proposal`). Returns its sequence number and,
-  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`).
+  1,800, default 600): checks the vault is confirmed and not closing, runs
+  the same release check as `agent_vault_invite` (any failed check makes no
+  proposal and sends nothing; it adds the page fetches, up to 20 seconds each,
+  to every proposal), then records the proposal (`record_proposal`). Returns its sequence number and,
+  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`), and
+  `pageAddress`, the page's origin, which the agent says to the owner.
   First, for a vault that `agent_vault_find_vault` matched to an invitation
   (one with a `vaults/<vault>.json` record) and only then, it refills the
   refund key with `refund_topup_lamports` when the key holds under its
@@ -214,9 +219,9 @@ cannot tell).
   close; `record_proposal`; token account creation; the swap transaction;
   System Program transfers of `refund_topup_lamports` to a found vault's
   refund key (once per matched invitation, then at most one refill a day).
-- **The release's page origin** (`agent_vault_invite` and `agent_vault_prepare_invitation`):
+- **The release's page origin** (`agent_vault_invite`, `agent_vault_prepare_invitation` and `agent_vault_propose_trade`):
   `GET` of every page file in the manifest and of `/` and `/setup/`.
-- **Internet Computer** (`agent_vault_invite` and `agent_vault_prepare_invitation`, when the
+- **Internet Computer** (`agent_vault_invite`, `agent_vault_prepare_invitation` and `agent_vault_propose_trade`, when the
   pinned manifest names a page canister): one `read_state` request, three
   `list_permitted` update calls and one `certified_tree` query, anonymous, to
   `ic_url` (default `https://icp-api.io`); only certificate-checked answers are
