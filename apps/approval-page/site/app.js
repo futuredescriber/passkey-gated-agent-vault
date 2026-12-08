@@ -9,8 +9,9 @@ import * as V from './vault-client/index.js';
 import * as C from './core.js';
 import * as N from './chain.js';
 import * as T from './text.js';
-import { PROGRAM_ID, TOKENS } from './config.js';
-import { $, Stop, el, fail, li, loadVault, programLine, renderFee, runAction, setState, show, showWhere, stop } from './ui.js';
+import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
+import { loadRefundKey } from './refund-store.js';
+import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -97,7 +98,7 @@ function swapFacts(s, p) {
 const vaultPasskeys = (s) => s.v.passkeys;
 
 const SCREENS = {
-  async approve({ link, rpc, feeKey }) {
+  async approve({ link, rpc, fee }) {
     const load = async () => {
       const s = await loadForAction(rpc, link.vault);
       const p = s.v.proposal;
@@ -109,8 +110,9 @@ const SCREENS = {
       s.mintFacts = await mintFacts(rpc, [p.inputMint, p.outputMint]);
       return s;
     };
-    return runAction({ rpc, feeKey }, {
-      verb: 'Approve with passkey',
+    return runAction({ rpc, fee }, {
+      verb: T.APPROVE_BUTTON,
+      line: (s, d) => T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint),
       load,
       payload: (s) => s.v.proposal.signedBytes,
       describe: (s, payload) => C.describeApprove(payload, { now: s.now }),
@@ -121,10 +123,11 @@ const SCREENS = {
       build: (s, approval) => ({ ix: I.approve({ programId: PROGRAM_ID, vault: s.address, approval }) }),
       landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved,
       after: async (r, a) => `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`,
+      done: (a) => `Approved. Your agent has ${T.duration(a.v.executionWindow)} to carry it out.`,
     });
   },
 
-  async withdraw({ link, rpc, feeKey }) {
+  async withdraw({ link, rpc, fee }) {
     const load = async () => {
       const s = await loadForAction(rpc, link.vault);
       if (!s.v.destinations.includes(link.to)) throw new Stop('That wallet is not the source wallet of this vault; the program would refuse this withdrawal.');
@@ -138,7 +141,7 @@ const SCREENS = {
       s.destHeld = dest && dest.data.length >= 72 ? V.readU64(dest.data, 64) : 0n;
       return s;
     };
-    return runAction({ rpc, feeKey }, {
+    return runAction({ rpc, fee }, {
       verb: 'Withdraw with passkey',
       load,
       // The decimals are read from the mint and signed; the program checks them.
@@ -160,16 +163,17 @@ const SCREENS = {
         return a.v.actionCounter > b.v.actionCounter && dest && V.readU64(dest.data, 64) >= b.destHeld + link.amount;
       },
       after: async () => 'the tokens are in the destination wallet\'s token account.',
+      done: () => 'Withdrawn to the source wallet.',
     });
   },
 
-  async exit({ link, rpc, feeKey }) {
+  async exit({ link, rpc, fee }) {
     const first = await loadForAction(rpc, link.vault);
     // The vault is not exiting (loadForAction), so this starts an exit; the banner and sentence come from the signed kind and payload.
     const choices = first.v.destinations;
     if (link.to && !choices.includes(link.to)) throw new Stop('That wallet is not the source wallet of this vault; the program would refuse this exit.');
     let to = link.to ?? (choices.length === 1 ? choices[0] : null);
-    return runAction({ rpc, feeKey }, {
+    return runAction({ rpc, fee }, {
       verb: 'Exit with passkey',
       load: () => loadForAction(rpc, link.vault),
       choose: link.to ? null : (s, rerender, update) => {
@@ -198,15 +202,16 @@ const SCREENS = {
       passkeys: vaultPasskeys,
       build: (s, approval) => ({ ix: I.exit({ programId: PROGRAM_ID, vault: s.address, destination: to, approval }) }),
       landed: (a) => a.v.exiting && a.v.exitDestination === to,
-      after: async (r, a, fee) => {
-        $('after').replaceChildren(sweepBox(rpc, a, () => fee));
+      after: async (r, a, payer) => {
+        $('after').replaceChildren(sweepBox(rpc, a, () => payer, undefined, false)); // the card already shows the warning
         return `an exit is in effect, to wallet ${a.v.exitDestination}. ${T.vaultClosed(a.v.exitDestination)}`;
       },
+      done: () => 'Exit started. What is left can go only to the source wallet.',
     });
   },
 
-  async addtoken({ link, rpc, feeKey }) {
-    return runAction({ rpc, feeKey }, {
+  async addtoken({ link, rpc, fee }) {
+    return runAction({ rpc, fee }, {
       verb: 'Add token with passkey',
       load: async () => {
         const s = await loadForAction(rpc, link.vault);
@@ -225,11 +230,12 @@ const SCREENS = {
       build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, approval }) }),
       landed: (a) => a.v.sleeves[0].tokens.includes(link.mint),
       after: async () => 'the token is listed. Each trade still requires approval.',
+      done: () => 'Token added. Each trade still needs your approval.',
     });
   },
 
-  async lockdown({ link, rpc, feeKey }) {
-    return runAction({ rpc, feeKey }, {
+  async lockdown({ link, rpc, fee }) {
+    return runAction({ rpc, fee }, {
       verb: 'Lock down with passkey',
       load: async () => {
         const s = await loadForAction(rpc, link.vault);
@@ -244,10 +250,11 @@ const SCREENS = {
       build: (s, approval) => ({ ix: I.lockDown({ programId: PROGRAM_ID, vault: s.address, approval }) }),
       landed: (a) => a.v.lockedDown,
       after: async () => 'the vault is locked down. Withdraw and exit still work.',
+      done: () => 'Locked down. Withdraw and exit still work.',
     });
   },
 
-  async overview({ link, rpc, feeKey }) {
+  async overview({ link, rpc, fee }) {
     setState('loading');
     const s = await loadVault(rpc, link.vault);
     const { v, now } = s;
@@ -303,22 +310,25 @@ const SCREENS = {
       ], { id: 'ov-keys' }),
     );
     if (v.exiting) {
-      const wallet = { key: feeKey };
+      const wallet = { key: null };
       const feeBox = el('div', { id: 'ov-fee' });
       sec.append(el('h2', {}, 'Send everything to the exit destination'), feeBox, sweepBox(rpc, s, () => wallet.key, holdings));
-      renderFee(feeBox, rpc, wallet, () => {}, v);
+      await renderFee(feeBox, rpc, wallet, () => {}, v, fee);
     }
     show('overview');
+    showAddress(sec, v);
     setState('ready');
   },
 };
 
 /** After an exit: send every token account and loose SOL to the exit destination (anyone may). */
-function sweepBox(rpc, s, getFee, known) {
+function sweepBox(rpc, s, getFee, known, warn = true) {
   const out = el('ul', { id: 'sweep-results' });
   const btn = el('button', { id: 'sweep', type: 'button' }, 'Send everything to the exit destination');
-  const box = el('div', {}, el('p', {}, `Destination: wallet ${s.v.exitDestination}. One transaction per account, so an account that cannot move (for example frozen by its issuer) does not stop the others. Each is paid by the fee key.`), el('p', { class: 'warn' }, T.NOT_YOURS),
-    el('p', {}, 'This button does not move SOL that is still at the deposit address. "agent-vault close" does.'), btn, out);
+  const box = el('div', { class: 'sweep' }, el('p', { class: 'next' }, `Next, send everything to wallet ${s.v.exitDestination}.`), ...(warn ? [el('p', { class: 'warn' }, T.NOT_YOURS)] : []), btn, out,
+    el('details', { id: 'sweep-details' }, el('summary', {}, 'About sending everything'),
+      el('p', {}, 'One transaction per account, so an account that cannot move (for example frozen by its issuer) does not stop the others. Each is paid by the fee key.'),
+      el('p', {}, 'This button does not move SOL that is still at the deposit address. "agent-vault close" does.')));
   btn.addEventListener('click', async () => {
     const fee = getFee();
     if (!fee) {
@@ -343,14 +353,14 @@ function sweepBox(rpc, s, getFee, known) {
           // Sent or not is read back from Solana: the account is gone or empty.
           const [left] = await N.getAccounts(rpc, [a.address]).catch(() => [undefined]);
           const sent = left === null || (left && left.data.length >= 72 && V.readU64(left.data, 64) === 0n);
-          out.append(li([`${T.sleeveName(i)}: account ${a.address} (`, ...symbolParts(a.mint), `): ${sent ? 'sent (confirmed: the account is now empty or closed)' : 'not confirmed: it still holds tokens (frozen by its issuer, or the endpoint failed); try again later'}`], { 'data-result': sent ? 'sent' : 'failed' }));
+          out.append(li([`${T.sleeveName(i)}: `, ...symbolParts(a.mint), sent ? ' sent (confirmed).' : ' not sent: it still holds tokens (frozen by its issuer, or the endpoint failed). Try again later.'], { 'data-result': sent ? 'sent' : 'failed', 'data-account': a.address }));
         }
         const [sleeveAcc] = await N.getAccounts(rpc, [owner]);
         if (i === 0 || (sleeveAcc && sleeveAcc.lamports > 0n)) {
           await N.submit(rpc, fee, [I.sweepSol({ programId: PROGRAM_ID, vault: s.address, sleeveIndex: i, destination: dest })]).catch(() => null);
           const [after] = await N.getAccounts(rpc, [owner]).catch(() => [undefined]);
           const sent = after === null || (after && after.lamports === 0n) || (i === 0 && !(sleeveAcc && sleeveAcc.lamports > 0n));
-          out.append(li([`${T.sleeveName(i)}: loose SOL: ${sent ? 'sent (confirmed)' : 'not confirmed'}`], { 'data-result': sent ? 'sent' : 'failed' }));
+          out.append(li([`${T.sleeveName(i)}: loose SOL ${sent ? 'sent (confirmed).' : 'not sent yet. Try again later.'}`], { 'data-result': sent ? 'sent' : 'failed' }));
         }
       }
     } catch (e) {
@@ -362,10 +372,25 @@ function sweepBox(rpc, s, getFee, known) {
   return box;
 }
 
+/** The vault's refund key, if the phone setup left it in this page address's storage; it only ever signs here, as fee payer. */
+function storedRefundKey(vault) {
+  try {
+    const key = loadRefundKey(localStorage, vault);
+    return key?.length === 64 ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- start
 
 function showStart() {
   show('start');
+  // A release that pins its endpoint fills it in; what the owner types here is the owner's choice.
+  if (PAGE_RPC) {
+    $('manual-rpc').required = false;
+    $('manual-rpc').value = ownRpc() ?? PAGE_RPC;
+  }
   $('manual-do').addEventListener('change', () => {
     const adding = $('manual-do').value === 'addtoken';
     $('manual-mint').hidden = !adding;
@@ -374,9 +399,83 @@ function showStart() {
   });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
-    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), rpc: $('manual-rpc').value.trim(), vault: $('manual-vault').value.trim() }).toString();
+    const typed = $('manual-rpc').value.trim();
+    if (PAGE_RPC) setOwnRpc(typed && typed !== PAGE_RPC ? typed : null);
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
+}
+
+// ---------------------------------------------------------------- the network endpoint
+
+/**
+ * An endpoint the owner chose on this page in place of the release's
+ * (`PAGE_RPC`), kept at this page address. Only the owner sets it (under
+ * Details, or on the start screen); nothing in a link can.
+ */
+const OWN_RPC = 'agent-vault:rpc';
+function ownRpc() {
+  try {
+    const url = localStorage.getItem(OWN_RPC);
+    return url === null ? null : T.checkRpc(url);
+  } catch {
+    return null;
+  }
+}
+function setOwnRpc(url) {
+  try {
+    if (url) localStorage.setItem(OWN_RPC, url);
+    else localStorage.removeItem(OWN_RPC);
+  } catch {
+    // Storage refused: the release's endpoint stays in use.
+  }
+}
+
+/** The endpoint in use and a box to replace it, for Details. */
+function endpointBox(url, from) {
+  const input = el('input', { id: 'rpc-own', type: 'url', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  input.value = url ?? '';
+  const msg = el('p', { id: 'rpc-msg' });
+  const use = el('button', { id: 'rpc-use', type: 'button' }, 'Use this endpoint');
+  use.addEventListener('click', () => {
+    const typed = input.value.trim();
+    try {
+      T.checkRpc(typed);
+    } catch (e) {
+      msg.textContent = `That cannot be used: ${e.message}.`;
+      return;
+    }
+    if (PAGE_RPC) {
+      setOwnRpc(typed === PAGE_RPC ? null : typed);
+      return location.reload();
+    }
+    const params = new URLSearchParams(location.hash.slice(1));
+    params.set('rpc', typed);
+    location.hash = params.toString();
+  });
+  const words = { own: " (yours, in place of this page's own)", page: " (this page's own)", link: ' (from the link)' }[from];
+  const parts = [
+    el('h2', {}, 'Network endpoint'),
+    el('p', { id: 'rpc-now' }, url ? `This page reads and sends through ${T.clean(url, 120)}${words}.` : 'This page has no network endpoint yet.'),
+    el('label', { for: 'rpc-own' }, 'Use another endpoint (https)'), input, use, msg,
+  ];
+  if (from === 'own') {
+    const back = el('button', { id: 'rpc-release', type: 'button' }, "Use this page's own endpoint");
+    back.addEventListener('click', () => {
+      setOwnRpc(null);
+      location.reload();
+    });
+    parts.push(back);
+  }
+  return el('div', { id: 'rpc-box' }, ...parts);
+}
+
+/** Puts the endpoint box under the Details of whatever screen is showing. */
+function placeEndpoint(box) {
+  if (!$('action').hidden) return $('details').append(box);
+  if (!$('overview').hidden) return $('overview').append(el('details', { id: 'ov-details' }, el('summary', {}, 'Details'), box, aboutRow()));
+  $('error-endpoint').replaceChildren(box);
+  $('error-details').hidden = false;
 }
 
 /** Narrows the page's connections to the one endpoint in the link (a second policy can only restrict). */
@@ -393,6 +492,7 @@ async function main() {
     setState('framed');
     return;
   }
+  if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();
   let link;
@@ -402,19 +502,27 @@ async function main() {
     return stop(e instanceof T.LinkError ? e.message : 'This link cannot be read. Refusing it.', 'bad-link');
   }
   if (link.action === 'start') return showStart();
-  allowOnly(link.rpc);
-  $('loading').textContent = `Loading the vault from ${T.clean(T.rpcOrigin(link.rpc), 120)}…`;
-  const rpc = N.makeRpc(link.rpc);
+  // The endpoint this release pins for its network, unless the owner chose another on this page;
+  // the link's only when the release pins none.
+  const own = PAGE_RPC ? ownRpc() : null;
+  const url = own ?? PAGE_RPC ?? link.rpc;
+  const box = endpointBox(url, own ? 'own' : PAGE_RPC ? 'page' : 'link');
+  if (!url) {
+    stop('The link is missing "rpc".', 'bad-link');
+    return placeEndpoint(box);
+  }
+  allowOnly(url);
+  $('loading').textContent = `Loading the vault from ${T.clean(T.rpcOrigin(url), 120)}…`;
+  const rpc = N.makeRpc(url);
   try {
-    const feeKey = link.fee ? await N.importFeeKey(link.fee).catch(() => {
-      throw new Stop('The fee key in this link is not usable. Ask for a new link, or open it without the fee key and paste one.');
-    }) : null;
-    await SCREENS[link.action]({ link, rpc, feeKey });
+    await SCREENS[link.action]({ link, rpc, fee: { stored: storedRefundKey(link.vault), link: link.fee } });
   } catch (e) {
-    fail(e, link.rpc);
+    fail(e, url);
   } finally {
     $('loading').textContent = '';
+    placeEndpoint(box);
   }
 }
 
+holdTopOnDetails();
 main().catch((e) => fail(e));

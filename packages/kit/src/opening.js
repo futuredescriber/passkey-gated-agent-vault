@@ -7,6 +7,7 @@ import { expect, hash } from './release.js';
 import { CLOCK, FINALIZED, checkNetwork, getAccounts, getRent, isCount, lamports, notCreated, readTokenAccount, requireTestNetwork } from './rpc.js';
 import { parsePasskeyCode } from './setup.js';
 import { forbiddenCreators, readSetup, signingAddress } from './setup-rules.js';
+import { checkOpeningInstructions, fixedAccounts, passkeyOf } from './opening-rules.js';
 import { kitHome, privateDir, readPrivate, writeOnce } from './store.js';
 import { buildTransaction, decodeV0Message, encodeV0Message, getBlockhash, sendAndFinalize } from './transaction.js';
 
@@ -28,11 +29,6 @@ export function invitationSetup(settings) {
   const setup = readSetup({ programId, bytes });
   expect('Invitation opening mode', 'wallet', setup.openingMode);
   return setup;
-}
-
-function fixedAccounts(s) {
-  return [s.vault, s.sleeve, V.associatedTokenAddress(s.sleeve, V.WSOL_MINT), V.WSOL_MINT, s.agent,
-    V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM, V.ATA_PROGRAM, V.INSTRUCTIONS_SYSVAR];
 }
 
 function readTableMeta(account) {
@@ -254,32 +250,10 @@ function fromBase64(label, value) {
   return bytes;
 }
 
-function credential(data, origin) {
-  return { pubkey: data.subarray(16, 49), rpIdHash: V.rpIdHash(new URL(origin).hostname), origin };
-}
-
-function checkProof(pre, client, passkey, challenge) {
+// The P-256 signature of a passkey instruction whose other parts
+// checkOpeningInstructions (opening-rules.js) has checked.
+function checkPasskeySignature(pre, passkey) {
   const signature = pre.subarray(49, 113), message = pre.subarray(113);
-  if (message.length < 69) throw new Error(`Expected at least 69 signed bytes, found ${message.length}`);
-  const canonical = V.secp256r1Instruction({ publicKey: passkey.pubkey, signature, message });
-  expect('Passkey instruction header', b64(canonical.data.slice(0, 16)), b64(pre.slice(0, 16)));
-  expect('Relying party hash', b64(passkey.rpIdHash), b64(message.slice(0, 32)));
-  expect('User present and verified flags', 5, message[32] & 5);
-  expect('Signed client data hash', hash(client), message.subarray(-32).toString('hex'));
-  const prefix = Buffer.from(V.clientDataJSON({ challenge, origin: passkey.origin, tail: '' }));
-  const text = client.toString('utf8');
-  let assertion;
-  try { assertion = JSON.parse(text); }
-  catch { throw new Error('Expected WebAuthn clientDataJSON, found invalid JSON'); }
-  expect('Passkey challenge', V.challengeText(challenge), assertion?.challenge);
-  expect('Signed page and challenge', prefix.toString(), text.slice(0, prefix.length));
-  const tail = text.slice(prefix.length).replace(/^,"crossOrigin":false/, '');
-  if (!(tail === '}' || (tail.startsWith(',') && tail.endsWith('}'))) || /"(type|origin|challenge|crossOrigin|topOrigin)"|\\u/.test(tail))
-    throw new Error('Expected a top-level passkey assertion, found conflicting client data');
-  // The precompile accepts only low-S P-256 signatures.
-  const order = BigInt('0x' + ['ffffffff00000000', 'ffffffffffffffff', 'bce6faada7179e84', 'f3b9cac2fc632551'].join(''));
-  if (BigInt('0x' + signature.subarray(32).toString('hex')) > order / 2n)
-    throw new Error('Expected a low-S passkey signature, found high S');
   const point = crypto.ECDH.convertKey(passkey.pubkey, 'prime256v1');
   const key = crypto.createPublicKey({ format: 'jwk', key: { kty: 'EC', crv: 'P-256',
     x: V.base64urlEncode(point.subarray(1, 33)), y: V.base64urlEncode(point.subarray(33)) } });
@@ -361,7 +335,7 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   if (typeof proof.clientDataJSON !== 'string') throw new Error(`Expected clientDataJSON text, found ${typeof proof.clientDataJSON}`);
   const client = Buffer.from(proof.clientDataJSON, 'utf8');
   if (transaction === undefined) {
-    const opening = V.instructions.walletOpen({ ...s, wallet, amount, setup: s.bytes, passkey: credential(pre, manifest.origin),
+    const opening = V.instructions.walletOpen({ ...s, wallet, amount, setup: s.bytes, passkey: passkeyOf(pre, manifest.origin),
       approval: { expiresAt: proof.expiresAt, clientDataJSON: client } });
     const instructions = [{ programAddress: V.SECP256R1_PROGRAM, accounts: [], data: pre }, opening];
     const message = encodeV0Message({ payer: wallet, table, addresses, instructions, ...await getBlockhash(rpc) });
@@ -385,33 +359,12 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   const others = instructions.filter(ix => ix.program !== BUDGET);
   expect('Instructions besides compute budget', 2, others.length);
   const [verify, open] = others;
-  expect('Passkey program', V.SECP256R1_PROGRAM, verify.program);
-  expect('Passkey accounts', 0, verify.keys.length);
   expect('Instruction before opening', verify.program, instructions[instructions.indexOf(open) - 1]?.program);
-  expect('Opening program', s.programId, open.program);
-  expect('Opening accounts', 10 + sleeve.tokens.length, open.keys.length);
-  [wallet, ...fixedAccounts(s)].forEach((a, i) => expect('Opening account ' + i, a, open.keys[i]));
-  expect('Writable opening accounts', '0,1,3,5', open.writable.flatMap((w, i) => w ? [i] : []).join());
-  const data = open.data;
-  expect('Opening tag', V.TAG.walletOpen, data[0]);
-  if (data.length < 11) throw new Error(`Expected the opening amount and settings length, found only ${data.length} bytes`);
-  expect('Funding amount', amount, data.readBigUInt64LE(1));
-  const end = 11 + data.readUInt16LE(9);
-  const mints = open.keys.slice(10);
-  expect('Settings length', s.bytes.length - 32 * mints.length, end - 11);
-  const tail = end - 40; // agent fee and salt
-  const setup = V.concat(data.subarray(11, tail), ...mints.map(V.addressBytes), data.subarray(tail, end));
-  expect('Settings hash', hash(s.bytes), hash(setup));
-  if (data.length < end + 8) throw new Error(`Expected eight proof expiry bytes, found ${data.length - end}`);
-  expect('Proof expiry', BigInt(proof.expiresAt), data.readBigInt64LE(end));
+  const { passkey, expiresAt, clientDataJSON } = checkOpeningInstructions({ setup: s, wallet, amount, origin: manifest.origin, verify, open });
+  expect('Proof expiry', BigInt(proof.expiresAt), expiresAt);
   expect('Passkey instruction', hash(pre), hash(verify.data));
-  const passkey = credential(verify.data, manifest.origin);
-  expect('Enrolled passkey', true, V.instructions.slotMatches(s.config.passkeys[0], passkey));
-  const signedClient = data.subarray(end + 8);
-  expect('Client data', hash(client), hash(signedClient));
-  const challenge = V.challenge({ network: s.config.network, programId: s.programId, vault: s.vault, kind: V.MESSAGE.walletOpen,
-    actionCounter: 0n, expiresAt: proof.expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(s.bytes), creator: wallet }) });
-  checkProof(verify.data, signedClient, passkey, challenge);
+  expect('Client data', hash(client), hash(clientDataJSON));
+  checkPasskeySignature(verify.data, passkey);
   if (!notCreated(vault)) throw new Error('The vault address already exists');
   starters.forEach((mint, i) => checkStarterMint(mint, sleeve.tokens[i]));
   if (!notCreated(payer)) throw new Error('Funding wallet must be a system account with no data');

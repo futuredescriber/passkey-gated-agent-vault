@@ -1,7 +1,8 @@
 name: agent-vault
 version: "0.1.0"
 description: >-
-  Tools for a passkey-gated Solana vault: prepare a setup invitation, read back
+  Tools for a passkey-gated Solana vault: make the owner's phone setup link, find
+  the vault the owner opened from it, prepare a setup invitation, read back
   the opened vault, close the setup's lookup table, propose trades and carry out
   the ones the owner approved. Pre-release and unaudited; devnet and local
   networks only.
@@ -11,6 +12,8 @@ kind: standalone
 provides_tools:
   - agent_vault_info
   - agent_vault_prepare_invitation
+  - agent_vault_invite
+  - agent_vault_find_vault
   - agent_vault_status
   - agent_vault_close_table
   - agent_vault_propose_trade
@@ -41,3 +44,8 @@ config_schema:
     type: str
     label: Local replica root key
     description: For local testing only. Accepted only when the pinned release is a local-validator bundle.
+  refund_topup_lamports:
+    type: int
+    default: 5000000
+    label: Refund-key top-up (lamports)
+    description: How much the agent sends to a new vault's refund key to pay approval fees (default 5,000,000 = 0.005 SOL). Sent once when a found vault matches an invitation, and again when the refund key runs low (under its rent-exempt minimum plus 30,000 lamports, at most once a day). Must be at least that sum (about 920,880 lamports).

@@ -13,7 +13,7 @@ import path from 'node:path';
 import {
   ORIGIN_A, PORT_A, PORT_B, PROGRAM_ID, PROXY, RPC, V,
   confirmAndGo, confirmedVault, enrol, env, feeKey, hostOf, link, newDevice, open, ownerPasskey, propose, setup,
-  signCounts, sleep, tamper, teardown, textOf, waitState,
+  openDetails, signCounts, sleep, tamper, teardown, textOf, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -208,12 +208,27 @@ test('dead, slow, malformed, oversized, wrong-network endpoints: a message sayin
   liarServer.closeAllConnections();
 });
 
+/** Where #go sits at phone width: pinned (fixed) or inline, whether it shows, and whether it spans the typed-word field. */
+const goLayout = (p) => p.evaluate(() => {
+  const go = document.querySelector('#go');
+  const s = getComputedStyle(go);
+  const field = document.querySelector('#confirm');
+  return { position: s.position, visible: s.visibility === 'visible' && s.display !== 'none', fullWidth: Boolean(field) && Math.abs(go.getBoundingClientRect().width - field.getBoundingClientRect().width) < 2 };
+});
+
 test('second step: the typed word does not survive another link, back or forward; a double tap prompts once', async () => {
   const ctx = await confirmedVault(pkA, { tokens: [token] });
   const p = A.page;
   const l1 = link(PORT_A, { do: 'exit', rpc: RPC, vault: ctx.vault, to: ctx.creator.address, fee: fee.b58 });
   const l2 = link(PORT_A, { do: 'lockdown', rpc: RPC, vault: ctx.vault, fee: fee.b58 });
   assert.equal(await open(p, l1), 'ready');
+  // At phone width the exit button stays inline, full width, under the typed word, also while it is typed.
+  const desk = p.viewportSize();
+  await p.setViewportSize({ width: 375, height: 812 });
+  assert.deepEqual(await goLayout(p), { position: 'static', visible: true, fullWidth: true });
+  await p.focus('#confirm');
+  assert.deepEqual(await goLayout(p), { position: 'static', visible: true, fullWidth: true });
+  await p.setViewportSize(desk);
   await p.fill('#confirm', 'EXIT');
   await p.evaluate((h) => {
     location.hash = h;
@@ -235,6 +250,38 @@ test('second step: the typed word does not survive another link, back or forward
   const pr = await propose(ctx, { inputMint: WSOL, outputMint: token, amount: 25_000_000n, minOut: 141_200_000n, approveBy: env.now() + 600 });
   assert.equal(await open(p, link(PORT_A, { do: 'approve', rpc: RPC, vault: ctx.vault, seq: pr.seq, fee: fee.b58 })), 'ready');
   await shots(p, '10-approve-swap');
+  // At phone width the approve button is pinned at the bottom, and a focused field never hides it.
+  await p.setViewportSize({ width: 375, height: 812 });
+  assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
+  // The content is centred; opening Details does not move its top.
+  const top = () => p.locator('#action').evaluate((a) => a.getBoundingClientRect().top);
+  const closedTop = await top();
+  await openDetails(p);
+  assert.ok(Math.abs((await top()) - closedTop) < 1, 'Details opens downward');
+  await p.focus('#rpc-own');
+  assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
+  await p.evaluate(() => document.activeElement.blur());
+  // Closing Details lets go of the held top; the content is centred again, in the same place.
+  const held = () => p.locator('#action').evaluate((a) => a.style.marginTop);
+  const frame = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+  assert.notEqual(await held(), '');
+  await p.click('#details > summary');
+  await p.waitForFunction(() => document.querySelector('#action').style.marginTop === '');
+  assert.ok(Math.abs((await top()) - closedTop) < 1, 'closing Details does not move the content');
+  // A change of height alone (the browser's bars) keeps the hold; a change of width across 600 px lets go.
+  await openDetails(p);
+  assert.notEqual(await held(), '');
+  await p.setViewportSize({ width: 375, height: 700 });
+  await frame();
+  assert.notEqual(await held(), '', 'height-only resize keeps the hold');
+  await p.setViewportSize({ width: 700, height: 700 });
+  await p.waitForFunction(() => document.querySelector('#action').style.marginTop === '');
+  assert.equal(await p.locator('#details').evaluate((d) => d.open), true, 'Details stays open');
+  assert.equal(await p.locator('main').evaluate((m) => getComputedStyle(m).display), 'block');
+  await p.setViewportSize({ width: 375, height: 812 });
+  await frame();
+  assert.equal(await held(), '', 'no stale gap back at phone width');
+  await p.setViewportSize(desk);
   const before = await signCounts(A);
   await p.dblclick('#go');
   const st = await waitState(p, ['done', 'unknown', 'not-done', 'error', 'failed', 'retry']);
@@ -258,6 +305,7 @@ test('screens: withdraw (listed, unlisted, big numbers grouped), lock down, exit
   await shots(p, '14-lockdown');
   assert.equal(await open(p, link(PORT_A, { do: 'exit', rpc: RPC, vault: S.vault })), 'ready');
   await shots(p, '15-exit-choose-no-fee');
+  await openDetails(p);
   await p.fill('#fee-key', 'not a key');
   await p.click('#fee-use');
   assert.equal(await textOf(p, '#fee-msg'), 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.');

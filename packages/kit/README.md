@@ -318,7 +318,8 @@ and returns `state`, `creator`, `exits`, `reasons`, and `opening`:
 | `stop` | Something is wrong (wrong network, program, size, setup bytes, receipt mismatch, disallowed sibling, or unexpected exit). Stop immediately |
 
 The setup page ships exact copies of `receipts.js`, `check.js`, `reads.js`,
-and `setup-rules.js` in `apps/approval-page/setup/kit/`. After editing any of
+`setup-rules.js`, `opening-rules.js` and `v1.js` in
+`apps/approval-page/setup/kit/`. After editing any of
 those files, run `node apps/approval-page/scripts/page.mjs copy`, `hashes`,
 and `check`.
 
@@ -334,8 +335,21 @@ replica in `test/fixtures`; `node test/record-ic-fixtures.mjs local|mainnet`
 records them again), lookup table preparation/closing,
 `check-opening` preflight, tag-29 receipt verification (including Lighthouse
 and Memo v2 siblings), `close`, `sweep-in`, `sweep-stray`, and CLI terminal
-flows against simulated RPCs. `programs/vault/test/kit.test.mjs` checks kit
+flows against simulated RPCs, and the phone opening: the v1 transaction
+format (SIMD-0385, `v1.js`) and the opening built and checked as one
+(`opening-rules.js`). `programs/vault/test/kit.test.mjs` checks kit
 rules against the real program in LiteSVM.
+
+The phone opening on a local validator (needs Agave 4.5 or later, whose RPC
+takes v1 transactions; `AGAVE_BIN` names its `bin` directory), Rust and Node:
+
+```bash
+AGAVE_BIN=DIR packages/kit/test/e2e/run.sh
+```
+
+It opens vaults with none and eight starter mints from v1 transactions built
+by `buildOpening`, checks them with `checkVault`, and prints the compute units
+used.
 
 The canister checks against a running local replica are in
 `apps/approval-page` (`npm run test:canister`, see its README).

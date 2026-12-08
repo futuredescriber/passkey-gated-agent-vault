@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, RPC, T, V,
-  confirmAndGo, confirmedVault, env, feeKey, hostOf, link, newDevice, open, ownerPasskey, probe, propose, setup, shot, teardown, textOf, utc, waitState,
+  PROXY, confirmAndGo, confirmedVault, copyPasskeys, env, feeKey, hostOf, link, newDevice, open, openDetails, ownerPasskey, pins, probe, propose, setup, shot, tamper, teardown, textOf, utc, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -48,7 +48,14 @@ test('the setup page enrols a passkey and signs wallet-opening proofs, and refus
   const page = A.page;
   // The start screen offers enrolment, wallet-opening proofs and the approval page, and nothing to create or activate drafts.
   assert.equal(await open(page, `${ORIGIN_A}/setup/`), 'ready');
-  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['../', '#do=enrol', '#do=wallet-open']);
+  // (With the address row's "How you're protected" first.)
+  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['protect-open', '../', '#do=enrol', '#do=wallet-open', 'restore-open']);
+  assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address your kit links to`);
+  // Its protection sheet names the kit's own check of the page's files, not the agent's.
+  await page.click('#protect-open');
+  assert.equal(await textOf(page, '#protect .checks'), "On your computer, agent-vault verify-release checks this page's files against the release.");
+  assert.match(await textOf(page, '#protect'), /the address your kit links to/);
+  await page.click('#protect-back');
   for (const id of ['draft', 'draft-go', 'deposit', 'identify', 'activation']) assert.equal(await page.locator(`#${id}`).count(), 0, id);
   assert.doesNotMatch(await textOf(page, 'main'), /activate|draft|configuration/i);
   // Older setup and confirm links stop before reading or signing anything.
@@ -81,10 +88,13 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   const before = A.requests.length;
   const page = A.page;
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58 })), 'ready');
-  assert.equal(await textOf(page, '#sentence'), `Treasury (sleeve 0): sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600, env.now())}.`);
-  assert.match(await textOf(page, '#sentence'), /UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d your time\)\.$/);
-  assert.deepEqual(await page.locator('#sentence .label').allInnerTexts(), ['SOL']);
-  assert.equal(await textOf(page, '#banner'), 'TRADE APPROVAL');
+  assert.equal(await textOf(page, '#sentence'), `Buy token ${T.shortAddress(token)} with 0.025 SOL? You get at least 141.20.`);
+  assert.equal(await page.locator('#banner').isHidden(), true);
+  // Everything else is under Details.
+  await openDetails(page);
+  assert.equal(await textOf(page, '#full'), `Treasury (sleeve 0): sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600, env.now())}.`);
+  assert.match(await textOf(page, '#full'), /UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d your time\)\.$/);
+  assert.deepEqual(await page.locator('#full .label').allInnerTexts(), ['SOL']);
   assert.equal(await page.locator('#step2').isHidden(), true);
   assert.equal(await textOf(page, '#price'), 'Implied price at the minimum: you receive at least 5,648 unlisted token per SOL, that is, you pay at most 0.000177054 SOL per unlisted token. This page has no price feed: compare this with the market price yourself.');
   const f = await facts(page);
@@ -94,7 +104,8 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   assert.match(await textOf(page, '#fee'), new RegExp(`Fee payer \\(from the link\\): ${fee.address}, holding [0-9.]+ SOL \\(read from Solana\\)\\. It pays the network fee only; it cannot approve or move anything\\.`));
   await shot(page, 'swap');
   assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
-  assert.match(await textOf(page, '#status'), new RegExp(`${sentNote.source}proposal number ${p.seq} is approved\\.`));
+  assert.equal(await textOf(page, '#status'), 'Approved. Your agent has 2 minutes to carry it out.');
+  assert.match(await page.locator('#outcome').textContent(), new RegExp(`${sentNote.source}proposal number ${p.seq} is approved\\.`));
   const after = env.vault(main.vault);
   assert.equal(after.proposal.state, V.PROPOSAL_STATE.approved);
   assert.equal(after.actionCounter, 2n, 'the confirmation, then this approval');
@@ -120,7 +131,9 @@ test('sell: the minimum against the recorded purchase cost, and the sell window'
   const p = await propose(main, { inputMint: token, outputMint: WSOL, amount: 150_000_000n, minOut: 20_000_000n });
   const page = A.page;
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58 })), 'ready');
-  assert.match(await textOf(page, '#sentence'), /^Treasury \(sleeve 0\): sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
+  assert.equal(await textOf(page, '#sentence'), `Sell token ${T.shortAddress(token)} with 150.00? You get at least 0.02 SOL.`);
+  await openDetails(page);
+  assert.match(await textOf(page, '#full'), /^Treasury \(sleeve 0\): sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
   const f = await facts(page);
   assert.ok(f.includes('This is a sell. These 150.00 of an unlisted token cost this sleeve 0.025 SOL on average. The minimum, 0.02 SOL, is 80% of that.'), f.join('\n'));
   assert.ok(f.includes('Sells count at what the units cost: this one counts 0.025 SOL. Sold in the last 24 hours, counted that way: 0.00 SOL of 0.50 SOL.'), f.join('\n'));
@@ -135,7 +148,7 @@ test('withdraw: its own banner and consequence, the decimals signed, a typed sec
   assert.equal(await textOf(page, '#banner'), '⚠ WITHDRAW: NOT A TRADE');
   assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 0.005 SOL (5,000,000 base units at 9 decimals) from the treasury (sleeve 0) to wallet ${to}. Token: ${WSOL}.`);
   assert.equal(await textOf(page, '#consequence'), `This sends funds out of the vault at once, to wallet ${to}. Check that this wallet is yours.`);
-  assert.match(await textOf(page, '#warnings'), /If that is not your funding wallet, stop\. Take nothing out/);
+  assert.match(await textOf(page, '#warnings'), /If that is not your funding wallet, stop: take nothing out and send nothing more/);
   assert.match(await textOf(page, '#step2'), /This is not a trade approval\. To continue, type WITHDRAW below\./);
   await shot(page, 'withdraw');
   await page.fill('#confirm', 'WITHDRAWS');
@@ -166,7 +179,8 @@ test('exit with no link (manual mode: own endpoint and pasted fee key), then swe
   await page.selectOption('#manual-do', 'exit');
   await Promise.all([page.waitForEvent('load'), page.click('#manual-go')]);
   assert.equal(await waitState(page, ['ready', 'error']), 'ready');
-  assert.match(await textOf(page, '#fee'), /This link carries no fee key/);
+  assert.equal(await textOf(page, '#fee-line'), T.FEE_LINE.none);
+  await openDetails(page);
   await page.fill('#fee-key', JSON.stringify([...own.secret]));
   await page.click('#fee-use');
   await page.waitForFunction(() => /pasted, kept only in this page/.test(document.getElementById('fee').textContent));
@@ -190,6 +204,176 @@ test('exit with no link (manual mode: own endpoint and pasted fee key), then swe
   await shot(page, 'swept');
 });
 
+// ---------------------------------------------------------------- the phone: the refund key it keeps pays the fee
+
+const keep = async (page, vault, secret) => {
+  assert.equal(await open(page, `${ORIGIN_A}/`), 'ready');
+  await page.evaluate(([k, v]) => (v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v)), [`agent-vault:refund:${vault}`, secret && V.base58Encode(secret)]);
+};
+const feePayerOf = (signature) => env.rpc('getTransaction', [signature, { commitment: 'confirmed', encoding: 'json', maxSupportedTransactionVersion: 0 }]).transaction.message.accountKeys[0];
+let phone;
+
+test('phone: one sentence and one button; the refund key this phone keeps pays the network fee', async () => {
+  const refund = await feeKey(0.01);
+  phone = await confirmedVault(pkA, { tokens: [token], refundKey: refund });
+  phone.refund = refund;
+  await H.fundSleeve(phone, 0, token, 0n);
+  const p = await propose(phone, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+  const page = A.page;
+  await keep(page, phone.vault, refund.secret);
+  // The agent's link: no fee key.
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq })), 'ready');
+  assert.equal(await textOf(page, '#sentence'), `Buy token ${T.shortAddress(token)} with 0.001 SOL? You get at least 0.001.`);
+  assert.deepEqual(await page.locator('#action button:visible, #action input:visible, #action textarea:visible').evaluateAll((l) => l.map((x) => x.id)), ['protect-open', 'go']);
+  assert.equal(await textOf(page, '#address-text'), `localhost:${PORT_A} matches your vault`);
+  // How you're protected: its own screen, and Back returns to the same approval.
+  await page.click('#protect-open');
+  assert.equal(await page.locator('#protect').isVisible(), true);
+  assert.equal(await page.locator('#action').isHidden(), true);
+  assert.match(await textOf(page, '#protect'), new RegExp(`the address bar should show localhost:${PORT_A},`));
+  await page.click('#protect-back');
+  assert.equal(await page.locator('#action').isVisible(), true);
+  assert.equal(await page.evaluate(() => document.body.dataset.state), 'ready');
+  assert.equal(await textOf(page, '#go'), 'Approve with Face ID');
+  assert.equal(await page.locator('#details').evaluate((d) => d.open), false, 'Details are folded');
+  assert.equal(await page.locator('#fee-line').isHidden(), true);
+  assert.equal(await page.locator('#go').isDisabled(), false);
+  await openDetails(page);
+  assert.match(await textOf(page, '#fee'), new RegExp(`^Fee payer \\(the vault's refund key, kept on this phone\\): ${refund.address}, holding [0-9.]+ SOL`));
+  await shot(page, 'phone-approve');
+  const before = env.lamports(refund.address);
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(env.vault(phone.vault).proposal.state, V.PROPOSAL_STATE.approved);
+  assert.equal(feePayerOf(await page.evaluate(() => document.body.dataset.tx)), refund.address);
+  assert.ok(env.lamports(refund.address) < before, 'the refund key paid');
+});
+
+test('phone lost its refund key: the paste box under Details pays; pasting the refund key is refused', async () => {
+  const page = A.page;
+  await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: phone.proposer.address, vault: phone.vault })], [phone.proposer]);
+  const p = await propose(phone, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+  await keep(page, phone.vault, null);
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq })), 'ready');
+  assert.equal(await textOf(page, '#fee-line'), T.FEE_LINE.none);
+  assert.equal(await page.locator('a[href*="do=restore"], #restore-link').count(), 0, 'the approval page never offers the restore screen');
+  assert.equal(await page.locator('#go').isDisabled(), true);
+  assert.equal(await page.locator('#details #fee-key').count(), 1, 'the paste box is under Details');
+  assert.equal(await page.locator('#fee-key').isVisible(), false, 'folded');
+  await openDetails(page);
+  const lamports = env.lamports(phone.refund.address);
+  for (const pasted of [phone.refund.b58, JSON.stringify([...phone.refund.secret])]) {
+    await page.fill('#fee-key', pasted);
+    await page.click('#fee-use');
+    await page.waitForFunction(() => document.getElementById('fee-msg').textContent !== '');
+    assert.equal(await textOf(page, '#fee-msg'), "That is this vault's refund key, so this page will not use it as a pasted key. Use another key to pay the fees.");
+    assert.equal(await page.inputValue('#fee-key'), '');
+    assert.equal(await page.locator('#go').isDisabled(), true);
+    await page.evaluate(() => { document.getElementById('fee-msg').textContent = ''; });
+  }
+  // A link carrying it is refused before anything is shown.
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq, fee: phone.refund.b58 })), 'bad-link');
+  assert.equal(await textOf(page, '#error-text'), "The fee key in this link is this vault's refund key, so this page will not use it. Anyone who has seen this link can close the vault. Do not share or open it again.");
+  // Another key pays.
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq })), 'ready');
+  await openDetails(page);
+  await page.fill('#fee-key', fee.b58);
+  await page.click('#fee-use');
+  await page.waitForFunction(() => /pasted, kept only in this page/.test(document.getElementById('fee').textContent));
+  assert.equal(await page.locator('#fee-line').isHidden(), true);
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(feePayerOf(await page.evaluate(() => document.body.dataset.tx)), fee.address);
+  assert.equal(env.lamports(phone.refund.address), lamports, 'the refund key signed nothing');
+});
+
+test('phone: a kept refund key too poor to pay is said in one sentence, and a pasted key pays', async () => {
+  const page = A.page;
+  const poor = await feeKey(0);
+  const ctx = await confirmedVault(pkA, { tokens: [token], refundKey: poor });
+  await H.fundSleeve(ctx, 0, token, 0n);
+  const p = await propose(ctx, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+  await keep(page, ctx.vault, poor.secret);
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: ctx.vault, seq: p.seq })), 'ready');
+  assert.equal(await textOf(page, '#fee-line'), T.FEE_LINE.low);
+  assert.equal(await page.locator('#go').isDisabled(), true);
+  await openDetails(page);
+  await page.fill('#fee-key', fee.b58);
+  await page.click('#fee-use');
+  await page.waitForFunction(() => /pasted, kept only in this page/.test(document.getElementById('fee').textContent));
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  await keep(page, ctx.vault, null);
+});
+
+test("PAGE_RPC: a release's own endpoint is used, not the link's", async () => {
+  const page = A.page;
+  pins.pageRpc = RPC;
+  tamper.call = () => {
+    throw new Error('the link\'s endpoint must not be used');
+  };
+  try {
+    const before = A.requests.length;
+    const state = await open(page, link(PORT_A, { do: 'overview', rpc: PROXY, vault: phone.vault }));
+    assert.equal(state, 'ready', await textOf(page, 'main'));
+    assert.ok(!A.requests.slice(before).some((u) => hostOf(u) === hostOf(PROXY)), 'nothing went to the link\'s endpoint');
+    // Without any endpoint in the link.
+    assert.equal(await open(page, link(PORT_A, { do: 'overview', vault: phone.vault })), 'ready');
+    await page.click('#ov-details > summary');
+    assert.equal(await textOf(page, '#rpc-now'), `This page reads and sends through ${RPC} (this page's own).`);
+  } finally {
+    pins.pageRpc = null;
+    tamper.call = null;
+  }
+  // A page without its own endpoint still needs one in the link.
+  assert.equal(await open(page, link(PORT_A, { do: 'overview', vault: phone.vault })), 'bad-link');
+  assert.equal(await textOf(page, '#error-text'), 'The link is missing "rpc".');
+});
+
+test('PAGE_RPC is dead: the owner sets another endpoint under Details, approves, and can go back; the start screen offers one too', async () => {
+  // Another browser with the same passkey, so the requests to the dead endpoint stay out of the "normal use" record.
+  const D = await newDevice();
+  await copyPasskeys(A, D);
+  const page = D.page;
+  const DEAD = 'http://127.0.0.1:47819';
+  pins.pageRpc = DEAD;
+  try {
+    await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: phone.proposer.address, vault: phone.vault })], [phone.proposer]);
+    const p = await propose(phone, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+    // The link's endpoint works, but only the owner may replace the page's own.
+    const approve = link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq, fee: fee.b58 });
+    assert.equal(await open(page, approve), 'failed');
+    assert.match(await textOf(page, '#error-text'), /^The network endpoint http:\/\/127\.0\.0\.1:47819 could not be reached/);
+    assert.equal(await page.locator('#rpc-own').isVisible(), false, 'under Details');
+    await page.click('#error-details > summary');
+    assert.equal(await textOf(page, '#rpc-now'), `This page reads and sends through ${DEAD} (this page's own).`);
+    await page.fill('#rpc-own', 'ftp://example');
+    await page.click('#rpc-use');
+    assert.match(await textOf(page, '#rpc-msg'), /^That cannot be used: /);
+    await page.fill('#rpc-own', RPC);
+    await Promise.all([page.waitForEvent('load'), page.click('#rpc-use')]);
+    assert.equal(await waitState(page, ['ready', 'failed', 'error']), 'ready');
+    assert.equal(await textOf(page, '#sentence'), `Buy token ${T.shortAddress(token)} with 0.001 SOL? You get at least 0.001.`);
+    await openDetails(page);
+    assert.equal(await textOf(page, '#rpc-now'), `This page reads and sends through ${RPC} (yours, in place of this page's own).`);
+    assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+    assert.equal(env.vault(phone.vault).proposal.state, V.PROPOSAL_STATE.approved);
+    // Back to the page's own endpoint.
+    await Promise.all([page.waitForEvent('load'), page.click('#rpc-release')]);
+    assert.equal(await waitState(page, ['ready', 'failed', 'error', 'already-approved']), 'failed');
+    // The start screen keeps its endpoint field, filled with the page's own; what the owner types there is used.
+    assert.equal(await open(page, `${ORIGIN_A}/`), 'ready');
+    assert.equal(await page.locator('#manual-rpc').isVisible(), true);
+    assert.equal(await page.inputValue('#manual-rpc'), DEAD);
+    await page.fill('#manual-rpc', RPC);
+    await page.fill('#manual-vault', phone.vault);
+    await page.selectOption('#manual-do', 'overview');
+    await Promise.all([page.waitForEvent('load'), page.click('#manual-go')]);
+    assert.equal(await waitState(page, ['ready', 'failed', 'error']), 'ready');
+    assert.doesNotMatch(page.url(), /rpc=/);
+  } finally {
+    pins.pageRpc = null;
+    await D.context.close();
+  }
+});
+
 test('the pages are served byte for byte as in the repository, except the pinned genesis of config.js', async () => {
   const { siteFiles, SITE, SETUP } = await import('../../scripts/page.mjs');
   for (const [prefix, dir] of [['', SITE], ['setup/', SETUP]]) {
@@ -200,6 +384,39 @@ test('the pages are served byte for byte as in the repository, except the pinned
       else assert.ok(got.equals(repo), `${prefix}${f}`);
     }
   }
+});
+
+test("no key in this browser (an iPhone's Chrome; the vault was set up in Safari): the sentence, and Open in Safari to this same link", async () => {
+  const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+  const chrome = await newDevice({ userAgent: `${IOS} CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1` });
+  const safari = await newDevice({ userAgent: `${IOS} Version/17.4 Mobile/15E148 Safari/604.1` });
+  devices.push(chrome, safari);
+  const v = await confirmedVault(pkA, { tokens: [token] });
+  await H.fundSleeve(v, 0, token, 0n);
+  const q = await propose(v, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+  for (const url of [link(PORT_A, { do: 'approve', rpc: RPC, vault: v.vault, seq: q.seq }), link(PORT_A, { do: 'exit', rpc: RPC, vault: v.vault })]) {
+    const { page } = chrome;
+    assert.equal(await open(page, url), 'ready', await textOf(page, 'main'));
+    assert.equal(await textOf(page, '#fee-line'), T.FEE_LINE.none);
+    assert.equal(await page.locator('#go').isDisabled(), true, 'no key, so the button stays off');
+    // The same link, fragment and all, in Safari: built from the page's own address.
+    assert.equal(await textOf(page, '#fee-browser'), 'Open in Safari');
+    assert.equal(await page.locator('#fee-browser').getAttribute('href'), `x-safari-${url}`);
+    assert.equal(await page.locator('#fee-browser').evaluate((a) => a.classList.contains('quiet')), false);
+    // The paste box is the advanced fallback, under Details.
+    assert.equal(await page.locator('#details #fee-key').count(), 1);
+    assert.equal(await page.locator('#fee-key').isVisible(), false);
+    assert.match(await page.locator('#fee').textContent(), /^Advanced, if you can't open the link in that browser/);
+    // In Safari, the other way round: a quiet Open in Chrome.
+    assert.equal(await open(safari.page, url), 'ready');
+    assert.equal(await textOf(safari.page, '#fee-browser'), 'Open in Chrome');
+    assert.equal(await safari.page.locator('#fee-browser').getAttribute('href'), url.replace(/^http:/, 'googlechrome:'));
+    assert.equal(await safari.page.locator('#fee-browser').evaluate((a) => a.classList.contains('quiet')), true);
+  }
+  // A computer (no iOS): the sentence only.
+  assert.equal(await open(B.page, link(PORT_A, { do: 'approve', rpc: RPC, vault: v.vault, seq: q.seq })), 'ready');
+  assert.equal(await textOf(B.page, '#fee-line'), T.FEE_LINE.none);
+  assert.equal(await B.page.locator('#fee-browser').isVisible(), false);
 });
 
 test('normal use: no request but page and endpoint; no CSP violations or page errors', async () => {

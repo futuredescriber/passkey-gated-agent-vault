@@ -5,7 +5,8 @@
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
-import { OLDER_VAULT, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
+import { FEE_LINE, OLDER_VAULT, REFUND_KEY, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
+import { browserLink, inAppBrowser, inAppText, otherBrowser, passkeyBlocked, phoneOs } from './inapp.js';
 
 const T_group = (n) => groupDigits(String(n));
 
@@ -46,7 +47,132 @@ export const outsideBox = (source, said) =>
   el('div', { class: 'outside' }, el('p', { class: 'small' }, `${source} (not this page's words; shown as plain text, shortened, unusual characters escaped):`), el('pre', {}, clean(said)));
 
 export function show(...ids) {
-  for (const s of document.querySelectorAll('main > section')) s.hidden = !ids.includes(s.id);
+  for (const s of document.querySelectorAll('main > section')) {
+    s.hidden = !ids.includes(s.id);
+    s.style.marginTop = ''; // a new screen is centred again (see holdTopOnDetails)
+  }
+}
+
+/** The chat app's own browser this page runs in, or null (inapp.js). */
+const inAppHere = () => inAppBrowser(navigator.userAgent, {
+  webauthn: Boolean(window.PublicKeyCredential),
+  telegram: Boolean(window.TelegramWebviewProxy || window.TelegramWebview),
+  touchPoints: navigator.maxTouchPoints,
+});
+// The tab's name marks when this page made its automatic attempt (a time only; never the link), so
+// that a reload of the same page in this tab does not try again: on iOS, an app reopening it here
+// instead of in Safari; on Android, Back from the app's error page for the intent link. On iOS the
+// screen clears it (from there every attempt is the owner's tap). On Android it is still needed while
+// Back can return here, so it stays, and is ignored after ten minutes. Android also stamps the same
+// time on this history entry (history.state survives reload and Back even if the tab's name did not).
+const TRIED = 'agent-vault-left:';
+const TRIED_FOR = 600_000;
+const triedLately = () => [window.name.startsWith(TRIED) ? window.name.slice(TRIED.length) : NaN, history.state?.[TRIED]]
+  .some((t) => Date.now() - Number(t) < TRIED_FOR);
+
+/**
+ * In a chat app's own browser, where passkeys do not work: nothing of the
+ * flow renders, and one automatic attempt reopens this same page (built from
+ * `location` only) in the phone's browser, unless this tab already made it
+ * (see TRIED).
+ * - iOS: the attempt first (`replace`; a refused `x-safari-https:` leaves the
+ *   page as it is), then, 1.5 s later if the page is still here, the
+ *   "Open in your browser" screen.
+ * - Android: the screen first, then the attempt as a new history entry
+ *   (`assign`), so that if the app's browser shows an error page for the
+ *   `intent:` link, Back returns to the screen.
+ * Returns true when the page should go no further.
+ */
+export function leaveInAppBrowser() {
+  const here = inAppHere();
+  if (!here) return false;
+  const link = browserLink(location, here.os);
+  if (!link || triedLately()) {
+    showInApp(here);
+    return true;
+  }
+  if (here.os === 'android') {
+    showInApp(here);
+    const now = Date.now();
+    window.name = `${TRIED}${now}`;
+    history.replaceState({ [TRIED]: now }, '');
+    location.assign(link);
+    return true;
+  }
+  window.name = `${TRIED}${Date.now()}`;
+  setState('inapp-leaving');
+  location.replace(link);
+  setTimeout(() => showInApp(here), 1500);
+  return true;
+}
+
+/** The "Open in your browser" screen: the escape again, Copy link, and the app's own menu. */
+export function showInApp(here = inAppHere() ?? { app: '', os: phoneOs(navigator.userAgent, navigator.maxTouchPoints) }) {
+  const t = inAppText(here);
+  const link = browserLink(location, here.os);
+  show('inapp');
+  $('inapp-why').textContent = t.why;
+  $('inapp-hint').textContent = t.hint;
+  $('inapp-note').textContent = t.note;
+  $('inapp-copied').textContent = '';
+  // A plain link to the same attempt: a tap on a link is what an app is likeliest to let through.
+  const go = $('inapp-go');
+  go.hidden = !t.go || !link;
+  go.textContent = t.go ?? '';
+  if (link) go.href = link;
+  else go.removeAttribute('href');
+  $('inapp-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      $('inapp-copied').textContent = 'Copied.';
+    } catch {
+      $('inapp-copied').textContent = "Copying isn't allowed here. Use the app's menu, or copy the address by hand.";
+    }
+  };
+  if (here.os === 'ios' && window.name.startsWith(TRIED)) window.name = '';
+  setState('inapp');
+}
+
+/**
+ * A passkey call this browser cannot make (no WebAuthn here, or refused in a
+ * chat app's browser): shows the "Open in your browser" screen and returns
+ * true. Called with no error before the call, and with the error after it.
+ */
+export function inAppStop(e = null) {
+  if (!passkeyBlocked(e, { inApp: inAppHere(), webauthn: Boolean(window.PublicKeyCredential && navigator.credentials) })) return false;
+  showInApp();
+  return true;
+}
+
+/**
+ * Display only. On a phone the screen's content is centred vertically
+ * (style.css: `main` is a flex column there). Opening Details would move it
+ * up by half of what opens, so the tap on a `summary` first fixes the
+ * content's top where it is, and Details grows downward. Once no Details is
+ * open (or show() changes the screen) it is centred again, which is the same
+ * place. A change of the window's width (rotation, split view, crossing into
+ * the wide layout) also lets go, so no stale gap is left; a change of height
+ * alone (the browser's bars coming and going while scrolling) does not.
+ */
+export function holdTopOnDetails() {
+  const main = document.querySelector('main');
+  const visible = () => main.querySelectorAll(':scope > section:not([hidden])');
+  const release = () => {
+    for (const s of main.querySelectorAll(':scope > section')) s.style.marginTop = '';
+  };
+  let width = window.innerWidth;
+  main.addEventListener('click', (e) => {
+    if (!e.target.closest('summary') || getComputedStyle(main).display !== 'flex') return;
+    width = window.innerWidth;
+    for (const s of visible()) if (!s.style.marginTop) s.style.marginTop = getComputedStyle(s).marginTop;
+  }, true);
+  main.addEventListener('toggle', (e) => {
+    if (e.target.open || main.querySelector(':scope > section:not([hidden]) details[open]')) return;
+    release();
+  }, true);
+  window.addEventListener('resize', () => {
+    if (window.innerWidth !== width || getComputedStyle(main).display !== 'flex') release();
+  });
 }
 
 export function stop(message, state = 'error', said = null) {
@@ -56,9 +182,47 @@ export function stop(message, state = 'error', said = null) {
   setState(state);
 }
 
+/** The page's address, version and program, as the last row of each screen's Details (for comparing with the docs; a copy of the page can print anything here). */
+export const whereText = () => `This page: ${location.origin}, version ${VERSION}. Vault program: ${PROGRAM_ID}.`;
 export function showWhere() {
-  $('where').textContent = `This page: ${location.origin}, version ${VERSION}. Vault program: ${PROGRAM_ID}.`;
+  for (const p of document.querySelectorAll('.where')) p.textContent = whereText();
 }
+/**
+ * The small address row at the top of a card, and its "How you're protected"
+ * screen. With a vault read from Solana (`v`), it says whether one of the
+ * vault's passkeys was made on this page address; without one (setup), it
+ * only names the address: the one the agent sent, or (`from` 'kit', the
+ * computer kit's screens) the one the kit links to. A copy of the page can
+ * print any row: it is a pointer to the address bar, never a check by itself.
+ */
+export function showAddress(card, v = null, from = 'agent') {
+  const row = $('address-row');
+  const match = !v || v.passkeys.some((k) => k.origin === location.origin);
+  const named = from === 'kit' ? 'the address your kit links to' : 'the address your agent sent';
+  row.classList.toggle('mismatch', !match);
+  $('address-text').replaceChildren(...(!match ? ["This vault's passkey was made on a different page address."]
+    : [el('strong', {}, location.host), v ? ' matches your vault' : `, ${named}`]));
+  for (const s of document.querySelectorAll('#protect .sent')) s.textContent = from === 'kit' ? named : 'the same address your agent sent in the chat';
+  // Who checks the page's files: the agent before it sends a link; for the kit's links, its verify-release.
+  for (const c of document.querySelectorAll('#protect .checks')) {
+    c.replaceChildren(...(from === 'kit' ? ['On your computer, ', el('code', {}, 'agent-vault verify-release'), " checks this page's files against the release."]
+      : ["Your agent checks this page's files before it sends you a link."]));
+  }
+  card.prepend(row);
+  row.hidden = false;
+  $('protect-open').onclick = () => {
+    const before = { sections: [...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id), state: document.body.dataset.state };
+    for (const h of document.querySelectorAll('#protect .host')) h.textContent = location.host;
+    show('protect');
+    setState('protect');
+    $('protect-back').onclick = () => {
+      show(...before.sections);
+      setState(before.state);
+    };
+  };
+}
+
+export const aboutRow = () => el('div', { class: 'about' }, el('h2', {}, 'About this page'), el('p', { class: 'where small' }, whereText()));
 
 /** What went wrong in a call to the network endpoint, in words. */
 export const endpointProblem = (e, where = 'The network endpoint') => ({
@@ -127,44 +291,126 @@ export function programLine(p) {
 
 // ---------------------------------------------------------------- the fee key
 
-/** No page may use an opened vault's refund key, even to pay fees. */
+/** No page may use an opened vault's refund key, even to pay fees, unless this phone keeps it. */
 export const isRefundKey = (key, v) => Boolean(key && v?.opened && key.address === v.recovery);
 export const REFUND_KEY_IN_LINK = "The fee key in this link is this vault's refund key, so this page will not use it. Anyone who has seen this link can close the vault. Do not share or open it again.";
+export const NO_FEE_KEY = 'There is no fee key: this phone keeps none for this vault, and none was pasted.';
+
+/** Lamports a fee payer spends on one passkey action: its own signature and the passkey's. */
+const FEE_LAMPORTS = 10_000n;
 
 /**
- * The fee key: from the link, or pasted. It pays fees and grants nothing.
- * `v` is the vault that the screen is about, if there is one.
+ * Which key pays: the vault's refund key this phone keeps (`stored`), else a
+ * key from the link or pasted (`pasted`), never the vault's refund key given
+ * to the page. Both are 64-byte secrets (seed, then public key); the caller
+ * imports the chosen one, which checks that its halves match.
  */
-export function renderFee(box, rpc, wallet, update, v) {
-  if (isRefundKey(wallet.key, v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
+export function chooseFeeKey({ stored, pasted, v }) {
+  if (stored) return { key: stored, source: 'stored' };
+  if (pasted) {
+    if (isRefundKey({ address: V.toAddress(pasted.subarray(32, 64)) }, v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
+    return { key: pasted, source: 'pasted' };
+  }
+  throw new Stop(NO_FEE_KEY);
+}
+
+/**
+ * The fee key: the refund key this phone keeps, if it holds enough to pay;
+ * else from the link, or pasted under Details. It pays fees only.
+ * `fee` is `{ stored, link }` (64-byte secrets or null); `v` is the vault that
+ * the screen is about, if there is one. The one sentence the owner must read,
+ * if any, goes in `line` (or at the top of `box` when there is no `line`).
+ * Sets `wallet.key` (an imported key) once a key is chosen.
+ */
+export async function renderFee(box, rpc, wallet, update, v, { stored = null, link = null } = {}, line = null) {
+  // No key in this browser: on iOS, the other browser that may keep it, as a link to this same page.
+  const otherFor = (words) => (words === FEE_LINE.none ? otherBrowser(location, navigator.userAgent, navigator.maxTouchPoints) : null);
+  const say = (words) => {
+    const other = otherFor(words);
+    if (line) {
+      line.hidden = !words;
+      line.textContent = words ?? '';
+      if (line.parentElement?.id === 'fee-why') line.parentElement.hidden = !words;
+      const open = $('fee-browser');
+      if (open) {
+        open.hidden = !other;
+        open.textContent = other ? `Open in ${other.name}` : '';
+        open.classList.toggle('quiet', !other?.primary);
+        if (other) open.href = other.href;
+        else open.removeAttribute('href');
+      }
+      return [];
+    }
+    // Without a line of its own (the overview's send-everything box): the same sentence and link, in the box.
+    if (!words) return [];
+    return [el('div', { class: 'fee-why' }, el('p', { id: 'fee-line' }, words),
+      ...(other ? [el('a', { id: 'ov-fee-browser', class: other.primary ? 'button' : 'button quiet', href: other.href }, `Open in ${other.name}`)] : []))];
+  };
+  // A refund key in the link is refused whatever this phone keeps.
+  if (link) chooseFeeKey({ stored: null, pasted: link, v });
+  let note = null;
+  if (stored) {
+    const address = V.toAddress(stored.subarray(32, 64));
+    const [[acc], rent] = await Promise.all([N.getAccounts(rpc, [address]), rpc('getMinimumBalanceForRentExemption', [0])]);
+    // A fee payer must keep its rent minimum, or the network refuses the transaction.
+    if ((acc?.lamports ?? 0n) < BigInt(rent) + FEE_LAMPORTS) {
+      stored = null;
+      note = link ? FEE_LINE.lowLink : FEE_LINE.low;
+    }
+  }
   const grants = 'It pays the network fee only; it cannot approve or move anything.';
-  async function showKey(from) {
+  async function showKey(from, extra = grants) {
     const [acc] = await N.getAccounts(rpc, [wallet.key.address]);
     const sol = acc ? `${Number(acc.lamports) / 1e9}`.slice(0, 12) : '0';
-    box.replaceChildren(el('p', {}, `Fee payer (${from}): `, el('span', { class: 'addr' }, wallet.key.address), `, holding ${sol} SOL (read from Solana). ${grants}`));
+    box.replaceChildren(...say(note), el('p', {}, `Fee payer (${from}): `, el('span', { class: 'addr' }, wallet.key.address), `, holding ${sol} SOL (read from Solana). ${extra}`));
     update();
   }
-  if (wallet.key) return showKey('from the link');
+  if (stored || link) {
+    const { key, source } = chooseFeeKey({ stored, pasted: link, v });
+    try {
+      wallet.key = await N.importFeeKey(key);
+    } catch {
+      if (source === 'pasted') throw new Stop('The fee key in this link is not usable. Ask for a new link, or open it without the fee key and paste one.');
+      // What this phone keeps is not a usable key: as if it kept none.
+      return renderFee(box, rpc, wallet, update, v, { stored: null, link }, line);
+    }
+    if (source === 'stored') return showKey("the vault's refund key, kept on this phone", `${REFUND_KEY} Here it only pays the network fee.`);
+    return showKey('from the link');
+  }
+  note ??= FEE_LINE.none;
   const input = el('textarea', { id: 'fee-key', rows: '3', autocomplete: 'off', spellcheck: 'false' });
   const use = el('button', { id: 'fee-use', type: 'button' }, 'Use this fee key');
   const msg = el('p', { id: 'fee-msg' });
   use.addEventListener('click', async () => {
+    let bytes;
     try {
-      const key = await N.importFeeKey(N.parseFeeKey(input.value));
-      input.value = '';
-      if (isRefundKey(key, v)) {
-        msg.textContent = "That is this vault's refund key, so this page will not use it. Never paste it on any page. Use another key to pay the fees.";
-        return;
-      }
-      wallet.key = key;
-      await showKey('pasted, kept only in this page until you close it');
+      bytes = N.parseFeeKey(input.value);
     } catch {
       msg.textContent = 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.';
+      return;
+    } finally {
+      input.value = '';
     }
+    try {
+      chooseFeeKey({ stored: null, pasted: bytes, v });
+    } catch {
+      msg.textContent = "That is this vault's refund key, so this page will not use it as a pasted key. Use another key to pay the fees.";
+      return;
+    }
+    try {
+      wallet.key = await N.importFeeKey(bytes);
+    } catch {
+      msg.textContent = 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.';
+      return;
+    }
+    note = null;
+    await showKey('pasted, kept only in this page until you close it');
   });
   box.replaceChildren(
-    el('label', { for: 'fee-key' }, 'This link carries no fee key. Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
-    ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key.')] : []),
+    ...say(note),
+    ...(note === FEE_LINE.none ? [el('p', { class: 'small' }, "Advanced, if you can't open the link in that browser: another key can pay the network fee instead.")] : []),
+    el('label', { for: 'fee-key' }, 'Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
+    ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key here.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),
   );
   update();
@@ -181,6 +427,8 @@ const VALIDITY_SECS = 600;
  * options prepared beforehand (Safari requires the call within the tap).
  * `spec`:
  *   verb                          the button's words
+ *   line(state, d)                optional: the one sentence shown above the button (default: d.sentence,
+ *                                 which then also goes under Details)
  *   load()                        chain state; throws Stop if the action cannot go ahead
  *   payload(state)                the bytes the passkey signs (besides the fixed fields)
  *   describe(state, payload)      the words, from the payload only
@@ -190,11 +438,12 @@ const VALIDITY_SECS = 600;
  *                                 (`signed` is the passkey's { signature, message })
  *   kind(state)                   the message kind (default: describe(...).kind)
  *   build(state, approval, fee)   -> { pre, ix }
- *   after(rpc, state, fee)        what happened, in words
+ *   after(rpc, state, fee)        what happened, in words (under Details)
+ *   done(state)                   optional: the one short sentence on the card once it happened (default "Done.")
  *   choose(state, rerender, update), ready(state)   optional
  */
-export async function runAction({ rpc, feeKey }, spec) {
-  const wallet = { key: feeKey };
+export async function runAction({ rpc, fee }, spec) {
+  const wallet = { key: null };
   let state;
   let payload;
   let d;
@@ -235,9 +484,14 @@ export async function runAction({ rpc, feeKey }, spec) {
     payload = spec.payload(state);
     d = spec.describe(state, payload);
     document.body.classList.toggle('danger', d.danger);
+    // A trade shows one sentence and its button; the banner and every detail are under Details.
+    $('banner').hidden = !d.danger;
     $('banner').className = d.danger ? 'banner danger' : 'banner';
     $('banner').textContent = d.danger ? `⚠ ${d.banner}` : d.banner;
-    $('sentence').replaceChildren(...partNodes(d.sentence));
+    const short = spec.line?.(state, d) ?? null;
+    $('sentence').replaceChildren(...partNodes(short ?? d.sentence));
+    $('full').hidden = !short;
+    $('full').replaceChildren(...(short ? partNodes(d.sentence) : []));
     $('consequence').hidden = !d.consequence;
     if (d.consequence) $('consequence').replaceChildren(...partNodes(d.consequence));
     $('config').hidden = !d.lines;
@@ -297,18 +551,25 @@ export async function runAction({ rpc, feeKey }, spec) {
 
   setState('loading');
   state = await spec.load();
-  if (isRefundKey(wallet.key, state.v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
+  if (fee.link) chooseFeeKey({ stored: null, pasted: fee.link, v: state.v });
   show('action', ...(spec.alsoShow ?? []));
+  showAddress($('action'), state.v);
   if (spec.choose) spec.choose(state, render, update);
   render();
-  renderFee($('fee'), rpc, wallet, update, state.v);
+  await renderFee($('fee'), rpc, wallet, update, state.v, fee, $('fee-line'));
   $('confirm').addEventListener('input', update);
   // Re-read while the screen is open (every minute, and whenever it comes back into view), so a
   // change on Solana, such as another tab's approval, shows before the tap rather than after it.
+  // Once the "Open in your browser" screen shows, this screen reads nothing more.
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    clearInterval(timer);
+  };
   function again() {
-    if (!busy) refresh().catch((e) => {
+    if (!busy && !stopped) refresh().catch((e) => {
       clearInterval(timer);
-      fail(e, rpc.url);
+      if (!stopped) fail(e, rpc.url);
     });
   }
   const timer = setInterval(again, REFRESH_MS);
@@ -318,6 +579,7 @@ export async function runAction({ rpc, feeKey }, spec) {
 
   $('go').addEventListener('click', () => {
     if (!ready()) return;
+    if (inAppStop()) return stop();
     acted = ++started;
     setBusy(true);
     const p = prepared;
@@ -335,7 +597,8 @@ export async function runAction({ rpc, feeKey }, spec) {
     let cred;
     try {
       cred = await asking;
-    } catch {
+    } catch (e) {
+      if (inAppStop(e)) return stop();
       status('You cancelled, or the passkey timed out. Nothing was sent.');
       setState('ready');
       return setBusy(false);
@@ -380,6 +643,13 @@ export async function runAction({ rpc, feeKey }, spec) {
    * changed as this action changes it), not done (it can no longer happen),
    * or unknown. The endpoint's own report is shown only in the labelled box.
    */
+  /** The result: one short sentence on the card, every word of it under Details. */
+  function outcome(short, full) {
+    status(short);
+    $('outcome').hidden = false;
+    $('outcome').textContent = full;
+  }
+
   async function settle(r, p, before, where) {
     const reported = r.reported === 'confirmed' ? 'reports that Solana accepted it' : r.reported === 'error' ? `reports that ${N.explainError(r.err, where)}` : 'gave no clear answer';
     const box = r.said ? [outsideBox('The network endpoint said', r.said)] : [];
@@ -400,21 +670,21 @@ export async function runAction({ rpc, feeKey }, spec) {
     if (landed) {
       $('after').replaceChildren();
       const words = await spec.after(rpc, after, wallet.key, before);
-      status(`Done — confirmed on Solana (read through the network endpoint): ${words}`);
+      outcome(spec.done?.(after) ?? 'Done.', `Done — confirmed on Solana (read through the network endpoint): ${words}`);
       $('after').prepend(...box);
       return setState('done');
     }
     if (after && after.v.actionCounter !== p.counter) {
-      status(`Not done — confirmed on Solana: the vault's action number moved on without this action, so this signature can no longer be used. The network endpoint ${reported}. Open the link again if you still want this.`);
+      outcome('Not done: this signature can no longer be used. Open the link again if you still want this.', `Not done — confirmed on Solana: the vault's action number moved on without this action, so this signature can no longer be used. The network endpoint ${reported}. Open the link again if you still want this.`);
       $('after').replaceChildren(...box);
       return setState('not-done');
     }
     if (after && after.now > p.expiresAt) {
-      status(`Not done — confirmed on Solana that nothing changed: this signature expired at ${utcTime(p.expiresAt, after.now)} unused. The network endpoint ${reported}. Open the link again if you still want this.`);
+      outcome('Not done: the signature expired unused. Open the link again if you still want this.', `Not done — confirmed on Solana that nothing changed: this signature expired at ${utcTime(p.expiresAt, after.now)} unused. The network endpoint ${reported}. Open the link again if you still want this.`);
       $('after').replaceChildren(...box);
       return setState('not-done');
     }
-    status(`Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt, before.now)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
+    outcome(`Not confirmed yet. Do not sign again before ${utcTime(p.expiresAt, before.now)}; then tap "Check again".`, `Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt, before.now)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
     const check = el('button', { id: 'check-again', type: 'button' }, 'Check again');
     check.addEventListener('click', () => {
       check.disabled = true;

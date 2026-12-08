@@ -14,7 +14,7 @@ import path from 'node:path';
 import {
   H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, PORT_FRAME, PROGRAM_ID, PROXY, RPC, V,
   confirmAndGo, confirmedVault, enrol, env, feeKey, hostOf, link, lockDown, newDevice, open, ownerPasskey, probe, propose, secondTab, serveFrame, setup,
-  signCounts, sleep, tamper, teardown, textOf, waitState,
+  openDetails, signCounts, sleep, tamper, teardown, textOf, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -117,10 +117,12 @@ test('RPC lies about a signed field (the minimum): the page shows the lie, the p
   try {
     const page = A.page;
     assert.equal(await open(page, approveLink(S, p.seq, { rpc: PROXY })), 'ready');
-    assert.match(await textOf(page, '#sentence'), /for at least 0\.000001 of an unlisted token\./);
+    assert.match(await textOf(page, '#sentence'), /\? You get at least 0\.000001\.$/);
+    await openDetails(page);
+    assert.match(await textOf(page, '#full'), /for at least 0\.000001 of an unlisted token\./);
     // The page decides only from Solana: the approval did not land, and the signature may still be valid, so: unknown.
     assert.equal(await confirmAndGo(page, null), 'unknown');
-    assert.match(await textOf(page, '#status'), /^Unknown — could not confirm\. The network endpoint reports that the vault program refused it: .*\(ClientDataRejected, error 19\), but Solana does not show this action yet\. .* do not sign again before then\./);
+    assert.match(await page.locator('#outcome').textContent(), /^Unknown — could not confirm\. The network endpoint reports that the vault program refused it: .*\(ClientDataRejected, error 19\), but Solana does not show this action yet\. .* do not sign again before then\./);
     assert.equal(await page.locator('#check-again').isVisible(), true);
   } finally {
     tamper.account = null;
@@ -145,7 +147,7 @@ test('RPC lies about a token\'s decimals: the page shows the lie, the program re
     assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: PROXY, vault: S.vault, mint, amount: 500_000, to, fee: fee.b58 })), 'ready');
     assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 5,000.00 of an unlisted token (500,000 base units at 2 decimals) from the treasury (sleeve 0) to wallet ${to}. Token: ${mint}.`);
     assert.equal(await confirmAndGo(page, 'WITHDRAW'), 'unknown');
-    assert.match(await textOf(page, '#status'), /\(ClientDataRejected, error 19\), but Solana does not show this action yet/);
+    assert.match(await page.locator('#outcome').textContent(), /\(ClientDataRejected, error 19\), but Solana does not show this action yet/);
   } finally {
     tamper.account = null;
   }
@@ -181,10 +183,14 @@ test('a passkey enrolled for the other page address cannot approve here', async 
   const onB = await confirmedVault(pkB, { tokens: [token] });
   const p = await propose(onB, swap());
   assert.equal(await open(B.page, approveLink(onB, p.seq, { port: PORT_A })), 'ready');
+  // The address row says so before the tap, in place of a match.
+  assert.equal(await textOf(B.page, '#address-text'), "This vault's passkey was made on a different page address.");
+  assert.equal(await B.page.locator('#address-row').evaluate((r) => r.classList.contains('mismatch')), true);
   assert.equal(await confirmAndGo(B.page, null), 'not-enrolled');
   assert.equal(env.vault(onB.vault).proposal.state, V.PROPOSAL_STATE.pending);
   // On its own page it can.
   assert.equal(await open(B.page, approveLink(onB, p.seq, { port: PORT_B })), 'ready');
+  assert.equal(await textOf(B.page, '#address-text'), `localhost:${PORT_B} matches your vault`);
   assert.equal(await confirmAndGo(B.page, null), 'done', await textOf(B.page, '#status'));
   assert.equal(env.vault(onB.vault).proposal.state, V.PROPOSAL_STATE.approved);
 });

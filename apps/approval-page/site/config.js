@@ -23,6 +23,14 @@ export const PINNED_GENESIS = '11111111111111111111111111111111';
 export const DEPLOYMENTS = Object.freeze({ [PROGRAM_ID]: PINNED_GENESIS });
 
 /**
+ * The network endpoint (RPC URL) the setup page's phone flow reads and sends
+ * through, pinned by a release for its network so that the agent's link
+ * cannot choose it. The owner may replace it under Details. null: the page
+ * asks for one.
+ */
+export const PAGE_RPC = null;
+
+/**
  * Names for a few token addresses. A name is only a label: what the passkey
  * signs is the address, and amounts use the decimals recorded on Solana with
  * the proposal. `decimals` here is used only where the signed bytes carry

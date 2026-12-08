@@ -1,25 +1,49 @@
 /* System fonts only, readable at phone width, light and dark. Dangerous
-   actions differ by words, a double border and a typed step, not colour alone. */
+   actions differ by words, a double border and a typed step, not colour alone.
+   No images or fonts are loaded: marks are inline SVG or drawn here. */
+/* Light: warm stone washing down to sand, walnut ink, lapis for actions and
+   accents. Dark: espresso, warm ivory ink, light lapis. Success, danger and
+   the address row's lock keep their own green and red. */
 :root {
-  --fg: #111;
-  --bg: #fff;
-  --muted: #555;
-  --line: #888;
-  --box: #f2f2f2;
-  --danger: #a40000;
-  --danger-bg: #fff0f0;
-  --ok: #0b5d1e;
+  --wash-top: #f2ece2;
+  --bg: #d8c8b0;
+  --panel: #e7ddcd;
+  --card: #f5efe6;
+  --fg: #25180e;
+  --muted: #514230;
+  --edge: #c6b59c;
+  --line: #75614e;
+  --box: #e0d4c2;
+  --primary: #1d4894;
+  --on-fg: #fff;
+  --accent: #1d4894;
+  --accent-soft: #cdd5e8;
+  --danger: #982016;
+  --danger-bg: #f6e1da;
+  --ok: #245a1f;
+  --ok-bg: #d8e5ca;
+  --radius: 22px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --fg: #eee;
-    --bg: #121212;
-    --muted: #bbb;
-    --line: #999;
-    --box: #222;
-    --danger: #ff8a80;
-    --danger-bg: #3a1010;
-    --ok: #8fd19e;
+    --wash-top: #17120e;
+    --bg: #17120e;
+    --panel: #2b221a;
+    --card: #211a14;
+    --fg: #ede6dd;
+    --muted: #b1a597;
+    --edge: #352b21;
+    --line: #887a6b;
+    --box: #2b221a;
+    --primary: #ede6dd;
+    --on-fg: #17120e;
+    --accent: #a3bbec;
+    --accent-soft: #2a3555;
+    --danger: #ff9083;
+    --danger-bg: #3c1813;
+    --ok: #90d08a;
+    --ok-bg: #1b3019;
   }
 }
 * { box-sizing: border-box; }
@@ -29,93 +53,494 @@ body {
   margin: 0;
   color: var(--fg);
   background: var(--bg);
-  font: 18px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
 }
-main { max-width: 42rem; margin: 0 auto; padding: 1rem 16px 4rem; }
-h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
-h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
-.small { font-size: .9rem; color: var(--muted); }
-.addr, dd, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9em; word-break: break-all; }
-.big { font-size: 1.1rem; font-weight: 700; }
+main { max-width: 30rem; margin: 0 auto; padding: 12px 16px 3rem; }
+a { color: inherit; text-underline-offset: .2em; }
+
+/* ---------------------------------------------------------------- the wordmark */
+h1.brand {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin: 0;
+  padding: .5rem 4px 1rem;
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -.005em;
+}
+.brand .mark { width: 22px; height: 22px; color: var(--accent); flex: none; }
+.brand .page { margin-left: auto; font-weight: 500; color: var(--muted); }
+
+/* ---------------------------------------------------------------- one card per screen */
+main > section, #check {
+  background: var(--card);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  padding: 28px 20px 8px;
+}
+main > section > :first-child { margin-top: 0; }
+h2 { font-size: 1.15rem; line-height: 1.3; margin: 1.5rem 0 .5rem; letter-spacing: -.01em; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+.small { font-size: .875rem; color: var(--muted); }
+.addr, dd, .mono, code, pre { font-family: var(--mono); font-size: .88em; word-break: break-all; }
+.big { font-size: 1.1rem; font-weight: 650; }
 .label { text-decoration: underline dotted; text-underline-offset: .2em; text-decoration-thickness: 2px; }
 
-.banner {
-  margin: 1rem 0;
+/* The one sentence of a screen. */
+#open-step, .sentence {
+  font-size: 1.5rem;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -.015em;
+  margin: .25rem 0 1.5rem;
+}
+#open-note { margin: -.75rem 0 1rem; }
+/* The computer kit's screens: a heading, at most one short line under it, the rest under Details. */
+h2.title { font-size: 1.6rem; line-height: 1.25; letter-spacing: -.02em; margin: 0 0 .5rem; }
+h2.sentence { margin-top: 0; }
+.lead { color: var(--muted); margin: -1rem 0 1.25rem; }
+h2.title + .lead { margin-top: 0; }
+/* The start screen's actions: one grouped list, a row per action with its one line. */
+.actions { list-style: none; margin: 0 0 1rem; padding: 0; border: 1px solid var(--edge); border-radius: 16px; background: var(--box); overflow: hidden; }
+.actions li + li { border-top: 1px solid var(--edge); }
+.action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  width: 100%;
+  min-height: 64px;
+  margin: 0;
+  padding: .7rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+.action .text > span { display: block; }
+.action .small { font-weight: 400; margin-top: .1rem; }
+.action::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border: solid var(--muted);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+.action:active { background: var(--panel); }
+#enrol-origin { margin-top: -.5rem; }
+/* Once the passkey exists, the code is the step: its button replaces Create passkey, and Details adds the code's facts. */
+body[data-state="enrolled"] #enrol-go, #enrol-more { display: none; }
+body[data-state="enrolled"] #enrol-more { display: block; }
+
+/* ---------------------------------------------------------------- the address row and "How you're protected" */
+.address-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: .5rem;
+  margin: -12px 0 1rem;
+  font-size: .875rem;
+  color: var(--muted);
+}
+.address-row strong { color: var(--fg); font-weight: 600; }
+.address-row .icon { width: 18px; height: 18px; flex: none; color: var(--ok); }
+.address-row .warn-icon, .address-row.mismatch .ok-icon { display: none; }
+.address-row.mismatch .warn-icon { display: block; color: var(--danger); }
+.address-row.mismatch { color: var(--danger); font-weight: 600; }
+#address-text { flex: 1 1 12rem; padding: 2px 0; }
+/* The link sits under the address, in line with its text; its 44 px target overlaps the margins. */
+.address-row button.linkish { margin: -10px 0 -10px 26px; }
+button.linkish {
+  display: inline-flex;
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.protect { padding-left: 1.25rem; margin: 0 0 1rem; }
+.protect li { margin: .75rem 0; line-height: 1.45; }
+.protect li::marker { color: var(--accent); font-weight: 700; }
+
+/* ---------------------------------------------------------------- the short welcome on step 1 */
+#open-intro h2 { font-size: 1.6rem; line-height: 1.25; letter-spacing: -.02em; margin: 0 0 1rem; }
+.intro { list-style: none; margin: 0 0 1.5rem; padding: 0 0 1.25rem; border-bottom: 1px solid var(--edge); }
+.intro li { display: flex; gap: .75rem; align-items: flex-start; margin: .75rem 0; line-height: 1.4; }
+.intro .icon { width: 22px; height: 22px; flex: none; margin-top: 1px; color: var(--accent); }
+body:is([data-state="open-passkey"], [data-state="open-creating"]) #open-step { font-size: 1.15rem; margin-bottom: 1.25rem; }
+
+/* ---------------------------------------------------------------- step indicator (setup): five segments, "3 of 5" */
+.progress { display: flex; align-items: center; gap: .75rem; margin: 0 0 1.25rem; font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dial { display: flex; gap: 4px; flex: 1; max-width: 9rem; }
+.dial span { flex: 1; height: 4px; border-radius: 2px; background: var(--edge); }
+.progress[data-step="1"] .dial span:nth-child(-n+1),
+.progress[data-step="2"] .dial span:nth-child(-n+2),
+.progress[data-step="3"] .dial span:nth-child(-n+3),
+.progress[data-step="4"] .dial span:nth-child(-n+4),
+.progress[data-step="5"] .dial span { background: var(--accent); }
+
+/* ---------------------------------------------------------------- buttons */
+button, .button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  width: 100%;
+  min-height: 48px;
+  margin: .75rem 0;
+  padding: .6rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* The step's one primary button. */
+#open-go, #go, #manual-go, #enrol-go, #enrol-copy, #wo-review-btn, #wo-sign, #wo-copy, #endpoint-go, #sweep, #inapp-go, a.button {
+  min-height: 56px;
+  font-size: 1.05rem;
+  color: var(--on-fg);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+/* A quiet secondary button (the setup start screen's restore button, Back):
+   filled, with the same 1 px outline as the other secondary buttons, so it
+   reads as a button on the bare background of a phone. */
+button.quiet, a.button.quiet {
+  min-height: 48px;
+  font-size: 1rem;
+  color: var(--fg);
+  background: var(--box);
+  border-color: var(--line);
+}
+/* Reviewed: Sign is the step (Review settings stays, quiet, to review again); signed: Copy is.
+   Without :has() both stay primary, and Sign stays shown (disabled once used). */
+@supports selector(:has(*)) {
+  #wallet-open:has(#wo-review:not([hidden]), #wo-done:not([hidden])) #wo-review-btn {
+    min-height: 48px;
+    font-size: 1rem;
+    color: var(--fg);
+    background: var(--box);
+    border-color: var(--line);
+  }
+  #wallet-open:has(#wo-done:not([hidden])) #wo-sign { display: none; }
+}
+button:active:enabled, .button:active { transform: translateY(1px); }
+button:disabled,
+:is(#open-go, #go, #manual-go, #enrol-go, #enrol-copy, #wo-review-btn, #wo-sign, #wo-copy, #endpoint-go, #sweep, #inapp-go):disabled { color: var(--muted); background: var(--box); border-color: var(--edge); cursor: not-allowed; }
+button:focus-visible, .button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+body.danger #go:enabled { background: var(--danger); border-color: var(--danger); color: var(--card); }
+
+/* ---------------------------------------------------------------- waiting: Face ID, the wallet, the network */
+.spin, #loading:not(:empty)::before,
+body:is([data-state="open-creating"], [data-state="open-confirming"], [data-state="open-connecting"], [data-state="open-leaving"], [data-state="open-checking"]) #open-go::before,
+body:is([data-state="passkey"], [data-state="checking"], [data-state="sending"]) #go::before,
+body[data-state="sweeping"] #sweep::before {
+  content: "";
+  width: 1.1em;
+  height: 1.1em;
+  flex: none;
+  border: 2.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: turn .8s linear infinite;
+}
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .spin, #loading::before, #open-go::before, #go::before, #sweep::before { animation-duration: 2.4s; }
+}
+/* A busy button keeps its look, so the page reads as working, not broken. */
+body:is([data-state="open-creating"], [data-state="open-confirming"], [data-state="open-connecting"], [data-state="open-leaving"], [data-state="open-checking"]) #open-go:disabled,
+body:is([data-state="passkey"], [data-state="checking"], [data-state="sending"]) #go:disabled {
+  color: var(--on-fg);
+  background: var(--primary);
+  border-color: var(--primary);
+  opacity: .72;
+  cursor: progress;
+}
+body.danger:is([data-state="passkey"], [data-state="checking"], [data-state="sending"]) #go:disabled { background: var(--danger); border-color: var(--danger); color: var(--card); }
+/* No button while the wallet or the network works: a ring under the sentence. */
+.wait { display: none; justify-content: center; padding: .25rem 0 1.5rem; color: var(--accent); }
+.wait .spin { width: 40px; height: 40px; border-width: 3.5px; }
+body:is([data-state="open-sending"], [data-state="open-wallet"], [data-state="open-waiting"]) .wait { display: flex; }
+#loading:not(:empty) { display: flex; align-items: center; gap: .75rem; color: var(--muted); padding: 1.5rem 4px; margin: 0; }
+#loading:not(:empty)::before { color: var(--accent); }
+
+/* ---------------------------------------------------------------- done: a check mark above the sentence */
+body:is([data-state="open-done"], [data-state="open-already"]) #open-step::before,
+body[data-state="done"] #status::before {
+  content: "";
+  display: block;
+  width: 52px;
+  height: 52px;
+  margin: 0 0 1rem;
+  border-radius: 50%;
+  background: var(--ok-bg);
+  box-shadow: inset 0 0 0 2px var(--ok);
+}
+body:is([data-state="open-done"], [data-state="open-already"]) #open-step,
+body[data-state="done"] #status { position: relative; }
+body:is([data-state="open-done"], [data-state="open-already"]) #open-step::after,
+body[data-state="done"] #status::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  left: 20px;
+  width: 11px;
+  height: 20px;
+  border: solid var(--ok);
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+body[data-state="done"] #status { font-size: 1.05rem; font-weight: 600; padding: 1rem 0 .25rem; }
+body[data-state="done"] #status::after { top: calc(1rem + 12px); }
+/* Once an action is over, its button and typed step have nothing left to do. */
+body:is([data-state="done"], [data-state="not-done"], [data-state="unknown"], [data-state="sweeping"], [data-state="swept"]) :is(#go, #step2, #choose) { display: none; }
+/* No key in this browser: the reason the button is off, and (on iOS) the way to the browser that has it, together. */
+#fee-why, .fee-why { margin: .75rem 0; padding: .75rem 1rem; border-radius: 14px; background: var(--box); border-left: 4px solid var(--accent); }
+:is(#fee-why, .fee-why) > p { margin: 0; }
+:is(#fee-why, .fee-why) > .button { margin: .75rem 0 0; }
+#status:empty, #open-msg:empty, #restore-msg:empty, #inapp-copied:empty, #inapp-note:empty, #endpoint-msg:empty, #wo-message:empty, #enrol-status:empty, #wo-copy-status:empty { display: none; }
+#status, #open-msg { margin: .75rem 0; }
+#open-msg, body:is([data-state="not-done"], [data-state="unknown"], [data-state="retry"], [data-state="ready"]) #status:not(:empty) {
   padding: .75rem 1rem;
-  font-size: 1.3rem;
+  border-radius: 14px;
+  background: var(--box);
+  border-left: 4px solid var(--accent);
+}
+
+/* ---------------------------------------------------------------- stopped */
+#error > h2 { display: flex; align-items: center; gap: .6rem; margin: 0 0 .75rem; color: var(--danger); }
+#error > h2::before {
+  content: "!";
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: none;
+  border-radius: 50%;
+  color: var(--card);
+  background: var(--danger);
+  font-size: .95rem;
   font-weight: 800;
-  letter-spacing: .03em;
+}
+#error-text { font-size: 1.1rem; font-weight: 500; line-height: 1.45; margin: 0 0 1rem; }
+
+/* ---------------------------------------------------------------- dangerous actions (unchanged meaning: words, double border, typed step) */
+.banner {
+  margin: 0 0 1rem;
+  padding: .75rem 1rem;
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: .02em;
   border: 2px solid var(--line);
+  border-radius: 14px;
   background: var(--box);
 }
 .banner.danger {
   color: var(--danger);
   background: var(--danger-bg);
-  border: 8px double var(--danger);
+  border: 6px double var(--danger);
 }
-.sentence { font-size: 1.25rem; font-weight: 600; margin: 1rem 0; }
 .consequence {
-  font-size: 1.15rem;
-  font-weight: 700;
+  font-size: 1.05rem;
+  font-weight: 650;
+  line-height: 1.45;
   padding: .75rem 1rem;
   border: 4px double var(--danger);
+  border-radius: 14px;
   color: var(--danger);
   background: var(--danger-bg);
 }
-.config { padding-left: 1.25rem; font-size: .9rem; line-height: 1.4; }
-.config li { margin: .25rem 0; }
-dl { margin: 0; }
-dt { font-weight: 600; margin-top: .5rem; }
-dd { margin: 0 0 0 1rem; }
-.facts li, .warnings li { margin: .4rem 0; }
-.warnings { border-left: 6px solid var(--danger); padding: .25rem 1rem .25rem 1.75rem; }
-.warn { color: var(--danger); font-weight: 700; }
-#price { font-weight: 600; padding: .5rem 0; border-top: 2px solid var(--line); border-bottom: 2px solid var(--line); }
+.warnings { margin: 1rem 0; border-left: 4px solid var(--danger); padding: .25rem .75rem .25rem 1.75rem; }
+.warn { color: var(--danger); font-weight: 650; }
+#step2 { margin: 1.25rem 0 .25rem; }
+#step2 label { font-weight: 500; margin-top: 0; }
+#confirm { font-family: var(--mono); font-size: 1.1rem; letter-spacing: .1em; text-transform: uppercase; }
 .good { color: var(--ok); font-weight: 700; }
 
-label { display: block; font-weight: 600; margin: 1rem 0 .25rem; }
+/* ---------------------------------------------------------------- fields */
+label { display: block; font-weight: 600; font-size: .95rem; margin: 1rem 0 .35rem; }
 input, select, textarea {
   width: 100%;
   min-height: 48px;
   font: inherit;
-  padding: .5rem;
+  padding: .6rem .75rem;
   color: var(--fg);
-  background: var(--bg);
-  border: 2px solid var(--line);
+  background: var(--card);
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
 }
-textarea { font-family: ui-monospace, monospace; font-size: .9rem; }
-button, .button {
-  display: block;
-  width: 100%;
+textarea { font-family: var(--mono); font-size: .9rem; }
+.choice {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
   min-height: 56px;
-  margin: 1rem 0;
-  padding: .75rem 1rem;
-  font: inherit;
-  font-weight: 700;
-  text-align: center;
-  color: var(--bg);
-  background: var(--fg);
-  border: 2px solid var(--fg);
-  text-decoration: none;
-  cursor: pointer;
+  margin: .5rem 0;
+  padding: .6rem .9rem;
+  font-weight: 400;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
 }
-button:disabled { color: var(--muted); background: var(--box); border-color: var(--line); cursor: not-allowed; }
-button:focus-visible, .button:focus-visible, input:focus-visible { outline: 4px solid var(--danger); outline-offset: 2px; }
-body.danger #go:enabled { background: var(--danger); border-color: var(--danger); color: var(--bg); }
-.choice { display: flex; gap: .75rem; align-items: flex-start; font-weight: 400; min-height: 56px; }
-.choice input { width: auto; min-height: 0; margin-top: .35rem; }
-section.sleeve { border-top: 2px solid var(--line); margin-top: 1rem; }
-.outside { border: 2px dashed var(--line); padding: .5rem 1rem; margin: 1rem 0; background: var(--box); }
-.outside pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: .9rem; }
-.code { padding: .5rem; border: 2px solid var(--line); user-select: all; }
-details { margin: 1rem 0; }
-summary { min-height: 48px; padding: .75rem 0; font-weight: 600; cursor: pointer; }
-.choice { border: 2px solid var(--line); padding: .5rem .75rem; margin: .5rem 0; }
-#where { margin-top: 3rem; }
-.result { font-size: 1.2rem; font-weight: 700; padding: .75rem 1rem; border: 4px solid var(--line); background: var(--box); }
-.result[data-result="mine"] { border-color: var(--ok); color: var(--ok); }
-.result[data-result="none"] { border: 8px double var(--danger); color: var(--danger); background: var(--danger-bg); }
-.result[data-result="ok"] { border-color: var(--ok); color: var(--ok); }
-.result[data-result="stop"] { border: 8px double var(--danger); color: var(--danger); background: var(--danger-bg); }
+.choice input { width: 22px; height: 22px; min-height: 0; flex: none; accent-color: var(--fg); }
+
+/* ---------------------------------------------------------------- Details: folded, quiet */
+details { margin: .5rem 0; }
+summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: .5rem 0;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  transition: transform .15s;
+}
+details[open] > summary::after { transform: rotate(-135deg); }
+main > section > details, #action > details { border-top: 1px solid var(--edge); margin: 1rem -20px 0; padding: 0 20px; }
+details[open] { padding-bottom: 1rem; }
+details ul, details ol { padding-left: 1.25rem; }
+.config { padding-left: 1.25rem; font-size: .88rem; line-height: 1.45; }
+.config li { margin: .3rem 0; }
+dl { margin: 0; }
+dt { font-weight: 600; margin-top: .6rem; font-size: .9rem; }
+dd { margin: .1rem 0 0; }
+.facts li, .warnings li { margin: .4rem 0; }
+#price { font-weight: 600; padding: .5rem 0; border-top: 1px solid var(--edge); border-bottom: 1px solid var(--edge); }
+
+/* ---------------------------------------------------------------- text from outside, codes */
+.outside { border: 2px dashed var(--line); border-radius: 12px; padding: .5rem 1rem; margin: 1rem 0; background: var(--box); }
+.outside pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: .88rem; }
+.code { padding: .75rem; border: 1.5px solid var(--line); border-radius: 12px; background: var(--box); user-select: all; }
 button.copy { min-height: 48px; margin: .5rem 0; }
+
+/* ---------------------------------------------------------------- the overview and checks */
+#overview { font-size: .95rem; }
+#overview > h2:first-child { margin-top: 0; }
+#overview ul, #check ul { padding-left: 1.1rem; }
+#overview li, #check li { margin: .35rem 0; }
+section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
+.result { font-size: 1.15rem; font-weight: 700; padding: .75rem 1rem; border: 3px solid var(--line); border-radius: 14px; background: var(--box); }
+.result[data-result="mine"] { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+.result[data-result="none"] { border: 6px double var(--danger); color: var(--danger); background: var(--danger-bg); }
+.result[data-result="ok"] { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+.result[data-result="stop"] { border: 6px double var(--danger); color: var(--danger); background: var(--danger-bg); }
+#sweep-results { padding-left: 1.1rem; font-size: .92rem; }
+.sweep { margin-top: 1rem; padding-top: .25rem; border-top: 1px solid var(--edge); }
+.sweep .next { font-size: 1.1rem; font-weight: 650; }
+#outcome { padding-bottom: .75rem; border-bottom: 1px solid var(--edge); }
+
+/* ---------------------------------------------------------------- the page's address and version: the last row of Details */
+.about { margin-top: 1.25rem; padding-top: .25rem; border-top: 1px solid var(--edge); }
+.about h2 { font-size: .95rem; margin: .75rem 0 .25rem; }
+.where { margin: 0; line-height: 1.5; }
+
+/* ---------------------------------------------------------------- phones: no card, centred, the one primary button in thumb reach
+   On phone widths the screen's content sits straight on the background (no
+   card), centred vertically between the wordmark and the action area; the
+   position may differ from step to step. Opening Details does not move it:
+   holdTopOnDetails() in ui.js fixes its top on the tap, and Details grows
+   downward. The step's primary button sits in a fixed action area at the
+   bottom (above the home bar), in the same place on every step, on the
+   agent's link and on the computer kit's screens alike; the content
+   scrolls above it, never under it. It is never hidden: a field with an
+   on-screen keyboard has its own button inline beside it, and once the
+   keyboard goes the pinned button is there again. Where the owner types the
+   word of a dangerous action, the button stays full width right under that
+   field instead, so the keyboard never covers it; and the wallet-opening
+   proof, a form of four fields with no button of their own, keeps its
+   buttons (Review, Sign, Copy) inline, under the last field. All of this needs :has();
+   a browser without it keeps the card and every button inline, as on wider
+   screens. */
+@media (max-width: 599px) {
+  @supports selector(:has(*)) {
+    main {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      min-height: 100svh;
+      padding-left: max(16px, env(safe-area-inset-left));
+      padding-right: max(16px, env(safe-area-inset-right));
+      padding-bottom: calc(104px + env(safe-area-inset-bottom));
+    }
+    main > section:not([hidden]) { margin-block: auto; }
+    main > section, #check { background: transparent; border: 0; border-radius: 0; padding: 0 4px 8px; }
+    main > section > details, #action > details { margin: 1rem 0 0; padding: 0; }
+    #open-go, #go, #sweep, #inapp-go, #enrol-go, #enrol-copy, #endpoint-go {
+      position: fixed;
+      z-index: 10;
+      left: max(16px, env(safe-area-inset-left));
+      right: max(16px, env(safe-area-inset-right));
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      width: auto;
+      margin: 0;
+      /* The page background around it, down past the home bar. */
+      box-shadow: 0 0 0 16px var(--bg), 0 calc(16px + env(safe-area-inset-bottom)) 0 16px var(--bg);
+    }
+    body:has(#step2:not([hidden])) #go { position: static; width: 100%; box-shadow: none; margin: .75rem 0; }
+  }
+}
+
+/* ---------------------------------------------------------------- light theme: the wash, tinted panels
+   The ground washes from light stone at the top of the screen to sand at the
+   bottom (where the pinned button's band is --bg). The layer is fixed and
+   reaches a screen's height above and below, in the end colours, so an
+   overscroll bounce shows the same colour rather than an edge. The welcome
+   lines and Details sit on a tinted panel. Dark keeps flat ground and
+   dividers. */
+@media (prefers-color-scheme: light) {
+  html { background: var(--wash-top); }
+  body { background: transparent; }
+  body::before {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    left: 0;
+    right: 0;
+    top: -100vh;
+    height: 300vh;
+    pointer-events: none;
+    background: linear-gradient(to bottom, var(--wash-top) 33.34%, var(--bg) 61.67%);
+  }
+  .intro { background: var(--panel); border-bottom: 0; border-radius: 16px; padding: .25rem 1rem; }
+  main > section > details, #action > details { background: var(--panel); border-top: 0; border-radius: 16px; margin: 1rem 0 0; padding: 0 1rem; }
+  .address-row button.linkish { color: var(--accent); }
+}

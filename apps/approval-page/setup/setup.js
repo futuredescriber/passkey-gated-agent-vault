@@ -1,5 +1,6 @@
-// The setup page: enrol a passkey on this page address, sign wallet-opening
-// proofs, and check a wallet-opened vault (opened.js). Served at
+// The setup page: the phone flow from the agent's link (open.js), enrol a
+// passkey on this page address, sign wallet-opening proofs, and check a
+// wallet-opened vault (opened.js). Served at
 // <origin>/setup/, on the same origin as the approval page, because a passkey
 // is bound to its origin. Links of older vault versions (`do=setup`,
 // `do=confirm`) are refused before anything is read or sent.
@@ -8,9 +9,10 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
-import { PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
+import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
+import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
-import { $, Stop, el, fail, setState, show, showWhere, stop } from './ui.js';
+import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showWhere, stop } from './ui.js';
 
 const hex = V.hexEncode;
 
@@ -18,26 +20,17 @@ const hex = V.hexEncode;
 
 function showEnrol() {
   show('enrol');
+  showAddress($('enrol'), null, 'kit');
   $('enrol-origin').textContent = location.origin;
   let options;
   try {
     S.checkOrigin(location.origin);
-    // Prepared before the tap: the tap calls WebAuthn at once.
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    options = {
-      publicKey: {
-        rp: { name: 'Vault approval' }, // the relying party is this page's host (the program requires it)
-        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: `vault owner, ${location.host}, ${stamp} UTC`, displayName: `Vault owner (${stamp} UTC)` },
-        challenge: crypto.getRandomValues(new Uint8Array(32)),
-        pubKeyCredParams: [{ type: 'public-key', alg: -7 }], // P-256 only: what Solana's verifier checks
-        authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-        attestation: 'none',
-      },
-    };
+    options = S.newPasskeyOptions(location.host); // prepared before the tap: the tap calls WebAuthn at once
   } catch (e) {
     return stop(e.message, 'error');
   }
   $('enrol-go').addEventListener('click', () => {
+    if (inAppStop()) return;
     $('enrol-go').disabled = true;
     setState('passkey');
     const creating = navigator.credentials.create(options); // nothing asynchronous before this call
@@ -50,10 +43,13 @@ function showEnrol() {
       const code = S.enrolmentCode({ pubkey, rpIdHash, origin: location.origin });
       $('enrol-code').textContent = code;
       $('enrol-key').textContent = `Public key: ${hex(pubkey)}. Page address: ${location.origin}.`;
+      $('enrol-title').textContent = 'Passkey created';
+      $('enrol-bound').textContent = 'It is bound to this page address:';
       $('enrol-done').hidden = false;
       $('enrol-copy').addEventListener('click', () => navigator.clipboard.writeText(code).then(() => ($('enrol-copy').textContent = 'Copied'), () => getSelection().selectAllChildren($('enrol-code'))));
       setState('enrolled');
-    }).catch(() => {
+    }).catch((e) => {
+      if (inAppStop(e)) return;
       $('enrol-go').disabled = false;
       $('enrol-status').textContent = 'No passkey was created (you cancelled, it timed out, or this browser cannot make one here). If this opened inside a chat app, open it in Safari or Chrome.';
       setState('ready');
@@ -66,6 +62,7 @@ function showEnrol() {
 
 function showWalletOpen(link) {
   show('wallet-open');
+  showAddress($('wallet-open'), null, 'kit');
   try {
     S.checkOrigin(location.origin);
   } catch (e) {
@@ -137,6 +134,7 @@ function showWalletOpen(link) {
       setState('ready');
       return;
     }
+    if (inAppStop()) return;
     $('wo-sign').disabled = true;
     $('wo-message').textContent = 'Waiting for your passkey…';
     setState('passkey');
@@ -161,6 +159,7 @@ function showWalletOpen(link) {
       setState('signed');
     }).catch((err) => {
       if (prepared !== p) return setState('ready');
+      if (inAppStop(err)) return;
       $('wo-sign').disabled = false;
       $('wo-message').textContent = err?.name === 'NotAllowedError' || err?.name === 'AbortError'
         ? 'No proof was signed (you cancelled or it timed out).'
@@ -199,6 +198,26 @@ function showWalletOpen(link) {
 
 // ---------------------------------------------------------------- start
 
+/**
+ * The restore screen: from the start screen's button (Back returns there), or
+ * from `#do=restore` (Back returns to the page before, else the start screen).
+ * Only the setup start screen offers it (the owner's decision).
+ */
+function showRestore(fromHere) {
+  const before = fromHere ? { sections: [...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id), state: document.body.dataset.state } : null;
+  show('restore');
+  setState('restore');
+  $('restore-back').onclick = () => {
+    $('restore-msg').textContent = '';
+    if (before) {
+      show(...before.sections);
+      return setState(before.state);
+    }
+    if (history.length > 1) return history.back();
+    location.hash = '';
+  };
+}
+
 /** A link without an endpoint: the owner types one, and the page reloads with it. */
 function askEndpoint() {
   $('endpoint-form').addEventListener('submit', (e) => {
@@ -215,14 +234,8 @@ function askEndpoint() {
     location.hash = params.toString();
   });
   show('endpoint');
+  showAddress($('endpoint'), null, 'kit');
   setState('endpoint');
-}
-
-function allowOnly(rpc) {
-  const meta = document.createElement('meta');
-  meta.httpEquiv = 'Content-Security-Policy';
-  meta.content = `connect-src ${T.rpcOrigin(rpc)}`;
-  document.head.append(meta);
 }
 
 async function main() {
@@ -231,9 +244,16 @@ async function main() {
     setState('framed');
     return;
   }
+  if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();
-  let link;
+  let link = null;
+  // The release's endpoint, or the one the owner chose for the phone flow; never a link's.
+  restoreBox(() => openEndpoint() ?? PAGE_RPC);
+  // The phone flow: Phantom's answer comes back as `?flow=<id>&…`; the agent's link is `#do=open&…`.
+  if (new URLSearchParams(location.search).has('flow')) return resumeOpen(location.search);
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get('do') === 'open') return startOpen(hash);
   try {
     link = T.parseLink(location.search, location.hash, S.ACTIONS, S.OLDER_ACTIONS);
   } catch (e) {
@@ -241,8 +261,11 @@ async function main() {
   }
   if (link.action === 'start') {
     show('start');
+    showAddress($('start'), null, 'kit');
+    $('restore-open').onclick = () => showRestore(true);
     return setState('ready');
   }
+  if (link.action === 'restore') return showRestore(false);
   if (link.action === 'enrol') return showEnrol();
   if (link.action === 'wallet-open') return showWalletOpen(link);
   const opened = readLinkSetup(link); // before anything is sent anywhere
@@ -262,4 +285,5 @@ async function main() {
   }
 }
 
+holdTopOnDetails();
 main().catch((e) => fail(e));

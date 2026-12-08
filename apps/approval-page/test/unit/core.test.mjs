@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import * as V from '../../site/vault-client/index.js';
 import * as C from '../../site/core.js';
 import * as T from '../../site/text.js';
+import { chooseFeeKey, REFUND_KEY_IN_LINK, NO_FEE_KEY } from '../../site/ui.js';
 
 const USDC = V.USDC_MINT;
 const SOL = V.WSOL_MINT;
@@ -207,7 +208,7 @@ test('lock down: permanent, said in one sentence', () => {
   const l = C.describeLockDown(new Uint8Array(0));
   assert.equal(l.banner, 'LOCK DOWN: PERMANENT');
   assert.equal(T.text(l.sentence), 'Lock down this vault: cancel the pending proposal, and refuse new ones.');
-  assert.equal(T.text(l.consequence), 'Lock down is permanent: only withdraw and exit keep working. To trade again you would exit and create a new vault.');
+  assert.equal(T.text(l.consequence), 'Lock down is permanent: only withdraw and exit keep working.');
   assert.equal(l.confirmWord, 'LOCK');
 });
 
@@ -236,4 +237,30 @@ test('opened vaults: the words about closing and the source wallet name the whol
   }
   assert.doesNotMatch(T.NOT_YOURS, /agent-vault|close|exit|reject|refund/i);
   assert.match(T.SOURCE_LIMITS, /only place.*lose access.*lose the money.*[Aa]pproved trades can .*lose money/);
+});
+
+test('approval: one sentence, the token named once, the reserve with its unit', () => {
+  const buy = C.decodeProposal(proposalBytes({ inMint: SOL, inDec: 9, outMint: OTHER, outDec: 6, amount: 1_000_000n, minOut: 1_000n }));
+  assert.equal(T.text(T.tradeLine(buy, SOL)), `Buy token ${T.shortAddress(OTHER)} with 0.001 SOL? You get at least 0.001.`);
+  assert.deepEqual(labels(T.tradeLine(buy, SOL)), ['SOL']);
+  const sell = C.decodeProposal(proposalBytes({ inMint: USDC, inDec: 6, outMint: SOL, outDec: 9, amount: 25_000_000n, minOut: 141_200_000n }));
+  assert.equal(T.text(T.tradeLine(sell, SOL)), 'Sell USDC with 25.00? You get at least 0.1412 SOL.');
+  assert.deepEqual(labels(T.tradeLine(sell, SOL)), ['USDC', 'SOL']);
+  // Neither side is the sleeve's reserve: no short sentence (the page shows the full one).
+  assert.equal(T.tradeLine(sell, OTHER), null);
+  assert.equal(T.APPROVE_BUTTON, 'Approve with Face ID');
+});
+
+test('the fee key: the stored refund key first, then a pasted key; a pasted refund key is refused; none is a clear error', () => {
+  const key = (fill) => new Uint8Array(64).fill(fill);
+  const stored = key(1);
+  const pasted = key(2);
+  const v = { opened: true, recovery: V.toAddress(stored.subarray(32)) };
+  assert.deepEqual(chooseFeeKey({ stored, pasted, v }), { key: stored, source: 'stored' });
+  assert.deepEqual(chooseFeeKey({ stored, pasted: null, v }), { key: stored, source: 'stored' });
+  assert.deepEqual(chooseFeeKey({ stored: null, pasted, v }), { key: pasted, source: 'pasted' });
+  // The phone lost its copy: pasting the refund key is still refused.
+  assert.throws(() => chooseFeeKey({ stored: null, pasted: stored, v }), (e) => e.message === REFUND_KEY_IN_LINK);
+  assert.throws(() => chooseFeeKey({ stored: null, pasted: null, v }), (e) => e.message === NO_FEE_KEY);
+  assert.match(NO_FEE_KEY, /fee key/);
 });

@@ -1,0 +1,6 @@
+{
+  "name": "tweetnacl",
+  "version": "1.0.3",
+  "sha256": "sha256-PsU1wASu6yJXhdjpP7M7+Z9S45m9ffwBlptWKbrqUTE=",
+  "source": "nacl-fast.min.js from the npm tarball: npm pack tweetnacl@1.0.3"
+}

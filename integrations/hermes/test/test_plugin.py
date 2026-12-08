@@ -88,6 +88,7 @@ def make(bridge, secret="[key text]", unattended=False, config=None):
         unattended=lambda: unattended,
         release_dir="/release",
         state_dir="/state",
+        data_dir="/data",
         sleep=lambda s: clock.__setitem__("now", clock["now"] + s),
         clock=lambda: clock["now"],
     )
@@ -109,6 +110,15 @@ class Registration(unittest.TestCase):
         for name, (toolset, schema, handler) in ctx.registered.items():
             self.assertEqual((toolset, schema["name"]), ("agent_vault", name))
             self.assertTrue(callable(handler))
+
+    def test_the_invite_tool_is_registered_and_declared(self):
+        ctx = FakeCtx()
+        plugin.register(ctx)
+        self.assertIn("agent_vault_invite", ctx.registered)
+        text = (PLUGIN / "plugin.yaml").read_text()
+        self.assertRegex(text, r"provides_tools:\n(?:  - \w+\n)*  - agent_vault_invite\n")
+        self.assertTrue(tools.TOOLS["agent_vault_invite"][1], "it needs the agent key")
+        self.assertRegex(text, r"refund_topup_lamports:\n    type: int\n    default: 5000000")
 
     def test_the_key_is_declared_as_a_secret(self):
         text = (PLUGIN / "plugin.yaml").read_text()
@@ -155,8 +165,41 @@ class Tools(unittest.TestCase):
         self.assertEqual(set(sent["env"]), {"PATH", tools.KEY_NAME})
         self.assertNotIn("[key text]", json.dumps(sent["request"]))
         self.assertEqual(sent["request"]["releaseDir"], "/release")
-        self.assertEqual(sent["request"]["config"], {"rpc": "http://127.0.0.1:8899", "state_dir": "/state"})
+        self.assertEqual(sent["request"]["config"], {"rpc": "http://127.0.0.1:8899", "state_dir": "/state", "data_dir": "/data"})
         self.assertEqual(sent["argv"][1], str(PLUGIN / "bridge.mjs"))
+
+    def test_invite_runs_the_bridge_with_the_key_and_the_data_folder(self):
+        bridge = Bridge({"ok": True, "result": {"link": "https://x/setup/#do=open"}})
+        vault_tools, restore = make(bridge)
+        self.addCleanup(restore)
+        args = {"amount_sol": "0.1", "starter_mints": [], "token_list": "expandable"}
+        answer = call(vault_tools, "agent_vault_invite", args)
+        self.assertTrue(answer["ok"])
+        sent = bridge.requests[0]
+        self.assertEqual((sent["request"]["tool"], sent["request"]["args"]), ("invite", args))
+        self.assertEqual(sent["request"]["config"]["data_dir"], "/data")
+        self.assertEqual(sent["env"]["AGENT_VAULT_AGENT_KEY"], "[key text]")
+
+    def test_the_page_address_passes_through_and_the_agent_is_told_to_say_it(self):
+        bridge = Bridge({"ok": True, "result": {"link": "https://x/setup/#do=open", "pageAddress": "https://x"}})
+        vault_tools, restore = make(bridge)
+        self.addCleanup(restore)
+        args = {"amount_sol": "0.1", "starter_mints": [], "token_list": "expandable"}
+        self.assertEqual(call(vault_tools, "agent_vault_invite", args)["result"]["pageAddress"], "https://x")
+        for name in ("agent_vault_invite", "agent_vault_propose_trade"):
+            self.assertIn("address bar", tools.TOOLS[name][2]["description"])
+
+    def test_find_vault_runs_the_bridge_with_the_key_and_the_data_folder(self):
+        bridge = Bridge({"ok": True, "result": {"found": [], "pendingInvitations": 1, "topUpRetries": []}})
+        vault_tools, restore = make(bridge, unattended=True)
+        self.addCleanup(restore)
+        answer = call(vault_tools, "agent_vault_find_vault", {})
+        self.assertTrue(answer["ok"], "it never waits, so unattended runs may call it")
+        sent = bridge.requests[0]
+        self.assertEqual((sent["request"]["tool"], sent["request"]["args"]), ("find", {}))
+        self.assertEqual(sent["request"]["config"]["data_dir"], "/data")
+        self.assertEqual(sent["env"]["AGENT_VAULT_AGENT_KEY"], "[key text]")
+        self.assertEqual(tools.TOOLS["agent_vault_find_vault"][2]["parameters"]["properties"], {})
 
     def test_missing_key_is_a_clean_error_and_starts_nothing(self):
         bridge = Bridge({"ok": True, "result": {}})

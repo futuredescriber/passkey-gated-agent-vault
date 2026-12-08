@@ -236,9 +236,13 @@ key, folded under Details.
 **Refund key on the page (builder's call).** The stored key pays fees for
 every passkey action on that phone (approve, withdraw, exit, lock down, add
 token). Pasting the refund key into the fee-key box stays refused, as today;
-a saved copy can be restored only through a separate "Restore refund key"
-box under Details on the setup page, which checks it against the vault's
-recorded refund key. The kit path is unchanged. README, ARCHITECTURE and
+a saved copy can be restored only through the setup page's separate
+"Restore a refund key" screen, which checks it against the vault's recorded
+refund key. **Owner's decision (2026-12-08):** that screen is offered only by a
+quiet button on the setup page's start screen (with Back); no other screen
+shows it, and the approval page never links to it, even when this phone keeps
+no refund key (there the pasted fee key under Details stays the fallback).
+The kit path is unchanged. README, ARCHITECTURE and
 SECURITY wording that says "never give the refund key to any page" is
 rewritten for the phone path.
 

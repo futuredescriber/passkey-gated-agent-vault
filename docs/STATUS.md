@@ -14,6 +14,68 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Phone owner flow, Tasks 9–12 and a second phone run (`phone-run-2`)
+
+Task 9 restyled the owner pages from the owner's screen reviews (Walnut
+colours, no card and a pinned main button on phones, an address row with "How
+you're protected", shorter copy, the refund-key restore only on the setup start
+screen). Task 10 made the agent refuse a vault whose passkey was made at
+another page address, re-check the page release before every approval link,
+and name the page address in its results. Task 11 sends the owner from a chat
+app's in-app browser (no WebAuthn) to Safari (`x-safari-https:`) or, on
+Android, to the default browser (`intent:`). Task 12 makes Phantom's return
+link reopen the browser the flow runs in on iOS (Safari, Chrome or Edge).
+Results at `b122f94` unless noted.
+
+| Check | Result |
+|---|---|
+| `npm test` in `apps/approval-page` | Passed: 84 |
+| Page e2e (all files) | Passed: 72 |
+| `node --test integrations/hermes/test/*.test.mjs` | Passed: 27 (on `c66ed0f`; the plugin did not change after it) |
+| Plugin Python tests | Passed: 16 (on `c66ed0f`) |
+| Plugin e2e on a local validator | Passed: 2 (on `216e1ad`; `c66ed0f` changed only the README, one test and one internal call) |
+| `page.mjs check`, `scripts/leak-gate.sh` | Passed |
+
+The second phone run, on 2026-12-08: the owner's iPhone on Solana devnet,
+with the same throwaway program and serving setup as `phone-run-1` (local
+branch `phone-run-2`, pages from `b122f94` plus the same pin; the release pin
+names the owner's private network address and was not committed). Links were
+opened from a Telegram chat.
+
+| Step | Result |
+|---|---|
+| `agent_vault_invite` | **Passed**: fingerprint, program bytes, authority and the hosted page files |
+| Setup link tapped in Telegram | **Passed**: the page jumped from Telegram's in-app browser to Safari |
+| Setup in Safari with the Phantom app | **Passed**: both Phantom returns (connect, sign) came back to Safari through the `x-safari-https:` return link; the page said the vault was open |
+| `agent_vault_find_vault` | **Passed**: vault found, refund key topped up |
+| `agent_vault_propose_trade` | **Passed**: the release check ran before the proposal; the result named the page address |
+| Approval link tapped in Telegram, Face ID | **Passed** |
+| `agent_vault_execute_trade` (stand-in route) | **Passed**: 1,000,000 lamports of wrapped SOL in, 1,500 test-token units out |
+| Exit and `Send everything` in Safari | **Passed**: the SOL and test tokens reached the Phantom account; 6,180,000 lamports stayed in the vault account |
+
+Found on the phone:
+- With Safari in Private Browsing, the jump from Telegram lands in a private
+  tab, whose storage is separate, and the setup cannot continue there. In a
+  normal tab the whole flow worked.
+- A link opened from another app went to Chrome (the phone's default browser),
+  which cannot see the refund key kept in Safari's storage, so the exit
+  button stayed disabled and the page's sentence was misleading. Task 14
+  fixes the sentence and adds an "Open in Safari" or "Open in Chrome" link
+  on iOS; not yet tried on a phone.
+- Earlier in the run, before Task 12, Phantom's plain https return opened
+  Chrome instead of Safari, and the page stopped as designed.
+
+Not run: Android; Chrome or Edge as the starting browser; a browser without
+CSS `:has()`; the page's rendering as the iPhone's toolbars come and go was
+looked at only by the owner, not recorded; tap counts; a Hermes agent session;
+closing the vault account; mainnet.
+
+Later on the branch: Task 13 brought the same look to the computer kit's
+screens (`#do=enrol`, `#do=wallet-open`, `#do=check`, the start page), and
+Task 14 is the fix above. At `a91ba1e`: `npm test` in `apps/approval-page`
+passed 86, the page e2e passed 73, `page.mjs check` and the leak gate passed.
+Not run on a phone: the kit screens and the Task 14 links.
+
 ## Verification chain follow-up (`main`)
 
 One audit pass over the chain from release manifest to `#do=check`. No Rust,
@@ -228,6 +290,32 @@ Found, not fixed:
 Not run: the Phantom app deeplinks, the trade and approval with the Phantom-opened vault (run with the stand-in's vault), Safari, a
 phone, real Face ID, a Hermes agent session, a real router, `agent-vault close`,
 `close_to_source` with the source wallet, and any mainnet step.
+## Phone owner flow, Tasks 1–7 (`phone-owner-flow`)
+
+The v1 opening (`packages/kit`), the plugin's `agent_vault_invite` and
+`agent_vault_find_vault` with the refund-key top-up and refill, the setup
+page's five-step `#do=open` flow (Phantom deeplinks, and a Wallet Standard
+extension path for desktop tests), and the one-tap approval page with the
+kept refund key. Results at `c552ab5` unless noted, x86_64 macOS host. The
+local-validator suites used Agave 4.5.0-alpha.4, the first local build that
+accepts v1 transactions.
+
+| Check | Result |
+|---|---|
+| `npm test` in `packages/kit` | Passed: 171 |
+| `npm test` in `packages/vault-client` | Passed: 25 |
+| `npm test` in `apps/approval-page` | Passed: 73 |
+| `node --test integrations/hermes/test/*.test.mjs` | Passed: 25 |
+| Plugin Python tests (`unittest discover`) | Passed: 15 |
+| `page.mjs check`, `verifier.mjs check` | Passed |
+| `scripts/leak-gate.sh` | Passed |
+| Page e2e on a local validator: `open-phone`, `open-extension`, `flow` | Passed: 34 (on `19c4946`; later changes were one code comment and one plugin test) |
+| Plugin e2e on a local validator, including the finder | Passed: 2 |
+| Chrome rehearsal on devnet | Recorded on `main` ("Chrome rehearsal (`rehearsal-1`)") |
+
+Not run: the Phantom app deeplinks on a phone, Safari, real Face ID, a
+Hermes agent session, and mainnet. `scripts/leak-gate.sh --history` fails
+on this branch and on `main` alike, on older blobs this branch did not touch.
 
 ## Phantom phone spike (2026-12-07, no repository code)
 

@@ -10,7 +10,7 @@ import { DEPLOYMENTS, PROGRAM_ID } from './config.js';
 import { checkVault, vaultProblem } from './kit/check.js';
 import { getAccounts, notCreated } from './kit/reads.js';
 import { OlderSetup, readSetup, sol } from './kit/setup-rules.js';
-import { $, REFUND_KEY_IN_LINK, Stop, checkNetwork, el, endpointProblem, li, loadVault, programLine, setState, show } from './ui.js';
+import { $, REFUND_KEY_IN_LINK, Stop, checkNetwork, el, endpointProblem, li, loadVault, programLine, setState, show, showAddress } from './ui.js';
 
 /** A reason from the checks, as a whole sentence. It is never shortened. */
 const asSentence = (t) => `${t[0].toUpperCase()}${t.slice(1)}${t.endsWith('.') ? '' : '.'}`;
@@ -102,10 +102,10 @@ async function showCheck({ link, rpc }, s, r) {
   const state = changing ? 'changing' : matches && r.exits.length ? 'closed' : r.state;
   const [color, meaning] = MEANING[state];
   const list = (id, items, attrs = {}) => (items.length ? [el('ul', { id, ...attrs }, ...items.map((i) => li(i)))] : []);
-  const again = el('button', { type: 'button', id: 'check-reload' }, 'Check everything again');
+  const again = el('button', { type: 'button', id: 'check-reload', class: 'quiet' }, 'Check everything again');
   again.addEventListener('click', () => location.reload());
   const parts = [
-    el('h2', {}, 'Vault check'),
+    el('h2', { class: 'sentence' }, 'Vault check'),
     el('p', { class: 'result', 'data-result': color === 'ok' && r.reasons.length ? 'wait' : color }, meaning),
     // The reasons are about the finalized vault, so they may no longer apply while a change is not final.
     ...list('check-reasons', warningLines(changing ? { ...r, reasons: [] } : r), { class: 'warnings' }),
@@ -117,13 +117,20 @@ async function showCheck({ link, rpc }, s, r) {
         confirmed: [el('p', { class: 'warn' }, T.NOT_YOURS), el('p', {}, T.SEE_REFUND_KEY)],
         closed: [el('p', { class: 'warn' }, T.vaultClosed(r.creator))],
       }[state] ?? []),
-      el('h3', {}, 'Your setup'), ...list('check-settings', settingLines(s, newest.v), { class: 'config' }),
-      el('p', { class: newest.program.state === 'final' ? 'small' : 'warn' }, ...programLine(newest.program)),
-      el('p', { class: 'small' }, `Read from Solana through ${T.clean(T.rpcOrigin(rpc.url), 120)}. Nothing on this screen is signed.`),
+      // A program that is not final is a warning, so it stays outside Details.
+      ...(newest.program.state === 'final' ? [] : [el('p', { class: 'warn' }, ...programLine(newest.program))]),
     );
   }
   if (state === 'closed') parts.push(el('a', { class: 'button', href: overviewLink(link, s) }, 'See what is left, on the approval page'));
-  $('check').replaceChildren(...parts, again);
+  parts.push(again);
+  if (matches && !changing) {
+    parts.push(el('details', { id: 'check-details' }, el('summary', {}, 'Details'),
+      el('h3', {}, 'Your setup'), ...list('check-settings', settingLines(s, newest.v), { class: 'config' }),
+      ...(newest.program.state === 'final' ? [el('p', { class: 'small' }, ...programLine(newest.program))] : []),
+      el('p', { class: 'small' }, `Read from Solana through ${T.clean(T.rpcOrigin(rpc.url), 120)}. Nothing on this screen is signed.`)));
+  }
+  $('check').replaceChildren(...parts);
+  showAddress($('check'), newest?.v, 'kit');
   show('check');
   setState(`check-${state}`);
 }

@@ -12,19 +12,37 @@
 // unchanged into verifier/ (scripts/verifier.mjs check). Nothing here waits
 // for the owner: each tool reads or sends, then returns.
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkVault } from './verifier/packages/kit/src/check.js';
 import { parseKeyFile } from './verifier/packages/kit/src/keys.js';
 import { closeTable, invitationSetup, prepareTable } from './verifier/packages/kit/src/opening.js';
+import { setupBytesFromOpening } from './verifier/packages/kit/src/opening-rules.js';
+import { isSignature } from './verifier/packages/kit/src/receipts.js';
 import { canonical, hash, verifyRelease } from './verifier/packages/kit/src/release.js';
-import { checkUrl, createRpc, getAccounts, plain, requireTestNetwork } from './verifier/packages/kit/src/rpc.js';
+import { checkUrl, createRpc, getAccounts, getRent, plain, requireTestNetwork } from './verifier/packages/kit/src/rpc.js';
+import { readSetup } from './verifier/packages/kit/src/setup-rules.js';
 import { buildTransaction, getBlockhash, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
 import * as V from './verifier/packages/vault-client/src/index.js';
 
 const I = V.instructions;
 const KEY_VARIABLE = 'AGENT_VAULT_AGENT_KEY';
 const MAX_ROUTE_INSTRUCTIONS = 16;
+const MAX_STARTER_MINTS = 8;
+const INVITATION_SECONDS = 86_400;
+const LAMPORTS_PER_SOL = 1_000_000_000n;
+const HISTORY_PAGE = 50; // signatures of the agent's address that `find` reads per request
+const SEEN_KEPT = 500; // processed signatures remembered in seen.json
+const LATER_KEPT = 100; // signatures to read again, in later.json
+const DEFAULT_TOPUP = 5_000_000n;
+// `propose` refills the refund key when it holds less than its rent-exempt
+// minimum (for 0 bytes) plus this: the page stops paying from it below rent
+// plus one fee, so this leaves a few approvals' worth of spendable lamports.
+const REFILL_SPENDABLE = 30_000n;
+const FIND_EVERY_SECONDS = 60; // the other vault tools run the finder at most this often
+const REFILL_SECONDS = 86_400; // at most one refill per vault in this time
+const LOCK_STALE_MS = 600_000; // twice the Python side's timeout for one bridge run
 
 export class ToolError extends Error {}
 const fail = (message) => { throw new ToolError(message); };
@@ -64,7 +82,7 @@ export function pinnedRelease(releaseDir) {
 }
 
 /** How a URL becomes an RPC. Unit tests replace it with a simulated network; nothing else does. */
-export const connect = { rpc: (url) => createRpc(url) };
+export const connect = { rpc: (url) => createRpc(url), prepareTable };
 
 function rpcOf(config) {
   if (typeof config.rpc !== 'string' || !config.rpc) fail('The plugin has no RPC URL. Set rpc in the plugin settings (devnet, or a local validator on this computer)');
@@ -103,6 +121,15 @@ function checkOrigin(s, manifest) {
   }
 }
 
+function dataDirOf(config) {
+  if (typeof config.data_dir !== 'string' || !config.data_dir) fail('The plugin has no data folder for invitations');
+  return config.data_dir;
+}
+
+/** The kit's release check of the pinned release, with this plugin's page and Internet Computer settings. */
+const releaseReport = (config, { manifest, fingerprint }, url, rpc) =>
+  verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+
 const pageLink = (origin, route, params) => `${origin}${route}#${new URLSearchParams(params)}`;
 
 // ---------------------------------------------------------------- tools
@@ -132,14 +159,14 @@ async function prepare({ args, config, releaseDir, env }) {
   if (s.agent !== agent.address) fail(`The settings name agent ${s.agent}, not this agent (${agent.address})`);
   checkOrigin(s, manifest);
   const { url, rpc } = rpcOf(config);
-  const report = await verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) {
     return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
   }
   let lookupTable;
   try {
-    lookupTable = await prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir });
+    lookupTable = await connect.prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir });
   } catch (e) {
     fail(`The lookup table could not be prepared: ${plain(e.message)}`);
   }
@@ -154,6 +181,69 @@ async function prepare({ args, config, releaseDir, env }) {
       'Open the link, enter the funding wallet and amount, and sign proof.json with your passkey.',
       `With your own copy of the kit and a fingerprint you obtained yourself, check the exact transaction before your wallet signs: agent-vault check-opening --manifest release.json --fingerprint HEX --invitation invitation.json --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof proof.json --page-url ${manifest.origin}/ --rpc YOUR_RPC`,
     ],
+  };
+}
+
+/** An amount of SOL, a decimal string, as exact lamports. Floats are refused. */
+function lamportsOf(value) {
+  const m = typeof value === 'string' ? /^([0-9]{1,10})(?:\.([0-9]{1,9}))?$/.exec(value.trim()) : null;
+  if (!m) fail('amount_sol must be a decimal string of SOL, like "0.1" (at most 9 decimals)');
+  const lamports = BigInt(m[1]) * LAMPORTS_PER_SOL + BigInt((m[2] ?? '').padEnd(9, '0'));
+  if (lamports < V.X) fail(`amount_sol must be at least ${Number(V.X) / 1e9} SOL, the smallest amount a vault can be opened with`);
+  return lamports;
+}
+
+/** The starter mints: distinct 32-byte addresses, not wrapped SOL, at most 8. */
+function starterMints(value, mode) {
+  if (!Array.isArray(value)) fail('starter_mints must be a list of mint addresses');
+  if (value.length > MAX_STARTER_MINTS) fail(`At most ${MAX_STARTER_MINTS} starter mints`);
+  const mints = value.map((m) => {
+    const mint = text(m, 'A starter mint');
+    let bytes;
+    try { bytes = V.addressBytes(mint); } catch { fail(`${plain(mint)} is not an address`); }
+    if (V.toAddress(bytes) !== mint) fail(`${plain(mint)} is not an address`);
+    if (mint === V.WSOL_MINT) fail('Wrapped SOL cannot be a starter mint: the vault already holds SOL');
+    return mint;
+  });
+  if (new Set(mints).size !== mints.length) fail('A starter mint is listed twice');
+  if (mode === 'fixed' && mints.length === 0) fail('A fixed token list needs at least one starting token');
+  return mints;
+}
+
+/**
+ * Checks the pinned release as `prepare` does, then makes the owner's one
+ * setup link and records the invitation. The invitation's 32-byte id becomes
+ * the setup's salt; the finder accepts a vault only if its salt is one of
+ * these. Public values only, in the plugin's data folder. Any failed check
+ * returns its reason and no link.
+ */
+async function invite({ args, config, releaseDir, env }) {
+  const { manifest, fingerprint } = pinnedRelease(releaseDir);
+  const agent = agentKey(env);
+  const lamports = lamportsOf(args.amount_sol);
+  if (args.token_list !== 'fixed' && args.token_list !== 'expandable') fail('token_list must be fixed or expandable');
+  const mode = args.token_list;
+  const mints = starterMints(args.starter_mints, mode);
+  if (typeof manifest.origin !== 'string') fail('The pinned manifest has no page origin');
+  dataDirOf(config);
+  const { url, rpc } = rpcOf(config);
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
+  if (report.checks.some((c) => c.status !== 'passed')) {
+    return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
+  }
+  const salt = new Uint8Array(randomBytes(32));
+  const id = Buffer.from(salt).toString('hex');
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const expiresAt = issuedAt + INVITATION_SECONDS;
+  const dir = path.join(config.data_dir, 'invitations');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false })}\n`, { flag: 'wx' });
+  return {
+    link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode }),
+    invitation: { id, expiresAt },
+    pageAddress: manifest.origin,
+    followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' },
+    report,
   };
 }
 
@@ -212,7 +302,7 @@ async function confirmedVault({ args, config, releaseDir, env }, beforeReading =
   const checked = await readBack(s, text(args.open_signature, 'open_signature'), rpc);
   if (checked.state !== 'confirmed') fail(`The vault is not confirmed (${checked.state}): ${checked.reasons.join('; ')}`);
   if (checked.exits.length) fail('The vault is closing, so it cannot trade');
-  return { release, agent, s, rpc };
+  return { release, agent, s, rpc, url };
 }
 
 async function readVault(rpc, s) {
@@ -252,7 +342,7 @@ async function send(rpc, agent, instructions) {
 async function propose(ctx) {
   const { args, config } = ctx;
   const terms = {};
-  const { release, agent, s, rpc } = await confirmedVault(ctx, () => {
+  const { release, agent, s, rpc, url } = await confirmedVault(ctx, () => {
     for (const name of ['input_mint', 'output_mint']) {
       terms[name] = text(args[name], name);
       try { V.addressBytes(terms[name]); } catch { fail(`${name} is not an address`); }
@@ -264,6 +354,11 @@ async function propose(ctx) {
       fail(`approve_within_seconds must be from 60 to ${V.MAX_APPROVE_BY_SECS}`);
     }
   });
+  // The owner's link points at the served page: no proposal is made unless that page passes the release check now.
+  const report = await releaseReport(config, release, url, rpc);
+  const failed = report.checks.filter((c) => c.status !== 'passed');
+  if (failed.length) fail(`The release check did not pass, so no proposal was made: ${failed.map((c) => `${c.name}: ${c.reason}`).join('; ')}`);
+  const refundTopUp = await refill(config, agent, s, rpc);
   const now = await chainTime(rpc);
   const ix = I.recordProposal({ programId: s.programId, proposer: agent.address, vault: s.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 0,
     inputMint: terms.input_mint, outputMint: terms.output_mint, amount: terms.amount, minOut: terms.minOut, approveBy: BigInt(now + terms.seconds) });
@@ -274,6 +369,8 @@ async function propose(ctx) {
   return {
     signature,
     proposal,
+    refundTopUp,
+    pageAddress: release.manifest.origin,
     // The page needs an RPC in its link. Only a page RPC set for this purpose is ever put there.
     approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq }) : null,
     approveLinkMissing: config.page_rpc ? null : `No page_rpc is set, so no link was made. The owner opens ${release.manifest.origin}/ with ${new URLSearchParams(params)} and an RPC of their choice`,
@@ -344,13 +441,335 @@ async function execute(ctx) {
   return { signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state };
 }
 
-export const TOOLS = { info, prepare, status, 'close-table': closeTableTool, propose, 'trade-status': tradeStatus, execute };
+
+// ---------------------------------------------------------------- the vault finder and the refund key's fees
+
+const now = () => Math.floor(Date.now() / 1000);
+const settingsCode = (s) => `vault-settings-v2.${s.programId}.${V.base64urlEncode(s.bytes)}`;
+
+/** A JSON file in the data folder, or `missing` if there is none. */
+function readJson(file, missing) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return missing; throw e; }
+  try { return JSON.parse(text); } catch { fail(`${path.basename(file)} in the plugin's data folder is not JSON`); }
+}
+
+/** Writes a temporary file, then renames it: a reader sees the old file or the new one, never part of one. */
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(value)}\n`);
+  fs.renameSync(temporary, file);
+}
+
+/** Runs `work` while this process alone holds the data folder's lock; returns `busy` if another run holds it. */
+async function locked(dir, busy, work) {
+  fs.mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, 'vaults.lock');
+  const take = () => fs.writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
+  try {
+    take();
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    let age = 0;
+    try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch { /* removed meanwhile */ }
+    if (age < LOCK_STALE_MS) return busy();
+    fs.rmSync(lock, { force: true });
+    try { take(); } catch { return busy(); }
+  }
+  try {
+    return await work();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+/** The release's default caps and agent fee, which every vault from an invitation must have. */
+function releaseDefaults(manifest) {
+  const d = manifest.defaults;
+  const ok = (v) => Number.isSafeInteger(v) && v >= 0;
+  if (!d || !['agentFee', 'perTradeCap', 'dayCap'].every((k) => ok(d[k]))) fail('The pinned manifest has no release defaults (agentFee, perTradeCap, dayCap)');
+  return { agentFee: BigInt(d.agentFee), perTradeCap: BigInt(d.perTradeCap), dayCap: BigInt(d.dayCap) };
+}
+
+/** The top-up amount: at least the rent-exempt minimum plus 30,000, or a new key could not hold it or would be low at once. */
+function topUpAmount(config, rent) {
+  const lamports = config.refund_topup_lamports === undefined ? DEFAULT_TOPUP : amount(config.refund_topup_lamports, 'refund_topup_lamports');
+  const least = rent + REFILL_SPENDABLE;
+  if (lamports < least) fail(`refund_topup_lamports must be at least ${least} (the rent-exempt minimum, ${rent}, plus ${REFILL_SPENDABLE})`);
+  return lamports;
+}
+
+/** The `wallet_open` instructions (tag 29) to `programId` in a transaction as getTransaction gives it (encoding json). */
+function openingsIn(t, programId) {
+  const message = t?.transaction?.message;
+  if (!Array.isArray(message?.accountKeys) || !Array.isArray(message.instructions)) return [];
+  // v0 transactions load more accounts from tables; legacy and v1 ones have none.
+  const loaded = t.meta?.loadedAddresses ?? {};
+  const keys = [...message.accountKeys, ...(Array.isArray(loaded.writable) ? loaded.writable : []), ...(Array.isArray(loaded.readonly) ? loaded.readonly : [])];
+  return message.instructions.flatMap((ix) => {
+    if (keys[ix?.programIdIndex] !== programId || typeof ix.data !== 'string' || !Array.isArray(ix.accounts)) return [];
+    let data;
+    try { data = V.base58Decode(ix.data); } catch { return []; }
+    return data[0] === V.TAG.walletOpen ? [{ data, accounts: ix.accounts.map((i) => keys[i]) }] : [];
+  });
+}
+
+const sameList = (a, b) => Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+
+/**
+ * One opening in the agent's history. Returns the vault it found, null if
+ * the opening is not from one of this agent's own invitations (or that
+ * invitation is used or has other terms), or 'later' if the kit cannot
+ * confirm the vault yet. An invitation that expired unused still counts: the
+ * owner has already funded that vault (Ruling F).
+ */
+async function consider(open, { signature, dir, manifest, agent, defaults, rpc }) {
+  let s;
+  try {
+    s = readSetup({ programId: manifest.programId, bytes: setupBytesFromOpening(open) });
+  } catch {
+    return null;
+  }
+  const { salt } = I.decodeSetup(s.bytes);
+  const file = path.join(dir, 'invitations', `${Buffer.from(salt).toString('hex')}.json`);
+  const invitation = readJson(file, null);
+  if (!invitation || invitation.used !== false || invitation.agent !== agent.address) return null;
+  const [sleeve] = s.config.sleeves;
+  // A passkey made on another page is not adopted, and its invitation stays unused.
+  if (typeof manifest.origin !== 'string' || !V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(manifest.origin)))) return null;
+  if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
+  if ((sleeve.expandable === true) !== (invitation.mode === 'expandable') || !sameList(sleeve.tokens, invitation.mints)) return null;
+  if (sleeve.perTradeCap !== defaults.perTradeCap || sleeve.dayCap !== defaults.dayCap || s.agentFee !== defaults.agentFee) return null;
+  const checked = await checkVault({ rpc, setup: { network: s.network, programId: s.programId, bytes: s.bytes, openSignature: signature } });
+  if (checked.state === 'waiting') return 'later';
+  if (checked.state !== 'confirmed') return null;
+  const settings = settingsCode(s);
+  // The vault's record first: a run stopped between the two writes finds it again next time.
+  const record = path.join(dir, 'vaults', `${s.vault}.json`);
+  if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null });
+  writeJson(file, { ...invitation, used: true, vault: s.vault });
+  return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator };
+}
+
+const transfer = (from, to, lamports) => ({
+  programAddress: V.SYSTEM_PROGRAM,
+  accounts: [{ address: from, signer: true, writable: true }, { address: to, signer: false, writable: true }],
+  data: V.concat(new Uint8Array([2, 0, 0, 0]), V.u64(lamports)),
+});
+
+/**
+ * Sends `lamports` from the agent key to the vault's refund key, and records
+ * when it finalized. The signed transaction is saved first, and a later run
+ * sends those same bytes again until they finalize or expire, so one top-up
+ * can never land twice.
+ */
+async function topUp(rpc, agent, file, lamports) {
+  try {
+    return await sendTopUp(rpc, agent, file, lamports);
+  } catch (e) {
+    return { sent: false, error: `The top-up was not sent: ${e instanceof ToolError ? e.message : plain(e.message)}` };
+  }
+}
+
+async function sendTopUp(rpc, agent, file, lamports) {
+  const record = readJson(file, null);
+  let pending = record.topUpPending;
+  if (!pending) {
+    const lifetime = await getBlockhash(rpc);
+    const tx = buildTransaction({ payer: agent, instructions: [transfer(agent.address, record.refundKey, lamports)], ...lifetime });
+    pending = { signature: tx.signature, bytes: Buffer.from(tx.bytes).toString('base64'), lastValidBlockHeight: lifetime.lastValidBlockHeight };
+    writeJson(file, { ...record, topUpPending: pending });
+  }
+  let result;
+  try {
+    result = await sendAndFinalize(rpc, { bytes: new Uint8Array(Buffer.from(pending.bytes, 'base64')), signature: pending.signature, lastValidBlockHeight: pending.lastValidBlockHeight });
+  } catch (e) {
+    return { sent: false, error: `The top-up ${pending.signature} may still land; the next check sees: ${plain(e.message)}` };
+  }
+  const { topUpPending, ...rest } = record;
+  if (result.state === 'finalized') {
+    writeJson(file, { ...rest, lastTopUpAt: now() });
+    return { sent: true };
+  }
+  writeJson(file, rest);
+  return { sent: false, error: `The top-up ${result.state}${result.error ? `: ${result.error}` : ''}` };
+}
+
+/** This agent's invitations that no vault has used yet, expired or not. */
+function openInvitations(dir, agent) {
+  const invitations = path.join(dir, 'invitations');
+  return (fs.existsSync(invitations) ? fs.readdirSync(invitations) : [])
+    .filter((n) => /^[0-9a-f]{64}\.json$/.test(n))
+    .map((n) => readJson(path.join(invitations, n), null))
+    .filter((i) => i?.used === false && i.agent === agent.address && Number.isSafeInteger(i.issuedAt));
+}
+
+/**
+ * The agent's finalized signatures, newest first, back to the first one in
+ * `known` or the first older than `since` (no opening from an open
+ * invitation can be older than it was issued), page by page.
+ */
+async function newSignatures(rpc, agent, known, since) {
+  const out = [];
+  let before;
+  for (;;) {
+    const page = await rpc('getSignaturesForAddress', [agent.address, { commitment: 'finalized', limit: HISTORY_PAGE, ...(before ? { before } : {}) }]);
+    if (!Array.isArray(page)) fail('The RPC gave no usable list of the agent\'s transactions');
+    for (const entry of page) {
+      const signature = entry?.signature;
+      if (!isSignature(signature)) continue;
+      if (known.has(signature) || (Number.isSafeInteger(entry.blockTime) && entry.blockTime < since)) return out;
+      out.push(entry);
+    }
+    if (page.length < HISTORY_PAGE) return out;
+    before = page.at(-1)?.signature;
+    if (!isSignature(before)) return out;
+  }
+}
+
+/**
+ * Looks at the agent's own finalized history for vaults opened from its
+ * invitations. Never waits for the owner. Each found vault's refund key gets
+ * `refund_topup_lamports` once; a top-up that did not land is tried again on
+ * the next call. `busy` says what to do when another run holds the lock.
+ */
+async function findPass({ config, releaseDir, env }, busy) {
+  const { manifest } = pinnedRelease(releaseDir);
+  const agent = agentKey(env);
+  const dir = dataDirOf(config);
+  const defaults = releaseDefaults(manifest);
+  const { url, rpc } = rpcOf(config);
+  requireTestNetwork(manifest.network, [url]);
+  const lamports = topUpAmount(config, await getRent(rpc, 0));
+  return locked(dir, busy, async () => {
+    writeJson(path.join(dir, 'finder.json'), { lastRunAt: now() });
+    const seenFile = path.join(dir, 'seen.json');
+    const laterFile = path.join(dir, 'later.json');
+    const seen = readJson(seenFile, []);
+    const later = readJson(laterFile, []);
+    if (!Array.isArray(seen)) fail('seen.json in the plugin\'s data folder is not a list');
+    if (!Array.isArray(later)) fail('later.json in the plugin\'s data folder is not a list');
+    const open = openInvitations(dir, agent);
+    const found = [];
+    const done = [];
+    const again = [];
+    if (open.length) {
+      const known = new Set(seen);
+      const since = Math.min(...open.map((i) => i.issuedAt));
+      const fresh = await newSignatures(rpc, agent, known, since);
+      // Signatures that could not be read before are read again, whatever is newer.
+      const retry = later.filter((x) => isSignature(x) && !fresh.some((e) => e.signature === x)).map((signature) => ({ signature, err: null }));
+      for (const entry of [...fresh, ...retry]) {
+        const { signature } = entry;
+        if (entry.err != null) { done.push(signature); continue; }
+        let t;
+        try {
+          t = await rpc('getTransaction', [signature, { commitment: 'finalized', encoding: 'json', maxSupportedTransactionVersion: 1 }]);
+        } catch {
+          t = null;
+        }
+        let final = Boolean(t);
+        if (t && t.meta?.err == null) {
+          for (const opening of openingsIn(t, manifest.programId)) {
+            const vault = await consider(opening, { signature, dir, manifest, agent, defaults, rpc });
+            if (vault === 'later') final = false;
+            else if (vault) found.push(vault);
+          }
+        }
+        (final ? done : again).push(signature);
+      }
+      // Newest last, so the newest stay when the list is cut.
+      writeJson(seenFile, [...seen, ...done.reverse()].slice(-SEEN_KEPT));
+      writeJson(laterFile, [...new Set(again)].slice(-LATER_KEPT));
+    }
+
+    // Every found vault whose first top-up has not landed: the new ones, and any that failed before.
+    const vaults = path.join(dir, 'vaults');
+    const topUpRetries = [];
+    for (const name of fs.existsSync(vaults) ? fs.readdirSync(vaults).filter((n) => n.endsWith('.json')).sort() : []) {
+      const file = path.join(vaults, name);
+      if (readJson(file, null)?.lastTopUpAt !== null) continue;
+      const vault = name.slice(0, -5);
+      const sent = await topUp(rpc, agent, file, lamports);
+      const entry = { toppedUp: sent.sent, ...(sent.error ? { topUpError: sent.error } : {}) };
+      const isNew = found.find((f) => f.vault === vault);
+      if (isNew) Object.assign(isNew, entry);
+      else topUpRetries.push({ vault, ...entry });
+    }
+    const pendingInvitations = openInvitations(dir, agent).filter((i) => now() <= i.expiresAt).length;
+    return { found, pendingInvitations, topUpRetries };
+  });
+}
+
+const find = (ctx) => findPass(ctx, () => fail('Another vault check is running. Try again in a minute'));
+
+/**
+ * The finder's pass inside the other vault tools, so a vault is found even
+ * after the scheduled job has ended: only while an invitation is open, at
+ * most once a minute, and never failing the tool. Returns null when it did
+ * not run.
+ */
+async function quietFind(ctx) {
+  try {
+    const { config, env } = ctx;
+    if (typeof config.data_dir !== 'string' || !config.data_dir || typeof env[KEY_VARIABLE] !== 'string') return null;
+    const agent = agentKey(env);
+    if (!openInvitations(config.data_dir, agent).length) return null;
+    const last = readJson(path.join(config.data_dir, 'finder.json'), {})?.lastRunAt;
+    if (Number.isSafeInteger(last) && now() - last < FIND_EVERY_SECONDS) return null;
+    return await findPass(ctx, () => null);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Before a proposal: refills the refund key of a vault that `find` matched to
+ * an invitation, when it holds less than its rent-exempt minimum plus 30,000
+ * lamports and its last top-up was over 24 hours ago. Never for any other
+ * vault, and never stops the proposal: a refill that cannot be made is
+ * reported in `error`.
+ */
+async function refill(config, agent, s, rpc) {
+  const none = { sent: false, lamports: '0' };
+  try {
+    if (typeof config.data_dir !== 'string' || !config.data_dir) return none;
+    const file = path.join(config.data_dir, 'vaults', `${s.vault}.json`);
+    const record = readJson(file, null);
+    if (!record || record.refundKey !== s.refundKey || !Number.isSafeInteger(record.lastTopUpAt)) return none;
+    const rent = await getRent(rpc, 0);
+    const lamports = topUpAmount(config, rent);
+    return await locked(config.data_dir, () => none, async () => {
+      const current = readJson(file, null);
+      if (!current || current.refundKey !== s.refundKey || !(Number.isSafeInteger(current.lastTopUpAt) || current.topUpPending)) return none;
+      if (!current.topUpPending) {
+        if (now() - current.lastTopUpAt <= REFILL_SECONDS) return none;
+        const { accounts: [key] } = await getAccounts(rpc, [s.refundKey]);
+        if ((key?.lamports ?? 0n) >= rent + REFILL_SPENDABLE) return none;
+      }
+      const sent = await topUp(rpc, agent, file, lamports);
+      return sent.sent ? { sent: true, lamports: String(lamports) } : { ...none, error: sent.error };
+    });
+  } catch (e) {
+    return { ...none, error: `No refill: ${e instanceof ToolError ? e.message : plain(e?.message ?? String(e))}` };
+  }
+}
+
+export const TOOLS = { info, prepare, invite, find, status, 'close-table': closeTableTool, propose, 'trade-status': tradeStatus, execute };
+
+// The tools that also run the finder's pass (spec: "It also checks whenever a vault tool is called").
+const FINDS_TOO = new Set(['status', 'prepare', 'close-table', 'propose', 'trade-status', 'execute']);
 
 export async function handle(request, env = process.env) {
   const { tool, args = {}, config = {}, releaseDir } = request ?? {};
   if (!Object.hasOwn(TOOLS, tool ?? '')) fail(`Unknown tool ${plain(String(tool))}`);
   if (typeof releaseDir !== 'string') fail('No release directory');
-  return TOOLS[tool]({ args, config, releaseDir, env });
+  const ctx = { args, config, releaseDir, env };
+  const result = await TOOLS[tool](ctx);
+  // After the tool succeeds, so a vault found here is always reported.
+  const finder = FINDS_TOO.has(tool) ? await quietFind(ctx) : null;
+  return finder && result && typeof result === 'object' ? { ...result, finder } : result;
 }
 
 // The fingerprint a manifest file has: checked by pinnedRelease, and used by tests.

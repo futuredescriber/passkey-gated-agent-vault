@@ -67,12 +67,17 @@ export function servePage(port) {
  * nothing in a link can.
  */
 export const PIN_LINE = "export const PINNED_GENESIS = '11111111111111111111111111111111';";
+/** A release pins its page endpoint here; `pins.pageRpc` (a test's choice, null by default) is served in its place. */
+export const PAGE_RPC_LINE = 'export const PAGE_RPC = null;';
+export const pins = { pageRpc: null };
 export function served(file) {
   const bytes = fs.readFileSync(file);
   if (path.basename(file) !== 'config.js') return bytes;
   const s = bytes.toString('utf8');
   assert.equal(s.split(PIN_LINE).length, 2, 'config.js pins the placeholder genesis');
-  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`));
+  assert.equal(s.split(PAGE_RPC_LINE).length, 2, 'config.js has no page endpoint');
+  const rpc = pins.pageRpc === null ? PAGE_RPC_LINE : `export const PAGE_RPC = ${JSON.stringify(pins.pageRpc)};`;
+  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`).replace(PAGE_RPC_LINE, rpc));
 }
 let localGenesis = null;
 
@@ -184,9 +189,9 @@ async function addTab(device) {
 }
 
 /** An owner's phone: a browser context with one tab and one virtual authenticator. */
-export async function newDevice() {
+export async function newDevice({ userAgent } = {}) {
   // Not UTC, so "your time" differs from UTC (run.sh sets TZ for this process too).
-  const context = await browser.newContext({ timezoneId: process.env.TZ });
+  const context = await browser.newContext({ timezoneId: process.env.TZ, userAgent });
   const device = { context, requests: [], csp: [], errors: [] };
   context.on('request', (r) => device.requests.push(r.url()));
   await context.addInitScript(() => {
@@ -234,6 +239,11 @@ export async function waitState(page, states, timeout = 60_000) {
 }
 
 export const textOf = (page, sel) => page.locator(sel).innerText();
+
+/** Unfolds the action screen's Details, as the owner would by tapping it. */
+export async function openDetails(page) {
+  if (!(await page.locator('#details').evaluate((d) => d.open))) await page.click('#details > summary');
+}
 
 /** Opens a link and waits until the page has decided what to show. */
 export async function open(page, url) {
@@ -350,10 +360,11 @@ export async function createLookupTable(addresses) {
  * wrapped-SOL sleeve listing `tokens`, the program's default limits, and the
  * funding wallet (`ctx.creator`) as its sole destination.
  */
-export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n } = {}) {
+export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n, refundKey } = {}) {
   const ctx = await H.newSetup(env, {
     tokens,
     passkey,
+    refundKey,
     agent: await env.keypair(),
     settings: { network: V.addressBytes(localGenesis), ...(sleeves && { sleeves }) },
   });

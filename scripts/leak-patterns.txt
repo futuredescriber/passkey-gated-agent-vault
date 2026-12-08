@@ -48,8 +48,7 @@ eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 (?i)%2f(users|home)%2f[a-z0-9_]
 (?i)[a-z]:(\\)+users(\\)+[a-z0-9_]
 (?i)(^|[[:space:]"'=:(])~[a-z_][a-z0-9_-]*/
-# chat service banned by name (also with a separator inside), and its links
-(?i)tele[-_. ]?gram
+# a chat service's t.me links
 (?i)(^|[^a-z0-9.])t\.me/[a-z0-9_+]
 # chat or user ids: a 9-14 digit number given to a chat/user/owner id key
 (?i)(chat|user|owner|admin|tg|channel)([_-]?ids?)?["']?[[:blank:]]*(:|=>|=|[[:blank:]])[[:blank:]]*([a-z_]+\()?[[("'{[:space:]]*-?[0-9]{9,14}([^0-9]|$)

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https: http://localhost:* http://127.0.0.1:*; img-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Vault approval</title>
 <link rel="stylesheet" href="style.css">
@@ -12,7 +12,8 @@
 </head>
 <body data-state="loading">
 <main>
-<h1>Vault approval</h1>
+<h1 class="brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2v5M2 12h3M19 12h3M12 19v3" stroke="currentColor" stroke-width="2"/></svg><span>agent vault</span> <span class="page">approval</span></h1>
+<div id="address-row" class="address-row" hidden><svg class="icon ok-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg><svg class="icon warn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l9.5 16.5h-19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="address-text"></span><button id="protect-open" class="linkish" type="button">How you're protected</button></div>
 <noscript><p>This page needs JavaScript.</p></noscript>
 <p id="loading" role="status"></p>
 
@@ -20,12 +21,17 @@
   <h2>Stopped</h2>
   <p id="error-text" role="alert"></p>
   <div id="error-said"></div>
+  <details id="error-details" hidden>
+    <summary>Details</summary>
+    <div id="error-endpoint"></div>
+    <div class="about"><h2>About this page</h2><p class="where small"></p></div>
+  </details>
 </section>
 
 <section id="start" hidden>
   <p>Open this page from a link the desk sends. To create a passkey, or to check and turn on a vault, use the <a href="setup/">setup page</a>. If a link opened inside a chat app, open it in Safari or Chrome instead.</p>
   <h2>Open a vault without a link</h2>
-  <p>For when no link is coming, for example to exit after the desk is gone. You will paste a fee key on the next screen.</p>
+  <p>For when no link is coming, for example to exit after the desk is gone. You may need to paste a fee key on the next screen.</p>
   <form id="manual">
     <label for="manual-rpc">Network endpoint (https)</label>
     <input id="manual-rpc" type="url" autocomplete="off" spellcheck="false" required>
@@ -45,34 +51,56 @@
 </section>
 
 <section id="action" hidden>
-  <p id="banner" class="banner"></p>
+  <p id="banner" class="banner" hidden></p>
   <p id="sentence" class="sentence"></p>
   <p id="consequence" class="consequence" hidden></p>
-  <p id="price" hidden></p>
-  <div id="choose" hidden></div>
-  <ol id="config" class="config" hidden></ol>
   <ul id="warnings" class="warnings" hidden></ul>
-  <p class="small">A <span class="label">dotted underline</span> marks a name from this page's own list or a value read from Solana: it is not part of what you sign. Addresses and amounts without it are.</p>
-  <h2>Read from Solana now (not part of what you sign)</h2>
-  <ul id="facts" class="facts"></ul>
-  <details>
-    <summary>Also part of what you sign</summary>
-    <dl id="signed"></dl>
-  </details>
-  <h2>Fee</h2>
-  <div id="fee"></div>
+  <div id="choose" hidden></div>
   <div id="step2" hidden>
     <label for="confirm">This is not a trade approval. To continue, type <strong id="word"></strong> below.</label>
     <input id="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false">
   </div>
-  <button id="go" type="button" disabled>Approve with passkey</button>
+  <div id="fee-why" hidden><p id="fee-line" hidden></p><a id="fee-browser" class="button" hidden></a></div>
+  <button id="go" type="button" disabled>Approve with Face ID</button>
   <p id="status" role="status"></p>
   <div id="after"></div>
+  <details id="details">
+    <summary>Details</summary>
+    <p id="outcome" hidden></p>
+    <p id="full" hidden></p>
+    <p id="price" hidden></p>
+    <ol id="config" class="config" hidden></ol>
+    <p class="small">A <span class="label">dotted underline</span> marks a name from this page's own list or a value read from Solana: it is not part of what you sign. Addresses and amounts without it are.</p>
+    <h2>Read from Solana now (not part of what you sign)</h2>
+    <ul id="facts" class="facts"></ul>
+    <h2>Also part of what you sign</h2>
+    <dl id="signed"></dl>
+    <h2>Fee</h2>
+    <div id="fee"></div>
+    <div class="about"><h2>About this page</h2><p class="where small"></p></div>
+  </details>
 </section>
 
 <section id="overview" hidden></section>
 
-<p id="where" class="small"></p>
+<section id="protect" hidden>
+  <h2>How you're protected</h2>
+  <ol class="protect">
+    <li>Your passkey only works on this exact address. Your phone won't offer it on any other site, and your vault refuses approvals from any other page address.</li>
+    <li class="checks">Your agent checks this page's files before it sends you a link.</li>
+    <li>Your one check: the address bar should show <strong class="host"></strong>, the same address your agent sent in the chat. A fake page can copy the address row, but it can't use your passkey.</li>
+  </ol>
+  <button id="protect-back" class="quiet" type="button">Back</button>
+</section>
+<section id="inapp" hidden>
+  <h2>Open in your browser</h2>
+  <p id="inapp-why"></p>
+  <a id="inapp-go" class="button">Open in browser</a>
+  <button id="inapp-copy" class="quiet" type="button">Copy link</button>
+  <p id="inapp-copied" class="small" role="status"></p>
+  <p id="inapp-hint" class="small"></p>
+  <p id="inapp-note" class="small"></p>
+</section>
 </main>
 </body>
 </html>

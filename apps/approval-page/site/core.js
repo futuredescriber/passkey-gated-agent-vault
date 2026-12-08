@@ -13,12 +13,12 @@ export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.
 
 /** The approval page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
-  approve: [['rpc', 'vault', 'seq'], ['fee']],
-  withdraw: [['rpc', 'vault', 'mint', 'amount', 'to'], ['fee']],
-  exit: [['rpc', 'vault'], ['fee', 'to']],
-  addtoken: [['rpc', 'vault', 'mint'], ['fee']],
-  lockdown: [['rpc', 'vault'], ['fee']],
-  overview: [['rpc', 'vault'], ['fee']],
+  approve: [['vault', 'seq'], ['rpc', 'fee']],
+  withdraw: [['vault', 'mint', 'amount', 'to'], ['rpc', 'fee']],
+  exit: [['vault'], ['rpc', 'fee', 'to']],
+  addtoken: [['vault', 'mint'], ['rpc', 'fee']],
+  lockdown: [['vault'], ['rpc', 'fee']],
+  overview: [['vault'], ['rpc', 'fee']],
 };
 
 /** Links this page had for the older vault type: settings changes and recovery actions. They are refused (text.js `OLDER_VAULT`). */
@@ -125,7 +125,7 @@ export function describeExit(kind, payload) {
     return action(
       M.exit, 'EXIT: PERMANENT', 'EXIT',
       [`Start an exit: stop this vault for good and let anyone send everything it holds to wallet ${to}.`],
-      ['Exit is permanent: the vault can never trade again. You would create a new vault. If an exit were already in effect, the program would refuse this.'],
+      ['Exit is permanent: the vault can never trade again.'],
     );
   }
   // Kept on purpose: the program still takes message kind 10, though the pages refuse an exiting vault as closed.
@@ -153,6 +153,6 @@ export function describeLockDown(payload) {
   return action(
     M.lockDown, 'LOCK DOWN: PERMANENT', 'LOCK',
     ['Lock down this vault: cancel the pending proposal, and refuse new ones.'],
-    ['Lock down is permanent: only withdraw and exit keep working. To trade again you would exit and create a new vault.'],
+    ['Lock down is permanent: only withdraw and exit keep working.'],
   );
 }

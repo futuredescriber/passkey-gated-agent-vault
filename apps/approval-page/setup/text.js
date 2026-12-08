@@ -219,19 +219,90 @@ export function networkParts(network) {
 }
 
 /** Everything an opened vault pays goes to its funding wallet, even if that is not the owner's. */
-export const NOT_YOURS = 'If that is not your funding wallet, stop. Take nothing out, and do not send more: everything the vault pays goes to that wallet.';
+export const NOT_YOURS = 'If that is not your funding wallet, stop: take nothing out and send nothing more, since everything the vault pays goes there.';
 
-export const SOURCE_LIMITS = 'This wallet is the only place the vault can send money, apart from trades you approve. This can never change. If you lose access to this wallet, you can lose the money. Approved trades can also lose money.';
+export const SOURCE_LIMITS = 'This wallet is the only place the vault can pay, apart from trades you approve, and that never changes. If you lose access to it, you can lose the money. Approved trades can also lose money.';
 
 /** What the owner does next, once an opened vault is on. */
 export const SEE_REFUND_KEY = 'To see your refund key, run "agent-vault refund-key" on your computer. Keep the key off the agent\'s computer, and never paste it on any page. If the source wallet is not yours, never use the key.';
 
 /** For an opened vault that its passkey, refund key or source wallet has closed. */
 export const vaultClosed = (wallet) =>
-  `This vault is closed for good. Everything left in it can go only to its source wallet: ${wallet}. ${NOT_YOURS} Anyone can run the steps that move what is left, and they can pay only that address. If it is your wallet, your command for that is "agent-vault close", which needs the refund key.`;
+  `This vault is closed for good. What is left can go only to its source wallet, ${wallet}. ${NOT_YOURS} Anyone can run the steps that move it, and they can pay only that address; so can "agent-vault close", which needs the refund key.`;
 
 export const REFUND_KEY = 'It can close this vault at once and send everything to the source wallet. It can do nothing else.';
 
 /** The same, for a wallet-opened vault. Its `recovery` is the refund key. */
 export const openedRecoveryPowers = (v) =>
   `${REFUND_KEY}${v.exiting ? ' This vault is already closed.' : ''}`;
+
+// ---------------------------------------------------------------- the approval page's one sentence
+
+/** A token in the one sentence: its name from this page's list (a label), else its shortened address. */
+const tokenName = (mint) => (TOKENS[mint] ? [label(TOKENS[mint].symbol)] : [`token ${shortAddress(mint)}`]);
+
+/**
+ * A trade approval in one sentence: `<Buy|Sell> <token> with <amount>? You get at least <min>.`
+ * The token is named once; the sleeve's reserve carries its unit. `p` is a decoded proposal.
+ * Null when neither side is `reserveMint` (the page then shows the full sentence).
+ */
+export function tradeLine(p, reserveMint) {
+  if (p.inputMint === reserveMint) {
+    return ['Buy ', ...tokenName(p.outputMint), ' with ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), `? You get at least ${formatAmount(p.minOut, p.outputDecimals)}.`];
+  }
+  if (p.outputMint === reserveMint) {
+    return ['Sell ', ...tokenName(p.inputMint), ` with ${formatAmount(p.amount, p.inputDecimals)}? You get at least `, ...amountParts(p.minOut, p.outputDecimals, p.outputMint), '.'];
+  }
+  return null;
+}
+
+export const APPROVE_BUTTON = 'Approve with Face ID';
+
+/** The fee key, in one sentence where the owner must do something. */
+export const FEE_LINE = Object.freeze({
+  none: "This browser doesn't have this vault's key. Open the link in the browser you set the vault up in.",
+  low: 'The refund key this phone keeps holds too little SOL to pay the network fee. Paste a fee key under Details.',
+  lowLink: 'The refund key this phone keeps holds too little SOL to pay the network fee, so the fee key in the link pays.',
+});
+
+// ---------------------------------------------------------------- the setup page's phone flow (#do=open)
+
+/** An address shortened for a sentence: its first and last four characters. Details show it in full. */
+export const shortAddress = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+/** One sentence and one button per step; everything else is under Details. `amount` is in SOL, without the unit. */
+export const OPEN = Object.freeze({
+  passkey: (agent, amount) => `Open a vault for agent ${shortAddress(agent)} with ${amount} SOL`,
+  passkeyButton: 'Create passkey',
+  connect: 'Passkey ready. Now connect the wallet that pays.',
+  connectButton: 'Connect Phantom',
+  connectWalletButton: 'Connect wallet',
+  sign: (wallet) => `Wallet ${shortAddress(wallet)}. Sign to open the vault.`,
+  signButton: 'Confirm with Face ID',
+  phantom: 'Approve the transaction in Phantom.',
+  phantomButton: 'Open Phantom',
+  wallet: 'Approve the transaction in your wallet.',
+  phantomChanged: 'Phantom changed the transaction, so nothing was sent.',
+  walletChanged: 'The wallet changed the transaction, so nothing was sent.',
+  walletRefused: 'The wallet did not sign, so nothing was sent.',
+  walletNotConnected: 'The wallet did not connect.',
+  flowGone: "This setup was started over, so nothing was sent. Open the agent's link again.",
+  startedOver: "Started over. Open the agent's link again.",
+  walletGone: 'The wallet is not in this browser any more. Connect the wallet that pays.',
+  done: 'Vault open. You can go back to the chat.',
+  doneNoKey: 'Vault open, but this browser no longer has its refund key. You can go back to the chat.',
+  elsewhere: 'This vault is being opened in another tab, so this setup cannot be started over. You can close this tab.',
+  otherTab: 'You can close the other tab.',
+  already: 'This vault is already open.',
+  noFlow: "Open the agent's link again in the browser you started in.",
+  short: (amount) => `Your wallet needs ${amount} SOL more.`,
+  checkAgain: 'Check again',
+  sending: 'Opening the vault…',
+  expired: 'The Face ID proof expired while you were in Phantom, so nothing was sent. Confirm again.',
+  walletExpired: 'The Face ID proof expired before the wallet signed, so nothing was sent. Confirm again.',
+  notRefundKey: "This is not this vault's refund key.",
+  restored: 'Refund key restored.',
+  restoredSame: 'This refund key is already kept in this browser.',
+  restoreTaken: 'A different refund key is already kept for this vault in this browser, so it was not replaced.',
+  restoreNoEndpoint: 'This page has no network endpoint. Type one in the box above.',
+});

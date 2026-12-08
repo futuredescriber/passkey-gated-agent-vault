@@ -1,7 +1,8 @@
 # agent-vault (Hermes plugin)
 
-Tools that let a Hermes agent work with a passkey-gated agent vault: prepare
-a setup invitation, read back the opened vault, close the setup's address
+Tools that let a Hermes agent work with a passkey-gated agent vault: make the
+owner's phone setup link, find the vault the owner opened from it and fund
+its refund key's approval fees, prepare a setup invitation, read back the opened vault, close the setup's address
 lookup table, propose trades, and carry out the trades the owner approved.
 This folder is the first trading-agent adapter of the
 [passkey-gated agent vault](../../../README.md) and lives in the same
@@ -16,8 +17,10 @@ listed in the Hermes catalog.
 
 | The agent (this plugin, with the agent key) | Only the owner |
 |---|---|
+| Make the owner's setup link (a recorded, 24-hour invitation) | Open the link on the phone, make the passkey, and sign the opening with their wallet |
 | Show its public key for the owner's kit | Make the passkey and the settings (the kit's `setup`, which keeps the vault's refund key on the owner's computer) |
 | Check the pinned release and create the setup's lookup table (paying its rent) | Check the exact opening transaction with their own kit, sign the passkey proof, and sign and fund the opening with their wallet |
+| Find the vault opened from its link, and pay its refund key's approval fees (a small, fixed amount) | |
 | Read back the vault | Approve each trade with their passkey on the approval page |
 | Record a trade proposal | Withdraw, close the vault, lock it down, add a token |
 | Carry out an approved trade, within its window, through a route it is given | |
@@ -47,6 +50,7 @@ plugin's settings (`plugins.entries.agent-vault.settings` in the profile's
 | `AGENT_VAULT_AGENT_KEY` | secret (`requires_env`) | The agent's key: a JSON list of 64 numbers (Solana's key file format). Hermes stores it in the profile's `.env`; the plugin reads it only through `agent.secret_scope.get_secret`, never from a key file |
 | `rpc` | required | An `https://` devnet RPC, or a local validator at `http://127.0.0.1` |
 | `page_rpc` | optional | An RPC URL that may appear in the owner's approval links. Without it, `agent_vault_propose_trade` gives the link's parts but no link |
+| `refund_topup_lamports` | optional, default 5000000 | How much the agent sends to a vault's refund key for approval fees (0.005 SOL): once when `agent_vault_find_vault` matches the vault to an invitation, and as a refill in `agent_vault_propose_trade` |
 | `ic_url`, `ic_root_key` | optional | Where the page canister is read (default `https://icp-api.io`), and a local replica's root key (local-validator releases only) |
 
 The canister checks need `@noble/curves` 2.4.0: run `npm ci` once in
@@ -83,6 +87,65 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
 - **`agent_vault_info`**: the agent's public key, the pinned release (fingerprint,
   program, network, page origin), the page where the owner makes a passkey
   (`/setup/#do=enrol`), and the kit `setup` command for the owner. No network.
+- **`agent_vault_invite`** (`amount_sol`, `starter_mints`, `token_list`): makes
+  the one link the owner opens on their phone. `amount_sol` is a decimal
+  string of SOL (like `"0.1"`, converted exactly to lamports, at least the
+  vault's minimum opening amount); `starter_mints` are at most 8 distinct
+  addresses, never wrapped SOL (a fixed list needs at least one);
+  `token_list` is `fixed` or `expandable` (the link's `mode`). It runs the
+  same release check as `prepare`; if any check fails there is no link and no
+  file. Otherwise it writes `invitations/<id>.json` (agent, mints, mode,
+  amount in lamports, issue and expiry times 24 hours apart, `used: false`;
+  public values only) and returns the link
+  (`<origin>/setup/#do=open&agent=...&salt=...&amount=...&mints=...&mode=...`),
+  the invitation (`id`, `expiresAt`) and a `followUp`. The id is the setup's
+  32-byte salt. The link carries no RPC and no caps. Returns at once.
+
+  **After sending a setup link,** schedule the finder once, as `followUp`
+  says: a Hermes cron job (the `cronjob` tool; from a shell,
+  `hermes cron create 'every 1m' --repeat 30 PROMPT`) that calls
+  `agent_vault_find_vault` every 60 seconds for 30 minutes and tells the owner
+  `Your vault is open.` when it finds one, then stops. The finder only
+  checks and never waits, so it may run unattended. **While
+  `pendingInvitations` is above 0, call `agent_vault_find_vault` before
+  answering the owner.** If the job has ended, that call, or the pass the
+  other vault tools run, still finds the vault.
+- **`agent_vault_find_vault`** (no arguments): while an invitation is unused,
+  reads the agent's own finalized signatures (`getSignaturesForAddress`, 50
+  per request, paging back with `before`) until it reaches one in
+  `seen.json` or one older than the oldest unused invitation, and each new
+  transaction (`getTransaction`, legacy, v0 or v1). A transaction it could
+  not read, or a vault the kit cannot confirm yet, goes into `later.json`
+  and is read again on the next call. For each `wallet_open` (tag 29) to the
+  pinned program it rebuilds the setup and accepts the vault only if its
+  salt is one of this agent's unused invitations (also one that expired
+  before the owner opened the link: the owner has funded that vault, so it
+  is adopted like any other), it names this agent, its mints and mode are the invitation's, its caps and
+  agent fee are the release defaults (`defaults` in the pinned manifest), its
+  first passkey was made at the pinned release's page origin (a vault made on
+  another page is skipped and its invitation stays unused), and
+  the kit's `checkVault` says `confirmed`. Anyone can open a vault that names
+  the agent's key; any other vault gets nothing. `vaults/<vault>.json`
+  records the found vault's settings code, opening signature, refund key and
+  last top-up time, then its invitation is marked used (with the vault), and the agent key
+  sends `refund_topup_lamports` to the refund key once. Returns
+  `{found: [{vault, settings, openSignature, sourceWallet, toppedUp}],
+  pendingInvitations, topUpRetries}` (`pendingInvitations` counts the unused,
+  unexpired ones); `settings` and `openSignature` are what
+  the trade tools take. A top-up that did not land is reported
+  (`topUpError`) and tried again on the next call (`topUpRetries`): the signed
+  transaction is saved first and sent again unchanged until it finalizes or
+  expires, so it lands at most once. Only one run at a time works on the
+  data folder (`vaults.lock`). `refund_topup_lamports` below the rent-exempt
+  minimum for 0 bytes plus 30,000 lamports is refused.
+
+  **The other vault tools look too.** `agent_vault_status` (when the agent
+  key is set), `agent_vault_prepare_invitation`, `agent_vault_close_table`,
+  `agent_vault_propose_trade`, `agent_vault_trade_status` and
+  `agent_vault_execute_trade` run the same pass after they succeed, while an
+  invitation is unused and at most once a minute (`finder.json` keeps the
+  time of the last pass). Its result is in their `finder` field. A held lock
+  or a failed read skips the pass and never fails the tool.
 - **`agent_vault_prepare_invitation`** (`settings`, optional `lookup_table`):
   1. reads the settings code the owner's kit printed, and refuses it unless it
      names this agent, the release's program and network, and a passkey made
@@ -95,7 +158,7 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   3. creates and fills the setup's lookup table (the kit's `prepare-table`),
      paid by the agent key, and waits for it to finalize;
   4. returns the invitation (`{release, settings, lookupTable}`), the owner's
-     link (`<origin>/setup/#do=wallet-open&setup=...`) and the owner's next
+     link (`<origin>/setup/#do=wallet-open&setup=...`, where `setup` is only the settings code's base64url part) and the owner's next
      steps, including their own `check-opening`.
 
   It returns at once and never waits for the owner. The agent's check cannot
@@ -112,9 +175,19 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   cooldown, returning its rent to the agent key. Call again until `closed`.
 - **`agent_vault_propose_trade`** (`settings`, `open_signature`, `input_mint`,
   `output_mint`, `amount`, `min_out`, optional `approve_within_seconds`, 60 to
-  1,800, default 600): checks the vault is confirmed and not closing, then
-  records the proposal (`record_proposal`). Returns its sequence number and,
-  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`).
+  1,800, default 600): checks the vault is confirmed and not closing, runs
+  the same release check as `agent_vault_invite` (any failed check makes no
+  proposal and sends nothing; it adds the page fetches, up to 20 seconds each,
+  to every proposal), then records the proposal (`record_proposal`). Returns its sequence number and,
+  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`), and
+  `pageAddress`, the page's origin, which the agent says to the owner.
+  First, for a vault that `agent_vault_find_vault` matched to an invitation
+  (one with a `vaults/<vault>.json` record) and only then, it refills the
+  refund key with `refund_topup_lamports` when the key holds under its
+  rent-exempt minimum (for 0 bytes) plus 30,000 lamports, and the last top-up
+  was over 24 hours ago. `refundTopUp`
+  (`{sent, lamports}`) says whether it sent, and how much; a failed refill is
+  reported there and does not stop the proposal.
 - **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
   `wait_seconds`): the current proposal: `none`, `pending` (with its
   approve-by time), or `approved` (with its execute-by time).
@@ -138,15 +211,18 @@ cannot tell).
 ## Disclosures
 
 - **Solana RPC** (the `rpc` setting): every tool but `agent_vault_info`.
-  Reads: `getGenesisHash`, `getMultipleAccounts`, `getSignaturesForAddress`,
+  Reads (`agent_vault_invite` makes only the release check's reads: the genesis hash and the program accounts;
+  `agent_vault_find_vault` reads the agent's own address history and its transactions): `getGenesisHash`, `getMultipleAccounts`, `getSignaturesForAddress`,
   `getTransaction`, `getSignatureStatuses`, `getEpochInfo`, `getSlot`,
   `getLatestBlockhash`, `getMinimumBalanceForRentExemption`,
   `getTokenAccountsByOwner`, `getFeeForMessage`. Sends (`sendTransaction`),
   signed by the agent key: the lookup table's create, extend, deactivate and
-  close; `record_proposal`; token account creation; the swap transaction.
-- **The release's page origin** (`agent_vault_prepare_invitation` only):
+  close; `record_proposal`; token account creation; the swap transaction;
+  System Program transfers of `refund_topup_lamports` to a found vault's
+  refund key (once per matched invitation, then at most one refill a day).
+- **The release's page origin** (`agent_vault_invite`, `agent_vault_prepare_invitation` and `agent_vault_propose_trade`):
   `GET` of every page file in the manifest and of `/` and `/setup/`.
-- **Internet Computer** (`agent_vault_prepare_invitation` only, when the
+- **Internet Computer** (`agent_vault_invite`, `agent_vault_prepare_invitation` and `agent_vault_propose_trade`, when the
   pinned manifest names a page canister): one `read_state` request, three
   `list_permitted` update calls and one `certified_tree` query, anonymous, to
   `ic_url` (default `https://icp-api.io`); only certificate-checked answers are
@@ -155,7 +231,13 @@ cannot tell).
   with an environment holding only `PATH` and, for tools that sign or check
   the agent, `AGENT_VAULT_AGENT_KEY`. It is stopped after 300 seconds.
 - **Stored data:** Hermes stores the agent key in the profile's `.env`. The
-  plugin writes only lookup-table progress files (setup hash, table address,
+  plugin writes `invitations/<id>.json` (public values: agent address, mints,
+  mode, amount, times, used flag) in its Hermes data directory, one per setup
+  link, kept after they expire (marked used, with the vault, once found);
+  `vaults/<vault>.json` (the vault's settings code, opening signature, refund
+  key, last top-up time and, while one is in flight, the signed top-up
+  transaction); `seen.json` (signatures the finder has read); `later.json`
+  (signatures to read again); `finder.json` (when the finder last ran); and lookup-table progress files (setup hash, table address,
   transaction signature; no keys) in its Hermes data directory, under
   `tables/`, so a retried `prepare` resumes safely; closing a table removes
   its files. No telemetry.
@@ -184,7 +266,7 @@ In the repository (not part of the plugin folder):
 python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'
 node --test integrations/hermes/test/*.test.mjs
 node integrations/hermes/scripts/verifier.mjs check
-integrations/hermes/test/e2e/run.sh   # local validator, about 5 minutes; needs the Solana tools, Rust and npm ci in programs/vault/test
+AGAVE_BIN=DIR integrations/hermes/test/e2e/run.sh   # local validator, about 5 minutes; Agave 4.5+ (v1 transactions), Rust and npm ci in programs/vault/test
 HERMES_HOME="$(mktemp -d)" hermes plugins validate integrations/hermes/agent-vault
 ```
 

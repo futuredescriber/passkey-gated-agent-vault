@@ -125,11 +125,13 @@ test('tools/pin.mjs pins the program and network together, and refuses missing, 
 
 test('only page files are shipped; the approval page holds no setup code', () => {
   for (const [page, dir] of Object.entries(PAGES)) {
-    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^kit\/[a-z-]+\.js$/, `${page}: ${f}`);
+    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^vendor\/(nacl-fast\.min\.js|VENDOR\.json)$|^kit\/[a-z0-9-]+\.js$/, `${page}: ${f}`);
   }
   assert.ok(!siteFiles(PAGES.site).some((f) => f.startsWith('kit/')));
   const app = siteFiles(PAGES.site).filter((f) => !f.startsWith('vault-client/')).map((f) => read(PAGES.site, f)).join('\n');
   assert.doesNotMatch(app, /credentials\.create|createVault\(|enrolmentCode|activate\(|confirmCreator\(/);
+  // Only the setup start screen offers the restore screen (the owner's decision): the approval page never links to it.
+  assert.doesNotMatch(app, /do=restore|Restore a refund key/);
 });
 
 test('pages don\'t use removed actions', () => {
@@ -150,20 +152,50 @@ test('pages don\'t use removed actions', () => {
   assert.doesNotMatch('the pending proposal', removed);
 });
 
-test('pages never ask for the refund key: only known fields, no wallet connection, and nothing that signs with it', () => {
-  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
+test('known fields only; the refund key is pasted only into the restore box, and nothing signs with it', () => {
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'rpc-own', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-rpc', 'restore-key', 'restore-rpc', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
   for (const [page, dir] of Object.entries(PAGES)) {
-    const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.endsWith('.css'));
+    const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.startsWith('vendor/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');
     const html = [...code.matchAll(/<(?:input|textarea|select)\b[^>]*\bid="([^"]+)"/g)];
     const made = [...code.matchAll(/el\('(?:input|textarea|select)', \{[^}]*\bid: ['`]([a-z-]+)/g)];
     assert.equal(html.length + made.length, [...code.matchAll(/<(?:input|textarea|select)\b|el\('(?:input|textarea|select)'/g)].length, 'every field has an id');
     assert.deepEqual([...html, ...made].map((m) => m[1]).sort(), fields[page], page);
     assert.doesNotMatch(code, /contenteditable|type: 'file'|type="file"|prompt\(/i, page);
-    assert.doesNotMatch(code, /window\.solana|phantom|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
     assert.doesNotMatch(code, /closeToSource\(|refundKeyFile|refund-keys/, page);
     assert.ok(!own.some((f) => /kit\/(keys|close|store)\.js/.test(f)), page);
   }
+  // The restore box only keeps the key: it is read where it is typed, and handed to the refund-key store.
+  const open = read(PAGES.setup, 'open.js');
+  assert.deepEqual([...open.matchAll(/\$\('restore-key'\)\.value/g)].length, 2, 'read once, cleared once');
+});
+
+test('wallets: the Phantom app through its deeplinks (setup/phantom.js), or a Wallet Standard extension (setup/extension.js) only to connect and sign; no injected provider anywhere', () => {
+  const standard = (page, f) => page === 'setup' && f === 'extension.js';
+  for (const [page, dir] of Object.entries(PAGES)) {
+    for (const f of siteFiles(dir)) {
+      const s = read(dir, f);
+      // No injected provider, adapter or wallet-side send, in any file.
+      assert.doesNotMatch(s, /window\.(solana|phantom|backpack|solflare)|\.(solana|phantom)\.(connect|request|signTransaction)|wallet-adapter|walletconnect|signAndSend|signMessage|registerWallet|getWallets/i, `${page}/${f}`);
+      // Wallet Standard only in setup/extension.js.
+      if (!standard(page, f)) assert.doesNotMatch(s, /wallet-standard|standard:|solana:sign/i, `${page}/${f}`);
+      // Only phantom.js knows Phantom's address.
+      if (!(page === 'setup' && f === 'phantom.js')) assert.doesNotMatch(s, /phantom\.app|PHANTOM_BASE/, `${page}/${f}`);
+    }
+  }
+  assert.match(read(PAGES.setup, 'phantom.js'), /^export const PHANTOM_BASE = 'https:\/\/phantom\.app\/ul\/v1';$/m);
+  // extension.js: the two discovery events, connect and signTransaction, and nothing else of a wallet's.
+  const ext = read(PAGES.setup, 'extension.js');
+  assert.deepEqual([...new Set(ext.match(/'(?:wallet-standard|standard|solana):[a-zA-Z-]+'/g))].sort(),
+    ["'solana:devnet'", "'solana:localnet'", "'solana:signTransaction'", "'standard:connect'", "'wallet-standard:app-ready'", "'wallet-standard:register-wallet'"]);
+  // Never mainnet (or testnet): the extension is offered only on devnet or a local network.
+  assert.doesNotMatch(ext, /solana:(mainnet|testnet)/);
+  assert.doesNotMatch(ext, /localStorage|fetch\(|\bimport\b/);
+  // open.js words the refusal of a changed transaction for an extension by matching opening-rules.js's sentence.
+  assert.match(read(PAGES.setup, 'kit/opening-rules.js'), /^const CHANGED = 'Phantom changed the transaction, so nothing was sent\.';$/m);
+  assert.match(read(PAGES.setup, 'text.js'), /^  phantomChanged: 'Phantom changed the transaction, so nothing was sent\.',$/m);
+  // Only open.js uses it.
+  for (const f of siteFiles(PAGES.setup).filter((x) => x !== 'open.js')) assert.doesNotMatch(read(PAGES.setup, f), /extension\.js/, f);
 });
 
 test('the Content-Security-Policy: no inline script, no eval, nothing but the RPC endpoint', () => {
@@ -179,21 +211,31 @@ test('the Content-Security-Policy: no inline script, no eval, nothing but the RP
     assert.equal(directives['trusted-types'], "'none'");
     assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<link'));
     assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<script'));
-    assert.deepEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), [`<script type="module" src="${page === 'site' ? 'app' : 'setup'}.js">`]);
+    // The setup page also loads the vendored tweetnacl (pinned by VENDOR.json), as a script of its own address.
+    assert.deepEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), [...(page === 'setup' ? ['<script src="vendor/nacl-fast.min.js">'] : []), `<script type="module" src="${page === 'site' ? 'app' : 'setup'}.js">`]);
     assert.doesNotMatch(html, /<style|style="| on[a-z]+=/i);
     assert.match(html, /<meta name="referrer" content="no-referrer">/);
   }
 });
 
-test('no URL outside the page except the connect-src placeholders; no storage, cookies, eval or HTML sinks', () => {
+test('no URL outside the page except the connect-src placeholders and Phantom; no cookies, eval or HTML sinks; storage only in the phone flow', () => {
   for (const [page, dir] of Object.entries(PAGES)) {
     for (const f of siteFiles(dir)) {
       const s = read(dir, f);
       const urls = [...s.matchAll(/(?:https?|wss?):\/\/[^\s'"`<>);,]+/g)].map((m) => m[0]);
-      for (const u of urls) assert.ok(['http://localhost:*', 'http://127.0.0.1:*', 'https://host[:port]', 'http://localhost[:port]'].includes(u), `${page}/${f}: ${u}`);
-      assert.doesNotMatch(s, /localStorage|sessionStorage|indexedDB|document\.cookie|\beval\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write|import\(|@import|url\(/, `${page}/${f}`);
+      for (const u of urls) assert.ok(['http://localhost:*', 'http://127.0.0.1:*', 'https://host[:port]', 'http://localhost[:port]', 'https://phantom.app/ul/v1'].includes(u), `${page}/${f}: ${u}`);
+      assert.doesNotMatch(s, /sessionStorage|indexedDB|document\.cookie|\beval\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write|import\(|@import|url\(/, `${page}/${f}`);
+      // The phone flow keeps its state, the Phantom session and the refund key in the page's storage; the stores are handed it.
+      // The approval page only reads the refund key back, to pay the network fee, and keeps the owner's own endpoint.
+      if (!(page === 'setup' && f === 'open.js') && !(page === 'site' && f === 'app.js')) assert.doesNotMatch(s, /localStorage/, `${page}/${f}`);
     }
   }
+  assert.deepEqual(read(PAGES.site, 'app.js').match(/.*localStorage.*/g).map((l) => l.trim()), [
+    'const key = loadRefundKey(localStorage, vault);',
+    'const url = localStorage.getItem(OWN_RPC);',
+    'if (url) localStorage.setItem(OWN_RPC, url);',
+    'else localStorage.removeItem(OWN_RPC);',
+  ]);
 });
 
 test('hidden things stay hidden: the display rules for buttons and choices would otherwise show them', () => {
@@ -235,4 +277,14 @@ test('tools/links.mjs builds an approval link the page accepts', async () => {
   assert.equal(u.origin, 'https://pages.example');
   const l = parseLink(u.search, u.hash, ACTIONS);
   assert.deepEqual([l.action, l.rpc, l.vault, l.seq], ['approve', 'https://rpc.example', vault, 3n]);
+});
+
+test('the extension path is offered only on devnet or a local network, never mainnet', async () => {
+  const { chainOf } = await import('../../setup/extension.js');
+  const { NETWORKS } = await import('../../setup/config.js');
+  const byName = Object.fromEntries(Object.entries(NETWORKS).map(([g, n]) => [n, g]));
+  assert.equal(chainOf(byName['Solana mainnet']), null);
+  assert.equal(chainOf(byName['Solana testnet']), null);
+  assert.equal(chainOf(byName['Solana devnet']), 'solana:devnet');
+  assert.equal(chainOf(V.toAddress(V.sha256(V.utf8('a local validator')))), 'solana:localnet');
 });
