@@ -180,6 +180,15 @@ class Tools(unittest.TestCase):
         self.assertEqual(sent["request"]["config"]["data_dir"], "/data")
         self.assertEqual(sent["env"]["AGENT_VAULT_AGENT_KEY"], "[key text]")
 
+    def test_the_page_address_passes_through_and_the_agent_is_told_to_say_it(self):
+        bridge = Bridge({"ok": True, "result": {"link": "https://x/setup/#do=open", "pageAddress": "https://x"}})
+        vault_tools, restore = make(bridge)
+        self.addCleanup(restore)
+        args = {"amount_sol": "0.1", "starter_mints": [], "token_list": "expandable"}
+        self.assertEqual(call(vault_tools, "agent_vault_invite", args)["result"]["pageAddress"], "https://x")
+        for name in ("agent_vault_invite", "agent_vault_propose_trade"):
+            self.assertIn("address bar", tools.TOOLS[name][2]["description"])
+
     def test_find_vault_runs_the_bridge_with_the_key_and_the_data_folder(self):
         bridge = Bridge({"ok": True, "result": {"found": [], "pendingInvitations": 1, "topUpRetries": []}})
         vault_tools, restore = make(bridge, unattended=True)

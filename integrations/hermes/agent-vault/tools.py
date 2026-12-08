@@ -98,7 +98,8 @@ TOOLS = {
             "pinned release first (no link if any check fails), records the invitation (its id becomes the "
             "setup's salt, valid 24 hours), and returns the link and a followUp: schedule agent_vault_find_vault "
             "as the result says, so the owner hears when the vault is open. Returns at once; it does not wait "
-            "for the owner. The link carries no RPC and no caps.",
+            "for the owner. The link carries no RPC and no caps. Tell the owner in the chat that the link opens "
+            "at the result's pageAddress and that the browser's address bar should show the same.",
             {
                 "amount_sol": {"type": "string", "description": 'SOL the owner puts in, as a decimal string like "0.1" (at least 0.06).'},
                 "starter_mints": {
@@ -169,7 +170,10 @@ TOOLS = {
             "owner must approve it with a passkey on the approval page before it can be carried out. "
             "Amounts are in the mints' base units. For a vault found by agent_vault_find_vault, it first "
             "refills the refund key when it holds under its rent-exempt minimum plus 30,000 lamports, at most "
-            "once a day; a refill that cannot be made is reported and never stops the proposal.",
+            "once a day; a refill that cannot be made is reported and never stops the proposal. It checks the "
+            "release's page first and makes no proposal if that fails. When you send the owner the approval link, "
+            "tell them in the chat that it opens at the result's pageAddress and that the browser's address bar "
+            "should show the same.",
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,

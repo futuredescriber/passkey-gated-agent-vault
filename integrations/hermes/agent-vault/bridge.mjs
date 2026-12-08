@@ -123,6 +123,10 @@ function dataDirOf(config) {
   return config.data_dir;
 }
 
+/** The kit's release check of the pinned release, with this plugin's page and Internet Computer settings. */
+const releaseReport = (config, { manifest, fingerprint }, url, rpc) =>
+  verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+
 const pageLink = (origin, route, params) => `${origin}${route}#${new URLSearchParams(params)}`;
 
 // ---------------------------------------------------------------- tools
@@ -152,7 +156,7 @@ async function prepare({ args, config, releaseDir, env }) {
   if (s.agent !== agent.address) fail(`The settings name agent ${s.agent}, not this agent (${agent.address})`);
   checkOrigin(s, manifest);
   const { url, rpc } = rpcOf(config);
-  const report = await verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) {
     return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
@@ -220,7 +224,7 @@ async function invite({ args, config, releaseDir, env }) {
   if (typeof manifest.origin !== 'string') fail('The pinned manifest has no page origin');
   dataDirOf(config);
   const { url, rpc } = rpcOf(config);
-  const report = await verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
   if (report.checks.some((c) => c.status !== 'passed')) {
     return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
   }
@@ -234,6 +238,7 @@ async function invite({ args, config, releaseDir, env }) {
   return {
     link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode }),
     invitation: { id, expiresAt },
+    pageAddress: manifest.origin,
     followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' },
     report,
   };
@@ -346,6 +351,10 @@ async function propose(ctx) {
       fail(`approve_within_seconds must be from 60 to ${V.MAX_APPROVE_BY_SECS}`);
     }
   });
+  // The owner's link points at the served page: no proposal is made unless that page passes the release check now.
+  const report = await releaseReport(config, release, rpcOf(config).url, rpc);
+  const failed = report.checks.filter((c) => c.status !== 'passed');
+  if (failed.length) fail(`The release check did not pass, so no proposal was made: ${failed.map((c) => `${c.name}: ${c.reason}`).join('; ')}`);
   const refundTopUp = await refill(config, agent, s, rpc);
   const now = await chainTime(rpc);
   const ix = I.recordProposal({ programId: s.programId, proposer: agent.address, vault: s.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 0,
@@ -358,6 +367,7 @@ async function propose(ctx) {
     signature,
     proposal,
     refundTopUp,
+    pageAddress: release.manifest.origin,
     // The page needs an RPC in its link. Only a page RPC set for this purpose is ever put there.
     approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq }) : null,
     approveLinkMissing: config.page_rpc ? null : `No page_rpc is set, so no link was made. The owner opens ${release.manifest.origin}/ with ${new URLSearchParams(params)} and an RPC of their choice`,
@@ -523,6 +533,8 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   const invitation = readJson(file, null);
   if (!invitation || invitation.used !== false || invitation.agent !== agent.address) return null;
   const [sleeve] = s.config.sleeves;
+  // A passkey made on another page is not adopted, and its invitation stays unused.
+  if (typeof manifest.origin !== 'string' || !V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(manifest.origin)))) return null;
   if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
   if ((sleeve.expandable === true) !== (invitation.mode === 'expandable') || !sameList(sleeve.tokens, invitation.mints)) return null;
   if (sleeve.perTradeCap !== defaults.perTradeCap || sleeve.dayCap !== defaults.dayCap || s.agentFee !== defaults.agentFee) return null;

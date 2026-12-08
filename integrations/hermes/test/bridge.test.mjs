@@ -15,7 +15,7 @@ import { newKey } from '../../../packages/kit/src/keys.js';
 import { buildSetup, readSetup } from '../../../packages/kit/src/setup.js';
 import * as V from '../../../packages/vault-client/src/index.js';
 import { FakeChain } from '../../../packages/kit/test/fake-chain.mjs';
-import { CODE, KEYS, fixture, keyAddress, passkeyCode } from '../../../packages/kit/test/sample.mjs';
+import { CODE, KEYS, PASSKEY, fixture, keyAddress, passkeyCode } from '../../../packages/kit/test/sample.mjs';
 import { toRaw } from '../../../packages/kit/test/fake-rpc.mjs';
 import { DEFAULTS } from '../../../packages/kit/src/setup-rules.js';
 
@@ -115,13 +115,12 @@ test('prepare: the owner\'s link carries only the base64url part of the settings
 
 // A release whose checks all pass on the simulated network: the program, its
 // final ProgramData, and the two page files served from a stubbed fetch.
-function passingRelease(t) {
+function passingRelease(t, chain = network()) {
   const pages = { 'site/index.html': '<html>site</html>', 'setup/index.html': '<html>setup</html>' };
   const sha = (x) => createHash('sha256').update(x).digest('hex');
   const body = new Uint8Array(45 + 8); // ProgramData header (45 bytes) then the program's bytes
   body[0] = 3;
   const m = { ...manifest, programLength: 8, programHash: sha(body.subarray(45)), pages: Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, sha(v)])) };
-  const chain = network();
   const data = V.programDataAddress(PROGRAM);
   const program = new Uint8Array(36);
   program[0] = 2;
@@ -168,6 +167,7 @@ test('invite makes a link and records the invitation', async (t) => {
   assert.equal(file.expiresAt - file.issuedAt, 86400);
   assert.deepEqual({ ...file, issuedAt: 0, expiresAt: 0 }, { salt: id, agent: agent.address, mints: [MEME, MINT2], mode: 'fixed', amount: '100000000', issuedAt: 0, expiresAt: 0, used: false });
   assert.deepEqual(result.invitation, { id, expiresAt: file.expiresAt });
+  assert.equal(result.pageAddress, ORIGIN);
   assert.deepEqual(result.followUp, { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' });
   assert.ok(![...q.keys()].some((k) => /rpc|cap|fee/i.test(k)), 'no RPC and no caps in the link');
   // Two invitations never share an id.
@@ -284,8 +284,11 @@ function finder(openings, { failSends = 0 } = {}) {
   Object.assign(chain, { history: [], raws: new Map(), transfers: [], failSends, hidden: new Set() });
   for (const s2 of openings) {
     const f = fixture(s2);
-    chain.accounts.set(s2.vault, { owner: PROGRAM, lamports: 1_000_000n, data: f.vaultData() });
-    const t = { ...f.walletOpening(200 + chain.history.length), version: 1 };
+    // `s2.passkey`: the opening was made with another page's passkey, and the vault holds that one.
+    const passkey = s2.passkey ?? PASSKEY;
+    const change = (d) => d.set(V.instructions.passkeyWire(passkey), V.OFFSETS.vault.passkeys);
+    chain.accounts.set(s2.vault, { owner: PROGRAM, lamports: 1_000_000n, data: f.vaultData({ change }) });
+    const t = { ...f.walletOpening(200 + chain.history.length, { passkey }), version: 1 };
     chain.raws.set(t.signature, { ...toRaw(t, s2.vault), blockTime: NOW() - 30 });
     chain.history.unshift({ signature: t.signature, slot: t.slot, err: null, blockTime: NOW() - 30, confirmationStatus: 'finalized' });
     s2.openSignature = t.signature;
@@ -393,6 +396,24 @@ test('find: adopts a vault opened after its own unused invitation expired (Rulin
   assert.equal(readJson(path.join(dir, 'invitations', `${id}.json`)).used, true);
   // Used is still used: a second opening with that salt gets nothing.
   assert.deepEqual(chain.transfers, [{ from: agent.address, to: late.refundKey, lamports: TOPUP }]);
+});
+
+test('find: does not adopt a vault whose passkey was made at another page, and leaves the invitation unused', async () => {
+  const dir = dataDir();
+  const elsewhere = { ...PASSKEY, origin: 'https://other.example', rpIdHash: V.rpIdHash('other.example') };
+  const id = issue(dir);
+  const wrong = Object.assign(phoneSetup(id, { passkeyCode: passkeyCode(elsewhere) }), { passkey: elsewhere });
+  const chain = finder([wrong]);
+  const { result, error } = await find(chain, dir);
+  assert.ok(result, error);
+  assert.deepEqual(result.found, []);
+  assert.deepEqual(chain.transfers, []);
+  assert.equal(readJson(path.join(dir, 'invitations', `${id}.json`)).used, false);
+  assert.ok(!fs.existsSync(path.join(dir, 'vaults')) || fs.readdirSync(path.join(dir, 'vaults')).length === 0);
+  // The same invitation still accepts a vault made at the pinned page.
+  const right = phoneSetup(id);
+  assert.deepEqual((await find(finder([right]), dir)).result?.found.map((f) => f.vault), [right.vault]);
+  assert.equal(readJson(path.join(dir, 'invitations', `${id}.json`)).used, true);
 });
 
 /** `n` failed transactions of the agent, newer than everything in its history so far. */
@@ -562,10 +583,11 @@ test('find: needs the data folder and the release defaults, and runs alone', asy
   assert.match((await find(chain, dir)).error, /Another vault check is running/);
 });
 
-test('propose: refills the refund key only when it is low and at most once a day, and only for found vaults', async () => {
+test('propose: refills the refund key only when it is low and at most once a day, and only for found vaults', async (t) => {
   const dir = dataDir();
   const mine = phoneSetup(issue(dir));
   const chain = finder([mine]);
+  const { release } = passingRelease(t, chain);
   const { result } = await find(chain, dir);
   const file = path.join(dir, 'vaults', `${mine.vault}.json`);
   const trade = { settings: result.found[0].settings, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
@@ -573,7 +595,7 @@ test('propose: refills the refund key only when it is low and at most once a day
     chain.accounts.set(mine.refundKey, { owner: V.SYSTEM_PROGRAM, lamports: balance, data: new Uint8Array(0) });
     if (fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ ...readJson(file), lastTopUpAt: NOW() - hoursAgo * 3600 }));
     const before = chain.transfers.length;
-    const r = await call('propose', trade, { chain, config });
+    const r = await call('propose', trade, { chain, config, release });
     assert.ok(r.result, r.error);
     return [r.result.refundTopUp, chain.transfers.length - before];
   };
@@ -606,6 +628,30 @@ test('propose: refills the refund key only when it is low and at most once a day
   fs.rmSync(file);
   assert.deepEqual(await propose(0n, 25), [{ sent: false, lamports: '0' }, 0]);
   assert.ok(!fs.existsSync(file));
+});
+
+test('propose: checks the served page first, sends nothing when the check fails, and names the page address', async (t) => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { release } = passingRelease(t, chain);
+  const trade = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
+  const config = { data_dir: dir, page_rpc: 'http://127.0.0.1:8899' };
+  const sent = () => chain.count('sendTransaction');
+  // The served page differs from the pinned files: no proposal and no top-up.
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response('changed', { status: 200 });
+  const bad = await call('propose', trade, { chain, config, release });
+  assert.match(bad.error, /release check did not pass, so no proposal was made: .*pages/);
+  // The same check runs when no link would be made.
+  assert.match((await call('propose', trade, { chain, config: { data_dir: dir }, release })).error, /no proposal was made/);
+  assert.deepEqual([sent(), chain.transfers.length], [0, 0]);
+  globalThis.fetch = real;
+  const good = await call('propose', trade, { chain, config, release });
+  assert.ok(good.result, good.error);
+  assert.equal(good.result.pageAddress, ORIGIN);
+  assert.ok(good.result.approveLink.startsWith(`${ORIGIN}/#`));
+  assert.ok(sent() >= 1);
 });
 
 test('unknown tools and missing release directories are refused', async () => {
