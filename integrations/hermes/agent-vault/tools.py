@@ -112,6 +112,21 @@ TOOLS = {
             ["amount_sol", "starter_mints", "token_list"],
         ),
     ),
+    "agent_vault_find_vault": (
+        "find",
+        True,
+        _schema(
+            "agent_vault_find_vault",
+            "Check whether the owner has opened a vault from one of this agent's setup links: reads the agent's "
+            "own recent finalized transactions for a wallet_open that names it, and accepts a vault only if it "
+            "came from an unexpired, unused invitation with its mints and mode, the release's default caps and "
+            "agent fee, and the kit confirms it. Marks that invitation used and sends the vault's refund key "
+            "refund_topup_lamports once, for the owner's approval fees. Returns found vaults (with the settings "
+            "code and opening signature the trade tools take) and the number of invitations still open. Never "
+            "waits, so it may run unattended.",
+            {},
+        ),
+    ),
     "agent_vault_status": (
         "status",
         False,
@@ -149,7 +164,8 @@ TOOLS = {
             "agent_vault_propose_trade",
             "Record one swap proposal in a confirmed vault (record_proposal, signed by the agent key). The "
             "owner must approve it with a passkey on the approval page before it can be carried out. "
-            "Amounts are in the mints' base units.",
+            "Amounts are in the mints' base units. For a vault found by agent_vault_find_vault, it first "
+            "refills the refund key when it holds under 30,000 lamports, at most once a day.",
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,

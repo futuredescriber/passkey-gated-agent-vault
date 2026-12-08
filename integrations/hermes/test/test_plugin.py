@@ -180,6 +180,18 @@ class Tools(unittest.TestCase):
         self.assertEqual(sent["request"]["config"]["data_dir"], "/data")
         self.assertEqual(sent["env"]["AGENT_VAULT_AGENT_KEY"], "[key text]")
 
+    def test_find_vault_runs_the_bridge_with_the_key_and_the_data_folder(self):
+        bridge = Bridge({"ok": True, "result": {"found": [], "pendingInvitations": 1, "topUpRetries": []}})
+        vault_tools, restore = make(bridge, unattended=True)
+        self.addCleanup(restore)
+        answer = call(vault_tools, "agent_vault_find_vault", {})
+        self.assertTrue(answer["ok"], "it never waits, so unattended runs may call it")
+        sent = bridge.requests[0]
+        self.assertEqual((sent["request"]["tool"], sent["request"]["args"]), ("find", {}))
+        self.assertEqual(sent["request"]["config"]["data_dir"], "/data")
+        self.assertEqual(sent["env"]["AGENT_VAULT_AGENT_KEY"], "[key text]")
+        self.assertEqual(tools.TOOLS["agent_vault_find_vault"][2]["parameters"]["properties"], {})
+
     def test_missing_key_is_a_clean_error_and_starts_nothing(self):
         bridge = Bridge({"ok": True, "result": {}})
         vault_tools, restore = make(bridge, secret=None)

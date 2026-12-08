@@ -9,13 +9,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { connect, fingerprintOf, handle, pinnedRelease } from '../agent-vault/bridge.mjs';
 import { newKey } from '../../../packages/kit/src/keys.js';
 import { buildSetup, readSetup } from '../../../packages/kit/src/setup.js';
 import * as V from '../../../packages/vault-client/src/index.js';
 import { FakeChain } from '../../../packages/kit/test/fake-chain.mjs';
-import { CODE, KEYS, passkeyCode } from '../../../packages/kit/test/sample.mjs';
+import { CODE, KEYS, fixture, keyAddress, passkeyCode } from '../../../packages/kit/test/sample.mjs';
+import { toRaw } from '../../../packages/kit/test/fake-rpc.mjs';
+import { DEFAULTS } from '../../../packages/kit/src/setup-rules.js';
 
 const PROGRAM = V.toAddress(V.sha256(V.utf8('plugin test program')));
 const NETWORK = V.toAddress(V.sha256(V.utf8('plugin test network')));
@@ -31,7 +33,8 @@ const setupFor = (agentAddress, code = CODE) =>
 const bytes = setupFor(agent.address);
 const settings = settingsCode(bytes);
 const s = readSetup({ programId: PROGRAM, bytes });
-const manifest = { bundle: 'release', network: NETWORK, programId: PROGRAM, origin: ORIGIN, upgradeAuthority: null, programHash: '00'.repeat(32), programLength: 1, pages: {}, canister: null };
+const manifest = { bundle: 'release', network: NETWORK, programId: PROGRAM, origin: ORIGIN, upgradeAuthority: null, programHash: '00'.repeat(32), programLength: 1, pages: {}, canister: null,
+  defaults: { agentFee: Number(DEFAULTS.agentFee), perTradeCap: Number(DEFAULTS.perTradeCap), dayCap: Number(DEFAULTS.dayCap) } };
 
 function releaseDir(m = manifest, fingerprint = fingerprintOf(m)) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-release-'));
@@ -230,6 +233,232 @@ test('close-table: an absent table is already closed; settings for another agent
   assert.equal(result.state, 'already-closed');
   assert.match((await call('close-table', {})).error, /Pass settings or lookup_table/);
   assert.match((await call('close-table', { settings: settingsCode(setupFor(newKey().address)), lookup_table: table })).error, /authority/);
+});
+
+// ---------------------------------------------------------------- the vault finder
+
+const NOW = () => Math.floor(Date.now() / 1000);
+const TOPUP = 5_000_000n;
+const FEE = 5_000n;
+const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+/** An invitation file as `invite` writes it; returns its id (the salt, in hex). */
+function issue(dir, { mints = [MEME], mode = 'fixed', issuedAt = NOW() - 60, expiresAt = issuedAt + 86_400, used = false } = {}) {
+  const id = randomBytes(32).toString('hex');
+  fs.mkdirSync(path.join(dir, 'invitations'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'invitations', `${id}.json`), JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: '100000000', issuedAt, expiresAt, used }));
+  return id;
+}
+
+/** The setup the phone page builds from an invitation's link: its salt, mints and mode, the release defaults, a fresh refund key. */
+function phoneSetup(id, { mints = [MEME], mode = 'fixed', ...options } = {}) {
+  const b = buildSetup({ network: NETWORK, agent: agent.address, refundKey: keyAddress(`refund ${id}`), passkeyCode: CODE, tokens: mints, expandable: mode === 'expandable', ...options });
+  b.set(Buffer.from(id, 'hex'), b.length - 32);
+  return readSetup({ programId: PROGRAM, bytes: b });
+}
+
+/** A legacy transaction's signer, signature and instructions (the agent's own sends). */
+function decodeLegacy(bytes) {
+  let at = 1;
+  const take = (n) => bytes.subarray(at, (at += n));
+  const signature = V.base58Encode(take(64));
+  take(3);
+  const keys = Array.from({ length: take(1)[0] }, () => V.toAddress(take(32)));
+  take(32);
+  const instructions = Array.from({ length: take(1)[0] }, () => {
+    const program = keys[take(1)[0]];
+    const accounts = [...take(take(1)[0])].map((i) => keys[i]);
+    return { program, accounts, data: take(take(1)[0]).slice() };
+  });
+  return { payer: keys[0], signature, instructions };
+}
+
+/**
+ * The simulated network with phone openings (v1 transactions that name the
+ * agent) in the agent's history, newest first. The agent's system transfers
+ * and proposals land; `failSends` refuses that many sends first.
+ */
+function finder(openings, { failSends = 0 } = {}) {
+  const chain = network();
+  chain.give(agent.address, 1_000_000_000n);
+  Object.assign(chain, { history: [], raws: new Map(), transfers: [], failSends, hidden: new Set() });
+  for (const s2 of openings) {
+    const f = fixture(s2);
+    chain.accounts.set(s2.vault, { owner: PROGRAM, lamports: 1_000_000n, data: f.vaultData() });
+    const t = { ...f.walletOpening(200 + chain.history.length), version: 1 };
+    chain.raws.set(t.signature, { ...toRaw(t, s2.vault), blockTime: NOW() - 30 });
+    chain.history.unshift({ signature: t.signature, slot: t.slot, err: null, blockTime: NOW() - 30, confirmationStatus: 'finalized' });
+    s2.openSignature = t.signature;
+  }
+  chain.override = async (method, params, next) => {
+    if (method === 'getSignaturesForAddress') {
+      assert.equal(params[0], agent.address);
+      assert.equal(params[1].commitment, 'finalized');
+      return structuredClone(chain.history.slice(0, params[1].limit));
+    }
+    if (method === 'getTransaction' && chain.raws.has(params[0])) {
+      assert.equal(params[1].maxSupportedTransactionVersion, 1);
+      return chain.hidden.has(params[0]) ? null : structuredClone(chain.raws.get(params[0]));
+    }
+    if (method === 'sendTransaction') {
+      const tx = decodeLegacy(new Uint8Array(Buffer.from(params[0], 'base64')));
+      const [ix] = tx.instructions;
+      if (chain.landed.has(tx.signature)) return tx.signature;
+      if (chain.failSends > 0) {
+        chain.failSends -= 1;
+        throw new Error('Transaction simulation failed: the network is busy');
+      }
+      if (ix.program === V.SYSTEM_PROGRAM) {
+        assert.equal(ix.data[0], 2);
+        const lamports = V.readU64(ix.data, 4);
+        chain.give(tx.payer, -(lamports + FEE));
+        chain.give(ix.accounts[1], lamports);
+        chain.transfers.push({ from: tx.payer, to: ix.accounts[1], lamports });
+      } else if (ix.program === PROGRAM && ix.data[0] === V.TAG.recordProposal) {
+        chain.give(tx.payer, -FEE);
+      } else {
+        return next();
+      }
+      chain.landed.set(tx.signature, { confirmationStatus: 'finalized', err: null });
+      chain.history.unshift({ signature: tx.signature, slot: chain.slot, err: null, blockTime: NOW(), confirmationStatus: 'finalized' });
+      return tx.signature;
+    }
+    return next();
+  };
+  return chain;
+}
+
+const find = (chain, dir, config = {}) => call('find', {}, { chain, config: { data_dir: dir, ...config } });
+
+test('find: finds its own vault, marks the invitation used and tops up the refund key once', async () => {
+  const dir = dataDir();
+  const id = issue(dir, { mints: [MEME, MINT2], mode: 'expandable' });
+  const mine = phoneSetup(id, { mints: [MEME, MINT2], mode: 'expandable' });
+  const chain = finder([mine]);
+  const { result, error } = await find(chain, dir);
+  assert.ok(result, error);
+  assert.equal(result.found.length, 1);
+  const [found] = result.found;
+  assert.deepEqual(found, { vault: mine.vault, settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, openSignature: mine.openSignature, sourceWallet: KEYS.owner, toppedUp: true });
+  assert.equal(result.pendingInvitations, 0);
+  const invitation = readJson(path.join(dir, 'invitations', `${id}.json`));
+  assert.deepEqual([invitation.used, invitation.vault], [true, mine.vault]);
+  assert.deepEqual(chain.transfers, [{ from: agent.address, to: mine.refundKey, lamports: TOPUP }]);
+  assert.equal(chain.lamports(mine.refundKey), TOPUP);
+  const record = readJson(path.join(dir, 'vaults', `${mine.vault}.json`));
+  assert.deepEqual({ ...record, lastTopUpAt: 0 }, { settings: found.settings, openSignature: mine.openSignature, refundKey: mine.refundKey, lastTopUpAt: 0 });
+  assert.ok(Math.abs(record.lastTopUpAt - NOW()) < 60);
+  // The found settings work with the trade tools.
+  const status = await call('status', { settings: found.settings, open_signature: found.openSignature }, { chain });
+  assert.equal(status.result?.state, 'confirmed', status.error);
+});
+
+test('find: ignores openings that name this agent but did not come from its own unexpired, unused invitations', async () => {
+  const dir = dataDir();
+  const strangers = [
+    phoneSetup(randomBytes(32).toString('hex')), // a salt never issued
+    phoneSetup(issue(dir, { issuedAt: NOW() - 3 * 86_400 })), // expired
+    phoneSetup(issue(dir, { mints: [MEME] }), { mints: [MINT2] }), // other mints
+    phoneSetup(issue(dir, { mode: 'fixed' }), { mode: 'expandable' }), // other mode
+    phoneSetup(issue(dir), { perTradeCap: DEFAULTS.perTradeCap + 1n }), // a cap above the default
+    phoneSetup(issue(dir), { agentFee: DEFAULTS.agentFee + 1n }), // an agent fee above the default
+    phoneSetup(issue(dir, { used: true })), // used
+  ];
+  const chain = finder(strangers);
+  const before = chain.lamports(agent.address);
+  const { result, error } = await find(chain, dir);
+  assert.ok(result, error);
+  assert.deepEqual(result.found, []);
+  assert.deepEqual(chain.transfers, []);
+  assert.equal(chain.lamports(agent.address), before);
+  assert.equal(result.pendingInvitations, 4); // other mints, other mode, cap, fee: still unused and unexpired
+  assert.ok(!fs.existsSync(path.join(dir, 'vaults')) || fs.readdirSync(path.join(dir, 'vaults')).length === 0);
+  // Each is a vault the kit would confirm: only the invitation rules refused them.
+  const confirmed = await call('status', { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(strangers[0].bytes)}`, open_signature: strangers[0].openSignature }, { chain });
+  assert.equal(confirmed.result?.state, 'confirmed', confirmed.error);
+});
+
+test('find: does not top up twice, and skips the signatures it has seen', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  assert.equal((await find(chain, dir)).result.found.length, 1);
+  const reads = chain.count('getTransaction');
+  const again = await find(chain, dir);
+  assert.deepEqual(again.result?.found, [], again.error);
+  assert.equal(chain.transfers.length, 1);
+  // Only the top-up, which is new in the agent's history, is read again.
+  assert.equal(chain.count('getTransaction') - reads, 1);
+  // Even with seen.json gone, a used invitation gives nothing.
+  fs.rmSync(path.join(dir, 'seen.json'));
+  assert.deepEqual((await find(chain, dir)).result.found, []);
+  assert.equal(chain.transfers.length, 1);
+});
+
+test('find: a transaction it could not read yet is read again next time', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  chain.hidden.add(mine.openSignature);
+  const first = await find(chain, dir);
+  assert.deepEqual([first.result?.found, first.result?.pendingInvitations], [[], 1], first.error);
+  chain.hidden.clear();
+  assert.equal((await find(chain, dir)).result.found[0]?.vault, mine.vault);
+});
+
+test('find: a failed top-up is reported, retried on the next find, and sent once', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine], { failSends: 1000 });
+  const first = await find(chain, dir);
+  assert.ok(first.result, first.error);
+  assert.equal(first.result.found[0].toppedUp, false);
+  assert.match(first.result.found[0].topUpError, /network is busy/);
+  assert.equal(readJson(path.join(dir, 'vaults', `${mine.vault}.json`)).lastTopUpAt, null);
+  chain.failSends = 0;
+  const second = await find(chain, dir);
+  assert.deepEqual(second.result.found, []);
+  assert.deepEqual(second.result.topUpRetries, [{ vault: mine.vault, toppedUp: true }]);
+  assert.deepEqual(chain.transfers, [{ from: agent.address, to: mine.refundKey, lamports: TOPUP }]);
+  assert.deepEqual((await find(chain, dir)).result.topUpRetries, []);
+  assert.equal(chain.transfers.length, 1);
+});
+
+test('find: needs the data folder and the release defaults, and runs alone', async () => {
+  const chain = finder([]);
+  assert.match((await call('find', {}, { chain })).error, /data folder/);
+  assert.match((await call('find', {}, { chain, config: { data_dir: dataDir() }, release: releaseDir({ ...manifest, defaults: undefined }) })).error, /defaults/);
+  // Two runs never top up at once: a run that finds the lock held stops.
+  const dir = dataDir();
+  fs.writeFileSync(path.join(dir, 'vaults.lock'), '1\n');
+  assert.match((await find(chain, dir)).error, /Another vault check is running/);
+});
+
+test('propose: refills the refund key only when it is low and at most once a day, and only for found vaults', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { result } = await find(chain, dir);
+  const file = path.join(dir, 'vaults', `${mine.vault}.json`);
+  const trade = { settings: result.found[0].settings, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
+  const propose = async (balance, hoursAgo, config = { data_dir: dir }) => {
+    chain.accounts.set(mine.refundKey, { owner: V.SYSTEM_PROGRAM, lamports: balance, data: new Uint8Array(0) });
+    if (fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify({ ...readJson(file), lastTopUpAt: NOW() - hoursAgo * 3600 }));
+    const before = chain.transfers.length;
+    const r = await call('propose', trade, { chain, config });
+    assert.ok(r.result, r.error);
+    return [r.result.refundTopUp, chain.transfers.length - before];
+  };
+  assert.deepEqual(await propose(29_999n, 25), [{ sent: true, lamports: '5000000' }, 1]);
+  assert.equal(chain.transfers.at(-1).to, mine.refundKey);
+  assert.ok(NOW() - readJson(file).lastTopUpAt < 60);
+  assert.deepEqual(await propose(30_000n, 25), [{ sent: false, lamports: '0' }, 0]);
+  assert.deepEqual(await propose(29_999n, 23), [{ sent: false, lamports: '0' }, 0]);
+  assert.deepEqual(await propose(0n, 25, {}), [{ sent: false, lamports: '0' }, 0]); // no data folder
+  // A vault without a record (not from an invitation) never gets a refill.
+  fs.rmSync(file);
+  assert.deepEqual(await propose(0n, 25), [{ sent: false, lamports: '0' }, 0]);
+  assert.ok(!fs.existsSync(file));
 });
 
 test('unknown tools and missing release directories are refused', async () => {

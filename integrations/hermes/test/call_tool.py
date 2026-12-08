@@ -1,6 +1,6 @@
 """Calls one of the plugin's tool handlers, outside Hermes, for the tests.
 
-Reads {tool, args, config, releaseDir, stateDir, unattended} as JSON on
+Reads {tool, args, config, releaseDir, stateDir, dataDir, unattended} as JSON on
 standard input and prints the handler's JSON string. The agent key comes from
 this process's AGENT_VAULT_AGENT_KEY (in Hermes it comes from get_secret).
 """
@@ -31,5 +31,6 @@ if __name__ == "__main__":
         unattended=lambda: bool(request.get("unattended")),
         release_dir=request["releaseDir"],
         state_dir=request.get("stateDir"),
+        data_dir=request.get("dataDir"),
     )
     print(vault_tools.handler(request["tool"])(request.get("args", {})))

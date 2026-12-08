@@ -9,6 +9,10 @@
 // key, wrong fingerprint, a release check that fails, settings for another
 // agent or page, a changed release in the invitation, and waiting for the
 // owner in an unattended run.
+//
+// The phone path: invite -> the owner's v1 opening, built with the kit's
+// `buildOpening` from the link's values and signed by a throwaway wallet ->
+// find the vault, which tops up its refund key once.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,6 +23,9 @@ import * as H from '../../../../programs/vault/test/harness.mjs';
 import { RpcEnv, keyFile, sleep } from '../../../../programs/vault/test/rpc-env.mjs';
 import { newKey, parseKeyFile } from '../../../../packages/kit/src/keys.js';
 import { canonical, hash } from '../../../../packages/kit/src/release.js';
+import { buildOpening, checkOpeningMessage } from '../../../../packages/kit/src/opening-rules.js';
+import { buildSetup, readSetup } from '../../../../packages/kit/src/setup.js';
+import { v1Wire } from '../../../../packages/kit/src/v1.js';
 
 const { V } = H;
 const I = V.instructions;
@@ -138,7 +145,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   assert.ok(report.checks.every((c) => c.status === 'passed'), JSON.stringify(report.checks));
   assert.match(report.checks.find((c) => c.name === 'pages').reason, /^Hosted origin/);
   assert.deepEqual([invitation.release, invitation.settings], [pin, settings]);
-  assert.equal(link, `${origin}/setup/#${new URLSearchParams({ do: 'wallet-open', setup: settings })}`);
+  assert.equal(link, `${origin}/setup/#${new URLSearchParams({ do: 'wallet-open', setup: settings.split('.')[2] })}`);
   assert.ok(env.lamports(agent.address) < before);
   const again = tool('agent_vault_prepare_invitation', { settings, lookup_table: invitation.lookupTable });
   assert.equal(again.result.invitation.lookupTable, invitation.lookupTable);
@@ -225,6 +232,95 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   assert.equal(closed.recipient, agent.address);
   assert.ok(env.lamports(agent.address) > beforeClose);
   assert.equal(tool('agent_vault_close_table', table).result.state, 'already-closed');
+});
+
+test('[e2e] the plugin invites, finds the vault the owner opened with a v1 transaction, and tops up its refund key once', async (t) => {
+  const work = fs.mkdtempSync(path.join(LOCAL, 'plugin-phone-'));
+  const server = await servePages();
+  t.after(() => {
+    server.stop();
+    fs.rmSync(work, { recursive: true, force: true });
+  });
+  const origin = `http://localhost:${server.port}`;
+  const env = await RpcEnv.make(RPC, { mintAuthority: await keyFile(path.join(LOCAL, 'mint-authority.json')) });
+  const network = env.rpc('getGenesisHash');
+  await until('the program deployment to finalize', () => env.rpc('getAccountInfo', [PROGRAM, { encoding: 'base64', commitment: 'finalized' }]).value?.executable, { seconds: 120 });
+  const agent = newKey();
+  await env.fund(agent.address, 2_000_000_000n);
+  const release = path.join(work, 'release');
+  fs.mkdirSync(release);
+  const authority = (await keyFile(path.join(LOCAL, 'deployer.json'))).address;
+  const pin = execFileSync(process.execPath, [path.join(ROOT, 'scripts/release-manifest.mjs'), '--local-validator', '--allow-dirty',
+    '--out', path.join(release, 'manifest.json'), '--program-id', PROGRAM, '--network', network, '--upgrade-authority', authority, '--origin', origin],
+  { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(release, 'fingerprint'), `${pin}\n`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(release, 'manifest.json'), 'utf8'));
+  const dataDir = path.join(work, 'data');
+  const tool = (name, args = {}) => {
+    const request = { tool: name, args, config: { rpc: RPC }, releaseDir: release, stateDir: path.join(dataDir, 'tables'), dataDir };
+    const r = spawnSync('python3', [CALL], { input: JSON.stringify(request), encoding: 'utf8', env: { PATH: process.env.PATH, AGENT_VAULT_AGENT_KEY: agent.text } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+
+  // 1. The agent's setup link.
+  const meme = await env.createMint();
+  const invited = tool('agent_vault_invite', { amount_sol: '0.1', starter_mints: [meme], token_list: 'fixed' });
+  assert.equal(invited.ok, true, invited.error);
+  const q = new URLSearchParams(invited.result.link.split('#')[1]);
+  assert.equal(q.get('agent'), agent.address);
+  const before = tool('agent_vault_find_vault');
+  assert.deepEqual([before.ok, before.result?.found, before.result?.pendingInvitations], [true, [], 1], before.error);
+
+  // 2. The owner's phone: a passkey, a refund key, the setup from the link's values and the release defaults, one v1 opening.
+  const passkey = H.newPasskey(origin);
+  const refundKey = newKey().address;
+  const bytes = buildSetup({ network, agent: q.get('agent'), refundKey, passkeyCode: passkeyCode(passkey), tokens: q.get('mints').split(','),
+    expandable: q.get('mode') === 'expandable', perTradeCap: BigInt(manifest.defaults.perTradeCap), dayCap: BigInt(manifest.defaults.dayCap),
+    agentFee: BigInt(manifest.defaults.agentFee) });
+  bytes.set(V.base64urlDecode(q.get('salt')), bytes.length - 32);
+  const s = readSetup({ programId: PROGRAM, bytes });
+  const owner = parseKeyFile(newKey().text, 'owner');
+  await env.fund(owner.address, 1_000_000_000n);
+  await until('the owner wallet funding to finalize', () => env.rpc('getBalance', [owner.address, { commitment: 'finalized' }]).value >= 1_000_000_000);
+  const expiresAt = env.now() + 300;
+  const challenge = V.challenge({ network: s.config.network, programId: PROGRAM, vault: s.vault, kind: V.MESSAGE.walletOpen, actionCounter: 0n,
+    expiresAt, payload: V.payloads.creator({ setupHash: V.sha256(bytes), creator: owner.address }) });
+  const proof = H.assert_(passkey, challenge);
+  const amount = BigInt(q.get('amount'));
+  const { blockhash } = env.rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]).value;
+  const built = buildOpening({ setup: s, wallet: owner.address, amount, passkeyInstruction: proof.precompile.data,
+    approval: { expiresAt, clientDataJSON: proof.clientDataJSON }, blockhash });
+  checkOpeningMessage({ message: built.message, setup: s, wallet: owner.address, amount, origin });
+  const signatureBytes = owner.sign(built.message);
+  const wire = v1Wire(built.message, [signatureBytes]);
+  env.rpc('sendTransaction', [Buffer.from(wire).toString('base64'), { encoding: 'base64', preflightCommitment: 'confirmed' }]);
+  const openSignature = V.base58Encode(signatureBytes);
+  await until('the opening to finalize', () => {
+    const [st] = env.rpc('getSignatureStatuses', [[openSignature]]).value;
+    assert.equal(st?.err ?? null, null, JSON.stringify(st?.err));
+    return st?.confirmationStatus === 'finalized';
+  });
+
+  // 3. The finder: the vault, its settings for the trade tools, the invitation used, the refund key topped up once.
+  const found = await until('the finder to see the opening', () => {
+    const r = tool('agent_vault_find_vault');
+    assert.equal(r.ok, true, r.error);
+    return r.result.found.length && r.result;
+  }, { seconds: 90, every: 2000 });
+  assert.equal(found.found.length, 1);
+  assert.deepEqual(found.found[0], { vault: s.vault, settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(bytes)}`, openSignature, sourceWallet: owner.address, toppedUp: true });
+  assert.equal(found.pendingInvitations, 0);
+  assert.equal(env.rpc('getBalance', [refundKey, { commitment: 'finalized' }]).value, 5_000_000);
+  const invitation = JSON.parse(fs.readFileSync(path.join(dataDir, 'invitations', `${invited.result.invitation.id}.json`), 'utf8'));
+  assert.deepEqual([invitation.used, invitation.vault], [true, s.vault]);
+  const status = tool('agent_vault_status', { settings: found.found[0].settings, open_signature: openSignature });
+  assert.deepEqual([status.result?.state, status.result?.sourceWallet], ['confirmed', owner.address], status.error);
+
+  // 4. Again: nothing new, and no second top-up.
+  const again = tool('agent_vault_find_vault');
+  assert.deepEqual([again.result?.found, again.result?.topUpRetries], [[], []], again.error);
+  assert.equal(env.rpc('getBalance', [refundKey, { commitment: 'finalized' }]).value, 5_000_000);
 });
 
 /** The code a setup page gives for a passkey. */
