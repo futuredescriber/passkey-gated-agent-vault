@@ -123,7 +123,10 @@ test('the screen names the app (when known) and the browser, and the way through
   assert.deepEqual(inAppText({ app: '', os: 'android' }), {
     why: "Passkeys don't work inside this app's browser.", go: 'Open in browser', hint: "Or open this app's menu (⋮) and choose Open in browser.", note: 'If you see an error page, go back and tap Open in browser.',
   });
-  assert.equal(inAppText({ app: 'Discord', os: 'other' }).go, null);
+  // A named app off a phone (say a desktop app's own browser): no button, so no word of one.
+  assert.deepEqual(inAppText({ app: 'Telegram', os: 'other' }), {
+    why: "Passkeys don't work inside Telegram's browser.", go: null, hint: 'Or tap ⋯ and choose Open in browser.', note: '',
+  });
   // Off a phone, with no app known: "this browser", no button, no app menu.
   assert.deepEqual(inAppText({ app: '', os: 'other' }), {
     why: "Passkeys don't work in this browser.", go: null, hint: 'Copy the link and open it in a browser that has passkeys.', note: '',

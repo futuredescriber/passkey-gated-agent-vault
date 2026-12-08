@@ -80,7 +80,7 @@ export function inAppText({ app, os }) {
   const path = 'Telegram → Settings → Data and Storage → Open Links In → Safari.';
   const setting = app === 'Telegram' ? `To open links in Safari from now on: ${path}` : app ? '' : `In Telegram, to open links in Safari from now on: ${path}`;
   // On Android the automatic attempt can leave an error page in the app's browser; Back returns here.
-  const note = os === 'ios' ? setting : 'If you see an error page, go back and tap Open in browser.';
+  const note = os === 'ios' ? setting : os === 'android' ? 'If you see an error page, go back and tap Open in browser.' : '';
   return {
     why: `Passkeys don't work inside ${where} browser.`,
     go: os === 'ios' ? 'Open in Safari' : os === 'android' ? 'Open in browser' : null,

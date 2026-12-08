@@ -119,6 +119,12 @@ test("an Android app's WebView on the approval page: the screen first, then one 
   await page.reload({ waitUntil: 'commit' });
   assert.equal(await waitState(page, ['inapp', 'inapp-leaving'], 5_000), 'inapp');
   assert.equal(await page.evaluate(() => window.name), tried, 'the marker is unchanged: no second automatic attempt');
+  // The history entry carries the same time, so a WebView that lost the tab's name still does not try again.
+  assert.equal(await page.evaluate(() => `agent-vault-left:${history.state?.['agent-vault-left:']}`), tried);
+  await page.evaluate(() => { window.name = ''; });
+  await page.reload({ waitUntil: 'commit' });
+  assert.equal(await waitState(page, ['inapp', 'inapp-leaving'], 5_000), 'inapp');
+  assert.equal(await page.evaluate(() => window.name), '', 'no second automatic attempt (it would mark the tab again)');
   assert.deepEqual(await page.evaluate(() => window.__probe), { webauthn: 0, fetches: 0 });
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__csp), [], 'the page CSP refuses nothing');

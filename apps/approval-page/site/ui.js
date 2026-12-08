@@ -63,8 +63,12 @@ const inAppHere = () => inAppBrowser(navigator.userAgent, {
 // that a reload of the same page in this tab does not try again: on iOS, an app reopening it here
 // instead of in Safari; on Android, Back from the app's error page for the intent link. On iOS the
 // screen clears it (from there every attempt is the owner's tap). On Android it is still needed while
-// Back can return here, so it stays, and is ignored after ten minutes.
+// Back can return here, so it stays, and is ignored after ten minutes. Android also stamps the same
+// time on this history entry (history.state survives reload and Back even if the tab's name did not).
 const TRIED = 'agent-vault-left:';
+const TRIED_FOR = 600_000;
+const triedLately = () => [window.name.startsWith(TRIED) ? window.name.slice(TRIED.length) : NaN, history.state?.[TRIED]]
+  .some((t) => Date.now() - Number(t) < TRIED_FOR);
 
 /**
  * In a chat app's own browser, where passkeys do not work: nothing of the
@@ -83,14 +87,15 @@ export function leaveInAppBrowser() {
   const here = inAppHere();
   if (!here) return false;
   const link = browserLink(location, here.os);
-  const recent = window.name.startsWith(TRIED) && Date.now() - Number(window.name.slice(TRIED.length)) < 600_000;
-  if (!link || recent) {
+  if (!link || triedLately()) {
     showInApp(here);
     return true;
   }
   if (here.os === 'android') {
     showInApp(here);
-    window.name = `${TRIED}${Date.now()}`;
+    const now = Date.now();
+    window.name = `${TRIED}${now}`;
+    history.replaceState({ [TRIED]: now }, '');
     location.assign(link);
     return true;
   }
