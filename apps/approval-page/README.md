@@ -175,8 +175,13 @@ Approval page (`<origin>/#…`):
 | `overview` | `vault` (used to sweep after an exit) |
 
 Every approval-page link may also carry `rpc` and `fee`. `rpc` is required
-only when the page pins no endpoint (`PAGE_RPC` is `null`); a page that pins
-one uses it and ignores the link's, and its start screen asks for no endpoint.
+only when the page pins no endpoint (`PAGE_RPC` is `null`). A page that pins
+one uses it and ignores the link's, unless the owner chose another on the
+page: under `Details` (on every screen a link opens, including an error) or
+in the start screen's endpoint field. That choice is kept at this page
+address (`agent-vault:rpc` in `localStorage`) until the owner taps `Use this
+page's own endpoint`; nothing in a link can set it. On a page that pins none,
+`Details` replaces the link's `rpc`.
 
 `change`, `cancel`, `cancelrecovery`, and `apply` were links for older vaults
 and are refused.
@@ -203,9 +208,9 @@ data, a vault set up with the kit), the page uses the link's `fee`, else asks
 the owner to paste one under `Details`. `fee` is a throwaway Solana key
 (64 bytes, base58) holding a few cents. It only pays fees (and, when needed,
 token-account rent): it cannot approve, move, or withdraw anything. The
-approval page's start screen lets the owner type their own vault address (and
-endpoint, if the page pins none) to see the vault, exit, or lock down when the
-desk is gone.
+approval page's start screen lets the owner type their own endpoint (filled
+with the page's own, if it pins one) and vault address to see the vault,
+exit, or lock down when the desk is gone.
 
 **Never give a vault's refund key to a page as a fee key.** If it is pasted or
 is in a link of the approval page, the page refuses it before signing or

@@ -378,9 +378,10 @@ function storedRefundKey(vault) {
 
 function showStart() {
   show('start');
-  // A release that pins its endpoint uses it for every link.
+  // A release that pins its endpoint fills it in; what the owner types here is the owner's choice.
   if (PAGE_RPC) {
-    for (const e of [$('manual-rpc'), document.querySelector('label[for="manual-rpc"]')]) e.remove();
+    $('manual-rpc').required = false;
+    $('manual-rpc').value = ownRpc() ?? PAGE_RPC;
   }
   $('manual-do').addEventListener('change', () => {
     const adding = $('manual-do').value === 'addtoken';
@@ -390,9 +391,83 @@ function showStart() {
   });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
-    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), ...(!PAGE_RPC && { rpc: $('manual-rpc').value.trim() }), vault: $('manual-vault').value.trim() }).toString();
+    const typed = $('manual-rpc').value.trim();
+    if (PAGE_RPC) setOwnRpc(typed && typed !== PAGE_RPC ? typed : null);
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
+}
+
+// ---------------------------------------------------------------- the network endpoint
+
+/**
+ * An endpoint the owner chose on this page in place of the release's
+ * (`PAGE_RPC`), kept at this page address. Only the owner sets it (under
+ * Details, or on the start screen); nothing in a link can.
+ */
+const OWN_RPC = 'agent-vault:rpc';
+function ownRpc() {
+  try {
+    const url = localStorage.getItem(OWN_RPC);
+    return url === null ? null : T.checkRpc(url);
+  } catch {
+    return null;
+  }
+}
+function setOwnRpc(url) {
+  try {
+    if (url) localStorage.setItem(OWN_RPC, url);
+    else localStorage.removeItem(OWN_RPC);
+  } catch {
+    // Storage refused: the release's endpoint stays in use.
+  }
+}
+
+/** The endpoint in use and a box to replace it, for Details. */
+function endpointBox(url, from) {
+  const input = el('input', { id: 'rpc-own', type: 'url', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' });
+  input.value = url ?? '';
+  const msg = el('p', { id: 'rpc-msg' });
+  const use = el('button', { id: 'rpc-use', type: 'button' }, 'Use this endpoint');
+  use.addEventListener('click', () => {
+    const typed = input.value.trim();
+    try {
+      T.checkRpc(typed);
+    } catch (e) {
+      msg.textContent = `That cannot be used: ${e.message}.`;
+      return;
+    }
+    if (PAGE_RPC) {
+      setOwnRpc(typed === PAGE_RPC ? null : typed);
+      return location.reload();
+    }
+    const params = new URLSearchParams(location.hash.slice(1));
+    params.set('rpc', typed);
+    location.hash = params.toString();
+  });
+  const words = { own: " (yours, in place of this page's own)", page: " (this page's own)", link: ' (from the link)' }[from];
+  const parts = [
+    el('h2', {}, 'Network endpoint'),
+    el('p', { id: 'rpc-now' }, url ? `This page reads and sends through ${T.clean(url, 120)}${words}.` : 'This page has no network endpoint yet.'),
+    el('label', { for: 'rpc-own' }, 'Use another endpoint (https)'), input, use, msg,
+  ];
+  if (from === 'own') {
+    const back = el('button', { id: 'rpc-release', type: 'button' }, "Use this page's own endpoint");
+    back.addEventListener('click', () => {
+      setOwnRpc(null);
+      location.reload();
+    });
+    parts.push(back);
+  }
+  return el('div', { id: 'rpc-box' }, ...parts);
+}
+
+/** Puts the endpoint box under the Details of whatever screen is showing. */
+function placeEndpoint(box) {
+  if (!$('action').hidden) return $('details').append(box);
+  if (!$('overview').hidden) return $('overview').append(el('details', { id: 'ov-details' }, el('summary', {}, 'Details'), box));
+  $('error-endpoint').replaceChildren(box);
+  $('error-details').hidden = false;
 }
 
 /** Narrows the page's connections to the one endpoint in the link (a second policy can only restrict). */
@@ -418,9 +493,15 @@ async function main() {
     return stop(e instanceof T.LinkError ? e.message : 'This link cannot be read. Refusing it.', 'bad-link');
   }
   if (link.action === 'start') return showStart();
-  // The endpoint this release pins for its network; the link's only when the release pins none.
-  const url = PAGE_RPC ?? link.rpc;
-  if (!url) return stop('The link is missing "rpc".', 'bad-link');
+  // The endpoint this release pins for its network, unless the owner chose another on this page;
+  // the link's only when the release pins none.
+  const own = PAGE_RPC ? ownRpc() : null;
+  const url = own ?? PAGE_RPC ?? link.rpc;
+  const box = endpointBox(url, own ? 'own' : PAGE_RPC ? 'page' : 'link');
+  if (!url) {
+    stop('The link is missing "rpc".', 'bad-link');
+    return placeEndpoint(box);
+  }
   allowOnly(url);
   $('loading').textContent = `Loading the vault from ${T.clean(T.rpcOrigin(url), 120)}…`;
   const rpc = N.makeRpc(url);
@@ -430,6 +511,7 @@ async function main() {
     fail(e, url);
   } finally {
     $('loading').textContent = '';
+    placeEndpoint(box);
   }
 }
 

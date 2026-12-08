@@ -20,12 +20,16 @@
   <h2>Stopped</h2>
   <p id="error-text" role="alert"></p>
   <div id="error-said"></div>
+  <details id="error-details" hidden>
+    <summary>Details</summary>
+    <div id="error-endpoint"></div>
+  </details>
 </section>
 
 <section id="start" hidden>
   <p>Open this page from a link the desk sends. To create a passkey, or to check and turn on a vault, use the <a href="setup/">setup page</a>. If a link opened inside a chat app, open it in Safari or Chrome instead.</p>
   <h2>Open a vault without a link</h2>
-  <p>For when no link is coming, for example to exit after the desk is gone. You will paste a fee key on the next screen.</p>
+  <p>For when no link is coming, for example to exit after the desk is gone. You may need to paste a fee key on the next screen.</p>
   <form id="manual">
     <label for="manual-rpc">Network endpoint (https)</label>
     <input id="manual-rpc" type="url" autocomplete="off" spellcheck="false" required>

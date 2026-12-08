@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, RPC, T, V,
-  PROXY, confirmAndGo, confirmedVault, env, feeKey, hostOf, link, newDevice, open, openDetails, ownerPasskey, pins, probe, propose, setup, shot, tamper, teardown, textOf, utc, waitState,
+  PROXY, confirmAndGo, confirmedVault, copyPasskeys, env, feeKey, hostOf, link, newDevice, open, openDetails, ownerPasskey, pins, probe, propose, setup, shot, tamper, teardown, textOf, utc, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -298,6 +298,8 @@ test("PAGE_RPC: a release's own endpoint is used, not the link's", async () => {
     assert.ok(!A.requests.slice(before).some((u) => hostOf(u) === hostOf(PROXY)), 'nothing went to the link\'s endpoint');
     // Without any endpoint in the link.
     assert.equal(await open(page, link(PORT_A, { do: 'overview', vault: phone.vault })), 'ready');
+    await page.click('#ov-details > summary');
+    assert.equal(await textOf(page, '#rpc-now'), `This page reads and sends through ${RPC} (this page's own).`);
   } finally {
     pins.pageRpc = null;
     tamper.call = null;
@@ -305,6 +307,53 @@ test("PAGE_RPC: a release's own endpoint is used, not the link's", async () => {
   // A page without its own endpoint still needs one in the link.
   assert.equal(await open(page, link(PORT_A, { do: 'overview', vault: phone.vault })), 'bad-link');
   assert.equal(await textOf(page, '#error-text'), 'The link is missing "rpc".');
+});
+
+test('PAGE_RPC is dead: the owner sets another endpoint under Details, approves, and can go back; the start screen offers one too', async () => {
+  // Another browser with the same passkey, so the requests to the dead endpoint stay out of the "normal use" record.
+  const D = await newDevice();
+  await copyPasskeys(A, D);
+  const page = D.page;
+  const DEAD = 'http://127.0.0.1:47819';
+  pins.pageRpc = DEAD;
+  try {
+    await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: phone.proposer.address, vault: phone.vault })], [phone.proposer]);
+    const p = await propose(phone, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+    // The link's endpoint works, but only the owner may replace the page's own.
+    const approve = link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq, fee: fee.b58 });
+    assert.equal(await open(page, approve), 'failed');
+    assert.match(await textOf(page, '#error-text'), /^The network endpoint http:\/\/127\.0\.0\.1:47819 could not be reached/);
+    assert.equal(await page.locator('#rpc-own').isVisible(), false, 'under Details');
+    await page.click('#error-details > summary');
+    assert.equal(await textOf(page, '#rpc-now'), `This page reads and sends through ${DEAD} (this page's own).`);
+    await page.fill('#rpc-own', 'ftp://example');
+    await page.click('#rpc-use');
+    assert.match(await textOf(page, '#rpc-msg'), /^That cannot be used: /);
+    await page.fill('#rpc-own', RPC);
+    await Promise.all([page.waitForEvent('load'), page.click('#rpc-use')]);
+    assert.equal(await waitState(page, ['ready', 'failed', 'error']), 'ready');
+    assert.equal(await textOf(page, '#sentence'), `Buy token ${T.shortAddress(token)} with 0.001 SOL? You get at least 0.001.`);
+    await openDetails(page);
+    assert.equal(await textOf(page, '#rpc-now'), `This page reads and sends through ${RPC} (yours, in place of this page's own).`);
+    assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+    assert.equal(env.vault(phone.vault).proposal.state, V.PROPOSAL_STATE.approved);
+    // Back to the page's own endpoint.
+    await Promise.all([page.waitForEvent('load'), page.click('#rpc-release')]);
+    assert.equal(await waitState(page, ['ready', 'failed', 'error', 'already-approved']), 'failed');
+    // The start screen keeps its endpoint field, filled with the page's own; what the owner types there is used.
+    assert.equal(await open(page, `${ORIGIN_A}/`), 'ready');
+    assert.equal(await page.locator('#manual-rpc').isVisible(), true);
+    assert.equal(await page.inputValue('#manual-rpc'), DEAD);
+    await page.fill('#manual-rpc', RPC);
+    await page.fill('#manual-vault', phone.vault);
+    await page.selectOption('#manual-do', 'overview');
+    await Promise.all([page.waitForEvent('load'), page.click('#manual-go')]);
+    assert.equal(await waitState(page, ['ready', 'failed', 'error']), 'ready');
+    assert.doesNotMatch(page.url(), /rpc=/);
+  } finally {
+    pins.pageRpc = null;
+    await D.context.close();
+  }
 });
 
 test('the pages are served byte for byte as in the repository, except the pinned genesis of config.js', async () => {

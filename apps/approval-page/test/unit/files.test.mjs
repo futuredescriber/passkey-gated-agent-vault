@@ -151,7 +151,7 @@ test('pages don\'t use removed actions', () => {
 });
 
 test('known fields only; the refund key is pasted only into the restore box, and nothing signs with it', () => {
-  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-rpc', 'restore-key', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'rpc-own', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-rpc', 'restore-key', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
   for (const [page, dir] of Object.entries(PAGES)) {
     const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.startsWith('vendor/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');
@@ -209,11 +209,16 @@ test('no URL outside the page except the connect-src placeholders and Phantom; n
       for (const u of urls) assert.ok(['http://localhost:*', 'http://127.0.0.1:*', 'https://host[:port]', 'http://localhost[:port]', 'https://phantom.app/ul/v1'].includes(u), `${page}/${f}: ${u}`);
       assert.doesNotMatch(s, /sessionStorage|indexedDB|document\.cookie|\beval\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write|import\(|@import|url\(/, `${page}/${f}`);
       // The phone flow keeps its state, the Phantom session and the refund key in the page's storage; the stores are handed it.
-      // The approval page only reads the refund key back, to pay the network fee.
+      // The approval page only reads the refund key back, to pay the network fee, and keeps the owner's own endpoint.
       if (!(page === 'setup' && f === 'open.js') && !(page === 'site' && f === 'app.js')) assert.doesNotMatch(s, /localStorage/, `${page}/${f}`);
     }
   }
-  assert.deepEqual(read(PAGES.site, 'app.js').match(/.*localStorage.*/g).map((l) => l.trim()), ['const key = loadRefundKey(localStorage, vault);']);
+  assert.deepEqual(read(PAGES.site, 'app.js').match(/.*localStorage.*/g).map((l) => l.trim()), [
+    'const key = loadRefundKey(localStorage, vault);',
+    'const url = localStorage.getItem(OWN_RPC);',
+    'if (url) localStorage.setItem(OWN_RPC, url);',
+    'else localStorage.removeItem(OWN_RPC);',
+  ]);
 });
 
 test('hidden things stay hidden: the display rules for buttons and choices would otherwise show them', () => {
