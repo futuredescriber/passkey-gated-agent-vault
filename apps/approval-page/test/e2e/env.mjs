@@ -189,9 +189,9 @@ async function addTab(device) {
 }
 
 /** An owner's phone: a browser context with one tab and one virtual authenticator. */
-export async function newDevice() {
+export async function newDevice({ userAgent } = {}) {
   // Not UTC, so "your time" differs from UTC (run.sh sets TZ for this process too).
-  const context = await browser.newContext({ timezoneId: process.env.TZ });
+  const context = await browser.newContext({ timezoneId: process.env.TZ, userAgent });
   const device = { context, requests: [], csp: [], errors: [] };
   context.on('request', (r) => device.requests.push(r.url()));
   await context.addInitScript(() => {

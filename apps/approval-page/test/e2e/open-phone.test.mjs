@@ -37,10 +37,12 @@ test.after(teardown);
  * documents, by a redirect to `redirect_link` (the same tab), or, with
  * `newTab`, by keeping the reply address for the test to open in another tab.
  * `change(message)` alters what it signs; `error` is its error reply to a signing request.
+ * A `redirect_link` wrapped in a browser's scheme (iOS) is kept in `links` and
+ * handed back as iOS hands it to that browser: with its plain scheme again.
  */
 async function fakePhantom(device, wallet) {
   const kp = nacl.box.keyPair();
-  const fake = { newTab: false, pending: null, change: null, error: null, requests: [] };
+  const fake = { newTab: false, pending: null, change: null, error: null, requests: [], links: [] };
   let dapp = null;
   const seal = (obj) => {
     const nonce = nacl.randomBytes(24);
@@ -50,7 +52,8 @@ async function fakePhantom(device, wallet) {
   await device.context.route('https://phantom.app/ul/v1/**', async (route) => {
     const u = new URL(route.request().url());
     fake.requests.push(u.pathname);
-    const back = new URL(u.searchParams.get('redirect_link'));
+    fake.links.push(u.searchParams.get('redirect_link'));
+    const back = new URL(handOff(u.searchParams.get('redirect_link')));
     let reply;
     if (u.pathname === '/ul/v1/connect') {
       dapp = u.searchParams.get('dapp_encryption_public_key');
@@ -75,6 +78,13 @@ async function fakePhantom(device, wallet) {
     return route.fulfill({ status: 302, headers: { location: back.href } });
   });
   return fake;
+}
+
+/** What iOS opens for a wrapped address: the browser named by the scheme, with the plain address. */
+function handOff(s) {
+  const m = /^(?:x-safari-(https?)|microsoft-edge-(https?)|(googlechromes?)):(.*)$/.exec(s);
+  if (!m) return s;
+  return `${m[1] ?? m[2] ?? (m[3] === 'googlechromes' ? 'https' : 'http')}:${m[4]}`;
 }
 
 let opened = null; // the vault of the first test: { device, page, link, vault, setup, wallet, refundSecret }
@@ -266,6 +276,28 @@ test('a new tab: the reply from Phantom opens in another tab and resumes the flo
   assert.equal(await go(third.page, fake.pending), 'open-done', await textOf(third.page, 'main'));
   assert.equal(await textOf(third.page, '#open-step'), 'Vault open. You can go back to the chat.');
   assert.equal(await textOf(third.page, '#open-note'), 'You can close the other tab.');
+});
+
+test("Chrome on an iPhone: Phantom is asked to return to Chrome (its scheme around the same address), and the flow completes", async () => {
+  const device = await newDevice({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1' });
+  const { page } = device;
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const link = invitation();
+  const fake = await fakePhantom(device, wallet);
+  assert.equal(await go(page, link.url), 'open-passkey', await textOf(page, 'main'));
+  assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
+  assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
+  const flow = new URL(page.url()).searchParams.get('flow');
+  assert.equal(new URL(page.url()).protocol, 'http:', 'back on the plain address');
+  assert.equal(await tap(page), 'open-phantom', await textOf(page, 'main'));
+  assert.equal(await tap(page), 'open-done', await textOf(page, 'main'));
+  // The test origin is http, so Chrome's http scheme (googlechromes: is the https one, see the unit tests).
+  const want = `googlechrome://${new URL(ORIGIN_A).host}/setup/?flow=${encodeURIComponent(flow)}`;
+  assert.deepEqual(fake.links, [want, want]);
+  assert.deepEqual(fake.requests, ['/ul/v1/connect', '/ul/v1/signTransaction']);
+  assert.deepEqual(device.errors, []);
+  assert.deepEqual(device.csp, []);
 });
 
 test('wrong browser: a reply for a flow this browser does not have', async () => {

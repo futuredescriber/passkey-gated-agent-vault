@@ -325,10 +325,14 @@ are not flagged. This is best effort, with known limits:
 - The guard against repeating the attempt lives in the tab's name, so a
   new tab that is itself flagged (for example a page served over plain
   `http://` from a LAN address, where browsers hide WebAuthn) tries once more.
-- `x-safari-https:` always opens Safari. If Safari is not the phone's default
-  browser, Phantom may return the owner to the default one, where the page
-  shows its existing screen for that ("Open the agent's link again in the
-  browser you started in.").
+- Phantom opens its return address in the phone's default browser. On iOS the
+  page wraps that address in the scheme of the browser it runs in, so the
+  owner comes back to the same one: `x-safari-https:` (Safari),
+  `googlechromes:` (Chrome), `microsoft-edge-https:` (Edge). Other iOS
+  browsers (Firefox and the rest) still come back to the default browser,
+  and Brave, which says it is Safari, is sent to Safari. There, and on
+  Android, a return to another browser shows "Open the agent's link again in
+  the browser you started in."
 
 The page builds the setup itself: the link's agent, mints, mode and salt, the
 new passkey, a new refund key (WebCrypto Ed25519), and the release defaults

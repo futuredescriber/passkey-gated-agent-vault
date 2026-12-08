@@ -132,7 +132,7 @@ async function run(flowId, flow, reply) {
     setState('open-cancelled');
     progress('open-cancelled');
   };
-  const redirectLink = `${new URL('./', location.href).href}?flow=${encodeURIComponent(flowId)}`;
+  const redirectLink = P.returnLink(location, navigator.userAgent, flowId, navigator.maxTouchPoints); // back to this same browser on iOS
   const s = flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null;
 
   // Phantom's answer first: it needs no network.

@@ -128,3 +128,75 @@ test('a reply for an unknown flow id throws', () => {
   assert.throws(() => P.readSignReply(reply, empty, 'flow1'), want);
   assert.throws(() => P.signTransactionUrl({ wire: Uint8Array.of(1), storage: empty, flowId: 'flow1', redirectLink: REDIRECT }), want);
 });
+
+// The return address: back to the browser the flow runs in (setup/phantom.js returnLink).
+const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+const UA = {
+  safari: `${IOS} Version/17.4 Mobile/15E148 Safari/604.1`,
+  chrome: `${IOS} CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1`,
+  edge: `${IOS} Version/17.0 EdgiOS/124.0.2478.50 Mobile/15E148 Safari/605.1.15`,
+  firefox: `${IOS} FxiOS/125.0 Mobile/15E148 Safari/605.1.15`,
+  opera: `${IOS} Version/17.0 Mobile/15E148 Safari/604.1 OPT/4.5.0`,
+  google: `${IOS} GSA/310.0.621847700 Mobile/15E148 Safari/604.1`,
+  duckduckgo: `${IOS} Version/17.4 Mobile/15E148 Safari/604.1 Ddg/17.4`,
+  webview: `${IOS} Mobile/15E148`, // an app's own view: no Safari token
+  ipadDesktop: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15',
+  android: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+  mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15',
+};
+const at = (href) => ({ href, protocol: new URL(href).protocol, search: 'ignored', hash: '#ignored' });
+/** What iOS hands the browser a wrapped address opens: the same address with its plain scheme again. */
+function handOff(s) {
+  const m = /^(?:x-safari-(https?)|microsoft-edge-(https?)|(googlechromes?)):(.*)$/.exec(s);
+  if (!m) return s;
+  const scheme = m[1] ?? m[2] ?? (m[3] === 'googlechromes' ? 'https' : 'http');
+  return `${scheme}:${m[4]}`;
+}
+
+test('return address: the same browser on iOS (Safari, Chrome, Edge), the plain address elsewhere', () => {
+  const loc = at('https://page.example/setup/#do=open&agent=A111111111111&amount=1');
+  const plain = 'https://page.example/setup/?flow=f1';
+  const want = {
+    safari: `x-safari-${plain}`, chrome: 'googlechromes://page.example/setup/?flow=f1', edge: `microsoft-edge-${plain}`,
+    firefox: plain, opera: plain, google: plain, duckduckgo: plain, webview: plain, ipadDesktop: plain, android: plain, mac: plain,
+  };
+  for (const [name, ua] of Object.entries(UA)) assert.equal(P.returnLink(loc, ua, 'f1'), want[name], name);
+  // An iPad asking for the desktop site says Macintosh, but has touch points.
+  assert.equal(P.returnLink(loc, UA.ipadDesktop, 'f1', 5), `x-safari-${plain}`);
+  assert.equal(P.returnLink(loc, undefined, 'f1'), plain);
+});
+
+test("return address: built from the page's location (its folder) and the flow id only, as before", () => {
+  for (const [href, base] of [
+    ['https://page.example:8443/setup/?x=1#do=open', 'https://page.example:8443/setup/'],
+    ['http://127.0.0.1:47811/setup/index.html#do=open', 'http://127.0.0.1:47811/setup/'],
+    ['https://[::1]:8443/setup/', 'https://[::1]:8443/setup/'],
+    ['https://xn--bcher-kva.example/setup/', 'https://xn--bcher-kva.example/setup/'],
+  ]) {
+    const loc = at(href);
+    for (const id of ['f1', 'a b&c=#d']) {
+      const plain = `${new URL('./', href).href}?flow=${encodeURIComponent(id)}`; // the address of earlier versions
+      assert.equal(P.returnLink(loc, UA.android, id), plain);
+      assert.ok(plain.startsWith(base));
+      const safari = P.returnLink(loc, UA.safari, id);
+      assert.equal(safari, `x-safari-${plain}`);
+      assert.equal(handOff(P.returnLink(loc, UA.chrome, id)), plain);
+      assert.equal(handOff(P.returnLink(loc, UA.edge, id)), plain);
+    }
+  }
+  assert.equal(P.returnLink(at('http://127.0.0.1:47811/setup/'), UA.chrome, 'f1'), 'googlechrome://127.0.0.1:47811/setup/?flow=f1');
+  assert.equal(P.returnLink(at('http://127.0.0.1:47811/setup/'), UA.edge, 'f1'), 'microsoft-edge-http://127.0.0.1:47811/setup/?flow=f1');
+});
+
+test("return address: Phantom's added reply still reads on return, and the scheme is gone by then", () => {
+  const loc = at('https://page.example:8443/setup/#do=open');
+  const reply = { phantom_encryption_public_key: 'K111111111111', nonce: 'N111111111111', data: 'D111111111111' };
+  for (const ua of [UA.safari, UA.chrome, UA.edge, UA.android]) {
+    const back = new URL(P.returnLink(loc, ua, 'a b')); // what Phantom does: parse redirect_link, add its reply
+    for (const [k, v] of Object.entries(reply)) back.searchParams.set(k, v);
+    const opened = new URL(handOff(back.href));
+    assert.equal(opened.href.startsWith('https://page.example:8443/setup/?'), true, ua);
+    assert.equal(opened.hash, '');
+    assert.deepEqual(Object.fromEntries(opened.searchParams), { flow: 'a b', ...reply }, ua);
+  }
+});
