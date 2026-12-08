@@ -5,7 +5,7 @@
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
-import { OLDER_VAULT, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
+import { FEE_LINE, OLDER_VAULT, REFUND_KEY, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
 
 const T_group = (n) => groupDigits(String(n));
 
@@ -127,44 +127,109 @@ export function programLine(p) {
 
 // ---------------------------------------------------------------- the fee key
 
-/** No page may use an opened vault's refund key, even to pay fees. */
+/** No page may use an opened vault's refund key, even to pay fees, unless this phone keeps it. */
 export const isRefundKey = (key, v) => Boolean(key && v?.opened && key.address === v.recovery);
 export const REFUND_KEY_IN_LINK = "The fee key in this link is this vault's refund key, so this page will not use it. Anyone who has seen this link can close the vault. Do not share or open it again.";
+export const NO_FEE_KEY = 'There is no fee key: this phone keeps none for this vault, and none was pasted.';
+
+/** Lamports a fee payer spends on one passkey action: its own signature and the passkey's. */
+const FEE_LAMPORTS = 10_000n;
 
 /**
- * The fee key: from the link, or pasted. It pays fees and grants nothing.
- * `v` is the vault that the screen is about, if there is one.
+ * Which key pays: the vault's refund key this phone keeps (`stored`), else a
+ * key from the link or pasted (`pasted`), never the vault's refund key given
+ * to the page. Both are 64-byte secrets (seed, then public key); the caller
+ * imports the chosen one, which checks that its halves match.
  */
-export function renderFee(box, rpc, wallet, update, v) {
-  if (isRefundKey(wallet.key, v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
+export function chooseFeeKey({ stored, pasted, v }) {
+  if (stored) return { key: stored, source: 'stored' };
+  if (pasted) {
+    if (isRefundKey({ address: V.toAddress(pasted.subarray(32, 64)) }, v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
+    return { key: pasted, source: 'pasted' };
+  }
+  throw new Stop(NO_FEE_KEY);
+}
+
+/**
+ * The fee key: the refund key this phone keeps, if it holds enough to pay;
+ * else from the link, or pasted under Details. It pays fees only.
+ * `fee` is `{ stored, link }` (64-byte secrets or null); `v` is the vault that
+ * the screen is about, if there is one. The one sentence the owner must read,
+ * if any, goes in `line` (or at the top of `box` when there is no `line`).
+ * Sets `wallet.key` (an imported key) once a key is chosen.
+ */
+export async function renderFee(box, rpc, wallet, update, v, { stored = null, link = null } = {}, line = null) {
+  const say = (words) => {
+    if (line) {
+      line.hidden = !words;
+      line.textContent = words ?? '';
+    }
+    return words && !line ? [el('p', { id: 'fee-line' }, words)] : [];
+  };
+  // A refund key in the link is refused whatever this phone keeps.
+  if (link) chooseFeeKey({ stored: null, pasted: link, v });
+  let note = null;
+  if (stored) {
+    const address = V.toAddress(stored.subarray(32, 64));
+    const [[acc], rent] = await Promise.all([N.getAccounts(rpc, [address]), rpc('getMinimumBalanceForRentExemption', [0])]);
+    // A fee payer must keep its rent minimum, or the network refuses the transaction.
+    if ((acc?.lamports ?? 0n) < BigInt(rent) + FEE_LAMPORTS) {
+      stored = null;
+      note = link ? FEE_LINE.lowLink : FEE_LINE.low;
+    }
+  }
   const grants = 'It pays the network fee only; it cannot approve or move anything.';
-  async function showKey(from) {
+  async function showKey(from, extra = grants) {
     const [acc] = await N.getAccounts(rpc, [wallet.key.address]);
     const sol = acc ? `${Number(acc.lamports) / 1e9}`.slice(0, 12) : '0';
-    box.replaceChildren(el('p', {}, `Fee payer (${from}): `, el('span', { class: 'addr' }, wallet.key.address), `, holding ${sol} SOL (read from Solana). ${grants}`));
+    box.replaceChildren(...say(note), el('p', {}, `Fee payer (${from}): `, el('span', { class: 'addr' }, wallet.key.address), `, holding ${sol} SOL (read from Solana). ${extra}`));
     update();
   }
-  if (wallet.key) return showKey('from the link');
+  if (stored || link) {
+    const { key, source } = chooseFeeKey({ stored, pasted: link, v });
+    try {
+      wallet.key = await N.importFeeKey(key);
+    } catch {
+      if (source === 'pasted') throw new Stop('The fee key in this link is not usable. Ask for a new link, or open it without the fee key and paste one.');
+      // What this phone keeps is not a usable key: as if it kept none.
+      return renderFee(box, rpc, wallet, update, v, { stored: null, link }, line);
+    }
+    if (source === 'stored') return showKey("the vault's refund key, kept on this phone", `${REFUND_KEY} Here it only pays the network fee.`);
+    return showKey('from the link');
+  }
+  note ??= FEE_LINE.none;
   const input = el('textarea', { id: 'fee-key', rows: '3', autocomplete: 'off', spellcheck: 'false' });
   const use = el('button', { id: 'fee-use', type: 'button' }, 'Use this fee key');
   const msg = el('p', { id: 'fee-msg' });
   use.addEventListener('click', async () => {
+    let bytes;
     try {
-      const key = await N.importFeeKey(N.parseFeeKey(input.value));
-      input.value = '';
-      if (isRefundKey(key, v)) {
-        msg.textContent = "That is this vault's refund key, so this page will not use it. Never paste it on any page. Use another key to pay the fees.";
-        return;
-      }
-      wallet.key = key;
-      await showKey('pasted, kept only in this page until you close it');
+      bytes = N.parseFeeKey(input.value);
     } catch {
       msg.textContent = 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.';
+      return;
+    } finally {
+      input.value = '';
     }
+    try {
+      chooseFeeKey({ stored: null, pasted: bytes, v });
+    } catch {
+      msg.textContent = "That is this vault's refund key, so this page will not use it as a pasted key. Use another key to pay the fees.";
+      return;
+    }
+    try {
+      wallet.key = await N.importFeeKey(bytes);
+    } catch {
+      msg.textContent = 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.';
+      return;
+    }
+    note = null;
+    await showKey('pasted, kept only in this page until you close it');
   });
   box.replaceChildren(
-    el('label', { for: 'fee-key' }, 'This link carries no fee key. Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
-    ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key.')] : []),
+    ...say(note),
+    el('label', { for: 'fee-key' }, 'Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
+    ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key here.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),
   );
   update();
@@ -181,6 +246,8 @@ const VALIDITY_SECS = 600;
  * options prepared beforehand (Safari requires the call within the tap).
  * `spec`:
  *   verb                          the button's words
+ *   line(state, d)                optional: the one sentence shown above the button (default: d.sentence,
+ *                                 which then also goes under Details)
  *   load()                        chain state; throws Stop if the action cannot go ahead
  *   payload(state)                the bytes the passkey signs (besides the fixed fields)
  *   describe(state, payload)      the words, from the payload only
@@ -193,8 +260,8 @@ const VALIDITY_SECS = 600;
  *   after(rpc, state, fee)        what happened, in words
  *   choose(state, rerender, update), ready(state)   optional
  */
-export async function runAction({ rpc, feeKey }, spec) {
-  const wallet = { key: feeKey };
+export async function runAction({ rpc, fee }, spec) {
+  const wallet = { key: null };
   let state;
   let payload;
   let d;
@@ -235,9 +302,14 @@ export async function runAction({ rpc, feeKey }, spec) {
     payload = spec.payload(state);
     d = spec.describe(state, payload);
     document.body.classList.toggle('danger', d.danger);
+    // A trade shows one sentence and its button; the banner and every detail are under Details.
+    $('banner').hidden = !d.danger;
     $('banner').className = d.danger ? 'banner danger' : 'banner';
     $('banner').textContent = d.danger ? `⚠ ${d.banner}` : d.banner;
-    $('sentence').replaceChildren(...partNodes(d.sentence));
+    const short = spec.line?.(state, d) ?? null;
+    $('sentence').replaceChildren(...partNodes(short ?? d.sentence));
+    $('full').hidden = !short;
+    $('full').replaceChildren(...(short ? partNodes(d.sentence) : []));
     $('consequence').hidden = !d.consequence;
     if (d.consequence) $('consequence').replaceChildren(...partNodes(d.consequence));
     $('config').hidden = !d.lines;
@@ -297,11 +369,11 @@ export async function runAction({ rpc, feeKey }, spec) {
 
   setState('loading');
   state = await spec.load();
-  if (isRefundKey(wallet.key, state.v)) throw new Stop(REFUND_KEY_IN_LINK, 'bad-link');
+  if (fee.link) chooseFeeKey({ stored: null, pasted: fee.link, v: state.v });
   show('action', ...(spec.alsoShow ?? []));
   if (spec.choose) spec.choose(state, render, update);
   render();
-  renderFee($('fee'), rpc, wallet, update, state.v);
+  await renderFee($('fee'), rpc, wallet, update, state.v, fee, $('fee-line'));
   $('confirm').addEventListener('input', update);
   // Re-read while the screen is open (every minute, and whenever it comes back into view), so a
   // change on Solana, such as another tab's approval, shows before the tap rather than after it.

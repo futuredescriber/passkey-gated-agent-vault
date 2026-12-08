@@ -240,6 +240,11 @@ export async function waitState(page, states, timeout = 60_000) {
 
 export const textOf = (page, sel) => page.locator(sel).innerText();
 
+/** Unfolds the action screen's Details, as the owner would by tapping it. */
+export async function openDetails(page) {
+  if (!(await page.locator('#details').evaluate((d) => d.open))) await page.click('#details > summary');
+}
+
 /** Opens a link and waits until the page has decided what to show. */
 export async function open(page, url) {
   await page.goto('about:blank'); // the same URL again would only change the fragment, not load the page
@@ -355,10 +360,11 @@ export async function createLookupTable(addresses) {
  * wrapped-SOL sleeve listing `tokens`, the program's default limits, and the
  * funding wallet (`ctx.creator`) as its sole destination.
  */
-export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n } = {}) {
+export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n, refundKey } = {}) {
   const ctx = await H.newSetup(env, {
     tokens,
     passkey,
+    refundKey,
     agent: await env.keypair(),
     settings: { network: V.addressBytes(localGenesis), ...(sleeves && { sleeves }) },
   });

@@ -13,12 +13,12 @@ export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.
 
 /** The approval page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
-  approve: [['rpc', 'vault', 'seq'], ['fee']],
-  withdraw: [['rpc', 'vault', 'mint', 'amount', 'to'], ['fee']],
-  exit: [['rpc', 'vault'], ['fee', 'to']],
-  addtoken: [['rpc', 'vault', 'mint'], ['fee']],
-  lockdown: [['rpc', 'vault'], ['fee']],
-  overview: [['rpc', 'vault'], ['fee']],
+  approve: [['vault', 'seq'], ['rpc', 'fee']],
+  withdraw: [['vault', 'mint', 'amount', 'to'], ['rpc', 'fee']],
+  exit: [['vault'], ['rpc', 'fee', 'to']],
+  addtoken: [['vault', 'mint'], ['rpc', 'fee']],
+  lockdown: [['vault'], ['rpc', 'fee']],
+  overview: [['vault'], ['rpc', 'fee']],
 };
 
 /** Links this page had for the older vault type: settings changes and recovery actions. They are refused (text.js `OLDER_VAULT`). */

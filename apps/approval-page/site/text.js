@@ -236,6 +236,35 @@ export const REFUND_KEY = 'It can close this vault at once and send everything t
 export const openedRecoveryPowers = (v) =>
   `${REFUND_KEY}${v.exiting ? ' This vault is already closed.' : ''}`;
 
+// ---------------------------------------------------------------- the approval page's one sentence
+
+/** A token in the one sentence: its name from this page's list (a label), else its shortened address. */
+const tokenName = (mint) => (TOKENS[mint] ? [label(TOKENS[mint].symbol)] : [`token ${shortAddress(mint)}`]);
+
+/**
+ * A trade approval in one sentence: `<Buy|Sell> <token> with <amount>? You get at least <min>.`
+ * The token is named once; the sleeve's reserve carries its unit. `p` is a decoded proposal.
+ * Null when neither side is `reserveMint` (the page then shows the full sentence).
+ */
+export function tradeLine(p, reserveMint) {
+  if (p.inputMint === reserveMint) {
+    return ['Buy ', ...tokenName(p.outputMint), ' with ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), `? You get at least ${formatAmount(p.minOut, p.outputDecimals)}.`];
+  }
+  if (p.outputMint === reserveMint) {
+    return ['Sell ', ...tokenName(p.inputMint), ` with ${formatAmount(p.amount, p.inputDecimals)}? You get at least `, ...amountParts(p.minOut, p.outputDecimals, p.outputMint), '.'];
+  }
+  return null;
+}
+
+export const APPROVE_BUTTON = 'Approve with Face ID';
+
+/** The fee key, in one sentence where the owner must do something. */
+export const FEE_LINE = Object.freeze({
+  none: 'This phone keeps no fee key for this vault. Paste one under Details.',
+  low: 'The refund key this phone keeps holds too little SOL to pay the network fee. Paste a fee key under Details.',
+  lowLink: 'The refund key this phone keeps holds too little SOL to pay the network fee, so the fee key in the link pays.',
+});
+
 // ---------------------------------------------------------------- the setup page's phone flow (#do=open)
 
 /** An address shortened for a sentence: its first and last four characters. Details show it in full. */

@@ -14,7 +14,7 @@ import path from 'node:path';
 import {
   H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, PORT_FRAME, PROGRAM_ID, PROXY, RPC, V,
   confirmAndGo, confirmedVault, enrol, env, feeKey, hostOf, link, lockDown, newDevice, open, ownerPasskey, probe, propose, secondTab, serveFrame, setup,
-  signCounts, sleep, tamper, teardown, textOf, waitState,
+  openDetails, signCounts, sleep, tamper, teardown, textOf, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -117,7 +117,9 @@ test('RPC lies about a signed field (the minimum): the page shows the lie, the p
   try {
     const page = A.page;
     assert.equal(await open(page, approveLink(S, p.seq, { rpc: PROXY })), 'ready');
-    assert.match(await textOf(page, '#sentence'), /for at least 0\.000001 of an unlisted token\./);
+    assert.match(await textOf(page, '#sentence'), /\? You get at least 0\.000001\.$/);
+    await openDetails(page);
+    assert.match(await textOf(page, '#full'), /for at least 0\.000001 of an unlisted token\./);
     // The page decides only from Solana: the approval did not land, and the signature may still be valid, so: unknown.
     assert.equal(await confirmAndGo(page, null), 'unknown');
     assert.match(await textOf(page, '#status'), /^Unknown — could not confirm\. The network endpoint reports that the vault program refused it: .*\(ClientDataRejected, error 19\), but Solana does not show this action yet\. .* do not sign again before then\./);

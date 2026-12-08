@@ -45,29 +45,32 @@
 </section>
 
 <section id="action" hidden>
-  <p id="banner" class="banner"></p>
+  <p id="banner" class="banner" hidden></p>
   <p id="sentence" class="sentence"></p>
   <p id="consequence" class="consequence" hidden></p>
-  <p id="price" hidden></p>
-  <div id="choose" hidden></div>
-  <ol id="config" class="config" hidden></ol>
   <ul id="warnings" class="warnings" hidden></ul>
-  <p class="small">A <span class="label">dotted underline</span> marks a name from this page's own list or a value read from Solana: it is not part of what you sign. Addresses and amounts without it are.</p>
-  <h2>Read from Solana now (not part of what you sign)</h2>
-  <ul id="facts" class="facts"></ul>
-  <details>
-    <summary>Also part of what you sign</summary>
-    <dl id="signed"></dl>
-  </details>
-  <h2>Fee</h2>
-  <div id="fee"></div>
+  <div id="choose" hidden></div>
   <div id="step2" hidden>
     <label for="confirm">This is not a trade approval. To continue, type <strong id="word"></strong> below.</label>
     <input id="confirm" autocomplete="off" autocapitalize="characters" spellcheck="false">
   </div>
-  <button id="go" type="button" disabled>Approve with passkey</button>
+  <p id="fee-line" hidden></p>
+  <button id="go" type="button" disabled>Approve with Face ID</button>
   <p id="status" role="status"></p>
   <div id="after"></div>
+  <details id="details">
+    <summary>Details</summary>
+    <p id="full" hidden></p>
+    <p id="price" hidden></p>
+    <ol id="config" class="config" hidden></ol>
+    <p class="small">A <span class="label">dotted underline</span> marks a name from this page's own list or a value read from Solana: it is not part of what you sign. Addresses and amounts without it are.</p>
+    <h2>Read from Solana now (not part of what you sign)</h2>
+    <ul id="facts" class="facts"></ul>
+    <h2>Also part of what you sign</h2>
+    <dl id="signed"></dl>
+    <h2>Fee</h2>
+    <div id="fee"></div>
+  </details>
 </section>
 
 <section id="overview" hidden></section>

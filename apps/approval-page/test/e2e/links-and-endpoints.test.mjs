@@ -13,7 +13,7 @@ import path from 'node:path';
 import {
   ORIGIN_A, PORT_A, PORT_B, PROGRAM_ID, PROXY, RPC, V,
   confirmAndGo, confirmedVault, enrol, env, feeKey, hostOf, link, newDevice, open, ownerPasskey, propose, setup,
-  signCounts, sleep, tamper, teardown, textOf, waitState,
+  openDetails, signCounts, sleep, tamper, teardown, textOf, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -258,6 +258,7 @@ test('screens: withdraw (listed, unlisted, big numbers grouped), lock down, exit
   await shots(p, '14-lockdown');
   assert.equal(await open(p, link(PORT_A, { do: 'exit', rpc: RPC, vault: S.vault })), 'ready');
   await shots(p, '15-exit-choose-no-fee');
+  await openDetails(p);
   await p.fill('#fee-key', 'not a key');
   await p.click('#fee-use');
   assert.equal(await textOf(p, '#fee-msg'), 'That is not a usable Solana key. Paste the whole key: base58 text, or a list of 64 numbers in square brackets.');

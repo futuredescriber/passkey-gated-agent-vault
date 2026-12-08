@@ -6,7 +6,9 @@ program enforces its own rules for every action, whatever the pages say.
 
 - **The approval page** (`site/`, served at `<origin>/`) is what an owner uses
   day to day. It approves a trade, withdraws, exits, locks down, enrolls a new
-  mint on an expandable vault, and shows a read-only overview. Every vault has
+  mint on an expandable vault, and shows a read-only overview. A trade shows
+  one sentence and one button (`Buy <token> with <amount>? You get at least
+  <min>.`, `Approve with Face ID`); everything else is under `Details`. Every vault has
   one passkey, one sleeve, and one payout wallet. This is the page meant to be
   published once and locked.
 - **The setup page** (`setup/`, served at `<origin>/setup/`) opens a vault on
@@ -165,12 +167,16 @@ Approval page (`<origin>/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `approve` | `rpc`, `vault`, `seq` (proposal number), `fee` optional |
-| `withdraw` | `rpc`, `vault`, `mint`, `amount` (base units), `to`, `fee` optional |
-| `exit` | `rpc`, `vault`, `to` optional (only the source wallet), `fee` optional. Refused once an exit is in effect |
-| `addtoken` | `rpc`, `vault`, `mint`, `fee` optional (adds one trade mint to a confirmed expandable vault) |
-| `lockdown` | `rpc`, `vault`, `fee` optional |
-| `overview` | `rpc`, `vault`, `fee` optional (used to sweep after an exit) |
+| `approve` | `vault`, `seq` (proposal number) |
+| `withdraw` | `vault`, `mint`, `amount` (base units), `to` |
+| `exit` | `vault`, `to` optional (only the source wallet). Refused once an exit is in effect |
+| `addtoken` | `vault`, `mint` (adds one trade mint to a confirmed expandable vault) |
+| `lockdown` | `vault` |
+| `overview` | `vault` (used to sweep after an exit) |
+
+Every approval-page link may also carry `rpc` and `fee`. `rpc` is required
+only when the page pins no endpoint (`PAGE_RPC` is `null`); a page that pins
+one uses it and ignores the link's, and its start screen asks for no endpoint.
 
 `change`, `cancel`, `cancelrecovery`, and `apply` were links for older vaults
 and are refused.
@@ -186,17 +192,26 @@ Setup page (`<origin>/setup/#…`):
 
 `setup` and `confirm` were links for older vault versions and are refused.
 
-`fee` is a throwaway Solana key (64 bytes, base58) holding a few cents. It
-only pays fees (and, when needed, token-account rent): it cannot approve,
-move, or withdraw anything. Without `fee`, the approval page asks the owner to
-paste a key. The approval page's start screen lets the owner type their own
-endpoint and vault address to see the vault, exit, or lock down when the desk
-is gone.
+**Who pays the network fee.** On the phone that opened the vault (`#do=open`),
+the approval page pays with the vault's refund key that the phone keeps
+(`agent-vault:refund:<vault>`): the `approve` instruction and the other
+passkey actions need no particular signer. The key only signs the
+transaction in the page; it is never sent anywhere else. If it holds less
+than its rent minimum plus the fee, the page says so in one sentence and asks
+for a fee key under `Details`. Without a kept key (another phone, cleared site
+data, a vault set up with the kit), the page uses the link's `fee`, else asks
+the owner to paste one under `Details`. `fee` is a throwaway Solana key
+(64 bytes, base58) holding a few cents. It only pays fees (and, when needed,
+token-account rent): it cannot approve, move, or withdraw anything. The
+approval page's start screen lets the owner type their own vault address (and
+endpoint, if the page pins none) to see the vault, exit, or lock down when the
+desk is gone.
 
-**Never use a vault's refund key as a fee key.** If it is pasted or is in a
-link of the approval page, the page refuses it before signing or sending
-anything. Only the setup page's phone flow holds it: it makes the key, keeps
-it in the browser, and takes it back in its `Restore refund key` box. The only
+**Never give a vault's refund key to a page as a fee key.** If it is pasted or
+is in a link of the approval page, the page refuses it before signing or
+sending anything. Only the setup page's phone flow gives the pages the key:
+it makes the key and keeps it in the browser, and its `Restore refund key` box
+takes a saved copy back. The only
 wallet any page talks to is the Phantom app, through its deeplinks, in the
 phone flow; no page uses a browser wallet extension.
 
@@ -308,7 +323,10 @@ balances, upgrade lock state) are marked with a dotted underline or listed
 under "Read from Solana now (not part of what you sign)". External text is
 shown only in a labelled box with unusual characters escaped. Every action
 except a trade approval has its own banner, a one-sentence consequence, and a
-typed confirmation word before the passkey button activates.
+typed confirmation word before the passkey button activates. A trade's one
+sentence names the token by its listed name or shortened address, and says
+`Buy` or `Sell` from the sleeve's reserve read from Solana; the full signed
+sentence is the first line under `Details`.
 
 **What a dishonest approval page can do.** It can get the owner to sign one
 action other than the one shown. If that action is a swap, the cost is one
@@ -316,6 +334,8 @@ swap inside the caps (note: selling caps track purchase cost, not current
 market value). A withdrawal or exit can pay only the source wallet. A lock
 down or exit is permanent. An expandable vault permits a signed mint
 enrollment; the program fixes the passkey and payout wallet in both modes.
+On a phone that keeps the vault's refund key, it can also read that key and
+close the vault, which pays only the source wallet.
 
 **What a dishonest setup page can do.** It can mislead the owner during
 `#do=wallet-open` (the owner's independent `agent-vault check-opening`

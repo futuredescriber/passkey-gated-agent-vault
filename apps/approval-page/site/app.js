@@ -9,7 +9,8 @@ import * as V from './vault-client/index.js';
 import * as C from './core.js';
 import * as N from './chain.js';
 import * as T from './text.js';
-import { PROGRAM_ID, TOKENS } from './config.js';
+import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
+import { loadRefundKey } from './refund-store.js';
 import { $, Stop, el, fail, li, loadVault, programLine, renderFee, runAction, setState, show, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
@@ -97,7 +98,7 @@ function swapFacts(s, p) {
 const vaultPasskeys = (s) => s.v.passkeys;
 
 const SCREENS = {
-  async approve({ link, rpc, feeKey }) {
+  async approve({ link, rpc, fee }) {
     const load = async () => {
       const s = await loadForAction(rpc, link.vault);
       const p = s.v.proposal;
@@ -109,8 +110,9 @@ const SCREENS = {
       s.mintFacts = await mintFacts(rpc, [p.inputMint, p.outputMint]);
       return s;
     };
-    return runAction({ rpc, feeKey }, {
-      verb: 'Approve with passkey',
+    return runAction({ rpc, fee }, {
+      verb: T.APPROVE_BUTTON,
+      line: (s, d) => T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint),
       load,
       payload: (s) => s.v.proposal.signedBytes,
       describe: (s, payload) => C.describeApprove(payload, { now: s.now }),
@@ -124,7 +126,7 @@ const SCREENS = {
     });
   },
 
-  async withdraw({ link, rpc, feeKey }) {
+  async withdraw({ link, rpc, fee }) {
     const load = async () => {
       const s = await loadForAction(rpc, link.vault);
       if (!s.v.destinations.includes(link.to)) throw new Stop('That wallet is not the source wallet of this vault; the program would refuse this withdrawal.');
@@ -138,7 +140,7 @@ const SCREENS = {
       s.destHeld = dest && dest.data.length >= 72 ? V.readU64(dest.data, 64) : 0n;
       return s;
     };
-    return runAction({ rpc, feeKey }, {
+    return runAction({ rpc, fee }, {
       verb: 'Withdraw with passkey',
       load,
       // The decimals are read from the mint and signed; the program checks them.
@@ -163,13 +165,13 @@ const SCREENS = {
     });
   },
 
-  async exit({ link, rpc, feeKey }) {
+  async exit({ link, rpc, fee }) {
     const first = await loadForAction(rpc, link.vault);
     // The vault is not exiting (loadForAction), so this starts an exit; the banner and sentence come from the signed kind and payload.
     const choices = first.v.destinations;
     if (link.to && !choices.includes(link.to)) throw new Stop('That wallet is not the source wallet of this vault; the program would refuse this exit.');
     let to = link.to ?? (choices.length === 1 ? choices[0] : null);
-    return runAction({ rpc, feeKey }, {
+    return runAction({ rpc, fee }, {
       verb: 'Exit with passkey',
       load: () => loadForAction(rpc, link.vault),
       choose: link.to ? null : (s, rerender, update) => {
@@ -198,15 +200,15 @@ const SCREENS = {
       passkeys: vaultPasskeys,
       build: (s, approval) => ({ ix: I.exit({ programId: PROGRAM_ID, vault: s.address, destination: to, approval }) }),
       landed: (a) => a.v.exiting && a.v.exitDestination === to,
-      after: async (r, a, fee) => {
-        $('after').replaceChildren(sweepBox(rpc, a, () => fee));
+      after: async (r, a, payer) => {
+        $('after').replaceChildren(sweepBox(rpc, a, () => payer));
         return `an exit is in effect, to wallet ${a.v.exitDestination}. ${T.vaultClosed(a.v.exitDestination)}`;
       },
     });
   },
 
-  async addtoken({ link, rpc, feeKey }) {
-    return runAction({ rpc, feeKey }, {
+  async addtoken({ link, rpc, fee }) {
+    return runAction({ rpc, fee }, {
       verb: 'Add token with passkey',
       load: async () => {
         const s = await loadForAction(rpc, link.vault);
@@ -228,8 +230,8 @@ const SCREENS = {
     });
   },
 
-  async lockdown({ link, rpc, feeKey }) {
-    return runAction({ rpc, feeKey }, {
+  async lockdown({ link, rpc, fee }) {
+    return runAction({ rpc, fee }, {
       verb: 'Lock down with passkey',
       load: async () => {
         const s = await loadForAction(rpc, link.vault);
@@ -247,7 +249,7 @@ const SCREENS = {
     });
   },
 
-  async overview({ link, rpc, feeKey }) {
+  async overview({ link, rpc, fee }) {
     setState('loading');
     const s = await loadVault(rpc, link.vault);
     const { v, now } = s;
@@ -303,10 +305,10 @@ const SCREENS = {
       ], { id: 'ov-keys' }),
     );
     if (v.exiting) {
-      const wallet = { key: feeKey };
+      const wallet = { key: null };
       const feeBox = el('div', { id: 'ov-fee' });
       sec.append(el('h2', {}, 'Send everything to the exit destination'), feeBox, sweepBox(rpc, s, () => wallet.key, holdings));
-      renderFee(feeBox, rpc, wallet, () => {}, v);
+      await renderFee(feeBox, rpc, wallet, () => {}, v, fee);
     }
     show('overview');
     setState('ready');
@@ -362,10 +364,24 @@ function sweepBox(rpc, s, getFee, known) {
   return box;
 }
 
+/** The vault's refund key, if the phone setup left it in this page address's storage; it only ever signs here, as fee payer. */
+function storedRefundKey(vault) {
+  try {
+    const key = loadRefundKey(localStorage, vault);
+    return key?.length === 64 ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- start
 
 function showStart() {
   show('start');
+  // A release that pins its endpoint uses it for every link.
+  if (PAGE_RPC) {
+    for (const e of [$('manual-rpc'), document.querySelector('label[for="manual-rpc"]')]) e.remove();
+  }
   $('manual-do').addEventListener('change', () => {
     const adding = $('manual-do').value === 'addtoken';
     $('manual-mint').hidden = !adding;
@@ -374,7 +390,7 @@ function showStart() {
   });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
-    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), rpc: $('manual-rpc').value.trim(), vault: $('manual-vault').value.trim() }).toString();
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), ...(!PAGE_RPC && { rpc: $('manual-rpc').value.trim() }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
 }
@@ -402,16 +418,16 @@ async function main() {
     return stop(e instanceof T.LinkError ? e.message : 'This link cannot be read. Refusing it.', 'bad-link');
   }
   if (link.action === 'start') return showStart();
-  allowOnly(link.rpc);
-  $('loading').textContent = `Loading the vault from ${T.clean(T.rpcOrigin(link.rpc), 120)}…`;
-  const rpc = N.makeRpc(link.rpc);
+  // The endpoint this release pins for its network; the link's only when the release pins none.
+  const url = PAGE_RPC ?? link.rpc;
+  if (!url) return stop('The link is missing "rpc".', 'bad-link');
+  allowOnly(url);
+  $('loading').textContent = `Loading the vault from ${T.clean(T.rpcOrigin(url), 120)}…`;
+  const rpc = N.makeRpc(url);
   try {
-    const feeKey = link.fee ? await N.importFeeKey(link.fee).catch(() => {
-      throw new Stop('The fee key in this link is not usable. Ask for a new link, or open it without the fee key and paste one.');
-    }) : null;
-    await SCREENS[link.action]({ link, rpc, feeKey });
+    await SCREENS[link.action]({ link, rpc, fee: { stored: storedRefundKey(link.vault), link: link.fee } });
   } catch (e) {
-    fail(e, link.rpc);
+    fail(e, url);
   } finally {
     $('loading').textContent = '';
   }

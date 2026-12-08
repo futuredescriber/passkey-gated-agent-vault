@@ -15,7 +15,7 @@ import { keyFile } from '../../../../programs/vault/test/rpc-env.mjs';
 import { readSetup } from '../../../../packages/kit/src/setup-rules.js';
 import {
   H, LOCAL, ORIGIN_A, PORT_A, PROGRAM_ID, RPC, S, V,
-  confirmAndGo, enrol, env, feeKey, genesis, hostOf, link, newDevice, noRequestBeforePrompt, open, propose, setup, sleep, teardown, textOf, waitState,
+  confirmAndGo, enrol, env, feeKey, genesis, hostOf, link, newDevice, noRequestBeforePrompt, open, openDetails, propose, setup, sleep, teardown, textOf, waitState,
 } from './env.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../../../..');
@@ -157,7 +157,9 @@ test('demo: from a new passkey to an approved practice swap (direct wallet openi
   const proposal = await propose(vault, { inputMint: V.WSOL_MINT, outputMint: token, amount: spend, minOut: 2_000_000n });
   const fee = await feeKey(0.2);
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: s.vault, seq: proposal.seq, fee: fee.b58 })), 'ready', await textOf(page, 'main'));
-  assert.ok((await textOf(page, '#sentence')).includes(`sell exactly 0.005 SOL for at least 2.00 ${symbols[0]}`));
+  assert.equal(await textOf(page, '#sentence'), `Buy ${symbols[0]} with 0.005 SOL? You get at least 2.00.`);
+  await openDetails(page);
+  assert.ok((await textOf(page, '#full')).includes(`sell exactly 0.005 SOL for at least 2.00 ${symbols[0]}`));
   assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
 
   step('9. The agent carries out the approved swap.');

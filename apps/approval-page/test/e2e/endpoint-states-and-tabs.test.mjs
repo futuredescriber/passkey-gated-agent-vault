@@ -13,7 +13,7 @@ import path from 'node:path';
 import {
   ORIGIN_A, ORIGIN_B, PORT_A, PROGRAM_ID, RPC, V,
   confirmAndGo, confirmedVault, env, feeKey, link, newDevice, noRequestBeforePrompt, open, ownerPasskey, propose, secondTab, setup,
-  signCounts, teardown, textOf, waitState,
+  openDetails, signCounts, teardown, textOf, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -87,7 +87,10 @@ async function shots(page, name) {
 }
 
 const errorText = (p) => textOf(p, '#error-text');
-const facts = (p) => p.locator('#facts li').allInnerTexts();
+const facts = async (p) => {
+  await openDetails(p);
+  return p.locator('#facts li').allInnerTexts();
+};
 
 test.before(async () => {
   await setup();
