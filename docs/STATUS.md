@@ -59,8 +59,9 @@ Found on the phone:
   normal tab the whole flow worked.
 - A link opened from another app went to Chrome (the phone's default browser),
   which cannot see the refund key kept in Safari's storage, so the exit
-  button stayed disabled and the page's sentence was misleading. A fix is
-  queued.
+  button stayed disabled and the page's sentence was misleading. Task 14
+  fixes the sentence and adds an "Open in Safari" or "Open in Chrome" link
+  on iOS; not yet tried on a phone.
 - Earlier in the run, before Task 12, Phantom's plain https return opened
   Chrome instead of Safari, and the page stopped as designed.
 
@@ -68,6 +69,12 @@ Not run: Android; Chrome or Edge as the starting browser; a browser without
 CSS `:has()`; the page's rendering as the iPhone's toolbars come and go was
 looked at only by the owner, not recorded; tap counts; a Hermes agent session;
 closing the vault account; mainnet.
+
+Later on the branch: Task 13 brought the same look to the computer kit's
+screens (`#do=enrol`, `#do=wallet-open`, `#do=check`, the start page), and
+Task 14 is the fix above. At `a91ba1e`: `npm test` in `apps/approval-page`
+passed 86, the page e2e passed 73, `page.mjs check` and the leak gate passed.
+Not run on a phone: the kit screens and the Task 14 links.
 
 ## Phone owner flow, Tasks 1–7 (`phone-owner-flow`)
 
