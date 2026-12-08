@@ -2,8 +2,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import { saveFlow, loadFlow, dropFlow, newFlowId } from '../../setup/flow-store.js';
 import { savePendingRefundKey, promoteRefundKey, loadRefundKey } from '../../setup/refund-store.js';
+
+globalThis.self ??= globalThis;
+vm.runInThisContext(fs.readFileSync(new URL('../../setup/vendor/nacl-fast.min.js', import.meta.url), 'utf8'));
+const P = await import('../../setup/phantom.js');
 
 const memory = () => {
   const m = new Map();
@@ -44,4 +50,15 @@ test('a refund key is pending, then promoted to its vault', () => {
 
 test('promoting a refund key that was never saved throws', () => {
   assert.throws(() => promoteRefundKey(memory(), 'aa11', 'v'), /refund key/);
+});
+
+test('dropping a flow also removes its Phantom session keys', () => {
+  const s = memory();
+  const { dappPublicKey } = P.newSession(s, 'abc');
+  assert.ok(dappPublicKey);
+  saveFlow(s, 'abc', { step: 'connect' });
+  saveFlow(s, 'other', { step: 'connect' });
+  P.newSession(s, 'other');
+  dropFlow(s, 'abc');
+  assert.deepEqual(s.keys().sort(), ['agent-vault:flow:other', 'agent-vault:phantom:other']);
 });

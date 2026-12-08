@@ -37,4 +37,8 @@ export function loadFlow(storage, flowId) {
   return raw === null ? null : decode(JSON.parse(raw));
 }
 
-export const dropFlow = (storage, flowId) => storage.removeItem(key(flowId));
+/** Ends a flow: removes its state and the wallet app's session (encryption keys) kept by phantom.js. */
+export function dropFlow(storage, flowId) {
+  storage.removeItem(key(flowId));
+  storage.removeItem(`agent-vault:phantom:${flowId}`);
+}

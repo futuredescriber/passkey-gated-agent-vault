@@ -161,8 +161,8 @@ test('pages never ask for the refund key: only known fields, no wallet connectio
     assert.deepEqual([...html, ...made].map((m) => m[1]).sort(), fields[page], page);
     assert.doesNotMatch(code, /contenteditable|type: 'file'|type="file"|prompt\(/i, page);
     // The kit's opening rules name Phantom in one refusal (opening-rules.js); that is no wallet connection.
-    // The setup page's phantom.js speaks Phantom's documented deeplinks (no injected provider, nothing that signs with the refund key); no other file names it.
-    const named = own.filter((f) => f !== 'phantom.js').map((f) => read(dir, f)).join('\n').replaceAll('Phantom changed the transaction, so nothing was sent.', '');
+    // The setup page's phantom.js speaks Phantom's documented deeplinks (no injected provider, nothing that signs with the refund key); only flow-store.js also names it, to drop its session key; no other file does.
+    const named = own.filter((f) => !['phantom.js', 'flow-store.js'].includes(f)).map((f) => read(dir, f)).join('\n').replaceAll('Phantom changed the transaction, so nothing was sent.', '');
     assert.doesNotMatch(named, /window\.solana|phantom|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
     assert.doesNotMatch(code, /window\.solana|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
     assert.doesNotMatch(code, /closeToSource\(|refundKeyFile|refund-keys/, page);
