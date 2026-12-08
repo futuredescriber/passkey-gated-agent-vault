@@ -291,6 +291,12 @@ code: deploy each incompatible version under a new program ID.
   provide a standalone way for the source wallet itself to sign
   `close_to_source` and sweep funds back if both the passkey and refund key are
   lost.
+- **Closing a phone-opened vault from the pages.** After an exit and
+  `Send everything`, the vault account itself still holds its rent (about
+  0.006 SOL), and today only the kit's `agent-vault close` closes it, which a
+  vault opened on a phone has no setup file for. The pages are meant to close
+  the vault account and return that last SOL to the source wallet, without
+  the computer-based kit.
 - **Locked versions.** Once reviewed and audited, the Solana program and the
   static IC passkey-page canister can have their upgrade authority /
   controllers removed so nobody can change them. Any future change would be a
