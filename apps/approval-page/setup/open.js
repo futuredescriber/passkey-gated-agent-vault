@@ -93,6 +93,15 @@ export async function resumeOpen(search) {
   return run(flowId, flow, [...q.keys()].length > 1 ? q : null);
 }
 
+/** The quiet `n of 5` above the sentence, from the screen's state (display only); none on other screens. */
+const STEPS = { 'open-passkey': 1, 'open-connect': 2, 'open-sign': 3, 'open-short': 3, 'open-phantom': 4, 'open-wallet': 4, 'open-sending': 5, 'open-waiting': 5, 'open-done': 5 };
+function progress(state) {
+  const n = STEPS[state];
+  $('open-progress').hidden = !n;
+  $('open-progress').dataset.step = String(n ?? 0);
+  $('open-progress-text').textContent = n ? `${n} of 5` : '';
+}
+
 const readJson = (s) => {
   try {
     return s === null ? null : JSON.parse(s);
@@ -119,6 +128,7 @@ async function run(flowId, flow, reply) {
     $('open-go').hidden = true;
     $('open-cancel').hidden = true;
     setState('open-cancelled');
+    progress('open-cancelled');
   };
   const redirectLink = `${new URL('./', location.href).href}?flow=${encodeURIComponent(flowId)}`;
   const s = flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null;
@@ -160,6 +170,7 @@ async function run(flowId, flow, reply) {
     button.textContent = label ?? '';
     button.onclick = onTap ?? null;
     setState(state);
+    progress(state);
   };
   details(flow, s, { save, flowId });
 
@@ -550,16 +561,20 @@ function details(flow, s, { save, flowId }) {
       $('open-go').hidden = true;
       $('open-go').onclick = null;
       $('open-cancel').hidden = true;
+      progress('open-elsewhere');
       return setState('open-elsewhere');
     }
     // Nothing was sent: the flow, its Phantom session and the unused refund key go.
     if (flow.setup) store.removeItem(`agent-vault:refund-pending:${V.hexEncode(V.setupHash(flow.setup))}`);
     dropFlow(store, flowId);
     store.removeItem(linkKey(flow.link.salt));
-    $('open-msg').textContent = 'Started over. Open the agent\'s link again.';
+    $('open-step').textContent = C.startedOver;
+    $('open-note').textContent = '';
+    $('open-msg').textContent = '';
     $('open-go').hidden = true;
     $('open-cancel').hidden = true;
     setState('open-cancelled');
+    progress('open-cancelled');
   };
 }
 
@@ -585,6 +600,7 @@ function showOpened(record, { already }) {
     $('open-save-key').hidden = true;
   };
   setState(already ? 'open-already' : 'open-done');
+  progress(already ? 'open-already' : 'open-done');
 }
 
 // ---------------------------------------------------------------- restoring the refund key

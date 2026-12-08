@@ -287,6 +287,7 @@ export const OPEN = Object.freeze({
   walletRefused: 'The wallet did not sign, so nothing was sent.',
   walletNotConnected: 'The wallet did not connect.',
   flowGone: "This setup was started over, so nothing was sent. Open the agent's link again.",
+  startedOver: "Started over. Open the agent's link again.",
   walletGone: 'The wallet is not in this browser any more. Connect the wallet that pays.',
   done: 'Vault open. You can go back to the chat.',
   doneNoKey: 'Vault open, but this browser no longer has its refund key. You can go back to the chat.',

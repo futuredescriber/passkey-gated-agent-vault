@@ -91,7 +91,9 @@ test('opens a vault in five steps', async () => {
 
   assert.equal(await go(page, link.url), 'open-passkey', await textOf(page, 'main'));
   assert.deepEqual(await step(page), { text: `Open a vault for agent ${short(link.agent)} with 0.1 SOL`, button: 'Create passkey' });
+  assert.equal(await textOf(page, '#open-progress'), '1 of 5');
   assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
+  assert.equal(await textOf(page, '#open-progress'), '2 of 5');
   assert.equal(await noRequestBeforePrompt(page), 1, 'the passkey is made straight after the tap');
   assert.deepEqual(await step(page), { text: 'Passkey ready. Now connect the wallet that pays.', button: 'Connect Phantom' });
   assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
@@ -299,6 +301,8 @@ test('Phantom says no: a fixed sentence and its code, never its text; starting o
   await page.click('#open-details summary');
   await page.click('#open-cancel');
   assert.equal(await waitState(page, ['open-cancelled']), 'open-cancelled');
+  assert.deepEqual(await step(page), { text: "Started over. Open the agent's link again.", button: null });
+  assert.equal(await page.locator('#open-progress').isHidden(), true, 'no step indicator once started over');
   const keys = await page.evaluate(() => Object.keys(localStorage));
   assert.deepEqual(keys.filter((k) => /^agent-vault:/.test(k)), [], 'the flow, its Phantom session, the unused refund key and the link record are gone');
   assert.equal(await go(page, link.url), 'open-passkey', 'the link starts afresh');

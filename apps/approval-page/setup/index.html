@@ -13,7 +13,7 @@
 </head>
 <body data-state="loading">
 <main>
-<h1>Vault setup</h1>
+<h1 class="brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2v5M2 12h3M19 12h3M12 19v3" stroke="currentColor" stroke-width="2"/></svg><span>agent vault</span> <span class="page">setup</span></h1>
 <noscript><p>This page needs JavaScript.</p></noscript>
 <p id="loading" role="status"></p>
 
@@ -30,7 +30,9 @@
 </section>
 
 <section id="open" hidden>
-  <p id="open-step" class="big"></p>
+  <div id="open-progress" class="progress" hidden><span class="dial" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span><span id="open-progress-text"></span></div>
+  <p id="open-step"></p>
+  <div class="wait" aria-hidden="true"><span class="spin"></span></div>
   <p id="open-note" class="small"></p>
   <button id="open-go" type="button" hidden></button>
   <p id="open-msg" role="status"></p>

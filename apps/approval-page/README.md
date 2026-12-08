@@ -65,8 +65,9 @@ authenticator against a local validator. See [REAL_DEVICE_CHECKLIST.md](REAL_DEV
 - `canister/`: the pinned asset canister and PocketIC (`asset-canister.json`)
   and the local replica deployment (`local-replica.mjs`); see below.
 - `test/unit/` (Node only), `test/phone/` (offline Chromium virtual
-  authenticator test for `#do=wallet-open`), `test/e2e/` (real browser,
-  local validator), and `test/canister/` (local replica).
+  authenticator test for `#do=wallet-open`, and `screens.test.mjs`, below),
+  `test/e2e/` (real browser, local validator), and `test/canister/` (local
+  replica).
 
 `config.js` holds a placeholder program ID and pins it to one network
 (`PINNED_GENESIS`): passkey messages are built only for an endpoint of that
@@ -76,6 +77,24 @@ end-to-end tests serve that line replaced by their local validator's genesis
 hash (and check every other served byte against the repository). A published
 page carries the real program ID and genesis hash pinned with `tools/pin.mjs`.
 Changing either changes the hashes, as it should.
+
+## Look
+
+One card per screen: the step's sentence, one button, and `Details` folded
+under it. The setup page's five steps show a quiet `n of 5`; while a passkey,
+the wallet or the network works, the button (or, with no button, a ring under
+the sentence) turns. System fonts only, light and dark from the phone's
+setting, no images. Every page uses the same `style.css`, including the
+kit's own screens (`#do=enrol`, `#do=wallet-open`, the fee-key box), which the
+phone flow never links to.
+
+Phone-size screenshots of every owner screen, light and dark (375 by 812,
+scale 3), on a local validator; not a test of behaviour, and skipped without
+`SCREENS_DIR`:
+
+```bash
+SCREENS_DIR=<directory outside the repository> test/e2e/run.sh test/phone/screens.test.mjs
+```
 
 ## Serve them locally
 
