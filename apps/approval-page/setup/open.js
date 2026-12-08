@@ -110,7 +110,16 @@ async function run(flowId, flow, reply) {
   const msg = (t = '') => {
     $('open-msg').textContent = t;
   };
-  const chain = X.chainOf(DEPLOYMENTS[PROGRAM_ID]); // the release network's Wallet Standard chain
+  const chain = X.chainOf(DEPLOYMENTS[PROGRAM_ID]); // the release network's Wallet Standard chain (devnet or local only)
+  /** The flow is still the one kept under its id, at `step`: Start over (in any tab) has not dropped it. */
+  const stillKept = (step) => loadFlow(store, flowId)?.step === step;
+  /** Dropped while the wallet was asked: nothing is saved or sent. */
+  const gone = () => {
+    $('open-step').textContent = C.flowGone;
+    $('open-go').hidden = true;
+    $('open-cancel').hidden = true;
+    setState('open-cancelled');
+  };
   const redirectLink = `${new URL('./', location.href).href}?flow=${encodeURIComponent(flowId)}`;
   const s = flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null;
 
@@ -321,7 +330,7 @@ async function run(flowId, flow, reply) {
     try {
       signedWire = await X.signTransaction(wallet, chain, flow.wallet, flow.wire);
     } catch {
-      return signAgain(C.walletRefused);
+      return stillKept('phantom') ? signAgain(C.walletRefused) : gone();
     }
     return send(signedWire);
   }
@@ -338,6 +347,7 @@ async function run(flowId, flow, reply) {
 
   // Step 5: the signed transaction is the checked one, then it is sent.
   async function send(signedWire) {
+    if (!stillKept('phantom')) return gone();
     let signature;
     try {
       ({ signature } = await checkSignedOpening({ checkedMessage: flow.message, signedWire, wallet: flow.wallet, verify: verifyEd25519 }));
@@ -523,7 +533,7 @@ function details(flow, s, { save, flowId }) {
     save();
     location.reload();
   };
-  $('open-cancel').hidden = flow.step === 'sent';
+  $('open-cancel').hidden = flow.step === 'sent' || (flow.step === 'phantom' && flow.via === 'extension'); // not while a wallet extension is asked
   $('open-cancel').onclick = () => {
     // Nothing was sent: the flow, its Phantom session and the unused refund key go.
     if (flow.setup) store.removeItem(`agent-vault:refund-pending:${V.hexEncode(V.setupHash(flow.setup))}`);

@@ -262,15 +262,16 @@ open says `This vault is already open.`
 
 **A browser wallet extension.** When a Wallet Standard wallet that has
 `solana:signTransaction` and the release network's chain (`solana:devnet`
-for devnet; `solana:localnet` for a network the page does not name) is
-registered in the page, as in a desktop browser with the Phantom extension,
+for devnet; `solana:localnet` for a network the page does not name; never
+mainnet or testnet, where the deeplinks are used) is registered in the page, as in a desktop browser with the Phantom extension,
 step 2 reads `Connect wallet` and connects to it in the same tab
 (`standard:connect`, `setup/extension.js`). After Face ID the page asks it
 at once to sign the same v1 transaction (`solana:signTransaction`); step 4
 reads `Approve the transaction in your wallet.` with no button, as the
 extension prompts by itself. The signed transaction is checked as on the
 deeplink path (`The wallet changed the transaction, so nothing was sent.`)
-and sent by the page. A refusal, a rejection (`The wallet did not sign, so
+and sent by the page. `Start over` is hidden while the wallet is asked, and
+nothing is sent if the flow was started over meanwhile. A refusal, a rejection (`The wallet did not sign, so
 nothing was sent.`) or an expired proof sends nothing and asks for Face ID
 again. Without such a wallet, the page uses Phantom's deeplinks as above.
 

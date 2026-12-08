@@ -8,13 +8,16 @@
 // (`wallet-standard:app-ready`), and a wallet that loaded earlier or later
 // registers through the `register` it is handed (`wallet-standard:register-wallet`).
 
-/** Wallet Standard chains by genesis hash; any other network is a local one. */
-const CHAINS = {
-  '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d': 'solana:mainnet',
-  EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG: 'solana:devnet',
-  '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY': 'solana:testnet',
-};
-export const chainOf = (genesis) => CHAINS[genesis] ?? 'solana:localnet';
+/** Devnet's genesis hash. */
+const DEVNET = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
+/** Mainnet's and testnet's: no extension is asked there (the deeplink path is used). */
+const NOT_OFFERED = ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY'];
+
+/** The Wallet Standard chain to ask an extension on: devnet, or a local network; null (never mainnet) otherwise. */
+export function chainOf(genesis) {
+  if (genesis === DEVNET) return 'solana:devnet';
+  return NOT_OFFERED.includes(genesis) ? null : 'solana:localnet';
+}
 
 const wallets = [];
 const api = Object.freeze({
@@ -50,7 +53,7 @@ const usable = (w, chain) => {
 };
 
 /** The first registered wallet that can connect and sign on `chain`, or null. */
-export const walletFor = (chain) => wallets.find((w) => usable(w, chain)) ?? null;
+export const walletFor = (chain) => (chain ? wallets.find((w) => usable(w, chain)) ?? null : null);
 
 /** Connects, and returns the wallet's accounts on `chain` (account objects, to sign with). */
 export async function connect(wallet, chain) {

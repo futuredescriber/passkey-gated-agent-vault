@@ -177,6 +177,29 @@ test('refuses a changed transaction: nothing is sent, and the page asks for Face
   assert.equal(env.account(await flowVault(device.page)), null, 'no vault');
 });
 
+test('Start over while the wallet is asked: its later approval sends nothing', async () => {
+  const { device, fake, sent } = await atSign();
+  const { page } = device;
+  const vault = await flowVault(page);
+  let release;
+  fake.hold = new Promise((r) => {
+    release = r;
+  });
+  assert.equal(await tap(page), 'open-wallet', await textOf(page, 'main'));
+  await page.click('#open-details summary');
+  assert.equal(await page.locator('#open-cancel').isVisible(), false, 'no Start over while the wallet is asked');
+  // Started over elsewhere (another tab of this browser): what Start over removes is gone.
+  await page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('agent-vault:')) localStorage.removeItem(k);
+  });
+  release();
+  for (let i = 0; i < 100 && !fake.calls.some((c) => c.what === 'signTransaction'); i++) await sleep(100);
+  await sleep(3000);
+  assert.deepEqual(sent, [], 'nothing is sent');
+  assert.equal(env.account(vault), null, 'no vault');
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('agent-vault:'))), [], 'the dropped flow is not saved again');
+});
+
 test('the wallet says no: a fixed sentence, nothing is sent, and the page asks for Face ID again', async () => {
   const { device, fake, sent } = await atSign();
   fake.refuse = true;
