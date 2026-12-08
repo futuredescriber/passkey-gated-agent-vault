@@ -14,7 +14,7 @@ import { checkVault } from '../../../../packages/kit/src/check.js';
 import { createRpc } from '../../../../packages/kit/src/rpc.js';
 import { encodeV1Message, decodeV1Message, splitV1Wire, v1Wire } from '../../setup/kit/v1.js';
 import {
-  ORIGIN_A, PROGRAM_ID, RPC, V, env, genesis, newDevice, noRequestBeforePrompt, pins, secondTab, setup, sleep, teardown, textOf, waitState,
+  ORIGIN_A, PROGRAM_ID, PROXY, RPC, V, env, genesis, newDevice, noRequestBeforePrompt, pins, secondTab, setup, sleep, tamper, teardown, textOf, waitState,
 } from './env.mjs';
 
 globalThis.self ??= globalThis;
@@ -348,6 +348,73 @@ test('not enough SOL: the page says how much more before the second Face ID', as
   await env.fund(wallet.address, 1_000_000_000n);
   assert.equal(await tap(device.page), 'open-sign');
   assert.equal(await textOf(device.page, '#open-step'), `Wallet ${short(wallet.address)}. Sign to open the vault.`);
+});
+
+/** Through the lying endpoint: `onSend(forward)` answers every sendTransaction (throwing cuts the connection). */
+async function throughProxy(onSend, body) {
+  pins.pageRpc = PROXY;
+  tamper.call = (method, params, forward) => (method === 'sendTransaction' ? onSend(forward) : forward());
+  try {
+    await body();
+  } finally {
+    tamper.call = null;
+    pins.pageRpc = RPC;
+  }
+}
+
+/** A device at step 4 of a fresh link, with its wallet funded. */
+async function atPhantom() {
+  const device = await newDevice();
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const link = invitation();
+  await fakePhantom(device, wallet);
+  assert.equal(await go(device.page, link.url), 'open-passkey');
+  assert.equal(await tap(device.page), 'open-connect');
+  assert.equal(await tap(device.page), 'open-sign');
+  assert.equal(await tap(device.page), 'open-phantom');
+  return { device, wallet, link };
+}
+
+test('a send with no answer that landed: the page watches it and ends with the vault open', async () => {
+  await throughProxy(async (forward) => {
+    await forward(); // it reaches Solana, but the answer is lost
+    throw new Error('cut');
+  }, async () => {
+    const { device } = await atPhantom();
+    assert.equal(await tap(device.page), 'open-done', await textOf(device.page, 'main'));
+    assert.equal(await textOf(device.page, '#open-step'), 'Vault open. You can go back to the chat.');
+    const check = new URL(await device.page.locator('#open-check').getAttribute('href'), device.page.url());
+    const { readSetup } = await import('../../setup/kit/setup-rules.js');
+    const s = readSetup({ programId: PROGRAM_ID, bytes: V.base64urlDecode(new URLSearchParams(check.hash.slice(1)).get('setup')) });
+    assert.ok(env.account(s.vault), 'the vault exists');
+    const kept = await refundOf(device.page, s.vault);
+    assert.equal(V.toAddress(V.base58Decode(kept).subarray(32)), s.refundKey, 'the refund key is kept under the vault');
+    const keys = await device.page.evaluate(() => Object.keys(localStorage));
+    assert.deepEqual(keys.filter((k) => /^agent-vault:(flow|phantom|refund-pending):/.test(k)), []);
+  });
+});
+
+test('a send that never lands: once its blockhash is dead the page asks for Face ID again, and starting over is safe', async () => {
+  let attempts = 0;
+  await throughProxy(() => {
+    attempts++;
+    throw new Error('cut'); // never reaches Solana
+  }, async () => {
+    const { device, wallet } = await atPhantom();
+    await device.page.click('#open-go');
+    assert.equal(await waitState(device.page, ['open-sign', 'open-done', 'open-waiting', 'error', 'failed'], 240_000), 'open-sign', await textOf(device.page, 'main'));
+    assert.deepEqual(await step(device.page), { text: `Wallet ${short(wallet.address)}. Sign to open the vault.`, button: 'Confirm with Face ID' });
+    assert.equal(await textOf(device.page, '#open-msg'), 'The opening did not reach Solana in time, so nothing was taken. Confirm again.');
+    assert.ok(attempts >= 2, `sent again while it could land (${attempts})`);
+    const flowKey = (await device.page.evaluate(() => Object.keys(localStorage))).find((k) => k.startsWith('agent-vault:flow:'));
+    const pending = (await device.page.evaluate(() => Object.keys(localStorage))).find((k) => k.startsWith('agent-vault:refund-pending:'));
+    assert.ok(flowKey && pending);
+    await device.page.click('#open-details summary');
+    await device.page.click('#open-cancel');
+    assert.equal(await waitState(device.page, ['open-cancelled']), 'open-cancelled');
+    assert.deepEqual((await device.page.evaluate(() => Object.keys(localStorage))).filter((k) => k.startsWith('agent-vault:')), []);
+  });
 });
 
 test('without a page endpoint the page asks for one first', async () => {

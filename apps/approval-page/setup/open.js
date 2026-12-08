@@ -253,7 +253,7 @@ async function run(flowId, flow, reply) {
       });
       // What Phantom will be asked to sign, checked as `agent-vault check-opening` checks it.
       checkOpeningMessage({ message, setup: p.setup, wallet: flow.wallet, amount: flow.link.amount, origin: location.origin });
-      Object.assign(flow, { step: 'phantom', message, wire, expiresAt: p.expiresAt });
+      Object.assign(flow, { step: 'phantom', message, wire, expiresAt: p.expiresAt, blockhash: value.blockhash });
       save();
       return render();
     }).catch((e) => {
@@ -294,29 +294,54 @@ async function run(flowId, flow, reply) {
     save();
     say(C.sending, null, null, 'open-sending');
     try {
-      await rpc('sendTransaction', [btoa(String.fromCharCode(...signedWire)), { encoding: 'base64', preflightCommitment: 'confirmed' }]);
+      await sendSigned();
     } catch (e) {
       if (!(e instanceof N.RpcError)) throw e;
-      // Refused before it ran (simulation): nothing was taken. The owner confirms again, with a fresh proof and blockhash.
-      Object.assign(flow, { step: 'sign', message: null, wire: null, expiresAt: null, signature: null, signed: null });
-      save();
-      msg(`${endpointProblem(e)} The opening was not sent, so nothing was taken. Confirm again.`);
-      return render();
+      // Only an answer from the endpoint (its simulation refused it) shows that it did not run. A timeout, a
+      // lost connection or an unreadable answer leaves its fate open: it is watched as if it was sent.
+      if (e.kind === 'error') return notLanded(`${endpointProblem(e)} The opening was not sent, so nothing was taken. Confirm again.`);
     }
     return confirmSent();
   }
 
+  const sendSigned = (options = {}) => rpc('sendTransaction', [btoa(String.fromCharCode(...flow.signed)), { encoding: 'base64', preflightCommitment: 'confirmed', ...options }]);
+
+  async function vaultIsOpen() {
+    const [account] = await N.getAccounts(rpc, [readSetup({ programId: PROGRAM_ID, bytes: flow.setup }).vault]);
+    return Boolean(account && account.owner === PROGRAM_ID);
+  }
+
+  /** The opening did not run, unless the vault exists after all: then it is open. Otherwise back to Face ID, with a fresh proof. */
+  async function notLanded(sentence) {
+    if (await vaultIsOpen()) return opened();
+    Object.assign(flow, { step: 'sign', message: null, wire: null, expiresAt: null, blockhash: null, signature: null, signed: null });
+    save();
+    msg(sentence);
+    return render();
+  }
+
+  /**
+   * Watches the sent opening until it is confirmed, failed, or dead: no
+   * status, and a blockhash no new block can take, so it can never land.
+   * While it can still land, the same signed transaction is sent again now
+   * and then (it is the same transaction: it can run only once).
+   */
   async function confirmSent() {
     say(C.sending, null, null, 'open-sending');
-    for (let i = 0; i < 120; i++) {
+    for (let i = 1; i <= 360; i++) {
       const { value: [st] } = await rpc('getSignatureStatuses', [[flow.signature], { searchTransactionHistory: true }]);
-      if (st?.err) {
-        Object.assign(flow, { step: 'sign', message: null, wire: null, expiresAt: null, signature: null, signed: null });
-        save();
-        msg('The opening failed on Solana, so the vault was not opened. Confirm again.');
-        return render();
-      }
+      if (st?.err) return notLanded('The opening failed on Solana, so the vault was not opened. Confirm again.');
       if (st?.confirmationStatus === 'confirmed' || st?.confirmationStatus === 'finalized') return opened();
+      if (!st && i % 10 === 0) {
+        const { value: valid } = await rpc('isBlockhashValid', [flow.blockhash, { commitment: 'processed' }]);
+        if (valid === false) {
+          // Read again after the blockhash check: a status or vault seen now came from a block that took it in time.
+          const { value: [again] } = await rpc('getSignatureStatuses', [[flow.signature], { searchTransactionHistory: true }]);
+          if (!again) return notLanded('The opening did not reach Solana in time, so nothing was taken. Confirm again.');
+        } else {
+          await sendSigned({ skipPreflight: true }).catch(() => {});
+        }
+      }
       await sleep(500);
     }
     msg('The opening is not confirmed yet. It may still land: do not open the link again.');
