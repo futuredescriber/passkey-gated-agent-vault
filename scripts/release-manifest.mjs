@@ -82,10 +82,12 @@ try {
   if (dirty && !values['allow-dirty']) throw new Error('A release needs a clean checkout');
   expect('Passkey origin', checkUrl(values.origin).origin, values.origin);
   // Includes both config.js copies, the shared client and kit files, both hash lists, and the Hermes verifier copy.
-  execFileSync(process.execPath, [path.join(ROOT, 'apps/approval-page/scripts/page.mjs'), 'check'], { stdio: 'inherit' });
+  // Their output goes to stderr: standard output carries only the fingerprint.
+  const toStderr = { stdio: ['ignore', 2, 2] };
+  execFileSync(process.execPath, [path.join(ROOT, 'apps/approval-page/scripts/page.mjs'), 'check'], toStderr);
   const verifierCheck = path.join(ROOT, 'integrations/hermes/scripts/verifier.mjs');
   if (existsSync(verifierCheck)) {
-    execFileSync(process.execPath, [verifierCheck, 'check'], { stdio: 'inherit' });
+    execFileSync(process.execPath, [verifierCheck, 'check'], toStderr);
   }
   if (!local) {
     expect('Page program', values['program-id'], page.PROGRAM_ID);

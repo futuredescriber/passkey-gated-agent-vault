@@ -117,10 +117,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   const missingKey = tool('agent_vault_prepare_invitation', { settings }, { key: null });
   assert.deepEqual([missingKey.ok, /agent key is not set/.test(missingKey.error)], [false, true]);
   const wrongFingerprint = tool('agent_vault_prepare_invitation', { settings }, { release: releaseDir('wrong-fingerprint', manifest, 'ab'.repeat(32)) });
-  assert.equal(wrongFingerprint.ok, true);
-  assert.equal(wrongFingerprint.result.invitation, null);
-  assert.equal(wrongFingerprint.result.link, null);
-  assert.deepEqual(wrongFingerprint.result.report.checks.map((c) => [c.name, c.status]).slice(0, 2), [['fingerprint', 'failed'], ['program', 'skipped']]);
+  assert.deepEqual([wrongFingerprint.ok, /pinned manifest's fingerprint/.test(wrongFingerprint.error)], [false, true]);
   const otherAuthority = tool('agent_vault_prepare_invitation', { settings }, { release: releaseDir('other-authority', { ...manifest, upgradeAuthority: agent.address }) });
   assert.equal(otherAuthority.result.invitation, null);
   assert.equal(otherAuthority.result.link, null);

@@ -14,6 +14,40 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Verification chain follow-up (`main`)
+
+One audit pass over the chain from release manifest to `#do=check`. No Rust,
+Lean, `packages/kit/src` or approval page file changed.
+
+- **Fingerprint on stdout only (`scripts/release-manifest.mjs`).** Since
+  `a322146`, the `page.mjs check` and `verifier.mjs check` run by the script
+  printed to stdout ahead of the fingerprint, so every caller that captures the
+  fingerprint (the Hermes E2E, `programs/vault/test/validator`, the
+  approval-page demo) got a multi-line value. Their output now goes to stderr.
+  `packages/kit/test/release.test.mjs` now copies the verifier into its fixture
+  and asserts stdout is exactly the fingerprint (it fails without the fix).
+- **Pinned manifest bound to the pinned fingerprint
+  (`integrations/hermes/agent-vault/bridge.mjs`).** `pinnedRelease` now refuses
+  a `release/manifest.json` whose fingerprint differs from `release/fingerprint`.
+  Before, only `prepare` checked this (through `verifyRelease`), and `info`,
+  `status`, `propose`, `trade-status` and `execute` used the manifest's program,
+  network and origin without checking them. The bridge unit tests and the E2E now
+  expect the earlier refusal (the new assertions fail without the fix).
+
+Recorded on 2026-12-08, x86_64 macOS host (working tree on top of `a322146`).
+
+| Check | Command | Result |
+|---|---|---|
+| Kit unit tests | `npm --prefix packages/kit test`; `node --test packages/kit/test/ic.test.mjs` | **160 passed**; **8 passed** |
+| Client and approval page | `npm --prefix packages/vault-client test`; `node apps/approval-page/scripts/page.mjs check`; `npm --prefix apps/approval-page test` | **25 passed**; **Passed**; **53 passed** |
+| Hermes plugin | `node integrations/hermes/scripts/verifier.mjs check`; `node --test integrations/hermes/test/*.test.mjs`; `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` | **27 files match**; **8 passed**; **12 passed** |
+| Hermes E2E (local validator) | `integrations/hermes/test/e2e/run.sh` | **1 passed** (failed at `a322146` on the multi-line fingerprint) |
+| Program validator test | `programs/vault/test/validator/run.sh` | **5 passed** |
+| Leak gate | `scripts/leak-gate.sh` (with private pattern file) | **Passed** |
+
+Not run: approval-page Playwright demo (`apps/approval-page/test/e2e`, which
+also captures the fingerprint), live PocketIC canister test, Rust/LiteSVM, Lean.
+
 ## End-to-end verification chain tightening (`main`)
 
 Tightened five stage-to-stage handoffs across the kit, IC verifier, Hermes

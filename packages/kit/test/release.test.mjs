@@ -94,7 +94,8 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
     'apps/approval-page/site', 'apps/approval-page/setup', 'apps/approval-page/scripts/page.mjs',
     'apps/approval-page/site.PAGE_HASHES', 'apps/approval-page/setup.PAGE_HASHES', 'formal/lake-manifest.json',
     'apps/approval-page/canister/asset-canister.json',
-    'packages/kit/package.json', 'packages/vault-client/package.json', 'apps/approval-page/package.json']) copy(file);
+    'packages/kit/package.json', 'packages/kit/package-lock.json', 'packages/vault-client/package.json', 'apps/approval-page/package.json',
+    'integrations/hermes/scripts/verifier.mjs', 'integrations/hermes/agent-vault/verifier']) copy(file);
   const deployDir = path.join(root, 'programs/vault/target/deploy');
   fs.mkdirSync(deployDir, { recursive: true });
   fs.writeFileSync(path.join(deployDir, 'vault.so'), 'target');
@@ -112,6 +113,9 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   assert.match(run().stderr, /Page program expected/);
   const result = run('--local-validator');
   assert.equal(result.status, 0, result.stderr);
+  // Scripts capture standard output as the fingerprint, so nothing else may be printed there.
+  assert.equal(result.stdout, `${hash(fs.readFileSync(out))}\n`);
+  assert.match(result.stderr, /verifier copy matches/);
   const read = () => JSON.parse(fs.readFileSync(out));
   assert.deepEqual([read().bundle, read().dirty, read().programHash, read().canister], ['local-validator', false, hash('target'), null]);
   const canisterId = 'dllsh-pd777-77776-qaaaa-cai', controller = 'rdmx6-jaaaa-aaaaa-aaadq-cai';
@@ -140,6 +144,7 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
     pins = pins.replace(new RegExp(`export const ${name} = '[^']+';`), `export const ${name} = '${address(label)}';`);
   fs.writeFileSync(config, pins);
   for (const action of ['copy', 'hashes']) execFileSync(process.execPath, ['apps/approval-page/scripts/page.mjs', action], { cwd: root });
+  execFileSync(process.execPath, ['integrations/hermes/scripts/verifier.mjs', 'copy'], { cwd: root });
   commit();
   assert.match(run().stderr, /requires --verified-build or --build-container/);
   const normal = run('--allow-unverified-build');

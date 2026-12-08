@@ -63,6 +63,8 @@ test('the pinned release: read only from the plugin\'s own files, and refused wh
   assert.equal(pinnedRelease(RELEASE).fingerprint, fingerprintOf(manifest));
   assert.throws(() => pinnedRelease(releaseDir(null, '')), /No release is pinned/);
   assert.throws(() => pinnedRelease(releaseDir(manifest, 'not hex')), /64 hex digits/);
+  assert.throws(() => pinnedRelease(releaseDir(manifest, 'ab'.repeat(32))), /pinned manifest's fingerprint is [0-9a-f]{64}, not the pinned (ab){32}/);
+  assert.throws(() => pinnedRelease(releaseDir({ ...manifest, origin: 'https://other.example' }, fingerprintOf(manifest))), /pinned manifest's fingerprint/);
   assert.throws(() => pinnedRelease(path.resolve(import.meta.dirname, '../agent-vault/release')), /No release is pinned/);
 });
 
@@ -72,6 +74,7 @@ test('info: the agent key from the environment only, and the owner\'s starting l
   assert.equal(result.enrolLink, `${ORIGIN}/setup/#do=enrol`);
   assert.match(result.ownerSetupCommand, new RegExp(`--agent-pubkey ${agent.address}`));
   assert.match((await call('info', {}, { keys: {} })).error, /agent key is not set/);
+  assert.match((await call('info', {}, { release: releaseDir(manifest, 'ab'.repeat(32)) })).error, /pinned manifest's fingerprint/);
   const bad = await call('info', {}, { keys: { AGENT_VAULT_AGENT_KEY: '[1,2,3]' } });
   assert.match(bad.error, /not a valid key/);
   assert.ok(!bad.error.includes('[1,2,3]'), 'an error never quotes the key');
@@ -79,9 +82,8 @@ test('info: the agent key from the environment only, and the owner\'s starting l
 
 test('prepare: a failed release check returns its reason and no invitation, before any table is made', async () => {
   const chain = new FakeChain(s);
-  const wrong = await call('prepare', { settings }, { chain, release: releaseDir(manifest, 'ab'.repeat(32)) });
-  assert.deepEqual([wrong.result.invitation, wrong.result.link], [null, null]);
-  assert.deepEqual(wrong.result.report.checks.map((c) => c.status), ['failed', 'skipped', 'skipped', 'skipped']);
+  // A manifest that does not match the pinned fingerprint is refused before anything is read.
+  assert.match((await call('prepare', { settings }, { chain, release: releaseDir(manifest, 'ab'.repeat(32)) })).error, /pinned manifest's fingerprint/);
   // The simulated network has no program, so the program check fails.
   const missing = await call('prepare', { settings }, { chain });
   assert.deepEqual([missing.result.invitation, missing.result.link], [null, null]);

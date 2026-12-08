@@ -62,7 +62,8 @@ The plugin trusts exactly one release: `release/manifest.json` and
 fingerprint or manifest as input, and nothing downloads one. A new release
 reaches users only as a new plugin commit, that is a new catalog pin, so an
 owner who trusts the pin gets the fingerprint independently of the chat.
-Record the plugin commit and the fingerprint as a pair.
+Record the plugin commit and the fingerprint as a pair. Every tool refuses
+to run if `release/manifest.json` does not have the pinned fingerprint.
 
 A maintainer pins a release with
 `node integrations/hermes/scripts/pin-release.mjs --manifest FILE --fingerprint HEX`

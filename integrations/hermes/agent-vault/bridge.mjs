@@ -57,6 +57,9 @@ export function pinnedRelease(releaseDir) {
   if (!/^[0-9a-f]{64}$/.test(fingerprint)) fail('The pinned fingerprint is not 64 hex digits');
   let manifest;
   try { manifest = JSON.parse(text); } catch { fail('The pinned manifest is not JSON'); }
+  // Every tool reads the program, network and page from this manifest, so each one is bound to the fingerprint.
+  const found = fingerprintOf(manifest);
+  if (found !== fingerprint) fail(`The pinned manifest's fingerprint is ${found}, not the pinned ${fingerprint}. Pin the release again with scripts/pin-release.mjs`);
   return { fingerprint, manifest };
 }
 
@@ -350,8 +353,8 @@ export async function handle(request, env = process.env) {
   return TOOLS[tool]({ args, config, releaseDir, env });
 }
 
-// The fingerprint a manifest file has, for scripts/pin-release.mjs and tests.
-export const fingerprintOf = (manifest) => hash(canonical(manifest));
+// The fingerprint a manifest file has: checked by pinnedRelease, and used by tests.
+export function fingerprintOf(manifest) { return hash(canonical(manifest)); }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
   let input = '';
