@@ -1,0 +1,299 @@
+// Phone-viewport screenshots of every owner screen (375 x 812 CSS pixels,
+// device scale factor 3), light and dark, for reviewing the pages' design.
+// Not a test of behaviour: it drives the same local validator and served
+// pages as the end-to-end tests (a fake Phantom app answers the deeplinks,
+// as in open-phone.test.mjs), and saves PNGs in SCREENS_DIR, numbered in the
+// order the owner meets the screens. Skipped unless SCREENS_DIR is set:
+//
+//   SCREENS_DIR=<dir> [AGAVE_BIN=DIR] test/e2e/run.sh test/phone/screens.test.mjs
+//
+// Waiting screens are held open by delaying the answer the page waits for
+// (the passkey's, Phantom's, or the endpoint's), never by changing the page.
+
+import test from 'node:test';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const DIR = process.env.SCREENS_DIR;
+
+test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS_DIR (and run through test/e2e/run.sh)', timeout: 900_000 }, async () => {
+  const E = await import('../e2e/env.mjs');
+  const O = await import('../e2e/opening.mjs');
+  const { splitV1Wire, v1Wire } = await import('../../setup/kit/v1.js');
+  const { H, V, ORIGIN_A, PORT_A, RPC, link, pins, sleep, waitState } = E;
+  globalThis.self ??= globalThis;
+  vm.runInThisContext(fs.readFileSync(new URL('../../setup/vendor/nacl-fast.min.js', import.meta.url), 'utf8'));
+  const { nacl } = globalThis;
+  const b58 = V.base58Encode;
+  const only = process.env.SCREENS_ONLY ? new RegExp(process.env.SCREENS_ONLY) : null;
+
+  await E.setup();
+  const { env } = E; // set by setup()
+  pins.pageRpc = RPC;
+  fs.mkdirSync(DIR, { recursive: true });
+  const rpcOrigin = new URL(RPC).origin;
+
+  /** A phone: 375 x 812 at 3x, touch, a virtual authenticator, and gates that hold an answer open. */
+  async function phone() {
+    const context = await E.browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ });
+    await context.addInitScript(() => {
+      const w = window;
+      w.__probe = { fetches: 0, clicks: [], webauthn: [] }; // what ownerPasskey reads (env.mjs)
+      for (const m of ['get', 'create']) {
+        const real = navigator.credentials[m].bind(navigator.credentials);
+        navigator.credentials[m] = (...a) => {
+          if (localStorage.getItem('screens:cancel')) {
+            localStorage.removeItem('screens:cancel');
+            return Promise.reject(new DOMException('cancelled', 'NotAllowedError'));
+          }
+          const p = real(...a);
+          if (!localStorage.getItem('screens:hold')) return p;
+          localStorage.removeItem('screens:hold');
+          return new Promise((resolve) => {
+            w.screensRelease = () => resolve(p);
+          });
+        };
+      }
+    });
+    const gates = { send: null, rpcDown: false };
+    await context.route((u) => u.origin === rpcOrigin, async (route) => {
+      if (gates.rpcDown) return route.abort('connectionrefused');
+      if (gates.send && (route.request().postData() ?? '').includes('"sendTransaction"')) await gates.send.wait;
+      return route.continue();
+    });
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('WebAuthn.enable', { enableUI: false });
+    const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    return { context, page, cdp, authenticatorId, gates, requests: [], csp: [], errors: [] };
+  }
+
+  const gate = () => {
+    let open;
+    const wait = new Promise((r) => {
+      open = r;
+    });
+    return { wait, open };
+  };
+
+  const shots = [];
+  async function shot(page, name) {
+    if (only && !only.test(name)) return;
+    await page.evaluate(() => document.activeElement?.blur?.());
+    for (const scheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
+      const file = path.join(DIR, `${name}-${scheme}.png`);
+      await page.screenshot({ path: file, fullPage: true, animations: 'disabled' });
+      shots.push(file);
+    }
+    await page.emulateMedia({ colorScheme: null, reducedMotion: null });
+  }
+  const holdPasskey = (page) => page.evaluate(() => localStorage.setItem('screens:hold', '1'));
+  const releasePasskey = (page) => page.evaluate(() => window.screensRelease?.());
+  const cancelPasskey = (page) => page.evaluate(() => localStorage.setItem('screens:cancel', '1'));
+  const openFold = (page, sel) => page.evaluate((s) => { document.querySelector(s).open = true; }, sel);
+
+  /** The fake Phantom app of open-phone.test.mjs (connect, and sign unchanged). */
+  async function fakePhantom(device, wallet) {
+    const kp = nacl.box.keyPair();
+    let dapp = null;
+    const seal = (obj) => {
+      const nonce = nacl.randomBytes(24);
+      const data = nacl.box(new TextEncoder().encode(JSON.stringify(obj)), nonce, V.base58Decode(dapp), kp.secretKey);
+      return { nonce: b58(nonce), data: b58(data) };
+    };
+    await device.context.route('https://phantom.app/ul/v1/**', async (route) => {
+      const u = new URL(route.request().url());
+      const back = new URL(u.searchParams.get('redirect_link'));
+      let reply;
+      if (u.pathname === '/ul/v1/connect') {
+        dapp = u.searchParams.get('dapp_encryption_public_key');
+        reply = { phantom_encryption_public_key: b58(kp.publicKey), ...seal({ public_key: wallet.address, session: 'fake session' }) };
+      } else {
+        const plain = nacl.box.open(V.base58Decode(u.searchParams.get('payload')), V.base58Decode(u.searchParams.get('nonce')), V.base58Decode(dapp), kp.secretKey);
+        const { transaction } = JSON.parse(new TextDecoder().decode(plain));
+        const { message } = splitV1Wire(V.base58Decode(transaction));
+        reply = seal({ transaction: b58(v1Wire(message, [new Uint8Array(crypto.sign(null, message, wallet.privateKey))])) });
+      }
+      for (const [k, v] of Object.entries(reply)) back.searchParams.set(k, v);
+      return route.fulfill({ status: 302, headers: { location: back.href } });
+    });
+  }
+
+  try {
+    // ------------------------------------------------------------ the setup page: the agent's link, five steps
+    const A = await phone();
+    const { page } = A;
+    const wallet = O.newWallet();
+    await env.fund(wallet.address, O.AMOUNT + 1_000_000_000n);
+    const mint = await env.createMint({ decimals: 6 });
+    const inv = O.invitation({ mints: [mint], mode: 'fixed' });
+    await fakePhantom(A, wallet);
+
+    await O.go(page, `${ORIGIN_A}/setup/`);
+    await shot(page, '00-setup-start');
+    await openFold(page, '#restore');
+    await shot(page, '00b-setup-restore-box');
+
+    await O.go(page, inv.url);
+    await shot(page, '01-step1-create-passkey');
+    await openFold(page, '#open-details');
+    await shot(page, '01b-step1-details');
+    await page.evaluate(() => { document.getElementById('open-details').open = false; });
+    await cancelPasskey(page);
+    await page.click('#open-go');
+    await page.waitForFunction(() => document.getElementById('open-msg').textContent !== '');
+    await shot(page, '01c-step1-passkey-cancelled');
+    await page.evaluate(() => { document.getElementById('open-msg').textContent = ''; });
+    await holdPasskey(page);
+    await page.click('#open-go');
+    await waitState(page, ['open-creating']);
+    await shot(page, '01d-step1-waiting-for-passkey');
+    await releasePasskey(page);
+    await waitState(page, ['open-connect']);
+    await shot(page, '02-step2-connect-phantom');
+    await page.click('#open-go');
+    await waitState(page, ['open-sign'], 90_000);
+    await shot(page, '03-step3-confirm-face-id');
+    await holdPasskey(page);
+    await page.click('#open-go');
+    await waitState(page, ['open-confirming']);
+    await shot(page, '03b-step3-waiting-for-face-id');
+    await releasePasskey(page);
+    await waitState(page, ['open-phantom'], 90_000);
+    await shot(page, '04-step4-open-phantom');
+    await openFold(page, '#open-details');
+    await shot(page, '04b-step4-details-checked');
+    await page.evaluate(() => { document.getElementById('open-details').open = false; });
+    A.gates.send = gate();
+    await page.click('#open-go');
+    await waitState(page, ['open-sending'], 90_000);
+    await shot(page, '05-step5-opening-the-vault');
+    A.gates.send.open();
+    A.gates.send = null;
+    await waitState(page, ['open-done'], 90_000);
+    await shot(page, '06-vault-open');
+    await openFold(page, '#open-details');
+    await page.click('#open-save-key');
+    await shot(page, '06b-vault-open-details-refund-key');
+    await O.go(page, inv.url);
+    await shot(page, '07-vault-already-open');
+
+    // A wallet that cannot pay, and the setup errors.
+    const B = await phone();
+    const poor = O.newWallet();
+    await env.fund(poor.address, 20_000_000n);
+    await fakePhantom(B, poor);
+    const inv2 = O.invitation({ mints: [mint], mode: 'fixed' });
+    await O.go(B.page, inv2.url);
+    await O.tap(B.page);
+    await O.tap(B.page);
+    await waitState(B.page, ['open-short']);
+    await shot(B.page, '08-error-wallet-short');
+    await openFold(B.page, '#open-details');
+    await B.page.click('#open-cancel');
+    await waitState(B.page, ['open-cancelled']);
+    await B.page.evaluate(() => { document.getElementById('open-details').open = false; });
+    await shot(B.page, '08b-started-over');
+    await O.go(B.page, `${ORIGIN_A}/setup/#do=open&agent=nonsense`);
+    await shot(B.page, '09-error-bad-link');
+    await O.go(B.page, `${ORIGIN_A}/setup/?flow=unknown`);
+    await shot(B.page, '09b-error-other-browser');
+    B.gates.rpcDown = true;
+    await O.go(B.page, O.invitation().url);
+    await shot(B.page, '09c-error-endpoint-down');
+    B.gates.rpcDown = false;
+    await page.evaluate(() => localStorage.clear());
+    await O.go(page, `${ORIGIN_A}/setup/`);
+    await openFold(page, '#restore');
+    await page.fill('#restore-key', b58(O.newWallet().secret));
+    await page.click('#restore-go');
+    await page.waitForFunction(() => document.getElementById('restore-msg').textContent !== '');
+    await shot(page, '09d-restore-box-not-this-key');
+
+    // ------------------------------------------------------------ the approval page
+    const P = await phone();
+    const pk = await E.ownerPasskey(P, PORT_A);
+    const token = await env.createMint({ decimals: 6 });
+    const refund = await E.feeKey(0.05);
+    const vault = await E.confirmedVault(pk, { tokens: [token], refundKey: refund });
+    await H.fundSleeve(vault, 0, token, 0n);
+    await env.mintTo(token, V.associatedTokenAddress(H.sleeveOf(vault, 0), token), 3_000_000n);
+    const p = await E.propose(vault, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+    await E.open(P.page, `${ORIGIN_A}/`);
+    await shot(P.page, '10-approval-start');
+    await P.page.evaluate(([k, v]) => localStorage.setItem(k, v), [`agent-vault:refund:${vault.vault}`, refund.b58]);
+    const approve = link(PORT_A, { do: 'approve', vault: vault.vault, seq: p.seq });
+    await E.open(P.page, approve);
+    await shot(P.page, '11-approve');
+    await E.openDetails(P.page);
+    await shot(P.page, '11b-approve-details');
+    await P.page.evaluate(() => { document.getElementById('details').open = false; });
+    await holdPasskey(P.page);
+    await P.page.click('#go');
+    await waitState(P.page, ['passkey']);
+    await shot(P.page, '11c-approve-waiting-for-face-id');
+    await releasePasskey(P.page);
+    await waitState(P.page, ['done', 'not-done', 'unknown', 'error', 'failed', 'retry'], 90_000);
+    await shot(P.page, '12-approved');
+    await E.open(P.page, approve);
+    await shot(P.page, '13-error-already-approved');
+
+    const other = await E.confirmedVault(pk, { tokens: [token] });
+    await E.open(P.page, link(PORT_A, { do: 'approve', vault: other.vault, seq: 1 }));
+    await shot(P.page, '13b-error-nothing-to-approve');
+    await H.fundSleeve(other, 0, token, 0n);
+    const by = env.now() + 10;
+    const late = await E.propose(other, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: by });
+    while (env.now() <= by) await sleep(500);
+    await E.open(P.page, link(PORT_A, { do: 'approve', vault: other.vault, seq: late.seq }));
+    await shot(P.page, '13c-error-expired');
+    P.gates.rpcDown = true;
+    await E.open(P.page, approve);
+    await shot(P.page, '14-error-endpoint-down');
+    await openFold(P.page, '#error-details');
+    await shot(P.page, '14b-error-endpoint-details');
+    P.gates.rpcDown = false;
+
+    // Lock down, exit, Send everything, overview.
+    await E.open(P.page, link(PORT_A, { do: 'lockdown', vault: vault.vault }));
+    await shot(P.page, '15-lock-down');
+    await P.page.fill('#confirm', await P.page.locator('#word').innerText());
+    await shot(P.page, '15b-lock-down-typed');
+    await P.page.click('#go');
+    await waitState(P.page, ['done', 'not-done', 'unknown', 'error', 'failed', 'retry'], 90_000);
+    await shot(P.page, '15c-locked-down');
+    await E.open(P.page, link(PORT_A, { do: 'exit', vault: vault.vault }));
+    await shot(P.page, '16-exit');
+    await P.page.fill('#confirm', 'EXIT');
+    await shot(P.page, '16b-exit-typed');
+    await P.page.click('#go');
+    await waitState(P.page, ['done', 'not-done', 'unknown', 'error', 'failed', 'retry'], 90_000);
+    await shot(P.page, '17-exited-send-everything');
+    await P.page.click('#sweep');
+    await waitState(P.page, ['swept'], 120_000);
+    await shot(P.page, '17b-sent-everything');
+    await E.open(P.page, link(PORT_A, { do: 'overview', vault: vault.vault }));
+    await shot(P.page, '18-overview');
+
+    // The kit path's pages (same styling).
+    const K = await phone();
+    await E.open(K.page, `${ORIGIN_A}/setup/#do=enrol`);
+    await shot(K.page, '19-kit-enrol');
+    await E.open(K.page, `${ORIGIN_A}/setup/#do=wallet-open`);
+    await shot(K.page, '19b-kit-wallet-open');
+    const third = await E.confirmedVault(pk, { tokens: [token] });
+    await H.fundSleeve(third, 0, token, 0n);
+    const q = await E.propose(third, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+    await E.open(K.page, link(PORT_A, { do: 'approve', vault: third.vault, seq: q.seq }));
+    await E.openDetails(K.page);
+    await shot(K.page, '19c-kit-approve-fee-key-box');
+    console.log(`# ${shots.length} screenshots in ${DIR}`);
+  } finally {
+    await E.teardown();
+  }
+});
