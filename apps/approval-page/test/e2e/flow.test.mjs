@@ -230,7 +230,6 @@ test('phone: one sentence and one button; the refund key this phone keeps pays t
   assert.equal(await textOf(page, '#go'), 'Approve with Face ID');
   assert.equal(await page.locator('#details').evaluate((d) => d.open), false, 'Details are folded');
   assert.equal(await page.locator('#fee-line').isHidden(), true);
-  assert.equal(await page.locator('#restore-link').count(), 0, 'no restore link while this phone keeps the refund key');
   assert.equal(await page.locator('#go').isDisabled(), false);
   await openDetails(page);
   assert.match(await textOf(page, '#fee'), new RegExp(`^Fee payer \\(the vault's refund key, kept on this phone\\): ${refund.address}, holding [0-9.]+ SOL`));
@@ -249,7 +248,7 @@ test('phone lost its refund key: the paste box under Details pays; pasting the r
   await keep(page, phone.vault, null);
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq })), 'ready');
   assert.equal(await textOf(page, '#fee-line'), T.FEE_LINE.none);
-  assert.equal(await page.locator('#restore-link').getAttribute('href'), `${ORIGIN_A}/setup/#do=restore`, 'a quiet way to restore the refund key');
+  assert.equal(await page.locator('a[href*="do=restore"], #restore-link').count(), 0, 'the approval page never offers the restore screen');
   assert.equal(await page.locator('#go').isDisabled(), true);
   assert.equal(await page.locator('#details #fee-key').count(), 1, 'the paste box is under Details');
   assert.equal(await page.locator('#fee-key').isVisible(), false, 'folded');

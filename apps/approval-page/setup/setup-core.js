@@ -13,7 +13,7 @@ export const ACTIONS = {
   check: [['setup', 'openSig'], ['rpc', 'fee']],
   // Signs a kind-14 passkey proof for a wallet-opening setup (no wallet connection).
   'wallet-open': [[], ['setup', 'wallet', 'amount']],
-  // The refund-key restore screen (the approval page links here when this phone keeps no refund key).
+  // The refund-key restore screen (the start screen's `Restore a refund key` button shows the same screen).
   restore: [[], []],
 };
 

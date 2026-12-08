@@ -130,6 +130,8 @@ test('only page files are shipped; the approval page holds no setup code', () =>
   assert.ok(!siteFiles(PAGES.site).some((f) => f.startsWith('kit/')));
   const app = siteFiles(PAGES.site).filter((f) => !f.startsWith('vault-client/')).map((f) => read(PAGES.site, f)).join('\n');
   assert.doesNotMatch(app, /credentials\.create|createVault\(|enrolmentCode|activate\(|confirmCreator\(/);
+  // Only the setup start screen offers the restore screen (the owner's decision): the approval page never links to it.
+  assert.doesNotMatch(app, /do=restore|Restore a refund key/);
 });
 
 test('pages don\'t use removed actions', () => {

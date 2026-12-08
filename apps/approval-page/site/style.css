@@ -172,7 +172,7 @@ button, .button {
   background: var(--fg);
   border-color: var(--fg);
 }
-/* A quiet secondary way out (Restore a refund key, Back). */
+/* A quiet secondary button (the setup start screen's restore button, Back). */
 button.quiet, a.button.quiet {
   min-height: 48px;
   font-size: 1rem;

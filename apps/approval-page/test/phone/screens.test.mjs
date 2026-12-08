@@ -238,7 +238,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await P.page.click('#protect-back');
     await E.openDetails(P.page);
     await shot(P.page, '11b-approve-details');
-    // This phone keeps no refund key: one sentence and a quiet way to restore it.
+    // This phone keeps no refund key: one sentence; the paste box is under Details.
     await P.page.evaluate((k) => localStorage.removeItem(k), `agent-vault:refund:${vault.vault}`);
     await E.open(P.page, approve);
     await shot(P.page, '11d-approve-no-refund-key-here');

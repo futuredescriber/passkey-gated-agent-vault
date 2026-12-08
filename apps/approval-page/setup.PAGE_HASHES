@@ -15,11 +15,11 @@ beecc6db 84bbc5a5 b6f3edf9 b5b0e661 80b5f3f6 22fadb41 8aeec10a 439a2ef0  opened.
 d1046ec9 414d8948 98c9f5cf 3947e818 9a4424c0 267d8623 6329bd08 59499144  phantom.js
 d46dd5f7 ba62657e 080d2638 38289f10 62e5d1f2 555f3d9c 6e50740b 6bb9b0cd  recover-key.js
 88161162 746a905e e8090ebb f49aa9eb 49bb9455 8605712e 7d8ceb4e 4a2e76a9  refund-store.js
-b1557bcd a921d1cb d52eb8b5 e7ebfeda a35313b3 570177cb bdab7d6d 45eed900  setup-core.js
-a3c8936b 2140d8eb e434d73e abfe7a07 0ecb3a9c b1795e83 35e9a142 7ee54251  setup.js
-a3acf0b3 eadae644 ea2a00d3 a7f9addf f83efe44 4da0381f 7f242c35 8f000458  style.css
+a8b04140 b37b0a2f 25593c44 31dc24b2 e194c1d1 5ad91045 d8524241 fd6ba5b4  setup-core.js
+ba7950da 5597e1d3 97017f9d e9f52006 a8cac079 d8e882ef 07aa7c25 f8862f45  setup.js
+c451eff1 e93c6d08 a0f80719 2dc3875e c9482d0f 0f0ccbb0 94f0cbff ae1fac8f  style.css
 c1c47da4 5922e5a5 8821500b 1df46bcf 2010925f dc60ddd9 61da2a77 3c5599cb  text.js
-42ce8daa 2f3cceb8 2b3e4821 2818d896 7ac7fae5 900f420a 4de4b2b3 2d5defca  ui.js
+be5bc67b f1331136 a00b84ea ff319871 694cf53b 2ef1da24 b7825a49 5f50ec9d  ui.js
 04cf6ac9 2e8f9c38 67139965 ed629ab6 7218c9fe 400f4bb4 72dd7500 47069308  vault-client/addresses.js
 325f6bd1 0127216f 3d13093d 4d424e88 3e450b81 dcdb11a8 838d4bc4 a91e53dd  vault-client/bytes.js
 b83e3150 acbe87c0 60757b8e 678a6a48 0cb2c719 c57c0f31 07ee3be4 18f159fd  vault-client/index.js

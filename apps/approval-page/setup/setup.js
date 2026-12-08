@@ -192,7 +192,8 @@ function showWalletOpen(link) {
 
 /**
  * The restore screen: from the start screen's button (Back returns there), or
- * from the approval page's link `#do=restore` (Back returns to the page before).
+ * from `#do=restore` (Back returns to the page before, else the start screen).
+ * Only the setup start screen offers it (the owner's decision).
  */
 function showRestore(fromHere) {
   const before = fromHere ? { sections: [...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id), state: document.body.dataset.state } : null;

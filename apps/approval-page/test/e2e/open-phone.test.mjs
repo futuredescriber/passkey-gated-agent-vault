@@ -201,7 +201,7 @@ test('restore refund key: a key already kept is never replaced, and a link never
   const { page, vault, refundSecret, checkHash } = opened;
   const other = newWallet().secret;
   await page.evaluate(() => localStorage.clear());
-  assert.equal(await go(page, `${ORIGIN_A}/setup/#do=restore`), 'restore', 'the approval page links straight to the restore screen');
+  assert.equal(await go(page, `${ORIGIN_A}/setup/#do=restore`), 'restore', 'the setup link #do=restore opens the restore screen');
   assert.equal(await restore(page, refundSecret), 'Refund key restored.');
   assert.equal(await restore(page, refundSecret), 'This refund key is already kept in this browser.');
   // A different key is already kept for the vault (say, an older copy): the real one does not replace it.

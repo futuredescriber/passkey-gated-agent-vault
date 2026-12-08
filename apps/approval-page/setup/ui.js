@@ -189,16 +189,12 @@ export function chooseFeeKey({ stored, pasted, v }) {
  * Sets `wallet.key` (an imported key) once a key is chosen.
  */
 export async function renderFee(box, rpc, wallet, update, v, { stored = null, link = null } = {}, line = null) {
-  // No refund key kept on this phone: a quiet way to the setup page's restore screen, next to the sentence.
-  document.getElementById('restore-link')?.remove();
-  const restoreLink = () => el('a', { id: 'restore-link', class: 'button quiet', href: `${location.origin}/setup/#do=restore` }, 'Restore a refund key');
-  const say = (words, restore = false) => {
+  const say = (words) => {
     if (line) {
       line.hidden = !words;
       line.textContent = words ?? '';
-      if (restore) line.after(restoreLink());
     }
-    return words && !line ? [el('p', { id: 'fee-line' }, words), ...(restore ? [restoreLink()] : [])] : [];
+    return words && !line ? [el('p', { id: 'fee-line' }, words)] : [];
   };
   // A refund key in the link is refused whatever this phone keeps.
   if (link) chooseFeeKey({ stored: null, pasted: link, v });
@@ -216,7 +212,6 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
   async function showKey(from, extra = grants) {
     const [acc] = await N.getAccounts(rpc, [wallet.key.address]);
     const sol = acc ? `${Number(acc.lamports) / 1e9}`.slice(0, 12) : '0';
-    document.getElementById('restore-link')?.remove();
     box.replaceChildren(...say(note), el('p', {}, `Fee payer (${from}): `, el('span', { class: 'addr' }, wallet.key.address), `, holding ${sol} SOL (read from Solana). ${extra}`));
     update();
   }
@@ -262,7 +257,7 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
     await showKey('pasted, kept only in this page until you close it');
   });
   box.replaceChildren(
-    ...say(note, note === FEE_LINE.none),
+    ...say(note),
     el('label', { for: 'fee-key' }, 'Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
     ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key here.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),

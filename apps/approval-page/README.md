@@ -98,9 +98,9 @@ phone flow never links to.
   owner's one check: a copy of the page can print the same row.
 - A result is one short sentence on the card; every word of it (`Done —
   confirmed on Solana …`, `Not done — …`, `Unknown — …`) is under `Details`.
-- `Restore a refund key` is its own screen with `Back`: from the setup start
-  screen, and from the approval page when this phone keeps no refund key for
-  the vault (`setup/#do=restore`). It is not offered during or after setup.
+- `Restore a refund key` is its own screen with `Back`, offered only by a
+  button on the setup start screen (also at `setup/#do=restore`). No other
+  screen offers it; the approval page never links to it.
 
 Phone-size screenshots of every owner screen, light and dark (375 by 812,
 scale 3), on a local validator; not a test of behaviour, and skipped without
@@ -228,7 +228,7 @@ Setup page (`<origin>/setup/#…`):
 | `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required: the phone flow (below). No endpoint and no caps |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
-| `restore` | none: the `Restore a refund key` screen (the approval page links here when this phone keeps no refund key) |
+| `restore` | none: the `Restore a refund key` screen, the same as the setup start screen's button |
 | `check` | `setup` (setup bytes, base64url) and `openSig` (finalized `wallet_open` signature), `rpc` and `fee` optional: independently verifies the finalized vault account and tag-29 opening transaction on Solana, with no passkey. Sends nothing and does not use `fee`, but passes it on in its links |
 
 `setup` and `confirm` were links for older vault versions and are refused.
