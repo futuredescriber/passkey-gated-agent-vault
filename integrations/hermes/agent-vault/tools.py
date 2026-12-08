@@ -27,7 +27,7 @@ RELEASE_DIR = PLUGIN_DIR / "release"
 BRIDGE_TIMEOUT_SECONDS = 300
 MAX_WAIT_SECONDS = 600
 POLL_SECONDS = 5
-CONFIG_KEYS = ("rpc", "page_rpc", "ic_url", "ic_root_key")
+CONFIG_KEYS = ("rpc", "page_rpc", "ic_url", "ic_root_key", "refund_topup_lamports")
 
 UNATTENDED = (
     "This waits for the owner, so it is not available in unattended runs (cron, "
@@ -87,6 +87,29 @@ TOOLS = {
                 "lookup_table": {"type": "string", "description": "Optional: a table this agent already made for these settings."},
             },
             ["settings"],
+        ),
+    ),
+    "agent_vault_invite": (
+        "invite",
+        True,
+        _schema(
+            "agent_vault_invite",
+            "Make the one setup link the owner opens on their phone to open a vault for this agent. Checks the "
+            "pinned release first (no link if any check fails), records the invitation (its id becomes the "
+            "setup's salt, valid 24 hours), and returns the link and a followUp: schedule agent_vault_find_vault "
+            "as the result says, so the owner hears when the vault is open. Returns at once; it does not wait "
+            "for the owner. The link carries no RPC and no caps.",
+            {
+                "amount_sol": {"type": "string", "description": 'SOL the owner puts in, as a decimal string like "0.1" (at least 0.06).'},
+                "starter_mints": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 8,
+                    "description": "Mint addresses the vault may trade first (not wrapped SOL, no duplicates, at most 8).",
+                },
+                "token_list": {"type": "string", "enum": ["fixed", "expandable"], "description": "fixed: only the starter mints; expandable: the owner may add tokens later."},
+            },
+            ["amount_sol", "starter_mints", "token_list"],
         ),
     ),
     "agent_vault_status": (
@@ -183,12 +206,13 @@ class VaultTools:
     """
 
     def __init__(self, get_secret, get_config, unattended, *, release_dir=RELEASE_DIR,
-                 state_dir=None, sleep=time.sleep, clock=time.monotonic):
+                 state_dir=None, data_dir=None, sleep=time.sleep, clock=time.monotonic):
         self._get_secret = get_secret
         self._get_config = get_config
         self._unattended = unattended
         self._release_dir = Path(release_dir)
         self._state_dir = state_dir
+        self._data_dir = data_dir
         self._sleep = sleep
         self._clock = clock
 
@@ -208,6 +232,8 @@ class VaultTools:
                 config[key] = str(value)
         if self._state_dir is not None:
             config["state_dir"] = str(self._state_dir() if callable(self._state_dir) else self._state_dir)
+        if self._data_dir is not None:
+            config["data_dir"] = str(self._data_dir() if callable(self._data_dir) else self._data_dir)
         return config
 
     def _bridge(self, tool, args, needs_key):

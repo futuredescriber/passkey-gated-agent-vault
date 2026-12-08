@@ -12,6 +12,7 @@
 // unchanged into verifier/ (scripts/verifier.mjs check). Nothing here waits
 // for the owner: each tool reads or sends, then returns.
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkVault } from './verifier/packages/kit/src/check.js';
@@ -25,6 +26,9 @@ import * as V from './verifier/packages/vault-client/src/index.js';
 const I = V.instructions;
 const KEY_VARIABLE = 'AGENT_VAULT_AGENT_KEY';
 const MAX_ROUTE_INSTRUCTIONS = 16;
+const MAX_STARTER_MINTS = 8;
+const INVITATION_SECONDS = 86_400;
+const LAMPORTS_PER_SOL = 1_000_000_000n;
 
 export class ToolError extends Error {}
 const fail = (message) => { throw new ToolError(message); };
@@ -61,7 +65,7 @@ export function pinnedRelease(releaseDir) {
 }
 
 /** How a URL becomes an RPC. Unit tests replace it with a simulated network; nothing else does. */
-export const connect = { rpc: (url) => createRpc(url) };
+export const connect = { rpc: (url) => createRpc(url), prepareTable };
 
 function rpcOf(config) {
   if (typeof config.rpc !== 'string' || !config.rpc) fail('The plugin has no RPC URL. Set rpc in the plugin settings (devnet, or a local validator on this computer)');
@@ -136,14 +140,14 @@ async function prepare({ args, config, releaseDir, env }) {
   }
   let lookupTable;
   try {
-    lookupTable = await prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir });
+    lookupTable = await connect.prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir });
   } catch (e) {
     fail(`The lookup table could not be prepared: ${plain(e.message)}`);
   }
   const invitation = { release: fingerprint, settings: args.settings.trim(), lookupTable };
   return {
     invitation,
-    link: pageLink(manifest.origin, '/setup/', { do: 'wallet-open', setup: invitation.settings }),
+    link: pageLink(manifest.origin, '/setup/', { do: 'wallet-open', setup: invitation.settings.split('.')[2] }),
     vault: s.vault,
     report,
     ownerNextSteps: [
@@ -151,6 +155,68 @@ async function prepare({ args, config, releaseDir, env }) {
       'Open the link, enter the funding wallet and amount, and sign proof.json with your passkey.',
       'With your own copy of the kit and a fingerprint you obtained yourself, check the exact transaction before your wallet signs: agent-vault check-opening --manifest release.json --fingerprint HEX --invitation invitation.json --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof proof.json --rpc YOUR_RPC',
     ],
+  };
+}
+
+/** An amount of SOL, a decimal string, as exact lamports. Floats are refused. */
+function lamportsOf(value) {
+  const m = typeof value === 'string' ? /^([0-9]{1,10})(?:\.([0-9]{1,9}))?$/.exec(value.trim()) : null;
+  if (!m) fail('amount_sol must be a decimal string of SOL, like "0.1" (at most 9 decimals)');
+  const lamports = BigInt(m[1]) * LAMPORTS_PER_SOL + BigInt((m[2] ?? '').padEnd(9, '0'));
+  if (lamports < V.X) fail(`amount_sol must be at least ${Number(V.X) / 1e9} SOL, the smallest amount a vault can be opened with`);
+  return lamports;
+}
+
+/** The starter mints: distinct 32-byte addresses, not wrapped SOL, at most 8. */
+function starterMints(value, mode) {
+  if (!Array.isArray(value)) fail('starter_mints must be a list of mint addresses');
+  if (value.length > MAX_STARTER_MINTS) fail(`At most ${MAX_STARTER_MINTS} starter mints`);
+  const mints = value.map((m) => {
+    const mint = text(m, 'A starter mint');
+    let bytes;
+    try { bytes = V.addressBytes(mint); } catch { fail(`${plain(mint)} is not an address`); }
+    if (V.toAddress(bytes) !== mint) fail(`${plain(mint)} is not an address`);
+    if (mint === V.WSOL_MINT) fail('Wrapped SOL cannot be a starter mint: the vault already holds SOL');
+    return mint;
+  });
+  if (new Set(mints).size !== mints.length) fail('A starter mint is listed twice');
+  if (mode === 'fixed' && mints.length === 0) fail('A fixed token list needs at least one starting token');
+  return mints;
+}
+
+/**
+ * Checks the pinned release as `prepare` does, then makes the owner's one
+ * setup link and records the invitation. The invitation's 32-byte id becomes
+ * the setup's salt; the finder accepts a vault only if its salt is one of
+ * these. Public values only, in the plugin's data folder. Any failed check
+ * returns its reason and no link.
+ */
+async function invite({ args, config, releaseDir, env }) {
+  const { manifest, fingerprint } = pinnedRelease(releaseDir);
+  const agent = agentKey(env);
+  const lamports = lamportsOf(args.amount_sol);
+  if (args.token_list !== 'fixed' && args.token_list !== 'expandable') fail('token_list must be fixed or expandable');
+  const mode = args.token_list;
+  const mints = starterMints(args.starter_mints, mode);
+  if (typeof manifest.origin !== 'string') fail('The pinned manifest has no page origin');
+  if (typeof config.data_dir !== 'string' || !config.data_dir) fail('The plugin has no data folder for invitations');
+  const { url, rpc } = rpcOf(config);
+  const report = await verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+  if (report.checks.some((c) => c.status !== 'passed')) {
+    return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
+  }
+  const salt = new Uint8Array(randomBytes(32));
+  const id = Buffer.from(salt).toString('hex');
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const expiresAt = issuedAt + INVITATION_SECONDS;
+  const dir = path.join(config.data_dir, 'invitations');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false })}\n`, { flag: 'wx' });
+  return {
+    link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode }),
+    invitation: { id, expiresAt },
+    followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' },
+    report,
   };
 }
 
@@ -341,7 +407,7 @@ async function execute(ctx) {
   return { signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state };
 }
 
-export const TOOLS = { info, prepare, status, 'close-table': closeTableTool, propose, 'trade-status': tradeStatus, execute };
+export const TOOLS = { info, prepare, invite, status, 'close-table': closeTableTool, propose, 'trade-status': tradeStatus, execute };
 
 export async function handle(request, env = process.env) {
   const { tool, args = {}, config = {}, releaseDir } = request ?? {};

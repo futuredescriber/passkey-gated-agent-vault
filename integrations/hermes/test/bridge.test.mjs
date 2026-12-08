@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { connect, fingerprintOf, handle, pinnedRelease } from '../agent-vault/bridge.mjs';
 import { newKey } from '../../../packages/kit/src/keys.js';
 import { buildSetup, readSetup } from '../../../packages/kit/src/setup.js';
@@ -97,6 +98,99 @@ test('prepare: settings must name this agent, the release\'s program and network
   assert.match((await call('prepare', { settings }, { release: releaseDir({ ...manifest, network: KEYS.other }) })).error, /pinned release is on/);
   assert.match((await call('prepare', { settings: 'vault-settings-v1.x.y' })).error, /settings code is not valid/);
   assert.match((await call('prepare', { settings }, { config: { rpc: 'http://example.com' } })).error, /RPC URL is not usable/);
+});
+
+test('prepare: the owner\'s link carries only the base64url part of the settings code', async (t) => {
+  const { chain, release } = passingRelease(t);
+  const real = connect.prepareTable;
+  connect.prepareTable = async () => V.toAddress(V.sha256(V.utf8('plugin test table')));
+  t.after(() => { connect.prepareTable = real; });
+  const { result, error } = await call('prepare', { settings }, { chain, release });
+  assert.ok(result?.link, error);
+  assert.equal(new URLSearchParams(result.link.split('#')[1]).get('setup'), settings.split('.')[2]);
+});
+
+// A release whose checks all pass on the simulated network: the program, its
+// final ProgramData, and the two page files served from a stubbed fetch.
+function passingRelease(t) {
+  const pages = { 'site/index.html': '<html>site</html>', 'setup/index.html': '<html>setup</html>' };
+  const sha = (x) => createHash('sha256').update(x).digest('hex');
+  const body = new Uint8Array(45 + 8); // ProgramData header (45 bytes) then the program's bytes
+  body[0] = 3;
+  const m = { ...manifest, programLength: 8, programHash: sha(body.subarray(45)), pages: Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, sha(v)])) };
+  const chain = network();
+  const data = V.programDataAddress(PROGRAM);
+  const program = new Uint8Array(36);
+  program[0] = 2;
+  program.set(V.addressBytes(data), 4);
+  chain.accounts.set(PROGRAM, { owner: V.BPF_UPGRADEABLE_LOADER, lamports: 1n, data: program });
+  // The simulated network reports no account as executable; this one is.
+  const read = chain.rpc;
+  chain.rpc = async (method, params) => {
+    const answer = await read(method, params);
+    if (method === 'getMultipleAccounts') params[0].forEach((a, i) => { if (a === PROGRAM && answer.value[i]) answer.value[i].executable = true; });
+    return answer;
+  };
+  chain.accounts.set(data, { owner: V.BPF_UPGRADEABLE_LOADER, lamports: 1n, data: body });
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const route = new URL(url).pathname;
+    const file = route === '/' ? 'site/index.html' : `${route.slice(1)}${route.endsWith('/') ? 'index.html' : ''}`;
+    const text = pages[file] ?? pages[`site/${file}`];
+    return new Response(text ?? 'no', { status: text ? 200 : 404 });
+  };
+  t.after(() => { globalThis.fetch = original; });
+  return { chain, release: releaseDir(m), manifest: m };
+}
+
+const invitationFiles = (dir) => (fs.existsSync(path.join(dir, 'invitations')) ? fs.readdirSync(path.join(dir, 'invitations')) : []);
+const dataDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-data-'));
+const MINT2 = V.toAddress(V.sha256(V.utf8('plugin test mint two')));
+
+test('invite makes a link and records the invitation', async (t) => {
+  const { chain, release } = passingRelease(t);
+  const dir = dataDir();
+  const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME, MINT2], token_list: 'fixed' }, { chain, release, config: { data_dir: dir } });
+  assert.ok(result, error);
+  const [base, fragment] = result.link.split('#');
+  assert.equal(base, `${ORIGIN}/setup/`);
+  const q = new URLSearchParams(fragment);
+  assert.deepEqual([...q.keys()], ['do', 'agent', 'salt', 'amount', 'mints', 'mode']);
+  assert.deepEqual([q.get('do'), q.get('agent'), q.get('amount'), q.get('mints'), q.get('mode')], ['open', agent.address, '100000000', `${MEME},${MINT2}`, 'fixed']);
+  const salt = V.base64urlDecode(q.get('salt'));
+  assert.equal(salt.length, 32);
+  const id = Buffer.from(salt).toString('hex');
+  assert.deepEqual(invitationFiles(dir), [`${id}.json`]);
+  const file = JSON.parse(fs.readFileSync(path.join(dir, 'invitations', `${id}.json`), 'utf8'));
+  assert.equal(file.expiresAt - file.issuedAt, 86400);
+  assert.deepEqual({ ...file, issuedAt: 0, expiresAt: 0 }, { salt: id, agent: agent.address, mints: [MEME, MINT2], mode: 'fixed', amount: '100000000', issuedAt: 0, expiresAt: 0, used: false });
+  assert.deepEqual(result.invitation, { id, expiresAt: file.expiresAt });
+  assert.deepEqual(result.followUp, { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' });
+  assert.ok(!/rpc|cap|fee/i.test(fragment), 'no RPC and no caps in the link');
+  // Two invitations never share an id.
+  const again = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'expandable' }, { chain, release, config: { data_dir: dir } });
+  assert.notEqual(again.result.invitation.id, id);
+  assert.equal(invitationFiles(dir).length, 2);
+});
+
+test('invite refuses', async (t) => {
+  const { chain, release } = passingRelease(t);
+  const dir = dataDir();
+  const ask = (args, options = {}) => call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', ...args }, { chain, release, config: { data_dir: dir }, ...options });
+  const many = Array.from({ length: 9 }, (_, i) => V.toAddress(V.sha256(V.utf8(`mint ${i}`))));
+  assert.match((await ask({ starter_mints: many })).error, /at most 8/i);
+  assert.match((await ask({ starter_mints: [V.WSOL_MINT] })).error, /Wrapped SOL/);
+  assert.match((await ask({ starter_mints: [MEME, MEME] })).error, /twice|duplicate/i);
+  assert.match((await ask({ starter_mints: ['x'] })).error, /not an address/);
+  assert.match((await ask({ amount_sol: '0.05' })).error, /at least 0\.06 SOL/);
+  assert.match((await ask({ amount_sol: '0.1.5' })).error, /decimal/);
+  assert.match((await ask({ amount_sol: 0.1 })).error, /decimal/);
+  assert.match((await ask({ token_list: 'open' })).error, /fixed or expandable/);
+  assert.match((await ask({ starter_mints: [] })).error, /starting token/);
+  // A failed release check: no link and no file.
+  const bad = await ask({}, { release: releaseDir(manifest, 'ab'.repeat(32)), chain: network() });
+  assert.deepEqual([bad.result.link, bad.result.invitation], [null, null]);
+  assert.deepEqual(invitationFiles(dir), []);
 });
 
 test('status: the kit\'s check of the vault and its wallet_open transaction', async () => {

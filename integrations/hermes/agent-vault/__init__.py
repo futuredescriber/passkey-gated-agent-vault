@@ -30,10 +30,14 @@ def _get_secret(name):
     return get_secret(name)
 
 
-def _state_dir():
+def _data_dir():
     from plugins.plugin_storage import plugin_data_dir
 
-    return plugin_data_dir("agent-vault") / "tables"
+    return plugin_data_dir("agent-vault")
+
+
+def _state_dir():
+    return _data_dir() / "tables"
 
 
 def register(ctx):
@@ -42,6 +46,7 @@ def register(ctx):
         get_config=lambda key: ctx.get_config(key),
         unattended=lambda: _unattended(ctx),
         state_dir=_state_dir,
+        data_dir=_data_dir,
     )
     for name, (_, _, schema) in TOOLS.items():
         ctx.register_tool(
