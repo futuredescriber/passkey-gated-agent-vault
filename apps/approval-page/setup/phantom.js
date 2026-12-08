@@ -7,7 +7,7 @@
 // Needs tweetnacl (vendor/nacl-fast.min.js, a classic script) as globalThis.nacl.
 
 import { base58Encode, base58Decode } from './vault-client/index.js';
-import { phoneOs } from './inapp.js';
+import { iosBrowser } from './inapp.js';
 
 export const PHANTOM_BASE = 'https://phantom.app/ul/v1';
 const NO_FLOW = "Open the agent's link again in the browser you started in.";
@@ -53,10 +53,6 @@ export function newSession(storage, flowId) {
   return { dappPublicKey: base58Encode(kp.publicKey) };
 }
 
-// iOS browsers other than Safari, Chrome and Edge (Firefox's own scheme carries the address as a
-// parameter, which Phantom's added parameters would break; Brave says it is Safari and cannot be told).
-const OTHER_IOS = /\b(FxiOS|OPiOS|OPT|GSA|YaBrowser|DuckDuckGo|Ddg|Focus)\//;
-
 /**
  * The address Phantom sends the owner back to: this page's folder and the
  * flow id, from the page's location only (`?flow=<id>`, with Phantom's
@@ -67,16 +63,17 @@ const OTHER_IOS = /\b(FxiOS|OPiOS|OPT|GSA|YaBrowser|DuckDuckGo|Ddg|Focus)\//;
  * - Safari: `x-safari-` before it;
  * - Chrome: `googlechromes:` (`googlechrome:` for http) instead of its scheme;
  * - Edge: `microsoft-edge-` before it.
- * Other iOS browsers, Android and computers get the plain address.
+ * Other iOS browsers (inapp.js `iosBrowser`; Firefox's own scheme carries
+ * the address as a parameter, which Phantom's added parameters would
+ * break), Android and computers get the plain address.
  */
 export function returnLink(loc, userAgent, flowId, touchPoints = 0) {
   const plain = `${new URL('./', loc.href).href}?flow=${encodeURIComponent(flowId)}`;
-  const ua = String(userAgent ?? '');
-  if (phoneOs(ua, touchPoints) !== 'ios') return plain;
-  if (/\bCriOS\//.test(ua)) return plain.replace(/^https:/, 'googlechromes:').replace(/^http:/, 'googlechrome:');
-  if (/\bEdgiOS\//.test(ua)) return `microsoft-edge-${plain}`;
-  if (OTHER_IOS.test(ua) || !/\bSafari\//.test(ua)) return plain;
-  return `x-safari-${plain}`;
+  const browser = iosBrowser(String(userAgent ?? ''), touchPoints);
+  if (browser === 'chrome') return plain.replace(/^https:/, 'googlechromes:').replace(/^http:/, 'googlechrome:');
+  if (browser === 'edge') return `microsoft-edge-${plain}`;
+  if (browser === 'safari') return `x-safari-${plain}`;
+  return plain;
 }
 
 export function connectUrl({ appUrl, redirectLink, dappPublicKey }) {

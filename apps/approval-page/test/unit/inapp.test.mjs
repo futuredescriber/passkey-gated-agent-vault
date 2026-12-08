@@ -2,7 +2,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { browserLink, inAppBrowser, inAppText, passkeyBlocked, phoneOs } from '../../site/inapp.js';
+import { browserLink, inAppBrowser, inAppText, iosBrowser, otherBrowser, passkeyBlocked, phoneOs } from '../../site/inapp.js';
+import { FEE_LINE } from '../../site/text.js';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 const ANDROID_WV = 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.0.0 Mobile Safari/537.36';
@@ -142,4 +143,31 @@ test('a refused passkey shows the screen only in an in-app browser, or where the
     assert.equal(passkeyBlocked(named(n), { inApp: null, webauthn: true }), false, `${n}: an ordinary cancel`);
   }
   assert.equal(passkeyBlocked(named('AbortError'), { inApp: { app: '', os: 'ios' }, webauthn: true }), false);
+});
+
+// A vault's key kept in another browser's storage (the approval page's fee line).
+const SAFARI = `${IPHONE} Version/17.4 Mobile/15E148 Safari/604.1`;
+const CHROME_IOS = `${IPHONE} CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1`;
+
+test('iOS browsers: Safari, Chrome, Edge, other; null off iOS', () => {
+  assert.equal(iosBrowser(SAFARI), 'safari');
+  assert.equal(iosBrowser(CHROME_IOS), 'chrome');
+  assert.equal(iosBrowser(`${IPHONE} Version/17.0 EdgiOS/124.0 Mobile/15E148 Safari/605.1.15`), 'edge');
+  assert.equal(iosBrowser(`${IPHONE} FxiOS/125.0 Mobile/15E148 Safari/605.1.15`), 'other');
+  assert.equal(iosBrowser(`${IPHONE} Mobile/15E148`), 'other', "an app's own view");
+  assert.equal(iosBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/17.4 Safari/605.1.15', 5), 'safari', 'iPad, desktop site');
+  assert.equal(iosBrowser(ANDROID_WV.replace('; wv', '')), null);
+  assert.equal(iosBrowser('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/17.4 Safari/605.1.15'), null);
+});
+
+test('no key in this browser: one sentence; on iOS, Safari from another browser (primary), Chrome from Safari (quiet)', () => {
+  assert.equal(FEE_LINE.none, "This browser doesn't have this vault's key. Open the link in the browser you set the vault up in.");
+  const loc = { protocol: 'https:', host: 'pages.example:8443', pathname: '/', search: '', hash: '#do=exit&vault=V111111111111&rpc=https%3A%2F%2Frpc.example', href: 'https://elsewhere.example/' };
+  const same = 'pages.example:8443/#do=exit&vault=V111111111111&rpc=https%3A%2F%2Frpc.example';
+  assert.deepEqual(otherBrowser(loc, CHROME_IOS), { name: 'Safari', href: `x-safari-https://${same}`, primary: true });
+  assert.deepEqual(otherBrowser(loc, `${IPHONE} FxiOS/125.0 Mobile/15E148 Safari/605.1.15`), { name: 'Safari', href: `x-safari-https://${same}`, primary: true });
+  assert.deepEqual(otherBrowser(loc, SAFARI), { name: 'Chrome', href: `googlechromes://${same}`, primary: false });
+  assert.deepEqual(otherBrowser({ ...loc, protocol: 'http:' }, SAFARI), { name: 'Chrome', href: `googlechrome://${same}`, primary: false });
+  assert.equal(otherBrowser(loc, ANDROID_WV.replace('; wv', '')), null, 'Android: the sentence only');
+  assert.equal(otherBrowser(loc, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36'), null, 'a computer: the sentence only');
 });

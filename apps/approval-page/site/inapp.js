@@ -65,6 +65,33 @@ export function browserLink(loc, os) {
   return null;
 }
 
+// iOS browsers other than Safari, Chrome and Edge, by their user-agent tokens (Brave says it is Safari
+// and cannot be told). An app's own view without a Safari token counts as other.
+const OTHER_IOS = /\b(FxiOS|OPiOS|OPT|GSA|YaBrowser|DuckDuckGo|Ddg|Focus)\//;
+
+/** On iOS, which browser this page runs in: 'safari', 'chrome', 'edge' or 'other'; null off iOS. */
+export function iosBrowser(ua = '', touchPoints = 0) {
+  if (phoneOs(ua, touchPoints) !== 'ios') return null;
+  if (/\bCriOS\//.test(ua)) return 'chrome';
+  if (/\bEdgiOS\//.test(ua)) return 'edge';
+  return OTHER_IOS.test(ua) || !/\bSafari\//.test(ua) ? 'other' : 'safari';
+}
+
+/**
+ * On iOS, the other browser this same page (built from `location` only, the
+ * whole fragment kept) could be opened in, for a key kept in another
+ * browser's storage: Safari from any other browser (the usual one, as a chat
+ * app's link is sent there), else Chrome from Safari. Null off iOS.
+ * @returns {{ name: 'Safari' | 'Chrome', href: string, primary: boolean } | null}
+ */
+export function otherBrowser(loc, ua = '', touchPoints = 0) {
+  const browser = iosBrowser(ua, touchPoints);
+  if (!browser) return null;
+  if (browser !== 'safari') return { name: 'Safari', href: browserLink(loc, 'ios'), primary: true };
+  const scheme = loc.protocol === 'http:' ? 'googlechrome' : 'googlechromes';
+  return { name: 'Chrome', href: `${scheme}://${loc.host}${loc.pathname}${loc.search}${loc.hash}`, primary: false };
+}
+
 /** The words of the "Open in your browser" screen. */
 export function inAppText({ app, os }) {
   // Off a phone (a computer browser without WebAuthn) there is no app and no phone browser to name.

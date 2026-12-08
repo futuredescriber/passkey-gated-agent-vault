@@ -6,7 +6,7 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
 import { FEE_LINE, OLDER_VAULT, REFUND_KEY, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
-import { browserLink, inAppBrowser, inAppText, passkeyBlocked, phoneOs } from './inapp.js';
+import { browserLink, inAppBrowser, inAppText, otherBrowser, passkeyBlocked, phoneOs } from './inapp.js';
 
 const T_group = (n) => groupDigits(String(n));
 
@@ -322,6 +322,16 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
     if (line) {
       line.hidden = !words;
       line.textContent = words ?? '';
+      // No key in this browser: on iOS, the other browser that may keep it, as a link to this same page.
+      const other = words === FEE_LINE.none ? otherBrowser(location, navigator.userAgent, navigator.maxTouchPoints) : null;
+      const open = $('fee-browser');
+      if (open) {
+        open.hidden = !other;
+        open.textContent = other ? `Open in ${other.name}` : '';
+        open.classList.toggle('quiet', !other?.primary);
+        if (other) open.href = other.href;
+        else open.removeAttribute('href');
+      }
     }
     return words && !line ? [el('p', { id: 'fee-line' }, words)] : [];
   };
@@ -387,6 +397,7 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
   });
   box.replaceChildren(
     ...say(note),
+    ...(note === FEE_LINE.none ? [el('p', { class: 'small' }, "Advanced, if you can't open the link in that browser: another key can pay the network fee instead.")] : []),
     el('label', { for: 'fee-key' }, 'Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
     ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key here.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),

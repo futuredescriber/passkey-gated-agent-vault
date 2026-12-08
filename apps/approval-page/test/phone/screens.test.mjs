@@ -308,12 +308,21 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await E.openDetails(P.page);
     await shot(P.page, '11b-approve-details');
     await seqShot(P.page, 'seq5-approve-details');
-    // This phone keeps no refund key: one sentence; the paste box is under Details.
+    // This browser keeps no refund key: one sentence; the paste box is under Details, as the advanced fallback.
     await P.page.evaluate((k) => localStorage.removeItem(k), `agent-vault:refund:${vault.vault}`);
     await E.open(P.page, approve);
     await shot(P.page, '11d-approve-no-refund-key-here');
     await E.openDetails(P.page);
     await keyboardShot(P.page, '11d2-fee-key-keyboard', '#fee-key');
+    // On an iPhone: Chrome offers Safari (where the vault is usually set up); Safari offers Chrome, quietly.
+    const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+    const CH = await phone(`${IOS} CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1`);
+    await E.open(CH.page, approve);
+    await shot(CH.page, '11d3-approve-no-key-chrome-iphone');
+    const SA = await phone(`${IOS} Version/17.4 Mobile/15E148 Safari/604.1`);
+    await E.open(SA.page, approve);
+    await shot(SA.page, '11d4-approve-no-key-safari-iphone');
+    await SA.context.close();
     // The same vault opened on another page address: the row warns instead of matching.
     await E.open(P.page, link(E.PORT_B, { do: 'approve', vault: vault.vault, seq: p.seq }));
     await shot(P.page, '11e-approve-passkey-of-another-address');
@@ -357,6 +366,9 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await P.page.click('#go');
     await waitState(P.page, ['done', 'not-done', 'unknown', 'error', 'failed', 'retry'], 90_000);
     await shot(P.page, '15c-locked-down');
+    await E.open(CH.page, link(PORT_A, { do: 'exit', vault: vault.vault }));
+    await shot(CH.page, '16d-exit-no-key-chrome-iphone');
+    await CH.context.close();
     await E.open(P.page, link(PORT_A, { do: 'exit', vault: vault.vault }));
     await shot(P.page, '16-exit');
     await P.page.fill('#confirm', 'EXIT');

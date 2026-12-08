@@ -381,6 +381,39 @@ test('the pages are served byte for byte as in the repository, except the pinned
   }
 });
 
+test("no key in this browser (an iPhone's Chrome; the vault was set up in Safari): the sentence, and Open in Safari to this same link", async () => {
+  const IOS = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+  const chrome = await newDevice({ userAgent: `${IOS} CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1` });
+  const safari = await newDevice({ userAgent: `${IOS} Version/17.4 Mobile/15E148 Safari/604.1` });
+  devices.push(chrome, safari);
+  const v = await confirmedVault(pkA, { tokens: [token] });
+  await H.fundSleeve(v, 0, token, 0n);
+  const q = await propose(v, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
+  for (const url of [link(PORT_A, { do: 'approve', rpc: RPC, vault: v.vault, seq: q.seq }), link(PORT_A, { do: 'exit', rpc: RPC, vault: v.vault })]) {
+    const { page } = chrome;
+    assert.equal(await open(page, url), 'ready', await textOf(page, 'main'));
+    assert.equal(await textOf(page, '#fee-line'), T.FEE_LINE.none);
+    assert.equal(await page.locator('#go').isDisabled(), true, 'no key, so the button stays off');
+    // The same link, fragment and all, in Safari: built from the page's own address.
+    assert.equal(await textOf(page, '#fee-browser'), 'Open in Safari');
+    assert.equal(await page.locator('#fee-browser').getAttribute('href'), `x-safari-${url}`);
+    assert.equal(await page.locator('#fee-browser').evaluate((a) => a.classList.contains('quiet')), false);
+    // The paste box is the advanced fallback, under Details.
+    assert.equal(await page.locator('#details #fee-key').count(), 1);
+    assert.equal(await page.locator('#fee-key').isVisible(), false);
+    assert.match(await page.locator('#fee').textContent(), /^Advanced, if you can't open the link in that browser/);
+    // In Safari, the other way round: a quiet Open in Chrome.
+    assert.equal(await open(safari.page, url), 'ready');
+    assert.equal(await textOf(safari.page, '#fee-browser'), 'Open in Chrome');
+    assert.equal(await safari.page.locator('#fee-browser').getAttribute('href'), url.replace(/^http:/, 'googlechrome:'));
+    assert.equal(await safari.page.locator('#fee-browser').evaluate((a) => a.classList.contains('quiet')), true);
+  }
+  // A computer (no iOS): the sentence only.
+  assert.equal(await open(B.page, link(PORT_A, { do: 'approve', rpc: RPC, vault: v.vault, seq: q.seq })), 'ready');
+  assert.equal(await textOf(B.page, '#fee-line'), T.FEE_LINE.none);
+  assert.equal(await B.page.locator('#fee-browser').isVisible(), false);
+});
+
 test('normal use: no request but page and endpoint; no CSP violations or page errors', async () => {
   for (const d of devices) {
     for (const h of new Set(d.requests.map(hostOf))) assert.ok([ORIGIN_A, ORIGIN_B, hostOf(RPC)].includes(h), `unexpected request to ${h}`);

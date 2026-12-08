@@ -268,9 +268,15 @@ the approval page pays with the vault's refund key that the phone keeps
 passkey actions need no particular signer. The key only signs the
 transaction in the page; it is never sent anywhere else. If it holds less
 than its rent minimum plus the fee, the page says so in one sentence and asks
-for a fee key under `Details`. Without a kept key (another phone, cleared site
-data, a vault set up with the kit), the page uses the link's `fee`, else asks
-the owner to paste one under `Details`. `fee` is a throwaway Solana key
+for a fee key under `Details`. Without a kept key (another browser or phone,
+cleared site data, a vault set up with the kit), the page uses the link's
+`fee`; else the button stays off and one sentence says "This browser doesn't
+have this vault's key. Open the link in the browser you set the vault up
+in." (each browser keeps its own storage: a link opened from another app may
+land in the phone's default browser). On iOS a link to the same address
+follows it: `Open in Safari` (`x-safari-https:`) from any other browser,
+or a quiet `Open in Chrome` (`googlechromes:`) from Safari. Pasting a fee
+key under `Details` stays as the advanced fallback. `fee` is a throwaway Solana key
 (64 bytes, base58) holding a few cents. It only pays fees (and, when needed,
 token-account rent): it cannot approve, move, or withdraw anything. The
 approval page's start screen lets the owner type their own endpoint (filled
