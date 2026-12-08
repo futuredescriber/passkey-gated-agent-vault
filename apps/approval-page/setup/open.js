@@ -24,7 +24,7 @@ import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, re
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
 import { DEFAULTS, forbiddenCreators, readSetup, signingAddress, sol } from './kit/setup-rules.js';
 import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
-import { $, Stop, checkNetwork, endpointProblem, fail, li, setState, show, showAddress, stop } from './ui.js';
+import { $, Stop, checkNetwork, endpointProblem, fail, inAppStop, li, setState, show, showAddress, stop } from './ui.js';
 
 const store = localStorage;
 const C = T.OPEN;
@@ -218,6 +218,7 @@ async function run(flowId, flow, reply) {
   };
 
   function createPasskey() {
+    if (inAppStop()) return; // no passkeys in this browser: say how to leave it
     const undo = busy('open-creating');
     const creating = navigator.credentials.create(S.newPasskeyOptions(location.host)); // nothing asynchronous before this call
     creating.then(async (cred) => {
@@ -236,6 +237,7 @@ async function run(flowId, flow, reply) {
       return render();
     }).catch((e) => {
       undo();
+      if (inAppStop(e)) return;
       msg(e?.name === 'NotAllowedError' || e?.name === 'AbortError' ? 'No passkey was created (you cancelled or it timed out).' : e.message);
     });
   }
@@ -290,6 +292,7 @@ async function run(flowId, flow, reply) {
     } catch (e) {
       return msg(e.message);
     }
+    if (inAppStop()) return;
     const undo = busy('open-confirming');
     const asking = navigator.credentials.get({ // nothing asynchronous between the tap and this call
       publicKey: { challenge: p.challenge, userVerification: 'required', timeout: 120_000, allowCredentials: [{ type: 'public-key', id: flow.credentialId }] },
@@ -313,6 +316,7 @@ async function run(flowId, flow, reply) {
       return render();
     }).catch((e) => {
       undo();
+      if (inAppStop(e)) return;
       msg(e?.name === 'NotAllowedError' || e?.name === 'AbortError' ? 'Nothing was signed (you cancelled or it timed out).'
         : e instanceof N.RpcError ? endpointProblem(e) : e.message);
     });

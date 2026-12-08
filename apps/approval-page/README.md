@@ -37,7 +37,8 @@ authenticator against a local validator. See [REAL_DEVICE_CHECKLIST.md](REAL_DEV
   timeouts and size limits, transactions, the fee key, the local passkey
   signature check), `config.js` (program ID, genesis pin, version, token and
   network names), `vault-client/` (an unchanged copy of
-  `packages/vault-client/src`).
+  `packages/vault-client/src`), `inapp.js` (telling a chat app's own
+  browser, and the link back to the phone's browser).
 - `setup/`: `index.html`, `setup.js` (start, enrolment, `#do=wallet-open`,
   and refusing older links), `open.js` (the phone flow, `#do=open`, and the
   `Restore a refund key` screen), `phantom.js` (Phantom's encrypted deeplinks),
@@ -108,7 +109,7 @@ phone flow never links to.
   the wordmark and the button, so it may sit at a different height from step
   to step; opening `Details` does not move it (the tap fixes its top, and
   `Details` grows downward). The step's main button (`#open-go`, `#go`,
-  `#sweep`) is pinned at the bottom, above the home bar, and the content
+  `#sweep`, `#inapp-go`) is pinned at the bottom, above the home bar, and the content
   scrolls above it; it is never hidden. On a lock-down or exit screen it
   stays full width right under the typed word, so an on-screen keyboard
   never covers it; other fields have their own button beside them. Waiting
@@ -297,6 +298,23 @@ Wallet 25…p43B. Sign to open the vault.            [Confirm with Face ID]
 Approve the transaction in Phantom.                [Open Phantom]
 Vault open. You can go back to the chat.
 ```
+
+A link tapped in a chat app often opens in the app's own browser, where
+passkeys do not work. Both pages, on every link, first look for one: a phone
+browser with no WebAuthn at all (`PublicKeyCredential` missing, as in some
+chat apps' iOS browsers), or the user-agent markers of Facebook, Instagram,
+LINE, WeChat, Snapchat, LinkedIn, X, Discord and Android's WebView
+(`; wv)`). If so, before anything renders, they try once to reopen the same
+address, fragment included, in the phone's browser: `x-safari-https://…` on
+iOS (iOS 17 and later) and an Android
+`intent://…#Intent;scheme=https;S.browser_fallback_url=…;end` link with no
+package (the default browser). This is best effort: an app may refuse both,
+and no web API promises either. 1.5 s later, if the page is still there, it
+shows `Open in your browser`, with a link making the same attempt, `Copy
+link`, the app's own menu, and on iOS the setting some chat apps have
+(Settings, Data and Storage, Open Links In, Safari). It also appears instead
+of an error if a passkey call finds no WebAuthn. Safari's in-app view and
+Chrome Custom Tabs, where passkeys work, are not flagged.
 
 The page builds the setup itself: the link's agent, mints, mode and salt, the
 new passkey, a new refund key (WebCrypto Ed25519), and the release defaults

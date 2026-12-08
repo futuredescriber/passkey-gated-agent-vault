@@ -6,6 +6,7 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
 import { FEE_LINE, OLDER_VAULT, REFUND_KEY, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
+import { browserLink, inAppBrowser, inAppText, passkeyBlocked, phoneOs } from './inapp.js';
 
 const T_group = (n) => groupDigits(String(n));
 
@@ -50,6 +51,75 @@ export function show(...ids) {
     s.hidden = !ids.includes(s.id);
     s.style.marginTop = ''; // a new screen is centred again (see holdTopOnDetails)
   }
+}
+
+/** The chat app's own browser this page runs in, or null (inapp.js). */
+const inAppHere = () => inAppBrowser(navigator.userAgent, {
+  webauthn: Boolean(window.PublicKeyCredential), touchPoints: navigator.maxTouchPoints,
+});
+// The tab's name marks when this page last tried to leave (a time only; never the link). It outlives a
+// reload of the same page, as when an Android fallback reopens it here, so that cannot loop.
+const TRIED = 'agent-vault-left:';
+
+/**
+ * In a chat app's own browser, where passkeys do not work: before any screen
+ * renders, one attempt to reopen this same page (built from `location` only)
+ * in the phone's browser, then, 1.5 s later if the page is still here, the
+ * "Open in your browser" screen. Nothing else renders and nothing is kept.
+ * The attempt is not repeated within a minute in this tab (see TRIED).
+ * Returns true when the page should go no further.
+ */
+export function leaveInAppBrowser() {
+  const here = inAppHere();
+  if (!here) return false;
+  const link = browserLink(location, here.os);
+  const recent = window.name.startsWith(TRIED) && Date.now() - Number(window.name.slice(TRIED.length)) < 60_000;
+  window.name = `${TRIED}${Date.now()}`;
+  if (!link || recent) {
+    showInApp(here);
+    return true;
+  }
+  setState('inapp-leaving');
+  location.replace(link);
+  setTimeout(() => showInApp(here), 1500);
+  return true;
+}
+
+/** The "Open in your browser" screen: the escape again, Copy link, and the app's own menu. */
+export function showInApp(here = inAppHere() ?? { app: '', os: phoneOs(navigator.userAgent, navigator.maxTouchPoints) }) {
+  const t = inAppText(here);
+  const link = browserLink(location, here.os);
+  show('inapp');
+  $('inapp-why').textContent = t.why;
+  $('inapp-hint').textContent = t.hint;
+  $('inapp-setting').textContent = t.setting;
+  $('inapp-copied').textContent = '';
+  // A plain link to the same attempt: a tap on a link is what an app is likeliest to let through.
+  const go = $('inapp-go');
+  go.hidden = !t.go || !link;
+  go.textContent = t.go ?? '';
+  if (link) go.href = link;
+  else go.removeAttribute('href');
+  $('inapp-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      $('inapp-copied').textContent = 'Copied.';
+    } catch {
+      $('inapp-copied').textContent = "This app doesn't allow copying here. Use its menu instead.";
+    }
+  };
+  setState('inapp');
+}
+
+/**
+ * A passkey call this browser cannot make (no WebAuthn here, or refused in a
+ * chat app's browser): shows the "Open in your browser" screen and returns
+ * true. Called with no error before the call, and with the error after it.
+ */
+export function inAppStop(e = null) {
+  if (!passkeyBlocked(e, { inApp: inAppHere(), webauthn: Boolean(window.PublicKeyCredential && navigator.credentials) })) return false;
+  showInApp();
+  return true;
 }
 
 /**
@@ -456,6 +526,7 @@ export async function runAction({ rpc, fee }, spec) {
 
   $('go').addEventListener('click', () => {
     if (!ready()) return;
+    if (inAppStop()) return clearInterval(timer);
     acted = ++started;
     setBusy(true);
     const p = prepared;
@@ -473,7 +544,8 @@ export async function runAction({ rpc, fee }, spec) {
     let cred;
     try {
       cred = await asking;
-    } catch {
+    } catch (e) {
+      if (inAppStop(e)) return clearInterval(timer);
       status('You cancelled, or the passkey timed out. Nothing was sent.');
       setState('ready');
       return setBusy(false);

@@ -174,7 +174,7 @@ button, .button {
   -webkit-tap-highlight-color: transparent;
 }
 /* The step's one primary button. */
-#open-go, #go, #manual-go, #enrol-go, #wo-review-btn, #wo-sign, #endpoint-go, #sweep, a.button {
+#open-go, #go, #manual-go, #enrol-go, #wo-review-btn, #wo-sign, #endpoint-go, #sweep, #inapp-go, a.button {
   min-height: 56px;
   font-size: 1.05rem;
   color: var(--on-fg);
@@ -192,7 +192,7 @@ button.quiet, a.button.quiet {
 }
 button:active:enabled, .button:active { transform: translateY(1px); }
 button:disabled,
-:is(#open-go, #go, #manual-go, #enrol-go, #wo-review-btn, #wo-sign, #endpoint-go, #sweep):disabled { color: var(--muted); background: var(--box); border-color: var(--edge); cursor: not-allowed; }
+:is(#open-go, #go, #manual-go, #enrol-go, #wo-review-btn, #wo-sign, #endpoint-go, #sweep, #inapp-go):disabled { color: var(--muted); background: var(--box); border-color: var(--edge); cursor: not-allowed; }
 button:focus-visible, .button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -264,7 +264,7 @@ body[data-state="done"] #status { font-size: 1.05rem; font-weight: 600; padding:
 body[data-state="done"] #status::after { top: calc(1rem + 12px); }
 /* Once an action is over, its button and typed step have nothing left to do. */
 body:is([data-state="done"], [data-state="not-done"], [data-state="unknown"], [data-state="sweeping"], [data-state="swept"]) :is(#go, #step2, #choose) { display: none; }
-#status:empty, #open-msg:empty, #restore-msg:empty, #endpoint-msg:empty, #wo-message:empty { display: none; }
+#status:empty, #open-msg:empty, #restore-msg:empty, #inapp-copied:empty, #inapp-setting:empty, #endpoint-msg:empty, #wo-message:empty { display: none; }
 #status, #open-msg { margin: .75rem 0; }
 #open-msg, body:is([data-state="not-done"], [data-state="unknown"], [data-state="retry"], [data-state="ready"]) #status:not(:empty) {
   padding: .75rem 1rem;
@@ -440,7 +440,7 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
     main > section:not([hidden]) { margin-block: auto; }
     main > section, #check { background: transparent; border: 0; border-radius: 0; padding: 0 4px 8px; }
     main > section > details, #action > details { margin: 1rem 0 0; padding: 0; }
-    #open-go, #go, #sweep {
+    #open-go, #go, #sweep, #inapp-go {
       position: fixed;
       z-index: 10;
       left: max(16px, env(safe-area-inset-left));

@@ -12,7 +12,7 @@ import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
 import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
-import { $, Stop, el, fail, holdTopOnDetails, setState, show, showWhere, stop } from './ui.js';
+import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showWhere, stop } from './ui.js';
 
 const hex = V.hexEncode;
 
@@ -29,6 +29,7 @@ function showEnrol() {
     return stop(e.message, 'error');
   }
   $('enrol-go').addEventListener('click', () => {
+    if (inAppStop()) return;
     $('enrol-go').disabled = true;
     setState('passkey');
     const creating = navigator.credentials.create(options); // nothing asynchronous before this call
@@ -44,7 +45,8 @@ function showEnrol() {
       $('enrol-done').hidden = false;
       $('enrol-copy').addEventListener('click', () => navigator.clipboard.writeText(code).then(() => ($('enrol-copy').textContent = 'Copied'), () => getSelection().selectAllChildren($('enrol-code'))));
       setState('enrolled');
-    }).catch(() => {
+    }).catch((e) => {
+      if (inAppStop(e)) return;
       $('enrol-go').disabled = false;
       $('enrol-status').textContent = 'No passkey was created (you cancelled, it timed out, or this browser cannot make one here). If this opened inside a chat app, open it in Safari or Chrome.';
       setState('ready');
@@ -128,6 +130,7 @@ function showWalletOpen(link) {
       setState('ready');
       return;
     }
+    if (inAppStop()) return;
     $('wo-sign').disabled = true;
     $('wo-message').textContent = 'Waiting for your passkey…';
     setState('passkey');
@@ -152,6 +155,7 @@ function showWalletOpen(link) {
       setState('signed');
     }).catch((err) => {
       if (prepared !== p) return setState('ready');
+      if (inAppStop(err)) return;
       $('wo-sign').disabled = false;
       $('wo-message').textContent = err?.name === 'NotAllowedError' || err?.name === 'AbortError'
         ? 'No proof was signed (you cancelled or it timed out).'
@@ -235,6 +239,7 @@ async function main() {
     setState('framed');
     return;
   }
+  if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();
   let link = null;

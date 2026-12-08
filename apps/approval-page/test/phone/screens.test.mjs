@@ -46,8 +46,8 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
   const rpcOrigin = new URL(RPC).origin;
 
   /** A phone: 375 x 812 at 3x, touch, a virtual authenticator, and gates that hold an answer open. */
-  async function phone() {
-    const context = await E.browser.newContext({ viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ, bypassCSP: Boolean(EXTRA_CSS) });
+  async function phone(userAgent = undefined) {
+    const context = await E.browser.newContext({ userAgent, viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, timezoneId: process.env.TZ, bypassCSP: Boolean(EXTRA_CSS) });
     if (EXTRA_CSS) {
       await context.addInitScript((css) => {
         document.addEventListener('DOMContentLoaded', () => document.head.append(Object.assign(document.createElement('style'), { textContent: css })));
@@ -370,6 +370,19 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await E.open(K.page, link(PORT_A, { do: 'approve', vault: third.vault, seq: q.seq }));
     await E.openDetails(K.page);
     await shot(K.page, '19c-kit-approve-fee-key-box');
+
+    // A chat app's own browser: after the one attempt to leave, "Open in your browser".
+    for (const [name, ua, noWebAuthn] of [
+      ['20-in-app-iphone-no-webauthn', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1', true],
+      ['20b-in-app-android-webview', 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.0.0 Mobile Safari/537.36', false],
+    ]) {
+      const { context, page: q } = await phone(ua);
+      if (noWebAuthn) await context.addInitScript(() => { delete window.PublicKeyCredential; });
+      await q.goto(inv.url, { waitUntil: 'commit' }); // the page's attempt to leave keeps "load" pending
+      await waitState(q, ['inapp'], 10_000);
+      await shot(q, name);
+      await context.close();
+    }
     console.log(`# ${shots.length} screenshots in ${DIR}`);
   } finally {
     await E.teardown();

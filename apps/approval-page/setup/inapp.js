@@ -1,0 +1,82 @@
+// Chat and social apps' own browsers, where passkeys do not
+// work. Pure functions; ui.js uses them before any screen renders.
+//
+// Best effort: no web API says "this is an in-app browser" or opens the
+// phone's browser. The first sign is the one that matters: a phone browser
+// with no WebAuthn at all (some chat apps' iOS browsers have no
+// PublicKeyCredential). Then user-agent tokens. Leaving uses Safari's `x-safari-https:` scheme on iOS (iOS 17 and
+// later) and an Android `intent:` link with no package (the default browser).
+// An app may refuse either; the page then shows how to leave by hand.
+
+/** User-agent markers of chat and social apps' own browsers, with the app's name ('' when unnamed). */
+const APPS = [
+  [/\bFBA[NV]\/|\bFB_IAB\b|\bFBIOS\b/, 'Facebook'],
+  [/\bInstagram\b/, 'Instagram'],
+  [/\bLine\//, 'LINE'],
+  [/MicroMessenger\//, 'WeChat'],
+  [/Snapchat/, 'Snapchat'],
+  [/LinkedInApp/, 'LinkedIn'],
+  [/\bTwitter(?:Android)?\b/, 'X'],
+  [/\bDiscord\b/, 'Discord'],
+  // Android's WebView (`; wv)`); Chrome Custom Tabs carry Chrome's own user agent and are not flagged.
+  [/; wv\)/, ''],
+];
+
+/** 'ios', 'android' or 'other', from the user agent (an iPad says "Macintosh" but has touch points). */
+export function phoneOs(ua = '', touchPoints = 0) {
+  return /\b(iPhone|iPad|iPod)\b/.test(ua) || (/\bMacintosh\b/.test(ua) && touchPoints > 1) ? 'ios' : /\bAndroid\b/.test(ua) ? 'android' : 'other';
+}
+
+/**
+ * The in-app browser this page runs in, or null in an ordinary browser.
+ * `webauthn` says whether the window has `PublicKeyCredential`: a phone
+ * browser without it is taken for an app's own browser, whatever it is.
+ * `touchPoints` tells an iPad
+ * (which says "Macintosh") from a Mac. Safari's own view controller and
+ * Chrome Custom Tabs look like the browser they are, and support passkeys.
+ * @returns {{ app: string, os: 'ios' | 'android' | 'other' } | null}
+ */
+export function inAppBrowser(ua = '', { webauthn = true, touchPoints = 0 } = {}) {
+  const os = phoneOs(ua, touchPoints);
+  const named = APPS.find(([re]) => re.test(ua))?.[1];
+  if (named !== undefined) return { app: named, os };
+  return !webauthn && os !== 'other' ? { app: '', os } : null;
+}
+
+/**
+ * The link that asks the phone's browser to open this same page, built only
+ * from the page's own location (scheme, host, path, query and the whole
+ * fragment, unchanged); null where there is no such link.
+ * - iOS: `x-safari-` and the page's address (`x-safari-https:` then `//host/path?query#fragment`).
+ * - Android: `intent://host/path?query#fragment#Intent;scheme=https;S.browser_fallback_url=<the page's address>;end`.
+ *   Android reads the intent's own part after the last `#`, so the page's
+ *   fragment stays in the address; the fallback URL carries it too. No
+ *   package: the default browser takes it.
+ */
+export function browserLink(loc, os) {
+  const scheme = loc.protocol === 'http:' ? 'http' : 'https';
+  const rest = `${loc.host}${loc.pathname}${loc.search}${loc.hash}`;
+  if (os === 'ios') return `x-safari-${scheme}://${rest}`;
+  if (os === 'android') return `intent://${rest}#Intent;scheme=${scheme};S.browser_fallback_url=${encodeURIComponent(`${scheme}://${rest}`)};end`;
+  return null;
+}
+
+/** The words of the "Open in your browser" screen. */
+export function inAppText({ app, os }) {
+  const where = app ? `${app}'s` : "this app's";
+  const browser = os === 'ios' ? 'Safari' : 'browser';
+  const menu = `Or open this app's menu (${os === 'android' ? '⋮' : '⋯'}) and choose Open in ${browser}.`;
+  return {
+    why: `Passkeys don't work inside ${where} browser.`,
+    go: os === 'ios' ? 'Open in Safari' : os === 'android' ? 'Open in browser' : null,
+    hint: menu,
+    // Some chat apps on iOS can open every link in Safari from now on.
+    setting: os === 'ios' ? "Some apps can open every link in Safari: in the app's Settings, Data and Storage, Open Links In, Safari." : '',
+  };
+}
+
+/** A passkey call that failed because this browser cannot make or use passkeys here (not a cancel). */
+export function passkeyBlocked(e, { inApp, webauthn }) {
+  if (!webauthn) return true;
+  return Boolean(inApp) && ['NotAllowedError', 'SecurityError', 'NotSupportedError'].includes(e?.name);
+}

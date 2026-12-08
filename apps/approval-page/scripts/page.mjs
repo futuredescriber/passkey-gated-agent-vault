@@ -27,7 +27,7 @@ export const SETUP = path.join(APP, 'setup');
 export const PAGES = { site: SITE, setup: SETUP };
 const CLIENT = path.resolve(APP, '../../packages/vault-client/src');
 /** Files of site/ that setup/ ships as identical copies. */
-export const SHARED = ['chain.js', 'config.js', 'refund-store.js', 'style.css', 'text.js', 'ui.js'];
+export const SHARED = ['chain.js', 'config.js', 'inapp.js', 'refund-store.js', 'style.css', 'text.js', 'ui.js'];
 const KIT = path.resolve(APP, '../../packages/kit/src');
 const PAGE_KIT = path.join(SETUP, 'kit');
 /**
