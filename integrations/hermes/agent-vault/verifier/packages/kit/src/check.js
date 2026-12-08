@@ -1,0 +1,132 @@
+// Is this the vault the setup describes, opened directly by the funding
+// wallet and enrolled passkey? This asks the owner's own RPC directly.
+
+import * as V from './client.js';
+import { readReceipts } from './receipts.js';
+import { WrongNetwork, checkNetwork, plain } from './reads.js';
+import { OlderSetup, forbiddenCreators, readSetup } from './setup-rules.js';
+
+const { vault: AT, sleeve: SLEEVE, passkey: PASSKEY } = V.OFFSETS;
+
+/** Whether these bytes of a vault are the passkey that `slot` names. They can hold anything, so this only compares hashes. */
+function isPasskey(wire, slot) {
+  const length = wire[PASSKEY.originLen];
+  return length <= V.MAX_ORIGIN_LEN && V.equalBytes(V.sha256(wire.subarray(PASSKEY.origin, PASSKEY.origin + length)), slot.originHash)
+    && V.equalBytes(V.sha256(wire), slot.wireHash);
+}
+
+/**
+ * Compares a vault account byte for byte with what the setup must have
+ * produced via `wallet_open`, and returns the problem, or null. It leaves out
+ * only what normal use changes, plus the creator, which `checkVault` checks
+ * against the finalized opening transaction.
+ *
+ * Nothing in `data` can make this throw. After `decodeVault`, its bytes are
+ * only compared or copied, never decoded and encoded again.
+ */
+export function vaultProblem(data, s) {
+  const problem = 'the vault on Solana does not match this setup';
+  let v;
+  try {
+    v = V.decodeVault(data);
+  } catch {
+    return problem;
+  }
+  const [slot] = s.config.passkeys;
+  const [sleeve] = s.config.sleeves;
+  if (!v.opened || !v.creatorConfirmed || v.actionCounter === 0n || Math.max(data[AT.exiting], data[AT.lockedDown]) > 1) return problem;
+  if (forbiddenCreators(s).includes(v.creatorWallet)) return problem;
+  const passkey = data.subarray(AT.passkeys, AT.passkeys + PASSKEY.proven);
+  const creator = data.subarray(AT.creatorWallet, AT.creatorConfirmed);
+  if (!isPasskey(passkey, slot)) return problem;
+
+  const want = new Uint8Array(V.VAULT_LEN);
+  const put = (at, ...parts) => want.set(V.concat(...parts), at);
+  const keep = (from, to) => want.set(data.subarray(from, to), from);
+  put(AT.tag, V.utf8(V.VAULT_TAG), V.u8(s.vaultBump));
+  put(AT.passkeyCount, ...[1, 1, 1, 1, 1, 0].map(V.u8)); // passkeyCount..unprovenCount
+  put(AT.configHash, V.setupHash(s.bytes), creator, s.config.network, ...[s.agent, s.agent, s.refundKey].map(V.addressBytes));
+  put(AT.settingsDelay, V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
+  put(AT.passkeys, passkey, V.u8(1), V.u64(0));
+  put(AT.destinations, creator);
+  if (v.exiting) put(AT.exitDestination, creator);
+  put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
+  if (v.sleeves.length !== 1) return problem;
+  const tokens = sleeve.expandable ? v.sleeves[0].tokens : sleeve.tokens;
+  if (tokens.length > 8 || new Set(tokens).size !== tokens.length ||
+      tokens.includes(V.WSOL_MINT) || tokens.includes(V.SYSTEM_PROGRAM) ||
+      sleeve.tokens.some((mint, i) => tokens[i] !== mint)) return problem;
+  put(AT.sleeves + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(tokens.length), V.u8(s.sleeveBump));
+  put(AT.sleeves + SLEEVE.tokens, ...tokens.map(V.addressBytes));
+  put(AT.opened, V.u8(1));
+  put(AT.creatorConfirmed, V.u8(1));
+  keep(AT.creatorWallet, AT.creatorConfirmed);
+
+  for (const flag of [AT.lockedDown, AT.exiting]) keep(flag, flag + 1);
+  keep(AT.actionCounter, AT.exitDestination);
+  keep(AT.sleeves + SLEEVE.window, AT.sleeves + SLEEVE.strict);
+  keep(AT.sleeves + SLEEVE.positions, AT.sleeves + V.SIZES.sleeve);
+  keep(AT.proposal, AT.opened); // the proposal, the swap and the reserve windows
+  return V.equalBytes(data, want) ? null : problem;
+}
+
+/** The advice whenever something stops the vault from being used. */
+const STUCK = 'Do not send more or turn on the vault. There is no refund';
+/**
+ * Also for a vault that exists. The wallet that opened it may not be the
+ * owner's, or this may not be able to tell. Nothing here may suggest taking
+ * money out, because all of it would go to that wallet.
+ */
+const STUCK_IN_VAULT = `${STUCK}. If it is already on, take nothing out: everything it pays goes to the wallet that opened it, which may not be your wallet`;
+
+/**
+ * Checks a vault using only `rpc`. `setup` is a saved setup ({ network,
+ * programId, bytes, openSignature }). Returns { state, creator, deposit,
+ * reasons, exits, openSignature }. It never throws.
+ *
+ * - "waiting": not open yet, or something could not be read. `reasons` says which.
+ * - "confirmed": everything matches, and the opening wallet & passkey
+ *   activated the vault. A vault that was closed is also "confirmed", with
+ *   its exit in `exits`. Only the owner can tell whether `creator` is their wallet.
+ * - "stop": something is wrong. Send nothing.
+ */
+export async function checkVault({ rpc, setup }) {
+  const out = { state: 'waiting', creator: null, deposit: null, reasons: [], exits: [], openSignature: null };
+  const end = (state, ...reasons) => ({ ...out, state, reasons });
+  let s;
+  try {
+    s = readSetup({ programId: setup.programId, bytes: setup.bytes });
+    if (setup.network !== s.network) throw new Error('the saved network is not the one in the setup');
+  } catch (e) {
+    return end('stop', e instanceof OlderSetup ? e.message : plain(e.message)); // our own fixed text, too long for `plain`
+  }
+  try {
+    await checkNetwork(rpc, s.network);
+  } catch (e) {
+    return end(e instanceof WrongNetwork ? 'stop' : 'waiting', plain(e.message));
+  }
+  const history = await readReceipts(rpc, s, setup);
+  const { result, vault: account, opening } = history;
+  if (account === undefined) return end('waiting', history.reason);
+
+  let v = null;
+  if (account !== null) {
+    if (account.executable || account.owner !== s.programId) return end('stop', `the account at the vault address does not belong to the vault program. ${STUCK_IN_VAULT}`);
+    const problem = vaultProblem(account.data, s);
+    if (problem) return end('stop', `${problem}. ${STUCK_IN_VAULT}`);
+    v = V.decodeVault(account.data);
+    if (v.exiting) out.exits = [{ state: 'active', destination: v.exitDestination, deadline: null }];
+    if (opening && opening.creator !== v.creatorWallet) return end('stop', `the opening transaction names another creator than the vault. ${STUCK_IN_VAULT}`);
+  }
+
+  if (result.kind === 'unknown') {
+    const mismatch = v && history.mismatch;
+    return mismatch ? end('stop', `${history.reason}. ${STUCK_IN_VAULT}`) : end('waiting', history.reason);
+  }
+  if (!v) return end('waiting', 'the wallet opening has not finalized yet');
+
+  Object.assign(out, { creator: v.creatorWallet, deposit: s.deposit, openSignature: opening.signature });
+  const reasons = out.exits.map((e) => `an exit to ${e.destination} is in effect. Do not send more money`);
+  if (v.lockedDown) reasons.push('the vault is locked down, so it can no longer trade');
+  return end('confirmed', ...reasons);
+}

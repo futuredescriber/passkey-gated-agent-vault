@@ -94,6 +94,24 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
 
+  hermes-plugin:
+    # The Hermes plugin (integrations/hermes): its verifier copy of the kit,
+    # the bridge's tools on the kit's simulated network, and the Python side
+    # (registration, the secret route, waiting for the owner). No network.
+    # The end-to-end run needs a local validator (integrations/hermes/test/e2e/run.sh).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - run: node integrations/hermes/scripts/verifier.mjs check
+      - run: node --test integrations/hermes/test/*.test.mjs
+      - run: python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'
+
   approval-page:
     # The page's pure functions, its transaction and passkey helpers, and the
     # shipped files (PAGE_HASHES current, client copy unchanged, CSP). The

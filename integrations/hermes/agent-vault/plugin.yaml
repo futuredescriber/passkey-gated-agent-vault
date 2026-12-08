@@ -1,0 +1,43 @@
+name: agent-vault
+version: "0.1.0"
+description: >-
+  Tools for a passkey-gated Solana vault: prepare a setup invitation, read back
+  the opened vault, close the setup's lookup table, propose trades and carry out
+  the ones the owner approved. Pre-release and unaudited; devnet and local
+  networks only.
+license: MIT
+requires_hermes: ">=0.23.3"
+kind: standalone
+provides_tools:
+  - agent_vault_info
+  - agent_vault_prepare_invitation
+  - agent_vault_status
+  - agent_vault_close_table
+  - agent_vault_propose_trade
+  - agent_vault_trade_status
+  - agent_vault_execute_trade
+requires_env:
+  - name: AGENT_VAULT_AGENT_KEY
+    description: >-
+      The agent's Solana key, as a JSON list of 64 numbers (Solana's key file
+      format). Use a new throwaway key for devnet. It can propose trades, carry
+      out approved ones and pay small fees; it cannot approve or withdraw.
+    secret: true
+config_schema:
+  rpc:
+    type: str
+    required: true
+    label: Solana RPC URL
+    description: An https devnet RPC, or a local validator on this computer (http://127.0.0.1).
+  page_rpc:
+    type: str
+    label: RPC for approval links
+    description: Optional. An RPC URL safe to show in the owner's approval links. Without it, no approval link is made.
+  ic_url:
+    type: str
+    label: Internet Computer API URL
+    description: Optional. Where the page canister is read (default https://icp-api.io). Its answers are trusted only with a certificate.
+  ic_root_key:
+    type: str
+    label: Local replica root key
+    description: For local testing only. Accepted only when the pinned release is a local-validator bundle.

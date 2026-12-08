@@ -1,0 +1,256 @@
+"""The plugin's Python side: registration, the secret route, waiting for the
+owner, and the bridge process. Standard library only; needs Node for the two
+tests that run the real bridge. No network.
+
+    python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'
+"""
+
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PLUGIN = HERE.parent / "agent-vault"
+ROOT = HERE.parents[2]
+
+
+def load_plugin():
+    """The plugin as Hermes imports it: a package, so its relative import works."""
+    spec = importlib.util.spec_from_file_location(
+        "agent_vault_plugin", PLUGIN / "__init__.py", submodule_search_locations=[str(PLUGIN)]
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+plugin = load_plugin()
+tools = sys.modules["agent_vault_plugin.tools"]
+
+
+class FakeCtx:
+    def __init__(self, surface="cli", cron=None, config=None):
+        self.registered = {}
+        self.surface = surface
+        self.cron = cron
+        self.config = config or {}
+
+    def register_tool(self, name, toolset, schema, handler, **kwargs):
+        self.registered[name] = (toolset, schema, handler)
+
+    def get_config(self, key, default=None):
+        return self.config.get(key, default)
+
+    def current_cron_execution(self):
+        return self.cron
+
+    def session_surface(self):
+        return self.surface
+
+
+def session_env(values):
+    """A stand-in for Hermes's gateway.session_context (outside Hermes it does not exist)."""
+    gateway = types.ModuleType("gateway")
+    context = types.ModuleType("gateway.session_context")
+    context.get_session_env = lambda name: values.get(name)
+    gateway.session_context = context
+    return {"gateway": gateway, "gateway.session_context": context}
+
+
+class Bridge:
+    """Records each bridge request and answers from a list."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.requests = []
+
+    def __call__(self, argv, input, env, **kwargs):
+        self.requests.append({"argv": argv, "request": json.loads(input), "env": env, "kwargs": kwargs})
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, BaseException):
+            raise answer
+        stdout = answer if isinstance(answer, str) else json.dumps(answer) + "\n"
+        return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+
+
+def make(bridge, secret="[key text]", unattended=False, config=None):
+    clock = {"now": 0.0}
+    vault_tools = tools.VaultTools(
+        get_secret=lambda name: secret if name == tools.KEY_NAME else None,
+        get_config=lambda key: (config or {"rpc": "http://127.0.0.1:8899"}).get(key),
+        unattended=lambda: unattended,
+        release_dir="/release",
+        state_dir="/state",
+        sleep=lambda s: clock.__setitem__("now", clock["now"] + s),
+        clock=lambda: clock["now"],
+    )
+    original = tools.subprocess.run
+    tools.subprocess.run = bridge
+    return vault_tools, lambda: setattr(tools.subprocess, "run", original)
+
+
+def call(vault_tools, name, args):
+    return json.loads(vault_tools.handler(name)(args))
+
+
+class Registration(unittest.TestCase):
+    def test_registers_exactly_the_declared_tools(self):
+        ctx = FakeCtx()
+        plugin.register(ctx)
+        declared = re.search(r"provides_tools:\n((?:  - \w+\n)+)", (PLUGIN / "plugin.yaml").read_text()).group(1)
+        self.assertEqual(sorted(ctx.registered), sorted(re.findall(r"- (\w+)", declared)))
+        for name, (toolset, schema, handler) in ctx.registered.items():
+            self.assertEqual((toolset, schema["name"]), ("agent_vault", name))
+            self.assertTrue(callable(handler))
+
+    def test_the_key_is_declared_as_a_secret(self):
+        text = (PLUGIN / "plugin.yaml").read_text()
+        self.assertIn("name: AGENT_VAULT_AGENT_KEY", text)
+        self.assertRegex(text, r"AGENT_VAULT_AGENT_KEY\n(?:    .*\n)*    secret: true")
+
+
+class Unattended(unittest.TestCase):
+    def check(self, ctx, flags=None):
+        saved = {k: sys.modules.get(k) for k in ("gateway", "gateway.session_context")}
+        sys.modules.update(session_env(flags or {}))
+        try:
+            return plugin._unattended(ctx)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
+    def test_interactive_sessions(self):
+        for surface in ("cli", "tui", "desktop"):
+            self.assertFalse(self.check(FakeCtx(surface=surface)), surface)
+
+    def test_cron_gateway_and_single_query_runs(self):
+        self.assertTrue(self.check(FakeCtx(cron=object())))
+        for surface in ("some-chat-platform", "webhook", "api_server", "acp", ""):
+            self.assertTrue(self.check(FakeCtx(surface=surface)), surface)
+        self.assertTrue(self.check(FakeCtx(), {"HERMES_CRON_SESSION": "1"}))
+        self.assertTrue(self.check(FakeCtx(), {"HERMES_SINGLE_QUERY_SESSION": "1"}))
+
+    def test_unsure_means_unattended(self):
+        self.assertTrue(plugin._unattended(object()))
+
+
+class Tools(unittest.TestCase):
+    def test_the_key_goes_only_to_the_bridge_environment(self):
+        bridge = Bridge({"ok": True, "result": {"agentPublicKey": "A"}})
+        vault_tools, restore = make(bridge)
+        self.addCleanup(restore)
+        self.assertEqual(call(vault_tools, "agent_vault_info", {}), {"ok": True, "result": {"agentPublicKey": "A"}})
+        sent = bridge.requests[0]
+        self.assertEqual(sent["env"][tools.KEY_NAME], "[key text]")
+        self.assertEqual(set(sent["env"]), {"PATH", tools.KEY_NAME})
+        self.assertNotIn("[key text]", json.dumps(sent["request"]))
+        self.assertEqual(sent["request"]["releaseDir"], "/release")
+        self.assertEqual(sent["request"]["config"], {"rpc": "http://127.0.0.1:8899", "state_dir": "/state"})
+        self.assertEqual(sent["argv"][1], str(PLUGIN / "bridge.mjs"))
+
+    def test_missing_key_is_a_clean_error_and_starts_nothing(self):
+        bridge = Bridge({"ok": True, "result": {}})
+        vault_tools, restore = make(bridge, secret=None)
+        self.addCleanup(restore)
+        answer = call(vault_tools, "agent_vault_prepare_invitation", {"settings": "x"})
+        self.assertFalse(answer["ok"])
+        self.assertIn("agent key is not set", answer["error"])
+        self.assertEqual(bridge.requests, [])
+
+    def test_status_reads_without_the_key(self):
+        bridge = Bridge({"ok": True, "result": {"state": "waiting"}})
+        vault_tools, restore = make(bridge, secret=None)
+        self.addCleanup(restore)
+        self.assertEqual(call(vault_tools, "agent_vault_status", {"settings": "x"})["result"]["state"], "waiting")
+        self.assertNotIn(tools.KEY_NAME, bridge.requests[0]["env"])
+
+    def test_waiting_for_the_owner_is_refused_in_unattended_runs(self):
+        bridge = Bridge({"ok": True, "result": {"state": "waiting"}})
+        vault_tools, restore = make(bridge, unattended=True)
+        self.addCleanup(restore)
+        for name in ("agent_vault_status", "agent_vault_trade_status"):
+            answer = call(vault_tools, name, {"settings": "x", "open_signature": "y", "wait_seconds": 30})
+            self.assertFalse(answer["ok"])
+            self.assertIn("unattended runs", answer["error"])
+        self.assertEqual(bridge.requests, [])
+        # Without waiting, the same tools run.
+        self.assertTrue(call(vault_tools, "agent_vault_status", {"settings": "x"})["ok"])
+
+    def test_waiting_polls_until_the_owner_acts_and_no_longer(self):
+        waiting = {"ok": True, "result": {"proposal": {"state": "pending"}}}
+        approved = {"ok": True, "result": {"proposal": {"state": "approved"}}}
+        bridge = Bridge(waiting, waiting, approved)
+        vault_tools, restore = make(bridge)
+        self.addCleanup(restore)
+        answer = call(vault_tools, "agent_vault_trade_status", {"settings": "x", "open_signature": "y", "wait_seconds": 60})
+        self.assertEqual(answer["result"]["proposal"]["state"], "approved")
+        self.assertTrue(answer["result"]["waitedForOwner"])
+        self.assertEqual(len(bridge.requests), 3)
+        self.assertNotIn("wait_seconds", bridge.requests[0]["request"]["args"])
+        # The wait ends at its limit.
+        bridge = Bridge(waiting)
+        vault_tools, restore2 = make(bridge)
+        self.addCleanup(restore2)
+        answer = call(vault_tools, "agent_vault_trade_status", {"settings": "x", "open_signature": "y", "wait_seconds": 12})
+        self.assertEqual(answer["result"]["proposal"]["state"], "pending")
+        self.assertEqual(len(bridge.requests), 4)  # at 0, 5, 10 and 12 seconds
+        for bad in (-1, tools.MAX_WAIT_SECONDS + 1, "soon"):
+            self.assertFalse(call(vault_tools, "agent_vault_status", {"settings": "x", "wait_seconds": bad})["ok"])
+
+    def test_the_handler_never_raises(self):
+        for answer, message in (
+            ("not json", "no answer"),
+            ({"ok": False, "error": "The settings code is not valid"}, "The settings code is not valid"),
+            (subprocess.TimeoutExpired("node", 1), "resumes safely"),
+            (RuntimeError("boom"), "the tool failed"),
+        ):
+            vault_tools, restore = make(Bridge(answer))
+            self.addCleanup(restore)
+            result = call(vault_tools, "agent_vault_close_table", {"lookup_table": "x"})
+            self.assertFalse(result["ok"])
+            self.assertIn(message, result["error"])
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0, "needs Node")
+class RealBridge(unittest.TestCase):
+    """The real bridge.mjs, through the Python handler. Neither call reads the network."""
+
+    def tool(self, name, release_dir, key):
+        vault_tools = tools.VaultTools(
+            get_secret=lambda n: key, get_config=lambda k: None, unattended=lambda: True, release_dir=release_dir
+        )
+        return call(vault_tools, name, {})
+
+    def test_info_and_an_unpinned_release(self):
+        made = subprocess.run(
+            ["node", "--input-type=module", "-e",
+             "import { newKey } from './packages/kit/src/keys.js'; import { fingerprintOf } from './integrations/hermes/agent-vault/bridge.mjs';"
+             "const k = newKey(); const m = { programId: 'P', network: 'N', origin: 'https://vault.example' };"
+             "console.log(JSON.stringify({ key: k.text, address: k.address, manifest: m, fingerprint: fingerprintOf(m) }));"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        )
+        made = json.loads(made.stdout)
+        with tempfile.TemporaryDirectory() as release:
+            Path(release, "manifest.json").write_text(json.dumps(made["manifest"]))
+            Path(release, "fingerprint").write_text(made["fingerprint"] + "\n")
+            answer = self.tool("agent_vault_info", release, made["key"])
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(answer["result"]["agentPublicKey"], made["address"])
+        self.assertEqual(answer["result"]["release"]["fingerprint"], made["fingerprint"])
+        unpinned = self.tool("agent_vault_info", PLUGIN / "release", made["key"])
+        self.assertFalse(unpinned["ok"])
+        self.assertIn("No release is pinned", unpinned["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

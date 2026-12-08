@@ -1,0 +1,192 @@
+# agent-vault (Hermes plugin)
+
+Tools that let a Hermes agent work with a passkey-gated agent vault: prepare
+a setup invitation, read back the opened vault, close the setup's address
+lookup table, propose trades, and carry out the trades the owner approved.
+This folder is the first trading-agent adapter of the
+[passkey-gated agent vault](../../../README.md) and lives in the same
+repository, so one commit covers the plugin, its verifier, the program and
+the proofs.
+
+**Pre-release and not audited. Devnet and local networks only; the kit's code
+refuses mainnet and testnet. Use throwaway keys and test funds.** It is not
+listed in the Hermes catalog.
+
+## What the agent can do, and what only the owner can do
+
+| The agent (this plugin, with the agent key) | Only the owner |
+|---|---|
+| Show its public key for the owner's kit | Make the passkey and the settings (the kit's `setup`, which keeps the vault's refund key on the owner's computer) |
+| Check the pinned release and create the setup's lookup table (paying its rent) | Check the exact opening transaction with their own kit, sign the passkey proof, and sign and fund the opening with their wallet |
+| Read back the vault | Approve each trade with their passkey on the approval page |
+| Record a trade proposal | Withdraw, close the vault, lock it down, add a token |
+| Carry out an approved trade, within its window, through a route it is given | |
+| Deactivate and close the lookup table, recovering its rent | |
+
+The Solana program checks every passkey approval itself. Installing the plugin
+grants no spending authority: the agent key cannot approve, withdraw, open a
+vault, or choose where money goes. If the key is stolen, it can take the
+difference between a fair price and the approved minimum on approved trades
+([what must be trusted](../../../docs/ARCHITECTURE.md#what-must-be-trusted)).
+
+## Install
+
+Requirements: Hermes 0.23.3 or later, and Node.js 20.19 or later on the
+`PATH`. Nothing is compiled; nothing is downloaded at load time.
+
+The plugin is not in the catalog. Installing from a clone of this repository
+(`hermes plugins install file:///PATH/TO/REPO#integrations/hermes/agent-vault`)
+is the only route today, and Hermes warns that it is a local URL.
+
+Settings. `hermes plugins install` asks for the key; the others are the
+plugin's settings (`plugins.entries.agent-vault.settings` in the profile's
+`config.yaml`, or the plugin settings in the desktop app):
+
+| Setting | Kind | Use |
+|---|---|---|
+| `AGENT_VAULT_AGENT_KEY` | secret (`requires_env`) | The agent's key: a JSON list of 64 numbers (Solana's key file format). Hermes stores it in the profile's `.env`; the plugin reads it only through `agent.secret_scope.get_secret`, never from a key file |
+| `rpc` | required | An `https://` devnet RPC, or a local validator at `http://127.0.0.1` |
+| `page_rpc` | optional | An RPC URL that may appear in the owner's approval links. Without it, `agent_vault_propose_trade` gives the link's parts but no link |
+| `ic_url`, `ic_root_key` | optional | Where the page canister is read (default `https://icp-api.io`), and a local replica's root key (local-validator releases only) |
+
+The canister checks need `@noble/curves` 2.4.0: run `npm ci` once in
+`verifier/packages/kit` (it installs the version pinned in that folder's
+`package-lock.json` from npm). Without it, a release that names a page
+canister fails its canister checks and no invitation is made. No release
+pinned today names one.
+
+## The release fingerprint
+
+The plugin trusts exactly one release: `release/manifest.json` and
+`release/fingerprint`, files at the plugin's own commit. No tool takes a
+fingerprint or manifest as input, and nothing downloads one. A new release
+reaches users only as a new plugin commit, that is a new catalog pin, so an
+owner who trusts the pin gets the fingerprint independently of the chat.
+Record the plugin commit and the fingerprint as a pair.
+
+A maintainer pins a release with
+`node integrations/hermes/scripts/pin-release.mjs --manifest FILE --fingerprint HEX`
+(a `release` bundle from `scripts/release-manifest.mjs`; local-validator
+bundles are refused). **Nothing is deployed yet, so no release is pinned:**
+`release/fingerprint` is empty, and every tool
+says so.
+
+`verifier/` holds exact copies of `packages/kit` and `packages/vault-client`
+at this commit (`node integrations/hermes/scripts/verifier.mjs check` compares
+them); the bridge runs only that code.
+
+## Tools
+
+Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`.
+
+- **`agent_vault_info`**: the agent's public key, the pinned release (fingerprint,
+  program, network, page origin), the page where the owner makes a passkey
+  (`/setup/#do=enrol`), and the kit `setup` command for the owner. No network.
+- **`agent_vault_prepare_invitation`** (`settings`, optional `lookup_table`):
+  1. reads the settings code the owner's kit printed, and refuses it unless it
+     names this agent, the release's program and network, and a passkey made
+     at the release's page origin (the setup origin check);
+  2. runs the kit's release check (`verify-release`), reading the chain fresh:
+     fingerprint, program bytes, upgrade authority, the page files at the
+     release's hosted origin, and the page canister when the manifest names
+     one. Any check that does not pass returns the report with
+     `invitation: null` and `link: null`;
+  3. creates and fills the setup's lookup table (the kit's `prepare-table`),
+     paid by the agent key, and waits for it to finalize;
+  4. returns the invitation (`{release, settings, lookupTable}`), the owner's
+     link (`<origin>/setup/#do=wallet-open&setup=...`) and the owner's next
+     steps, including their own `check-opening`.
+
+  It returns at once and never waits for the owner. The agent's check cannot
+  catch a link swapped later in the chat: the owner's own kit checks the
+  exact transaction before the wallet signs.
+- **`agent_vault_status`** (`settings`, optional `open_signature`, `release`,
+  `wait_seconds`): the kit's check of the finalized vault account and its
+  `wallet_open` transaction (`waiting`, `confirmed` with the source wallet,
+  or `stop`), and, once confirmed, a `#do=check` link that anyone can use to
+  check again with an RPC of their own. A `release` other than the pinned one
+  is refused. Needs no agent key.
+- **`agent_vault_close_table`** (`settings` or `lookup_table`): deactivates the
+  table, reports the cooldown (about 513 slots), and closes it after the
+  cooldown, returning its rent to the agent key. Call again until `closed`.
+- **`agent_vault_propose_trade`** (`settings`, `open_signature`, `input_mint`,
+  `output_mint`, `amount`, `min_out`, optional `approve_within_seconds`, 60 to
+  1,800, default 600): checks the vault is confirmed and not closing, then
+  records the proposal (`record_proposal`). Returns its sequence number and,
+  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`).
+- **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
+  `wait_seconds`): the current proposal: `none`, `pending` (with its
+  approve-by time), or `approved` (with its execute-by time).
+- **`agent_vault_execute_trade`** (`settings`, `open_signature`, `route`):
+  carries out the approved proposal in one legacy transaction: `SyncNative`
+  for wrapped-SOL sleeve accounts, `begin_swap`, the route, `finish_swap`.
+  First, if missing, it creates the agent's input token account and the
+  sleeve's output token account (the agent pays their rent). The program
+  cancels the whole transaction unless the vault receives at least the
+  approved minimum. `route` is a list of instructions
+  (`{programId, accounts: [{address, signer, writable}], data}` with base64
+  data); a route may not call the vault program, and only the agent key can
+  sign.
+
+**Waiting for the owner.** Only `wait_seconds` (at most 600) waits, polling
+every 5 seconds. It is refused, with a clear error and no network call, in
+unattended runs: cron jobs, single-query runs, the messaging gateway and any
+session that is not the CLI, TUI or desktop app (and whenever the plugin
+cannot tell).
+
+## Disclosures
+
+- **Solana RPC** (the `rpc` setting): every tool but `agent_vault_info`.
+  Reads: `getGenesisHash`, `getMultipleAccounts`, `getSignaturesForAddress`,
+  `getTransaction`, `getSignatureStatuses`, `getEpochInfo`, `getSlot`,
+  `getLatestBlockhash`, `getMinimumBalanceForRentExemption`,
+  `getTokenAccountsByOwner`, `getFeeForMessage`. Sends (`sendTransaction`),
+  signed by the agent key: the lookup table's create, extend, deactivate and
+  close; `record_proposal`; token account creation; the swap transaction.
+- **The release's page origin** (`agent_vault_prepare_invitation` only):
+  `GET` of every page file in the manifest and of `/` and `/setup/`.
+- **Internet Computer** (`agent_vault_prepare_invitation` only, when the
+  pinned manifest names a page canister): one `read_state` request, three
+  `list_permitted` update calls and one `certified_tree` query, anonymous, to
+  `ic_url` (default `https://icp-api.io`); only certificate-checked answers are
+  used.
+- **Subprocess:** each tool call runs `node bridge.mjs` once in this folder,
+  with an environment holding only `PATH` and, for tools that sign or check
+  the agent, `AGENT_VAULT_AGENT_KEY`. It is stopped after 300 seconds.
+- **Stored data:** Hermes stores the agent key in the profile's `.env`. The
+  plugin writes only lookup-table progress files (setup hash, table address,
+  transaction signature; no keys) in its Hermes data directory, under
+  `tables/`, so a retried `prepare` resumes safely; closing a table removes
+  its files. No telemetry.
+- **Not run by the plugin:** proof replay, `solana-verify` and the reproducible
+  build. They are reviewer commands in the repository at the pinned commit
+  (`node scripts/reviewer-demo.mjs`, see
+  [Verifiable setup](../../../docs/VERIFIABLE-SETUP.md#what-a-reviewer-can-reproduce)).
+- **No self-update:** the plugin never fetches or replaces its own files.
+
+## Not built
+
+- **No router.** Nothing here finds a route or a price; `agent_vault_execute_trade`
+  needs the route instructions from elsewhere, and the plugin adds no
+  DEX aggregator. The trade must fit one legacy transaction (1,232 bytes):
+  routes that need address lookup tables are not supported.
+- **The settings come from the owner's kit,** not from the plugin: building
+  them needs the vault's refund key, which stays off the agent's computer.
+- No tool cancels a proposal, and nothing hands the checked opening message to
+  a wallet app (as in the kit).
+
+## Tests
+
+In the repository (not part of the plugin folder):
+
+```bash
+python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'
+node --test integrations/hermes/test/*.test.mjs
+node integrations/hermes/scripts/verifier.mjs check
+integrations/hermes/test/e2e/run.sh   # local validator, about 5 minutes; needs the Solana tools, Rust and npm ci in programs/vault/test
+HERMES_HOME="$(mktemp -d)" hermes plugins validate integrations/hermes/agent-vault
+```
+
+The unit tests use a simulated network. The end-to-end run uses a local
+`solana-test-validator`, throwaway keys and the program tests' virtual
+passkey for the owner's side. Results are in [STATUS.md](../../../docs/STATUS.md).
