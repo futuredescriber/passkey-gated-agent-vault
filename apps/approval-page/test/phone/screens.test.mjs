@@ -401,6 +401,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
       const code = await D.page.locator('#enrol-code').textContent(); // the enrolment code the kit is given
       await E.open(D.page, `${ORIGIN_A}/setup/#do=wallet-open`);
       await shot(D.page, k('21d-kit-wallet-open'));
+      if (!prefix) await keyboardShot(D.page, '21d2-kit-wallet-open-keyboard', '#wo-amount'); // Review stays inline, under the fields
       const bytes = buildSetup({ network: await E.genesis(), agent: O.newWallet().address, refundKey: O.newWallet().address, passkeyCode: code, expandable: true, tokens: [token] });
       const payer = O.newWallet().address;
       await D.page.goto('about:blank');

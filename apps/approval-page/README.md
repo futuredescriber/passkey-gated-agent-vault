@@ -101,7 +101,10 @@ at most one short line, its fields, and the rest under `Details`.
   Solana) was made on this page address, or warns that it was not, and so
   does the setup page's `#do=check`; elsewhere on the setup page it only
   names the address (`the address your agent sent`, or on the kit's screens
-  `the address your kit links to`). Its `How you're protected` screen
+  `the address your kit links to`). On the kit's screens its `How you're
+  protected` names that address, and `agent-vault verify-release` on the
+  owner's computer as what checks the page's files (on the agent's links:
+  the agent, before it sends a link). Its `How you're protected` screen
   says what the passkey and the agent check, and that the address bar is the
   owner's one check: a copy of the page can print the same row.
 - A result is one short sentence on the card; every word of it (`Done —
@@ -114,11 +117,12 @@ at most one short line, its fields, and the rest under `Details`.
   to step; opening `Details` does not move it (the tap fixes its top, and
   `Details` grows downward). The step's main button (`#open-go`, `#go`,
   `#sweep`, `#inapp-go`, and on the kit's screens `#enrol-go`, then
-  `#enrol-copy`; `#wo-review-btn`, then `#wo-sign`, then `#wo-copy`;
-  `#endpoint-go`) is pinned at the bottom, above the home bar, and the content
+  `#enrol-copy`, and `#endpoint-go`) is pinned at the bottom, above the home bar, and the content
   scrolls above it; it is never hidden. On a lock-down or exit screen it
   stays full width right under the typed word, so an on-screen keyboard
-  never covers it; other fields have their own button beside them. Waiting
+  never covers it; other fields have their own button beside them, and the
+  wallet-opening proof (four fields) keeps Review, Sign and Copy inline
+  under its fields. Waiting
   and result screens have no pinned button. Other buttons stay inline; wider
   screens, and browsers without `:has()`, keep the card and the button in
   it.

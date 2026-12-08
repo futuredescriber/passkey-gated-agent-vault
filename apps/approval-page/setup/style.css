@@ -228,16 +228,25 @@ button, .button {
 /* A quiet secondary button (the setup start screen's restore button, Back):
    filled, with the same 1 px outline as the other secondary buttons, so it
    reads as a button on the bare background of a phone. */
-button.quiet, a.button.quiet,
-#wallet-open:has(#wo-review:not([hidden]), #wo-done:not([hidden])) #wo-review-btn {
+button.quiet, a.button.quiet {
   min-height: 48px;
   font-size: 1rem;
   color: var(--fg);
   background: var(--box);
   border-color: var(--line);
 }
-/* Reviewed: Sign is the step (Review settings stays, quiet, to review again); signed: Copy is. */
-#wallet-open:has(#wo-done:not([hidden])) #wo-sign { display: none; }
+/* Reviewed: Sign is the step (Review settings stays, quiet, to review again); signed: Copy is.
+   Without :has() both stay primary, and Sign stays shown (disabled once used). */
+@supports selector(:has(*)) {
+  #wallet-open:has(#wo-review:not([hidden]), #wo-done:not([hidden])) #wo-review-btn {
+    min-height: 48px;
+    font-size: 1rem;
+    color: var(--fg);
+    background: var(--box);
+    border-color: var(--line);
+  }
+  #wallet-open:has(#wo-done:not([hidden])) #wo-sign { display: none; }
+}
 button:active:enabled, .button:active { transform: translateY(1px); }
 button:disabled,
 :is(#open-go, #go, #manual-go, #enrol-go, #enrol-copy, #wo-review-btn, #wo-sign, #wo-copy, #endpoint-go, #sweep, #inapp-go):disabled { color: var(--muted); background: var(--box); border-color: var(--edge); cursor: not-allowed; }
@@ -312,6 +321,10 @@ body[data-state="done"] #status { font-size: 1.05rem; font-weight: 600; padding:
 body[data-state="done"] #status::after { top: calc(1rem + 12px); }
 /* Once an action is over, its button and typed step have nothing left to do. */
 body:is([data-state="done"], [data-state="not-done"], [data-state="unknown"], [data-state="sweeping"], [data-state="swept"]) :is(#go, #step2, #choose) { display: none; }
+/* No key in this browser: the reason the button is off, and (on iOS) the way to the browser that has it, together. */
+#fee-why, .fee-why { margin: .75rem 0; padding: .75rem 1rem; border-radius: 14px; background: var(--box); border-left: 4px solid var(--accent); }
+:is(#fee-why, .fee-why) > p { margin: 0; }
+:is(#fee-why, .fee-why) > .button { margin: .75rem 0 0; }
 #status:empty, #open-msg:empty, #restore-msg:empty, #inapp-copied:empty, #inapp-note:empty, #endpoint-msg:empty, #wo-message:empty, #enrol-status:empty, #wo-copy-status:empty { display: none; }
 #status, #open-msg { margin: .75rem 0; }
 #open-msg, body:is([data-state="not-done"], [data-state="unknown"], [data-state="retry"], [data-state="ready"]) #status:not(:empty) {
@@ -467,14 +480,14 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
    holdTopOnDetails() in ui.js fixes its top on the tap, and Details grows
    downward. The step's primary button sits in a fixed action area at the
    bottom (above the home bar), in the same place on every step, on the
-   agent's link and on the computer kit's screens alike (on the
-   wallet-opening proof, the step's button is Review, then Sign, then Copy:
-   the one in reach is the next one); the content
+   agent's link and on the computer kit's screens alike; the content
    scrolls above it, never under it. It is never hidden: a field with an
    on-screen keyboard has its own button inline beside it, and once the
    keyboard goes the pinned button is there again. Where the owner types the
    word of a dangerous action, the button stays full width right under that
-   field instead, so the keyboard never covers it. All of this needs :has();
+   field instead, so the keyboard never covers it; and the wallet-opening
+   proof, a form of four fields with no button of their own, keeps its
+   buttons (Review, Sign, Copy) inline, under the last field. All of this needs :has();
    a browser without it keeps the card and every button inline, as on wider
    screens. */
 @media (max-width: 599px) {
@@ -491,7 +504,7 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
     main > section:not([hidden]) { margin-block: auto; }
     main > section, #check { background: transparent; border: 0; border-radius: 0; padding: 0 4px 8px; }
     main > section > details, #action > details { margin: 1rem 0 0; padding: 0; }
-    #open-go, #go, #sweep, #inapp-go, #enrol-go, #enrol-copy, #wo-review-btn, #wo-sign, #wo-copy, #endpoint-go {
+    #open-go, #go, #sweep, #inapp-go, #enrol-go, #enrol-copy, #endpoint-go {
       position: fixed;
       z-index: 10;
       left: max(16px, env(safe-area-inset-left));
@@ -502,8 +515,7 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
       /* The page background around it, down past the home bar. */
       box-shadow: 0 0 0 16px var(--bg), 0 calc(16px + env(safe-area-inset-bottom)) 0 16px var(--bg);
     }
-    body:has(#step2:not([hidden])) #go,
-    #wallet-open:has(#wo-review:not([hidden]), #wo-done:not([hidden])) #wo-review-btn { position: static; width: 100%; box-shadow: none; margin: .75rem 0; }
+    body:has(#step2:not([hidden])) #go { position: static; width: 100%; box-shadow: none; margin: .75rem 0; }
   }
 }
 

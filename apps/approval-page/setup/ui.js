@@ -203,6 +203,11 @@ export function showAddress(card, v = null, from = 'agent') {
   $('address-text').replaceChildren(...(!match ? ["This vault's passkey was made on a different page address."]
     : [el('strong', {}, location.host), v ? ' matches your vault' : `, ${named}`]));
   for (const s of document.querySelectorAll('#protect .sent')) s.textContent = from === 'kit' ? named : 'the same address your agent sent in the chat';
+  // Who checks the page's files: the agent before it sends a link; for the kit's links, its verify-release.
+  for (const c of document.querySelectorAll('#protect .checks')) {
+    c.replaceChildren(...(from === 'kit' ? ['On your computer, ', el('code', {}, 'agent-vault verify-release'), " checks this page's files against the release."]
+      : ["Your agent checks this page's files before it sends you a link."]));
+  }
   card.prepend(row);
   row.hidden = false;
   $('protect-open').onclick = () => {
@@ -318,12 +323,14 @@ export function chooseFeeKey({ stored, pasted, v }) {
  * Sets `wallet.key` (an imported key) once a key is chosen.
  */
 export async function renderFee(box, rpc, wallet, update, v, { stored = null, link = null } = {}, line = null) {
+  // No key in this browser: on iOS, the other browser that may keep it, as a link to this same page.
+  const otherFor = (words) => (words === FEE_LINE.none ? otherBrowser(location, navigator.userAgent, navigator.maxTouchPoints) : null);
   const say = (words) => {
+    const other = otherFor(words);
     if (line) {
       line.hidden = !words;
       line.textContent = words ?? '';
-      // No key in this browser: on iOS, the other browser that may keep it, as a link to this same page.
-      const other = words === FEE_LINE.none ? otherBrowser(location, navigator.userAgent, navigator.maxTouchPoints) : null;
+      if (line.parentElement?.id === 'fee-why') line.parentElement.hidden = !words;
       const open = $('fee-browser');
       if (open) {
         open.hidden = !other;
@@ -332,8 +339,12 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
         if (other) open.href = other.href;
         else open.removeAttribute('href');
       }
+      return [];
     }
-    return words && !line ? [el('p', { id: 'fee-line' }, words)] : [];
+    // Without a line of its own (the overview's send-everything box): the same sentence and link, in the box.
+    if (!words) return [];
+    return [el('div', { class: 'fee-why' }, el('p', { id: 'fee-line' }, words),
+      ...(other ? [el('a', { id: 'ov-fee-browser', class: other.primary ? 'button' : 'button quiet', href: other.href }, `Open in ${other.name}`)] : []))];
   };
   // A refund key in the link is refused whatever this phone keeps.
   if (link) chooseFeeKey({ stored: null, pasted: link, v });

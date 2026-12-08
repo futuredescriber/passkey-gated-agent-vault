@@ -51,6 +51,11 @@ test('the setup page enrols a passkey and signs wallet-opening proofs, and refus
   // (With the address row's "How you're protected" first.)
   assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['protect-open', '../', '#do=enrol', '#do=wallet-open', 'restore-open']);
   assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address your kit links to`);
+  // Its protection sheet names the kit's own check of the page's files, not the agent's.
+  await page.click('#protect-open');
+  assert.equal(await textOf(page, '#protect .checks'), "On your computer, agent-vault verify-release checks this page's files against the release.");
+  assert.match(await textOf(page, '#protect'), /the address your kit links to/);
+  await page.click('#protect-back');
   for (const id of ['draft', 'draft-go', 'deposit', 'identify', 'activation']) assert.equal(await page.locator(`#${id}`).count(), 0, id);
   assert.doesNotMatch(await textOf(page, 'main'), /activate|draft|configuration/i);
   // Older setup and confirm links stop before reading or signing anything.
