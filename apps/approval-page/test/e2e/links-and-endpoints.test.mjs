@@ -208,12 +208,27 @@ test('dead, slow, malformed, oversized, wrong-network endpoints: a message sayin
   liarServer.closeAllConnections();
 });
 
+/** Where #go sits at phone width: pinned (fixed) or inline, whether it shows, and whether it spans the typed-word field. */
+const goLayout = (p) => p.evaluate(() => {
+  const go = document.querySelector('#go');
+  const s = getComputedStyle(go);
+  const field = document.querySelector('#confirm');
+  return { position: s.position, visible: s.visibility === 'visible' && s.display !== 'none', fullWidth: Boolean(field) && Math.abs(go.getBoundingClientRect().width - field.getBoundingClientRect().width) < 2 };
+});
+
 test('second step: the typed word does not survive another link, back or forward; a double tap prompts once', async () => {
   const ctx = await confirmedVault(pkA, { tokens: [token] });
   const p = A.page;
   const l1 = link(PORT_A, { do: 'exit', rpc: RPC, vault: ctx.vault, to: ctx.creator.address, fee: fee.b58 });
   const l2 = link(PORT_A, { do: 'lockdown', rpc: RPC, vault: ctx.vault, fee: fee.b58 });
   assert.equal(await open(p, l1), 'ready');
+  // At phone width the exit button stays inline, full width, under the typed word, also while it is typed.
+  const desk = p.viewportSize();
+  await p.setViewportSize({ width: 375, height: 812 });
+  assert.deepEqual(await goLayout(p), { position: 'static', visible: true, fullWidth: true });
+  await p.focus('#confirm');
+  assert.deepEqual(await goLayout(p), { position: 'static', visible: true, fullWidth: true });
+  await p.setViewportSize(desk);
   await p.fill('#confirm', 'EXIT');
   await p.evaluate((h) => {
     location.hash = h;
@@ -235,6 +250,14 @@ test('second step: the typed word does not survive another link, back or forward
   const pr = await propose(ctx, { inputMint: WSOL, outputMint: token, amount: 25_000_000n, minOut: 141_200_000n, approveBy: env.now() + 600 });
   assert.equal(await open(p, link(PORT_A, { do: 'approve', rpc: RPC, vault: ctx.vault, seq: pr.seq, fee: fee.b58 })), 'ready');
   await shots(p, '10-approve-swap');
+  // At phone width the approve button is pinned at the bottom, and a focused field never hides it.
+  await p.setViewportSize({ width: 375, height: 812 });
+  assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
+  await openDetails(p);
+  await p.focus('#rpc-own');
+  assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
+  await p.evaluate(() => document.activeElement.blur());
+  await p.setViewportSize(desk);
   const before = await signCounts(A);
   await p.dblclick('#go');
   const st = await waitState(p, ['done', 'unknown', 'not-done', 'error', 'failed', 'retry']);

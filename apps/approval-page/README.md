@@ -103,11 +103,12 @@ phone flow never links to.
   screen offers it; the approval page never links to it.
 - On a phone (under 600 px wide) the step's main button (`#open-go`, `#go`,
   `#sweep`) is pinned at the bottom, above the home bar, and the content
-  scrolls above it. On a lock-down or exit screen it stays right under the
-  typed word; while any other field has focus it steps aside, so an
-  on-screen keyboard never hides it. Waiting and result screens have no
-  pinned button. Other buttons stay in the card; wider screens keep the
-  button in the card.
+  scrolls above it; it is never hidden. On a lock-down or exit screen it
+  stays full width right under the typed word, so an on-screen keyboard
+  never covers it; other fields have their own button beside them. Waiting
+  and result screens have no pinned button. Other buttons (including the
+  kit's own screens) stay in the card; wider screens, and browsers without
+  `:has()`, keep the button in the card.
 
 Phone-size screenshots of every owner screen, light and dark (375 by 812,
 scale 3), on a local validator; not a test of behaviour, and skipped without

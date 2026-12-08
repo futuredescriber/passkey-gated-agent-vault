@@ -405,29 +405,31 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
 /* ---------------------------------------------------------------- phones: the one primary button in thumb reach
    On phone widths the step's primary button sits in a fixed action area at
    the bottom (above the home bar), in the same place on every step; the
-   content stays at the top and scrolls above it, never under it. Where the
-   owner types the word of a dangerous action, the button stays in its place
-   right under that field. While any other field has focus (an on-screen
-   keyboard is open), the pinned button steps aside without moving anything,
-   so a tap never lands on a shifted button; the field's own button is
-   inline beside it. Wider screens keep the inline button. */
+   content stays at the top and scrolls above it, never under it. It is never
+   hidden: a field with an on-screen keyboard has its own button inline beside
+   it, and once the keyboard goes the pinned button is there again. Where the
+   owner types the word of a dangerous action, the button stays full width
+   right under that field instead, so the keyboard never covers it. All of
+   this needs :has(); a browser without it keeps every button inline, as on
+   wider screens. */
 @media (max-width: 599px) {
-  main {
-    padding-left: max(16px, env(safe-area-inset-left));
-    padding-right: max(16px, env(safe-area-inset-right));
-    padding-bottom: calc(104px + env(safe-area-inset-bottom));
+  @supports selector(:has(*)) {
+    main {
+      padding-left: max(16px, env(safe-area-inset-left));
+      padding-right: max(16px, env(safe-area-inset-right));
+      padding-bottom: calc(104px + env(safe-area-inset-bottom));
+    }
+    #open-go, #go, #sweep {
+      position: fixed;
+      z-index: 10;
+      left: max(16px, env(safe-area-inset-left));
+      right: max(16px, env(safe-area-inset-right));
+      bottom: calc(16px + env(safe-area-inset-bottom));
+      width: auto;
+      margin: 0;
+      /* The page background around it, down past the home bar. */
+      box-shadow: 0 0 0 16px var(--bg), 0 calc(16px + env(safe-area-inset-bottom)) 0 16px var(--bg);
+    }
+    body:has(#step2:not([hidden])) #go { position: static; width: 100%; box-shadow: none; margin: .75rem 0; }
   }
-  #open-go, #go, #sweep {
-    position: fixed;
-    z-index: 10;
-    left: max(16px, env(safe-area-inset-left));
-    right: max(16px, env(safe-area-inset-right));
-    bottom: calc(16px + env(safe-area-inset-bottom));
-    width: auto;
-    margin: 0;
-    /* The page background around it, down past the home bar. */
-    box-shadow: 0 0 0 16px var(--bg), 0 calc(16px + env(safe-area-inset-bottom)) 0 16px var(--bg);
-  }
-  body:has(:is(input, textarea, select):focus) :is(#open-go, #go, #sweep) { visibility: hidden; }
-  body:has(#step2:not([hidden])) #go { position: static; visibility: visible; box-shadow: none; margin: .75rem 0; }
 }
