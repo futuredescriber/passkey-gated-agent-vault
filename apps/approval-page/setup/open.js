@@ -20,7 +20,7 @@ import * as T from './text.js';
 import * as P from './phantom.js';
 import * as X from './extension.js';
 import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
-import { promoteRefundKey, loadRefundKey, savePendingRefundKey } from './refund-store.js';
+import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, restoreRefundKey, savePendingRefundKey } from './refund-store.js';
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
 import { DEFAULTS, forbiddenCreators, readSetup, signingAddress, sol } from './kit/setup-rules.js';
 import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
@@ -358,6 +358,7 @@ async function run(flowId, flow, reply) {
       return render();
     }
     if (Date.now() / 1000 > flow.expiresAt - MIN_LEFT_TO_SEND) return expired();
+    if (!stillKept('phantom')) return gone(); // Start over in another tab while the signature was checked
     Object.assign(flow, { step: 'sent', signature, signed: signedWire });
     save();
     say(C.sending, null, null, 'open-sending');
@@ -420,7 +421,12 @@ async function run(flowId, flow, reply) {
     const setup = readSetup({ programId: PROGRAM_ID, bytes: flow.setup });
     const [account] = await N.getAccounts(rpc, [setup.vault]);
     if (!account || account.owner !== PROGRAM_ID) throw new Stop('The opening is confirmed, but the vault cannot be read yet. Reload this page in a minute.');
-    promoteRefundKey(store, V.hexEncode(V.setupHash(flow.setup)), setup.vault);
+    // Another tab may have moved the key already; a key kept for the vault is never replaced.
+    try {
+      promoteRefundKey(store, V.hexEncode(V.setupHash(flow.setup)), setup.vault);
+    } catch (e) {
+      if (!(e instanceof RefundKeyTaken || e instanceof NoPendingRefundKey)) throw e; // showOpened says whether the key is here
+    }
     const record = { vault: setup.vault, setup: V.base64urlEncode(flow.setup), openSig: flow.signature, rpc: flow.rpc };
     store.setItem(linkKey(flow.link.salt), JSON.stringify(record));
     dropFlow(store, flowId); // the Phantom session and the flow end here
@@ -535,6 +541,17 @@ function details(flow, s, { save, flowId }) {
   };
   $('open-cancel').hidden = flow.step === 'sent' || (flow.step === 'phantom' && flow.via === 'extension'); // not while a wallet extension is asked
   $('open-cancel').onclick = () => {
+    // What is kept now, not what this tab last saw: another tab may have sent the opening, or opened the vault.
+    const record = readJson(store.getItem(linkKey(flow.link.salt)));
+    if (record?.vault) return showOpened(record, { already: true });
+    if (loadFlow(store, flowId)?.step === 'sent') {
+      $('open-step').textContent = T.OPEN.elsewhere;
+      $('open-msg').textContent = '';
+      $('open-go').hidden = true;
+      $('open-go').onclick = null;
+      $('open-cancel').hidden = true;
+      return setState('open-elsewhere');
+    }
     // Nothing was sent: the flow, its Phantom session and the unused refund key go.
     if (flow.setup) store.removeItem(`agent-vault:refund-pending:${V.hexEncode(V.setupHash(flow.setup))}`);
     dropFlow(store, flowId);
@@ -550,7 +567,8 @@ function details(flow, s, { save, flowId }) {
 function showOpened(record, { already }) {
   show('open');
   if (already) $('open-note').textContent = '';
-  $('open-step').textContent = already ? C.already : C.done;
+  const key = loadRefundKey(store, record.vault);
+  $('open-step').textContent = already ? C.already : key ? C.done : C.doneNoKey;
   $('open-go').hidden = true;
   $('open-go').onclick = null;
   $('open-lines').replaceChildren(li(`Vault address: ${record.vault}`), li(`Opening transaction: ${record.openSig}`));
@@ -560,7 +578,6 @@ function showOpened(record, { already }) {
   $('open-cancel').hidden = true;
   $('open-done-details').hidden = false;
   $('open-check').href = `./#${new URLSearchParams({ do: 'check', setup: record.setup, openSig: record.openSig, ...(record.rpc ? { rpc: record.rpc } : {}) })}`;
-  const key = loadRefundKey(store, record.vault);
   $('open-save-key').hidden = !key;
   $('open-save-key').onclick = () => {
     $('open-key').textContent = V.base58Encode(key);
@@ -575,7 +592,9 @@ function showOpened(record, { already }) {
 /**
  * The `Restore refund key` box, on every load of the setup page: it takes a
  * key only if a vault of this page's program records its address as the
- * refund key, and keeps it for that vault.
+ * refund key, and keeps it for that vault unless a different key is already
+ * kept there. It reads through the endpoint the owner types in the box, or
+ * else `endpoint()` (the release's or the owner's, never a link's).
  */
 export function restoreBox(endpoint) {
   const out = (t) => {
@@ -591,8 +610,16 @@ export function restoreBox(endpoint) {
     } catch {
       return out('This is not a Solana key (64 bytes, base58).');
     }
-    const url = endpoint();
-    if (!url) return out('This page has no network endpoint yet. Open the agent\'s link first.');
+    const typed = $('restore-rpc').value.trim();
+    if (typed) {
+      try {
+        T.checkRpc(typed);
+      } catch (err) {
+        return out(`That endpoint cannot be used: ${err.message}.`);
+      }
+    }
+    const url = typed || endpoint();
+    if (!url) return out(C.restoreNoEndpoint);
     try {
       const rpc = N.makeRpc(url);
       checkNetwork(await N.genesisHash(rpc));
@@ -600,23 +627,31 @@ export function restoreBox(endpoint) {
         encoding: 'base64', commitment: 'confirmed', filters: [{ dataSize: V.VAULT_LEN }, { memcmp: { offset: V.OFFSETS.vault.recovery, bytes: key.address } }],
       }]);
       if (!Array.isArray(found)) throw new N.RpcError('malformed', { method: 'getProgramAccounts' });
-      let kept = 0;
-      for (const { pubkey, account } of found) {
-        const data = Uint8Array.from(atob(account?.data?.[0] ?? ''), (c) => c.charCodeAt(0));
+      // Each match is read again (getMultipleAccounts) before anything is kept.
+      const vaults = found.map((f) => N.checkAddress(f?.pubkey, 'getProgramAccounts'));
+      const accounts = vaults.length ? await N.getAccounts(rpc, vaults) : [];
+      const results = [];
+      vaults.forEach((vault, i) => {
+        const account = accounts[i];
+        if (!account || account.owner !== PROGRAM_ID) return;
         let v;
         try {
-          v = V.decodeVault(data);
+          v = V.decodeVault(account.data);
         } catch {
-          continue;
+          return;
         }
-        if (!v.opened || v.recovery !== key.address || account.owner !== PROGRAM_ID) continue;
-        const setupHash = V.hexEncode(data.subarray(V.OFFSETS.vault.configHash, V.OFFSETS.vault.configHash + 32));
-        savePendingRefundKey(store, setupHash, secret);
-        promoteRefundKey(store, setupHash, N.checkAddress(pubkey, 'getProgramAccounts'));
-        kept++;
-      }
+        if (!v.opened || v.recovery !== key.address) return;
+        try {
+          results.push(restoreRefundKey(store, vault, secret));
+        } catch (e) {
+          if (!(e instanceof RefundKeyTaken)) throw e;
+          results.push('taken');
+        }
+      });
       $('restore-key').value = '';
-      out(kept ? C.restored : C.notRefundKey);
+      out(results.includes('kept') ? C.restored : results.includes('taken')
+        ? C.restoreTaken
+        : results.includes('same') ? C.restoredSame : C.notRefundKey);
     } catch (e) {
       out(e instanceof N.RpcError ? endpointProblem(e) : e instanceof Stop ? e.message : 'Something went wrong in this page. Reload it and try again.');
     }

@@ -218,7 +218,8 @@ async function main() {
   addEventListener('hashchange', () => location.reload());
   showWhere();
   let link = null;
-  restoreBox(() => openEndpoint() ?? link?.rpc ?? PAGE_RPC);
+  // The release's endpoint, or the one the owner chose for the phone flow; never a link's.
+  restoreBox(() => openEndpoint() ?? PAGE_RPC);
   // The phone flow: Phantom's answer comes back as `?flow=<id>&…`; the agent's link is `#do=open&…`.
   if (new URLSearchParams(location.search).has('flow')) return resumeOpen(location.search);
   const hash = new URLSearchParams(location.hash.slice(1));

@@ -283,13 +283,23 @@ the owner for one. The owner may replace it under `Details`.
 page address only: while the flow runs, its state (`agent-vault:flow:<id>`)
 and Phantom's session and the page's encryption key for it
 (`agent-vault:phantom:<id>`), both removed when the vault is open or the owner
-taps `Start over`; per link, its flow id or, once open, the vault's address
+taps `Start over`. `Start over` first reads what is kept now: in a tab left
+behind (Phantom answers in a new tab), it removes nothing once another tab has
+sent the opening (`This vault is being opened in another tab, so this setup
+cannot be started over. You can close this tab.`) or opened the vault (it
+then says the vault is open); per link, its flow id or, once open, the vault's address
 and opening (`agent-vault:link:<salt>`); and the vault's refund key
 (`agent-vault:refund:<vault>`, first under the setup hash until the opening
-lands). The refund key can only close the vault and pay the source wallet.
+lands; a key already kept for the vault is never replaced, and a vault that
+opened while this browser lost its key ends with `Vault open, but this
+browser no longer has its refund key.`). The refund key can only close the vault and pay the source wallet.
 `Save a copy of the refund key` under `Details` shows it once; the `Restore
 refund key` box at the bottom of every setup page takes a copy back, only if
-a vault of this page's program records its address as its refund key.
+a vault of this page's program records its address as its refund key (read
+with `getProgramAccounts`, then each match again with `getMultipleAccounts`),
+and never in place of a different key already kept for that vault. It reads
+through the endpoint the owner types in the box, or else the phone flow's
+endpoint or `PAGE_RPC`; never an endpoint from a link.
 Clearing the site's data loses what the phone keeps; the passkey and the
 source wallet can still close the vault.
 

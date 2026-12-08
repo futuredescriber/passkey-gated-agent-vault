@@ -289,6 +289,8 @@ export const OPEN = Object.freeze({
   flowGone: "This setup was started over, so nothing was sent. Open the agent's link again.",
   walletGone: 'The wallet is not in this browser any more. Connect the wallet that pays.',
   done: 'Vault open. You can go back to the chat.',
+  doneNoKey: 'Vault open, but this browser no longer has its refund key. You can go back to the chat.',
+  elsewhere: 'This vault is being opened in another tab, so this setup cannot be started over. You can close this tab.',
   otherTab: 'You can close the other tab.',
   already: 'This vault is already open.',
   noFlow: "Open the agent's link again in the browser you started in.",
@@ -299,4 +301,7 @@ export const OPEN = Object.freeze({
   walletExpired: 'The Face ID proof expired before the wallet signed, so nothing was sent. Confirm again.',
   notRefundKey: "This is not this vault's refund key.",
   restored: 'Refund key restored.',
+  restoredSame: 'This refund key is already kept in this browser.',
+  restoreTaken: 'A different refund key is already kept for this vault in this browser, so it was not replaced.',
+  restoreNoEndpoint: 'This page has no network endpoint. Type one in the box above.',
 });

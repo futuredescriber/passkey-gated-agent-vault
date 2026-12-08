@@ -151,7 +151,7 @@ test('pages don\'t use removed actions', () => {
 });
 
 test('known fields only; the refund key is pasted only into the restore box, and nothing signs with it', () => {
-  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'rpc-own', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-rpc', 'restore-key', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'rpc-own', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-rpc', 'restore-key', 'restore-rpc', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
   for (const [page, dir] of Object.entries(PAGES)) {
     const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.startsWith('vendor/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');

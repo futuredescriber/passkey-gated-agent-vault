@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { saveFlow, loadFlow, dropFlow, newFlowId } from '../../setup/flow-store.js';
-import { savePendingRefundKey, promoteRefundKey, loadRefundKey } from '../../setup/refund-store.js';
+import { savePendingRefundKey, promoteRefundKey, loadRefundKey, restoreRefundKey, RefundKeyTaken } from '../../setup/refund-store.js';
 
 globalThis.self ??= globalThis;
 vm.runInThisContext(fs.readFileSync(new URL('../../setup/vendor/nacl-fast.min.js', import.meta.url), 'utf8'));
@@ -50,6 +50,30 @@ test('a refund key is pending, then promoted to its vault', () => {
 
 test('promoting a refund key that was never saved throws', () => {
   assert.throws(() => promoteRefundKey(memory(), 'aa11', 'v'), /refund key/);
+});
+
+test('a different refund key already kept for a vault is never replaced; the same one is a no-op', () => {
+  const s = memory();
+  const vault = '...111111111111';
+  const real = Uint8Array.from({ length: 64 }, (_, i) => i);
+  const other = Uint8Array.from({ length: 64 }, (_, i) => 255 - i);
+  // Promotion: an empty slot is filled; the same key again only drops the pending copy.
+  savePendingRefundKey(s, 'aa11', real);
+  assert.equal(promoteRefundKey(s, 'aa11', vault), 'kept');
+  savePendingRefundKey(s, 'aa11', real);
+  assert.equal(promoteRefundKey(s, 'aa11', vault), 'same');
+  assert.deepEqual(s.keys(), [`agent-vault:refund:${vault}`]);
+  // A different key: refused, and the pending one stays where it was.
+  savePendingRefundKey(s, 'bb22', other);
+  assert.throws(() => promoteRefundKey(s, 'bb22', vault), RefundKeyTaken);
+  assert.deepEqual(loadRefundKey(s, vault), real);
+  assert.ok(s.keys().includes('agent-vault:refund-pending:bb22'));
+  // Restoring: the same rule, with no pending copy.
+  assert.equal(restoreRefundKey(s, vault, real), 'same');
+  assert.throws(() => restoreRefundKey(s, vault, other), /different refund key/);
+  assert.deepEqual(loadRefundKey(s, vault), real);
+  assert.equal(restoreRefundKey(s, '...222222222222', other), 'kept');
+  assert.deepEqual(loadRefundKey(s, '...222222222222'), other);
 });
 
 test('dropping a flow also removes its Phantom session keys', () => {

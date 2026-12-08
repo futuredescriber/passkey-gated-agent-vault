@@ -143,7 +143,7 @@ test('opens a vault in five steps', async () => {
   assert.equal(await textOf(page, '#open-key'), V.base58Encode(kept));
   assert.deepEqual(device.errors, []);
   assert.deepEqual(device.csp, []);
-  opened = { device, page, link, vault: s.vault, setup: s, wallet, refundSecret: kept };
+  opened = { device, page, link, vault: s.vault, setup: s, wallet, refundSecret: kept, checkHash: check.hash };
 });
 
 test('already open: the same link again says so and offers nothing to sign', async () => {
@@ -171,6 +171,61 @@ test('restore refund key: only the key this vault records is taken', async () =>
   await page.waitForFunction(() => document.getElementById('restore-msg').textContent !== '');
   assert.equal(await textOf(page, '#restore-msg'), 'Refund key restored.');
   assert.equal(await refundOf(page, vault), V.base58Encode(refundSecret));
+});
+
+const restore = async (page, key, rpc = '') => {
+  await page.evaluate(() => { document.getElementById('restore-msg').textContent = ''; });
+  await page.fill('#restore-rpc', rpc);
+  await page.fill('#restore-key', V.base58Encode(key));
+  await page.click('#restore-go');
+  await page.waitForFunction(() => document.getElementById('restore-msg').textContent !== '');
+  return textOf(page, '#restore-msg');
+};
+
+test('restore refund key: a key already kept is never replaced, and a link never chooses the endpoint', async () => {
+  assert.ok(opened, 'needs the first test');
+  const { page, vault, refundSecret, checkHash } = opened;
+  const other = newWallet().secret;
+  await page.evaluate(() => localStorage.clear());
+  assert.equal(await go(page, `${ORIGIN_A}/setup/`), 'ready');
+  await page.click('#restore summary');
+  assert.equal(await restore(page, refundSecret), 'Refund key restored.');
+  assert.equal(await restore(page, refundSecret), 'This refund key is already kept in this browser.');
+  // A different key is already kept for the vault (say, an older copy): the real one does not replace it.
+  await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`agent-vault:refund:${vault}`, V.base58Encode(other)]);
+  assert.equal(await restore(page, refundSecret), 'A different refund key is already kept for this vault in this browser, so it was not replaced.');
+  assert.equal(await refundOf(page, vault), V.base58Encode(other));
+  // A link's endpoint (here a check link's) is never the one the box reads through.
+  const methods = [];
+  tamper.call = (method, params, forward) => {
+    methods.push(method);
+    return forward();
+  };
+  try {
+    const q = new URLSearchParams(checkHash.slice(1));
+    q.set('rpc', PROXY);
+    await page.goto('about:blank');
+    await page.goto(`${ORIGIN_A}/setup/#${q}`);
+    await page.waitForFunction(() => document.body.dataset.state && document.body.dataset.state !== 'loading');
+    methods.length = 0;
+    await page.evaluate(() => { document.getElementById('restore').open = true; });
+    await restore(page, refundSecret);
+    assert.ok(!methods.includes('getProgramAccounts'), methods.join(','));
+  } finally {
+    tamper.call = null;
+  }
+  // No endpoint pinned: the owner types one in the box.
+  pins.pageRpc = null;
+  try {
+    await page.evaluate(() => localStorage.clear());
+    assert.equal(await go(page, `${ORIGIN_A}/setup/`), 'ready');
+    await page.click('#restore summary');
+    assert.equal(await restore(page, refundSecret), 'This page has no network endpoint. Type one in the box above.');
+    assert.equal(await restore(page, refundSecret, RPC), 'Refund key restored.');
+    assert.equal(await refundOf(page, vault), V.base58Encode(refundSecret));
+  } finally {
+    pins.pageRpc = RPC;
+  }
 });
 
 test('a new tab: the reply from Phantom opens in another tab and resumes the flow there', async () => {
@@ -353,6 +408,90 @@ test('a send that never lands: once its blockhash is dead the page asks for Face
     await device.page.click('#open-cancel');
     assert.equal(await waitState(device.page, ['open-cancelled']), 'open-cancelled');
     assert.deepEqual((await device.page.evaluate(() => Object.keys(localStorage))).filter((k) => k.startsWith('agent-vault:')), []);
+  });
+});
+
+/** A gate for sendTransaction through the lying endpoint: sends wait until `open()`. */
+function sendGate() {
+  const g = { held: 0 };
+  const opened = new Promise((r) => { g.open = r; });
+  g.onSend = async (forward) => {
+    g.held++;
+    await opened;
+    return forward();
+  };
+  g.reached = async () => {
+    for (let i = 0; i < 300 && !g.held; i++) await sleep(100);
+    assert.ok(g.held, 'the page sent the opening');
+  };
+  return g;
+}
+
+test('Start over in the tab left behind while another tab sends: refused, the refund key survives, and every tab ends open', async () => {
+  const gate = sendGate();
+  await throughProxy(gate.onSend, async () => {
+    const device = await newDevice();
+    const wallet = newWallet();
+    await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+    const link = invitation();
+    const fake = await fakePhantom(device, wallet);
+    fake.newTab = true;
+    assert.equal(await go(device.page, link.url), 'open-passkey');
+    assert.equal(await tap(device.page), 'open-connect');
+    await device.page.click('#open-go');
+    for (let i = 0; i < 100 && !fake.pending; i++) await sleep(100);
+    const flowId = new URL(fake.pending).searchParams.get('flow');
+    // Two tabs the owner left behind at Connect, each with Start over under Details.
+    const left = [await secondTab(device), await secondTab(device)];
+    for (const t of left) {
+      assert.equal(await go(t.page, link.url), 'open-connect');
+      await t.page.click('#open-details summary');
+    }
+    // The new tab: Face ID, then Phantom signs and the page sends (held).
+    const tab = await secondTab(device);
+    assert.equal(await go(tab.page, fake.pending), 'open-sign', await textOf(tab.page, 'main'));
+    assert.equal(await tap(tab.page), 'open-phantom');
+    fake.newTab = false;
+    await tab.page.click('#open-go');
+    await gate.reached();
+    // Another tab on the flow's address watches the same opening.
+    const watcher = await secondTab(device);
+    await watcher.page.goto(`${ORIGIN_A}/setup/?flow=${encodeURIComponent(flowId)}`);
+    assert.equal(await waitState(watcher.page, ['open-sending', 'open-done', 'failed', 'error']), 'open-sending');
+    // Start over in a tab left behind: refused, and nothing is removed.
+    const before = await left[0].page.evaluate(() => Object.keys(localStorage).sort());
+    await left[0].page.click('#open-cancel');
+    assert.equal(await waitState(left[0].page, ['open-elsewhere', 'open-cancelled']), 'open-elsewhere');
+    assert.equal(await textOf(left[0].page, '#open-step'), 'This vault is being opened in another tab, so this setup cannot be started over. You can close this tab.');
+    assert.equal(await left[0].page.locator('#open-cancel').isVisible(), false);
+    assert.deepEqual(await left[0].page.evaluate(() => Object.keys(localStorage).sort()), before);
+    gate.open();
+    assert.equal(await waitState(tab.page, ['open-done', 'failed', 'error']), 'open-done', await textOf(tab.page, 'main'));
+    assert.equal(await waitState(watcher.page, ['open-done', 'failed', 'error']), 'open-done', await textOf(watcher.page, 'main'));
+    assert.equal(await textOf(watcher.page, '#open-step'), 'Vault open. You can go back to the chat.');
+    const check = new URL(await tab.page.locator('#open-check').getAttribute('href'), tab.page.url());
+    const { readSetup } = await import('../../setup/kit/setup-rules.js');
+    const s = readSetup({ programId: PROGRAM_ID, bytes: V.base64urlDecode(new URLSearchParams(check.hash.slice(1)).get('setup')) });
+    assert.equal(V.toAddress(V.base58Decode(await refundOf(tab.page, s.vault)).subarray(32)), s.refundKey, 'the refund key is kept under the vault');
+    // Start over in the other tab left behind, after the vault opened: it says the vault is open, and keeps everything.
+    await left[1].page.click('#open-cancel');
+    assert.equal(await waitState(left[1].page, ['open-already', 'open-cancelled']), 'open-already');
+    assert.ok(await refundOf(tab.page, s.vault));
+    assert.equal(await go(tab.page, link.url), 'open-already', 'the link still knows its vault');
+  });
+});
+
+test('a vault whose refund key this browser lost while it opened still ends open, and says so', async () => {
+  const gate = sendGate();
+  await throughProxy(gate.onSend, async () => {
+    const { device, link } = await atPhantom();
+    await device.page.click('#open-go');
+    await gate.reached();
+    await device.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('agent-vault:refund')).forEach((k) => localStorage.removeItem(k)));
+    gate.open();
+    assert.equal(await waitState(device.page, ['open-done', 'failed', 'error']), 'open-done', await textOf(device.page, 'main'));
+    assert.equal(await textOf(device.page, '#open-step'), 'Vault open, but this browser no longer has its refund key. You can go back to the chat.');
+    assert.equal(await go(device.page, link.url), 'open-already');
   });
 });
 

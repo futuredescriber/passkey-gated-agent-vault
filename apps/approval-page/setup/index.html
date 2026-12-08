@@ -118,7 +118,9 @@
 <section id="check" hidden></section>
 <details id="restore">
   <summary>Restore refund key</summary>
-  <p>If this browser lost a vault's refund key, paste a copy here. It is taken only if a vault of this page's program records it as its refund key, and it stays in this browser.</p>
+  <p>If this browser lost a vault's refund key, paste a copy here. It is taken only if a vault of this page's program records it as its refund key, and it stays in this browser. A different key already kept for that vault is not replaced.</p>
+  <label for="restore-rpc">Network endpoint (https), only if this page has none or you want another</label>
+  <input id="restore-rpc" autocomplete="off" autocapitalize="none" spellcheck="false">
   <label for="restore-key">Refund key (64 bytes, base58)</label>
   <input id="restore-key" autocomplete="off" autocapitalize="none" spellcheck="false">
   <button id="restore-go" type="button">Restore refund key</button>
