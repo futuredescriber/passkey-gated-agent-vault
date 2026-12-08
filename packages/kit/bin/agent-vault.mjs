@@ -6,7 +6,7 @@
 // decide, so that is typed at the terminal itself, not read from standard
 // input or the command line.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
 import { verifyRelease } from '../src/release.js';
 import { checkOpening, closeTable, prepareTable } from '../src/opening.js';
+import { signOpeningInBrowser } from '../src/wallet-handoff.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
@@ -39,6 +40,9 @@ const USAGE = `Usage: agent-vault <command> [options]
   check-opening   check the release and the exact message the funding wallet signs
                 --manifest FILE --fingerprint HEX --invitation FILE --wallet ADDRESS
                 --amount LAMPORTS --passkey-code CODE --proof FILE [--max-network-fee LAMPORTS] [--transaction BASE64] [--rpc URL]
+  sign-opening    run check-opening, then open a local Wallet Standard page (Phantom, Solflare, Backpack)
+                to sign and submit the verified v0 opening transaction
+                (same flags as check-opening, plus [--port PORT] [--no-open])
   setup       build a wallet-opening setup and show its invitation settings
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
@@ -634,6 +638,16 @@ function jsonFile(file) {
   return value;
 }
 
+function openBrowser(url) {
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
+  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  try {
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+  } catch { /* ignore: URL is already printed */ }
+}
+
 async function releaseCommand(options) {
   const url = required(options, 'rpc');
   const rpc = createRpc(url);
@@ -643,7 +657,7 @@ async function releaseCommand(options) {
   try { manifest = jsonFile(file); } catch (e) { readError = e; }
   const report = await verifyRelease({ manifest, readError, fingerprint, url, rpc, pageUrl: options['page-url'],
     icUrl: options['ic-url'], icRootKey: options['ic-root-key'] });
-  if (name === 'check-opening' && report.checks.every(c => c.status === 'passed')) {
+  if ((name === 'check-opening' || name === 'sign-opening') && report.checks.every(c => c.status === 'passed')) {
     try {
       const amount = required(options, 'amount');
       if (!/^\d+$/.test(amount)) throw new Error(`Expected a whole number of lamports, found ${plain(amount)}`);
@@ -657,6 +671,27 @@ async function releaseCommand(options) {
       report.checks.push({ name: 'opening', status: 'failed', reason: plain(e.message) });
     }
   }
+  if (name === 'sign-opening' && report.checks.every(c => c.status === 'passed')) {
+    const portFlag = options.port;
+    let port = 0;
+    if (portFlag !== undefined) {
+      if (!/^\d+$/.test(portFlag) || Number(portFlag) > 65535) throw new Error('--port must be an integer between 0 and 65535');
+      port = Number(portFlag);
+    }
+    const signed = await signOpeningInBrowser({
+      unsignedMessage: report.unsignedMessage,
+      settings: report.settings,
+      warnings: report.warnings,
+      network: manifest.network,
+      rpc,
+      port,
+      onListening: ({ url: handoffUrl }) => {
+        console.error(`Open in your desktop browser with Phantom/Solflare/Backpack:\n  ${handoffUrl}`);
+        if (!options['no-open'] && process.env.AGENT_VAULT_TEST !== '1') openBrowser(handoffUrl);
+      },
+    });
+    Object.assign(report, signed);
+  }
   if (report.checks.some(c => c.status === 'failed')) process.exitCode = 1;
   return { ...report, text: r => [
     `RPC ${r.rpc}  Slot ${r.slot ?? 'unavailable'}  Time ${r.time}`,
@@ -665,7 +700,10 @@ async function releaseCommand(options) {
     ...(r.notes ?? []),
     ...(r.settings ? ['Opening settings (amounts in lamports)', ...Object.entries(r.settings).map(([k, v]) =>
       `  ${k}  ${typeof v === 'object' ? JSON.stringify(v) : v}`), ...r.warnings.map(w => 'Warning: ' + w),
-      'Unsigned message (base64)', r.unsignedMessage] : []),
+      ...(r.openSignature
+        ? [`Opening transaction submitted (${r.submittedBy}): ${r.openSignature}`,
+          `Next: agent-vault status --open-signature ${r.openSignature}`]
+        : ['Unsigned message (base64)', r.unsignedMessage])] : []),
   ].join('\n') };
 }
 
@@ -713,6 +751,7 @@ async function closeTableCommand(options) {
 const COMMANDS = {
   'verify-release': [releaseCommand, RELEASE_FLAGS],
   'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction']],
+  'sign-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction', 'port'], ['no-open']],
   'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir']],
   'close-table': [closeTableCommand, ['invitation', 'lookup-table', 'state-dir', 'agent-key', 'rpc']],
   'agent-key': [agentKey, []],

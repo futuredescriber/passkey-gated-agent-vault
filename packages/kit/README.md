@@ -24,6 +24,9 @@ node $kit prepare-table --invitation invitation.json
 node $kit check-opening --manifest release.json --fingerprint HEX \
   --invitation invitation.json --wallet ADDRESS --amount LAMPORTS \
   --passkey-code CODE --proof proof.json
+node $kit sign-opening --manifest release.json --fingerprint HEX \
+  --invitation invitation.json --wallet ADDRESS --amount LAMPORTS \
+  --passkey-code CODE --proof proof.json   # opens a local Wallet Standard page (Phantom, Solflare, Backpack)
 node $kit status --open-signature SIG      # after the funding wallet submits wallet_open
 node $kit close-table --invitation invitation.json
 node $kit sweep-in                         # wrap later plain-SOL top-ups at the deposit address
@@ -148,8 +151,16 @@ to a test key.
   `{"release":"<fingerprint>","settings":"vault-settings-v2.<programId>.<base64url>","lookupTable":"<address>"}`.
   The proof JSON (`proof.json` from `/setup/#do=wallet-open`) has
   `expiresAt`, `clientDataJSON`, and `secp256r1` (base64 instruction data).
-  Handing the checked message directly to a real browser/mobile wallet is not
-  built yet.
+- **`sign-opening` (same flags as `check-opening`, plus `[--port PORT] [--no-open]`)**
+  runs the full `verify-release` and `check-opening` checks first, then starts
+  an ephemeral `127.0.0.1` page authenticated by a per-session token in the URL
+  fragment so a desktop Wallet Standard extension (Phantom, Solflare, Backpack)
+  can sign and submit the exact verified v0 opening transaction. On devnet it
+  uses `solana:signAndSendTransaction` (falling back to `solana:signTransaction`
+  + kit RPC broadcast); on a local test validator it uses
+  `solana:signTransaction` and broadcasts through the kit RPC. The kit's RPC URL
+  is never sent to the browser, and mainnet/testnet are refused. Mobile wallet
+  handoff (Android MWA and iOS Safari Universal Links) is not built yet.
 - **`status [--setup FILE] --rpc URL [--open-signature SIG]`** checks the
   vault on-chain (`checkVault`, below). Before opening it reports `waiting`.
   Once opened, pass `--open-signature SIG` (the finalized `wallet_open`
