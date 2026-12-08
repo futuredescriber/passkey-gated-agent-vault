@@ -8,7 +8,7 @@ import { encodeV1Message, decodeV1Message } from '../../setup/kit/v1.js';
 import { ORIGIN_A, V, env, sleep, textOf, waitState } from './env.mjs';
 
 export const AMOUNT = 100_000_000n; // 0.1 SOL
-export const STATES = ['ready', 'endpoint', 'open-passkey', 'open-connect', 'open-sign', 'open-short', 'open-phantom', 'open-wallet', 'open-sending', 'open-done', 'open-already', 'error', 'bad-link', 'no-flow', 'failed', 'wrong-network'];
+export const STATES = ['ready', 'restore', 'endpoint', 'open-passkey', 'open-connect', 'open-sign', 'open-short', 'open-phantom', 'open-wallet', 'open-sending', 'open-done', 'open-already', 'error', 'bad-link', 'no-flow', 'failed', 'wrong-network'];
 export const short = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
 export function newWallet() {

@@ -11,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
-import { $, Stop, el, fail, li, loadVault, programLine, renderFee, runAction, setState, show, showWhere, stop } from './ui.js';
+import { $, Stop, aboutRow, el, fail, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -123,6 +123,7 @@ const SCREENS = {
       build: (s, approval) => ({ ix: I.approve({ programId: PROGRAM_ID, vault: s.address, approval }) }),
       landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved,
       after: async (r, a) => `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`,
+      done: (a) => `Approved. Your agent has ${T.duration(a.v.executionWindow)} to carry it out.`,
     });
   },
 
@@ -162,6 +163,7 @@ const SCREENS = {
         return a.v.actionCounter > b.v.actionCounter && dest && V.readU64(dest.data, 64) >= b.destHeld + link.amount;
       },
       after: async () => 'the tokens are in the destination wallet\'s token account.',
+      done: () => 'Withdrawn to the source wallet.',
     });
   },
 
@@ -201,9 +203,10 @@ const SCREENS = {
       build: (s, approval) => ({ ix: I.exit({ programId: PROGRAM_ID, vault: s.address, destination: to, approval }) }),
       landed: (a) => a.v.exiting && a.v.exitDestination === to,
       after: async (r, a, payer) => {
-        $('after').replaceChildren(sweepBox(rpc, a, () => payer));
+        $('after').replaceChildren(sweepBox(rpc, a, () => payer, undefined, false)); // the card already shows the warning
         return `an exit is in effect, to wallet ${a.v.exitDestination}. ${T.vaultClosed(a.v.exitDestination)}`;
       },
+      done: () => 'Exit started. What is left can go only to the source wallet.',
     });
   },
 
@@ -227,6 +230,7 @@ const SCREENS = {
       build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, approval }) }),
       landed: (a) => a.v.sleeves[0].tokens.includes(link.mint),
       after: async () => 'the token is listed. Each trade still requires approval.',
+      done: () => 'Token added. Each trade still needs your approval.',
     });
   },
 
@@ -246,6 +250,7 @@ const SCREENS = {
       build: (s, approval) => ({ ix: I.lockDown({ programId: PROGRAM_ID, vault: s.address, approval }) }),
       landed: (a) => a.v.lockedDown,
       after: async () => 'the vault is locked down. Withdraw and exit still work.',
+      done: () => 'Locked down. Withdraw and exit still work.',
     });
   },
 
@@ -311,16 +316,19 @@ const SCREENS = {
       await renderFee(feeBox, rpc, wallet, () => {}, v, fee);
     }
     show('overview');
+    showAddress(sec, v);
     setState('ready');
   },
 };
 
 /** After an exit: send every token account and loose SOL to the exit destination (anyone may). */
-function sweepBox(rpc, s, getFee, known) {
+function sweepBox(rpc, s, getFee, known, warn = true) {
   const out = el('ul', { id: 'sweep-results' });
   const btn = el('button', { id: 'sweep', type: 'button' }, 'Send everything to the exit destination');
-  const box = el('div', {}, el('p', {}, `Destination: wallet ${s.v.exitDestination}. One transaction per account, so an account that cannot move (for example frozen by its issuer) does not stop the others. Each is paid by the fee key.`), el('p', { class: 'warn' }, T.NOT_YOURS),
-    el('p', {}, 'This button does not move SOL that is still at the deposit address. "agent-vault close" does.'), btn, out);
+  const box = el('div', { class: 'sweep' }, el('p', { class: 'next' }, `Next, send everything to wallet ${s.v.exitDestination}.`), ...(warn ? [el('p', { class: 'warn' }, T.NOT_YOURS)] : []), btn, out,
+    el('details', { id: 'sweep-details' }, el('summary', {}, 'About sending everything'),
+      el('p', {}, 'One transaction per account, so an account that cannot move (for example frozen by its issuer) does not stop the others. Each is paid by the fee key.'),
+      el('p', {}, 'This button does not move SOL that is still at the deposit address. "agent-vault close" does.')));
   btn.addEventListener('click', async () => {
     const fee = getFee();
     if (!fee) {
@@ -345,14 +353,14 @@ function sweepBox(rpc, s, getFee, known) {
           // Sent or not is read back from Solana: the account is gone or empty.
           const [left] = await N.getAccounts(rpc, [a.address]).catch(() => [undefined]);
           const sent = left === null || (left && left.data.length >= 72 && V.readU64(left.data, 64) === 0n);
-          out.append(li([`${T.sleeveName(i)}: account ${a.address} (`, ...symbolParts(a.mint), `): ${sent ? 'sent (confirmed: the account is now empty or closed)' : 'not confirmed: it still holds tokens (frozen by its issuer, or the endpoint failed); try again later'}`], { 'data-result': sent ? 'sent' : 'failed' }));
+          out.append(li([`${T.sleeveName(i)}: `, ...symbolParts(a.mint), sent ? ' sent (confirmed).' : ' not sent: it still holds tokens (frozen by its issuer, or the endpoint failed). Try again later.'], { 'data-result': sent ? 'sent' : 'failed', 'data-account': a.address }));
         }
         const [sleeveAcc] = await N.getAccounts(rpc, [owner]);
         if (i === 0 || (sleeveAcc && sleeveAcc.lamports > 0n)) {
           await N.submit(rpc, fee, [I.sweepSol({ programId: PROGRAM_ID, vault: s.address, sleeveIndex: i, destination: dest })]).catch(() => null);
           const [after] = await N.getAccounts(rpc, [owner]).catch(() => [undefined]);
           const sent = after === null || (after && after.lamports === 0n) || (i === 0 && !(sleeveAcc && sleeveAcc.lamports > 0n));
-          out.append(li([`${T.sleeveName(i)}: loose SOL: ${sent ? 'sent (confirmed)' : 'not confirmed'}`], { 'data-result': sent ? 'sent' : 'failed' }));
+          out.append(li([`${T.sleeveName(i)}: loose SOL ${sent ? 'sent (confirmed).' : 'not sent yet. Try again later.'}`], { 'data-result': sent ? 'sent' : 'failed' }));
         }
       }
     } catch (e) {
@@ -465,7 +473,7 @@ function endpointBox(url, from) {
 /** Puts the endpoint box under the Details of whatever screen is showing. */
 function placeEndpoint(box) {
   if (!$('action').hidden) return $('details').append(box);
-  if (!$('overview').hidden) return $('overview').append(el('details', { id: 'ov-details' }, el('summary', {}, 'Details'), box));
+  if (!$('overview').hidden) return $('overview').append(el('details', { id: 'ov-details' }, el('summary', {}, 'Details'), box, aboutRow()));
   $('error-endpoint').replaceChildren(box);
   $('error-details').hidden = false;
 }

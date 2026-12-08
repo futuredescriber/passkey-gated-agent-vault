@@ -90,6 +90,49 @@ h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
 }
 #open-note { margin: -.75rem 0 1rem; }
 
+/* ---------------------------------------------------------------- the address row and "How you're protected" */
+.address-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: .5rem;
+  margin: -12px 0 1rem;
+  font-size: .875rem;
+  color: var(--muted);
+}
+.address-row strong { color: var(--fg); font-weight: 600; }
+.address-row .icon { width: 18px; height: 18px; flex: none; color: var(--ok); }
+.address-row .warn-icon, .address-row.mismatch .ok-icon { display: none; }
+.address-row.mismatch .warn-icon { display: block; color: var(--danger); }
+.address-row.mismatch { color: var(--danger); font-weight: 600; }
+#address-text { flex: 1 1 12rem; padding: 2px 0; }
+/* The link sits under the address, in line with its text; its 44 px target overlaps the margins. */
+.address-row button.linkish { margin: -10px 0 -10px 26px; }
+button.linkish {
+  display: inline-flex;
+  width: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.protect { padding-left: 1.25rem; margin: 0 0 1rem; }
+.protect li { margin: .75rem 0; line-height: 1.45; }
+.protect li::marker { color: var(--accent); font-weight: 700; }
+
+/* ---------------------------------------------------------------- the short welcome on step 1 */
+#open-intro h2 { font-size: 1.6rem; line-height: 1.25; letter-spacing: -.02em; margin: 0 0 1rem; }
+.intro { list-style: none; margin: 0 0 1.5rem; padding: 0 0 1.25rem; border-bottom: 1px solid var(--edge); }
+.intro li { display: flex; gap: .75rem; align-items: flex-start; margin: .75rem 0; line-height: 1.4; }
+.intro .icon { width: 22px; height: 22px; flex: none; margin-top: 1px; color: var(--accent); }
+body:is([data-state="open-passkey"], [data-state="open-creating"]) #open-step { font-size: 1.15rem; margin-bottom: 1.25rem; }
+
 /* ---------------------------------------------------------------- step indicator (setup): five segments, "3 of 5" */
 .progress { display: flex; align-items: center; gap: .75rem; margin: 0 0 1.25rem; font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dial { display: flex; gap: 4px; flex: 1; max-width: 9rem; }
@@ -129,8 +172,17 @@ button, .button {
   background: var(--fg);
   border-color: var(--fg);
 }
+/* A quiet secondary way out (Restore a refund key, Back). */
+button.quiet, a.button.quiet {
+  min-height: 48px;
+  font-size: 1rem;
+  color: var(--fg);
+  background: var(--box);
+  border-color: transparent;
+}
 button:active:enabled, .button:active { transform: translateY(1px); }
-button:disabled { color: var(--muted); background: var(--box); border-color: var(--edge); cursor: not-allowed; }
+button:disabled,
+:is(#open-go, #go, #manual-go, #enrol-go, #wo-review-btn, #wo-sign, #endpoint-go, #sweep):disabled { color: var(--muted); background: var(--box); border-color: var(--edge); cursor: not-allowed; }
 button:focus-visible, .button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
@@ -345,6 +397,11 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
 .result[data-result="ok"] { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
 .result[data-result="stop"] { border: 6px double var(--danger); color: var(--danger); background: var(--danger-bg); }
 #sweep-results { padding-left: 1.1rem; font-size: .92rem; }
+.sweep { margin-top: 1rem; padding-top: .25rem; border-top: 1px solid var(--edge); }
+.sweep .next { font-size: 1.1rem; font-weight: 650; }
+#outcome { padding-bottom: .75rem; border-bottom: 1px solid var(--edge); }
 
-/* ---------------------------------------------------------------- the page's address and version */
-#where { margin: 2rem 4px 0; font-size: .78rem; line-height: 1.5; color: var(--muted); }
+/* ---------------------------------------------------------------- the page's address and version: the last row of Details */
+.about { margin-top: 1.25rem; padding-top: .25rem; border-top: 1px solid var(--edge); }
+.about h2 { font-size: .95rem; margin: .75rem 0 .25rem; }
+.where { margin: 0; line-height: 1.5; }

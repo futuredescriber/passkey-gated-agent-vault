@@ -14,6 +14,7 @@
 <body data-state="loading">
 <main>
 <h1 class="brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2v5M2 12h3M19 12h3M12 19v3" stroke="currentColor" stroke-width="2"/></svg><span>agent vault</span> <span class="page">setup</span></h1>
+<div id="address-row" class="address-row" hidden><svg class="icon ok-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg><svg class="icon warn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l9.5 16.5h-19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="address-text"></span><button id="protect-open" class="linkish" type="button">How you're protected</button></div>
 <noscript><p>This page needs JavaScript.</p></noscript>
 <p id="loading" role="status"></p>
 
@@ -27,9 +28,18 @@
   <p>This page creates passkeys, signs wallet-opening proofs, and checks a vault once it is open (your kit has the link). Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
   <p><a class="button" href="#do=enrol">Create a passkey on this page</a></p>
   <p><a class="button" href="#do=wallet-open">Sign a wallet-opening proof</a></p>
+  <button id="restore-open" class="quiet" type="button">Restore a refund key</button>
 </section>
 
 <section id="open" hidden>
+  <div id="open-intro" hidden>
+    <h2>Set up your agent vault</h2>
+    <ul class="intro">
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>About a minute. You'll need Phantom and your phone's passkey (Face ID).</span></li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Your agent can only trade what you approve.</span></li>
+      <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 14l-4-4 4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 10h9a5 5 0 010 10h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Apart from those trades and the agent's small starting fee, money can only go back to the Phantom wallet you pay from.</span></li>
+    </ul>
+  </div>
   <div id="open-progress" class="progress" hidden><span class="dial" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span><span id="open-progress-text"></span></div>
   <p id="open-step"></p>
   <div class="wait" aria-hidden="true"><span class="spin"></span></div>
@@ -53,6 +63,7 @@
       <button id="open-rpc-go" type="submit">Use this endpoint</button>
     </form>
     <button id="open-cancel" type="button">Start over</button>
+    <div class="about"><h2>About this page</h2><p class="where small"></p></div>
   </details>
 </section>
 
@@ -118,17 +129,26 @@
 </section>
 
 <section id="check" hidden></section>
-<details id="restore">
-  <summary>Restore refund key</summary>
-  <p>If this browser lost a vault's refund key, paste a copy here. It is taken only if a vault of this page's program records it as its refund key, and it stays in this browser. A different key already kept for that vault is not replaced.</p>
+<section id="restore" hidden>
+  <h2>Restore a refund key</h2>
+  <p>If this browser lost a vault's refund key, paste your copy. It is kept only if a vault of this page's program records it as its refund key, and it stays in this browser. A different key already kept for that vault is not replaced.</p>
   <label for="restore-rpc">Network endpoint (https), only if this page has none or you want another</label>
   <input id="restore-rpc" autocomplete="off" autocapitalize="none" spellcheck="false">
   <label for="restore-key">Refund key (64 bytes, base58)</label>
   <input id="restore-key" autocomplete="off" autocapitalize="none" spellcheck="false">
   <button id="restore-go" type="button">Restore refund key</button>
   <p id="restore-msg" role="status"></p>
-</details>
-<p id="where" class="small"></p>
+  <button id="restore-back" class="quiet" type="button">Back</button>
+</section>
+<section id="protect" hidden>
+  <h2>How you're protected</h2>
+  <ol class="protect">
+    <li>Your passkey only works on this exact address. Your phone won't offer it on any other site, and your vault refuses approvals from any other page address.</li>
+    <li>Your agent checks this page's files before it sends you the setup link.</li>
+    <li>Your one check: the address bar should show <strong class="host"></strong>, the same address your agent sent in the chat. A fake page can copy the address row, but it can't use your passkey.</li>
+  </ol>
+  <button id="protect-back" class="quiet" type="button">Back</button>
+</section>
 </main>
 </body>
 </html>

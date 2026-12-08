@@ -56,9 +56,39 @@ export function stop(message, state = 'error', said = null) {
   setState(state);
 }
 
+/** The page's address, version and program, as the last row of each screen's Details (for comparing with the docs; a copy of the page can print anything here). */
+export const whereText = () => `This page: ${location.origin}, version ${VERSION}. Vault program: ${PROGRAM_ID}.`;
 export function showWhere() {
-  $('where').textContent = `This page: ${location.origin}, version ${VERSION}. Vault program: ${PROGRAM_ID}.`;
+  for (const p of document.querySelectorAll('.where')) p.textContent = whereText();
 }
+/**
+ * The small address row at the top of a card, and its "How you're protected"
+ * screen. With a vault read from Solana (`v`), it says whether one of the
+ * vault's passkeys was made on this page address; without one (setup), it
+ * only names the address. A copy of the page can print any row: it is a
+ * pointer to the address bar, never a check by itself.
+ */
+export function showAddress(card, v = null) {
+  const row = $('address-row');
+  const match = !v || v.passkeys.some((k) => k.origin === location.origin);
+  row.classList.toggle('mismatch', !match);
+  $('address-text').replaceChildren(...(!match ? ["This vault's passkey was made on a different page address."]
+    : [el('strong', {}, location.host), v ? ' matches your vault' : ', the address your agent sent']));
+  card.prepend(row);
+  row.hidden = false;
+  $('protect-open').onclick = () => {
+    const before = { sections: [...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id), state: document.body.dataset.state };
+    for (const h of document.querySelectorAll('#protect .host')) h.textContent = location.host;
+    show('protect');
+    setState('protect');
+    $('protect-back').onclick = () => {
+      show(...before.sections);
+      setState(before.state);
+    };
+  };
+}
+
+export const aboutRow = () => el('div', { class: 'about' }, el('h2', {}, 'About this page'), el('p', { class: 'where small' }, whereText()));
 
 /** What went wrong in a call to the network endpoint, in words. */
 export const endpointProblem = (e, where = 'The network endpoint') => ({
@@ -159,12 +189,16 @@ export function chooseFeeKey({ stored, pasted, v }) {
  * Sets `wallet.key` (an imported key) once a key is chosen.
  */
 export async function renderFee(box, rpc, wallet, update, v, { stored = null, link = null } = {}, line = null) {
-  const say = (words) => {
+  // No refund key kept on this phone: a quiet way to the setup page's restore screen, next to the sentence.
+  document.getElementById('restore-link')?.remove();
+  const restoreLink = () => el('a', { id: 'restore-link', class: 'button quiet', href: `${location.origin}/setup/#do=restore` }, 'Restore a refund key');
+  const say = (words, restore = false) => {
     if (line) {
       line.hidden = !words;
       line.textContent = words ?? '';
+      if (restore) line.after(restoreLink());
     }
-    return words && !line ? [el('p', { id: 'fee-line' }, words)] : [];
+    return words && !line ? [el('p', { id: 'fee-line' }, words), ...(restore ? [restoreLink()] : [])] : [];
   };
   // A refund key in the link is refused whatever this phone keeps.
   if (link) chooseFeeKey({ stored: null, pasted: link, v });
@@ -182,6 +216,7 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
   async function showKey(from, extra = grants) {
     const [acc] = await N.getAccounts(rpc, [wallet.key.address]);
     const sol = acc ? `${Number(acc.lamports) / 1e9}`.slice(0, 12) : '0';
+    document.getElementById('restore-link')?.remove();
     box.replaceChildren(...say(note), el('p', {}, `Fee payer (${from}): `, el('span', { class: 'addr' }, wallet.key.address), `, holding ${sol} SOL (read from Solana). ${extra}`));
     update();
   }
@@ -227,7 +262,7 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
     await showKey('pasted, kept only in this page until you close it');
   });
   box.replaceChildren(
-    ...say(note),
+    ...say(note, note === FEE_LINE.none),
     el('label', { for: 'fee-key' }, 'Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
     ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key here.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),
@@ -257,7 +292,8 @@ const VALIDITY_SECS = 600;
  *                                 (`signed` is the passkey's { signature, message })
  *   kind(state)                   the message kind (default: describe(...).kind)
  *   build(state, approval, fee)   -> { pre, ix }
- *   after(rpc, state, fee)        what happened, in words
+ *   after(rpc, state, fee)        what happened, in words (under Details)
+ *   done(state)                   optional: the one short sentence on the card once it happened (default "Done.")
  *   choose(state, rerender, update), ready(state)   optional
  */
 export async function runAction({ rpc, fee }, spec) {
@@ -371,6 +407,7 @@ export async function runAction({ rpc, fee }, spec) {
   state = await spec.load();
   if (fee.link) chooseFeeKey({ stored: null, pasted: fee.link, v: state.v });
   show('action', ...(spec.alsoShow ?? []));
+  showAddress($('action'), state.v);
   if (spec.choose) spec.choose(state, render, update);
   render();
   await renderFee($('fee'), rpc, wallet, update, state.v, fee, $('fee-line'));
@@ -452,6 +489,13 @@ export async function runAction({ rpc, fee }, spec) {
    * changed as this action changes it), not done (it can no longer happen),
    * or unknown. The endpoint's own report is shown only in the labelled box.
    */
+  /** The result: one short sentence on the card, every word of it under Details. */
+  function outcome(short, full) {
+    status(short);
+    $('outcome').hidden = false;
+    $('outcome').textContent = full;
+  }
+
   async function settle(r, p, before, where) {
     const reported = r.reported === 'confirmed' ? 'reports that Solana accepted it' : r.reported === 'error' ? `reports that ${N.explainError(r.err, where)}` : 'gave no clear answer';
     const box = r.said ? [outsideBox('The network endpoint said', r.said)] : [];
@@ -472,21 +516,21 @@ export async function runAction({ rpc, fee }, spec) {
     if (landed) {
       $('after').replaceChildren();
       const words = await spec.after(rpc, after, wallet.key, before);
-      status(`Done — confirmed on Solana (read through the network endpoint): ${words}`);
+      outcome(spec.done?.(after) ?? 'Done.', `Done — confirmed on Solana (read through the network endpoint): ${words}`);
       $('after').prepend(...box);
       return setState('done');
     }
     if (after && after.v.actionCounter !== p.counter) {
-      status(`Not done — confirmed on Solana: the vault's action number moved on without this action, so this signature can no longer be used. The network endpoint ${reported}. Open the link again if you still want this.`);
+      outcome('Not done: this signature can no longer be used. Open the link again if you still want this.', `Not done — confirmed on Solana: the vault's action number moved on without this action, so this signature can no longer be used. The network endpoint ${reported}. Open the link again if you still want this.`);
       $('after').replaceChildren(...box);
       return setState('not-done');
     }
     if (after && after.now > p.expiresAt) {
-      status(`Not done — confirmed on Solana that nothing changed: this signature expired at ${utcTime(p.expiresAt, after.now)} unused. The network endpoint ${reported}. Open the link again if you still want this.`);
+      outcome('Not done: the signature expired unused. Open the link again if you still want this.', `Not done — confirmed on Solana that nothing changed: this signature expired at ${utcTime(p.expiresAt, after.now)} unused. The network endpoint ${reported}. Open the link again if you still want this.`);
       $('after').replaceChildren(...box);
       return setState('not-done');
     }
-    status(`Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt, before.now)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
+    outcome(`Not confirmed yet. Do not sign again before ${utcTime(p.expiresAt, before.now)}; then tap "Check again".`, `Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt, before.now)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
     const check = el('button', { id: 'check-again', type: 'button' }, 'Check again');
     check.addEventListener('click', () => {
       check.disabled = true;

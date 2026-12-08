@@ -190,6 +190,25 @@ function showWalletOpen(link) {
 
 // ---------------------------------------------------------------- start
 
+/**
+ * The restore screen: from the start screen's button (Back returns there), or
+ * from the approval page's link `#do=restore` (Back returns to the page before).
+ */
+function showRestore(fromHere) {
+  const before = fromHere ? { sections: [...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id), state: document.body.dataset.state } : null;
+  show('restore');
+  setState('restore');
+  $('restore-back').onclick = () => {
+    $('restore-msg').textContent = '';
+    if (before) {
+      show(...before.sections);
+      return setState(before.state);
+    }
+    if (history.length > 1) return history.back();
+    location.hash = '';
+  };
+}
+
 /** A link without an endpoint: the owner types one, and the page reloads with it. */
 function askEndpoint() {
   $('endpoint-form').addEventListener('submit', (e) => {
@@ -231,8 +250,10 @@ async function main() {
   }
   if (link.action === 'start') {
     show('start');
+    $('restore-open').onclick = () => showRestore(true);
     return setState('ready');
   }
+  if (link.action === 'restore') return showRestore(false);
   if (link.action === 'enrol') return showEnrol();
   if (link.action === 'wallet-open') return showWalletOpen(link);
   const opened = readLinkSetup(link); // before anything is sent anywhere

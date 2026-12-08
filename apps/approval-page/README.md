@@ -40,7 +40,7 @@ authenticator against a local validator. See [REAL_DEVICE_CHECKLIST.md](REAL_DEV
   `packages/vault-client/src`).
 - `setup/`: `index.html`, `setup.js` (start, enrolment, `#do=wallet-open`,
   and refusing older links), `open.js` (the phone flow, `#do=open`, and the
-  `Restore refund key` box), `phantom.js` (Phantom's encrypted deeplinks),
+  `Restore a refund key` screen), `phantom.js` (Phantom's encrypted deeplinks),
 `extension.js` (a Wallet Standard browser extension: discovery, connect, sign),
   `flow-store.js` and `refund-store.js` (what the phone flow keeps in the
   browser), `vendor/` (tweetnacl 1.0.3, pinned by SHA-256 in `VENDOR.json`,
@@ -87,6 +87,20 @@ the sentence) turns. System fonts only, light and dark from the phone's
 setting, no images. Every page uses the same `style.css`, including the
 kit's own screens (`#do=enrol`, `#do=wallet-open`, the fee-key box), which the
 phone flow never links to.
+
+- Step 1 of the phone flow starts with a short welcome (three lines) above the
+  step's sentence and button; it adds no tap.
+- A small row at the top of the card names this page's host. On the approval
+  page and the overview it says whether one of the vault's passkeys (read from
+  Solana) was made on this page address, or warns that it was not; on the
+  setup page it only names the address. Its `How you're protected` screen
+  says what the passkey and the agent check, and that the address bar is the
+  owner's one check: a copy of the page can print the same row.
+- A result is one short sentence on the card; every word of it (`Done —
+  confirmed on Solana …`, `Not done — …`, `Unknown — …`) is under `Details`.
+- `Restore a refund key` is its own screen with `Back`: from the setup start
+  screen, and from the approval page when this phone keeps no refund key for
+  the vault (`setup/#do=restore`). It is not offered during or after setup.
 
 Phone-size screenshots of every owner screen, light and dark (375 by 812,
 scale 3), on a local validator; not a test of behaviour, and skipped without
@@ -174,8 +188,9 @@ characters because the repository's leak gate flags long runs that look like
 Solana addresses. After changing a shipped file, run
 `node scripts/page.mjs copy` (if a shared file, client, or kit file changed),
 `node scripts/page.mjs hashes`, and `node scripts/page.mjs check`; the unit
-tests fail while either is out of date. Every screen shows the page's version
-next to its address.
+tests fail while either is out of date. The page's address, version and program
+are the last row (`About this page`) of each screen's `Details`, for comparing
+with these files; a copy of the page could print anything there.
 
 ## Links
 
@@ -213,6 +228,7 @@ Setup page (`<origin>/setup/#…`):
 | `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required: the phone flow (below). No endpoint and no caps |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
+| `restore` | none: the `Restore a refund key` screen (the approval page links here when this phone keeps no refund key) |
 | `check` | `setup` (setup bytes, base64url) and `openSig` (finalized `wallet_open` signature), `rpc` and `fee` optional: independently verifies the finalized vault account and tag-29 opening transaction on Solana, with no passkey. Sends nothing and does not use `fee`, but passes it on in its links |
 
 `setup` and `confirm` were links for older vault versions and are refused.
@@ -235,8 +251,8 @@ exit, or lock down when the desk is gone.
 **Never give a vault's refund key to a page as a fee key.** If it is pasted or
 is in a link of the approval page, the page refuses it before signing or
 sending anything. Only the setup page's phone flow gives the pages the key:
-it makes the key and keeps it in the browser, and its `Restore refund key` box
-takes a saved copy back. The only
+it makes the key and keeps it in the browser, and its `Restore a refund key`
+screen takes a saved copy back. The only
 wallet any page talks to is the one that pays in the phone flow: the Phantom
 app through its deeplinks, or a Wallet Standard browser extension, asked only
 to connect and to sign. No page reads an injected provider (`window.solana`,
@@ -396,7 +412,7 @@ the wallet signs), show a false status on `#do=check`, or ask for the refund
 key. In the phone flow it builds the transaction Phantom signs and holds the
 refund key, so a dishonest setup page could open a vault with other settings
 than it shows, or keep a copy of the refund key; the program still pays only
-the source wallet. Give a refund key only to the `Restore refund key` box of the
+the source wallet. Give a refund key only to the `Restore a refund key` screen of the
 release's own page address.
 
 A network endpoint that lies can make an honest page show unsigned values

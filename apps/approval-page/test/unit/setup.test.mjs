@@ -17,7 +17,8 @@ const OLDER = 'This link is for an older kind of vault. This page cannot use it.
 test('links: enrol, check and wallet-open; old setup and confirm links stop before the passkey', () => {
   assert.equal(T.parseLink('', '#do=enrol', S.ACTIONS, S.OLDER_ACTIONS).action, 'enrol');
   assert.equal(T.parseLink('', '#do=wallet-open', S.ACTIONS, S.OLDER_ACTIONS).action, 'wallet-open');
-  assert.deepEqual(Object.keys(S.ACTIONS).sort(), ['check', 'enrol', 'wallet-open']);
+  assert.deepEqual(Object.keys(S.ACTIONS).sort(), ['check', 'enrol', 'restore', 'wallet-open']);
+  assert.equal(T.parseLink('', '#do=restore', S.ACTIONS, S.OLDER_ACTIONS).action, 'restore');
   for (const h of ['#do=setup&rpc=http%3A%2F%2F127.0.0.1%3A1&cfg=AAAA&more=AAAA', '#do=setup', '#do=confirm&setup=AAAA&depositSig=1&openSig=1', '#do=confirm']) {
     assert.throws(() => T.parseLink('', h, S.ACTIONS, S.OLDER_ACTIONS), (e) => e instanceof T.LinkError && e.message === OLDER, h);
   }

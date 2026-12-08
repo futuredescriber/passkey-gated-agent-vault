@@ -125,7 +125,7 @@ export function describeExit(kind, payload) {
     return action(
       M.exit, 'EXIT: PERMANENT', 'EXIT',
       [`Start an exit: stop this vault for good and let anyone send everything it holds to wallet ${to}.`],
-      ['Exit is permanent: the vault can never trade again. You would create a new vault. If an exit were already in effect, the program would refuse this.'],
+      ['Exit is permanent: the vault can never trade again.'],
     );
   }
   // Kept on purpose: the program still takes message kind 10, though the pages refuse an exiting vault as closed.
@@ -153,6 +153,6 @@ export function describeLockDown(payload) {
   return action(
     M.lockDown, 'LOCK DOWN: PERMANENT', 'LOCK',
     ['Lock down this vault: cancel the pending proposal, and refuse new ones.'],
-    ['Lock down is permanent: only withdraw and exit keep working. To trade again you would exit and create a new vault.'],
+    ['Lock down is permanent: only withdraw and exit keep working.'],
   );
 }

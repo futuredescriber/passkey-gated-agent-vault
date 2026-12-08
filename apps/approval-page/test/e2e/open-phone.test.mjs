@@ -92,8 +92,13 @@ test('opens a vault in five steps', async () => {
   assert.equal(await go(page, link.url), 'open-passkey', await textOf(page, 'main'));
   assert.deepEqual(await step(page), { text: `Open a vault for agent ${short(link.agent)} with 0.1 SOL`, button: 'Create passkey' });
   assert.equal(await textOf(page, '#open-progress'), '1 of 5');
+  assert.equal(await textOf(page, '#open-intro h2'), 'Set up your agent vault');
+  assert.equal(await page.locator('#open-intro li').count(), 3);
+  assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address your agent sent`);
+  assert.equal(await page.locator('#restore-open').isVisible(), false, 'no restore button in the flow');
   assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
   assert.equal(await textOf(page, '#open-progress'), '2 of 5');
+  assert.equal(await page.locator('#open-intro').isHidden(), true, 'the welcome is on step 1 only');
   assert.equal(await noRequestBeforePrompt(page), 1, 'the passkey is made straight after the tap');
   assert.deepEqual(await step(page), { text: 'Passkey ready. Now connect the wallet that pays.', button: 'Connect Phantom' });
   assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
@@ -153,7 +158,7 @@ test('already open: the same link again says so and offers nothing to sign', asy
   const { page, link } = opened;
   assert.equal(await go(page, link.url), 'open-already');
   assert.equal(await textOf(page, '#open-step'), 'This vault is already open.');
-  assert.equal(await page.locator('#open button:visible, #open a.button:visible').count(), 0);
+  assert.equal(await page.locator('#open button:visible:not(#protect-open), #open a.button:visible').count(), 0);
 });
 
 test('restore refund key: only the key this vault records is taken', async () => {
@@ -161,7 +166,14 @@ test('restore refund key: only the key this vault records is taken', async () =>
   const { page, vault, refundSecret } = opened;
   await page.evaluate(() => localStorage.clear());
   assert.equal(await go(page, `${ORIGIN_A}/setup/`), 'ready');
-  await page.click('#restore summary');
+  // A quiet button on the start screen opens the restore screen; Back returns.
+  await page.click('#restore-open');
+  assert.equal(await page.evaluate(() => document.body.dataset.state), 'restore');
+  assert.equal(await page.locator('#start').isHidden(), true);
+  await page.click('#restore-back');
+  assert.equal(await page.locator('#start').isVisible(), true);
+  assert.equal(await page.locator('#restore').isHidden(), true);
+  await page.click('#restore-open');
   await page.fill('#restore-key', V.base58Encode(newWallet().secret));
   await page.click('#restore-go');
   await page.waitForFunction(() => document.getElementById('restore-msg').textContent !== '');
@@ -189,15 +201,14 @@ test('restore refund key: a key already kept is never replaced, and a link never
   const { page, vault, refundSecret, checkHash } = opened;
   const other = newWallet().secret;
   await page.evaluate(() => localStorage.clear());
-  assert.equal(await go(page, `${ORIGIN_A}/setup/`), 'ready');
-  await page.click('#restore summary');
+  assert.equal(await go(page, `${ORIGIN_A}/setup/#do=restore`), 'restore', 'the approval page links straight to the restore screen');
   assert.equal(await restore(page, refundSecret), 'Refund key restored.');
   assert.equal(await restore(page, refundSecret), 'This refund key is already kept in this browser.');
   // A different key is already kept for the vault (say, an older copy): the real one does not replace it.
   await page.evaluate(([k, v]) => localStorage.setItem(k, v), [`agent-vault:refund:${vault}`, V.base58Encode(other)]);
   assert.equal(await restore(page, refundSecret), 'A different refund key is already kept for this vault in this browser, so it was not replaced.');
   assert.equal(await refundOf(page, vault), V.base58Encode(other));
-  // A link's endpoint (here a check link's) is never the one the box reads through.
+  // A link's endpoint (here a check link's) is never the one the restore screen reads through: it is not offered there.
   const methods = [];
   tamper.call = (method, params, forward) => {
     methods.push(method);
@@ -210,8 +221,9 @@ test('restore refund key: a key already kept is never replaced, and a link never
     await page.goto(`${ORIGIN_A}/setup/#${q}`);
     await page.waitForFunction(() => document.body.dataset.state && document.body.dataset.state !== 'loading');
     methods.length = 0;
-    await page.evaluate(() => { document.getElementById('restore').open = true; });
-    await restore(page, refundSecret);
+    // The restore screen is not offered on a link's screen at all.
+    assert.equal(await page.locator('#restore-open').isVisible(), false);
+    assert.equal(await page.locator('#restore').isHidden(), true);
     assert.ok(!methods.includes('getProgramAccounts'), methods.join(','));
   } finally {
     tamper.call = null;
@@ -221,7 +233,7 @@ test('restore refund key: a key already kept is never replaced, and a link never
   try {
     await page.evaluate(() => localStorage.clear());
     assert.equal(await go(page, `${ORIGIN_A}/setup/`), 'ready');
-    await page.click('#restore summary');
+    await page.click('#restore-open');
     assert.equal(await restore(page, refundSecret), 'This page has no network endpoint. Type one in the box above.');
     assert.equal(await restore(page, refundSecret, RPC), 'Refund key restored.');
     assert.equal(await refundOf(page, vault), V.base58Encode(refundSecret));

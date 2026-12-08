@@ -219,16 +219,16 @@ export function networkParts(network) {
 }
 
 /** Everything an opened vault pays goes to its funding wallet, even if that is not the owner's. */
-export const NOT_YOURS = 'If that is not your funding wallet, stop. Take nothing out, and do not send more: everything the vault pays goes to that wallet.';
+export const NOT_YOURS = 'If that is not your funding wallet, stop: take nothing out and send nothing more, since everything the vault pays goes there.';
 
-export const SOURCE_LIMITS = 'This wallet is the only place the vault can send money, apart from trades you approve. This can never change. If you lose access to this wallet, you can lose the money. Approved trades can also lose money.';
+export const SOURCE_LIMITS = 'This wallet is the only place the vault can pay, apart from trades you approve, and that never changes. If you lose access to it, you can lose the money. Approved trades can also lose money.';
 
 /** What the owner does next, once an opened vault is on. */
 export const SEE_REFUND_KEY = 'To see your refund key, run "agent-vault refund-key" on your computer. Keep the key off the agent\'s computer, and never paste it on any page. If the source wallet is not yours, never use the key.';
 
 /** For an opened vault that its passkey, refund key or source wallet has closed. */
 export const vaultClosed = (wallet) =>
-  `This vault is closed for good. Everything left in it can go only to its source wallet: ${wallet}. ${NOT_YOURS} Anyone can run the steps that move what is left, and they can pay only that address. If it is your wallet, your command for that is "agent-vault close", which needs the refund key.`;
+  `This vault is closed for good. What is left can go only to its source wallet, ${wallet}. ${NOT_YOURS} Anyone can run the steps that move it, and they can pay only that address; so can "agent-vault close", which needs the refund key.`;
 
 export const REFUND_KEY = 'It can close this vault at once and send everything to the source wallet. It can do nothing else.';
 

@@ -24,7 +24,7 @@ import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, re
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
 import { DEFAULTS, forbiddenCreators, readSetup, signingAddress, sol } from './kit/setup-rules.js';
 import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
-import { $, Stop, checkNetwork, endpointProblem, fail, li, setState, show, stop } from './ui.js';
+import { $, Stop, checkNetwork, endpointProblem, fail, li, setState, show, showAddress, stop } from './ui.js';
 
 const store = localStorage;
 const C = T.OPEN;
@@ -100,6 +100,7 @@ function progress(state) {
   $('open-progress').hidden = !n;
   $('open-progress').dataset.step = String(n ?? 0);
   $('open-progress-text').textContent = n ? `${n} of 5` : '';
+  $('open-intro').hidden = n !== 1; // the short welcome, on step 1 only
 }
 
 const readJson = (s) => {
@@ -114,6 +115,7 @@ const readJson = (s) => {
 
 async function run(flowId, flow, reply) {
   show('open');
+  showAddress($('open'));
   $('open-note').textContent = reply ? C.otherTab : '';
   const save = () => saveFlow(store, flowId, flow);
   const msg = (t = '') => {
@@ -581,6 +583,7 @@ function details(flow, s, { save, flowId }) {
 /** The vault is open: one sentence, nothing to sign; Details has the vault, a check link and the refund key. */
 function showOpened(record, { already }) {
   show('open');
+  showAddress($('open'));
   if (already) $('open-note').textContent = '';
   const key = loadRefundKey(store, record.vault);
   $('open-step').textContent = already ? C.already : key ? C.done : C.doneNoKey;
@@ -606,7 +609,8 @@ function showOpened(record, { already }) {
 // ---------------------------------------------------------------- restoring the refund key
 
 /**
- * The `Restore refund key` box, on every load of the setup page: it takes a
+ * The `Restore a refund key` screen (wired on every load of the setup page,
+ * shown from the start screen or `#do=restore`, setup.js): it takes a
  * key only if a vault of this page's program records its address as the
  * refund key, and keeps it for that vault unless a different key is already
  * kept there. It reads through the endpoint the owner types in the box, or

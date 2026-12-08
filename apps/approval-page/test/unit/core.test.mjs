@@ -208,7 +208,7 @@ test('lock down: permanent, said in one sentence', () => {
   const l = C.describeLockDown(new Uint8Array(0));
   assert.equal(l.banner, 'LOCK DOWN: PERMANENT');
   assert.equal(T.text(l.sentence), 'Lock down this vault: cancel the pending proposal, and refuse new ones.');
-  assert.equal(T.text(l.consequence), 'Lock down is permanent: only withdraw and exit keep working. To trade again you would exit and create a new vault.');
+  assert.equal(T.text(l.consequence), 'Lock down is permanent: only withdraw and exit keep working.');
   assert.equal(l.confirmWord, 'LOCK');
 });
 

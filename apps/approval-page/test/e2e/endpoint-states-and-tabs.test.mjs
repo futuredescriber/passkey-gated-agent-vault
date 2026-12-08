@@ -172,7 +172,9 @@ test('sendTransaction lies: endpoint text in the page\'s voice via TooLarge; "re
   await p.click('#go');
   // the endpoint's words never reach the page's own lines; nothing invites a second signature.
   assert.equal(await waitState(p, ['retry', 'unknown', 'not-done', 'done', 'failed', 'error']), 'unknown');
-  const st1 = await textOf(p, '#status');
+  assert.match(await textOf(p, '#status'), /^Not confirmed yet\. Do not sign again before .*; then tap "Check again"\.$/);
+  assert.doesNotMatch(await textOf(p, '#status'), /SECURITY|evil|Tap again|\u202e/);
+  const st1 = await p.locator('#outcome').textContent(); // every word of the result, under Details (folded)
   assert.match(st1, /^Unknown — could not confirm\. The network endpoint reports that an error this page does not recognise, but Solana does not show this action yet\./);
   assert.doesNotMatch(st1, /SECURITY|evil|Tap again|\u202e/);
   assert.match(await textOf(p, '#after'), /The network endpoint said .*SECURITY NOTICE.*\\u\{202e\}/s);
@@ -198,7 +200,8 @@ test('sendTransaction lies: endpoint text in the page\'s voice via TooLarge; "re
   await p.click('#go');
   // the endpoint landed it and said "refused"; the page reads Solana and says done.
   assert.equal(await waitState(p, ['retry', 'unknown', 'not-done', 'done', 'failed', 'error']), 'done');
-  assert.match(await textOf(p, '#status'), /^Done — confirmed on Solana \(read through the network endpoint\): proposal number \d+ is approved\./);
+  assert.match(await textOf(p, '#status'), /^Approved\. Your agent has .* to carry it out\.$/);
+  assert.match(await p.locator('#outcome').textContent(), /^Done — confirmed on Solana \(read through the network endpoint\): proposal number \d+ is approved\./);
   assert.match(await textOf(p, '#after'), /The network endpoint said .*Transaction simulation failed/s);
   assert.equal(env.vault(V2.vault).proposal.state, V.PROPOSAL_STATE.approved);
   await shots(p, 'A10-endpoint-says-refused-but-landed');

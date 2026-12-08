@@ -13,6 +13,7 @@
 <body data-state="loading">
 <main>
 <h1 class="brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2v5M2 12h3M19 12h3M12 19v3" stroke="currentColor" stroke-width="2"/></svg><span>agent vault</span> <span class="page">approval</span></h1>
+<div id="address-row" class="address-row" hidden><svg class="icon ok-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg><svg class="icon warn-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l9.5 16.5h-19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v4.5M12 17.2v.3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span id="address-text"></span><button id="protect-open" class="linkish" type="button">How you're protected</button></div>
 <noscript><p>This page needs JavaScript.</p></noscript>
 <p id="loading" role="status"></p>
 
@@ -23,6 +24,7 @@
   <details id="error-details" hidden>
     <summary>Details</summary>
     <div id="error-endpoint"></div>
+    <div class="about"><h2>About this page</h2><p class="where small"></p></div>
   </details>
 </section>
 
@@ -64,6 +66,7 @@
   <div id="after"></div>
   <details id="details">
     <summary>Details</summary>
+    <p id="outcome" hidden></p>
     <p id="full" hidden></p>
     <p id="price" hidden></p>
     <ol id="config" class="config" hidden></ol>
@@ -74,12 +77,21 @@
     <dl id="signed"></dl>
     <h2>Fee</h2>
     <div id="fee"></div>
+    <div class="about"><h2>About this page</h2><p class="where small"></p></div>
   </details>
 </section>
 
 <section id="overview" hidden></section>
 
-<p id="where" class="small"></p>
+<section id="protect" hidden>
+  <h2>How you're protected</h2>
+  <ol class="protect">
+    <li>Your passkey only works on this exact address. Your phone won't offer it on any other site, and your vault refuses approvals from any other page address.</li>
+    <li>Your agent checks this page's files before it sends you the setup link.</li>
+    <li>Your one check: the address bar should show <strong class="host"></strong>, the same address your agent sent in the chat. A fake page can copy the address row, but it can't use your passkey.</li>
+  </ol>
+  <button id="protect-back" class="quiet" type="button">Back</button>
+</section>
 </main>
 </body>
 </html>

@@ -48,7 +48,7 @@ test('the setup page enrols a passkey and signs wallet-opening proofs, and refus
   const page = A.page;
   // The start screen offers enrolment, wallet-opening proofs and the approval page, and nothing to create or activate drafts.
   assert.equal(await open(page, `${ORIGIN_A}/setup/`), 'ready');
-  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['../', '#do=enrol', '#do=wallet-open']);
+  assert.deepEqual(await page.locator('main a:visible, main button:visible').evaluateAll((list) => list.map((x) => x.getAttribute('href') ?? x.id)), ['../', '#do=enrol', '#do=wallet-open', 'restore-open']);
   for (const id of ['draft', 'draft-go', 'deposit', 'identify', 'activation']) assert.equal(await page.locator(`#${id}`).count(), 0, id);
   assert.doesNotMatch(await textOf(page, 'main'), /activate|draft|configuration/i);
   // Older setup and confirm links stop before reading or signing anything.
@@ -97,7 +97,8 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   assert.match(await textOf(page, '#fee'), new RegExp(`Fee payer \\(from the link\\): ${fee.address}, holding [0-9.]+ SOL \\(read from Solana\\)\\. It pays the network fee only; it cannot approve or move anything\\.`));
   await shot(page, 'swap');
   assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
-  assert.match(await textOf(page, '#status'), new RegExp(`${sentNote.source}proposal number ${p.seq} is approved\\.`));
+  assert.equal(await textOf(page, '#status'), 'Approved. Your agent has 2 minutes to carry it out.');
+  assert.match(await page.locator('#outcome').textContent(), new RegExp(`${sentNote.source}proposal number ${p.seq} is approved\\.`));
   const after = env.vault(main.vault);
   assert.equal(after.proposal.state, V.PROPOSAL_STATE.approved);
   assert.equal(after.actionCounter, 2n, 'the confirmation, then this approval');
@@ -140,7 +141,7 @@ test('withdraw: its own banner and consequence, the decimals signed, a typed sec
   assert.equal(await textOf(page, '#banner'), '⚠ WITHDRAW: NOT A TRADE');
   assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 0.005 SOL (5,000,000 base units at 9 decimals) from the treasury (sleeve 0) to wallet ${to}. Token: ${WSOL}.`);
   assert.equal(await textOf(page, '#consequence'), `This sends funds out of the vault at once, to wallet ${to}. Check that this wallet is yours.`);
-  assert.match(await textOf(page, '#warnings'), /If that is not your funding wallet, stop\. Take nothing out/);
+  assert.match(await textOf(page, '#warnings'), /If that is not your funding wallet, stop: take nothing out and send nothing more/);
   assert.match(await textOf(page, '#step2'), /This is not a trade approval\. To continue, type WITHDRAW below\./);
   await shot(page, 'withdraw');
   await page.fill('#confirm', 'WITHDRAWS');
@@ -216,10 +217,20 @@ test('phone: one sentence and one button; the refund key this phone keeps pays t
   // The agent's link: no fee key.
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq })), 'ready');
   assert.equal(await textOf(page, '#sentence'), `Buy token ${T.shortAddress(token)} with 0.001 SOL? You get at least 0.001.`);
-  assert.deepEqual(await page.locator('#action button:visible, #action input:visible, #action textarea:visible').evaluateAll((l) => l.map((x) => x.id)), ['go']);
+  assert.deepEqual(await page.locator('#action button:visible, #action input:visible, #action textarea:visible').evaluateAll((l) => l.map((x) => x.id)), ['protect-open', 'go']);
+  assert.equal(await textOf(page, '#address-text'), `localhost:${PORT_A} matches your vault`);
+  // How you're protected: its own screen, and Back returns to the same approval.
+  await page.click('#protect-open');
+  assert.equal(await page.locator('#protect').isVisible(), true);
+  assert.equal(await page.locator('#action').isHidden(), true);
+  assert.match(await textOf(page, '#protect'), new RegExp(`the address bar should show localhost:${PORT_A},`));
+  await page.click('#protect-back');
+  assert.equal(await page.locator('#action').isVisible(), true);
+  assert.equal(await page.evaluate(() => document.body.dataset.state), 'ready');
   assert.equal(await textOf(page, '#go'), 'Approve with Face ID');
   assert.equal(await page.locator('#details').evaluate((d) => d.open), false, 'Details are folded');
   assert.equal(await page.locator('#fee-line').isHidden(), true);
+  assert.equal(await page.locator('#restore-link').count(), 0, 'no restore link while this phone keeps the refund key');
   assert.equal(await page.locator('#go').isDisabled(), false);
   await openDetails(page);
   assert.match(await textOf(page, '#fee'), new RegExp(`^Fee payer \\(the vault's refund key, kept on this phone\\): ${refund.address}, holding [0-9.]+ SOL`));
@@ -238,6 +249,7 @@ test('phone lost its refund key: the paste box under Details pays; pasting the r
   await keep(page, phone.vault, null);
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: phone.vault, seq: p.seq })), 'ready');
   assert.equal(await textOf(page, '#fee-line'), T.FEE_LINE.none);
+  assert.equal(await page.locator('#restore-link').getAttribute('href'), `${ORIGIN_A}/setup/#do=restore`, 'a quiet way to restore the refund key');
   assert.equal(await page.locator('#go').isDisabled(), true);
   assert.equal(await page.locator('#details #fee-key').count(), 1, 'the paste box is under Details');
   assert.equal(await page.locator('#fee-key').isVisible(), false, 'folded');

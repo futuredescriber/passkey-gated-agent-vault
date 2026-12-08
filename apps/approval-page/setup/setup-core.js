@@ -13,6 +13,8 @@ export const ACTIONS = {
   check: [['setup', 'openSig'], ['rpc', 'fee']],
   // Signs a kind-14 passkey proof for a wallet-opening setup (no wallet connection).
   'wallet-open': [[], ['setup', 'wallet', 'amount']],
+  // The refund-key restore screen (the approval page links here when this phone keeps no refund key).
+  restore: [[], []],
 };
 
 /** Links this page had for older vault versions (draft setup, and receipt-mode confirmation). Refused with text.js `OLDER_VAULT`. */
