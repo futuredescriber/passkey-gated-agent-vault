@@ -253,7 +253,11 @@ test('second step: the typed word does not survive another link, back or forward
   // At phone width the approve button is pinned at the bottom, and a focused field never hides it.
   await p.setViewportSize({ width: 375, height: 812 });
   assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
+  // The content is centred; opening Details does not move its top.
+  const top = () => p.locator('#action').evaluate((a) => a.getBoundingClientRect().top);
+  const closedTop = await top();
   await openDetails(p);
+  assert.ok(Math.abs((await top()) - closedTop) < 1, 'Details opens downward');
   await p.focus('#rpc-own');
   assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
   await p.evaluate(() => document.activeElement.blur());

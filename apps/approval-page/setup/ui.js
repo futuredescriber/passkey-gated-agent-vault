@@ -46,7 +46,31 @@ export const outsideBox = (source, said) =>
   el('div', { class: 'outside' }, el('p', { class: 'small' }, `${source} (not this page's words; shown as plain text, shortened, unusual characters escaped):`), el('pre', {}, clean(said)));
 
 export function show(...ids) {
-  for (const s of document.querySelectorAll('main > section')) s.hidden = !ids.includes(s.id);
+  for (const s of document.querySelectorAll('main > section')) {
+    s.hidden = !ids.includes(s.id);
+    s.style.marginTop = ''; // a new screen is centred again (see holdTopOnDetails)
+  }
+}
+
+/**
+ * Display only. On a phone the screen's content is centred vertically
+ * (style.css: `main` is a flex column there). Opening Details would move it
+ * up by half of what opens, so the tap on a `summary` first fixes the
+ * content's top where it is, and Details grows downward. Once no Details is
+ * open (or show() changes the screen) it is centred again, which is the same
+ * place.
+ */
+export function holdTopOnDetails() {
+  const main = document.querySelector('main');
+  const visible = () => main.querySelectorAll(':scope > section:not([hidden])');
+  main.addEventListener('click', (e) => {
+    if (!e.target.closest('summary') || getComputedStyle(main).display !== 'flex') return;
+    for (const s of visible()) if (!s.style.marginTop) s.style.marginTop = getComputedStyle(s).marginTop;
+  }, true);
+  main.addEventListener('toggle', (e) => {
+    if (e.target.open || main.querySelector(':scope > section:not([hidden]) details[open]')) return;
+    for (const s of visible()) s.style.marginTop = '';
+  }, true);
 }
 
 export function stop(message, state = 'error', said = null) {

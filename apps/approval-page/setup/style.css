@@ -9,7 +9,7 @@
   --edge: #dde2e9;
   --line: #7d8794;
   --box: #f4f6f9;
-  --accent: #8c6a1f;
+  --accent: #85641c;
   --accent-soft: #e6dcc6;
   --danger: #b3261e;
   --danger-bg: #fdf0ef;
@@ -158,7 +158,7 @@ button, .button {
   text-align: center;
   color: var(--fg);
   background: transparent;
-  border: 1.5px solid var(--line);
+  border: 1px solid var(--line);
   border-radius: 14px;
   text-decoration: none;
   cursor: pointer;
@@ -172,13 +172,14 @@ button, .button {
   background: var(--fg);
   border-color: var(--fg);
 }
-/* A quiet secondary button (the setup start screen's restore button, Back). */
+/* A quiet secondary button (the setup start screen's restore button, Back):
+   filled, with the same 1 px outline as the other secondary buttons, so it
+   reads as a button on the bare background of a phone. */
 button.quiet, a.button.quiet {
   min-height: 48px;
   font-size: 1rem;
   color: var(--fg);
   background: var(--box);
-  border-color: transparent;
 }
 button:active:enabled, .button:active { transform: translateY(1px); }
 button:disabled,
@@ -402,28 +403,32 @@ section.sleeve { border-top: 1px solid var(--edge); margin-top: 1rem; }
 .about h2 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .where { margin: 0; line-height: 1.5; }
 
-/* ---------------------------------------------------------------- phones: no card, the one primary button in thumb reach
+/* ---------------------------------------------------------------- phones: no card, centred, the one primary button in thumb reach
    On phone widths the screen's content sits straight on the background (no
-   card), starting in the upper third: the space under the wordmark grows
-   with the screen's height (the small viewport height, so it never moves
-   while the browser's bars come and go), and stays the same on every step
-   and when Details opens. The step's primary button sits in a fixed action
-   area at the bottom (above the home bar), in the same place on every step;
-   the content scrolls above it, never under it. It is never hidden: a field
-   with an on-screen keyboard has its own button inline beside it, and once
-   the keyboard goes the pinned button is there again. Where the owner types
-   the word of a dangerous action, the button stays full width right under
-   that field instead, so the keyboard never covers it. All of this needs
-   :has(); a browser without it keeps the card and every button inline, as
-   on wider screens. */
+   card), centred vertically between the wordmark and the action area; the
+   position may differ from step to step. Opening Details does not move it:
+   holdTopOnDetails() in ui.js fixes its top on the tap, and Details grows
+   downward. The step's primary button sits in a fixed action area at the
+   bottom (above the home bar), in the same place on every step; the content
+   scrolls above it, never under it. It is never hidden: a field with an
+   on-screen keyboard has its own button inline beside it, and once the
+   keyboard goes the pinned button is there again. Where the owner types the
+   word of a dangerous action, the button stays full width right under that
+   field instead, so the keyboard never covers it. All of this needs :has();
+   a browser without it keeps the card and every button inline, as on wider
+   screens. */
 @media (max-width: 599px) {
   @supports selector(:has(*)) {
     main {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      min-height: 100svh;
       padding-left: max(16px, env(safe-area-inset-left));
       padding-right: max(16px, env(safe-area-inset-right));
       padding-bottom: calc(104px + env(safe-area-inset-bottom));
     }
-    h1.brand { padding-bottom: clamp(16px, 9vh, 88px); padding-bottom: clamp(16px, 9svh, 88px); }
+    main > section:not([hidden]) { margin-block: auto; }
     main > section, #check { background: transparent; border: 0; border-radius: 0; padding: 0 4px 8px; }
     main > section > details, #action > details { margin: 1rem 0 0; padding: 0; }
     #open-go, #go, #sweep {

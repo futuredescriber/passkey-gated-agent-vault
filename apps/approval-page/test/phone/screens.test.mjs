@@ -141,7 +141,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
   const holdPasskey = (page) => page.evaluate(() => localStorage.setItem('screens:hold', '1'));
   const releasePasskey = (page) => page.evaluate(() => window.screensRelease?.());
   const cancelPasskey = (page) => page.evaluate(() => localStorage.setItem('screens:cancel', '1'));
-  const openFold = (page, sel) => page.evaluate((s) => { document.querySelector(s).open = true; }, sel);
+  const openFold = (page, sel) => page.click(`${sel} > summary`); // a tap, as the owner opens it
 
   /** The fake Phantom app of open-phone.test.mjs (connect, and sign unchanged). */
   async function fakePhantom(device, wallet) {
@@ -194,6 +194,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await page.click('#protect-back');
     await openFold(page, '#open-details');
     await shot(page, '01b-step1-details');
+    await seqShot(page, 'seq1b-step1-details');
     await page.evaluate(() => { document.getElementById('open-details').open = false; });
     await cancelPasskey(page);
     await page.click('#open-go');

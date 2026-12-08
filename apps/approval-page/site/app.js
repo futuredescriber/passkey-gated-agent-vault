@@ -11,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
-import { $, Stop, aboutRow, el, fail, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showWhere, stop } from './ui.js';
+import { $, Stop, aboutRow, el, fail, holdTopOnDetails, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -523,4 +523,5 @@ async function main() {
   }
 }
 
+holdTopOnDetails();
 main().catch((e) => fail(e));

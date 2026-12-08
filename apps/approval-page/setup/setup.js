@@ -12,7 +12,7 @@ import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
 import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
-import { $, Stop, el, fail, setState, show, showWhere, stop } from './ui.js';
+import { $, Stop, el, fail, holdTopOnDetails, setState, show, showWhere, stop } from './ui.js';
 
 const hex = V.hexEncode;
 
@@ -274,4 +274,5 @@ async function main() {
   }
 }
 
+holdTopOnDetails();
 main().catch((e) => fail(e));

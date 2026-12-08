@@ -102,9 +102,10 @@ phone flow never links to.
 - `Restore a refund key` is its own screen with `Back`, offered only by a
   button on the setup start screen (also at `setup/#do=restore`). No other
   screen offers it; the approval page never links to it.
-- On a phone (under 600 px wide) the content starts in the upper third: the
-  space under the wordmark grows with the screen's height and is the same
-  on every step. The step's main button (`#open-go`, `#go`,
+- On a phone (under 600 px wide) the content is centred vertically between
+  the wordmark and the button, so it may sit at a different height from step
+  to step; opening `Details` does not move it (the tap fixes its top, and
+  `Details` grows downward). The step's main button (`#open-go`, `#go`,
   `#sweep`) is pinned at the bottom, above the home bar, and the content
   scrolls above it; it is never hidden. On a lock-down or exit screen it
   stays full width right under the typed word, so an on-screen keyboard
@@ -124,8 +125,8 @@ SCREENS_DIR=<directory outside the repository> test/e2e/run.sh test/phone/screen
 The `-keyboard` shots focus a field in a 375 by 420 viewport, about what an
 on-screen keyboard leaves; the `seq-` shots are the first screen of steps 1,
 2 and 4 and of an approval, closed and with `Details` open. With
-`SCREENS_CSS=centered` as well, the shots add `test/phone/centered.css`, a
-comparison with the content centred vertically that the pages never ship.
+`SCREENS_CSS=<name>` as well, the shots add `test/phone/<name>.css`, a
+comparison the pages never ship.
 
 ## Serve them locally
 
