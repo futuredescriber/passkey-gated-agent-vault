@@ -211,3 +211,20 @@ Done; results in the spec's "Spike results". Passkey on the tailnet origin: yes.
 - [ ] **Step 3:** Owner on the phone: five steps. Then `agent_vault_find_vault` → `found` with the Phantom wallet; refund key topped up.
 - [ ] **Step 4:** `agent_vault_propose_trade` → owner approves with one tap on the phone → `agent_vault_execute_trade` with the stand-in route → `close` with the source wallet or the passkey exit.
 - [ ] **Step 5:** Record every step's result, the counts of taps and app switches, and anything not run, in `docs/STATUS.md` with the commit; leak gate; commit `Record the phone owner flow devnet run`; push `main`.
+
+### Task 9: Clean, intuitive owner pages from what the runs show
+
+The owner accepts five taps; what matters is that each screen is clean and obvious. This task acts on the Chrome rehearsal (Task 7) and the phone run (Task 8).
+
+**Files:**
+- Modify: `apps/approval-page/setup/open.js`, `setup.js`, `index.html`, `text.js`, `style.css` (copied as shared), `apps/approval-page/site/ui.js`, `app.js`, `index.html`, `text.js`, `apps/approval-page/README.md`
+- Test: the Task 5, 6 and 7 e2e files (updated copy), `apps/approval-page/test/phone/` (phone-viewport screenshots)
+
+- [ ] **Step 1: Inventory.** From the Task 7 and 8 records and phone-viewport screenshots of every owner screen (setup steps 1–5, "Vault open", approval, each error), list for each screen: every visible word, button, link and wait, and anything the owner had to read twice or asked about. Write it to the report, not the repository.
+- [ ] **Step 2: Design pass** (use the frontend-design skill): one screen per step, the step's sentence as the only text above the fold, one primary button, a quiet step indicator (`1 of 5`), a clear waiting state while Phantom or the network works, readable on a 375-pixel-wide phone without zoom, light and dark. Errors: one plain sentence saying what happened and what to do next. Remove every line that is neither the sentence, the button, nor under `Details`. Automatic where no decision is needed: after Phantom returns a signed opening that passes the checks, the page submits and shows progress without another tap.
+- [ ] **Step 3:** Show the owner the new screens (phone-viewport screenshots or the live page over the tailnet) and apply their changes. Their approval ends the design pass.
+- [ ] **Step 4: Old owner pages.** The `#do=enrol` and `#do=wallet-open` pages and the approval page's fee-key box stay only for the computer-based kit path: reachable from the kit's own commands, never linked from the phone flow. Owner decides whether to remove them later; record that decision in the spec.
+- [ ] **Step 5:** Update the e2e tests for the final copy; `npm test`, the e2e files, `node scripts/page.mjs hashes`, `check`. Expected: PASS.
+- [ ] **Step 6:** Re-run the setup and one approval on the owner's phone (devnet, as in Task 8); record in `docs/STATUS.md` the screens and taps seen, and anything the owner still found unclear.
+- [ ] **Step 7: Commit** `Make the owner pages clean and obvious`; record STATUS on `main`; push.
+

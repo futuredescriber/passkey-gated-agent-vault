@@ -285,6 +285,10 @@ branch, as for the first devnet run) and are not committed to `main`.
    approvals; it does not cover Phantom's app deeplinks, Safari or real
    Face ID, which only the phone run does.
 7. Devnet run on the owner's phone; STATUS.
+8. **Clean-up pass (owner's decision, 2026-12-07):** five taps are fine;
+   each screen must be clean and obvious. After the Chrome rehearsal and
+   the phone run, redesign every owner screen from what the runs showed,
+   show the owner, apply their changes, and re-run on the phone.
 
 ## Later (not in this design)
 
