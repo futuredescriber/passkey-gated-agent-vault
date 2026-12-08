@@ -13,6 +13,56 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Hermes plugin (`main`)
+
+Roadmap step 6 (link 1), built and tested locally; not in the Hermes catalog
+and no release pinned. `9fe9316` adds `integrations/hermes`:
+
+- **`agent-vault/`**, the plugin: `plugin.yaml`, `__init__.py` and
+  `tools.py` register seven tools, which run `bridge.mjs` with Node, one
+  process per call. The bridge runs `verifier/`, exact copies of
+  `packages/kit` and `packages/vault-client`
+  (`scripts/verifier.mjs check`, in CI). Tools: `agent_vault_info`,
+  `agent_vault_prepare_invitation` (settings name this agent, the release's
+  program, network and page origin; `verify-release` with the pages fetched
+  from the release's origin; `prepare-table`; returns the invitation and the
+  `#do=wallet-open` link, or the failed check and no link),
+  `agent_vault_status` (`checkVault`), `agent_vault_close_table`,
+  `agent_vault_propose_trade` (`record_proposal`),
+  `agent_vault_trade_status` and `agent_vault_execute_trade` (`SyncNative`,
+  `begin_swap`, a route given by the caller, `finish_swap`). The
+  [README](../integrations/hermes/agent-vault/README.md) has the
+  disclosures.
+- **Agent key:** only the `AGENT_VAULT_AGENT_KEY` secret (`requires_env`,
+  read with `get_secret`), passed to the bridge in its environment.
+- **Release:** read only from `agent-vault/release/` at the plugin's commit;
+  `scripts/pin-release.mjs` writes it from a release bundle. Nothing is
+  deployed, so it is empty and every tool says no release is pinned.
+- **Waiting for the owner** (`wait_seconds`, status tools only) is refused in
+  cron, single-query, gateway and other non-CLI/TUI/desktop runs.
+- **Defaults taken:** the plugin lives in this repository; the owner's kit
+  builds the settings (the plugin checks them), since building them needs the
+  refund key.
+
+Recorded on 2026-12-07, x86_64 macOS host, Node 26, Python 3.15, at
+`9fe9316`.
+
+| Check | Command | Result |
+|---|---|---|
+| Hermes validate | `HERMES_HOME=<empty temp dir> hermes plugins validate integrations/hermes/agent-vault` (Hermes 0.23.3), on the committed tree | **Validation passed** (security scan safe; 7 declared tools match the registrations) |
+| Hermes doctor | `hermes plugins doctor agent-vault --ci`, same temporary home | **OK**: discovery, manifest, import and registration; 7 tools |
+| Install | `hermes plugins install file://<checkout>#integrations/hermes/agent-vault`, same temporary home, no key given | Installed (not enabled); the installed bridge loads its `verifier/` copy and reports no pinned release |
+| Python side | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` | **12 passed**: registration matches `provides_tools`; the key reaches only the bridge's environment; missing key refused before any process; waiting refused in unattended runs and bounded otherwise; handler never raises; the real bridge's `info` and an unpinned release |
+| Bridge | `node --test integrations/hermes/test/*.test.mjs` (the kit's simulated network) | **8 passed**: wrong fingerprint and a failed program check give no invitation; settings for another agent, page, program or network refused; status confirmed and waiting; trades refused before confirmation and approval, and for a closing vault; route signers other than the agent and routes calling the vault refused |
+| End to end | `integrations/hermes/test/e2e/run.sh` (local `solana-test-validator` 4.4.2, throwaway keys, pages served on `localhost`) | **1 passed** (436 s; 476 s with the build and validator start): no pinned release, missing key, wrong fingerprint and a release whose upgrade authority differs give no invitation, and nothing was spent; settings for another page or agent refused; invitation made and its table paid by the agent; status `waiting`; waiting refused when unattended; another release refused. The owner's kit `check-opening` passed, the virtual passkey signed the proof and the wallet the opening; status `confirmed` with that wallet. A proposal, refused execution before approval, passkey approval, execution with a stand-in route (1,000,000 lamports of wrapped SOL out, 1,500 units in); the table deactivated, closed after its cooldown and its rent returned |
+| Kit, client, page | `npm test` in `packages/kit` and `packages/vault-client`; `node scripts/page.mjs check` | **155 passed**, **25 passed**; passed (no changes there) |
+
+Not run: devnet, a running Hermes agent session calling the tools, the
+catalog's own CI (`scripts/ci/catalog_validate_pinned_entries.py`), Linux,
+and a release with a page canister. Not built: a trade router (routes that
+need lookup tables do not fit the plugin's legacy transaction), cancelling a
+proposal, and step 6's outside reproduction.
+
 ## IC page canister checks in `verify-release` (`main`)
 
 Roadmap step 2 (link 5), checked against a local replica only: no
@@ -858,8 +908,10 @@ assumed) and source-to-binary verification remain unproved.
 - **Static IC page hosting (`*.icp0.io`):** pages have not been deployed to
   an Internet Computer canister or tested through IC HTTP gateways. The
   canister checks have run only against a local PocketIC replica.
-- **Trading-agent adapters:** no Hermes plugin or external trading adapter
-  exists yet.
+- **Trading-agent adapters:** the Hermes plugin has run only through its
+  tool handlers against a local validator and a simulated network: not on
+  devnet, not inside a running Hermes agent session, and not installed from
+  the catalog (it is not listed). It has no trade router.
 
 ## Known limits
 
@@ -954,8 +1006,9 @@ At least:
    [real-device checklist](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
    with throwaway keys and test SOL.
 3. Build the wallet-signing handoff (Wallet Standard / MWA / iOS Universal
-   Links), a standalone source-wallet `close_to_source` interface, and the
-   first trading-agent adapter (Hermes plugin).
+   Links) and a standalone source-wallet `close_to_source` interface. For the
+   Hermes plugin: a pinned release, a candidate pin, and an outside
+   reproduction of its demo (roadmap step 6).
 4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
    a second-machine rebuild, and, with the owner's approval, an IC mainnet
    page canister to run the canister checks against.

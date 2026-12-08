@@ -27,13 +27,15 @@ withdrawals and closing can pay.** Opening pays only Solana account rent
 shortfalls and the agent's starting fee balance, and wraps the remainder as
 wrapped SOL. Approved trades send their inputs to the executor. There is no
 backup wallet, no helper, and no per-vault protocol fee. The trading strategy
-stays outside this project, which is designed to plug into any trader. **No
-adapter for a specific trader exists yet.**
+stays outside this project, which is designed to plug into any trader. The
+first adapter is a Hermes plugin (`integrations/hermes/agent-vault`); it has
+no strategy and no router.
 
 **Not everything the program supports has a tool yet.** No tool outside the
-tests can close a vault with the source wallet, connect a browser wallet to
-sign the opening transaction, or suggest and carry out trades. The demo and
-tests do these with test code. The sections below say where this matters.
+tests can close a vault with the source wallet or connect a browser wallet to
+sign the opening transaction. The Hermes plugin proposes trades and carries
+out approved ones, but only along a route it is given. The sections below say
+where this matters.
 
 ---
 
@@ -46,7 +48,8 @@ tests do these with test code. The sections below say where this matters.
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action (`wallet_open`, trades, withdrawals, exits, top-ups, stray sweeps, mint enrollment) | See the browser screen or check prices |
 | **Kit** (`packages/kit`) | Runs on the owner's computer. Builds `vault-settings-v2` wallet-opening setups, saves the vault's refund key, checks pinned releases (`verify-release`, including the IC page canister's module hash, controllers, asset permissions and page hashes from certified state), prepares and closes setup lookup tables (`prepare-table`, `close-table`), verifies a wallet-opening transaction before signing (`check-opening`), checks finalized vaults (`status`, `links`), shows the refund key (`refund-key`), closes a vault (`close`), wraps later plain-SOL top-ups (`sweep-in`), and sweeps stray tokens (`sweep-stray`) | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey (`#do=enrol`), signs offline kind-14 wallet-opening proofs (`#do=wallet-open`), and verifies opened vaults (`#do=check`). The approval page shows trades, withdrawals, exits, lockdowns, and mint additions | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet yet |
-| **Agent key** | A key, not an app. Whatever uses it can create/close the setup lookup table, suggest trades, carry out approved ones, and pay small fees. No ready-made trader adapter exists yet | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
+| **Agent key** | A key, not an app. Whatever uses it can create/close the setup lookup table, suggest trades, carry out approved ones, and pay small fees. The Hermes plugin uses it | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
+| **Hermes plugin** (`integrations/hermes/agent-vault`) | Gives a Hermes agent tools to show its public key, check the release pinned at the plugin's commit and the owner's settings, create and close the setup lookup table, read back the opened vault, record trade proposals, and carry out approved ones (`begin_swap`, a given route, `finish_swap`). It runs exact copies of the kit's checks, with the agent key from Hermes's secret settings. [README](../integrations/hermes/agent-vault/README.md) | Approve, withdraw, open a vault, or find a route. It does not build settings: the owner's kit does, keeping the refund key |
 | **Refund key** | A key that the kit makes for each vault. Once the vault is open, it can close it at once (`close_to_source`), which pays only the source wallet | Choose where money goes, approve, trade, or lock down |
 | **Source wallet** (funding and payout wallet) | The wallet that signed and funded `wallet_open`. It is enrolled as the sole payout wallet at opening and can also close the vault | Approve trades. **No standalone tool for closing with it exists yet** |
 
@@ -298,10 +301,12 @@ code: deploy each incompatible version under a new program ID.
 - **Optional token discovery.** Owners or agents could pick starter or
   expandable mints from configurable token directories or paste mints directly,
   with the setup committing to exact mint addresses.
-- **Hermes plugin and portable agent adapters.** No trading-agent adapter
-  exists yet. The first planned adapter is a Hermes plugin that prepares
-  invitations, manages lookup tables, and proposes/executes approved trades,
-  with a clean interface for other agent platforms. See
+- **A catalog-listed Hermes plugin and other agent adapters.** The Hermes
+  plugin is built but not listed: listing needs a public repository, a pinned
+  release and the owner's decision, and someone outside the project should
+  reproduce its demo from the pin. Adapters for other agent platforms would
+  share the invitation format and the verifier. No trade router (finding a
+  route and a price) is built; whether one belongs here is undecided. See
   [Verifiable setup](VERIFIABLE-SETUP.md).
 - **A fully checkable release.** Every link from a trusted release
   fingerprint to the deployed program, the page canister, and the Lean proofs

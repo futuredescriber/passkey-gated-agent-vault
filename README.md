@@ -6,9 +6,10 @@ trades, but only the owner's passkey can approve them, and the agent cannot
 withdraw.
 
 **Pre-release, unaudited, local-only prototype.** It has been tested only on
-local networks and in simulators, nothing is deployed, no adapter for a
-specific agent exists yet, and outside the tests no tool proposes or
-executes trades yet. **Do not use it with real money.** This code was
+local networks and in simulators, and nothing is deployed. The first agent
+adapter, a [Hermes plugin](integrations/hermes/agent-vault/README.md), can
+propose trades and carry out approved ones, but it has no router: the route
+for a trade must come from elsewhere. **Do not use it with real money.** This code was
 written with AI assistance, directed by its owner, and has not been
 independently audited.
 

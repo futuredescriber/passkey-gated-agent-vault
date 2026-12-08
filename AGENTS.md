@@ -8,8 +8,9 @@ vault" is a working name; commands and settings still say "agent-vault".
 
 ## What it is
 
-A Solana vault designed for any AI trading agent to plug into. No adapter
-for a specific agent exists yet, and nothing is deployed. The vault does not
+A Solana vault designed for any AI trading agent to plug into. The first
+adapter is a Hermes plugin (`integrations/hermes/agent-vault`), and nothing is
+deployed. The vault does not
 exist until its owner funds and opens it directly (`wallet_open`, tag 29) in
 one transaction signed by both the funding wallet and the owner's passkey. The
 funding wallet becomes the vault's sole payout wallet, and the owner's passkey
@@ -40,7 +41,11 @@ code or tests, trust the code and tests, and report the difference.
   `formal-extracted` (the Charon/Aeneas extraction of `programs/vault/core`
   and its proofs in `formal-extracted/Proofs/`, on the same Lean version as
   `formal`, which it uses as a path dependency;
-  `formal-extracted/README.md`).
+  `formal-extracted/README.md`), and `integrations/hermes` (the Hermes plugin
+  in `agent-vault/`, with its README; its scripts and tests sit beside it).
+- `integrations/hermes/agent-vault/verifier` holds exact copies of
+  `packages/kit` and `packages/vault-client`. After changing either, run
+  `node integrations/hermes/scripts/verifier.mjs copy`, then `check`.
 - `.github/workflows/checks.yml` has the fast baseline commands (JS unit tests,
   page file checks, Rust host tests, leak gate, and Lean 4 checks). Run the
   relevant checks for every area you change. Heavy suites (LiteSVM, fuzzer,
