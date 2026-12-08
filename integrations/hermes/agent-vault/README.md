@@ -105,28 +105,44 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   `hermes cron create 'every 1m' --repeat 30 PROMPT`) that calls
   `agent_vault_find_vault` every 60 seconds for 30 minutes and tells the owner
   `Your vault is open.` when it finds one, then stops. The finder only
-  checks and never waits, so it may run unattended.
-- **`agent_vault_find_vault`** (no arguments): reads the newest 50 finalized
-  signatures of the agent's own address (`getSignaturesForAddress`), skipping
-  those in `seen.json`, and each transaction (`getTransaction`, legacy, v0 or
-  v1). For each `wallet_open` (tag 29) to the pinned program it rebuilds the
-  setup and accepts the vault only if its salt is one of this agent's
-  invitations that is unused and was unexpired when the opening finalized,
-  it names this agent, its mints and mode are the invitation's, its caps and
+  checks and never waits, so it may run unattended. **While
+  `pendingInvitations` is above 0, call `agent_vault_find_vault` before
+  answering the owner.** If the job has ended, that call, or the pass the
+  other vault tools run, still finds the vault.
+- **`agent_vault_find_vault`** (no arguments): while an invitation is unused,
+  reads the agent's own finalized signatures (`getSignaturesForAddress`, 50
+  per request, paging back with `before`) until it reaches one in
+  `seen.json` or one older than the oldest unused invitation, and each new
+  transaction (`getTransaction`, legacy, v0 or v1). A transaction it could
+  not read, or a vault the kit cannot confirm yet, goes into `later.json`
+  and is read again on the next call. For each `wallet_open` (tag 29) to the
+  pinned program it rebuilds the setup and accepts the vault only if its
+  salt is one of this agent's unused invitations (also one that expired
+  before the owner opened the link: the owner has funded that vault, so it
+  is adopted like any other), it names this agent, its mints and mode are the invitation's, its caps and
   agent fee are the release defaults (`defaults` in the pinned manifest), and
   the kit's `checkVault` says `confirmed`. Anyone can open a vault that names
-  the agent's key; any other vault gets nothing. A found vault's invitation
-  is marked used (with the vault), `vaults/<vault>.json` records its settings
-  code, opening signature, refund key and last top-up time, and the agent key
+  the agent's key; any other vault gets nothing. `vaults/<vault>.json`
+  records the found vault's settings code, opening signature, refund key and
+  last top-up time, then its invitation is marked used (with the vault), and the agent key
   sends `refund_topup_lamports` to the refund key once. Returns
   `{found: [{vault, settings, openSignature, sourceWallet, toppedUp}],
-  pendingInvitations, topUpRetries}`; `settings` and `openSignature` are what
+  pendingInvitations, topUpRetries}` (`pendingInvitations` counts the unused,
+  unexpired ones); `settings` and `openSignature` are what
   the trade tools take. A top-up that did not land is reported
   (`topUpError`) and tried again on the next call (`topUpRetries`): the signed
   transaction is saved first and sent again unchanged until it finalizes or
-  expires, so it lands at most once. A transaction that could not be read, or
-  a vault the kit cannot confirm yet, is read again next time. Only one run
-  at a time works on the data folder (`vaults.lock`).
+  expires, so it lands at most once. Only one run at a time works on the
+  data folder (`vaults.lock`). `refund_topup_lamports` below the rent-exempt
+  minimum for 0 bytes plus 30,000 lamports is refused.
+
+  **The other vault tools look too.** `agent_vault_status` (when the agent
+  key is set), `agent_vault_prepare_invitation`, `agent_vault_close_table`,
+  `agent_vault_propose_trade`, `agent_vault_trade_status` and
+  `agent_vault_execute_trade` run the same pass after they succeed, while an
+  invitation is unused and at most once a minute (`finder.json` keeps the
+  time of the last pass). Its result is in their `finder` field. A held lock
+  or a failed read skips the pass and never fails the tool.
 - **`agent_vault_prepare_invitation`** (`settings`, optional `lookup_table`):
   1. reads the settings code the owner's kit printed, and refuses it unless it
      names this agent, the release's program and network, and a passkey made
@@ -161,8 +177,9 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   with `page_rpc` set, the approval link (`<origin>/#do=approve&...`).
   First, for a vault that `agent_vault_find_vault` matched to an invitation
   (one with a `vaults/<vault>.json` record) and only then, it refills the
-  refund key with `refund_topup_lamports` when the key holds under 30,000
-  lamports and the last top-up was over 24 hours ago. `refundTopUp`
+  refund key with `refund_topup_lamports` when the key holds under its
+  rent-exempt minimum (for 0 bytes) plus 30,000 lamports, and the last top-up
+  was over 24 hours ago. `refundTopUp`
   (`{sent, lamports}`) says whether it sent, and how much; a failed refill is
   reported there and does not stop the proposal.
 - **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
@@ -213,7 +230,8 @@ cannot tell).
   link, kept after they expire (marked used, with the vault, once found);
   `vaults/<vault>.json` (the vault's settings code, opening signature, refund
   key, last top-up time and, while one is in flight, the signed top-up
-  transaction); `seen.json` (signatures the finder has read); and lookup-table progress files (setup hash, table address,
+  transaction); `seen.json` (signatures the finder has read); `later.json`
+  (signatures to read again); `finder.json` (when the finder last ran); and lookup-table progress files (setup hash, table address,
   transaction signature; no keys) in its Hermes data directory, under
   `tables/`, so a retried `prepare` resumes safely; closing a table removes
   its files. No telemetry.

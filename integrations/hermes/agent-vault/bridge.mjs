@@ -21,7 +21,7 @@ import { closeTable, invitationSetup, prepareTable } from './verifier/packages/k
 import { setupBytesFromOpening } from './verifier/packages/kit/src/opening-rules.js';
 import { isSignature } from './verifier/packages/kit/src/receipts.js';
 import { canonical, hash, verifyRelease } from './verifier/packages/kit/src/release.js';
-import { checkUrl, createRpc, getAccounts, plain, requireTestNetwork } from './verifier/packages/kit/src/rpc.js';
+import { checkUrl, createRpc, getAccounts, getRent, plain, requireTestNetwork } from './verifier/packages/kit/src/rpc.js';
 import { readSetup } from './verifier/packages/kit/src/setup-rules.js';
 import { buildTransaction, getBlockhash, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
 import * as V from './verifier/packages/vault-client/src/index.js';
@@ -32,10 +32,15 @@ const MAX_ROUTE_INSTRUCTIONS = 16;
 const MAX_STARTER_MINTS = 8;
 const INVITATION_SECONDS = 86_400;
 const LAMPORTS_PER_SOL = 1_000_000_000n;
-const HISTORY_LIMIT = 50; // the newest signatures of the agent's address that `find` reads
+const HISTORY_PAGE = 50; // signatures of the agent's address that `find` reads per request
 const SEEN_KEPT = 500; // processed signatures remembered in seen.json
+const LATER_KEPT = 100; // signatures to read again, in later.json
 const DEFAULT_TOPUP = 5_000_000n;
-const REFILL_BELOW = 30_000n; // lamports in the refund key under which `propose` refills it
+// `propose` refills the refund key when it holds less than its rent-exempt
+// minimum (for 0 bytes) plus this: the page stops paying from it below rent
+// plus one fee, so this leaves a few approvals' worth of spendable lamports.
+const REFILL_SPENDABLE = 30_000n;
+const FIND_EVERY_SECONDS = 60; // the other vault tools run the finder at most this often
 const REFILL_SECONDS = 86_400; // at most one refill per vault in this time
 const LOCK_STALE_MS = 600_000; // twice the Python side's timeout for one bridge run
 
@@ -474,9 +479,11 @@ function releaseDefaults(manifest) {
   return { agentFee: BigInt(d.agentFee), perTradeCap: BigInt(d.perTradeCap), dayCap: BigInt(d.dayCap) };
 }
 
-function topUpAmount(config) {
+/** The top-up amount: at least the rent-exempt minimum plus 30,000, or a new key could not hold it or would be low at once. */
+function topUpAmount(config, rent) {
   const lamports = config.refund_topup_lamports === undefined ? DEFAULT_TOPUP : amount(config.refund_topup_lamports, 'refund_topup_lamports');
-  if (lamports === 0n) fail('refund_topup_lamports must be more than 0');
+  const least = rent + REFILL_SPENDABLE;
+  if (lamports < least) fail(`refund_topup_lamports must be at least ${least} (the rent-exempt minimum, ${rent}, plus ${REFILL_SPENDABLE})`);
   return lamports;
 }
 
@@ -500,10 +507,11 @@ const sameList = (a, b) => Array.isArray(b) && a.length === b.length && a.every(
 /**
  * One opening in the agent's history. Returns the vault it found, null if
  * the opening is not from one of this agent's own invitations (or that
- * invitation is used, expired or has other terms), or 'later' if the kit
- * cannot confirm the vault yet.
+ * invitation is used or has other terms), or 'later' if the kit cannot
+ * confirm the vault yet. An invitation that expired unused still counts: the
+ * owner has already funded that vault (Ruling F).
  */
-async function consider(open, { signature, openedAt, dir, manifest, agent, defaults, rpc }) {
+async function consider(open, { signature, dir, manifest, agent, defaults, rpc }) {
   let s;
   try {
     s = readSetup({ programId: manifest.programId, bytes: setupBytesFromOpening(open) });
@@ -513,7 +521,7 @@ async function consider(open, { signature, openedAt, dir, manifest, agent, defau
   const { salt } = I.decodeSetup(s.bytes);
   const file = path.join(dir, 'invitations', `${Buffer.from(salt).toString('hex')}.json`);
   const invitation = readJson(file, null);
-  if (!invitation || invitation.used !== false || !(openedAt <= invitation.expiresAt) || invitation.agent !== agent.address) return null;
+  if (!invitation || invitation.used !== false || invitation.agent !== agent.address) return null;
   const [sleeve] = s.config.sleeves;
   if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
   if ((sleeve.expandable === true) !== (invitation.mode === 'expandable') || !sameList(sleeve.tokens, invitation.mints)) return null;
@@ -522,9 +530,10 @@ async function consider(open, { signature, openedAt, dir, manifest, agent, defau
   if (checked.state === 'waiting') return 'later';
   if (checked.state !== 'confirmed') return null;
   const settings = settingsCode(s);
-  writeJson(file, { ...invitation, used: true, vault: s.vault });
+  // The vault's record first: a run stopped between the two writes finds it again next time.
   const record = path.join(dir, 'vaults', `${s.vault}.json`);
   if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null });
+  writeJson(file, { ...invitation, used: true, vault: s.vault });
   return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator };
 }
 
@@ -572,53 +581,93 @@ async function sendTopUp(rpc, agent, file, lamports) {
   return { sent: false, error: `The top-up ${result.state}${result.error ? `: ${result.error}` : ''}` };
 }
 
+/** This agent's invitations that no vault has used yet, expired or not. */
+function openInvitations(dir, agent) {
+  const invitations = path.join(dir, 'invitations');
+  return (fs.existsSync(invitations) ? fs.readdirSync(invitations) : [])
+    .filter((n) => /^[0-9a-f]{64}\.json$/.test(n))
+    .map((n) => readJson(path.join(invitations, n), null))
+    .filter((i) => i?.used === false && i.agent === agent.address && Number.isSafeInteger(i.issuedAt));
+}
+
+/**
+ * The agent's finalized signatures, newest first, back to the first one in
+ * `known` or the first older than `since` (no opening from an open
+ * invitation can be older than it was issued), page by page.
+ */
+async function newSignatures(rpc, agent, known, since) {
+  const out = [];
+  let before;
+  for (;;) {
+    const page = await rpc('getSignaturesForAddress', [agent.address, { commitment: 'finalized', limit: HISTORY_PAGE, ...(before ? { before } : {}) }]);
+    if (!Array.isArray(page)) fail('The RPC gave no usable list of the agent\'s transactions');
+    for (const entry of page) {
+      const signature = entry?.signature;
+      if (!isSignature(signature)) continue;
+      if (known.has(signature) || (Number.isSafeInteger(entry.blockTime) && entry.blockTime < since)) return out;
+      out.push(entry);
+    }
+    if (page.length < HISTORY_PAGE) return out;
+    before = page.at(-1)?.signature;
+    if (!isSignature(before)) return out;
+  }
+}
+
 /**
  * Looks at the agent's own finalized history for vaults opened from its
  * invitations. Never waits for the owner. Each found vault's refund key gets
  * `refund_topup_lamports` once; a top-up that did not land is tried again on
- * the next call.
+ * the next call. `busy` says what to do when another run holds the lock.
  */
-async function find({ config, releaseDir, env }) {
+async function findPass({ config, releaseDir, env }, busy) {
   const { manifest } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const dir = dataDirOf(config);
   const defaults = releaseDefaults(manifest);
-  const lamports = topUpAmount(config);
   const { url, rpc } = rpcOf(config);
   requireTestNetwork(manifest.network, [url]);
-  return locked(dir, () => fail('Another vault check is running. Try again in a minute'), async () => {
+  const lamports = topUpAmount(config, await getRent(rpc, 0));
+  return locked(dir, busy, async () => {
+    writeJson(path.join(dir, 'finder.json'), { lastRunAt: now() });
     const seenFile = path.join(dir, 'seen.json');
+    const laterFile = path.join(dir, 'later.json');
     const seen = readJson(seenFile, []);
+    const later = readJson(laterFile, []);
     if (!Array.isArray(seen)) fail('seen.json in the plugin\'s data folder is not a list');
-    const known = new Set(seen);
-    const history = await rpc('getSignaturesForAddress', [agent.address, { commitment: 'finalized', limit: HISTORY_LIMIT }]);
-    if (!Array.isArray(history)) fail('The RPC gave no usable list of the agent\'s transactions');
+    if (!Array.isArray(later)) fail('later.json in the plugin\'s data folder is not a list');
+    const open = openInvitations(dir, agent);
     const found = [];
     const done = [];
-    for (const entry of history) {
-      const signature = entry?.signature;
-      if (!isSignature(signature) || known.has(signature)) continue;
-      known.add(signature);
-      if (entry.err != null) { done.push(signature); continue; }
-      let t;
-      try {
-        t = await rpc('getTransaction', [signature, { commitment: 'finalized', encoding: 'json', maxSupportedTransactionVersion: 1 }]);
-      } catch {
-        continue; // read again next time
-      }
-      if (!t) continue;
-      let final = true;
-      if (t.meta?.err == null) {
-        const openedAt = Number.isSafeInteger(t.blockTime) ? t.blockTime : now();
-        for (const open of openingsIn(t, manifest.programId)) {
-          const vault = await consider(open, { signature, openedAt, dir, manifest, agent, defaults, rpc });
-          if (vault === 'later') final = false;
-          else if (vault) found.push(vault);
+    const again = [];
+    if (open.length) {
+      const known = new Set(seen);
+      const since = Math.min(...open.map((i) => i.issuedAt));
+      const fresh = await newSignatures(rpc, agent, known, since);
+      // Signatures that could not be read before are read again, whatever is newer.
+      const retry = later.filter((x) => isSignature(x) && !fresh.some((e) => e.signature === x)).map((signature) => ({ signature, err: null }));
+      for (const entry of [...fresh, ...retry]) {
+        const { signature } = entry;
+        if (entry.err != null) { done.push(signature); continue; }
+        let t;
+        try {
+          t = await rpc('getTransaction', [signature, { commitment: 'finalized', encoding: 'json', maxSupportedTransactionVersion: 1 }]);
+        } catch {
+          t = null;
         }
+        let final = Boolean(t);
+        if (t && t.meta?.err == null) {
+          for (const opening of openingsIn(t, manifest.programId)) {
+            const vault = await consider(opening, { signature, dir, manifest, agent, defaults, rpc });
+            if (vault === 'later') final = false;
+            else if (vault) found.push(vault);
+          }
+        }
+        (final ? done : again).push(signature);
       }
-      if (final) done.push(signature);
+      // Newest last, so the newest stay when the list is cut.
+      writeJson(seenFile, [...seen, ...done.reverse()].slice(-SEEN_KEPT));
+      writeJson(laterFile, [...new Set(again)].slice(-LATER_KEPT));
     }
-    writeJson(seenFile, [...seen, ...done].slice(-SEEN_KEPT));
 
     // Every found vault whose first top-up has not landed: the new ones, and any that failed before.
     const vaults = path.join(dir, 'vaults');
@@ -633,46 +682,79 @@ async function find({ config, releaseDir, env }) {
       if (isNew) Object.assign(isNew, entry);
       else topUpRetries.push({ vault, ...entry });
     }
-    const invitations = path.join(dir, 'invitations');
-    const pendingInvitations = (fs.existsSync(invitations) ? fs.readdirSync(invitations) : [])
-      .filter((n) => /^[0-9a-f]{64}\.json$/.test(n))
-      .map((n) => readJson(path.join(invitations, n), null))
-      .filter((i) => i?.used === false && now() <= i.expiresAt).length;
+    const pendingInvitations = openInvitations(dir, agent).filter((i) => now() <= i.expiresAt).length;
     return { found, pendingInvitations, topUpRetries };
   });
 }
 
+const find = (ctx) => findPass(ctx, () => fail('Another vault check is running. Try again in a minute'));
+
+/**
+ * The finder's pass inside the other vault tools, so a vault is found even
+ * after the scheduled job has ended: only while an invitation is open, at
+ * most once a minute, and never failing the tool. Returns null when it did
+ * not run.
+ */
+async function quietFind(ctx) {
+  try {
+    const { config, env } = ctx;
+    if (typeof config.data_dir !== 'string' || !config.data_dir || typeof env[KEY_VARIABLE] !== 'string') return null;
+    const agent = agentKey(env);
+    if (!openInvitations(config.data_dir, agent).length) return null;
+    const last = readJson(path.join(config.data_dir, 'finder.json'), {})?.lastRunAt;
+    if (Number.isSafeInteger(last) && now() - last < FIND_EVERY_SECONDS) return null;
+    return await findPass(ctx, () => null);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Before a proposal: refills the refund key of a vault that `find` matched to
- * an invitation, when it holds less than 30,000 lamports and its last top-up
- * was over 24 hours ago. Never for any other vault.
+ * an invitation, when it holds less than its rent-exempt minimum plus 30,000
+ * lamports and its last top-up was over 24 hours ago. Never for any other
+ * vault, and never stops the proposal: a refill that cannot be made is
+ * reported in `error`.
  */
 async function refill(config, agent, s, rpc) {
   const none = { sent: false, lamports: '0' };
-  if (typeof config.data_dir !== 'string' || !config.data_dir) return none;
-  const file = path.join(config.data_dir, 'vaults', `${s.vault}.json`);
-  const record = readJson(file, null);
-  if (!record || record.refundKey !== s.refundKey || !Number.isSafeInteger(record.lastTopUpAt)) return none;
-  const lamports = topUpAmount(config);
-  return locked(config.data_dir, () => none, async () => {
-    const current = readJson(file, null);
-    if (!current?.topUpPending) {
-      if (now() - current.lastTopUpAt <= REFILL_SECONDS) return none;
-      const { accounts: [key] } = await getAccounts(rpc, [s.refundKey]);
-      if ((key?.lamports ?? 0n) >= REFILL_BELOW) return none;
-    }
-    const sent = await topUp(rpc, agent, file, lamports);
-    return sent.sent ? { sent: true, lamports: String(lamports) } : { ...none, error: sent.error };
-  });
+  try {
+    if (typeof config.data_dir !== 'string' || !config.data_dir) return none;
+    const file = path.join(config.data_dir, 'vaults', `${s.vault}.json`);
+    const record = readJson(file, null);
+    if (!record || record.refundKey !== s.refundKey || !Number.isSafeInteger(record.lastTopUpAt)) return none;
+    const rent = await getRent(rpc, 0);
+    const lamports = topUpAmount(config, rent);
+    return await locked(config.data_dir, () => none, async () => {
+      const current = readJson(file, null);
+      if (!current || current.refundKey !== s.refundKey || !(Number.isSafeInteger(current.lastTopUpAt) || current.topUpPending)) return none;
+      if (!current.topUpPending) {
+        if (now() - current.lastTopUpAt <= REFILL_SECONDS) return none;
+        const { accounts: [key] } = await getAccounts(rpc, [s.refundKey]);
+        if ((key?.lamports ?? 0n) >= rent + REFILL_SPENDABLE) return none;
+      }
+      const sent = await topUp(rpc, agent, file, lamports);
+      return sent.sent ? { sent: true, lamports: String(lamports) } : { ...none, error: sent.error };
+    });
+  } catch (e) {
+    return { ...none, error: `No refill: ${e instanceof ToolError ? e.message : plain(e?.message ?? String(e))}` };
+  }
 }
 
 export const TOOLS = { info, prepare, invite, find, status, 'close-table': closeTableTool, propose, 'trade-status': tradeStatus, execute };
+
+// The tools that also run the finder's pass (spec: "It also checks whenever a vault tool is called").
+const FINDS_TOO = new Set(['status', 'prepare', 'close-table', 'propose', 'trade-status', 'execute']);
 
 export async function handle(request, env = process.env) {
   const { tool, args = {}, config = {}, releaseDir } = request ?? {};
   if (!Object.hasOwn(TOOLS, tool ?? '')) fail(`Unknown tool ${plain(String(tool))}`);
   if (typeof releaseDir !== 'string') fail('No release directory');
-  return TOOLS[tool]({ args, config, releaseDir, env });
+  const ctx = { args, config, releaseDir, env };
+  const result = await TOOLS[tool](ctx);
+  // After the tool succeeds, so a vault found here is always reported.
+  const finder = FINDS_TOO.has(tool) ? await quietFind(ctx) : null;
+  return finder && result && typeof result === 'object' ? { ...result, finder } : result;
 }
 
 // The fingerprint a manifest file has, for scripts/pin-release.mjs and tests.

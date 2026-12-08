@@ -48,4 +48,4 @@ config_schema:
     type: int
     default: 5000000
     label: Refund-key top-up (lamports)
-    description: How much the agent sends to a new vault's refund key to pay approval fees (default 5,000,000 = 0.005 SOL). Sent once when a found vault matches an invitation, and again when the refund key runs low (under 30,000 lamports, at most once a day).
+    description: How much the agent sends to a new vault's refund key to pay approval fees (default 5,000,000 = 0.005 SOL). Sent once when a found vault matches an invitation, and again when the refund key runs low (under its rent-exempt minimum plus 30,000 lamports, at most once a day). Must be at least that sum (about 920,880 lamports).

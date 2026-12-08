@@ -294,7 +294,10 @@ function finder(openings, { failSends = 0 } = {}) {
     if (method === 'getSignaturesForAddress') {
       assert.equal(params[0], agent.address);
       assert.equal(params[1].commitment, 'finalized');
-      return structuredClone(chain.history.slice(0, params[1].limit));
+      chain.pages = (chain.pages ?? 0) + 1;
+      const from = params[1].before ? chain.history.findIndex((h) => h.signature === params[1].before) + 1 : 0;
+      assert.ok(from >= 0);
+      return structuredClone(chain.history.slice(from, from + params[1].limit));
     }
     if (method === 'getTransaction' && chain.raws.has(params[0])) {
       assert.equal(params[1].maxSupportedTransactionVersion, 1);
@@ -353,11 +356,11 @@ test('find: finds its own vault, marks the invitation used and tops up the refun
   assert.equal(status.result?.state, 'confirmed', status.error);
 });
 
-test('find: ignores openings that name this agent but did not come from its own unexpired, unused invitations', async () => {
+test('find: ignores openings that name this agent but did not come from its own unused invitations', async () => {
   const dir = dataDir();
   const strangers = [
     phoneSetup(randomBytes(32).toString('hex')), // a salt never issued
-    phoneSetup(issue(dir, { issuedAt: NOW() - 3 * 86_400 })), // expired
+    phoneSetup(issue(dir), { agent: keyAddress('another agent') }), // names another agent
     phoneSetup(issue(dir, { mints: [MEME] }), { mints: [MINT2] }), // other mints
     phoneSetup(issue(dir, { mode: 'fixed' }), { mode: 'expandable' }), // other mode
     phoneSetup(issue(dir), { perTradeCap: DEFAULTS.perTradeCap + 1n }), // a cap above the default
@@ -371,11 +374,135 @@ test('find: ignores openings that name this agent but did not come from its own 
   assert.deepEqual(result.found, []);
   assert.deepEqual(chain.transfers, []);
   assert.equal(chain.lamports(agent.address), before);
-  assert.equal(result.pendingInvitations, 4); // other mints, other mode, cap, fee: still unused and unexpired
+  assert.equal(result.pendingInvitations, 5); // another agent, other mints, other mode, cap, fee: still unused and unexpired
   assert.ok(!fs.existsSync(path.join(dir, 'vaults')) || fs.readdirSync(path.join(dir, 'vaults')).length === 0);
   // Each is a vault the kit would confirm: only the invitation rules refused them.
   const confirmed = await call('status', { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(strangers[0].bytes)}`, open_signature: strangers[0].openSignature }, { chain });
   assert.equal(confirmed.result?.state, 'confirmed', confirmed.error);
+});
+
+test('find: adopts a vault opened after its own unused invitation expired (Ruling F)', async () => {
+  const dir = dataDir();
+  const id = issue(dir, { issuedAt: NOW() - 3 * 86_400 });
+  const late = phoneSetup(id);
+  const chain = finder([late]);
+  const { result, error } = await find(chain, dir);
+  assert.ok(result, error);
+  assert.deepEqual(result.found.map((f) => [f.vault, f.toppedUp]), [[late.vault, true]]);
+  assert.equal(result.pendingInvitations, 0);
+  assert.equal(readJson(path.join(dir, 'invitations', `${id}.json`)).used, true);
+  // Used is still used: a second opening with that salt gets nothing.
+  assert.deepEqual(chain.transfers, [{ from: agent.address, to: late.refundKey, lamports: TOPUP }]);
+});
+
+/** `n` failed transactions of the agent, newer than everything in its history so far. */
+function flood(chain, n, blockTime = NOW()) {
+  for (let i = 0; i < n; i += 1) {
+    chain.history.unshift({ signature: V.base58Encode(randomBytes(64)), slot: chain.slot, err: { InstructionError: [0, 'Custom'] }, blockTime, confirmationStatus: 'finalized' });
+  }
+}
+
+test('find: pages past the newest 50 signatures until it reaches one it has seen', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  flood(chain, 120);
+  const { result, error } = await find(chain, dir);
+  assert.ok(result, error);
+  assert.deepEqual(result.found.map((f) => f.vault), [mine.vault]);
+  // Next time it stops at the first signature it has seen.
+  issue(dir);
+  flood(chain, 3);
+  chain.pages = 0;
+  assert.deepEqual((await find(chain, dir)).result.found, []);
+  assert.equal(chain.pages, 1);
+});
+
+test('find: stops paging at a transaction older than its oldest open invitation, and reads nothing with none open', async () => {
+  const dir = dataDir();
+  const chain = finder([]);
+  flood(chain, 200, NOW() - 7200);
+  issue(dir, { issuedAt: NOW() - 3600 });
+  flood(chain, 10);
+  chain.pages = 0;
+  assert.deepEqual((await find(chain, dir)).result?.found, []);
+  assert.equal(chain.pages, 1);
+  const none = dataDir();
+  chain.pages = 0;
+  assert.deepEqual((await find(chain, none)).result?.found, []);
+  assert.equal(chain.pages, 0);
+});
+
+test('find: a transaction it could not read is read again even after newer ones were seen', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  chain.hidden.add(mine.openSignature);
+  assert.deepEqual((await find(chain, dir)).result?.found, []);
+  flood(chain, 2);
+  assert.deepEqual((await find(chain, dir)).result?.found, []);
+  flood(chain, 2);
+  chain.hidden.clear();
+  assert.deepEqual((await find(chain, dir)).result?.found.map((f) => f.vault), [mine.vault]);
+});
+
+test('find: writes the vault record before it marks the invitation used', async (t) => {
+  const dir = dataDir();
+  const id = issue(dir);
+  const mine = phoneSetup(id);
+  const chain = finder([mine]);
+  const invitations = path.join(dir, 'invitations');
+  fs.chmodSync(invitations, 0o555); // marking the invitation used fails
+  t.after(() => fs.chmodSync(invitations, 0o755));
+  assert.ok((await find(chain, dir)).error);
+  assert.ok(fs.existsSync(path.join(dir, 'vaults', `${mine.vault}.json`)), 'the vault is recorded first');
+  assert.equal(readJson(path.join(invitations, `${id}.json`)).used, false);
+  fs.chmodSync(invitations, 0o755);
+  assert.deepEqual((await find(chain, dir)).result?.found.map((f) => f.vault), [mine.vault]);
+  assert.equal(readJson(path.join(invitations, `${id}.json`)).used, true);
+});
+
+test('find: refuses a top-up below the rent-exempt minimum plus 30,000 lamports', async () => {
+  const chain = finder([]);
+  const floor = 890_880 + 30_000; // the simulated network's rent for 0 bytes, plus 30,000
+  assert.match((await find(chain, dataDir(), { refund_topup_lamports: String(floor - 1) })).error, /refund_topup_lamports must be at least 920880/);
+  assert.ok((await find(chain, dataDir(), { refund_topup_lamports: String(floor) })).result);
+});
+
+test('vault tools also look for a found vault while an invitation is open, at most once a minute', async () => {
+  const dir = dataDir();
+  const id = issue(dir);
+  const mine = phoneSetup(id);
+  const chain = finder([mine]);
+  const args = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature };
+  const first = await call('trade-status', args, { chain, config: { data_dir: dir } });
+  assert.ok(first.result, first.error);
+  assert.deepEqual(first.result.finder.found.map((f) => [f.vault, f.toppedUp]), [[mine.vault, true]]);
+  assert.equal(readJson(path.join(dir, 'invitations', `${id}.json`)).used, true);
+  // Another open invitation, but the last pass was under a minute ago.
+  issue(dir);
+  chain.pages = 0;
+  const second = await call('trade-status', args, { chain, config: { data_dir: dir } });
+  assert.equal(second.result?.finder, undefined, second.error);
+  assert.equal(chain.pages, 0);
+  // A busy lock or a failed read never fails the tool.
+  fs.writeFileSync(path.join(dir, 'finder.json'), '{"lastRunAt":0}\n');
+  fs.writeFileSync(path.join(dir, 'vaults.lock'), '1\n');
+  const busy = await call('trade-status', args, { chain, config: { data_dir: dir } });
+  assert.equal(busy.result?.finder, undefined, busy.error);
+  fs.rmSync(path.join(dir, 'vaults.lock'));
+  fs.writeFileSync(path.join(dir, 'finder.json'), '{"lastRunAt":0}\n');
+  const override = chain.override;
+  chain.override = (method, params, next) => (method === 'getSignaturesForAddress' ? Promise.reject(new Error('busy node')) : override(method, params, next));
+  const failed = await call('trade-status', args, { chain, config: { data_dir: dir } });
+  assert.equal(failed.result?.finder, undefined, failed.error);
+  chain.override = override;
+  // With no open invitation, no pass at all.
+  const quiet = dataDir();
+  fs.writeFileSync(path.join(quiet, 'finder.json'), '{"lastRunAt":0}\n');
+  chain.pages = 0;
+  assert.ok((await call('trade-status', args, { chain, config: { data_dir: quiet } })).result);
+  assert.equal(chain.pages, 0);
 });
 
 test('find: does not top up twice, and skips the signatures it has seen', async () => {
@@ -387,10 +514,11 @@ test('find: does not top up twice, and skips the signatures it has seen', async 
   const again = await find(chain, dir);
   assert.deepEqual(again.result?.found, [], again.error);
   assert.equal(chain.transfers.length, 1);
-  // Only the top-up, which is new in the agent's history, is read again.
-  assert.equal(chain.count('getTransaction') - reads, 1);
+  // No invitation is open any more, so nothing is read again.
+  assert.equal(chain.count('getTransaction') - reads, 0);
   // Even with seen.json gone, a used invitation gives nothing.
   fs.rmSync(path.join(dir, 'seen.json'));
+  issue(dir);
   assert.deepEqual((await find(chain, dir)).result.found, []);
   assert.equal(chain.transfers.length, 1);
 });
@@ -449,11 +577,25 @@ test('propose: refills the refund key only when it is low and at most once a day
     assert.ok(r.result, r.error);
     return [r.result.refundTopUp, chain.transfers.length - before];
   };
-  assert.deepEqual(await propose(29_999n, 25), [{ sent: true, lamports: '5000000' }, 1]);
+  const RENT = 890_880n; // the simulated network's rent-exempt minimum for 0 bytes
+  assert.deepEqual(await propose(RENT + 29_999n, 25), [{ sent: true, lamports: '5000000' }, 1]);
   assert.equal(chain.transfers.at(-1).to, mine.refundKey);
   assert.ok(NOW() - readJson(file).lastTopUpAt < 60);
-  assert.deepEqual(await propose(30_000n, 25), [{ sent: false, lamports: '0' }, 0]);
-  assert.deepEqual(await propose(29_999n, 23), [{ sent: false, lamports: '0' }, 0]);
+  assert.deepEqual(await propose(RENT + 30_000n, 25), [{ sent: false, lamports: '0' }, 0]);
+  assert.deepEqual(await propose(RENT + 29_999n, 23), [{ sent: false, lamports: '0' }, 0]);
+  // A refill that cannot be made is reported and never stops the proposal.
+  const bad = await propose(0n, 25, { data_dir: dir, refund_topup_lamports: '1' });
+  assert.equal(bad[1], 0);
+  assert.match(bad[0].error, /refund_topup_lamports must be at least/);
+  const override = chain.override;
+  chain.override = (method, params, next) => {
+    if (method === 'getMinimumBalanceForRentExemption') fs.rmSync(file, { force: true }); // the record goes while the refill runs
+    return override(method, params, next);
+  };
+  const saved = fs.readFileSync(file);
+  assert.deepEqual(await propose(0n, 25), [{ sent: false, lamports: '0' }, 0]);
+  chain.override = override;
+  fs.writeFileSync(file, saved);
   assert.deepEqual(await propose(0n, 25, {}), [{ sent: false, lamports: '0' }, 0]); // no data folder
   // A vault without a record (not from an invitation) never gets a refill.
   fs.rmSync(file);

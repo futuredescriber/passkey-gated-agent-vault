@@ -119,11 +119,14 @@ TOOLS = {
             "agent_vault_find_vault",
             "Check whether the owner has opened a vault from one of this agent's setup links: reads the agent's "
             "own recent finalized transactions for a wallet_open that names it, and accepts a vault only if it "
-            "came from an unexpired, unused invitation with its mints and mode, the release's default caps and "
-            "agent fee, and the kit confirms it. Marks that invitation used and sends the vault's refund key "
-            "refund_topup_lamports once, for the owner's approval fees. Returns found vaults (with the settings "
-            "code and opening signature the trade tools take) and the number of invitations still open. Never "
-            "waits, so it may run unattended.",
+            "came from an unused invitation of this agent (also one that expired before the owner opened it) "
+            "with its mints and mode, the release's default caps and agent fee, and the kit confirms it. Marks "
+            "that invitation used and sends the vault's refund key refund_topup_lamports once, for the owner's "
+            "approval fees. Returns found vaults (with the settings code and opening signature the trade tools "
+            "take) and the number of unexpired invitations still open. While that number is above 0, call this "
+            "before answering the owner. The other vault tools also run this check (at most once a minute, "
+            "while an invitation is open) and return what it found as finder. Never waits, so it may run "
+            "unattended.",
             {},
         ),
     ),
@@ -165,7 +168,8 @@ TOOLS = {
             "Record one swap proposal in a confirmed vault (record_proposal, signed by the agent key). The "
             "owner must approve it with a passkey on the approval page before it can be carried out. "
             "Amounts are in the mints' base units. For a vault found by agent_vault_find_vault, it first "
-            "refills the refund key when it holds under 30,000 lamports, at most once a day.",
+            "refills the refund key when it holds under its rent-exempt minimum plus 30,000 lamports, at most "
+            "once a day; a refill that cannot be made is reported and never stops the proposal.",
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,
