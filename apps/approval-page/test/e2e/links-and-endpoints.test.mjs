@@ -261,6 +261,26 @@ test('second step: the typed word does not survive another link, back or forward
   await p.focus('#rpc-own');
   assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
   await p.evaluate(() => document.activeElement.blur());
+  // Closing Details lets go of the held top; the content is centred again, in the same place.
+  const held = () => p.locator('#action').evaluate((a) => a.style.marginTop);
+  const frame = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));
+  assert.notEqual(await held(), '');
+  await p.click('#details > summary');
+  await p.waitForFunction(() => document.querySelector('#action').style.marginTop === '');
+  assert.ok(Math.abs((await top()) - closedTop) < 1, 'closing Details does not move the content');
+  // A change of height alone (the browser's bars) keeps the hold; a change of width across 600 px lets go.
+  await openDetails(p);
+  assert.notEqual(await held(), '');
+  await p.setViewportSize({ width: 375, height: 700 });
+  await frame();
+  assert.notEqual(await held(), '', 'height-only resize keeps the hold');
+  await p.setViewportSize({ width: 700, height: 700 });
+  await p.waitForFunction(() => document.querySelector('#action').style.marginTop === '');
+  assert.equal(await p.locator('#details').evaluate((d) => d.open), true, 'Details stays open');
+  assert.equal(await p.locator('main').evaluate((m) => getComputedStyle(m).display), 'block');
+  await p.setViewportSize({ width: 375, height: 812 });
+  await frame();
+  assert.equal(await held(), '', 'no stale gap back at phone width');
   await p.setViewportSize(desk);
   const before = await signCounts(A);
   await p.dblclick('#go');
