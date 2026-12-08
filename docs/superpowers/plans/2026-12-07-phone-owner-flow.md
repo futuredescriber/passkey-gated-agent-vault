@@ -186,7 +186,23 @@ Done; results in the spec's "Spike results". Passkey on the tailnet origin: yes.
 - [ ] **Step 5:** README, ARCHITECTURE ("What is built": phone flow, refund key on the phone) and SECURITY wording about giving the refund key to a page.
 - [ ] **Step 6: Commit** `Approve trades with one tap and the phone's own fee key`.
 
-### Task 7: Devnet run on the owner's phone
+### Task 7: Chrome rehearsal: extension signing path and a hands-free devnet run
+
+**Files:**
+- Modify: `apps/approval-page/setup/open.js` (signing step), `apps/approval-page/README.md`
+- Test: `apps/approval-page/test/e2e/open-extension.test.mjs`; results in `docs/STATUS.md` (on `main`)
+
+**Interfaces:**
+- Consumes: Task 5's `open.js` flow; Task 1's `checkSignedOpening`; the Wallet Standard discovery and `solana:signTransaction` call pattern in `packages/kit/src/wallet-handoff.js` (its page script).
+- Produces: in `open.js`, at the connect step: if a Wallet Standard wallet with `solana:signTransaction` and `solana:devnet` (or the release network's chain) is registered in the page, the button reads `Connect wallet` and the page connects to it and asks it to sign the same v1 wire; otherwise the Phantom deeplink path. Both paths go through `checkSignedOpening` unchanged. Copy for step 4 on this path: `Approve the transaction in your wallet.` / `Open wallet` is not shown (the extension prompts by itself).
+
+- [ ] **Step 1: Write the failing e2e test** `open-extension.test.mjs` (local validator, virtual authenticator, a fake Wallet Standard wallet injected with `page.addInitScript` that signs with a throwaway Ed25519 key and returns the transaction unchanged): `opens a vault through an extension` (the vault opens; `checkVault` confirmed with the fake wallet as source); `refuses a changed transaction` (the fake appends an instruction → `Phantom changed the transaction, so nothing was sent.` wording generalised to `The wallet changed the transaction, so nothing was sent.` on this path; no vault); `uses deeplinks when no extension` (the Task 5 test still passes).
+- [ ] **Step 2:** Run it. Expected: FAIL. Implement; rerun. Expected: PASS; `npm test`, `node scripts/page.mjs hashes`, `check`.
+- [ ] **Step 3: Commit** `Let the setup page sign through a browser wallet extension`.
+- [ ] **Step 4: Hands-free devnet run** in the agent computer's Chrome (reached over CDP; the owner has unlocked the Phantom extension and turned on its developer settings "Auto-Confirm on localhost" and "Enable Copy Transaction"). Never type or ask for the extension password. On a local throwaway branch (never pushed): `PROGRAM_ID`, `PINNED_GENESIS`, `PAGE_RPC` for the devnet deployment, a release pinned to `http://localhost:<port>`; serve the pages on localhost. Fund the Phantom account in use with devnet SOL from the throwaway deployer key. Add a CDP virtual authenticator (`WebAuthn.enable`, `WebAuthn.addVirtualAuthenticator` with `protocol: 'ctap2'`, `transport: 'internal'`, `hasResidentKey: true`, `hasUserVerification: true`, `isUserVerified: true`) to the tab. Then: `agent_vault_invite` → open the link in that tab → click through the five steps → `agent_vault_find_vault` finds it and tops up the refund key → `agent_vault_propose_trade` → open the approval link, one click → `agent_vault_execute_trade` (stand-in route) → close to the source wallet. Remove the virtual authenticator afterwards.
+- [ ] **Step 5:** Record in `docs/STATUS.md`: each step's result, the transaction size of the opening, the fee paid, and that this run used a virtual passkey and the extension (no deeplinks, no Safari, no real Face ID). Leak gate; commit `Record the Chrome rehearsal`; push `main`.
+
+### Task 8: Devnet run on the owner's phone
 
 **Files:** `docs/STATUS.md` (on `main`); throwaway pins on a local branch only.
 

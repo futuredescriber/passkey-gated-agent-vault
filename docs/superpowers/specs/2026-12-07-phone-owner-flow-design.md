@@ -42,7 +42,10 @@ the owner does starts from that link.
   unnecessary. The kit's table path for computer users stays as it is.
 - Other wallets. The design should not block Solflare or Backpack, but they
   are not built or tested here.
-- Desktop browser extensions. The kit's `sign-opening` stays as it is.
+- Desktop browser extensions as an owner path. The kit's `sign-opening`
+  stays as it is. (The setup page does learn to ask a Wallet Standard
+  extension to sign the same v1 opening, for the Chrome rehearsal below; it
+  is a test path, not a supported owner path.)
 - Program changes. None are needed for this design.
 - Mainnet. Devnet and local networks only, as everywhere in this repository.
 
@@ -274,7 +277,14 @@ branch, as for the first devnet run) and are not committed to `main`.
 3. Phone setup page.
 4. Agent finds the vault and tops up the refund key.
 5. Approval page with the refund key as fee payer.
-6. Devnet run on the owner's phone; STATUS.
+6. **Chrome rehearsal (owner's decision, 2026-12-07):** a hands-free devnet
+   run in the agent computer's Chrome before the phone run: the page on
+   `http://localhost`, a CDP virtual authenticator in place of the owner's
+   passkey, and the Phantom extension with "Auto-Confirm on localhost" on.
+   It covers the plugin, the v1 opening, the finder, the top-up and
+   approvals; it does not cover Phantom's app deeplinks, Safari or real
+   Face ID, which only the phone run does.
+7. Devnet run on the owner's phone; STATUS.
 
 ## Later (not in this design)
 
