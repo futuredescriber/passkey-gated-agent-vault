@@ -1,0 +1,38 @@
+/* Screenshot-only colour option (never shipped), added with SCREENS_CSS=palette-banknote.
+   "Banknote": security paper and intaglio ink. A pale sage paper, green-black
+   ink for text and the main button, and the steel blue of an engraved
+   guilloche as the accent. */
+:root {
+  --bg: #e8ece4;
+  --card: #f8faf5;
+  --fg: #17231e;
+  --muted: #4c5852;
+  --edge: #d0d8cc;
+  --line: #6b786f;
+  --box: #dfe5da;
+  --accent: #2b5a70;
+  --accent-soft: #cddce3;
+  --danger: #a1261c;
+  --danger-bg: #f7e8e3;
+  --ok: #2a6620;
+  --ok-bg: #dfecd8;
+  --on-fg: #f8faf5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1512;
+    --card: #17201b;
+    --fg: #e3eae4;
+    --muted: #a0aca5;
+    --edge: #27322c;
+    --line: #74837a;
+    --box: #1e2823;
+    --accent: #8cc0d4;
+    --accent-soft: #233f4a;
+    --danger: #ff8e80;
+    --danger-bg: #3a1814;
+    --ok: #8fd27d;
+    --ok-bg: #1a3218;
+    --on-fg: #0f1512;
+  }
+}

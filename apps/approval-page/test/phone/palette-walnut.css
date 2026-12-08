@@ -1,0 +1,37 @@
+/* Screenshot-only colour option (never shipped), added with SCREENS_CSS=palette-walnut.
+   "Walnut": a desk-drawer safe. Warm stone grey, walnut-brown ink for text and
+   the main button, and lapis blue as the accent. */
+:root {
+  --bg: #e6e2db;
+  --card: #f7f5f1;
+  --fg: #2a1f17;
+  --muted: #5b4f45;
+  --edge: #d5cec3;
+  --line: #7c7064;
+  --box: #ddd6cc;
+  --accent: #2b4c8a;
+  --accent-soft: #d2daea;
+  --danger: #a5251b;
+  --danger-bg: #f8e7e2;
+  --ok: #2c6628;
+  --ok-bg: #e0ecda;
+  --on-fg: #f7f5f1;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17120e;
+    --card: #211a14;
+    --fg: #ede6dd;
+    --muted: #b1a597;
+    --edge: #352b21;
+    --line: #887a6b;
+    --box: #2b221a;
+    --accent: #a3bbec;
+    --accent-soft: #2a3555;
+    --danger: #ff9083;
+    --danger-bg: #3c1813;
+    --ok: #90d08a;
+    --ok-bg: #1b3019;
+    --on-fg: #17120e;
+  }
+}

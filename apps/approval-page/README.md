@@ -126,7 +126,8 @@ The `-keyboard` shots focus a field in a 375 by 420 viewport, about what an
 on-screen keyboard leaves; the `seq-` shots are the first screen of steps 1,
 2 and 4 and of an approval, closed and with `Details` open. With
 `SCREENS_CSS=<name>` as well, the shots add `test/phone/<name>.css`, a
-comparison the pages never ship.
+comparison the pages never ship: one of the colour options
+`palette-banknote`, `palette-walnut` and `palette-petrol`.
 
 ## Serve them locally
 
