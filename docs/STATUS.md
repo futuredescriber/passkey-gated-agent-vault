@@ -1,7 +1,8 @@
 # Status
 
 **Last updated: 2026-12-07. An unaudited prototype. Do not use it with real
-money.** Nothing is deployed on a public network and no pages are hosted.
+money.** Nothing is released and no pages are hosted. One throwaway devnet
+deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
 [Verifiable setup](VERIFIABLE-SETUP.md) tracks release verification, the
 reviewer demo, and the verification roadmap.
@@ -12,6 +13,53 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 `main`, direct wallet opening (`wallet_open`, tag 29) is
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
+
+## First devnet run with Phantom and the Hermes plugin (`devnet-test-1`)
+
+The whole owner and agent flow on Solana devnet, once, with throwaway keys and
+devnet SOL. The program was built from `8857d98` and deployed with a throwaway
+upgrade authority; the on-chain bytes matched the build. The local test branch
+`devnet-test-1` (`ba635d3`, not pushed) only pins the page config to that
+program and devnet; the pages were served at `http://localhost:48970`. The
+plugin's tools ran through `integrations/hermes/test/call_tool.py` (its Python
+handlers and Node bridge), not inside a Hermes agent session. Recorded on
+2026-12-07, x86_64 macOS host, Chrome 158, Phantom 26.45.0 in testnet mode
+(Solana Devnet), Node 26.
+
+| Step | Result |
+|---|---|
+| `verify-release` on devnet | **Passed**: fingerprint, program bytes, upgrade authority, 37 hosted page files |
+| `agent_vault_prepare_invitation` | **Passed**: same four checks; lookup table made and paid by the agent key |
+| Passkey enrolment and the kind-14 wallet-opening proof | **Done** by the owner with a real platform passkey on the setup page |
+| `sign-opening` with a Phantom **embedded** (server-held key) account | **Failed** every time: Phantom's signing service answered `Loaded accounts are not provided, but lookup table is used in the transaction`. Signing test transactions narrowed it down: the same account signed a transfer with and without a secp256r1 instruction, and failed on any transaction that loads one account through a lookup table. Nothing was sent |
+| `sign-opening` with a Phantom account imported from a private key | **Passed**: Phantom signed and submitted (`submittedBy: wallet`). Phantom added two ComputeBudget instructions; the program accepted them; the network fee was 85,000 lamports against the 10,000 that `check-opening` quoted |
+| `agent_vault_status` | **Confirmed**, with the Phantom account as source wallet |
+| `agent_vault_propose_trade`, approval page, owner's passkey | **Passed**: 0.001 SOL for at least 1,000 units of a devnet test mint; approved within the window |
+| `agent_vault_execute_trade` (stand-in route: the agent's own test tokens) | **Passed**: sleeve received 1,500 units; wrapped SOL fell by exactly 1,000,000 lamports |
+| `close` (refund key) | **Passed** after one rerun (public RPC rate limit mid-run; the rerun carried on as documented): SOL and the test tokens reached the Phantom account; nothing left |
+| `agent_vault_close_table` | **Closed** after the cooldown; rent returned to the agent key |
+
+Found, not fixed:
+
+- **Embedded Phantom accounts cannot open a vault** while the opening needs a
+  lookup table. Without the table the opening is about 60 bytes over the
+  1,232-byte limit (plus about 52 bytes if a wallet adds ComputeBudget
+  instructions).
+- **The plugin's `#do=wallet-open` link** puts the whole `vault-settings-v2`
+  code in `setup=`; the setup page accepts only its base64url part and refuses
+  the link. The end-to-end test compares the link text but never opens it.
+- **Wallets change the message.** `check-opening` verifies the exact message,
+  but Phantom adds ComputeBudget instructions before signing, so the fee paid
+  was not the one checked.
+- **`setup` gives no way back to the settings code** when its last check
+  fails (here a public RPC rate limit) after saving: `status` does not print it.
+- **The approval page needs a pasted fee key**, and the owner flow needs many
+  steps and copies between pages, kit and chat. The owner asked for far fewer.
+- **The leak gate flags the release manifest's hex hashes** as base58
+  addresses, so a pinned release cannot be committed as is.
+
+Not run: a Hermes agent session calling the tools, Solflare and Backpack, a
+real router, `close_to_source` with the source wallet, and any mainnet step.
 
 ## Local Wallet Standard signing handoff (`main`)
 
