@@ -55,7 +55,9 @@ export function show(...ids) {
 
 /** The chat app's own browser this page runs in, or null (inapp.js). */
 const inAppHere = () => inAppBrowser(navigator.userAgent, {
-  webauthn: Boolean(window.PublicKeyCredential), touchPoints: navigator.maxTouchPoints,
+  webauthn: Boolean(window.PublicKeyCredential),
+  telegram: Boolean(window.TelegramWebviewProxy || window.TelegramWebview),
+  touchPoints: navigator.maxTouchPoints,
 });
 // The tab's name marks when this page last tried to leave (a time only; never the link). It outlives a
 // reload of the same page, as when an Android fallback reopens it here, so that cannot loop.

@@ -19,14 +19,15 @@ const APPROVE_LINK = `${ORIGIN_A}/#do=approve&vault=V111111111111&seq=1`;
 test.before(setup);
 test.after(teardown);
 
-/** A phone in an app's browser: its user agent, optionally no WebAuthn; counts WebAuthn calls and fetches. */
-async function phone({ ua, noWebAuthn = false }) {
+/** A phone in an app's browser: its user agent, optionally Telegram's injected proxy and no WebAuthn; counts WebAuthn calls and fetches. */
+async function phone({ ua, telegram = false, noWebAuthn = false }) {
   const context = await E.browser.newContext({ userAgent: ua, viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, timezoneId: process.env.TZ });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: ORIGIN_A });
-  await context.addInitScript(({ noWebAuthn }) => {
+  await context.addInitScript(({ telegram, noWebAuthn }) => {
     const w = window;
     w.__probe = { webauthn: 0, fetches: 0 };
     w.__csp = [];
+    if (telegram) w.TelegramWebviewProxy = { postEvent() {} };
     document.addEventListener('securitypolicyviolation', (e) => w.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
     const realFetch = w.fetch.bind(w);
     w.fetch = (...a) => {
@@ -44,7 +45,7 @@ async function phone({ ua, noWebAuthn = false }) {
         };
       }
     }
-  }, { noWebAuthn });
+  }, { telegram, noWebAuthn });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -53,18 +54,18 @@ async function phone({ ua, noWebAuthn = false }) {
 
 const visibleSections = (page) => page.evaluate(() => [...document.querySelectorAll('main > section')].filter((s) => !s.hidden).map((s) => s.id));
 
-test("a chat app's browser on an iPhone (no WebAuthn, says it is Safari): one try to leave, then the screen; step 1 never renders, nothing kept", async () => {
-  const { context, page, errors } = await phone({ ua: IPHONE_SAFARI, noWebAuthn: true });
+test("Telegram's browser on an iPhone (no WebAuthn, its proxy, says it is Safari): one try to leave, then the screen; step 1 never renders, nothing kept", async () => {
+  const { context, page, errors } = await phone({ ua: IPHONE_SAFARI, telegram: true, noWebAuthn: true });
   await page.goto(SETUP_LINK, { waitUntil: 'commit' }); // the page's own attempt to leave keeps "load" pending here
   assert.equal(await waitState(page, ['inapp-leaving'], 5_000), 'inapp-leaving');
   assert.deepEqual(await visibleSections(page), [], 'nothing renders while it tries to leave');
   assert.equal(await waitState(page, ['inapp'], 5_000), 'inapp');
   assert.deepEqual(await visibleSections(page), ['inapp'], 'only the screen');
   assert.equal(await textOf(page, '#inapp h2'), 'Open in your browser');
-  assert.equal(await textOf(page, '#inapp-why'), "Passkeys don't work inside this app's browser.");
+  assert.equal(await textOf(page, '#inapp-why'), "Passkeys don't work inside Telegram's browser.");
   assert.equal(await textOf(page, '#inapp-go'), 'Open in Safari');
-  assert.equal(await textOf(page, '#inapp-hint'), "Or open this app's menu (⋯) and choose Open in Safari.");
-  assert.equal(await textOf(page, '#inapp-setting'), "Some apps can open every link in Safari: in the app's Settings, Data and Storage, Open Links In, Safari.");
+  assert.equal(await textOf(page, '#inapp-hint'), 'Or tap ⋯ and choose Open in Safari.');
+  assert.equal(await textOf(page, '#inapp-setting'), 'To open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.');
   // The button is a link to this same address in Safari, built from the page's location: fragment unchanged.
   assert.equal(await page.locator('#inapp-go').getAttribute('href'), `x-safari-${SETUP_LINK}`);
   assert.equal(await page.locator('#open-intro').isVisible(), false);
@@ -129,6 +130,7 @@ test('a phone browser with no WebAuthn and no known marker is taken for an app b
   assert.deepEqual(await visibleSections(page), ['inapp']);
   assert.equal(await textOf(page, '#inapp-why'), "Passkeys don't work inside this app's browser.");
   assert.equal(await textOf(page, '#inapp-go'), 'Open in Safari');
+  assert.equal(await textOf(page, '#inapp-setting'), 'In Telegram, to open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.');
   assert.deepEqual(errors, []);
   assert.deepEqual(await page.evaluate(() => window.__csp), [], 'the page CSP refuses nothing');
   await context.close();

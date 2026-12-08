@@ -301,18 +301,20 @@ Vault open. You can go back to the chat.
 
 A link tapped in a chat app often opens in the app's own browser, where
 passkeys do not work. Both pages, on every link, first look for one: a phone
-browser with no WebAuthn at all (`PublicKeyCredential` missing, as in some
-chat apps' iOS browsers), or the user-agent markers of Facebook, Instagram,
-LINE, WeChat, Snapchat, LinkedIn, X, Discord and Android's WebView
-(`; wv)`). If so, before anything renders, they try once to reopen the same
-address, fragment included, in the phone's browser: `x-safari-https://…` on
-iOS (iOS 17 and later) and an Android
+browser with no WebAuthn at all (`PublicKeyCredential` missing, as in
+Telegram's iOS browser), Telegram's injected proxy (`TelegramWebviewProxy`),
+or the user-agent markers of Telegram, Facebook, Instagram, LINE, WeChat,
+Snapchat, LinkedIn, X, Discord and Android's WebView (`; wv)`). If so, before
+anything renders, they try once to reopen the same address, fragment
+included, in the phone's browser: `x-safari-https://…` on iOS (iOS 17 and
+later) and an Android
 `intent://…#Intent;scheme=https;S.browser_fallback_url=…;end` link with no
 package (the default browser). This is best effort: an app may refuse both,
 and no web API promises either. 1.5 s later, if the page is still there, it
-shows `Open in your browser`, with a link making the same attempt, `Copy
-link`, the app's own menu, and on iOS the setting some chat apps have
-(Settings, Data and Storage, Open Links In, Safari). It also appears instead
+shows `Open in your browser` (naming the app when known), with a link making
+the same attempt, `Copy link`, and the app's own menu. On iOS, in Telegram or
+an unnamed app, it also gives Telegram's setting for good: Telegram →
+Settings → Data and Storage → Open Links In → Safari. It also appears instead
 of an error if a passkey call finds no WebAuthn. Safari's in-app view and
 Chrome Custom Tabs, where passkeys work, are not flagged.
 

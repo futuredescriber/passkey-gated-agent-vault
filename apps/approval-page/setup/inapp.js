@@ -3,13 +3,14 @@
 //
 // Best effort: no web API says "this is an in-app browser" or opens the
 // phone's browser. The first sign is the one that matters: a phone browser
-// with no WebAuthn at all (some chat apps' iOS browsers have no
-// PublicKeyCredential). Then user-agent tokens. Leaving uses Safari's `x-safari-https:` scheme on iOS (iOS 17 and
-// later) and an Android `intent:` link with no package (the default browser).
+// with no WebAuthn at all (Telegram's iOS browser has no PublicKeyCredential).
+// Then Telegram's injected proxy, and user-agent tokens. Leaving uses
+// Safari's `x-safari-https:` scheme on iOS (iOS 17 and later) and an Android `intent:` link with no package (the default browser).
 // An app may refuse either; the page then shows how to leave by hand.
 
 /** User-agent markers of chat and social apps' own browsers, with the app's name ('' when unnamed). */
 const APPS = [
+  [/Telegram/i, 'Telegram'],
   [/\bFBA[NV]\/|\bFB_IAB\b|\bFBIOS\b/, 'Facebook'],
   [/\bInstagram\b/, 'Instagram'],
   [/\bLine\//, 'LINE'],
@@ -31,14 +32,16 @@ export function phoneOs(ua = '', touchPoints = 0) {
  * The in-app browser this page runs in, or null in an ordinary browser.
  * `webauthn` says whether the window has `PublicKeyCredential`: a phone
  * browser without it is taken for an app's own browser, whatever it is.
- * `touchPoints` tells an iPad
- * (which says "Macintosh") from a Mac. Safari's own view controller and
+ * `telegram` says whether the window has Telegram's injected proxy
+ * (`TelegramWebviewProxy` or `TelegramWebview`), which names the app when
+ * its user agent does not. `touchPoints` tells an iPad (which says
+ * "Macintosh") from a Mac. Safari's own view controller and
  * Chrome Custom Tabs look like the browser they are, and support passkeys.
  * @returns {{ app: string, os: 'ios' | 'android' | 'other' } | null}
  */
-export function inAppBrowser(ua = '', { webauthn = true, touchPoints = 0 } = {}) {
+export function inAppBrowser(ua = '', { webauthn = true, telegram = false, touchPoints = 0 } = {}) {
   const os = phoneOs(ua, touchPoints);
-  const named = APPS.find(([re]) => re.test(ua))?.[1];
+  const named = telegram ? 'Telegram' : APPS.find(([re]) => re.test(ua))?.[1];
   if (named !== undefined) return { app: named, os };
   return !webauthn && os !== 'other' ? { app: '', os } : null;
 }
@@ -65,13 +68,17 @@ export function browserLink(loc, os) {
 export function inAppText({ app, os }) {
   const where = app ? `${app}'s` : "this app's";
   const browser = os === 'ios' ? 'Safari' : 'browser';
-  const menu = `Or open this app's menu (${os === 'android' ? '⋮' : '⋯'}) and choose Open in ${browser}.`;
+  const dots = os === 'android' ? '⋮' : '⋯';
+  const menu = app === 'Telegram' ? `Or tap ${dots} and choose Open in ${browser}.` : `Or open this app's menu (${dots}) and choose Open in ${browser}.`;
+  // Telegram on iOS can open every link in Safari from now on. An unnamed iOS app browser is most
+  // likely Telegram's (its user agent says only Safari), so it gets the same path, said as an "if".
+  const path = 'Telegram → Settings → Data and Storage → Open Links In → Safari.';
+  const setting = os !== 'ios' ? '' : app === 'Telegram' ? `To open links in Safari from now on: ${path}` : app ? '' : `In Telegram, to open links in Safari from now on: ${path}`;
   return {
     why: `Passkeys don't work inside ${where} browser.`,
     go: os === 'ios' ? 'Open in Safari' : os === 'android' ? 'Open in browser' : null,
     hint: menu,
-    // Some chat apps on iOS can open every link in Safari from now on.
-    setting: os === 'ios' ? "Some apps can open every link in Safari: in the app's Settings, Data and Storage, Open Links In, Safari." : '',
+    setting,
   };
 }
 

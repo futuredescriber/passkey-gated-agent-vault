@@ -8,6 +8,8 @@ const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebK
 const ANDROID_WV = 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/124.0.0.0 Mobile Safari/537.36';
 
 const IN_APP = [
+  ['Telegram', 'android', `${ANDROID_WV} Telegram-Android/10.12.0 (Google Pixel 8; Android 14; SDK 34; HIGH)`],
+  ['Telegram', 'ios', `${IPHONE} Mobile/15E148 Telegram 10.12`],
   ['Facebook', 'ios', `${IPHONE} Mobile/15E148 [FBAN/FBIOS;FBAV/460.0.0.36.110;FBBV/600000000;FBDV/iPhone15,2;FBMD/iPhone;FBSN/iOS;FBSV/17.4]`],
   ['Facebook', 'android', `${ANDROID_WV} [FB_IAB/FB4A;FBAV/460.0.0.36.110;]`],
   ['Instagram', 'ios', `${IPHONE} Mobile/15E148 Instagram 330.0.3.12.235 (iPhone15,2; iOS 17_4; en_US; en; scale=3.00; 1179x2556; 600000000)`],
@@ -35,6 +37,14 @@ test('in-app browsers are told by their markers; ordinary browsers, Safari view 
   for (const [app, os, ua] of IN_APP) assert.deepEqual(inAppBrowser(ua), { app, os }, ua);
   for (const ua of BROWSERS) assert.equal(inAppBrowser(ua), null, ua);
   assert.equal(inAppBrowser(), null);
+});
+
+test("Telegram's injected proxy names Telegram whatever the user agent says (its iOS browser says only Safari)", () => {
+  const safari = `${IPHONE} Version/17.4 Mobile/15E148 Safari/604.1`;
+  assert.deepEqual(inAppBrowser(safari, { telegram: true }), { app: 'Telegram', os: 'ios' });
+  assert.deepEqual(inAppBrowser(safari, { telegram: true, webauthn: false }), { app: 'Telegram', os: 'ios' });
+  assert.deepEqual(inAppBrowser(ANDROID_WV, { telegram: true }), { app: 'Telegram', os: 'android' });
+  assert.equal(inAppBrowser(safari, { telegram: false }), null);
 });
 
 test('the first sign: a phone browser with no WebAuthn is an app browser; a computer without it is not flagged at load', () => {
@@ -95,10 +105,18 @@ test('the link is built from the location given, nothing else', () => {
 });
 
 test('the screen names the app (when known) and the browser, and the way through the menu', () => {
+  assert.deepEqual(inAppText({ app: 'Telegram', os: 'ios' }), {
+    why: "Passkeys don't work inside Telegram's browser.", go: 'Open in Safari', hint: 'Or tap ⋯ and choose Open in Safari.',
+    setting: 'To open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.',
+  });
+  assert.deepEqual(inAppText({ app: 'Telegram', os: 'android' }), {
+    why: "Passkeys don't work inside Telegram's browser.", go: 'Open in browser', hint: 'Or tap ⋮ and choose Open in browser.', setting: '',
+  });
   assert.deepEqual(inAppText({ app: '', os: 'ios' }), {
     why: "Passkeys don't work inside this app's browser.", go: 'Open in Safari', hint: "Or open this app's menu (⋯) and choose Open in Safari.",
-    setting: "Some apps can open every link in Safari: in the app's Settings, Data and Storage, Open Links In, Safari.",
+    setting: 'In Telegram, to open links in Safari from now on: Telegram → Settings → Data and Storage → Open Links In → Safari.',
   });
+  assert.equal(inAppText({ app: 'Instagram', os: 'ios' }).setting, '', "no path we have not seen for another app");
   assert.deepEqual(inAppText({ app: 'Instagram', os: 'android' }), {
     why: "Passkeys don't work inside Instagram's browser.", go: 'Open in browser', hint: "Or open this app's menu (⋮) and choose Open in browser.", setting: '',
   });
