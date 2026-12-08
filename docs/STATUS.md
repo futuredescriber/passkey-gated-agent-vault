@@ -13,6 +13,45 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Local Wallet Standard signing handoff (`main`)
+
+Desktop Wallet Standard handoff for `wallet_open`, tested locally with simulated
+HTTP/RPC calls; not yet tested live against a real browser wallet extension.
+`7fdbe33` adds:
+
+- **`packages/kit/src/wallet-handoff.js`** (`signOpeningInBrowser`): starts an
+  ephemeral `127.0.0.1` server authenticated with a 256-bit per-session token
+  in the URL fragment (`X-Session-Token` header), `Host` check, strict CSP
+  (`default-src 'none'; script-src 'self'; connect-src 'self'`), and no RPC URL
+  exposed to the browser. Discovers desktop wallets via Wallet Standard
+  (`wallet-standard:register-wallet` / `wallet-standard:app-ready`), checks the
+  connected account matches `payoutWallet`, wraps the verified `unsignedMessage`
+  into an unsigned v0 wire transaction, and submits via
+  `solana:signAndSendTransaction` on devnet (falling back to
+  `solana:signTransaction` + kit RPC broadcast) or `solana:signTransaction` +
+  kit RPC broadcast on local networks. Refuses mainnet and testnet.
+- **`agent-vault sign-opening`** in `packages/kit/bin/agent-vault.mjs`: runs
+  `verify-release` and `check-opening` first, then opens the local handoff page
+  and returns `openSignature` and `submittedBy`.
+- **`integrations/hermes/agent-vault/verifier/`** synced with `packages/kit`
+  (`verifier.mjs copy` and `check`). `apps/approval-page` stays offline and
+  wallet-free.
+
+Recorded on 2026-12-07, x86_64 macOS host, Node 26, at `7fdbe33`.
+
+| Check | Command | Result |
+|---|---|---|
+| Wallet handoff unit tests | `node --test packages/kit/test/wallet-handoff.test.mjs` | **4 passed**, 0 failed: mainnet/testnet and non-v0 refusal; strict CSP, host, and session-token enforcement; devnet `signature` path; localnet `signedTransaction` + kit RPC retry/broadcast path; browser cancel and timeout |
+| Kit, client, page, Hermes bridge | `npm test` in `packages/vault-client`; `node apps/approval-page/scripts/page.mjs check` and `npm test` in `apps/approval-page`; `node integrations/hermes/scripts/verifier.mjs check` and `node --test integrations/hermes/test/*.test.mjs` | **25 passed**; **Passed**, **53 passed**; **27 files match**, **8 passed** |
+| Leak gate | `scripts/leak-gate.sh` (with private pattern file) | **Passed** |
+
+Not run: live signing with a real Phantom/Solflare/Backpack extension on devnet
+or localnet, `packages/kit/test/ic.test.mjs` (`@noble/curves` not installed in
+this checkout's `packages/kit/node_modules`), local validator E2E, Playwright,
+Rust/LiteSVM, and Lean checks (none of those areas changed). Mobile wallet
+handoff (Android MWA, iOS Safari Universal Links) and standalone source-wallet
+`close_to_source` remain unbuilt.
+
 ## Hermes plugin (`main`)
 
 Roadmap step 6 (link 1), built and tested locally; not in the Hermes catalog

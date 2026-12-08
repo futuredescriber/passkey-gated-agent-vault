@@ -32,10 +32,12 @@ first adapter is a Hermes plugin (`integrations/hermes/agent-vault`); it has
 no strategy and no router.
 
 **Not everything the program supports has a tool yet.** No tool outside the
-tests can close a vault with the source wallet or connect a browser wallet to
-sign the opening transaction. The Hermes plugin proposes trades and carries
-out approved ones, but only along a route it is given. The sections below say
-where this matters.
+tests can close a vault with the source wallet, and mobile wallet handoff
+(Android MWA and iOS Safari Universal Links) is not built yet. The kit's
+`sign-opening` command connects desktop Wallet Standard browser extensions
+(Phantom, Solflare, Backpack) on localhost after `check-opening` verifies the
+exact message. The Hermes plugin proposes trades and carries out approved ones,
+but only along a route it is given. The sections below say where this matters.
 
 ---
 
@@ -46,7 +48,7 @@ where this matters.
 | Part | What it does | What it cannot do |
 |---|---|---|
 | **Vault program** (`programs/vault`) | Holds the money and checks the rules for every action (`wallet_open`, trades, withdrawals, exits, top-ups, stray sweeps, mint enrollment) | See the browser screen or check prices |
-| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds `vault-settings-v2` wallet-opening setups, saves the vault's refund key, checks pinned releases (`verify-release`, including the IC page canister's module hash, controllers, asset permissions and page hashes from certified state), prepares and closes setup lookup tables (`prepare-table`, `close-table`), verifies a wallet-opening transaction before signing (`check-opening`), checks finalized vaults (`status`, `links`), shows the refund key (`refund-key`), closes a vault (`close`), wraps later plain-SOL top-ups (`sweep-in`), and sweeps stray tokens (`sweep-stray`) | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
+| **Kit** (`packages/kit`) | Runs on the owner's computer. Builds `vault-settings-v2` wallet-opening setups, saves the vault's refund key, checks pinned releases (`verify-release`, including the IC page canister's module hash, controllers, asset permissions and page hashes from certified state), prepares and closes setup lookup tables (`prepare-table`, `close-table`), verifies a wallet-opening transaction before signing (`check-opening`), hands the verified v0 message to a desktop Wallet Standard browser extension on localhost (`sign-opening`), checks finalized vaults (`status`, `links`), shows the refund key (`refund-key`), closes a vault (`close`), wraps later plain-SOL top-ups (`sweep-in`), and sweeps stray tokens (`sweep-stray`) | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Passkey pages** (`apps/approval-page`) | The setup page makes the passkey (`#do=enrol`), signs offline kind-14 wallet-opening proofs (`#do=wallet-open`), and verifies opened vaults (`#do=check`). The approval page shows trades, withdrawals, exits, lockdowns, and mint additions | Change the program's rules. A dishonest page can mislead the owner about what they are signing. No page asks for the refund key or connects to a wallet yet |
 | **Agent key** | A key, not an app. Whatever uses it can create/close the setup lookup table, suggest trades, carry out approved ones, and pay small fees. The Hermes plugin uses it | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
 | **Hermes plugin** (`integrations/hermes/agent-vault`) | Gives a Hermes agent tools to show its public key, check the release pinned at the plugin's commit and the owner's settings, create and close the setup lookup table, read back the opened vault, record trade proposals, and carry out approved ones (`begin_swap`, a given route, `finish_swap`). It runs exact copies of the kit's checks, with the agent key from Hermes's secret settings. [README](../integrations/hermes/agent-vault/README.md) | Approve, withdraw, open a vault, or find a route. It does not build settings: the owner's kit does, keeping the refund key |
