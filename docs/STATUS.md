@@ -14,6 +14,44 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Chrome rehearsal (`rehearsal-1`)
+
+The phone owner flow on Solana devnet, once, in a desktop Chrome, with a CDP
+virtual authenticator in place of the owner's passkey. The pages and plugin ran
+from `phone-owner-flow` at `0c3cd83`; the local branch `rehearsal-1` (`bb7d520`,
+not pushed) only pins the page config to the devnet program of the first devnet
+run and to the public devnet endpoint (program unchanged since `8857d98`; on-chain
+bytes matched that build). The release pin was not committed (leak gate, as
+before). Pages served at `http://localhost:48980`; tools run through
+`integrations/hermes/test/call_tool.py`. Recorded on 2026-12-08, x86_64 macOS host,
+Chrome 158, Node 26.
+
+| Step | Result |
+|---|---|
+| `agent_vault_invite` (0.1 SOL, one test mint, fixed) | **Passed**: release check (fingerprint, program bytes, authority, 47 hosted page files); one link |
+| Setup page with the Phantom **extension** (Phantom in Testnet Mode, Solana devnet) | **Passed** on the second attempt: `Create passkey`, `Connect wallet` (Phantom asked `Connect` for the page's origin), `Confirm with Face ID`, `Approve the transaction in your wallet.` (Phantom showed `Confirm Transaction`, -0.1 SOL, network fee 0.00001 SOL; Auto-Confirm on localhost did not sign it without a click), `Vault open. You can go back to the chat.` Phantom returned the **v1 opening of 1,195 bytes** with its message byte for byte unchanged (the page's check passed); fee 10,000 lamports. A first attempt stopped at Phantom's connect prompt, as nobody could tap |
+| `agent_vault_find_vault` (Phantom vault) | **Passed**: vault found with the Phantom account as source wallet; refund key topped up with 5,000,000 lamports |
+| Exit and `Send everything` (Phantom vault) | **Passed**: 88,820,000 lamports back to the Phantom account; 6,180,000 stayed in the vault account |
+| Setup page with a **stand-in** Wallet Standard wallet (first attempt, while Phantom could not be tapped) (throwaway devnet key, injected into the tab) | **Passed**: `Create passkey`, `Connect wallet`, `Confirm with Face ID`, `Vault open. You can go back to the chat.` The opening was one **v1 transaction of 1,195 bytes**, no lookup table, fee 10,000 lamports; the wallet returned it unchanged and the bytes on chain were the bytes checked |
+| `agent_vault_find_vault` | **Passed**: vault found with the stand-in as source wallet; refund key topped up with 5,000,000 lamports |
+| `agent_vault_propose_trade`, approval page, virtual passkey | **Passed**: one sentence and `Approve with Face ID`, one tap; fee paid by the refund key the page keeps (no fee key asked) |
+| `agent_vault_execute_trade` (stand-in route: the agent's own test tokens) | **Passed**: sleeve received 1,500 units; wrapped SOL fell by 1,000,000 lamports |
+| Exit with the passkey and `Send everything` on the approval page | **Passed**: exit in effect; wrapped SOL, test tokens and loose SOL reached the source wallet, paid by the kept refund key. 6,180,000 lamports stayed in the vault account |
+
+Found, not fixed:
+
+- **A phone-opened vault cannot be fully closed from the pages.** After exit and
+  `Send everything`, the vault account's lamports remain; the page points to
+  `agent-vault close`, which needs a kit-saved setup the phone flow never makes.
+- **The extension path waits silently** at `Connect wallet` while the wallet's own
+  connect prompt is open.
+- **Phantom's Auto-Confirm on localhost** did not sign the opening by itself: both
+  the connect and the transaction needed a click in Phantom.
+
+Not run: the Phantom app deeplinks, the trade and approval with the Phantom-opened vault (run with the stand-in's vault), Safari, a
+phone, real Face ID, a Hermes agent session, a real router, `agent-vault close`,
+`close_to_source` with the source wallet, and any mainnet step.
+
 ## Phantom phone spike (2026-12-07, no repository code)
 
 A throwaway test page (not committed) served over the owner's private
