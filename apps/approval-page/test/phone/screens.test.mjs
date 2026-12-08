@@ -136,11 +136,15 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
 
     await O.go(page, `${ORIGIN_A}/setup/`);
     await shot(page, '00-setup-start');
-    await openFold(page, '#restore');
-    await shot(page, '00b-setup-restore-box');
+    await page.click('#restore-open');
+    await shot(page, '00b-setup-restore-screen');
+    await page.click('#restore-back');
 
     await O.go(page, inv.url);
     await shot(page, '01-step1-create-passkey');
+    await page.click('#protect-open');
+    await shot(page, '01a-how-youre-protected');
+    await page.click('#protect-back');
     await openFold(page, '#open-details');
     await shot(page, '01b-step1-details');
     await page.evaluate(() => { document.getElementById('open-details').open = false; });
@@ -208,12 +212,11 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await shot(B.page, '09c-error-endpoint-down');
     B.gates.rpcDown = false;
     await page.evaluate(() => localStorage.clear());
-    await O.go(page, `${ORIGIN_A}/setup/`);
-    await openFold(page, '#restore');
+    await O.go(page, `${ORIGIN_A}/setup/#do=restore`);
     await page.fill('#restore-key', b58(O.newWallet().secret));
     await page.click('#restore-go');
     await page.waitForFunction(() => document.getElementById('restore-msg').textContent !== '');
-    await shot(page, '09d-restore-box-not-this-key');
+    await shot(page, '09d-restore-screen-not-this-key');
 
     // ------------------------------------------------------------ the approval page
     const P = await phone();
@@ -230,8 +233,21 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     const approve = link(PORT_A, { do: 'approve', vault: vault.vault, seq: p.seq });
     await E.open(P.page, approve);
     await shot(P.page, '11-approve');
+    await P.page.click('#protect-open');
+    await shot(P.page, '11a-how-youre-protected');
+    await P.page.click('#protect-back');
     await E.openDetails(P.page);
     await shot(P.page, '11b-approve-details');
+    // This phone keeps no refund key: one sentence and a quiet way to restore it.
+    await P.page.evaluate((k) => localStorage.removeItem(k), `agent-vault:refund:${vault.vault}`);
+    await E.open(P.page, approve);
+    await shot(P.page, '11d-approve-no-refund-key-here');
+    // The same vault opened on another page address: the row warns instead of matching.
+    await E.open(P.page, link(E.PORT_B, { do: 'approve', vault: vault.vault, seq: p.seq }));
+    await shot(P.page, '11e-approve-passkey-of-another-address');
+    await E.open(P.page, approve);
+    await P.page.evaluate(([k, v]) => localStorage.setItem(k, v), [`agent-vault:refund:${vault.vault}`, refund.b58]);
+    await E.open(P.page, approve);
     await P.page.evaluate(() => { document.getElementById('details').open = false; });
     await holdPasskey(P.page);
     await P.page.click('#go');
@@ -240,6 +256,8 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await releasePasskey(P.page);
     await waitState(P.page, ['done', 'not-done', 'unknown', 'error', 'failed', 'retry'], 90_000);
     await shot(P.page, '12-approved');
+    await E.openDetails(P.page);
+    await shot(P.page, '12b-approved-details');
     await E.open(P.page, approve);
     await shot(P.page, '13-error-already-approved');
 
@@ -277,6 +295,8 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await P.page.click('#sweep');
     await waitState(P.page, ['swept'], 120_000);
     await shot(P.page, '17b-sent-everything');
+    await E.open(P.page, link(PORT_A, { do: 'exit', vault: vault.vault }));
+    await shot(P.page, '17c-error-vault-closed');
     await E.open(P.page, link(PORT_A, { do: 'overview', vault: vault.vault }));
     await shot(P.page, '18-overview');
 
