@@ -2,7 +2,7 @@
 import * as V from './client.js';
 import { FINALIZED, getAccounts, isCount, lamports, notCreated, plain } from './reads.js';
 
-const config = { ...FINALIZED, maxSupportedTransactionVersion: 0 };
+const config = { ...FINALIZED, maxSupportedTransactionVersion: 1 };
 const need = (ok, message) => { if (!ok) throw new Error(message); };
 const validKey = (key) => typeof key === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key)
   && V.toAddress(V.addressBytes(key)) === key;
@@ -24,14 +24,16 @@ async function transaction(rpc, signature, balanceAccount) {
   const { message, signatures } = t?.transaction ?? {};
   const meta = t?.meta;
   const valid = (ok) => need(ok, 'malformed or unavailable finalized receipt');
-  valid(isCount(t?.slot) && (t.version === 'legacy' || t.version === 0) && meta?.err === null && Array.isArray(meta.innerInstructions));
+  valid(isCount(t?.slot) && (t.version === 'legacy' || t.version === 0 || t.version === 1) && meta?.err === null && Array.isArray(meta.innerInstructions));
   valid(!Object.hasOwn(meta, 'status') || (meta.status?.Ok === null && Object.keys(meta.status).length === 1));
   const { numRequiredSignatures: n, numReadonlySignedAccounts: rs, numReadonlyUnsignedAccounts: ru } = message.header;
   const stat = message.accountKeys;
   valid(Array.isArray(stat) && stat.length <= 256 && [n, rs, ru].every(isCount) && n > rs && n + ru <= stat.length && signatures.length === n && signatures.every(isSignature) && signatures[0] === signature);
+  // Only v0 loads addresses from tables; v1 (SIMD-0385) has none.
   const loaded = meta.loadedAddresses ?? (t.version === 'legacy' ? { writable: [], readonly: [] } : null);
   const tables = message.addressTableLookups ?? [];
   valid(Array.isArray(tables) && (t.version === 0 || !tables.length));
+  valid(t.version === 0 || (loaded?.writable?.length === 0 && loaded?.readonly?.length === 0));
   const loadedIndices = new Set();
   for (const l of tables) {
     valid(Array.isArray(l.writableIndexes) && Array.isArray(l.readonlyIndexes));

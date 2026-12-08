@@ -7,24 +7,12 @@
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
 import { FINALIZED, checkNetwork, getAccounts, getRent, isCount } from './rpc.js';
-import { OlderSetup, WAIT, readSetup, refuseOlder, rule, signingAddress, sol } from './setup-rules.js';
+import { DEFAULTS, OlderSetup, WAIT, readSetup, refuseOlder, rule, signingAddress, sol } from './setup-rules.js';
 
 export * from './setup-rules.js';
 
 const I = V.instructions;
 const DAY = 24n * 3600n;
-
-/** Defaults for devnet and local tests, all in one place. Amounts are in lamports, times in seconds. */
-export const DEFAULTS = Object.freeze({
-  perTradeCap: 10_000_000n, // 0.01 SOL
-  dayCap: 50_000_000n, // 0.05 SOL
-  agentFee: V.DEFAULT_AGENT_FEE,
-  settingsDelay: DAY, // required wire field
-  recoveryDelay: 3n * DAY,
-  executionWindow: 120n,
-  expandable: false,
-  tokens: Object.freeze([]), // fixed vaults need a starting mint to trade
-});
 
 /** "This wallet" is the funding wallet that signs `wallet_open`; it becomes the only destination. */
 export const SOURCE_WALLET = 'Withdrawals only go back to this wallet. Use one you control and have backed up, not an exchange or a wallet the agent can access.';

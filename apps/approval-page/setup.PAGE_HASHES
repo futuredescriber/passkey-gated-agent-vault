@@ -3,9 +3,11 @@
 8c485097 6b704809 07aa1fc0 658ece2d 6b82768b a1184d06 97804034 28bb57c1  index.html
 59375f9d 26f37440 4ccf57dd 3977104b 905c1676 6a75594e 65e6e85e 64342f09  kit/check.js
 d2277f8b 75d7e3a5 1ba6cf24 b8821fcb 0f6e9401 9a660c24 57184333 9f154b7e  kit/client.js
+ff7ae569 7213a90c b27c5d38 1f48f8cc b0ed1476 05169312 31952f3c cb24fa74  kit/opening-rules.js
 4f0fc407 5af23417 e4807193 34d28c25 29d1b31e e4ecc758 2c7e0796 9adaec75  kit/reads.js
-5cecd47d 0ddd4f5f 26dfddac c83dacd2 8eb2df7a b2116594 69f2336c f3e0caa3  kit/receipts.js
-fdc9e0ea bde805f1 b7c24991 d633fe54 585dfdc7 6fc9dfa5 24335c9b 6be630f8  kit/setup-rules.js
+ab9e8698 e0dee31c 82a3eecc c9d5f133 b8c85639 2a9f4f19 18c3a34c df262193  kit/receipts.js
+deaa89e1 bb1014af c9b0d8be dd82fca2 0591c5e6 780c2f7b 06c16026 9ee5c7e6  kit/setup-rules.js
+16dade57 7183538e 95e6adba 9807c2c1 89dc7bf5 ff0b16de 2899105e 8a715a04  kit/v1.js
 beecc6db 84bbc5a5 b6f3edf9 b5b0e661 80b5f3f6 22fadb41 8aeec10a 439a2ef0  opened.js
 d46dd5f7 ba62657e 080d2638 38289f10 62e5d1f2 555f3d9c 6e50740b 6bb9b0cd  recover-key.js
 aca0a408 466d699b 31cf8a4b a8d75701 c8cadb48 350bf46b cbfd0cc0 d55fbba0  setup-core.js

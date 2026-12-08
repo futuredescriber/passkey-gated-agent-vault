@@ -19,6 +19,18 @@ export const LIMITS = Object.freeze({
   MAX_DAY: 1_250_000_000n,
 });
 
+/** Defaults for devnet and local tests, all in one place. Amounts are in lamports, times in seconds. */
+export const DEFAULTS = Object.freeze({
+  perTradeCap: 10_000_000n, // 0.01 SOL
+  dayCap: 50_000_000n, // 0.05 SOL
+  agentFee: V.DEFAULT_AGENT_FEE,
+  settingsDelay: DAY, // required wire field
+  recoveryDelay: 3n * DAY,
+  executionWindow: 120n,
+  expandable: false,
+  tokens: Object.freeze([]), // fixed vaults need a starting mint to trade
+});
+
 export const WAIT = 'If you already sent, wait and do not send again. A transaction can take a while to finalize, so not seeing one proves nothing.';
 
 export const rule = (ok, message) => {

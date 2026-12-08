@@ -51,6 +51,20 @@ test('waiting when not open yet, and confirmed when opened with matching wallet-
   assert.deepEqual([r.state, r.creator, r.deposit, r.reasons, r.openSignature], ['confirmed', owner, s.deposit, [], defaultOpening.signature]);
 });
 
+test('a v1 wallet opening (no lookup table) is read like the v0 one', async () => {
+  const v1 = { ...walletOpening(100, { wallet: owner, expiresAt: NOW, sigName: 'v1 opening' }), version: 1 };
+  const r = await check({ data: vaultData(), transactions: [v1] });
+  assert.deepEqual([r.state, r.creator, r.reasons, r.openSignature], ['confirmed', owner, [], v1.signature]);
+  // A v1 transaction never loads addresses from a table.
+  const loaded = (m, p, next) => (m !== 'getTransaction' ? next() : next().then((raw) => {
+    raw.meta.loadedAddresses.readonly.push(address('loaded'));
+    return raw;
+  }));
+  const refused = await check({ data: vaultData(), transactions: [v1], override: loaded });
+  assert.notEqual(refused.state, 'confirmed');
+  assert.match(refused.reasons.join(), /malformed or unavailable finalized receipt/);
+});
+
 test('walletOpeningReceipt accepts bracketed ComputeBudget + Lighthouse + Memo v2 and rejects broken adjacency or unknown sibling programs', async () => {
   const budgetIx = { program: COMPUTE_BUDGET, accounts: [], data: V.hexEncode(V.concat(V.u8(2), new Uint8Array([0, 0, 1, 0]))) };
   const lighthouseIx = { program: LIGHTHOUSE, accounts: [owner], data: V.hexEncode(Uint8Array.of(1, 2, 3)) };

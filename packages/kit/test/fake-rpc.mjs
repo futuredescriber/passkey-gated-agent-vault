@@ -38,6 +38,7 @@ export function toRaw(t, depositAddress, lookedUp = []) {
         header: { numRequiredSignatures: t.signers.length, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 0 },
         recentBlockhash: SYSTEM,
         instructions: t.instructions.map(ix),
+        ...(t.version === 1 ? { transactionConfig: { computeUnitLimit: 400_000, heapSize: null, loadedAccountsDataSizeLimit: 4_194_304, priorityFee: null } } : {}),
         ...(t.version === 0 ? { addressTableLookups: lookedUp.length ? [{ accountKey: address('table'), writableIndexes: lookedUp.map((_, i) => i), readonlyIndexes: [] }] : [] } : {}),
       },
     },
@@ -102,8 +103,13 @@ export class FakeRpc {
     const start = before ? this.entries.findIndex((e) => e.t.signature === before) + 1 : 0;
     return this.entries.slice(start, start + limit).map(({ t, raw }) => ({ signature: t.signature, slot: t.slot, err: raw.meta.err, confirmationStatus: 'finalized' }));
   }
-  getTransaction(sig) {
-    return this.entries.find((e) => e.t.signature === sig)?.raw ?? null;
+  getTransaction(sig, { maxSupportedTransactionVersion } = {}) {
+    const raw = this.entries.find((e) => e.t.signature === sig)?.raw ?? null;
+    // As a real node: a versioned transaction above the asked-for version is an error.
+    if (typeof raw?.version === 'number' && !(raw.version <= maxSupportedTransactionVersion)) {
+      throw new Error(`Transaction version (${raw.version}) is not supported by the requesting client`);
+    }
+    return raw;
   }
   /** Positions come from `index`; a block with an unknown position is not available. */
   getBlock(slot) {

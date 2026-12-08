@@ -125,7 +125,7 @@ test('tools/pin.mjs pins the program and network together, and refuses missing, 
 
 test('only page files are shipped; the approval page holds no setup code', () => {
   for (const [page, dir] of Object.entries(PAGES)) {
-    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^kit\/[a-z-]+\.js$/, `${page}: ${f}`);
+    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^kit\/[a-z0-9-]+\.js$/, `${page}: ${f}`);
   }
   assert.ok(!siteFiles(PAGES.site).some((f) => f.startsWith('kit/')));
   const app = siteFiles(PAGES.site).filter((f) => !f.startsWith('vault-client/')).map((f) => read(PAGES.site, f)).join('\n');
@@ -160,7 +160,9 @@ test('pages never ask for the refund key: only known fields, no wallet connectio
     assert.equal(html.length + made.length, [...code.matchAll(/<(?:input|textarea|select)\b|el\('(?:input|textarea|select)'/g)].length, 'every field has an id');
     assert.deepEqual([...html, ...made].map((m) => m[1]).sort(), fields[page], page);
     assert.doesNotMatch(code, /contenteditable|type: 'file'|type="file"|prompt\(/i, page);
-    assert.doesNotMatch(code, /window\.solana|phantom|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
+    // The kit's opening rules name Phantom in one refusal (opening-rules.js); that is no wallet connection.
+    const named = code.replaceAll('Phantom changed the transaction, so nothing was sent.', '');
+    assert.doesNotMatch(named, /window\.solana|phantom|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
     assert.doesNotMatch(code, /closeToSource\(|refundKeyFile|refund-keys/, page);
     assert.ok(!own.some((f) => /kit\/(keys|close|store)\.js/.test(f)), page);
   }
