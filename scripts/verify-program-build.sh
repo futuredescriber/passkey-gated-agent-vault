@@ -13,6 +13,7 @@ DO_SV_BUILD=0
 OUT_DIR=""
 RPC_URL=""
 USE_SOLANA_VERIFY=0
+ALLOW_DIFFERENT_IMAGE=0
 DRY_RUN=0
 EXTRA_BUILD_ARGS=()
 
@@ -35,6 +36,7 @@ Options:
                            `agent-vault verify-release` (requires --fingerprint)
   --solana-verify          With --rpc, also compare `solana-verify get-program-hash` with the
                            artifact's solana-verify hash (SHA-256 without trailing zero bytes)
+  --allow-different-image  Treat a mismatched build container image digest as a warning instead of failing
   --dry-run                Validate inputs and print planned verification steps without running
                            Docker or RPC calls
   -h, --help               Show this help message
@@ -87,6 +89,10 @@ while [ $# -gt 0 ]; do
       ;;
     --solana-verify)
       USE_SOLANA_VERIFY=1
+      shift
+      ;;
+    --allow-different-image)
+      ALLOW_DIFFERENT_IMAGE=1
       shift
       ;;
     --dry-run)
@@ -268,7 +274,11 @@ fi
 if [ "$DO_SV_BUILD" -eq 1 ] && [ -n "$EXPECTED_SV_IMAGE" ]; then
   BUILT_SV_IMAGE=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).image || "")' "$SV_OUT/build-info.json")
   if [ "$BUILT_SV_IMAGE" != "$EXPECTED_SV_IMAGE" ]; then
-    echo "NOTE: solana-verify image differs (manifest: $EXPECTED_SV_IMAGE, local: $BUILT_SV_IMAGE), though output vault.so matched." >&2
+    if [ "$ALLOW_DIFFERENT_IMAGE" -eq 1 ]; then
+      echo "NOTE: solana-verify image differs (manifest: $EXPECTED_SV_IMAGE, local: $BUILT_SV_IMAGE), though output vault.so matched." >&2
+    else
+      die "solana-verify image mismatch: manifest expects $EXPECTED_SV_IMAGE, local build used $BUILT_SV_IMAGE (pass --allow-different-image to override)"
+    fi
   else
     echo "PASS: solana-verify image matches manifest ($BUILT_SV_IMAGE)"
   fi
@@ -277,7 +287,11 @@ fi
 if [ "$DO_BUILD" -eq 1 ] && [ -n "$EXPECTED_IMAGE_DIGEST" ] && [ -f "$BUILD_OUT/build-info.json" ]; then
   BUILT_IMAGE_DIGEST=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).buildImageDigest || "")' "$BUILD_OUT/build-info.json")
   if [ "$BUILT_IMAGE_DIGEST" != "$EXPECTED_IMAGE_DIGEST" ]; then
-    echo "NOTE: container image digest differs (manifest: $EXPECTED_IMAGE_DIGEST, local: $BUILT_IMAGE_DIGEST), though output vault.so matched." >&2
+    if [ "$ALLOW_DIFFERENT_IMAGE" -eq 1 ]; then
+      echo "NOTE: container image digest differs (manifest: $EXPECTED_IMAGE_DIGEST, local: $BUILT_IMAGE_DIGEST), though output vault.so matched." >&2
+    else
+      die "container image digest mismatch: manifest expects $EXPECTED_IMAGE_DIGEST, local build used $BUILT_IMAGE_DIGEST (pass --allow-different-image to override)"
+    fi
   else
     echo "PASS: container image digest matches manifest ($BUILT_IMAGE_DIGEST)"
   fi

@@ -179,6 +179,19 @@ test('local network submits signedTransaction through kit RPC and rejects direct
   });
   assert.equal(zeroRes.status, 400);
 
+  // Mutated message bytes are refused and never sent to the RPC.
+  const mutatedMsg = Uint8Array.from(msgBytes);
+  mutatedMsg[mutatedMsg.length - 1] ^= 0xff;
+  const mutatedWire = b64(V.concat(Uint8Array.of(1), sig.bytes, mutatedMsg));
+  const mutatedRes = await fetch(`${base}/result`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'X-Session-Token': token },
+    body: JSON.stringify({ signedTransaction: mutatedWire }),
+  });
+  assert.equal(mutatedRes.status, 400);
+  assert.match((await mutatedRes.json()).error, /does not match the verified unsignedMessage/);
+  assert.equal(sent.length, 0);
+
   // Valid signed v0 wire tx: first attempt fails simulation (400), retry succeeds.
   const signedWire = b64(V.concat(Uint8Array.of(1), sig.bytes, msgBytes));
   const firstTry = await fetch(`${base}/result`, {

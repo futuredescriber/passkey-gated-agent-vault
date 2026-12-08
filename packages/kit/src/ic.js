@@ -577,9 +577,15 @@ export async function checkCanister({ canister, pages, apiUrl, rootKey, nowMs })
   try {
     const held = await readAssetPermissions({ apiUrl, canisterId: canister.id, rootKey, nowMs });
     const holders = Object.entries(held).filter(([, l]) => l.length).map(([p, l]) => `${p}: ${l.join(', ')}`);
+    const controllerSet = new Set(canister.controllers);
+    const unlisted = Object.entries(held)
+      .map(([p, l]) => [p, l.filter((id) => !controllerSet.has(id))])
+      .filter(([, l]) => l.length)
+      .map(([p, l]) => `${p}: ${l.join(', ')}`);
     if (!holders.length) add('canister permissions', 'passed', 'Certified: nobody holds Commit, Prepare or ManagePermissions on the asset canister');
-    else if (canister.controllers.length) add('canister permissions', 'passed', `Certified ${holders.join('; ')} (the canister has controllers, who can change it anyway)`);
-    else add('canister permissions', 'failed', `The manifest says no controllers, but these principals can still change the pages: ${holders.join('; ')}`);
+    else if (!canister.controllers.length) add('canister permissions', 'failed', `The manifest says no controllers, but these principals can still change the pages: ${holders.join('; ')}`);
+    else if (unlisted.length) add('canister permissions', 'failed', `Principals outside the manifest's controllers hold asset permissions: ${unlisted.join('; ')}`);
+    else add('canister permissions', 'passed', `Certified ${holders.join('; ')} (all are listed controllers)`);
   } catch (e) {
     add('canister permissions', 'failed', `Could not read certified permissions: ${e.message}`);
   }

@@ -513,7 +513,7 @@ function readJsonBody(req) {
   });
 }
 
-function parseSignedV0Transaction(base64Text) {
+function parseSignedV0Transaction(base64Text, expectedMessage) {
   if (typeof base64Text !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64Text)) {
     throw new Error('Invalid base64 signed transaction');
   }
@@ -525,6 +525,9 @@ function parseSignedV0Transaction(base64Text) {
   const sigBytes = bytes.subarray(1, 65);
   if (sigBytes.every((b) => b === 0)) throw new Error('Signed transaction signature is all zeros');
   if (bytes[65] !== 0x80) throw new Error('Expected a v0 transaction message');
+  if (expectedMessage && !bytes.subarray(65).equals(expectedMessage)) {
+    throw new Error('Signed transaction message does not match the verified unsignedMessage');
+  }
   const signature = V.base58Encode(sigBytes);
   if (!isSignature(signature)) throw new Error('Invalid transaction signature');
   return { bytes, signature };
@@ -641,7 +644,7 @@ export async function signOpeningInBrowser({
             }
             let parsed;
             try {
-              parsed = parseSignedV0Transaction(body.signedTransaction);
+              parsed = parseSignedV0Transaction(body.signedTransaction, msgBytes);
             } catch (e) {
               return sendHeaders(res, 400, 'application/json', JSON.stringify({ error: plain(e.message) }));
             }

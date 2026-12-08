@@ -138,7 +138,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   assert.ok(report.checks.every((c) => c.status === 'passed'), JSON.stringify(report.checks));
   assert.match(report.checks.find((c) => c.name === 'pages').reason, /^Hosted origin/);
   assert.deepEqual([invitation.release, invitation.settings], [pin, settings]);
-  assert.equal(link, `${origin}/setup/#${new URLSearchParams({ do: 'wallet-open', setup: settings })}`);
+  assert.equal(link, `${origin}/setup/#${new URLSearchParams({ do: 'wallet-open', setup: settings.split('.')[2] })}`);
   assert.ok(env.lamports(agent.address) < before);
   const again = tool('agent_vault_prepare_invitation', { settings, lookup_table: invitation.lookupTable });
   assert.equal(again.result.invitation.lookupTable, invitation.lookupTable);

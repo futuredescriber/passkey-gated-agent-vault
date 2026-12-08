@@ -13,8 +13,13 @@ import * as page from '../apps/approval-page/site/config.js';
 const flags = ['out', 'network', 'program-id', 'upgrade-authority', 'origin'];
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trimEnd();
 const read = file => readFileSync(path.join(ROOT, file));
-const claim = (claim, theorem, test) => ({
-  claim, theorem: 'Vault.' + theorem, source: 'formal/Vault/Safety.lean', test: 'programs/vault/test/' + test + '.test.mjs',
+const claim = (claim, modelTheorem, extractedTheorem, test) => ({
+  claim,
+  theorem: modelTheorem ? 'Blueprint.Claims.' + modelTheorem : null,
+  extractedTheorem: 'Proofs.Blueprint.Claims.' + extractedTheorem,
+  source: modelTheorem ? 'formal/Blueprint.lean' : 'formal-extracted/Proofs/Blueprint.lean',
+  extractedSource: 'formal-extracted/Proofs/Blueprint.lean',
+  test: 'programs/vault/test/' + test + '.test.mjs',
 });
 
 // The page canister: its ID, the module hash of the pinned asset canister
@@ -58,7 +63,7 @@ function solanaVerifyBuild(file, program) {
 try {
   const { values } = parseArgs({ options: { ...Object.fromEntries(flags.map(f => [f, { type: 'string' }])),
     'build-container': { type: 'string' }, 'canister-id': { type: 'string' }, 'canister-controllers': { type: 'string' }, 'build-image-digest': { type: 'string' }, 'verified-build': { type: 'string' },
-    'local-validator': { type: 'boolean' }, 'allow-dirty': { type: 'boolean' } } });
+    'local-validator': { type: 'boolean' }, 'allow-dirty': { type: 'boolean' }, 'allow-unverified-build': { type: 'boolean' } } });
   for (const f of flags) if (!values[f]) throw new Error(`Expected --${f}, found no value`);
   const base58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
   for (const f of ['network', 'program-id']) if (!base58.test(values[f])) throw new Error(`Expected --${f} as a base58 address, found ${values[f]}`);
@@ -76,14 +81,21 @@ try {
   const dirty = Boolean(git('status', '--porcelain', '--untracked-files=all'));
   if (dirty && !values['allow-dirty']) throw new Error('A release needs a clean checkout');
   expect('Passkey origin', checkUrl(values.origin).origin, values.origin);
-  // Includes both config.js copies, the shared client and kit files, and both hash lists.
+  // Includes both config.js copies, the shared client and kit files, both hash lists, and the Hermes verifier copy.
   execFileSync(process.execPath, [path.join(ROOT, 'apps/approval-page/scripts/page.mjs'), 'check'], { stdio: 'inherit' });
+  const verifierCheck = path.join(ROOT, 'integrations/hermes/scripts/verifier.mjs');
+  if (existsSync(verifierCheck)) {
+    execFileSync(process.execPath, [verifierCheck, 'check'], { stdio: 'inherit' });
+  }
   if (!local) {
     expect('Page program', values['program-id'], page.PROGRAM_ID);
     expect('Page network', values.network, page.PINNED_GENESIS);
     expect('Page deployment', values.network, page.DEPLOYMENTS[page.PROGRAM_ID]);
     if (page.PINNED_GENESIS === SYSTEM_PROGRAM) {
       throw new Error('Release pages require deployment pins for a non-placeholder network');
+    }
+    if (values['verified-build'] === undefined && !containerSpec && !values['allow-unverified-build']) {
+      throw new Error('A release manifest requires --verified-build or --build-container (or pass --allow-unverified-build explicitly)');
     }
   }
   const canister = pageCanister(values['canister-id'], values['canister-controllers'], local, values.origin);
@@ -105,10 +117,10 @@ try {
     origin: values.origin, pages,
     defaults: Object.fromEntries(['agentFee', 'perTradeCap', 'dayCap'].map(k => [k, Number(DEFAULTS[k])])),
     claims: [
-      claim('Withdrawals and closing pay only the opening wallet.', 'payout_to_confirmed_wallet', 'wallet-opening'),
-      claim('Wallet opening pays rent and agent float.', 'wallet_allocations', 'wallet-opening'),
-      claim('A trade spends its approved input and receives at least its signed minimum.', 'swap_authorized', 'swap'),
-      claim('Adding a mint spends nothing.', 'enrollment_no_spend', 'wallet-opening'),
+      claim('Withdrawals and closing pay only the opening wallet.', 'payout_to_confirmed_wallet', 'program_payout_to_confirmed_wallet', 'wallet-opening'),
+      claim('Wallet opening pays rent and agent float.', 'wallet_allocations', 'program_wallet_allocations', 'wallet-opening'),
+      claim('A trade spends its approved input and receives at least its signed minimum.', 'swap_authorized', 'program_swap_authorized', 'swap'),
+      claim('Total spending in any 24-hour window stays within the cap.', null, 'window_24h_cap', 'sell-cost-cap'),
     ],
     buildContainer, verifiedBuild, canister,
     note: local ? 'Local validator binary. Page deployment pins may differ from the validator.'

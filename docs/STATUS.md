@@ -14,6 +14,53 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## End-to-end verification chain tightening (`main`)
+
+Tightened five stage-to-stage handoffs across the kit, IC verifier, Hermes
+plugin, release manifest, and reproducible-build verification scripts; no Rust
+or Lean changed.
+
+- **Signed transaction message check (`packages/kit/src/wallet-handoff.js`).**
+  `parseSignedV0Transaction` now verifies that the signed v0 message bytes
+  (`bytes.subarray(65)`) match the verified `unsignedMessage` byte-for-byte
+  before broadcasting via `sendBytes`.
+- **Release & IC checks (`packages/kit/src/release.js`, `packages/kit/src/ic.js`).**
+  `verifyRelease` now refuses `bundle: "release"` manifests with `dirty: true`
+  and supports `requireCanister: true` (failing all four canister checks if
+  `manifest.canister` is missing/null). `checkCanister` now fails
+  `canister permissions` when any principal *outside* `canister.controllers`
+  holds `Commit`, `Prepare`, or `ManagePermissions`.
+- **Manifest creation, plugin pinning, and build check
+  (`scripts/release-manifest.mjs`, `integrations/hermes/scripts/pin-release.mjs`,
+  `scripts/verify-program-build.sh`).** `release-manifest.mjs` now requires
+  `--verified-build` or `--build-container` for release bundles (unless
+  `--allow-unverified-build`), runs `integrations/hermes/scripts/verifier.mjs
+  check`, and links `claims` to `formal/Blueprint.lean` and
+  `formal-extracted/Proofs/Blueprint.lean`. `pin-release.mjs` now rejects
+  dirty manifests, missing `verifiedBuild` (unless `--allow-unverified-build`),
+  missing IC mainnet canister (unless `--allow-no-canister`), revision mismatch
+  against `HEAD` (unless `--allow-other-revision`), or stale verifier copies.
+  `verify-program-build.sh` now fails on build-image digest mismatch unless
+  `--allow-different-image` is passed.
+- **Hermes `#do=wallet-open` link & next-step command
+  (`integrations/hermes/agent-vault/bridge.mjs`).** Fixed `prepare()` to encode
+  the `setup` fragment parameter as raw base64url bytes (`V.base64urlEncode(s.bytes)`)
+  as `apps/approval-page/setup/text.js` requires, and added `--page-url` to
+  `ownerNextSteps`. Synced `integrations/hermes/agent-vault/verifier/`.
+
+Recorded on 2026-12-08, x86_64 macOS host (working tree on top of `ae56318`).
+
+| Check | Command | Result |
+|---|---|---|
+| Kit unit tests | `npm --prefix packages/kit test` + `node --test packages/kit/test/ic.test.mjs` | **160 passed**, 0 failed (including mutated `signedTransaction` refusal, dirty release refusal, `requireCanister`, and all 8 `ic.test.mjs` tests) |
+| Client and approval page | `npm --prefix packages/vault-client test`; `node apps/approval-page/scripts/page.mjs check`; `npm --prefix apps/approval-page test` | **25 passed**; **Passed**; **53 passed** |
+| Hermes plugin | `node integrations/hermes/scripts/verifier.mjs check`; `node --test integrations/hermes/test/*.test.mjs`; `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` | **27 files match**; **8 passed**; **12 passed** |
+| Leak gate | `scripts/leak-gate.sh` (with private pattern file) | **Passed** |
+
+Not run: live PocketIC canister test (`npm run test:canister`), local validator
+E2E (`integrations/hermes/test/e2e/run.sh`), Playwright, Rust/LiteSVM, and Lean
+checks (none of those areas changed).
+
 ## Lean proof-surface tightening (`main`)
 
 Proofs and docs only: no Rust (`programs/vault/`), generated Lean (`VaultCore/`),

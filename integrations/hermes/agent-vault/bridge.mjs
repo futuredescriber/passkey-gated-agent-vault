@@ -143,13 +143,13 @@ async function prepare({ args, config, releaseDir, env }) {
   const invitation = { release: fingerprint, settings: args.settings.trim(), lookupTable };
   return {
     invitation,
-    link: pageLink(manifest.origin, '/setup/', { do: 'wallet-open', setup: invitation.settings }),
+    link: pageLink(manifest.origin, '/setup/', { do: 'wallet-open', setup: V.base64urlEncode(s.bytes) }),
     vault: s.vault,
     report,
     ownerNextSteps: [
       'Save the invitation as invitation.json.',
       'Open the link, enter the funding wallet and amount, and sign proof.json with your passkey.',
-      'With your own copy of the kit and a fingerprint you obtained yourself, check the exact transaction before your wallet signs: agent-vault check-opening --manifest release.json --fingerprint HEX --invitation invitation.json --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof proof.json --rpc YOUR_RPC',
+      `With your own copy of the kit and a fingerprint you obtained yourself, check the exact transaction before your wallet signs: agent-vault check-opening --manifest release.json --fingerprint HEX --invitation invitation.json --wallet ADDRESS --amount LAMPORTS --passkey-code CODE --proof proof.json --page-url ${manifest.origin}/ --rpc YOUR_RPC`,
     ],
   };
 }

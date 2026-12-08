@@ -53,7 +53,7 @@ export async function checkPages({ pages, origin }, root, pageUrl) {
   return `${files.length} files match${hosted ? ' including both navigation routes' : ''}`;
 }
 
-export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, icUrl, icRootKey, icNowMs, root = ROOT }) {
+export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, icUrl, icRootKey, icNowMs, requireCanister = false, root = ROOT }) {
   const checks = [];
   let slot = null;
   const run = async (name, check, skip) => {
@@ -66,6 +66,9 @@ export async function verifyRelease({ manifest, readError, fingerprint, rpc, url
   await run('fingerprint', () => {
     if (readError) throw readError;
     expect('Fingerprint', fingerprint, hash(canonical(manifest)));
+    if (manifest.bundle === 'release' && manifest.dirty === true) {
+      throw new Error('Release manifest was built from a dirty checkout');
+    }
     return 'Matches the pinned fingerprint';
   });
   const untrusted = checks[0].status === 'failed' && 'Could not verify the fingerprint';
@@ -97,9 +100,17 @@ export async function verifyRelease({ manifest, readError, fingerprint, rpc, url
   if (!untrusted) pages.reason = `${pageUrl === undefined ? 'Checkout' : 'Hosted origin ' + checkUrlForReport(pageUrl)}: ${pages.reason}`;
   const report = { rpc: checkUrl(url).origin, slot, time: new Date().toISOString(), checks };
   if (untrusted) return report;
-  // Manifests made before the canister fields existed, or naming no canister, have no canister checks.
+  // Manifests made before the canister fields existed, or naming no canister, have no canister checks
+  // unless requireCanister is set.
   if (manifest.canister === undefined || manifest.canister === null) {
-    report.notes = [`No canister checks: ${manifest.canister === undefined ? 'this manifest has no canister fields' : 'the manifest names no canister'}`];
+    const reason = manifest.canister === undefined ? 'this manifest has no canister fields' : 'the manifest names no canister';
+    if (requireCanister) {
+      for (const name of ['canister module', 'canister controllers', 'canister permissions', 'canister pages']) {
+        checks.push({ name, status: 'failed', reason: `Required canister check failed: ${reason}` });
+      }
+      return report;
+    }
+    report.notes = [`No canister checks: ${reason}`];
     return report;
   }
   let target;

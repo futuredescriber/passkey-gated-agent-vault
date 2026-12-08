@@ -141,10 +141,11 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   fs.writeFileSync(config, pins);
   for (const action of ['copy', 'hashes']) execFileSync(process.execPath, ['apps/approval-page/scripts/page.mjs', action], { cwd: root });
   commit();
-  const normal = run();
+  assert.match(run().stderr, /requires --verified-build or --build-container/);
+  const normal = run('--allow-unverified-build');
   assert.equal(normal.status, 0, normal.stderr);
   assert.deepEqual([read().bundle, read().dirty, read().programHash, read().buildContainer], ['release', false, hash('target'), null]);
-  assert.match(run('--canister-id', 'dllsh-pd777-77776-qaaaa-cai', '--canister-controllers', 'none').stderr,
+  assert.match(run('--allow-unverified-build', '--canister-id', 'dllsh-pd777-77776-qaaaa-cai', '--canister-controllers', 'none').stderr,
     /Passkey origin for canister dllsh-pd777-77776-qaaaa-cai expected https:\/\/dllsh-pd777-77776-qaaaa-cai.icp0.io/);
   assert.match(run('--build-image-digest', 'sha256:' + '0'.repeat(64)).stderr, /requires --build-container/);
   assert.match(run('--build-container', 'programs/vault/Dockerfile.reproducible', '--build-image-digest', 'not-a-digest').stderr, /Expected --build-image-digest/);
@@ -186,4 +187,29 @@ test('the solana-verify executable hash drops only trailing zero bytes', () => {
   assert.equal(executableHash(bytes), hash(Buffer.from([0, 1, 0, 2])));
   assert.equal(executableHash(Buffer.from('target')), hash('target'));
   assert.equal(executableHash(Buffer.alloc(3)), hash(Buffer.alloc(0)));
+});
+
+test('verifyRelease refuses dirty release manifests and supports requireCanister', async () => {
+  const fixture = {
+    bundle: 'release', dirty: true, network: address('genesis'), programId: address('program'),
+    programHash: hash(Buffer.from('prog')), programLength: 4, upgradeAuthority: null,
+    origin: 'https://vault.example', pages: { 'site/index.html': '00'.repeat(32), 'setup/index.html': '00'.repeat(32) },
+    canister: null,
+  };
+  const dirtyReport = await verifyRelease({
+    manifest: fixture, fingerprint: hash(canonical(fixture)),
+    rpc: async () => { throw new Error('unused'); }, url: 'http://127.0.0.1:8899',
+  });
+  assert.equal(dirtyReport.checks[0].status, 'failed');
+  assert.match(dirtyReport.checks[0].reason, /dirty checkout/);
+
+  const clean = { ...fixture, dirty: false };
+  const rpc = async () => { throw new Error('rpc unused'); };
+  const noCanister = await verifyRelease({
+    manifest: clean, fingerprint: hash(canonical(clean)),
+    rpc, url: 'http://127.0.0.1:8899', requireCanister: true,
+  });
+  const canisterChecks = noCanister.checks.filter((c) => c.name.startsWith('canister '));
+  assert.equal(canisterChecks.length, 4);
+  assert.ok(canisterChecks.every((c) => c.status === 'failed' && /Required canister check failed/.test(c.reason)));
 });
