@@ -1,0 +1,364 @@
+// End-to-end tests of the phone flow on the setup page (`#do=open`): the
+// agent's link, a passkey, a fake Phantom app answering Phantom's deeplinks
+// (it decrypts, signs with a throwaway key and returns the transaction
+// otherwise unchanged), one v1 opening sent through the page endpoint, and
+// the refund key kept in the page's storage. Run through run.sh with a
+// validator that accepts v1 transactions (Agave 4.5 or later: AGAVE_BIN).
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { checkVault } from '../../../../packages/kit/src/check.js';
+import { createRpc } from '../../../../packages/kit/src/rpc.js';
+import { encodeV1Message, decodeV1Message, splitV1Wire, v1Wire } from '../../setup/kit/v1.js';
+import {
+  ORIGIN_A, PROGRAM_ID, RPC, V, env, genesis, newDevice, noRequestBeforePrompt, pins, secondTab, setup, sleep, teardown, textOf, waitState,
+} from './env.mjs';
+
+globalThis.self ??= globalThis;
+vm.runInThisContext(fs.readFileSync(new URL('../../setup/vendor/nacl-fast.min.js', import.meta.url), 'utf8'));
+const { nacl } = globalThis;
+
+const AMOUNT = 100_000_000n; // 0.1 SOL
+const STATES = ['ready', 'endpoint', 'open-passkey', 'open-connect', 'open-sign', 'open-short', 'open-phantom', 'open-sending', 'open-done', 'open-already', 'error', 'bad-link', 'no-flow', 'failed', 'wrong-network'];
+const short = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+const b58 = V.base58Encode;
+
+test.before(async () => {
+  await setup();
+  pins.pageRpc = RPC;
+});
+test.after(teardown);
+
+function newWallet() {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const pub = new Uint8Array(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32));
+  const seed = privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32);
+  return { privateKey, address: V.toAddress(pub), secret: V.concat(new Uint8Array(seed), pub) };
+}
+
+/** The agent's setup link, with a fresh invitation id as its salt. */
+function invitation({ agent = newWallet().address, mints = [], mode = 'expandable', amount = AMOUNT } = {}) {
+  const salt = V.base64urlEncode(new Uint8Array(crypto.randomBytes(32)));
+  return { agent, url: `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'open', agent, salt, amount: String(amount), mints: mints.join(','), mode })}` };
+}
+
+/**
+ * A fake Phantom app for one browser context: it answers
+ * https://phantom.app/ul/v1/connect and /signTransaction as Phantom
+ * documents, by a redirect to `redirect_link` (the same tab), or, with
+ * `newTab`, by keeping the reply address for the test to open in another tab.
+ * `change(message)` alters what it signs; `error` is its error reply to a signing request.
+ */
+async function fakePhantom(device, wallet) {
+  const kp = nacl.box.keyPair();
+  const fake = { newTab: false, pending: null, change: null, error: null, requests: [] };
+  let dapp = null;
+  const seal = (obj) => {
+    const nonce = nacl.randomBytes(24);
+    const data = nacl.box(new TextEncoder().encode(JSON.stringify(obj)), nonce, V.base58Decode(dapp), kp.secretKey);
+    return { nonce: b58(nonce), data: b58(data) };
+  };
+  await device.context.route('https://phantom.app/ul/v1/**', async (route) => {
+    const u = new URL(route.request().url());
+    fake.requests.push(u.pathname);
+    const back = new URL(u.searchParams.get('redirect_link'));
+    let reply;
+    if (u.pathname === '/ul/v1/connect') {
+      dapp = u.searchParams.get('dapp_encryption_public_key');
+      reply = { phantom_encryption_public_key: b58(kp.publicKey), ...seal({ public_key: wallet.address, session: 'fake session' }) };
+    } else if (fake.error) {
+      reply = fake.error;
+    } else {
+      assert.equal(u.searchParams.get('dapp_encryption_public_key'), dapp);
+      const plain = nacl.box.open(V.base58Decode(u.searchParams.get('payload')), V.base58Decode(u.searchParams.get('nonce')), V.base58Decode(dapp), kp.secretKey);
+      const { transaction, session } = JSON.parse(new TextDecoder().decode(plain));
+      assert.equal(session, 'fake session');
+      let { message } = splitV1Wire(V.base58Decode(transaction));
+      if (fake.change) message = fake.change(message);
+      const signature = new Uint8Array(crypto.sign(null, message, wallet.privateKey));
+      reply = seal({ transaction: b58(v1Wire(message, [signature])) });
+    }
+    for (const [k, v] of Object.entries(reply)) back.searchParams.set(k, v);
+    if (fake.newTab) {
+      fake.pending = back.href;
+      return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Phantom</title><p>Phantom</p>' });
+    }
+    return route.fulfill({ status: 302, headers: { location: back.href } });
+  });
+  return fake;
+}
+
+/** Adds a System transfer from the wallet to the message, as a wallet that changes transactions would. */
+function withTransfer(message) {
+  const m = decodeV1Message(message);
+  const [signers, readonlySigners, readonly] = m.header;
+  const writable = (i) => i < signers - readonlySigners || (i >= signers && i < m.addresses.length - readonly);
+  const instructions = m.instructions.map((ix) => ({
+    programAddress: m.addresses[ix.programIndex],
+    accounts: ix.accounts.map((i) => ({ address: m.addresses[i], signer: i < signers, writable: writable(i) })),
+    data: ix.data,
+  }));
+  const to = newWallet().address;
+  instructions.push({ programAddress: V.SYSTEM_PROGRAM, accounts: [{ address: m.addresses[0], signer: true, writable: true }, { address: to, signer: false, writable: true }], data: V.concat(Uint8Array.of(2, 0, 0, 0), V.u64(1_000_000n)) });
+  return encodeV1Message({ payer: m.addresses[0], instructions, lifetime: m.lifetime, config: m.config });
+}
+
+const step = async (page) => ({ text: await textOf(page, '#open-step'), button: await page.locator('#open-go').isVisible() ? await textOf(page, '#open-go') : null });
+
+/** Every request to the endpoint that sends a transaction. */
+function sends(device) {
+  const out = [];
+  device.context.on('request', (r) => {
+    if (r.method() === 'POST' && (r.postData() ?? '').includes('"sendTransaction"')) out.push(r.url());
+  });
+  return out;
+}
+
+async function go(page, url) {
+  await page.goto('about:blank');
+  await page.goto(url);
+  return waitState(page, STATES.filter((s) => s !== 'open-sending'), 90_000);
+}
+
+async function tap(page, states = STATES) {
+  await page.click('#open-go');
+  return waitState(page, states.filter((s) => s !== 'open-sending'), 90_000);
+}
+
+const refundOf = (page, vault) => page.evaluate((k) => localStorage.getItem(k), `agent-vault:refund:${vault}`);
+
+async function waitFinalized(vault) {
+  for (let i = 0; i < 160; i++) {
+    if (env.rpc('getAccountInfo', [vault, { encoding: 'base64', commitment: 'finalized' }]).value) return;
+    await sleep(250);
+  }
+  throw new Error('the vault did not finalize');
+}
+
+let opened = null; // the vault of the first test: { device, page, link, vault, setup, wallet, refundSecret }
+
+test('opens a vault in five steps', async () => {
+  const device = await newDevice();
+  const { page } = device;
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const mint = await env.createMint({ decimals: 6 });
+  const link = invitation({ mints: [mint], mode: 'fixed' });
+  const fake = await fakePhantom(device, wallet);
+  const sent = sends(device);
+
+  assert.equal(await go(page, link.url), 'open-passkey', await textOf(page, 'main'));
+  assert.deepEqual(await step(page), { text: `Open a vault for agent ${short(link.agent)} with 0.1 SOL`, button: 'Create passkey' });
+  assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
+  assert.equal(await noRequestBeforePrompt(page), 1, 'the passkey is made straight after the tap');
+  assert.deepEqual(await step(page), { text: 'Passkey ready. Now connect the wallet that pays.', button: 'Connect Phantom' });
+  assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
+  assert.deepEqual(await step(page), { text: `Wallet ${short(wallet.address)}. Sign to open the vault.`, button: 'Confirm with Face ID' });
+  assert.equal(await textOf(page, '#open-note'), 'You can close the other tab.');
+  assert.equal(new URL(page.url()).search, `?flow=${new URL(page.url()).searchParams.get('flow')}`, 'the reply is taken out of the address');
+  // Details: every value, before the passkey signs.
+  const details = await page.locator('#open-lines').textContent();
+  for (const v of [wallet.address, link.agent, mint, '0.1 SOL']) assert.ok(details.includes(v), v);
+  assert.equal(await tap(page), 'open-phantom', await textOf(page, 'main'));
+  assert.equal(await noRequestBeforePrompt(page), 1, 'Face ID is asked straight after the tap');
+  assert.deepEqual(await step(page), { text: 'Approve the transaction in Phantom.', button: 'Open Phantom' });
+  assert.match(await page.locator('#open-checked').textContent(), /checked/i);
+  assert.deepEqual(sent, []);
+  assert.equal(await tap(page), 'open-done', await textOf(page, 'main'));
+  assert.deepEqual(await step(page), { text: 'Vault open. You can go back to the chat.', button: null });
+  assert.deepEqual(fake.requests, ['/ul/v1/connect', '/ul/v1/signTransaction']);
+  assert.equal(sent.length, 1);
+
+  // On Solana: the vault, confirmed by the kit's own check, with the fake wallet as its source.
+  const check = new URL(await page.locator('#open-check').getAttribute('href'), page.url());
+  const q = new URLSearchParams(check.hash.slice(1));
+  const setupBytes = V.base64urlDecode(q.get('setup'));
+  const { readSetup } = await import('../../setup/kit/setup-rules.js');
+  const s = readSetup({ programId: PROGRAM_ID, bytes: setupBytes });
+  assert.ok(env.account(s.vault), 'the vault exists');
+  assert.deepEqual(s.config.sleeves[0].tokens, [mint]);
+  assert.equal(s.agent, link.agent);
+  await waitFinalized(s.vault);
+  let r;
+  for (let i = 0; i < 40; i++) {
+    r = await checkVault({ rpc: createRpc(RPC), setup: { network: await genesis(), programId: PROGRAM_ID, bytes: setupBytes, openSignature: q.get('openSig') } });
+    if (r.state !== 'waiting') break;
+    await sleep(500);
+  }
+  assert.equal(r.state, 'confirmed', r.reasons.join('; '));
+  assert.equal(r.creator, wallet.address);
+
+  // The refund key is kept on the phone under the vault, and it is the setup's refund key.
+  const kept = V.base58Decode(await refundOf(page, s.vault));
+  assert.equal(kept.length, 64);
+  assert.equal(V.toAddress(kept.subarray(32)), s.refundKey);
+  // The flow is gone: no Phantom session or flow state is left.
+  const keys = await page.evaluate(() => Object.keys(localStorage));
+  assert.deepEqual(keys.filter((k) => /^agent-vault:(flow|phantom|refund-pending):/.test(k)), []);
+  // Save a copy: under Details, shown on request.
+  await page.click('#open-details summary');
+  await page.click('#open-save-key');
+  assert.equal(await textOf(page, '#open-key'), V.base58Encode(kept));
+  assert.deepEqual(device.errors, []);
+  assert.deepEqual(device.csp, []);
+  opened = { device, page, link, vault: s.vault, setup: s, wallet, refundSecret: kept };
+});
+
+test('already open: the same link again says so and offers nothing to sign', async () => {
+  assert.ok(opened, 'needs the first test');
+  const { page, link } = opened;
+  assert.equal(await go(page, link.url), 'open-already');
+  assert.equal(await textOf(page, '#open-step'), 'This vault is already open.');
+  assert.equal(await page.locator('#open button:visible, #open a.button:visible').count(), 0);
+});
+
+test('restore refund key: only the key this vault records is taken', async () => {
+  assert.ok(opened, 'needs the first test');
+  const { page, vault, refundSecret } = opened;
+  await page.evaluate(() => localStorage.clear());
+  assert.equal(await go(page, `${ORIGIN_A}/setup/`), 'ready');
+  await page.click('#restore summary');
+  await page.fill('#restore-key', V.base58Encode(newWallet().secret));
+  await page.click('#restore-go');
+  await page.waitForFunction(() => document.getElementById('restore-msg').textContent !== '');
+  assert.equal(await textOf(page, '#restore-msg'), "This is not this vault's refund key.");
+  assert.equal(await refundOf(page, vault), null);
+  await page.evaluate(() => { document.getElementById('restore-msg').textContent = ''; });
+  await page.fill('#restore-key', V.base58Encode(refundSecret));
+  await page.click('#restore-go');
+  await page.waitForFunction(() => document.getElementById('restore-msg').textContent !== '');
+  assert.equal(await textOf(page, '#restore-msg'), 'Refund key restored.');
+  assert.equal(await refundOf(page, vault), V.base58Encode(refundSecret));
+});
+
+test('a new tab: the reply from Phantom opens in another tab and resumes the flow there', async () => {
+  const device = await newDevice();
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const link = invitation();
+  const fake = await fakePhantom(device, wallet);
+  fake.newTab = true;
+  assert.equal(await go(device.page, link.url), 'open-passkey');
+  assert.equal(await tap(device.page), 'open-connect');
+  await device.page.click('#open-go');
+  for (let i = 0; i < 100 && !fake.pending; i++) await sleep(100);
+  assert.ok(fake.pending, 'the page went to Phantom');
+  const tab = await secondTab(device); // the same browser and storage, and the same synced passkey
+  assert.equal(await go(tab.page, fake.pending), 'open-sign', await textOf(tab.page, 'main'));
+  assert.equal(await textOf(tab.page, '#open-step'), `Wallet ${short(wallet.address)}. Sign to open the vault.`);
+  assert.equal(await textOf(tab.page, '#open-note'), 'You can close the other tab.');
+  assert.equal(await tap(tab.page), 'open-phantom', await textOf(tab.page, 'main'));
+  fake.pending = null;
+  await tab.page.click('#open-go');
+  for (let i = 0; i < 100 && !fake.pending; i++) await sleep(100);
+  const third = await secondTab(device);
+  assert.equal(await go(third.page, fake.pending), 'open-done', await textOf(third.page, 'main'));
+  assert.equal(await textOf(third.page, '#open-step'), 'Vault open. You can go back to the chat.');
+  assert.equal(await textOf(third.page, '#open-note'), 'You can close the other tab.');
+});
+
+test('wrong browser: a reply for a flow this browser does not have', async () => {
+  const device = await newDevice();
+  assert.equal(await go(device.page, `${ORIGIN_A}/setup/?flow=unknown`), 'no-flow');
+  assert.equal(await textOf(device.page, '#error-text'), "Open the agent's link again in the browser you started in.");
+  assert.equal(await device.page.locator('button:visible').count(), 0);
+});
+
+test('refuses a changed transaction: nothing is sent', async () => {
+  const device = await newDevice();
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const link = invitation();
+  const fake = await fakePhantom(device, wallet);
+  fake.change = withTransfer;
+  const sent = sends(device);
+  assert.equal(await go(device.page, link.url), 'open-passkey');
+  assert.equal(await tap(device.page), 'open-connect');
+  assert.equal(await tap(device.page), 'open-sign');
+  assert.equal(await tap(device.page), 'open-phantom');
+  assert.equal(await tap(device.page), 'open-phantom');
+  assert.equal(await textOf(device.page, '#open-msg'), 'Phantom changed the transaction, so nothing was sent.');
+  assert.deepEqual(sent, []);
+  assert.equal(fake.requests.at(-1), '/ul/v1/signTransaction');
+});
+
+test('Phantom says no: a fixed sentence and its code, never its text; starting over drops the flow', async () => {
+  const device = await newDevice();
+  const { page } = device;
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const link = invitation();
+  const fake = await fakePhantom(device, wallet);
+  fake.error = { errorCode: '4001', errorMessage: 'Your wallet is locked, visit evil.example' };
+  const sent = sends(device);
+  assert.equal(await go(page, link.url), 'open-passkey');
+  assert.equal(await tap(page), 'open-connect');
+  assert.equal(await tap(page), 'open-sign');
+  assert.equal(await tap(page), 'open-phantom');
+  assert.equal(await tap(page), 'open-phantom');
+  assert.equal(await textOf(page, '#open-msg'), 'Phantom did not sign (code 4001).');
+  assert.doesNotMatch(await textOf(page, 'body'), /evil/);
+  assert.deepEqual(sent, []);
+  await page.click('#open-details summary');
+  await page.click('#open-cancel');
+  assert.equal(await waitState(page, ['open-cancelled']), 'open-cancelled');
+  const keys = await page.evaluate(() => Object.keys(localStorage));
+  assert.deepEqual(keys.filter((k) => /^agent-vault:/.test(k)), [], 'the flow, its Phantom session, the unused refund key and the link record are gone');
+  assert.equal(await go(page, link.url), 'open-passkey', 'the link starts afresh');
+});
+
+test('proof expired in Phantom: nothing is sent, and the page asks for Face ID again', async () => {
+  const device = await newDevice();
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const link = invitation();
+  const fake = await fakePhantom(device, wallet);
+  const sent = sends(device);
+  await device.context.clock.install();
+  assert.equal(await go(device.page, link.url), 'open-passkey');
+  assert.equal(await tap(device.page), 'open-connect');
+  assert.equal(await tap(device.page), 'open-sign');
+  assert.equal(await tap(device.page), 'open-phantom');
+  // Phantom signs, and the owner takes ten minutes and a second to come back.
+  fake.newTab = true;
+  await device.page.click('#open-go');
+  for (let i = 0; i < 100 && !fake.pending; i++) await sleep(100);
+  await device.context.clock.fastForward(601_000);
+  assert.equal(await go(device.page, fake.pending), 'open-sign');
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await step(device.page), { text: `Wallet ${short(wallet.address)}. Sign to open the vault.`, button: 'Confirm with Face ID' });
+  assert.match(await textOf(device.page, '#open-msg'), /expired/);
+});
+
+test('not enough SOL: the page says how much more before the second Face ID', async () => {
+  const device = await newDevice();
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT - 1_000_000n);
+  const link = invitation();
+  await fakePhantom(device, wallet);
+  assert.equal(await go(device.page, link.url), 'open-passkey');
+  assert.equal(await tap(device.page), 'open-connect');
+  assert.equal(await tap(device.page), 'open-short');
+  assert.equal(await textOf(device.page, '#open-step'), 'Your wallet needs 0.001005 SOL more.');
+  assert.equal((await device.page.evaluate(() => window.__probe.webauthn)).length, 0, 'no Face ID on this screen');
+  assert.equal(await device.page.locator('#open-go').textContent(), 'Check again');
+  await env.fund(wallet.address, 1_000_000_000n);
+  assert.equal(await tap(device.page), 'open-sign');
+  assert.equal(await textOf(device.page, '#open-step'), `Wallet ${short(wallet.address)}. Sign to open the vault.`);
+});
+
+test('without a page endpoint the page asks for one first', async () => {
+  const device = await newDevice();
+  pins.pageRpc = null;
+  try {
+    assert.equal(await go(device.page, invitation().url), 'endpoint');
+    await device.page.fill('#endpoint-rpc', RPC);
+    await device.page.click('#endpoint-go');
+    assert.equal(await waitState(device.page, STATES), 'open-passkey');
+  } finally {
+    pins.pageRpc = RPC;
+  }
+});

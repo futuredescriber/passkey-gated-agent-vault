@@ -81,12 +81,26 @@ test('sign request decrypts at Phantom and the sign reply returns the signed wir
   assert.deepEqual(P.readSignReply(new URLSearchParams(answer), storage, flowId), signed);
 });
 
-test('an error reply throws the message Phantom gave', () => {
+test('an error reply gives a fixed sentence and the code, never the text in the reply', () => {
   const { storage, flowId, reply } = connected();
+  const err = new URLSearchParams({ errorCode: '4001', errorMessage: 'Visit evil.example to fix your wallet' });
+  assert.throws(() => P.readConnectReply(err, storage, flowId), { message: 'Phantom did not connect (code 4001).' });
   P.readConnectReply(reply, storage, flowId);
-  const err = new URLSearchParams({ errorCode: '4001', errorMessage: 'User rejected the request.' });
-  assert.throws(() => P.readConnectReply(err, storage, flowId), { message: 'Phantom: User rejected the request.' });
-  assert.throws(() => P.readSignReply(err, storage, flowId), { message: 'Phantom: User rejected the request.' });
+  assert.throws(() => P.readSignReply(err, storage, flowId), { message: 'Phantom did not sign (code 4001).' });
+  for (const code of ['4001 call us', '', 'x'.repeat(30)]) {
+    assert.throws(() => P.readSignReply(new URLSearchParams({ errorCode: code, errorMessage: 'text' }), storage, flowId), { message: 'Phantom did not sign (code unknown).' });
+  }
+  assert.throws(() => P.readSignReply(new URLSearchParams({ errorMessage: 'only text' }), storage, flowId), { message: 'Phantom did not sign (code unknown).' });
+});
+
+test('a second connect reply for a connected flow is refused, and the session is kept', () => {
+  const { storage, flowId, reply, phantom, dappPublicKey } = connected();
+  P.readConnectReply(reply, storage, flowId);
+  const before = storage.getItem(`agent-vault:phantom:${flowId}`);
+  const again = phantom.seal(dappPublicKey, { public_key: WALLET, session: 'another session' });
+  const second = new URLSearchParams({ phantom_encryption_public_key: base58Encode(phantom.kp.publicKey), ...again });
+  assert.throws(() => P.readConnectReply(second, storage, flowId), { message: 'Phantom is already connected for this setup. Nothing was changed.' });
+  assert.equal(storage.getItem(`agent-vault:phantom:${flowId}`), before);
 });
 
 test('tampered data throws', () => {

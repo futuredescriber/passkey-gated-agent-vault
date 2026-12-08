@@ -8,6 +8,7 @@
 <meta name="color-scheme" content="light dark">
 <title>Vault setup</title>
 <link rel="stylesheet" href="style.css">
+<script src="vendor/nacl-fast.min.js"></script>
 <script type="module" src="setup.js"></script>
 </head>
 <body data-state="loading">
@@ -26,6 +27,31 @@
   <p>This page creates passkeys, signs wallet-opening proofs, and checks a vault once it is open (your kit has the link). Day-to-day approvals happen on the <a href="../">approval page</a>, at the same address. If this opened inside a chat app, open it in Safari or Chrome instead.</p>
   <p><a class="button" href="#do=enrol">Create a passkey on this page</a></p>
   <p><a class="button" href="#do=wallet-open">Sign a wallet-opening proof</a></p>
+</section>
+
+<section id="open" hidden>
+  <p id="open-step" class="big"></p>
+  <p id="open-note" class="small"></p>
+  <button id="open-go" type="button" hidden></button>
+  <p id="open-msg" role="status"></p>
+  <details id="open-details">
+    <summary>Details</summary>
+    <ul id="open-lines" class="config addr"></ul>
+    <ul id="open-warnings" class="warnings"></ul>
+    <p id="open-checked" class="small"></p>
+    <div id="open-done-details" hidden>
+      <p><a id="open-check">Check this vault on Solana</a></p>
+      <p>The vault's refund key is kept in this browser, for this page address. It can only close the vault and pay everything to your wallet.</p>
+      <button id="open-save-key" type="button">Save a copy of the refund key</button>
+      <pre id="open-key" class="addr code" hidden></pre>
+    </div>
+    <form id="open-rpc-form">
+      <label for="open-rpc">Network endpoint (https)</label>
+      <input id="open-rpc" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <button id="open-rpc-go" type="submit">Use this endpoint</button>
+    </form>
+    <button id="open-cancel" type="button">Start over</button>
+  </details>
 </section>
 
 <section id="enrol" hidden>
@@ -90,6 +116,14 @@
 </section>
 
 <section id="check" hidden></section>
+<details id="restore">
+  <summary>Restore refund key</summary>
+  <p>If this browser lost a vault's refund key, paste a copy here. It is taken only if a vault of this page's program records it as its refund key, and it stays in this browser.</p>
+  <label for="restore-key">Refund key (64 bytes, base58)</label>
+  <input id="restore-key" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <button id="restore-go" type="button">Restore refund key</button>
+  <p id="restore-msg" role="status"></p>
+</details>
 <p id="where" class="small"></p>
 </main>
 </body>

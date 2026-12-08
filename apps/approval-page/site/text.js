@@ -235,3 +235,30 @@ export const REFUND_KEY = 'It can close this vault at once and send everything t
 /** The same, for a wallet-opened vault. Its `recovery` is the refund key. */
 export const openedRecoveryPowers = (v) =>
   `${REFUND_KEY}${v.exiting ? ' This vault is already closed.' : ''}`;
+
+// ---------------------------------------------------------------- the setup page's phone flow (#do=open)
+
+/** An address shortened for a sentence: its first and last four characters. Details show it in full. */
+export const shortAddress = (a) => `${a.slice(0, 4)}…${a.slice(-4)}`;
+
+/** One sentence and one button per step; everything else is under Details. `amount` is in SOL, without the unit. */
+export const OPEN = Object.freeze({
+  passkey: (agent, amount) => `Open a vault for agent ${shortAddress(agent)} with ${amount} SOL`,
+  passkeyButton: 'Create passkey',
+  connect: 'Passkey ready. Now connect the wallet that pays.',
+  connectButton: 'Connect Phantom',
+  sign: (wallet) => `Wallet ${shortAddress(wallet)}. Sign to open the vault.`,
+  signButton: 'Confirm with Face ID',
+  phantom: 'Approve the transaction in Phantom.',
+  phantomButton: 'Open Phantom',
+  done: 'Vault open. You can go back to the chat.',
+  otherTab: 'You can close the other tab.',
+  already: 'This vault is already open.',
+  noFlow: "Open the agent's link again in the browser you started in.",
+  short: (amount) => `Your wallet needs ${amount} SOL more.`,
+  checkAgain: 'Check again',
+  sending: 'Opening the vault…',
+  expired: 'The Face ID proof expired while you were in Phantom, so nothing was sent. Confirm again.',
+  notRefundKey: "This is not this vault's refund key.",
+  restored: 'Refund key restored.',
+});

@@ -2,9 +2,9 @@
 
 import * as V from './vault-client/index.js';
 import { verifyP256 } from './chain.js';
-import { forbiddenCreators, readSetup, signingAddress, sol } from './kit/setup-rules.js';
+import { DEFAULTS, forbiddenCreators, readSetup, rule, signingAddress, sol } from './kit/setup-rules.js';
 import { recoverP256 } from './recover-key.js';
-import { clean, duration, isCanonicalOrigin, utcTime } from './text.js';
+import { LinkError, clean, duration, isCanonicalOrigin, utcTime } from './text.js';
 
 /** The setup page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
@@ -39,6 +39,21 @@ const CODE_PREFIX = 'vault-passkey:';
 
 /** What the owner gives the kit to set up a vault: key, relying party and page address. */
 export const enrolmentCode = ({ pubkey, rpIdHash, origin }) => CODE_PREFIX + V.base64urlEncode(V.concat(pubkey, rpIdHash, V.utf8(origin)));
+
+/** WebAuthn options for a new passkey on this page. Prepared before the tap, so that the tap calls WebAuthn at once. */
+export function newPasskeyOptions(host, date = new Date()) {
+  const stamp = date.toISOString().slice(0, 16).replace('T', ' ');
+  return {
+    publicKey: {
+      rp: { name: 'Vault approval' }, // the relying party is this page's host (the program requires it)
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: `vault owner, ${host}, ${stamp} UTC`, displayName: `Vault owner (${stamp} UTC)` },
+      challenge: crypto.getRandomValues(new Uint8Array(32)),
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }], // P-256 only: what Solana's verifier checks
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      attestation: 'none',
+    },
+  };
+}
 
 export function checkOrigin(origin) {
   if (!isCanonicalOrigin(origin)) throw new Error(`this page address (${clean(origin, 100)}) cannot be enrolled: the program accepts only https://host[:port] or http://localhost[:port], at most 96 characters`);
@@ -139,7 +154,7 @@ export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, ne
     `Funding wallet (sole payout wallet): ${wallet}`,
     // The passkey signs the settings and the funding wallet; the amount is what the wallet itself signs.
     `Funding amount (your wallet signs this, not the passkey): ${sol(amount)} (${amount} lamports)`,
-    `Proof valid until: ${utcTime(expiresAt, now)} (Unix ${expiresAt})`,
+    ...(expiresAt === undefined ? [] : [`Proof valid until: ${utcTime(expiresAt, now)} (Unix ${expiresAt})`]),
     `Network: ${networks[s.network] ?? 'Local test network'} (genesis ${s.network})`,
     `Program: ${s.programId}`,
     `Vault address: ${s.vault}`,
@@ -193,4 +208,80 @@ export async function buildWalletOpenProof({ setup: s, expiresAt, challenge, aut
     clientDataJSON: new TextDecoder().decode(clientDataJSON),
     secp256r1: bytesToBase64(precompile.data),
   };
+}
+
+// ---------------------------------------------------------------- the phone flow (#do=open)
+
+const OPEN_PARAMS = ['do', 'agent', 'salt', 'amount', 'mints', 'mode'];
+const MAX_STARTER_MINTS = 8;
+
+/**
+ * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`. It
+ * carries public values only (no endpoint, no caps); the page shows them all
+ * before anything is signed. Throws a LinkError, never echoing a value.
+ */
+export function parseOpenLink(params, { programId }) {
+  const seen = new Map();
+  for (const [k, v] of params) {
+    if (seen.has(k)) throw new LinkError(`The link repeats a parameter (${clean(k, 20)}). Refusing it.`);
+    if (!OPEN_PARAMS.includes(k)) throw new LinkError(`The link has a parameter this page does not use (${clean(k, 20)}). Refusing it.`);
+    seen.set(k, v);
+  }
+  for (const k of OPEN_PARAMS) if (!seen.has(k)) throw new LinkError(`The link is missing "${k}".`);
+  const bad = (what) => {
+    throw new LinkError(`The link's ${what}. Refusing the link.`);
+  };
+  let agent;
+  try {
+    agent = signingAddress(seen.get('agent'), 'agent');
+  } catch {
+    bad('agent is not an address that can sign');
+  }
+  const saltText = seen.get('salt');
+  const salt = /^[A-Za-z0-9_-]{43}$/.test(saltText) ? V.base64urlDecode(saltText) : null;
+  if (!salt || salt.length !== 32 || V.base64urlEncode(salt) !== saltText) bad('salt is not 32 bytes');
+  if (!/^[0-9]{1,20}$/.test(seen.get('amount'))) bad('amount is not a whole number of lamports');
+  const amount = BigInt(seen.get('amount'));
+  if (amount < V.X || amount > MAX_U64) bad(`amount must be at least ${sol(V.X)}`);
+  const mints = seen.get('mints') === '' ? [] : seen.get('mints').split(',');
+  if (mints.length > MAX_STARTER_MINTS) bad(`mints list more than the at most ${MAX_STARTER_MINTS} a vault can trade`);
+  for (const m of mints) {
+    let ok = false;
+    try {
+      ok = V.base58Decode(m).length === 32 && V.toAddress(V.base58Decode(m)) === m;
+    } catch {
+      ok = false;
+    }
+    if (!ok) bad('mints are not all token mint addresses');
+    if (m === V.WSOL_MINT || m === V.SYSTEM_PROGRAM || m === programId) bad('mints list SOL, which is not a token to trade');
+  }
+  if (new Set(mints).size !== mints.length) bad('mints list a token twice');
+  const mode = seen.get('mode');
+  if (mode !== 'fixed' && mode !== 'expandable') bad('mode is neither fixed nor expandable');
+  return { agent, salt, amount, mints, mode };
+}
+
+/**
+ * The setup for a phone opening: as the kit's `buildSetup` with the release
+ * defaults, the link's agent, mints and mode, the new passkey and refund key,
+ * and the link's salt (the agent's invitation id, by which it finds the vault).
+ */
+export function buildOpenSetup({ link, passkey, refundAddress, network }) {
+  const addresses = [signingAddress(link.agent, 'the agent key'), signingAddress(refundAddress, 'the refund key')];
+  rule(new Set(addresses).size === 2, 'the agent and the refund key must be different');
+  if (!(link.salt instanceof Uint8Array) || link.salt.length !== 32) throw new Error('the salt must be 32 bytes');
+  const config = V.instructions.encodeConfig({
+    network: V.addressBytes(network),
+    proposer: link.agent,
+    executor: link.agent,
+    recovery: refundAddress,
+    settingsDelay: DEFAULTS.settingsDelay,
+    recoveryDelay: DEFAULTS.recoveryDelay,
+    executionWindow: DEFAULTS.executionWindow,
+    passkeys: [{ pubkey: passkey.pubkey, rpIdHash: passkey.rpIdHash, origin: passkey.origin }],
+    destinations: [], // the opening wallet becomes the only destination
+    singleDestinationOk: true,
+    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: DEFAULTS.perTradeCap, dayCap: DEFAULTS.dayCap, strict: true, expandable: link.mode === 'expandable', tokens: link.mints }],
+  });
+  return V.instructions.encodeSetup({ config, agentFee: DEFAULTS.agentFee, salt: link.salt });
 }

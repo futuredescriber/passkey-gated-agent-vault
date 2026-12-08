@@ -9,7 +9,7 @@ import * as T from '../../setup/text.js';
 import { buildSetup } from '../../../../packages/kit/src/setup.js';
 import { checkOpening } from '../../../../packages/kit/src/opening.js';
 import { FakeRpc, account, address } from '../../../../packages/kit/test/fake-rpc.mjs';
-import { KEYS, passkeyCode } from '../../../../packages/kit/test/sample.mjs';
+import { KEYS, PASSKEY, passkeyCode } from '../../../../packages/kit/test/sample.mjs';
 
 const pk = { pubkey: Uint8Array.of(2, ...new Array(32).fill(0xab)), rpIdHash: V.rpIdHash('localhost'), origin: 'http://localhost:47811' };
 const OLDER = 'This link is for an older kind of vault. This page cannot use it. Nothing was sent.';
@@ -185,4 +185,75 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs and v1 code
   });
   assert.equal(checked.settings.payoutWallet, KEYS.owner);
   assert.ok(checked.unsignedMessage);
+});
+
+// ---------------------------------------------------------------- the phone flow's link (#do=open) and its setup
+
+const { DEFAULTS, readSetup: readPageSetup } = await import('../../setup/kit/setup-rules.js');
+const PROGRAM = address('local vault');
+const SALT = V.sha256(V.utf8('invitation id'));
+const MINTS = [address('mint one'), address('mint two')];
+const goodLink = (over = {}) => new URLSearchParams({
+  do: 'open', agent: KEYS.agent, salt: V.base64urlEncode(SALT), amount: '100000000', mints: MINTS.join(','), mode: 'fixed', ...over,
+});
+
+test('parseOpenLink reads a good link', () => {
+  const l = S.parseOpenLink(goodLink(), { programId: PROGRAM });
+  assert.deepEqual({ ...l, salt: [...l.salt] }, { agent: KEYS.agent, salt: [...SALT], amount: 100_000_000n, mints: MINTS, mode: 'fixed' });
+  const open = S.parseOpenLink(goodLink({ mints: '', mode: 'expandable' }), { programId: PROGRAM });
+  assert.deepEqual([open.mints, open.mode], [[], 'expandable']);
+});
+
+test('parseOpenLink refuses a bad salt, a small amount, too many or repeated mints, wrapped SOL, an unknown mode', () => {
+  const refuse = (over, re) => assert.throws(() => S.parseOpenLink(goodLink(over), { programId: PROGRAM }), (e) => e instanceof T.LinkError && re.test(e.message), JSON.stringify(over));
+  refuse({ salt: V.base64urlEncode(SALT.subarray(0, 31)) }, /salt/);
+  refuse({ salt: V.base64urlEncode(V.concat(SALT, Uint8Array.of(1))) }, /salt/);
+  refuse({ salt: 'not base64!' }, /salt/);
+  refuse({ amount: String(V.X - 1n) }, /at least/);
+  refuse({ amount: '0.1' }, /amount/);
+  refuse({ mints: Array.from({ length: 9 }, (_, i) => address(`mint ${i}`)).join(',') }, /at most 8/);
+  refuse({ mints: `${MINTS[0]},${MINTS[0]}` }, /twice/);
+  refuse({ mints: `${MINTS[0]},${V.WSOL_MINT}` }, /SOL/);
+  refuse({ mints: `${MINTS[0]},nope` }, /mint/);
+  refuse({ mode: 'open' }, /mode/);
+  refuse({ agent: 'nope' }, /agent/);
+  for (const k of ['agent', 'salt', 'amount', 'mints', 'mode']) {
+    const p = goodLink();
+    p.delete(k);
+    assert.throws(() => S.parseOpenLink(p, { programId: PROGRAM }), /missing/, k);
+  }
+  const extra = goodLink();
+  extra.append('rpc', 'https://rpc.example');
+  assert.throws(() => S.parseOpenLink(extra, { programId: PROGRAM }), /does not use/);
+  const twice = goodLink();
+  twice.append('amount', '100000000');
+  assert.throws(() => S.parseOpenLink(twice, { programId: PROGRAM }), /repeats/);
+});
+
+test('buildOpenSetup: the link\'s salt, agent, mints and mode, the refund address, the release defaults', () => {
+  const link = S.parseOpenLink(goodLink({ mode: 'expandable' }), { programId: PROGRAM });
+  const network = address('a local network');
+  const bytes = S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.refundKey, network });
+  const s = readPageSetup({ programId: PROGRAM, bytes });
+  const [sleeve] = s.config.sleeves;
+  assert.deepEqual(V.instructions.decodeSetup(bytes).salt, SALT);
+  assert.deepEqual(bytes.subarray(-32), SALT);
+  assert.equal(s.agent, KEYS.agent);
+  assert.equal(s.config.executor, KEYS.agent);
+  assert.equal(s.refundKey, KEYS.refundKey);
+  assert.equal(s.network, network);
+  assert.deepEqual(sleeve.tokens, MINTS);
+  assert.equal(sleeve.expandable, true);
+  assert.equal(sleeve.perTradeCap, DEFAULTS.perTradeCap);
+  assert.equal(sleeve.dayCap, DEFAULTS.dayCap);
+  assert.equal(s.agentFee, DEFAULTS.agentFee);
+  assert.equal(s.config.executionWindow, DEFAULTS.executionWindow);
+  assert.equal(s.config.settingsDelay, DEFAULTS.settingsDelay);
+  assert.equal(s.config.recoveryDelay, DEFAULTS.recoveryDelay);
+  assert.ok(V.instructions.slotMatches(s.config.passkeys[0], PASSKEY));
+  // The same bytes as the kit's buildSetup with this salt.
+  const kit = buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(PASSKEY), tokens: MINTS, expandable: true });
+  assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
+  assert.equal(readPageSetup({ programId: PROGRAM, bytes: S.buildOpenSetup({ link: { ...link, mode: 'fixed' }, passkey: PASSKEY, refundAddress: KEYS.refundKey, network }) }).config.sleeves[0].expandable ?? false, false);
+  assert.throws(() => S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.agent, network }), /different/);
 });

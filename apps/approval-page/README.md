@@ -9,10 +9,11 @@ program enforces its own rules for every action, whatever the pages say.
   mint on an expandable vault, and shows a read-only overview. Every vault has
   one passkey, one sleeve, and one payout wallet. This is the page meant to be
   published once and locked.
-- **The setup page** (`setup/`, served at `<origin>/setup/`) creates passkeys
-  (`#do=enrol`), signs offline kind-14 wallet-opening proofs into `proof.json`
-  (`#do=wallet-open`, without any wallet connection), and checks finalized
-  wallet-opened vaults (`#do=check`).
+- **The setup page** (`setup/`, served at `<origin>/setup/`) opens a vault on
+  the owner's phone from the agent's link (`#do=open`, with the Phantom app),
+  creates passkeys (`#do=enrol`), signs offline kind-14 wallet-opening proofs
+  into `proof.json` (`#do=wallet-open`, without any wallet connection), and
+  checks finalized wallet-opened vaults (`#do=check`).
 
 Links from older vault versions (`change`, `cancel`, `cancelrecovery`, `apply`
 on the approval page; `setup` and receipt-mode `confirm` on the setup page)
@@ -36,13 +37,18 @@ authenticator against a local validator. See [REAL_DEVICE_CHECKLIST.md](REAL_DEV
   network names), `vault-client/` (an unchanged copy of
   `packages/vault-client/src`).
 - `setup/`: `index.html`, `setup.js` (start, enrolment, `#do=wallet-open`,
-  and refusing older links), `setup-core.js` (links, enrolment codes,
-  `vault-settings-v2` parsing, and kind-14 proof creation), `opened.js` (the
+  and refusing older links), `open.js` (the phone flow, `#do=open`, and the
+  `Restore refund key` box), `phantom.js` (Phantom's encrypted deeplinks),
+  `flow-store.js` and `refund-store.js` (what the phone flow keeps in the
+  browser), `vendor/` (tweetnacl 1.0.3, pinned by SHA-256 in `VENDOR.json`,
+  for the deeplinks' encryption), `setup-core.js` (links, enrolment codes,
+  `vault-settings-v2` parsing, the phone flow's link and setup, and kind-14
+  proof creation), `opened.js` (the
   `#do=check` verification screen for wallet-opened vaults), `recover-key.js`
   (the public key behind a passkey signature), `kit/` (below), plus identical
   copies of the shared files above.
 - `setup/kit/`: exact copies of the kit's `receipts.js`, `check.js`,
-  `reads.js`, and `setup-rules.js`, so the page and the kit apply the same
+  `reads.js`, `setup-rules.js`, `opening-rules.js` and `v1.js`, so the page and the kit apply the same
   checks. Only `client.js` there is the page's own: it points to the page's
   vault client. Change the kit's files, never the copies.
 - `site.PAGE_HASHES`, `setup.PAGE_HASHES`: SHA-256 of every shipped file of
@@ -173,6 +179,7 @@ Setup page (`<origin>/setup/#…`):
 
 | `do=` | parameters |
 |---|---|
+| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required: the phone flow (below). No endpoint and no caps |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
 | `check` | `setup` (setup bytes, base64url) and `openSig` (finalized `wallet_open` signature), `rpc` and `fee` optional: independently verifies the finalized vault account and tag-29 opening transaction on Solana, with no passkey. Sends nothing and does not use `fee`, but passes it on in its links |
@@ -186,15 +193,67 @@ paste a key. The approval page's start screen lets the owner type their own
 endpoint and vault address to see the vault, exit, or lock down when the desk
 is gone.
 
-**Never use a vault's refund key as a fee key.** No page needs its private
-key, and no page connects to a wallet. If it is pasted or is in a link, the
-page refuses it before signing or sending anything.
+**Never use a vault's refund key as a fee key.** If it is pasted or is in a
+link of the approval page, the page refuses it before signing or sending
+anything. Only the setup page's phone flow holds it: it makes the key, keeps
+it in the browser, and takes it back in its `Restore refund key` box. The only
+wallet any page talks to is the Phantom app, through its deeplinks, in the
+phone flow; no page uses a browser wallet extension.
 
 `agent-vault links` (see `packages/kit/README.md`) prints `#do=enrol`,
 `#do=wallet-open`, and—once verified—`#do=check` links. Links never carry an
 RPC URL or program ID, and the page refuses links containing `program` or
 `helper`. Without `rpc`, the owner types an endpoint (use a different RPC than
 the kit's so one endpoint cannot mislead both).
+
+## Phone setup (`#do=open`)
+
+The agent's plugin sends the owner one link. On the phone the page shows one
+sentence and one button per step, with every value under `Details`:
+
+```
+Open a vault for agent Dg…xLJk with 0.1 SOL        [Create passkey]
+Passkey ready. Now connect the wallet that pays.   [Connect Phantom]
+Wallet 25…p43B. Sign to open the vault.            [Confirm with Face ID]
+Approve the transaction in Phantom.                [Open Phantom]
+Vault open. You can go back to the chat.
+```
+
+The page builds the setup itself: the link's agent, mints, mode and salt, the
+new passkey, a new refund key (WebCrypto Ed25519), and the release defaults
+for caps and agent fee. Before the passkey signs, it checks that the wallet
+holds the amount plus the network fee (`Your wallet needs <x> SOL more.`).
+After the passkey's kind-14 proof it builds the opening as one v1 transaction
+and checks it as `agent-vault check-opening` does; Phantom is asked only to
+sign it, the page refuses a signed transaction that differs from the checked
+one by a single byte (`Phantom changed the transaction, so nothing was
+sent.`), and sends it itself. A proof that expired while the owner was in
+Phantom is not sent: the page asks for Face ID again. Phantom's error replies
+are shown as a fixed sentence and Phantom's code only.
+
+Phantom answers by opening `<origin>/setup/?flow=<id>`, on a phone in a new
+tab, which resumes the flow (`You can close the other tab.`). A browser that
+does not hold the flow says `Open the agent's link again in the browser you
+started in.` and builds nothing. Opening the link again after the vault is
+open says `This vault is already open.`
+
+**The endpoint.** `PAGE_RPC` in `config.js` is the endpoint a release pins for
+its network, so the agent's link cannot choose it; `null` (this checkout) asks
+the owner for one. The owner may replace it under `Details`.
+
+**What is kept on the phone,** in the page origin's `localStorage`, at this
+page address only: while the flow runs, its state (`agent-vault:flow:<id>`)
+and Phantom's session and the page's encryption key for it
+(`agent-vault:phantom:<id>`), both removed when the vault is open or the owner
+taps `Start over`; per link, its flow id or, once open, the vault's address
+and opening (`agent-vault:link:<salt>`); and the vault's refund key
+(`agent-vault:refund:<vault>`, first under the setup hash until the opening
+lands). The refund key can only close the vault and pay the source wallet.
+`Save a copy of the refund key` under `Details` shows it once; the `Restore
+refund key` box at the bottom of every setup page takes a copy back, only if
+a vault of this page's program records its address as its refund key.
+Clearing the site's data loses what the phone keeps; the passkey and the
+source wallet can still close the vault.
 
 ## Wallet opening and verification screens
 
@@ -228,9 +287,10 @@ the kit's so one endpoint cannot mislead both).
 | `confirmed` | Shows the full verified funding/source wallet, limits, tokens, refund key public address, and how to view the refund key via `agent-vault refund-key` |
 | `confirmed` and closed | Shows that the vault is closed for good and names the full source wallet receiving proceeds |
 
-**The refund key.** Pages show only its public address. Once the vault is
-open, run `agent-vault refund-key` on your computer and keep it off the
-agent's computer.
+**The refund key.** For a vault set up with the kit, pages show only its
+public address: run `agent-vault refund-key` on your computer and keep it off
+the agent's computer. For a vault opened on the phone, the phone keeps it
+(above).
 
 **Closing.** The passkey (`exit`), the refund key (`agent-vault close`), or
 the source wallet can close an open vault at once and for good, paying only
@@ -261,7 +321,11 @@ enrollment; the program fixes the passkey and payout wallet in both modes.
 `#do=wallet-open` (the owner's independent `agent-vault check-opening`
 re-verifies the proof, enrollment code, settings, and funding wallet before
 the wallet signs), show a false status on `#do=check`, or ask for the refund
-key. **Never give the refund key to any page.**
+key. In the phone flow it builds the transaction Phantom signs and holds the
+refund key, so a dishonest setup page could open a vault with other settings
+than it shows, or keep a copy of the refund key; the program still pays only
+the source wallet. Give a refund key only to the `Restore refund key` box of the
+release's own page address.
 
 A network endpoint that lies can make an honest page show unsigned values
 wrongly, or fabricate `#do=check` history. Use a second RPC when verifying.
@@ -276,10 +340,13 @@ npm run test:phone                 # Chromium, virtual passkey, offline #do=wall
 test/e2e/run.sh                    # full end-to-end suite (local validator + Chromium)
 test/e2e/run.sh test/e2e/wallet-open.test.mjs  # one file: wallet-open + #do=check
 test/e2e/run.sh test/e2e/demo.test.mjs         # local demo: setup to practice swap
+AGAVE_BIN=DIR test/e2e/run.sh test/e2e/open-phone.test.mjs  # the phone flow, with a fake Phantom app
 ```
 
 `run.sh` requires the Solana tools and Rust on `PATH` (see
-`programs/vault/README.md`) and installs Playwright and its headless Chromium
+`programs/vault/README.md`; `open-phone.test.mjs` sends a v1 transaction, so
+its validator must be Agave 4.5 or later, and `AGAVE_BIN` names that
+validator's bin directory when it is not first on `PATH`) and installs Playwright and its headless Chromium
 inside this directory (git-ignored). It starts its own `solana-test-validator`
 with `programs/vault/target/deploy/vault.so` at the page's program ID, serves
 both pages on `http://localhost:47811` and `:47812`, launches a fresh headless
@@ -290,7 +357,8 @@ tap and the WebAuthn call. `E2E_SCREENSHOTS=<dir>`, `LINKS_SHOTS=<dir>`, and
 
 `demo.test.mjs` is what `agent-vault demo` runs: virtual passkey enrolment,
 `wallet_open` setup, and a practice swap where the agent supplies the output
-tokens itself (no exchange is involved). Real phones, real wallet apps,
+tokens itself (no exchange is involved). `open-phone.test.mjs` answers
+Phantom's deeplinks with a fake Phantom app. Real phones, real wallet apps,
 devnet, and public endpoints are not tested.
 
 `npm run test:canister` runs the canister checks against a local PocketIC

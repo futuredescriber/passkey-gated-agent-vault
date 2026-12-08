@@ -1,0 +1,526 @@
+// The phone flow (`#do=open`): the owner opens the agent's link on a phone,
+// and this page makes a passkey and a refund key, connects the Phantom app
+// (its deeplinks, phantom.js), gets the passkey's kind-14 proof, builds the
+// opening as one v1 transaction and checks it (kit/opening-rules.js), has
+// Phantom sign it, checks that Phantom changed nothing, and sends it through
+// the page endpoint. One sentence and one button per step; every value is
+// under Details.
+//
+// Phantom answers by opening `<origin>/setup/?flow=<id>` (on a phone, in a
+// new tab), so the flow lives in the page origin's persistent storage
+// (flow-store.js), and is dropped when the vault is open or the owner starts
+// over. The refund key stays on the phone (refund-store.js).
+
+import * as V from './vault-client/index.js';
+import * as N from './chain.js';
+import * as S from './setup-core.js';
+import * as T from './text.js';
+import * as P from './phantom.js';
+import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
+import { promoteRefundKey, loadRefundKey, savePendingRefundKey } from './refund-store.js';
+import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
+import { DEFAULTS, forbiddenCreators, readSetup, signingAddress, sol } from './kit/setup-rules.js';
+import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
+import { $, Stop, checkNetwork, endpointProblem, fail, li, setState, show, stop } from './ui.js';
+
+const store = localStorage;
+const C = T.OPEN;
+/** The flow, then the opened vault, of one agent link (by its salt). */
+const linkKey = (salt) => `agent-vault:link:${V.base64urlEncode(salt)}`;
+/** The opening's network fee: one signature, and no priority fee (OPENING_CONFIG). */
+const NETWORK_FEE = 5000n;
+/** A proof with less than this left (seconds) is not sent: the owner confirms again. */
+const MIN_LEFT_TO_SEND = 30;
+const REPLY_KEYS = ['flow', 'phantom_encryption_public_key', 'nonce', 'data', 'errorCode', 'errorMessage'];
+const solAmount = (lamports) => sol(lamports).replace(/ SOL$/, '');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Lets the page talk only to `rpc` from now on (a stricter policy is added; nothing can loosen it). */
+export function allowOnly(rpc) {
+  const meta = document.createElement('meta');
+  meta.httpEquiv = 'Content-Security-Policy';
+  meta.content = `connect-src ${T.rpcOrigin(rpc)}`;
+  document.head.append(meta);
+}
+
+let endpointInUse = null;
+/** The endpoint the phone flow on this page uses, if any (the refund key box reads through it). */
+export const openEndpoint = () => endpointInUse;
+
+// ---------------------------------------------------------------- entering the flow
+
+/** The agent's link: resume its flow, or start one, or say the vault is open. */
+export async function startOpen(params) {
+  try {
+    S.checkOrigin(location.origin);
+  } catch (e) {
+    return stop(e.message, 'error');
+  }
+  let link;
+  try {
+    link = S.parseOpenLink(params, { programId: PROGRAM_ID });
+  } catch (e) {
+    return stop(e instanceof T.LinkError ? e.message : 'This link cannot be read. Refusing it.', 'bad-link');
+  }
+  const record = readJson(store.getItem(linkKey(link.salt)));
+  if (record?.vault) return showOpened(record, { already: true });
+  let flowId = record?.flowId;
+  let flow = flowId ? loadFlow(store, flowId) : null;
+  if (!flow) {
+    flowId = newFlowId();
+    flow = { step: 'passkey', link, rpc: PAGE_RPC };
+    saveFlow(store, flowId, flow);
+    store.setItem(linkKey(link.salt), JSON.stringify({ flowId }));
+  }
+  return run(flowId, flow, null);
+}
+
+/** Phantom's answer (`?flow=<id>&…`), or the flow's own address after one. */
+export async function resumeOpen(search) {
+  const q = new URLSearchParams(search);
+  if (location.hash || [...q.keys()].some((k) => !REPLY_KEYS.includes(k)) || new Set(q.keys()).size !== [...q.keys()].length) {
+    return stop('This address has parameters this page does not use. Refusing it.', 'bad-link');
+  }
+  const flowId = q.get('flow');
+  const flow = flowId ? loadFlow(store, flowId) : null;
+  if (!flow) return stop(C.noFlow, 'no-flow');
+  history.replaceState(null, '', `${location.pathname}?flow=${encodeURIComponent(flowId)}`); // a reload does not read the reply again
+  return run(flowId, flow, [...q.keys()].length > 1 ? q : null);
+}
+
+const readJson = (s) => {
+  try {
+    return s === null ? null : JSON.parse(s);
+  } catch {
+    return null;
+  }
+};
+
+// ---------------------------------------------------------------- the five steps
+
+async function run(flowId, flow, reply) {
+  show('open');
+  $('open-note').textContent = reply ? C.otherTab : '';
+  const save = () => saveFlow(store, flowId, flow);
+  const msg = (t = '') => {
+    $('open-msg').textContent = t;
+  };
+  const redirectLink = `${new URL('./', location.href).href}?flow=${encodeURIComponent(flowId)}`;
+  const s = flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null;
+
+  // Phantom's answer first: it needs no network.
+  let signed = null;
+  if (reply) {
+    try {
+      if (reply.has('phantom_encryption_public_key')) {
+        const { wallet } = P.readConnectReply(reply, store, flowId);
+        signingAddress(wallet, 'The wallet');
+        if (!s || forbiddenCreators(s).includes(wallet)) throw new Error('This wallet is the agent, the refund key or a vault address. Connect the wallet that pays.');
+        Object.assign(flow, { step: 'sign', wallet });
+        save();
+      } else if (flow.step === 'signing' || flow.step === 'phantom') {
+        if (flow.step === 'signing') Object.assign(flow, { step: 'phantom' }); // until the reply is checked
+        save();
+        signed = P.readSignReply(reply, store, flowId);
+      } else {
+        throw new Error('This answer from Phantom is not for this step. Nothing was sent.');
+      }
+    } catch (e) {
+      if (flow.step === 'connecting') Object.assign(flow, { step: 'connect' });
+      save();
+      msg(e.message);
+    }
+  }
+  if (flow.step === 'connecting') Object.assign(flow, { step: 'connect' });
+  if (flow.step === 'signing') Object.assign(flow, { step: 'phantom' });
+
+  if (!flow.rpc) return askEndpoint(flow, save);
+  endpointInUse = flow.rpc;
+  allowOnly(flow.rpc);
+  const rpc = N.makeRpc(flow.rpc);
+  const button = $('open-go');
+  const say = (sentence, label, onTap, state) => {
+    $('open-step').textContent = sentence;
+    button.hidden = !label;
+    button.disabled = false;
+    button.textContent = label ?? '';
+    button.onclick = onTap ?? null;
+    setState(state);
+  };
+  details(flow, s, { save, flowId });
+
+  try {
+    checkNetwork(await N.genesisHash(rpc));
+  } catch (e) {
+    return fail(e, flow.rpc);
+  }
+
+  const render = async () => {
+    details(flow, flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null, { save, flowId });
+    try {
+      if (flow.step === 'passkey') return say(C.passkey(flow.link.agent, solAmount(flow.link.amount)), C.passkeyButton, createPasskey, 'open-passkey');
+      if (flow.step === 'connect') return say(C.connect, C.connectButton, connect, 'open-connect');
+      if (flow.step === 'sign') return await showSign();
+      if (flow.step === 'phantom') return say(C.phantom, C.phantomButton, openPhantom, 'open-phantom');
+      if (flow.step === 'sent') return await confirmSent();
+      throw new Error('unknown step');
+    } catch (e) {
+      return fail(e, flow.rpc);
+    }
+  };
+
+  function checkAgain() {
+    busy('open-checking');
+    return render();
+  }
+
+  // Step 1: the passkey, then the refund key and the setup.
+  // While a tap is being answered, the page is in a state of its own.
+  const busy = (state) => {
+    button.disabled = true;
+    msg();
+    const before = document.body.dataset.state;
+    setState(state);
+    return () => {
+      button.disabled = false;
+      setState(before);
+    };
+  };
+
+  function createPasskey() {
+    const undo = busy('open-creating');
+    const creating = navigator.credentials.create(S.newPasskeyOptions(location.host)); // nothing asynchronous before this call
+    creating.then(async (cred) => {
+      const res = cred.response;
+      if (res.getPublicKeyAlgorithm() !== -7) throw new Error('The passkey is not a P-256 key.');
+      const rpIdHash = new Uint8Array(res.getAuthenticatorData()).slice(0, 32);
+      if (!V.equalBytes(rpIdHash, V.rpIdHash(location.hostname))) throw new Error("The passkey's relying party is not this page's host.");
+      const passkey = { pubkey: V.compressP256(new Uint8Array(res.getPublicKey())), rpIdHash, origin: location.origin };
+      const refund = await newRefundKey();
+      const setup = S.buildOpenSetup({ link: flow.link, passkey, refundAddress: refund.address, network: DEPLOYMENTS[PROGRAM_ID] });
+      readSetup({ programId: PROGRAM_ID, bytes: setup });
+      // Kept before anything leaves the page: the refund key belongs to these exact settings.
+      savePendingRefundKey(store, V.hexEncode(V.setupHash(setup)), refund.secret);
+      Object.assign(flow, { step: 'connect', passkey, credentialId: new Uint8Array(cred.rawId), setup });
+      save();
+      return render();
+    }).catch((e) => {
+      undo();
+      msg(e?.name === 'NotAllowedError' || e?.name === 'AbortError' ? 'No passkey was created (you cancelled or it timed out).' : e.message);
+    });
+  }
+
+  // Step 2: Phantom connects, and answers in a new tab.
+  function connect() {
+    busy('open-leaving');
+    const { dappPublicKey } = P.newSession(store, flowId);
+    Object.assign(flow, { step: 'connecting' });
+    save();
+    location.assign(P.connectUrl({ appUrl: location.origin, redirectLink, dappPublicKey }));
+  }
+
+  // Step 3: enough SOL in the wallet, then the passkey's proof, then the checked opening.
+  async function showSign() {
+    const shortBy = await missing(rpc, flow.wallet, flow.link.amount);
+    if (shortBy > 0n) return say(C.short(solAmount(shortBy)), C.checkAgain, checkAgain, 'open-short');
+    return say(C.sign(flow.wallet), C.signButton, faceId, 'open-sign');
+  }
+
+  function faceId() {
+    let p;
+    try {
+      p = S.prepareWalletOpen({
+        settings: flow.setup, wallet: flow.wallet, amount: flow.link.amount, programId: PROGRAM_ID, deployments: DEPLOYMENTS, origin: location.origin, now: Date.now() / 1000,
+      });
+    } catch (e) {
+      return msg(e.message);
+    }
+    const undo = busy('open-confirming');
+    const asking = navigator.credentials.get({ // nothing asynchronous between the tap and this call
+      publicKey: { challenge: p.challenge, userVerification: 'required', timeout: 120_000, allowCredentials: [{ type: 'public-key', id: flow.credentialId }] },
+    });
+    asking.then(async (cred) => {
+      const proof = await S.buildWalletOpenProof({
+        setup: p.setup, expiresAt: p.expiresAt, challenge: p.challenge,
+        authenticatorData: new Uint8Array(cred.response.authenticatorData), clientDataJSON: new Uint8Array(cred.response.clientDataJSON),
+        signatureDer: new Uint8Array(cred.response.signature), origin: location.origin, hostname: location.hostname,
+      });
+      const passkeyInstruction = Uint8Array.from(atob(proof.secp256r1), (c) => c.charCodeAt(0));
+      const { value } = await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]);
+      const { message, wire } = buildOpening({
+        setup: p.setup, wallet: flow.wallet, amount: flow.link.amount, passkeyInstruction,
+        approval: { expiresAt: BigInt(p.expiresAt), clientDataJSON: V.utf8(proof.clientDataJSON) }, blockhash: value.blockhash,
+      });
+      // What Phantom will be asked to sign, checked as `agent-vault check-opening` checks it.
+      checkOpeningMessage({ message, setup: p.setup, wallet: flow.wallet, amount: flow.link.amount, origin: location.origin });
+      Object.assign(flow, { step: 'phantom', message, wire, expiresAt: p.expiresAt });
+      save();
+      return render();
+    }).catch((e) => {
+      undo();
+      msg(e?.name === 'NotAllowedError' || e?.name === 'AbortError' ? 'Nothing was signed (you cancelled or it timed out).'
+        : e instanceof N.RpcError ? endpointProblem(e) : e.message);
+    });
+  }
+
+  // Step 4: Phantom signs, and answers in a new tab.
+  function openPhantom() {
+    if (Date.now() / 1000 > flow.expiresAt - MIN_LEFT_TO_SEND - 60) return expired();
+    busy('open-leaving');
+    const url = P.signTransactionUrl({ wire: flow.wire, storage: store, flowId, redirectLink });
+    Object.assign(flow, { step: 'signing' });
+    save();
+    location.assign(url);
+  }
+
+  function expired() {
+    Object.assign(flow, { step: 'sign', message: null, wire: null, expiresAt: null });
+    save();
+    msg(C.expired);
+    return render();
+  }
+
+  // Step 5: the signed transaction is the checked one, then it is sent.
+  async function send(signedWire) {
+    let signature;
+    try {
+      ({ signature } = await checkSignedOpening({ checkedMessage: flow.message, signedWire, wallet: flow.wallet, verify: verifyEd25519 }));
+    } catch (e) {
+      msg(e.message);
+      return render();
+    }
+    if (Date.now() / 1000 > flow.expiresAt - MIN_LEFT_TO_SEND) return expired();
+    Object.assign(flow, { step: 'sent', signature, signed: signedWire });
+    save();
+    say(C.sending, null, null, 'open-sending');
+    try {
+      await rpc('sendTransaction', [btoa(String.fromCharCode(...signedWire)), { encoding: 'base64', preflightCommitment: 'confirmed' }]);
+    } catch (e) {
+      if (!(e instanceof N.RpcError)) throw e;
+      // Refused before it ran (simulation): nothing was taken. The owner confirms again, with a fresh proof and blockhash.
+      Object.assign(flow, { step: 'sign', message: null, wire: null, expiresAt: null, signature: null, signed: null });
+      save();
+      msg(`${endpointProblem(e)} The opening was not sent, so nothing was taken. Confirm again.`);
+      return render();
+    }
+    return confirmSent();
+  }
+
+  async function confirmSent() {
+    say(C.sending, null, null, 'open-sending');
+    for (let i = 0; i < 120; i++) {
+      const { value: [st] } = await rpc('getSignatureStatuses', [[flow.signature], { searchTransactionHistory: true }]);
+      if (st?.err) {
+        Object.assign(flow, { step: 'sign', message: null, wire: null, expiresAt: null, signature: null, signed: null });
+        save();
+        msg('The opening failed on Solana, so the vault was not opened. Confirm again.');
+        return render();
+      }
+      if (st?.confirmationStatus === 'confirmed' || st?.confirmationStatus === 'finalized') return opened();
+      await sleep(500);
+    }
+    msg('The opening is not confirmed yet. It may still land: do not open the link again.');
+    return say(C.sending, C.checkAgain, checkAgain, 'open-waiting');
+  }
+
+  async function opened() {
+    const setup = readSetup({ programId: PROGRAM_ID, bytes: flow.setup });
+    const [account] = await N.getAccounts(rpc, [setup.vault]);
+    if (!account || account.owner !== PROGRAM_ID) throw new Stop('The opening is confirmed, but the vault cannot be read yet. Reload this page in a minute.');
+    promoteRefundKey(store, V.hexEncode(V.setupHash(flow.setup)), setup.vault);
+    const record = { vault: setup.vault, setup: V.base64urlEncode(flow.setup), openSig: flow.signature, rpc: flow.rpc };
+    store.setItem(linkKey(flow.link.salt), JSON.stringify(record));
+    dropFlow(store, flowId); // the Phantom session and the flow end here
+    return showOpened(record, { already: false });
+  }
+
+  if (signed) {
+    try {
+      return await send(signed);
+    } catch (e) {
+      return fail(e, flow.rpc);
+    }
+  }
+  return render();
+}
+
+/** Lamports the wallet lacks to pay the amount and the fee, and to keep at least its rent minimum if anything is left. */
+async function missing(rpc, wallet, amount) {
+  const [account] = await N.getAccounts(rpc, [wallet]);
+  if (account && (account.owner !== V.SYSTEM_PROGRAM || account.data.length || account.executable)) {
+    throw new Stop('This wallet address holds a program or data, so it cannot pay. Connect another wallet.');
+  }
+  const balance = account?.lamports ?? 0n;
+  const rentMinimum = BigInt(await rpc('getMinimumBalanceForRentExemption', [0]));
+  const need = amount + NETWORK_FEE;
+  if (balance < need) return need - balance;
+  const left = balance - need;
+  return left > 0n && left < rentMinimum ? rentMinimum - left : 0n;
+}
+
+/** A fresh refund key (WebCrypto Ed25519): its 64-byte secret (seed, then public key) and address. */
+async function newRefundKey() {
+  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
+  const pub = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  return { secret: V.concat(pkcs8.subarray(-32), pub), address: V.toAddress(pub) };
+}
+
+/** An Ed25519 signature check that answers false, never throws. */
+async function verifyEd25519(publicKey, message, signature) {
+  try {
+    const key = await crypto.subtle.importKey('raw', publicKey, { name: 'Ed25519' }, false, ['verify']);
+    return await crypto.subtle.verify('Ed25519', key, signature, message);
+  } catch {
+    return false;
+  }
+}
+
+/** No endpoint pinned by the release, and none chosen yet: the owner types one. */
+function askEndpoint(flow, save) {
+  $('endpoint-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const rpc = $('endpoint-rpc').value.trim();
+    try {
+      T.checkRpc(rpc);
+    } catch (err) {
+      $('endpoint-msg').textContent = `That cannot be used: ${err.message}.`;
+      return;
+    }
+    Object.assign(flow, { rpc });
+    save();
+    location.reload();
+  });
+  show('endpoint');
+  setState('endpoint');
+}
+
+// ---------------------------------------------------------------- Details, and the end
+
+function details(flow, s, { save, flowId }) {
+  const lines = s
+    ? S.walletOpenSummary({ setup: s, wallet: flow.wallet ?? 'not connected yet', amount: flow.link.amount, expiresAt: flow.expiresAt ?? undefined, now: Math.floor(Date.now() / 1000), networks: NETWORKS, tokens: TOKENS })
+    : [
+      `Agent: ${flow.link.agent}`,
+      `Funding amount: ${sol(flow.link.amount)} (${flow.link.amount} lamports)`,
+      `Agent fee: ${sol(DEFAULTS.agentFee)}`,
+      `Per trade cap: ${sol(DEFAULTS.perTradeCap)}`,
+      `Per 24 hours cap: ${sol(DEFAULTS.dayCap)}`,
+      `Token list: ${flow.link.mode === 'expandable' ? 'expandable by passkey' : 'fixed permanently'}`,
+      `Starter mints: ${flow.link.mints.join(', ') || 'none'}`,
+      `Program: ${PROGRAM_ID}`,
+    ];
+  $('open-lines').replaceChildren(...[...lines, `Network endpoint: ${flow.rpc ? T.clean(flow.rpc, 120) : 'none yet'}`].map((l) => li(l)));
+  const warnings = [T.SOURCE_LIMITS];
+  if (flow.link.mode === 'fixed' && !flow.link.mints.length) warnings.push('This vault lists no tokens and can never get any, so it can never trade. It can only hold SOL and pay it out.');
+  if (flow.rpc && flow.rpc !== PAGE_RPC) warnings.push('This network endpoint is not the one this page was released with.');
+  $('open-warnings').replaceChildren(...warnings.map((w) => li(w)));
+  $('open-checked').textContent = flow.message
+    ? `Checked before Phantom signs: one transaction, paid and signed only by ${flow.wallet}, holding your passkey's proof and the opening of vault ${s.vault} with ${sol(flow.link.amount)}, and nothing else.`
+    : '';
+  $('open-done-details').hidden = true;
+  $('open-rpc').value = flow.rpc ?? '';
+  $('open-rpc-form').hidden = false;
+  $('open-rpc-form').onsubmit = (e) => {
+    e.preventDefault();
+    const rpc = $('open-rpc').value.trim();
+    try {
+      T.checkRpc(rpc);
+    } catch (err) {
+      $('open-msg').textContent = `That cannot be used: ${err.message}.`;
+      return;
+    }
+    Object.assign(flow, { rpc });
+    save();
+    location.reload();
+  };
+  $('open-cancel').hidden = flow.step === 'sent';
+  $('open-cancel').onclick = () => {
+    // Nothing was sent: the flow, its Phantom session and the unused refund key go.
+    if (flow.setup) store.removeItem(`agent-vault:refund-pending:${V.hexEncode(V.setupHash(flow.setup))}`);
+    dropFlow(store, flowId);
+    store.removeItem(linkKey(flow.link.salt));
+    $('open-msg').textContent = 'Started over. Open the agent\'s link again.';
+    $('open-go').hidden = true;
+    $('open-cancel').hidden = true;
+    setState('open-cancelled');
+  };
+}
+
+/** The vault is open: one sentence, nothing to sign; Details has the vault, a check link and the refund key. */
+function showOpened(record, { already }) {
+  show('open');
+  if (already) $('open-note').textContent = '';
+  $('open-step').textContent = already ? C.already : C.done;
+  $('open-go').hidden = true;
+  $('open-go').onclick = null;
+  $('open-lines').replaceChildren(li(`Vault address: ${record.vault}`), li(`Opening transaction: ${record.openSig}`));
+  $('open-warnings').replaceChildren(li(T.SOURCE_LIMITS));
+  $('open-checked').textContent = '';
+  $('open-rpc-form').hidden = true;
+  $('open-cancel').hidden = true;
+  $('open-done-details').hidden = false;
+  $('open-check').href = `./#${new URLSearchParams({ do: 'check', setup: record.setup, openSig: record.openSig, ...(record.rpc ? { rpc: record.rpc } : {}) })}`;
+  const key = loadRefundKey(store, record.vault);
+  $('open-save-key').hidden = !key;
+  $('open-save-key').onclick = () => {
+    $('open-key').textContent = V.base58Encode(key);
+    $('open-key').hidden = false;
+    $('open-save-key').hidden = true;
+  };
+  setState(already ? 'open-already' : 'open-done');
+}
+
+// ---------------------------------------------------------------- restoring the refund key
+
+/**
+ * The `Restore refund key` box, on every load of the setup page: it takes a
+ * key only if a vault of this page's program records its address as the
+ * refund key, and keeps it for that vault.
+ */
+export function restoreBox(endpoint) {
+  const out = (t) => {
+    $('restore-msg').textContent = t;
+  };
+  $('restore-go').onclick = async () => {
+    out('');
+    let key;
+    let secret;
+    try {
+      secret = N.parseFeeKey($('restore-key').value);
+      key = await N.importFeeKey(secret);
+    } catch {
+      return out('This is not a Solana key (64 bytes, base58).');
+    }
+    const url = endpoint();
+    if (!url) return out('This page has no network endpoint yet. Open the agent\'s link first.');
+    try {
+      const rpc = N.makeRpc(url);
+      checkNetwork(await N.genesisHash(rpc));
+      const found = await rpc('getProgramAccounts', [PROGRAM_ID, {
+        encoding: 'base64', commitment: 'confirmed', filters: [{ dataSize: V.VAULT_LEN }, { memcmp: { offset: V.OFFSETS.vault.recovery, bytes: key.address } }],
+      }]);
+      if (!Array.isArray(found)) throw new N.RpcError('malformed', { method: 'getProgramAccounts' });
+      let kept = 0;
+      for (const { pubkey, account } of found) {
+        const data = Uint8Array.from(atob(account?.data?.[0] ?? ''), (c) => c.charCodeAt(0));
+        let v;
+        try {
+          v = V.decodeVault(data);
+        } catch {
+          continue;
+        }
+        if (!v.opened || v.recovery !== key.address || account.owner !== PROGRAM_ID) continue;
+        const setupHash = V.hexEncode(data.subarray(V.OFFSETS.vault.configHash, V.OFFSETS.vault.configHash + 32));
+        savePendingRefundKey(store, setupHash, secret);
+        promoteRefundKey(store, setupHash, N.checkAddress(pubkey, 'getProgramAccounts'));
+        kept++;
+      }
+      $('restore-key').value = '';
+      out(kept ? C.restored : C.notRefundKey);
+    } catch (e) {
+      out(e instanceof N.RpcError ? endpointProblem(e) : e instanceof Stop ? e.message : 'Something went wrong in this page. Reload it and try again.');
+    }
+  };
+}
+

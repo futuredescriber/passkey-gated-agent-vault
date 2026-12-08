@@ -67,12 +67,17 @@ export function servePage(port) {
  * nothing in a link can.
  */
 export const PIN_LINE = "export const PINNED_GENESIS = '11111111111111111111111111111111';";
+/** A release pins its page endpoint here; `pins.pageRpc` (a test's choice, null by default) is served in its place. */
+export const PAGE_RPC_LINE = 'export const PAGE_RPC = null;';
+export const pins = { pageRpc: null };
 export function served(file) {
   const bytes = fs.readFileSync(file);
   if (path.basename(file) !== 'config.js') return bytes;
   const s = bytes.toString('utf8');
   assert.equal(s.split(PIN_LINE).length, 2, 'config.js pins the placeholder genesis');
-  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`));
+  assert.equal(s.split(PAGE_RPC_LINE).length, 2, 'config.js has no page endpoint');
+  const rpc = pins.pageRpc === null ? PAGE_RPC_LINE : `export const PAGE_RPC = ${JSON.stringify(pins.pageRpc)};`;
+  return Buffer.from(s.replace(PIN_LINE, `export const PINNED_GENESIS = '${localGenesis}';`).replace(PAGE_RPC_LINE, rpc));
 }
 let localGenesis = null;
 

@@ -150,8 +150,8 @@ test('pages don\'t use removed actions', () => {
   assert.doesNotMatch('the pending proposal', removed);
 });
 
-test('pages never ask for the refund key: only known fields, no wallet connection, and nothing that signs with it', () => {
-  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
+test('known fields only; the refund key is pasted only into the restore box, and nothing signs with it', () => {
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-vault', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-rpc', 'restore-key', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
   for (const [page, dir] of Object.entries(PAGES)) {
     const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.startsWith('vendor/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');
@@ -160,14 +160,25 @@ test('pages never ask for the refund key: only known fields, no wallet connectio
     assert.equal(html.length + made.length, [...code.matchAll(/<(?:input|textarea|select)\b|el\('(?:input|textarea|select)'/g)].length, 'every field has an id');
     assert.deepEqual([...html, ...made].map((m) => m[1]).sort(), fields[page], page);
     assert.doesNotMatch(code, /contenteditable|type: 'file'|type="file"|prompt\(/i, page);
-    // The kit's opening rules name Phantom in one refusal (opening-rules.js); that is no wallet connection.
-    // The setup page's phantom.js speaks Phantom's documented deeplinks (no injected provider, nothing that signs with the refund key); only flow-store.js also names it, to drop its session key; no other file does.
-    const named = own.filter((f) => !['phantom.js', 'flow-store.js'].includes(f)).map((f) => read(dir, f)).join('\n').replaceAll('Phantom changed the transaction, so nothing was sent.', '');
-    assert.doesNotMatch(named, /window\.solana|phantom|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
-    assert.doesNotMatch(code, /window\.solana|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet/i, page);
     assert.doesNotMatch(code, /closeToSource\(|refundKeyFile|refund-keys/, page);
     assert.ok(!own.some((f) => /kit\/(keys|close|store)\.js/.test(f)), page);
   }
+  // The restore box only keeps the key: it is read where it is typed, and handed to the refund-key store.
+  const open = read(PAGES.setup, 'open.js');
+  assert.deepEqual([...open.matchAll(/\$\('restore-key'\)\.value/g)].length, 2, 'read once, cleared once');
+});
+
+test('wallets: only the Phantom app, through its documented deeplinks built in setup/phantom.js; no injected wallet anywhere', () => {
+  for (const [page, dir] of Object.entries(PAGES)) {
+    for (const f of siteFiles(dir)) {
+      const s = read(dir, f);
+      // No injected provider, wallet standard or adapter: the page never asks a browser wallet for anything.
+      assert.doesNotMatch(s, /window\.(solana|phantom|backpack|solflare)|\.(solana|phantom)\.(connect|request|signTransaction)|wallet-standard|wallet-adapter|walletconnect|signAndSend|registerWallet|getWallets/i, `${page}/${f}`);
+      // Only phantom.js knows Phantom's address.
+      if (!(page === 'setup' && f === 'phantom.js')) assert.doesNotMatch(s, /phantom\.app|PHANTOM_BASE/, `${page}/${f}`);
+    }
+  }
+  assert.match(read(PAGES.setup, 'phantom.js'), /^export const PHANTOM_BASE = 'https:\/\/phantom\.app\/ul\/v1';$/m);
 });
 
 test('the Content-Security-Policy: no inline script, no eval, nothing but the RPC endpoint', () => {
@@ -183,19 +194,22 @@ test('the Content-Security-Policy: no inline script, no eval, nothing but the RP
     assert.equal(directives['trusted-types'], "'none'");
     assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<link'));
     assert.ok(html.indexOf('Content-Security-Policy') < html.indexOf('<script'));
-    assert.deepEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), [`<script type="module" src="${page === 'site' ? 'app' : 'setup'}.js">`]);
+    // The setup page also loads the vendored tweetnacl (pinned by VENDOR.json), as a script of its own address.
+    assert.deepEqual([...html.matchAll(/<script[^>]*>/g)].map((m) => m[0]), [...(page === 'setup' ? ['<script src="vendor/nacl-fast.min.js">'] : []), `<script type="module" src="${page === 'site' ? 'app' : 'setup'}.js">`]);
     assert.doesNotMatch(html, /<style|style="| on[a-z]+=/i);
     assert.match(html, /<meta name="referrer" content="no-referrer">/);
   }
 });
 
-test('no URL outside the page except the connect-src placeholders; no storage, cookies, eval or HTML sinks', () => {
+test('no URL outside the page except the connect-src placeholders and Phantom; no cookies, eval or HTML sinks; storage only in the phone flow', () => {
   for (const [page, dir] of Object.entries(PAGES)) {
     for (const f of siteFiles(dir)) {
       const s = read(dir, f);
       const urls = [...s.matchAll(/(?:https?|wss?):\/\/[^\s'"`<>);,]+/g)].map((m) => m[0]);
       for (const u of urls) assert.ok(['http://localhost:*', 'http://127.0.0.1:*', 'https://host[:port]', 'http://localhost[:port]', 'https://phantom.app/ul/v1'].includes(u), `${page}/${f}: ${u}`);
-      assert.doesNotMatch(s, /localStorage|sessionStorage|indexedDB|document\.cookie|\beval\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write|import\(|@import|url\(/, `${page}/${f}`);
+      assert.doesNotMatch(s, /sessionStorage|indexedDB|document\.cookie|\beval\(|new Function|innerHTML|outerHTML|insertAdjacentHTML|document\.write|import\(|@import|url\(/, `${page}/${f}`);
+      // The phone flow keeps its state, the Phantom session and the refund key in the page's storage; the stores are handed it.
+      if (!(page === 'setup' && f === 'open.js')) assert.doesNotMatch(s, /localStorage/, `${page}/${f}`);
     }
   }
 });

@@ -19,10 +19,15 @@ const load = (storage, flowId) => {
 };
 const save = (storage, flowId, state) => storage.setItem(key(flowId), JSON.stringify(state));
 
-/** Throws `Phantom: <message>` for a reply that carries an error. */
-function refuseError(params) {
+/**
+ * Throws for a reply that carries an error: a fixed sentence and Phantom's
+ * numeric code. Phantom's `errorMessage` is never shown: it arrives in the
+ * address bar, where anyone can write it.
+ */
+function refuseError(params, what) {
   if (params.get('errorCode') !== null || params.get('errorMessage') !== null) {
-    throw new Error(`Phantom: ${params.get('errorMessage') ?? `error ${params.get('errorCode')}`}`);
+    const code = /^-?[0-9]{1,6}$/.test(params.get('errorCode') ?? '') ? params.get('errorCode') : 'unknown';
+    throw new Error(`Phantom did not ${what} (code ${code}).`);
   }
 }
 
@@ -55,7 +60,9 @@ export function connectUrl({ appUrl, redirectLink, dappPublicKey }) {
 /** Reads Phantom's connect reply; keeps the shared key and session in storage. */
 export function readConnectReply(params, storage, flowId) {
   const state = load(storage, flowId);
-  refuseError(params);
+  refuseError(params, 'connect');
+  // A connected flow keeps its session: a second reply (another tab, a replayed address) changes nothing.
+  if (state.shared) throw new Error('Phantom is already connected for this setup. Nothing was changed.');
   const phantomKey = params.get('phantom_encryption_public_key');
   if (!phantomKey) throw new Error('Phantom: the reply is incomplete.');
   let shared;
@@ -88,7 +95,7 @@ export function signTransactionUrl({ wire, storage, flowId, redirectLink }) {
 /** Reads Phantom's signTransaction reply: the signed transaction's wire bytes. */
 export function readSignReply(params, storage, flowId) {
   const state = connectedState(storage, flowId);
-  refuseError(params);
+  refuseError(params, 'sign');
   const reply = open(params, base58Decode(state.shared));
   if (typeof reply.transaction !== 'string') throw new Error('Phantom: the reply is incomplete.');
   return base58Decode(reply.transaction);

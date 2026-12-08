@@ -1,5 +1,6 @@
-// The setup page: enrol a passkey on this page address, sign wallet-opening
-// proofs, and check a wallet-opened vault (opened.js). Served at
+// The setup page: the phone flow from the agent's link (open.js), enrol a
+// passkey on this page address, sign wallet-opening proofs, and check a
+// wallet-opened vault (opened.js). Served at
 // <origin>/setup/, on the same origin as the approval page, because a passkey
 // is bound to its origin. Links of older vault versions (`do=setup`,
 // `do=confirm`) are refused before anything is read or sent.
@@ -8,7 +9,8 @@ import * as V from './vault-client/index.js';
 import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
-import { PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
+import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
+import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
 import { $, Stop, el, fail, setState, show, showWhere, stop } from './ui.js';
 
@@ -22,18 +24,7 @@ function showEnrol() {
   let options;
   try {
     S.checkOrigin(location.origin);
-    // Prepared before the tap: the tap calls WebAuthn at once.
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-    options = {
-      publicKey: {
-        rp: { name: 'Vault approval' }, // the relying party is this page's host (the program requires it)
-        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: `vault owner, ${location.host}, ${stamp} UTC`, displayName: `Vault owner (${stamp} UTC)` },
-        challenge: crypto.getRandomValues(new Uint8Array(32)),
-        pubKeyCredParams: [{ type: 'public-key', alg: -7 }], // P-256 only: what Solana's verifier checks
-        authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-        attestation: 'none',
-      },
-    };
+    options = S.newPasskeyOptions(location.host); // prepared before the tap: the tap calls WebAuthn at once
   } catch (e) {
     return stop(e.message, 'error');
   }
@@ -218,13 +209,6 @@ function askEndpoint() {
   setState('endpoint');
 }
 
-function allowOnly(rpc) {
-  const meta = document.createElement('meta');
-  meta.httpEquiv = 'Content-Security-Policy';
-  meta.content = `connect-src ${T.rpcOrigin(rpc)}`;
-  document.head.append(meta);
-}
-
 async function main() {
   if (window.top !== window.self) {
     document.body.replaceChildren(el('p', { role: 'alert', class: 'big' }, 'This page refuses to run inside a frame. Open it directly in your browser.'));
@@ -233,7 +217,12 @@ async function main() {
   }
   addEventListener('hashchange', () => location.reload());
   showWhere();
-  let link;
+  let link = null;
+  restoreBox(() => openEndpoint() ?? link?.rpc ?? PAGE_RPC);
+  // The phone flow: Phantom's answer comes back as `?flow=<id>&…`; the agent's link is `#do=open&…`.
+  if (new URLSearchParams(location.search).has('flow')) return resumeOpen(location.search);
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get('do') === 'open') return startOpen(hash);
   try {
     link = T.parseLink(location.search, location.hash, S.ACTIONS, S.OLDER_ACTIONS);
   } catch (e) {
