@@ -1,0 +1,29 @@
+/* Screenshot-only light theme (never shipped), added after palette-walnut.css with
+   SCREENS_CSS=palette-walnut,palette-walnut-l1; the dark theme stays palette-walnut's.
+   Walnut L1, flat ground: a deeper sand ground, lighter sand panels behind
+   the welcome lines and Details, walnut-brown ink on the button, and a
+   stronger lapis for the step bar, icons, wordmark and the protection link. */
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #ddd0bd;
+    --panel: #ece4d7;
+    --card: #f5efe6;
+    --fg: #25180e;
+    --muted: #514230;
+    --edge: #c8b8a0;
+    --line: #776350;
+    --box: #d2c3ad;
+    --accent: #1c4795;
+    --accent-soft: #cdd5e8;
+    --primary: #36210f;
+    --on-fg: #f7f1e8;
+    --danger: #9b2117;
+    --danger-bg: #f6e1da;
+    --ok: #255c20;
+    --ok-bg: #d8e5ca;
+  }
+  .intro { background: var(--panel); border-bottom: 0; border-radius: 16px; padding: .25rem 1rem; }
+  main > section > details, #action > details { background: var(--panel); border-top: 0; border-radius: 16px; padding: 0 1rem; }
+  .address-row button.linkish { color: var(--accent); }
+  #open-go, #go, #manual-go, #enrol-go, #wo-review-btn, #wo-sign, #endpoint-go, #sweep, a.button:not(.quiet) { background: var(--primary); border-color: var(--primary); color: var(--on-fg); }
+}

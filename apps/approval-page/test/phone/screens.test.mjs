@@ -12,8 +12,9 @@
 // `-keyboard` shots focus a field in a short viewport (375 x 420, about what
 // an on-screen keyboard leaves) to show the button is not hidden under it.
 // `seq-` shots are the first screen only (no scrolling), for how the content
-// sits from step to step. With SCREENS_CSS=<name>, test/phone/<name>.css (a
-// comparison that is never shipped) is added to every page; the context then
+// sits from step to step. With SCREENS_CSS=<name>[,<name>...], each
+// test/phone/<name>.css (a comparison that is never shipped) is added to
+// every page, in that order; the context then
 // bypasses the page's CSP, which would refuse an added style.
 
 import test from 'node:test';
@@ -23,7 +24,9 @@ import path from 'node:path';
 import vm from 'node:vm';
 
 const DIR = process.env.SCREENS_DIR;
-const EXTRA_CSS = process.env.SCREENS_CSS ? fs.readFileSync(new URL(`./${path.basename(process.env.SCREENS_CSS)}.css`, import.meta.url), 'utf8') : null;
+const EXTRA_CSS = process.env.SCREENS_CSS
+  ? process.env.SCREENS_CSS.split(',').map((n) => fs.readFileSync(new URL(`./${path.basename(n)}.css`, import.meta.url), 'utf8')).join('\n')
+  : null;
 
 test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS_DIR (and run through test/e2e/run.sh)', timeout: 900_000 }, async () => {
   const E = await import('../e2e/env.mjs');

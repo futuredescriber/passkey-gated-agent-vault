@@ -125,9 +125,11 @@ SCREENS_DIR=<directory outside the repository> test/e2e/run.sh test/phone/screen
 The `-keyboard` shots focus a field in a 375 by 420 viewport, about what an
 on-screen keyboard leaves; the `seq-` shots are the first screen of steps 1,
 2 and 4 and of an approval, closed and with `Details` open. With
-`SCREENS_CSS=<name>` as well, the shots add `test/phone/<name>.css`, a
-comparison the pages never ship: one of the colour options
-`palette-banknote`, `palette-walnut` and `palette-petrol`.
+`SCREENS_CSS=<name>[,<name>...]` as well, the shots add each
+`test/phone/<name>.css` in turn, comparisons the pages never ship: the
+colour options `palette-petrol` and `palette-walnut`, and their light
+variants, added after them (for example
+`SCREENS_CSS=palette-petrol,palette-petrol-l1`).
 
 ## Serve them locally
 
