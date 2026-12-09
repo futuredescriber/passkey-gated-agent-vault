@@ -9,8 +9,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
-import { connect, fingerprintOf, handle, pinnedRelease } from '../agent-vault/bridge.mjs';
+import { execFileSync } from 'node:child_process';
+import { connect, fingerprintOf, handle, pinnedRelease, watchCommand, writeWatch } from '../agent-vault/bridge.mjs';
 import { newKey, parseKeyFile } from '../../../packages/kit/src/keys.js';
 import { buildSetup, readSetup } from '../../../packages/kit/src/setup.js';
 import * as V from '../../../packages/vault-client/src/index.js';
@@ -754,4 +756,47 @@ test('approval link for a vault from an unnamed invitation has no name', async (
 test('unknown tools and missing release directories are refused', async () => {
   await assert.rejects(handle({ tool: 'withdraw', releaseDir: RELEASE }, env), /Unknown tool/);
   await assert.rejects(handle({ tool: 'info' }, env), /No release directory/);
+});
+
+test('propose: returns a watch command for a watch file that holds the proposal and the rpc, not the command', async (t) => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { release } = passingRelease(t, chain);
+  assert.equal((await find(chain, dir)).result?.found.length, 1);
+  const trade = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
+  const good = await call('propose', trade, { chain, config: { data_dir: dir }, release });
+  assert.ok(good.result, good.error);
+  const { watch, proposal } = good.result;
+  assert.ok(watch.command.includes(fileURLToPath(new URL('../agent-vault/watch.mjs', import.meta.url))));
+  assert.ok(path.isAbsolute(watch.file) && watch.command.includes(watch.file));
+  assert.ok(!watch.command.includes(RPC));
+  assert.equal(readJson(watch.file).rpc, RPC);
+  const saved = readJson(watch.file);
+  assert.deepEqual(Object.keys(saved).sort(), ['approveBy', 'programId', 'rpc', 'seq', 'vault']);
+  assert.ok(Number.isSafeInteger(saved.approveBy) && saved.approveBy > 0);
+  assert.deepEqual([saved.programId, saved.vault, saved.seq], [PROGRAM, mine.vault, proposal.seq]);
+  assert.equal(fs.statSync(watch.file).mode & 0o777, 0o600);
+});
+
+test('propose: without a data folder there is no watch and the result says why', async (t) => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { release } = passingRelease(t, chain);
+  const trade = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
+  const good = await call('propose', trade, { chain, config: {}, release });
+  assert.ok(good.result, good.error);
+  assert.equal(good.result.watch, null);
+  assert.match(good.result.watchMissing, /no data folder/);
+});
+
+test('watchCommand: a path with a space and a quote still parses back into exactly three words', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "it's a dir "));
+  const { command, file } = writeWatch(dir, { rpc: 'http://127.0.0.1:8899', programId: 'p', vault: 'v', seq: '1', approveBy: 5 });
+  const words = execFileSync('sh', ['-c', `printf '%s\\n' ${command.replace(/^node /, '')}`]).toString().split('\n').slice(0, -1);
+  assert.equal(words.length, 2);
+  assert.ok(words[0].endsWith('watch.mjs') && path.isAbsolute(words[0]));
+  assert.equal(words[1], file);
+  assert.equal(watchCommand('/a b/c', "/d'e"), "node '/a b/c' '/d'\\''e'");
 });
