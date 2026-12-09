@@ -241,17 +241,21 @@ key's public address, in its result.
 program id, the vault, the sequence number and the approve-by time. Its
 `watch.command` (`node '<watch.mjs>' '<watch file>'`) runs `watch.mjs`, which
 the agent starts in the background with the terminal tool, with notify on exit.
-The watcher reads the vault account and the clock every 2 seconds and holds no
-key, so it cannot approve or send anything. It prints one line and exits:
+The agent starts it before replying with the approval link. The watcher reads
+the vault account and the clock in one call every 2 seconds, through one RPC
+client for its whole run, and holds no key, so it cannot approve or send
+anything. It prints one line and exits:
 
 | Exit | Meaning |
 | --- | --- |
 | 0 | Approved: the agent calls `agent_vault_execute_trade` |
 | 2 | The watch file could not be read |
-| 3 | The proposal was replaced, or is no longer pending |
-| 4 | The approve-by time passed |
+| 3 | A newer proposal replaced it, or it is no longer pending (executed or cleared) |
+| 4 | The approve-by time passed, the approved trade's execution window passed, or the proposal could not be confirmed on chain before the approve-by time |
 
-Read errors are retried. The RPC URL stays in the watch file, never in the
+Read errors are retried. A missing vault or an older proposal number is treated
+as a node that has not caught up, not as a replacement: the watcher keeps
+polling until the deadline. The RPC URL stays in the watch file, never in the
 command or the printed line. If no watcher is running (no data folder, or it
 was not started), the owner can say "approved" in the chat instead.
 

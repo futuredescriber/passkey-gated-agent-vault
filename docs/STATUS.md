@@ -19,14 +19,21 @@ keys.
 Recorded 2026-12-09 on the `approval-watch` branch, macOS host. Commits
 `e6b915a` (the watcher, `watch.mjs`, and a `watch` result from
 `agent_vault_propose_trade`), `3bc1f9d` (the watcher always ends; a proposal
-whose watch file fails to write is kept), the end-to-end check (`6617873`), and the commit
-that corrects this entry. Nothing in `programs/` or `formal*` changed.
+whose watch file fails to write is kept), `6617873` (the end-to-end check), and
+`95c7e28` (the fixes from the whole-branch review: lagging reads, the tool
+description, the deadline margin). Nothing in `programs/` or `formal*` changed.
 
-- **The watcher** reads the vault and the chain clock every 2 seconds and exits
-  0 when the proposal is approved, 3 when it is replaced, cleared or the vault
-  is missing, 4 once the chain clock passes the approve-by time (or, if reads keep
-  failing, a local deadline of approve-by plus 60 seconds, refined from each
-  chain clock read), and 2 on a bad file or URL. The RPC URL stays in a mode 0600 watch file, never in the command.
+- **The watcher** reads the vault and the chain clock in one call every 2
+  seconds, through one RPC client for its whole run (so the kit's stale-read
+  guard applies). It exits 0 when the proposal is approved; 3 when a newer
+  proposal replaced it or it is no longer pending (executed or cleared); 4 when
+  the chain clock passes the approve-by time, when the approved trade's
+  execution window has passed, or when the proposal never showed up on chain
+  by the approve-by time; and 2 on a bad file or URL. A missing vault or an
+  older proposal number is treated as a node that has not caught up and does
+  not end it. If reads keep failing, a local deadline (approve-by plus 60
+  seconds, then refined from each good read to approve-by plus 10 seconds)
+  still ends it. The RPC URL stays in a mode 0600 watch file, never in the command.
 - **End to end:** the test starts the watch command after the proposal, checks
   it still runs before the approval, checks it exits 0 with `APPROVED` after the
   owner's approval, and, after the trade is carried out, that the same command
@@ -34,11 +41,16 @@ that corrects this entry. Nothing in `programs/` or `formal*` changed.
 
 | Check | Command | Result |
 |---|---|---|
-| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `6617873`, again on the commit that corrects this entry) | **51 passed**, 0 failed |
-| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `6617873`) | **32 OK** |
-| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` (at `6617873`) | **Passed** |
-| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at `6617873`; the later commit changes only docs and the test's failure messages) | **2 passed**, 0 failed |
-| Leak gate | `scripts/leak-gate.sh` (at `6617873` and on the commit that corrects this entry) | Working tree **Passed** |
+| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `95c7e28`) | **56 passed**, 0 failed |
+| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `95c7e28`) | **32 OK** |
+| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` (at `95c7e28`) | **Passed** |
+| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at `95c7e28`) | **2 passed**, 0 failed |
+| Leak gate | `scripts/leak-gate.sh` (at `95c7e28`) | Working tree **Passed** |
+
+The unit tests cover a stale read with an older proposal number, a missing
+vault on the first reads, a confirmed replacement, the deadline, and an
+approved trade whose execution window has passed. Not tested: a real lagging
+node behind a load balancer (the stale reads are simulated).
 
 Not tested: the watcher started by Hermes's own terminal tool (background run
 with a notification) in a live Hermes session. The end-to-end test starts it
