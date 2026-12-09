@@ -309,6 +309,14 @@ code: deploy each incompatible version under a new program ID.
 - **Optional token discovery.** Owners or agents could pick starter or
   expandable mints from configurable token directories or paste mints directly,
   with the setup committing to exact mint addresses.
+- **v2 standing limit orders and oracle-triggered stop-losses.** In v1, every
+  trade requires a fresh passkey approval within a short execution window. A
+  future v2 program (deployed under a new program ID) could allow a single
+  initial passkey approval to attach standing exit rules to a trade—such as a
+  take-profit limit order executable automatically whenever a route meets
+  `min_out`, and an oracle-triggered stop-loss (e.g., Pyth or Switchboard)
+  executable automatically if price crosses the owner's threshold—without
+  requiring a second passkey tap.
 - **A catalog-listed Hermes plugin and other agent adapters.** The Hermes
   plugin is built but not listed: listing needs a public repository, a pinned
   release and the owner's decision, and someone outside the project should
