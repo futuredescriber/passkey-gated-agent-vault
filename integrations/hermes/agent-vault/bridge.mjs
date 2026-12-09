@@ -17,6 +17,7 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkVault } from './verifier/packages/kit/src/check.js';
 import { parseKeyFile } from './verifier/packages/kit/src/keys.js';
 import { closeTable, invitationSetup, prepareTable } from './verifier/packages/kit/src/opening.js';
@@ -385,15 +386,46 @@ async function propose(ctx) {
     const recorded = readJson(path.join(config.data_dir, 'vaults', `${s.vault}.json`), null)?.agentName;
     name = recorded === undefined ? undefined : V.checkAgentName(recorded);
   } catch { name = undefined; }
+  const hasData = typeof config.data_dir === 'string' && config.data_dir;
+  // The proposal is already on chain, so a failed watch file never turns into an error.
+  let watch = null;
+  let watchMissing = 'The plugin has no data folder, so no watch file was written. Ask the owner to say when they have approved';
+  if (hasData) {
+    try {
+      watch = writeWatch(config.data_dir, { rpc: url, programId: s.programId, vault: s.vault, seq: proposal.seq, approveBy: proposal.approveBy ?? now + terms.seconds }); // the on-chain value; the sum is only for a vault that does not show the proposal pending
+    } catch {
+      watchMissing = 'The watch file could not be written, so no watcher was made. Ask the owner to say when they have approved';
+    }
+  }
   return {
     signature,
     proposal,
     refundTopUp,
+    watch,
+    ...(!watch && { watchMissing }),
     pageAddress: release.manifest.origin,
     // The page needs an RPC in its link. Only a page RPC set for this purpose is ever put there.
     approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq, ...(name && { name }) }) : null,
     approveLinkMissing: config.page_rpc ? null : `No page_rpc is set, so no link was made. The owner opens ${release.manifest.origin}/ with ${new URLSearchParams(params)} and an RPC of their choice`,
   };
+}
+
+const WATCH_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'watch.mjs');
+const shellQuote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/** The shell command that starts the watcher on one watch file. */
+export function watchCommand(watchPath, filePath) {
+  return `node ${shellQuote(watchPath)} ${shellQuote(filePath)}`;
+}
+
+/** Writes the watch file (the RPC stays in it, not in the command) and returns the command that runs the watcher on it. */
+export function writeWatch(dataDir, watch) {
+  const dir = path.join(dataDir, 'watches');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.resolve(dir, `${watch.vault}-${watch.seq}.json`);
+  fs.writeFileSync(file, JSON.stringify(watch), { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+  return { command: watchCommand(WATCH_SCRIPT, file), file };
 }
 
 async function tradeStatus(ctx) {

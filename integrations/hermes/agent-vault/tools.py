@@ -215,7 +215,13 @@ TOOLS = {
             "once a day; a refill that cannot be made is reported and never stops the proposal. It checks the "
             "release's page first and makes no proposal if that fails. When you send the owner the approval link, "
             "tell them in the chat that it opens at the result's pageAddress and that the browser's address bar "
-            "should show the same.",
+            "should show the same. "
+            "The result's watch.command waits for the approval. Before you reply with the link (the reply "
+            "ends your turn), start it with the terminal tool in the background with notify on exit, and "
+            "tell the owner you will carry the trade out as soon as they approve. When it reports approval, "
+            "call agent_vault_execute_trade at once, without asking the owner. If watch is null, or the "
+            "watcher cannot be started, or it ends without reporting approval (exit 2, 3 or 4), ask the "
+            "owner to say when they have approved, or offer a new proposal if it expired or was replaced.",
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,

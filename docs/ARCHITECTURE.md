@@ -175,6 +175,15 @@ sequenceDiagram
    approved input, the route runs, and `finish_swap` cancels the whole
    transaction unless the sleeve received at least the approved minimum.
 
+In the Hermes plugin, the tool that proposes a trade also writes a small watch
+file in its data folder and returns a watch command. Its description tells the
+agent to start that command in the background before it replies with the
+approval link, so that the agent is told when the owner's approval is on chain
+(the command also ends when a newer proposal replaces it, it is cleared, or the
+approve-by time or the execution window has passed; reads that show no vault or
+an older proposal are treated as a lagging node and ignored). The watcher only
+reads; carrying the trade out is still the agent's own step 3.
+
 Each vault has one sleeve: its reserve is wrapped SOL, and it has a list of up
 to 8 tokens it can trade. At creation the owner chooses a permanent list mode.
 `fixed` is the default. `expandable` lets the owner approve one additional mint

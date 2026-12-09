@@ -77,7 +77,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   /** One tool call, through the Python handler and the Node bridge. */
   const tool = (name, args = {}, { key = agent.text, release = path.join(work, 'release-good'), unattended = false, config = {} } = {}) => {
     const childEnv = { PATH: process.env.PATH, ...(key ? { AGENT_VAULT_AGENT_KEY: key } : {}) };
-    const request = { tool: name, args, config: { rpc: RPC, ...config }, releaseDir: release, stateDir, unattended };
+    const request = { tool: name, args, config: { rpc: RPC, ...config }, releaseDir: release, stateDir, dataDir: path.join(work, 'data'), unattended };
     const r = spawnSync('python3', [CALL], { input: JSON.stringify(request), encoding: 'utf8', env: childEnv });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
@@ -190,6 +190,15 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   assert.equal(proposed.result.proposal.state, 'pending');
   assert.ok(proposed.result.approveLink.startsWith(`${origin}/#do=approve&rpc=`));
   assert.equal(tool('agent_vault_trade_status', trade).result.proposal.state, 'pending');
+  // The watcher the agent starts after proposing: it keeps running until the owner approves.
+  assert.ok(proposed.result.watch, `no watch command: ${proposed.result.watchMissing}`);
+  const watcher = spawn('sh', ['-c', proposed.result.watch.command], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let watchOut = '';
+  let watchErr = ''; // kept apart: only stdout is the line the agent acts on
+  watcher.stdout.on('data', (d) => { watchOut += d; });
+  watcher.stderr.on('data', (d) => { watchErr += d; });
+  const watchExit = new Promise((resolve) => watcher.on('close', (code) => resolve(code)));
+  t.after(() => watcher.kill());
   const waitUnattended = tool('agent_vault_trade_status', { ...trade, wait_seconds: 60 }, { unattended: true });
   assert.deepEqual([waitUnattended.ok, /unattended runs/.test(waitUnattended.error)], [false, true]);
   const { output } = I.sleeveAccounts({ programId: PROGRAM, vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: meme });
@@ -200,6 +209,8 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   const foreign = tool('agent_vault_execute_trade', { ...trade, route: [{ ...route[0], accounts: [{ address: owner.address, signer: true }] }] });
   assert.deepEqual([foreign.ok, /only the agent key can sign/.test(foreign.error)], [false, true]);
 
+  await sleep(3_000);
+  assert.equal(watcher.exitCode, null, `the watcher ended before the approval: ${watchOut} ${watchErr}`);
   const v = env.vault(vault);
   const approveBy = env.now() + 300;
   const approval = V.actionChallenge({ programId: PROGRAM, vaultAddress: vault, vault: v, kind: V.MESSAGE.approve, expiresAt: approveBy,
@@ -207,12 +218,17 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   const signed = H.assert_(passkey, approval);
   await env.ok([signed.precompile, I.approve({ programId: PROGRAM, vault, approval: { signer: 0, expiresAt: approveBy, clientDataJSON: signed.clientDataJSON } })]);
   await until('the approval to finalize', () => tool('agent_vault_trade_status', trade).result.proposal.state === 'approved');
+  const code = await Promise.race([watchExit, sleep(30_000).then(() => 'timeout')]);
+  assert.equal(code, 0, `watcher: ${watchOut} ${watchErr}`);
+  assert.ok(watchOut.startsWith('APPROVED'), `${watchOut} ${watchErr}`);
   const wsolBefore = env.balance(V.associatedTokenAddress(sleeveOf(vault), V.WSOL_MINT));
   const executed = tool('agent_vault_execute_trade', { ...trade, route });
   assert.equal(executed.ok, true, executed.error);
   assert.equal(env.balance(output), 1_500n);
   assert.equal(wsolBefore - env.balance(V.associatedTokenAddress(sleeveOf(vault), V.WSOL_MINT)), 1_000_000n);
   assert.equal(tool('agent_vault_trade_status', trade).result.proposal.state, 'none');
+  const after = spawnSync('sh', ['-c', proposed.result.watch.command], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(after.status, 3, after.stdout + after.stderr);
 
   // 9. The table: deactivate, wait out the cooldown, close, and the agent gets its rent back.
   const table = { settings, lookup_table: invitation.lookupTable };

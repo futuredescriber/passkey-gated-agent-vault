@@ -219,6 +219,9 @@ key's public address, in its result.
   was over 24 hours ago. `refundTopUp`
   (`{sent, lamports}`) says whether it sent, and how much; a failed refill is
   reported there and does not stop the proposal.
+  With a data folder it also writes a watch file and returns
+  `watch: {command, file}` (see "Carrying out an approved trade" below);
+  without one, `watch` is `null` and `watchMissing` says why.
 - **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
   `wait_seconds`): the current proposal: `none`, `pending` (with its
   approve-by time), or `approved` (with its execute-by time).
@@ -232,6 +235,29 @@ key's public address, in its result.
   (`{programId, accounts: [{address, signer, writable}], data}` with base64
   data); a route may not call the vault program, and only the agent key can
   sign.
+
+**Carrying out an approved trade.** `agent_vault_propose_trade` writes
+`<data_dir>/watches/<vault>-<seq>.json` (mode 0600) holding the RPC URL, the
+program id, the vault, the sequence number and the approve-by time. Its
+`watch.command` (`node '<watch.mjs>' '<watch file>'`) runs `watch.mjs`, which
+the agent starts in the background with the terminal tool, with notify on exit.
+The agent starts it before replying with the approval link. The watcher reads
+the vault account and the clock in one call every 2 seconds, through one RPC
+client for its whole run, and holds no key, so it cannot approve or send
+anything. It prints one line and exits:
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Approved: the agent calls `agent_vault_execute_trade` |
+| 2 | The watch file could not be read |
+| 3 | A newer proposal replaced it, or it is no longer pending (executed or cleared) |
+| 4 | The approve-by time passed, the approved trade's execution window passed, or the proposal could not be confirmed on chain before the approve-by time |
+
+Read errors are retried. A missing vault or an older proposal number is treated
+as a node that has not caught up, not as a replacement: the watcher keeps
+polling until the deadline. The RPC URL stays in the watch file, never in the
+command or the printed line. If no watcher is running (no data folder, or it
+was not started), the owner can say "approved" in the chat instead.
 
 **Waiting for the owner.** Only `wait_seconds` (at most 600) waits, polling
 every 5 seconds. It is refused, with a clear error and no network call, in

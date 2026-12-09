@@ -196,6 +196,14 @@ class Tools(unittest.TestCase):
         for name in ("agent_vault_invite", "agent_vault_propose_trade"):
             self.assertIn("address bar", tools.TOOLS[name][2]["description"])
 
+    def test_propose_tells_the_agent_to_watch_for_the_approval(self):
+        text = tools.TOOLS["agent_vault_propose_trade"][2]["description"]
+        for part in ("watch.command", "background", "notify", "agent_vault_execute_trade", "without asking",
+                     "Before you reply", "as soon as they approve", "cannot be started", "exit 2, 3 or 4",
+                     "say when they have approved"):
+            self.assertIn(part, text)
+        self.assertNotIn("After you send the link", text)
+
     def test_find_vault_runs_the_bridge_with_the_key_and_the_data_folder(self):
         bridge = Bridge({"ok": True, "result": {"found": [], "pendingInvitations": 1, "topUpRetries": []}})
         vault_tools, restore = make(bridge, unattended=True)
