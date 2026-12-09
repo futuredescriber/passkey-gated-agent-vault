@@ -118,12 +118,12 @@ const SCREENS = {
       describe: (s, payload) => C.describeApprove(payload, { now: s.now }),
       signed: (s) => signedFacts(s, [['Proposal number', String(s.v.proposal.seq)], ['Recorded at', T.utcTime(s.v.proposal.recordedAt, s.now)]]),
       price: (s, d) => priceParts(d.proposal),
-      facts: (s, d) => [...swapFacts(s, d.proposal), ...s.mintFacts, ...commonFacts(s)],
+      facts: (s, d) => [...swapFacts(s, d.proposal), ...s.mintFacts, ...commonFacts(s), ...(link.name ? [[`Agent: ${link.name} (name from the link, not checked) — ${s.v.proposer}`]] : [])],
       passkeys: vaultPasskeys,
       build: (s, approval) => ({ ix: I.approve({ programId: PROGRAM_ID, vault: s.address, approval }) }),
       landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved,
       after: async (r, a) => `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`,
-      done: (a) => `Approved. Your agent has ${T.duration(a.v.executionWindow)} to carry it out.`,
+      done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`,
     });
   },
 

@@ -140,6 +140,21 @@ test('sell: the minimum against the recorded purchase cost, and the sell window'
   await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: main.proposer.address, vault: main.vault })], [main.proposer]);
 });
 
+test('approve link with a name: the name replaces "Your agent" in the done sentence, and sits beside the proposer key under Details', async () => {
+  const p = await propose(main, { inputMint: token, outputMint: WSOL, amount: 150_000_000n, minOut: 20_000_000n });
+  const page = A.page;
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58, name: 'Robin' })), 'ready');
+  assert.equal(await textOf(page, '#sentence'), `Sell token ${T.shortAddress(token)} with 150.00? You get at least 0.02 SOL.`);
+  await openDetails(page);
+  const f = await facts(page);
+  assert.ok(f.includes(`Agent: Robin (name from the link, not checked) — ${main.proposer.address}`), f.join('\n'));
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(await textOf(page, '#status'), 'Approved. Robin has 2 minutes to carry it out.');
+  // A link with markup in the name is refused and nothing is rendered as HTML.
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58, name: '<img src=x onerror=alert(1)>' })), 'bad-link');
+  assert.equal(await page.locator('img').count(), 0);
+});
+
 test('withdraw: its own banner and consequence, the decimals signed, a typed second step; then the SOL arrives', async () => {
   second = await confirmedVault(pkA, { tokens: [token] });
   const page = A.page;

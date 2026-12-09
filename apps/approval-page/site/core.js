@@ -13,7 +13,7 @@ export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.
 
 /** The approval page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
-  approve: [['vault', 'seq'], ['rpc', 'fee']],
+  approve: [['vault', 'seq'], ['rpc', 'fee', 'name']],
   withdraw: [['vault', 'mint', 'amount', 'to'], ['rpc', 'fee']],
   exit: [['vault'], ['rpc', 'fee', 'to']],
   addtoken: [['vault', 'mint'], ['rpc', 'fee']],

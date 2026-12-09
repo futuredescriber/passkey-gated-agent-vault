@@ -41,16 +41,39 @@ The plugin is not in the catalog. Installing from a clone of this repository
 (`hermes plugins install file:///PATH/TO/REPO#integrations/hermes/agent-vault`)
 is the only route today, and Hermes warns that it is a local URL.
 
-Settings. `hermes plugins install` asks for the key; the others are the
-plugin's settings (`plugins.entries.agent-vault.settings` in the profile's
-`config.yaml`, or the plugin settings in the desktop app):
+Installing asks for nothing. Hermes then shows `after-install.md`: start a
+new session (`/new`) so the tools load.
+
+**The agent key.** On first use, the first tool that needs the key and finds
+none makes one (an ed25519 key from Node's `crypto`, in the bridge's internal
+`new_key` command) and saves it as `AGENT_VAULT_AGENT_KEY` with Hermes's own
+`hermes_cli.config.save_env_value_secure`, in the profile's `.env`. That tool's
+result adds `agentKeyGenerated` with the key's public address (never the key).
+Making a key runs under a lock file, `agent-key.lock` in the plugin's data
+directory, so two tools called at once save one key. Under the lock the plugin
+reads the key again (Hermes's `get_secret`, then the profile's `.env` through
+`load_env`); if that read fails, it makes no key and the tool fails. After a
+save it writes `agent-key.json` beside the lock, holding only the key's public
+address. When that record exists but this session cannot see the key (a
+worker whose settings were frozen before the save, for example), the tool fails
+and asks for a new session (`/new`), so a second key never replaces the first.
+To make a fresh key on purpose, remove both the key from Hermes's settings and
+`agent-key.json`. A Hermes without `save_env_value_secure` gets a clear error
+asking you to set the key yourself.
+The vault's opening pays the agent key its agent fee, so a new key needs no
+funding for `agent_vault_invite` (`agent_vault_prepare_invitation` pays a
+lookup table's rent first, so it does).
+
+The other settings are the plugin's own
+(`plugins.entries.agent-vault.settings` in the profile's `config.yaml`, or the
+plugin settings in the desktop app):
 
 | Setting | Kind | Use |
 |---|---|---|
-| `AGENT_VAULT_AGENT_KEY` | secret (`requires_env`) | The agent's key: a JSON list of 64 numbers (Solana's key file format). Hermes stores it in the profile's `.env`; the plugin reads it only through `agent.secret_scope.get_secret`, never from a key file |
+| `AGENT_VAULT_AGENT_KEY` | secret (made on first use; optional to set) | The agent's key: a JSON list of 64 numbers (Solana's key file format). Hermes stores it in the profile's `.env`; the plugin reads it through `agent.secret_scope.get_secret` (and, under the key lock only, Hermes's `load_env`), never from a key file. Set it yourself to use a key you made |
 | `rpc` | required | An `https://` devnet RPC, or a local validator at `http://127.0.0.1` |
 | `page_rpc` | optional | An RPC URL that may appear in the owner's approval links. Without it, `agent_vault_propose_trade` gives the link's parts but no link |
-| `refund_topup_lamports` | optional, default 5000000 | How much the agent sends to a vault's refund key for approval fees (0.005 SOL): once when `agent_vault_find_vault` matches the vault to an invitation, and as a refill in `agent_vault_propose_trade` |
+| `refund_topup_lamports` | optional, default 2000000 | How much the agent sends to a vault's refund key for approval fees (0.002 SOL): once when `agent_vault_find_vault` matches the vault to an invitation, and as a refill in `agent_vault_propose_trade` |
 | `ic_url`, `ic_root_key` | optional | Where the page canister is read (default `https://icp-api.io`), and a local replica's root key (local-validator releases only) |
 
 The canister checks need `@noble/curves` 2.4.0: run `npm ci` once in
@@ -83,21 +106,28 @@ them); the bridge runs only that code.
 ## Tools
 
 Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`.
+The call that made the agent key (first use) also has `agentKeyGenerated`, the
+key's public address, in its result.
 
 - **`agent_vault_info`**: the agent's public key, the pinned release (fingerprint,
   program, network, page origin), the page where the owner makes a passkey
   (`/setup/#do=enrol`), and the kit `setup` command for the owner. No network.
-- **`agent_vault_invite`** (`amount_sol`, `starter_mints`, `token_list`): makes
+- **`agent_vault_invite`** (`amount_sol`, `starter_mints`, `token_list`, optional `agent_name`): makes
   the one link the owner opens on their phone. `amount_sol` is a decimal
   string of SOL (like `"0.1"`, converted exactly to lamports, at least the
   vault's minimum opening amount); `starter_mints` are at most 8 distinct
   addresses, never wrapped SOL (a fixed list needs at least one);
-  `token_list` is `fixed` or `expandable` (the link's `mode`). It runs the
+  `token_list` is `fixed` or `expandable` (the link's `mode`). `agent_name` is
+  the agent's own name as the owner knows it (1 to 24 letters, digits, spaces
+  and `. - _ '`, checked by the same `checkAgentName` the pages use; anything
+  else fails the tool; empty or only spaces counts as not given). It is added last to the link as `name`, only when given,
+  and the pages show it as a label from the link, next to the agent's key: it is
+  never signed and never checked. It runs the
   same release check as `prepare`; if any check fails there is no link and no
   file. Otherwise it writes `invitations/<id>.json` (agent, mints, mode,
-  amount in lamports, issue and expiry times 24 hours apart, `used: false`;
-  public values only) and returns the link
-  (`<origin>/setup/#do=open&agent=...&salt=...&amount=...&mints=...&mode=...`),
+  amount in lamports, issue and expiry times 24 hours apart, `used: false`,
+  and `agentName` when one was given; public values only) and returns the link
+  (`<origin>/setup/#do=open&agent=...&salt=...&amount=...&mints=...&mode=...`, then `&name=...` when named),
   the invitation (`id`, `expiresAt`) and a `followUp`. The id is the setup's
   32-byte salt. The link carries no RPC and no caps. Returns at once.
 
@@ -126,8 +156,8 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   another page is skipped and its invitation stays unused), and
   the kit's `checkVault` says `confirmed`. Anyone can open a vault that names
   the agent's key; any other vault gets nothing. `vaults/<vault>.json`
-  records the found vault's settings code, opening signature, refund key and
-  last top-up time, then its invitation is marked used (with the vault), and the agent key
+  records the found vault's settings code, opening signature, refund key,
+  last top-up time and the invitation's `agentName` (when it had one), then its invitation is marked used (with the vault), and the agent key
   sends `refund_topup_lamports` to the refund key once. Returns
   `{found: [{vault, settings, openSignature, sourceWallet, toppedUp}],
   pendingInvitations, topUpRetries}` (`pendingInvitations` counts the unused,
@@ -179,7 +209,8 @@ Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error":
   the same release check as `agent_vault_invite` (any failed check makes no
   proposal and sends nothing; it adds the page fetches, up to 20 seconds each,
   to every proposal), then records the proposal (`record_proposal`). Returns its sequence number and,
-  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`), and
+  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`, ending
+  `&name=...` when the vault's record has an `agentName`), and
   `pageAddress`, the page's origin, which the agent says to the owner.
   First, for a vault that `agent_vault_find_vault` matched to an invitation
   (one with a `vaults/<vault>.json` record) and only then, it refills the
@@ -229,13 +260,18 @@ cannot tell).
   used.
 - **Subprocess:** each tool call runs `node bridge.mjs` once in this folder,
   with an environment holding only `PATH` and, for tools that sign or check
-  the agent, `AGENT_VAULT_AGENT_KEY`. It is stopped after 300 seconds.
-- **Stored data:** Hermes stores the agent key in the profile's `.env`. The
+  the agent, `AGENT_VAULT_AGENT_KEY`. It is stopped after 300 seconds. On
+  first use, one more run (`new_key`, environment `PATH` only) makes the
+  agent key.
+- **Stored data:** Hermes stores the agent key in the profile's `.env` (a key
+  the plugin made is saved there with `save_env_value_secure`). The plugin
+  keeps an empty `agent-key.lock` and, once it has made a key, `agent-key.json`
+  (that key's public address only) in its Hermes data directory. The
   plugin writes `invitations/<id>.json` (public values: agent address, mints,
-  mode, amount, times, used flag) in its Hermes data directory, one per setup
+  mode, amount, times, used flag, the agent's name if given) in its Hermes data directory, one per setup
   link, kept after they expire (marked used, with the vault, once found);
   `vaults/<vault>.json` (the vault's settings code, opening signature, refund
-  key, last top-up time and, while one is in flight, the signed top-up
+  key, last top-up time, the agent's name if the invitation had one and, while one is in flight, the signed top-up
   transaction); `seen.json` (signatures the finder has read); `later.json`
   (signatures to read again); `finder.json` (when the finder last ran); and lookup-table progress files (setup hash, table address,
   transaction signature; no keys) in its Hermes data directory, under

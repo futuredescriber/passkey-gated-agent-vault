@@ -4,7 +4,7 @@ register(ctx) only registers the tools. Nothing runs, reads the network or
 starts a process until a tool is called. See README.md.
 """
 
-from .tools import TOOLS, VaultTools
+from .tools import CANNOT_SAVE, KEY_NAME, TOOLS, ToolFailure, VaultTools
 
 # Runs with no one to wait for. Interactive sessions are the CLI, TUI and desktop app.
 _ATTENDED_SURFACES = {"cli", "tui", "desktop"}
@@ -30,6 +30,44 @@ def _get_secret(name):
     return get_secret(name)
 
 
+def _save_secret(name, value):
+    """Saves a secret the way Hermes's own secret prompt does.
+
+    save_env_value_secure writes the profile's .env, publishes the value to
+    this process (the installed secret scope and, outside a routed profile,
+    os.environ) and drops the .env cache, so the next get_secret here sees it.
+    Dropping the cache again is harmless and keeps a later re-read fresh.
+    """
+    try:
+        from hermes_cli.config import save_env_value_secure
+    except ImportError:
+        raise ToolFailure(CANNOT_SAVE) from None
+    save_env_value_secure(name, value)
+    try:
+        from agent.secret_scope import invalidate_env_file_cache
+
+        invalidate_env_file_cache()
+    except Exception:
+        pass
+
+
+def _reread_secret(name):
+    """A secret read again under the key lock: get_secret, then this profile's saved .env values.
+
+    The second read finds a key that another process (or another turn whose
+    secret view this one does not share) has just saved. A read that fails
+    raises, so the plugin makes no key it cannot be sure is the first. (A
+    worker with a frozen config sees no .env values here; the plugin's own
+    record of a saved key covers that case.)
+    """
+    value = _get_secret(name)
+    if value or name != KEY_NAME:
+        return value
+    from hermes_cli.config import load_env
+
+    return load_env().get(name) or None
+
+
 def _data_dir():
     from plugins.plugin_storage import plugin_data_dir
 
@@ -43,6 +81,8 @@ def _state_dir():
 def register(ctx):
     tools = VaultTools(
         get_secret=_get_secret,
+        save_secret=_save_secret,
+        reread_secret=_reread_secret,
         get_config=lambda key: ctx.get_config(key),
         unattended=lambda: _unattended(ctx),
         state_dir=_state_dir,

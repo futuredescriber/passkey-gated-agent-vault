@@ -8,6 +8,7 @@ import { challenge } from './message.js';
 import * as instructions from './instructions.js';
 
 export * from './addresses.js';
+export * from './agent-name.js';
 export * from './bytes.js';
 export * from './layout.js';
 export * from './message.js';

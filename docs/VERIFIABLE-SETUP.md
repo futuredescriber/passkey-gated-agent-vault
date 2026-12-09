@@ -23,7 +23,7 @@ The intended request is "Install the agent vault plugin and set up a vault for m
 
 **Catalog rules to design for now.** These are from the Hermes [catalog admission guidelines](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/catalog-submission).
 
-- The agent key comes only through Hermes's secret routes (`requires_env` or `config_schema`), never from a key file such as `agent.json`.
+- The agent key comes only through Hermes's secret settings (read with `get_secret`; a key the plugin makes on first use is saved with Hermes's `save_env_value_secure`), never from a key file such as `agent.json`.
 - The plugin ships no compiled binaries. Proof replay and `solana-verify` are fetched from their official sources, pinned by checksum, and run only as an explicit reviewer command, never during plugin loading or catalog CI.
 - The README and submission disclose RPC and Internet Computer calls, any Node subprocess for the kit, stored keys, and the boundary between agent actions and owner approval.
 - Anything that waits for the owner fails cleanly under cron and gateway runs.

@@ -302,7 +302,7 @@ addresses). `checkBeforeDeposit` checks that:
 - the network matches the setup.
 
 The defaults (`DEFAULTS` in `src/setup.js`) are devnet placeholders: 0.01 SOL
-per trade, 0.05 SOL per 24 hours, 0.005 SOL for `agentFee`, 2 minutes
+per trade, 0.05 SOL per 24 hours, 0.01 SOL for `agentFee`, 2 minutes
 execution window, and an empty `fixed` token list. **A fixed vault with no
 listed tokens can never trade**; pass `--token` or `--token-list expandable`.
 

@@ -41,6 +41,17 @@ test('links: parameters only in the fragment; every action has its fixed set', (
   assert.equal(parse('', hash({ do: 'overview', rpc: RPC, vault: VAULT })).fee, null);
 });
 
+test('links: approve accepts a name; an invalid name refuses the link; no name is unchanged', () => {
+  const base = { do: 'approve', rpc: RPC, vault: VAULT, seq: '7' };
+  assert.equal(parse('', hash({ ...base, name: 'Robin' })).name, 'Robin');
+  assert.equal(parse('', hash(base)).name, undefined);
+  assert.equal(parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', fee: FEE, name: 'Robin' })).name, 'Robin');
+  for (const name of ['<img src=x onerror=alert(1)>', 'Ro\u202ebin', 'a\nb', 'x'.repeat(200), '', '  ']) {
+    assert.throws(() => parse('', hash({ ...base, name })), T.LinkError, JSON.stringify(name.slice(0, 20)));
+  }
+  assert.throws(() => parse('', hash({ do: 'lockdown', rpc: RPC, vault: VAULT, name: 'Robin' })), T.LinkError, 'only approve takes a name');
+});
+
 test('links: refused when in the query, repeated, unknown, malformed or oversized; values never echoed in full', () => {
   const bad = [
     ['?do=approve', ''],

@@ -125,7 +125,7 @@ test('tools/pin.mjs pins the program and network together, and refuses missing, 
 
 test('only page files are shipped; the approval page holds no setup code', () => {
   for (const [page, dir] of Object.entries(PAGES)) {
-    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z]+\.js)$|^vendor\/(nacl-fast\.min\.js|VENDOR\.json)$|^kit\/[a-z0-9-]+\.js$/, `${page}: ${f}`);
+    for (const f of siteFiles(dir)) assert.match(f, /^(index\.html|style\.css|[a-z-]+\.js|vault-client\/[a-z-]+\.js)$|^vendor\/(nacl-fast\.min\.js|VENDOR\.json)$|^kit\/[a-z0-9-]+\.js$/, `${page}: ${f}`);
   }
   assert.ok(!siteFiles(PAGES.site).some((f) => f.startsWith('kit/')));
   const app = siteFiles(PAGES.site).filter((f) => !f.startsWith('vault-client/')).map((f) => read(PAGES.site, f)).join('\n');

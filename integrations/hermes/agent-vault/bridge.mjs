@@ -6,13 +6,15 @@
 //
 // The agent key arrives only in the AGENT_VAULT_AGENT_KEY environment
 // variable (Solana's key file format: a JSON list of 64 numbers). It is never
-// written to a file, printed, or quoted in an error.
+// written to a file, printed, or quoted in an error. The one exception is the
+// internal `new_key` command: it makes a key for the Python side, which saves
+// it through Hermes's secret settings and never shows it.
 //
 // Everything that checks or builds a transaction is the kit's own code, copied
 // unchanged into verifier/ (scripts/verifier.mjs check). Nothing here waits
 // for the owner: each tool reads or sends, then returns.
 
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkVault } from './verifier/packages/kit/src/check.js';
@@ -35,7 +37,7 @@ const LAMPORTS_PER_SOL = 1_000_000_000n;
 const HISTORY_PAGE = 50; // signatures of the agent's address that `find` reads per request
 const SEEN_KEPT = 500; // processed signatures remembered in seen.json
 const LATER_KEPT = 100; // signatures to read again, in later.json
-const DEFAULT_TOPUP = 5_000_000n;
+const DEFAULT_TOPUP = 2_000_000n;
 // `propose` refills the refund key when it holds less than its rent-exempt
 // minimum (for 0 bytes) plus this: the page stops paying from it below rent
 // plus one fee, so this leaves a few approvals' worth of spendable lamports.
@@ -211,6 +213,16 @@ function starterMints(value, mode) {
 }
 
 /**
+ * The agent's own name for the links, checked as the pages check it. A label only.
+ * Undefined when none was given: absent, null, or empty or only spaces, as models often send "".
+ */
+function agentNameOf(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string' && value.trim() === '') return undefined;
+  try { return V.checkAgentName(value); } catch (e) { fail(plain(e.message)); }
+}
+
+/**
  * Checks the pinned release as `prepare` does, then makes the owner's one
  * setup link and records the invitation. The invitation's 32-byte id becomes
  * the setup's salt; the finder accepts a vault only if its salt is one of
@@ -224,6 +236,7 @@ async function invite({ args, config, releaseDir, env }) {
   if (args.token_list !== 'fixed' && args.token_list !== 'expandable') fail('token_list must be fixed or expandable');
   const mode = args.token_list;
   const mints = starterMints(args.starter_mints, mode);
+  const agentName = agentNameOf(args.agent_name);
   if (typeof manifest.origin !== 'string') fail('The pinned manifest has no page origin');
   dataDirOf(config);
   const { url, rpc } = rpcOf(config);
@@ -237,9 +250,9 @@ async function invite({ args, config, releaseDir, env }) {
   const expiresAt = issuedAt + INVITATION_SECONDS;
   const dir = path.join(config.data_dir, 'invitations');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false })}\n`, { flag: 'wx' });
+  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false, ...(agentName && { agentName }) })}\n`, { flag: 'wx' });
   return {
-    link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode }),
+    link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode, ...(agentName && { name: agentName }) }),
     invitation: { id, expiresAt },
     pageAddress: manifest.origin,
     followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' },
@@ -366,13 +379,19 @@ async function propose(ctx) {
   const v = await readVault(rpc, s);
   const proposal = describeProposal(v, now);
   const params = { do: 'approve', vault: s.vault, seq: proposal.seq };
+  // The name the owner's invitation carried, from the vault's record (a label; re-checked, never trusted).
+  let name;
+  try {
+    const recorded = readJson(path.join(config.data_dir, 'vaults', `${s.vault}.json`), null)?.agentName;
+    name = recorded === undefined ? undefined : V.checkAgentName(recorded);
+  } catch { name = undefined; }
   return {
     signature,
     proposal,
     refundTopUp,
     pageAddress: release.manifest.origin,
     // The page needs an RPC in its link. Only a page RPC set for this purpose is ever put there.
-    approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq }) : null,
+    approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq, ...(name && { name }) }) : null,
     approveLinkMissing: config.page_rpc ? null : `No page_rpc is set, so no link was made. The owner opens ${release.manifest.origin}/ with ${new URLSearchParams(params)} and an RPC of their choice`,
   };
 }
@@ -547,7 +566,7 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   const settings = settingsCode(s);
   // The vault's record first: a run stopped between the two writes finds it again next time.
   const record = path.join(dir, 'vaults', `${s.vault}.json`);
-  if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null });
+  if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null, ...(invitation.agentName && { agentName: invitation.agentName }) });
   writeJson(file, { ...invitation, used: true, vault: s.vault });
   return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator };
 }
@@ -761,8 +780,24 @@ export const TOOLS = { info, prepare, invite, find, status, 'close-table': close
 // The tools that also run the finder's pass (spec: "It also checks whenever a vault tool is called").
 const FINDS_TOO = new Set(['status', 'prepare', 'close-table', 'propose', 'trade-status', 'execute']);
 
+/**
+ * A new agent key, made only when Hermes has none: `{ key, address }`, `key`
+ * in Solana's key file order (the 32-byte seed, then the 32-byte public key).
+ * Not a tool: only the Python side's _agent_key asks for it, and saves it.
+ */
+function newAgentKey() {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const seed = Buffer.from(privateKey.export({ format: 'jwk' }).d, 'base64url');
+  const pub = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
+  if (seed.length !== 32 || pub.length !== 32) fail('Node made a key of the wrong size');
+  const key = [...seed, ...pub];
+  const { address } = parseKeyFile(JSON.stringify(key), 'the new key');
+  return { key, address };
+}
+
 export async function handle(request, env = process.env) {
   const { tool, args = {}, config = {}, releaseDir } = request ?? {};
+  if (tool === 'new_key') return newAgentKey();
   if (!Object.hasOwn(TOOLS, tool ?? '')) fail(`Unknown tool ${plain(String(tool))}`);
   if (typeof releaseDir !== 'string') fail('No release directory');
   const ctx = { args, config, releaseDir, env };

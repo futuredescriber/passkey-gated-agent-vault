@@ -107,7 +107,7 @@ function openingSignature(v) {
   return v;
 }
 
-export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature };
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature, name: V.checkAgentName };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).

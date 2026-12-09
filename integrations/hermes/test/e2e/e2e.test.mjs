@@ -308,7 +308,7 @@ test('[e2e] the plugin invites, finds the vault the owner opened with a v1 trans
   assert.equal(found.found.length, 1);
   assert.deepEqual(found.found[0], { vault: s.vault, settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(bytes)}`, openSignature, sourceWallet: owner.address, toppedUp: true });
   assert.equal(found.pendingInvitations, 0);
-  assert.equal(env.rpc('getBalance', [refundKey, { commitment: 'finalized' }]).value, 5_000_000);
+  assert.equal(env.rpc('getBalance', [refundKey, { commitment: 'finalized' }]).value, 2_000_000); // the default top-up
   const invitation = JSON.parse(fs.readFileSync(path.join(dataDir, 'invitations', `${invited.result.invitation.id}.json`), 'utf8'));
   assert.deepEqual([invitation.used, invitation.vault], [true, s.vault]);
   const status = tool('agent_vault_status', { settings: found.found[0].settings, open_signature: openSignature });
@@ -317,7 +317,7 @@ test('[e2e] the plugin invites, finds the vault the owner opened with a v1 trans
   // 4. Again: nothing new, and no second top-up.
   const again = tool('agent_vault_find_vault');
   assert.deepEqual([again.result?.found, again.result?.topUpRetries], [[], []], again.error);
-  assert.equal(env.rpc('getBalance', [refundKey, { commitment: 'finalized' }]).value, 5_000_000);
+  assert.equal(env.rpc('getBalance', [refundKey, { commitment: 'finalized' }]).value, 2_000_000); // the default top-up
 });
 
 /** The code a setup page gives for a passkey. */

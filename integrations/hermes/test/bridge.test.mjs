@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { connect, fingerprintOf, handle, pinnedRelease } from '../agent-vault/bridge.mjs';
-import { newKey } from '../../../packages/kit/src/keys.js';
+import { newKey, parseKeyFile } from '../../../packages/kit/src/keys.js';
 import { buildSetup, readSetup } from '../../../packages/kit/src/setup.js';
 import * as V from '../../../packages/vault-client/src/index.js';
 import { FakeChain } from '../../../packages/kit/test/fake-chain.mjs';
@@ -82,6 +82,19 @@ test('info: the agent key from the environment only, and the owner\'s starting l
   const bad = await call('info', {}, { keys: { AGENT_VAULT_AGENT_KEY: '[1,2,3]' } });
   assert.match(bad.error, /not a valid key/);
   assert.ok(!bad.error.includes('[1,2,3]'), 'an error never quotes the key');
+});
+
+test('new_key returns a 64-byte Solana key whose public half matches address', async () => {
+  const { key, address } = await handle({ tool: 'new_key' }, {});
+  assert.equal(key.length, 64);
+  assert.ok(key.every((b) => Number.isInteger(b) && b >= 0 && b <= 255));
+  assert.equal(parseKeyFile(JSON.stringify(key), 'new key').address, address);
+  assert.equal(V.toAddress(Uint8Array.from(key.slice(32))), address);
+  const other = await handle({ tool: 'new_key' }, {});
+  assert.notEqual(other.address, address, 'each call makes a new key');
+  // It is the plugin's internal command, not a tool, and needs no key, release or settings.
+  const { TOOLS } = await import('../agent-vault/bridge.mjs');
+  assert.ok(!Object.hasOwn(TOOLS, 'new_key'));
 });
 
 test('prepare: a failed release check returns its reason and no invitation, before any table is made', async () => {
@@ -178,6 +191,40 @@ test('invite makes a link and records the invitation', async (t) => {
   assert.equal(invitationFiles(dir).length, 2);
 });
 
+test('invite link ends with &name=Robin when agent_name is given', async (t) => {
+  const { chain, release } = passingRelease(t);
+  const dir = dataDir();
+  const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', agent_name: ' Robin ' }, { chain, release, config: { data_dir: dir } });
+  assert.ok(result, error);
+  assert.ok(result.link.endsWith('&name=Robin'), result.link);
+  const q = new URLSearchParams(result.link.split('#')[1]);
+  assert.deepEqual([...q.keys()], ['do', 'agent', 'salt', 'amount', 'mints', 'mode', 'name']);
+  const file = readJson(path.join(dir, 'invitations', `${result.invitation.id}.json`));
+  assert.equal(file.agentName, 'Robin');
+});
+
+test('invite has no name parameter when not given, or given empty', async (t) => {
+  const { chain, release } = passingRelease(t);
+  const dir = dataDir();
+  for (const name of [{}, { agent_name: '' }, { agent_name: '   ' }, { agent_name: null }]) {
+    const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', ...name }, { chain, release, config: { data_dir: dir } });
+    assert.ok(result, error);
+    assert.ok(!new URLSearchParams(result.link.split('#')[1]).has('name'), JSON.stringify(name));
+    assert.ok(!('agentName' in readJson(path.join(dir, 'invitations', `${result.invitation.id}.json`))));
+  }
+});
+
+test('invalid agent_name fails the tool with the checker\'s message', async (t) => {
+  const { chain, release } = passingRelease(t);
+  const dir = dataDir();
+  for (const agent_name of ['<b>x</b>', 'a'.repeat(25), 'a\u202Eb', 'a  b', 7]) {
+    const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', agent_name }, { chain, release, config: { data_dir: dir } });
+    assert.equal(result, undefined);
+    assert.match(error, /The agent name/);
+  }
+  assert.deepEqual(invitationFiles(dir), []);
+});
+
 test('invite refuses', async (t) => {
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
@@ -240,7 +287,7 @@ test('close-table: an absent table is already closed; settings for another agent
 // ---------------------------------------------------------------- the vault finder
 
 const NOW = () => Math.floor(Date.now() / 1000);
-const TOPUP = 5_000_000n;
+const TOPUP = 2_000_000n;
 const FEE = 5_000n;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -369,7 +416,7 @@ test('find: ignores openings that name this agent but did not come from its own 
     phoneSetup(issue(dir, { mints: [MEME] }), { mints: [MINT2] }), // other mints
     phoneSetup(issue(dir, { mode: 'fixed' }), { mode: 'expandable' }), // other mode
     phoneSetup(issue(dir), { perTradeCap: DEFAULTS.perTradeCap + 1n }), // a cap above the default
-    phoneSetup(issue(dir), { agentFee: DEFAULTS.agentFee + 1n }), // an agent fee above the default
+    phoneSetup(issue(dir), { agentFee: DEFAULTS.agentFee - 1n }), // a different agent fee (the default is the program's cap)
     phoneSetup(issue(dir, { used: true })), // used
   ];
   const chain = finder(strangers);
@@ -528,6 +575,16 @@ test('vault tools also look for a found vault while an invitation is open, at mo
   assert.equal(chain.pages, 0);
 });
 
+test('default top-up is 0.002 SOL and above the refill floor', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { result, error } = await find(chain, dir);
+  assert.ok(result, error);
+  assert.deepEqual(chain.transfers, [{ from: agent.address, to: mine.refundKey, lamports: 2000000n }]);
+  assert.ok(2_000_000n > 920_880n);
+});
+
 test('find: does not top up twice, and skips the signatures it has seen', async () => {
   const dir = dataDir();
   const mine = phoneSetup(issue(dir));
@@ -603,7 +660,7 @@ test('propose: refills the refund key only when it is low and at most once a day
     return [r.result.refundTopUp, chain.transfers.length - before];
   };
   const RENT = 890_880n; // the simulated network's rent-exempt minimum for 0 bytes
-  assert.deepEqual(await propose(RENT + 29_999n, 25), [{ sent: true, lamports: '5000000' }, 1]);
+  assert.deepEqual(await propose(RENT + 29_999n, 25), [{ sent: true, lamports: '2000000' }, 1]);
   assert.equal(chain.transfers.at(-1).to, mine.refundKey);
   assert.ok(NOW() - readJson(file).lastTopUpAt < 60);
   assert.deepEqual(await propose(RENT + 30_000n, 25), [{ sent: false, lamports: '0' }, 0]);
@@ -663,6 +720,35 @@ test('propose: checks the served page first, sends nothing when the check fails,
   assert.ok(good.result.approveLink.startsWith(`${ORIGIN}/#`));
   assert.ok(sent() >= 1);
   assert.equal(chain.transfers.length - transfers, 1, 'the refill goes out only once the check passes');
+});
+
+/** Finds a vault from an invitation (named or not) and proposes a trade for it; returns the approval link. */
+async function approvalLinkFor(t, agentName) {
+  const dir = dataDir();
+  const id = issue(dir);
+  if (agentName !== undefined) {
+    const file = path.join(dir, 'invitations', `${id}.json`);
+    fs.writeFileSync(file, JSON.stringify({ ...readJson(file), agentName }));
+  }
+  const mine = phoneSetup(id);
+  const chain = finder([mine]);
+  const { release } = passingRelease(t, chain);
+  assert.equal((await find(chain, dir)).result?.found.length, 1);
+  const trade = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
+  const good = await call('propose', trade, { chain, config: { data_dir: dir, page_rpc: 'http://127.0.0.1:8899' }, release });
+  assert.ok(good.result, good.error);
+  return good.result.approveLink;
+}
+
+test('approval link for a vault found from a named invitation carries the same name', async (t) => {
+  const link = await approvalLinkFor(t, 'Robin');
+  assert.ok(link.endsWith('&name=Robin'), link);
+  assert.deepEqual([...new URLSearchParams(link.split('#')[1]).keys()], ['do', 'rpc', 'vault', 'seq', 'name']);
+});
+
+test('approval link for a vault from an unnamed invitation has no name', async (t) => {
+  const link = await approvalLinkFor(t, undefined);
+  assert.ok(!new URLSearchParams(link.split('#')[1]).has('name'));
 });
 
 test('unknown tools and missing release directories are refused', async () => {
