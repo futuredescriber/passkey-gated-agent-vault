@@ -52,9 +52,9 @@ export const openEndpoint = () => endpointInUse;
 
 // ---------------------------------------------------------------- the agent's name (a label from the link)
 
-/** The first sentence: with a name, the name sits beside the shortened key and says it is the link's. */
+/** The first sentence: with a name, the name sits beside the shortened key (Details says it is the link's, not checked). */
 const passkeySentence = (link, amount) => (link.name
-  ? `Open a vault for agent ${link.name} (name from the link, key ${T.shortAddress(link.agent)}) with ${amount} SOL`
+  ? `Open a vault for ${link.name} (${T.shortAddress(link.agent)}) with ${amount} SOL`
   : C.passkey(link.agent, amount));
 
 /** Where the address row and "How you're protected" say "your agent", say the name instead (text only; none, no change). */

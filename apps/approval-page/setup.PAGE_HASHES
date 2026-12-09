@@ -11,7 +11,7 @@ ff7ae569 7213a90c b27c5d38 1f48f8cc b0ed1476 05169312 31952f3c cb24fa74  kit/ope
 ab9e8698 e0dee31c 82a3eecc c9d5f133 b8c85639 2a9f4f19 18c3a34c df262193  kit/receipts.js
 deaa89e1 bb1014af c9b0d8be dd82fca2 0591c5e6 780c2f7b 06c16026 9ee5c7e6  kit/setup-rules.js
 16dade57 7183538e 95e6adba 9807c2c1 89dc7bf5 ff0b16de 2899105e 8a715a04  kit/v1.js
-91c4ae2e a70a04b6 9d3ca5a2 fc0a2e60 a264edf7 79caa525 30f8caf1 4a06cd65  open.js
+0488155f fc028b9e f3af81d5 059e5e9b 646898e0 bdba63d2 d6696fe3 dfed2a6f  open.js
 86b89be6 7d6ab3f7 92ccd7c1 d72d4e30 692826fa 5c1e7bf7 bbbebbae db8988d7  opened.js
 163e94b3 886e53f7 fce40899 5c5be3ce c02b4396 7df5d08e 17f08fd5 abae5d79  phantom.js
 d46dd5f7 ba62657e 080d2638 38289f10 62e5d1f2 555f3d9c 6e50740b 6bb9b0cd  recover-key.js

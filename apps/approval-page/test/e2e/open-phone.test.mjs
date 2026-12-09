@@ -188,7 +188,7 @@ test('the agent\'s name from the link is shown as text; a name with markup is re
   // A good name: beside the shortened key, in the details row, and in the opened vault's sentence.
   const link = invitation({ name: 'Robin' });
   assert.equal(await go(page, link.url), 'open-passkey', await textOf(page, 'main'));
-  assert.equal((await step(page)).text, `Open a vault for agent Robin (name from the link, key ${short(link.agent)}) with 0.1 SOL`);
+  assert.equal((await step(page)).text, `Open a vault for Robin (${short(link.agent)}) with 0.1 SOL`);
   assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address Robin sent`);
   assert.equal(await page.evaluate(() => document.querySelector('#protect .checks').textContent), "Robin checks this page's files before it sends you a link.");
   assert.ok((await page.locator('#open-lines').textContent()).includes(`Agent: Robin (name from the link, not checked) — ${link.agent}`));
@@ -445,11 +445,11 @@ async function throughProxy(onSend, body) {
 }
 
 /** A device at step 4 of a fresh link, with its wallet funded. */
-async function atPhantom() {
+async function atPhantom(name) {
   const device = await newDevice();
   const wallet = newWallet();
   await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
-  const link = invitation();
+  const link = invitation({ name });
   await fakePhantom(device, wallet);
   assert.equal(await go(device.page, link.url), 'open-passkey');
   assert.equal(await tap(device.page), 'open-connect');
@@ -572,13 +572,13 @@ test('Start over in the tab left behind while another tab sends: refused, the re
 test('a vault whose refund key this browser lost while it opened still ends open, and says so', async () => {
   const gate = sendGate();
   await throughProxy(gate.onSend, async () => {
-    const { device, link } = await atPhantom();
+    const { device, link } = await atPhantom('Robin');
     await device.page.click('#open-go');
     await gate.reached();
     await device.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('agent-vault:refund')).forEach((k) => localStorage.removeItem(k)));
     gate.open();
     assert.equal(await waitState(device.page, ['open-done', 'failed', 'error']), 'open-done', await textOf(device.page, 'main'));
-    assert.equal(await textOf(device.page, '#open-step'), 'Vault open, but this browser no longer has its refund key. You can go back to the chat.');
+    assert.equal(await textOf(device.page, '#open-step'), 'Vault open for Robin, but this browser no longer has its refund key. You can go back to the chat.');
     assert.equal(await go(device.page, link.url), 'open-already');
   });
 });
