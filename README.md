@@ -5,13 +5,15 @@ usually also withdraw: this Solana vault lets an agent propose and execute
 trades, but only the owner's passkey can approve them, and the agent cannot
 withdraw.
 
-**Pre-release, unaudited, local-only prototype.** It has been tested only on
-local networks and in simulators, and nothing is deployed. The first agent
-adapter, a [Hermes plugin](integrations/hermes/agent-vault/README.md), can
-propose trades and carry out approved ones, but it has no router: the route
-for a trade must come from elsewhere. **Do not use it with real money.** This code was
-written with AI assistance, directed by its owner, and has not been
-independently audited.
+**Pre-release, unaudited prototype.** Nothing is released and no pages are
+hosted. Beyond local networks and simulators, it has only been exercised in
+throwaway Solana devnet test runs (recorded in [Status](docs/STATUS.md); not a
+release). The first agent adapter, a
+[Hermes plugin](integrations/hermes/agent-vault/README.md), can propose trades
+and carry out approved ones, but it has no router: the route for a trade must
+come from elsewhere. **Do not use it with real money.** This code was written
+with AI assistance, directed by its owner, and has not been independently
+audited.
 
 ```mermaid
 flowchart LR
@@ -58,15 +60,16 @@ names; details and untested items in [Status](docs/STATUS.md)):
 
 | Layer | Passed | Scope |
 |---|---|---|
-| Program: Rust host unit tests (`cargo test --release --locked`, program and `core/`) | 39 of 39 and 6 of 6, working tree on top of `f511bf4` | WebAuthn, layout (including the `unsafe` account cast, also under Miri), rolling windows, positions, token checks |
-| Program: LiteSVM instruction suite + 10k-step stateful fuzzer (`npm test`) | 192 of 192, working tree on top of `f511bf4` | All 16 instructions, with the fuzzer's default seed 388818 and 10,000 steps |
+| Program: Rust host unit tests (`cargo test --release --locked --workspace`, program and `core/`) | 39 of 39 and 6 of 6, working tree on top of `d5c672f` | WebAuthn, layout (including the `unsafe` account cast, also under Miri), rolling windows, positions, token checks |
+| Program: LiteSVM instruction suite + 10k-step stateful fuzzer (`npm test`) | 192 of 192, at `074b240` (`programs/vault` unchanged since `870550c`) | All 16 instructions, with the fuzzer's default seed 388818 and 10,000 steps |
 | Program: local validator (`npm run test:validator -- --preload`) | 5 of 5, at `a56b9a1` | 8-starter `wallet_open` (1,105 B, 42,148 CU), kit check + close, `sweep_in`, program lock |
-| Client (`packages/vault-client`) and Kit (`packages/kit`) unit tests | 25 and 147, at `a87fc0b` | Instruction builders, release/opening checks, ALT lifecycle, close, sweep, CLI terminal flows |
-| Pages: copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed, 53, 1, and 40 of 40, at `a56b9a1` | Virtual passkey + local validator across setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
-| One-command reviewer check (`node scripts/reviewer-demo.mjs`) | 8 passed, 5 links not checked, in 2.8 min warm, at `b09a5a4` | Verified rebuild against the recorded hashes, open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal on the rebuilt binary, live Lean certificate, Rust-to-Lean proofs, manifest offline |
+| Client (`packages/vault-client`) and Kit (`packages/kit`) unit tests | 27 of 27 and 172 of 172, working tree on top of `d5c672f` | Instruction builders, source-constant match, release/opening/IC certificate checks, ALT lifecycle, close, sweep, CLI terminal flows |
+| Hermes plugin (`integrations/hermes`) | verifier check passed (30 files), 56 of 56 Node and 32 of 32 Python (working tree on top of `d5c672f`); E2E 2 of 2 at `95c7e28` | Pinned release checks, agent key generation, named links, vault finder, refund-key top-up/refill, approval watcher |
+| Pages (`apps/approval-page`): copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed and 90 of 90 unit (working tree on top of `d5c672f`); 75 of 75 E2E (at `1131206`); 1 offline phone test (at `a56b9a1`) | Virtual passkey + local validator across `#do=open`, setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
+| One-command reviewer check (`node scripts/reviewer-demo.mjs`) | 8 passed, 5 links not checked, in 2.8 min warm, at `b09a5a4`; `--check-build-inputs` passed (matches `870550c`) on working tree on top of `d5c672f` | Verified rebuild against the recorded hashes, open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal on the rebuilt binary, live Lean certificate, Rust-to-Lean proofs, manifest offline |
 | Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 20 jobs, 22 public theorems, at `f742bf5` | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
 | Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 23 certified claims, 796 theorems, working tree on top of `f511bf4` | Passkey approval byte checks (precompile layout, clientDataJSON, base64url challenge, signed message header), plain-data rules and account-check decisions of all 16 instructions, whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour rolling window cap (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
-| Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, at `f742bf5` | Working-tree leak gate also passed |
+| Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, working tree on top of `d5c672f` | Working-tree `scripts/leak-gate.sh` and `--history` across all published remote refs also passed with the private patterns loaded |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
 locked authorities, second-machine rebuilds, Android, and real swap routers).
@@ -127,7 +130,8 @@ are outside both. This prototype remains unaudited.
 | `programs/vault` | The Solana program (3,296 lines of Rust at `bf29c20`, including the `core/` crate, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
-| `apps/approval-page` | The static approval and setup pages (`#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
+| `apps/approval-page` | The static approval and setup pages (`#do=open`, `#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
+| `integrations/hermes` | The Hermes agent plugin (`agent-vault/`), verifier copy script, and Node/Python/local-validator tests |
 | `formal` | Machine-checked Lean 4 specification (22 public theorems) |
 | `formal-extracted` | The plain-data rules of all 16 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
 | `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |

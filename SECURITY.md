@@ -1,9 +1,10 @@
 # Security
 
-This is a pre-release, unaudited prototype. It has been tested only on local
-networks and in simulators. Nothing is deployed on a public network. **Do
-not use it with real money**, and do not build a deployment that holds real
-money from it.
+This is a pre-release, unaudited prototype. Nothing is released and no pages
+are hosted. Beyond local networks and simulators, it has only been exercised in
+throwaway Solana devnet test runs (recorded in [docs/STATUS.md](docs/STATUS.md);
+not a release). **Do not use it with real money**, and do not build a deployment
+that holds real money from it.
 
 ## Reporting a problem
 
@@ -27,6 +28,7 @@ report names):
 - `programs/vault`: the Solana program
 - `packages/vault-client` and `packages/kit`
 - `apps/approval-page`: the approval and setup pages
+- `integrations/hermes`: the Hermes agent plugin
 - `scripts/` and `.githooks/` (leak gate, release manifest, and build/verification scripts)
 
 Out of scope:
@@ -43,9 +45,11 @@ Out of scope:
 ## What has and has not been checked
 
 The code has had AI-assisted reviews directed by the owner. Lean 4 checks
-22 public theorems about the direct-wallet vault model in [formal/](formal/README.md).
-Correspondence between the model and production code remains unproved.
-The production Rust and JavaScript implementation, compilers, Solana runtime
-and CPIs, RPCs and browser UI remain unverified and unaudited within this project.
+22 public theorems about the direct-wallet vault model in [formal/](formal/README.md),
+and [formal-extracted/](formal-extracted/README.md) extracts the plain-data rules
+of all 16 instructions and the passkey byte checks from `programs/vault/core`
+with Charon and Aeneas and proves them against that model. The program's wrappers
+around those rules, compilers, Solana runtime and CPIs, JavaScript code, RPCs,
+and browser UI remain unverified and unaudited within this project.
 [docs/STATUS.md](docs/STATUS.md) lists what was tested, on which commit, and
 what was not tested.

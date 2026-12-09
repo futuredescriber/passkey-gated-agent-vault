@@ -98,8 +98,9 @@ both() {
   expect "$1 (staged)" "$2" --staged
 }
 
-tg="tele""gram"
-TG="Tele""gram"
+tn="box.tailnet"".ts.net"
+tml="t.""me/someuser"
+TML="T.""Me/SomeUser"
 H="/Us""ers/someone"
 B="4Nd1mBQtrMJVYVfKf2PJy9NZ""UZdTAsp7D4xWLs4gDB4T"
 sys="11111111111111111111111111111111"
@@ -116,9 +117,9 @@ one_file "base58 address not on allow-list" 1 "wallet = \"$B\""
 expect_out "base58 hit names file, line and rule" '^sample\.txt:1: base58-address$'
 one_file "tailnet hostname" 1 "host: foo.tailnet-name.ts"".net"
 one_file "user home path" 1 "see $H/x"
-one_file "chat service name, lower case" 1 "notify via $tg"
-expect_out "generic hit prints path:line: pattern" '^sample\.txt:1: \(\?i\)tele'
-one_file "chat service name, mixed case" 1 "notify via TeLe""GrAm"
+one_file "chat service link, lower case" 1 "notify via $tml"
+expect_out "generic hit prints path:line: pattern" '^sample\.txt:1: \(\?i\)\(\^\|\[\^a-z0-9\.\]\)'
+one_file "chat service link, mixed case" 1 "notify via $TML"
 one_file "chat_id with 10-digit number" 1 "owner_chat_""id = 1234567890"
 one_file "user_id with 9-digit number" 1 "\"user_""id\": 123456789,"
 one_file "System Program id is allowed" 0 "program = \"$sys\""
@@ -134,15 +135,15 @@ fetch('/api/users/me'); version ~1.2.3; see ~/.config/x
 api_key_env = \"SOLANA_DESK_BIRDEYE_API_KEY_VARIABLE_NAME\""
 one_file "extra pattern not set" 0 "mentions zz-private-marker-zz here"
 LEAK_GATE_EXTRA="$extra" one_file "extra pattern via LEAK_GATE_EXTRA" 1 "mentions zz-private-marker-zz here"
-one_file "--staged sees staged leak" 1 "via $tg" --staged
+one_file "--staged sees staged leak" 1 "via $tn" --staged
 
 echo "== 1: history, commit messages, identities"
-new_repo; put a.txt "via $tg"; commit one; git rm -q a.txt; put c.txt ok; commit two
+new_repo; put a.txt "via $tn"; commit one; git rm -q a.txt; put c.txt ok; commit two
 expect "leak only in history: full mode passes" 0
 expect "leak only in history: --history catches it" 1 --history
 expect_out "history hit names the blob" '^a\.txt \(blob [0-9a-f]+\):1: '
 expect "--history with a range that excludes it" 0 --history HEAD~1..HEAD
-new_repo; put a.txt ok; commit "notify via $tg"
+new_repo; put a.txt ok; commit "notify via $tn"
 expect "leak only in commit message" 1 --history
 expect_out "message hit names the commit" '^commit [0-9a-f]+ message:1: '
 new_repo; put a.txt ok; git add -A
@@ -166,26 +167,26 @@ new_repo; put a.txt ok; git add -A
 GIT_AUTHOR_EMAIL=someone@example.org expect "--staged checks the next commit's identity" 1 --staged
 put msg.txt "Add things
 
-notify via $tg"
+notify via $tn"
 expect "--message scans a commit message file" 1 --message msg.txt
 put msg.txt "Add things
-# Please enter the commit message; $tg lines starting with # are dropped"
+# Please enter the commit message; $tn lines starting with # are dropped"
 expect "--message ignores comment lines" 0 --message msg.txt
 
 echo "== 2: file and directory names"
-new_repo; put "notes-$tg.txt" x; git add -A; both "file name contains banned word" 1
-expect_out "name hit uses line 0" "^notes-$tg\\.txt:0: "
-new_repo; put "$tg/a.txt" x; git add -A; both "directory name contains banned word" 1
+new_repo; put "notes-$tn.txt" x; git add -A; both "file name contains banned word" 1
+expect_out "name hit uses line 0" '^notes-box\.tailnet\.ts\.net\.txt:0: '
+new_repo; put "$tn/a.txt" x; git add -A; both "directory name contains banned word" 1
 new_repo; put "secretowner-notes.md" x; git add -A
 LEAK_GATE_EXTRA="$extra" expect "file name matches private pattern" 1
-new_repo; put "$tg.txt" x; commit x; git mv "$tg.txt" b.txt; commit y
+new_repo; put "$tn.txt" x; commit x; git mv "$tn.txt" b.txt; commit y
 expect "old file name only in history" 1 --history
 
 echo "== 3: binary and UTF-16 content"
-new_repo; printf 'via %s\n\000\n' "$tg" > a.md; git add -A; both "text file with one NUL byte" 1
-new_repo; printf 'x\000y via %s\n' "$tg" > a.bin; git add -A; both "NUL byte on the same line" 1
-new_repo; { printf '\377\376'; utf16le "via $tg"; } > b.txt; git add -A; both "UTF-16LE file with BOM" 1
-new_repo; utf16be "via $tg" > c.txt; git add -A; both "UTF-16BE file without BOM" 1
+new_repo; printf 'via %s\n\000\n' "$tn" > a.md; git add -A; both "text file with one NUL byte" 1
+new_repo; printf 'x\000y via %s\n' "$tn" > a.bin; git add -A; both "NUL byte on the same line" 1
+new_repo; { printf '\377\376'; utf16le "via $tn"; } > b.txt; git add -A; both "UTF-16LE file with BOM" 1
+new_repo; utf16be "via $tn" > c.txt; git add -A; both "UTF-16BE file without BOM" 1
 new_repo; printf '\211PNG\r\n\032\n\000\000\000\015IHDR' > img.png; git add -A; both "PNG fails closed" 1
 expect_out "PNG failure explains the allow-list" '^img\.png:0: .*\[allow-binary\]'
 custom_gate "[allow-binary]
@@ -198,7 +199,7 @@ expect "allow-listed PNG is still scanned" 1
 new_repo; printf 'PK\003\004\024\000\000\000' > data.txt; git add -A; both "zip under a text name fails closed" 1
 
 echo "== 4: allow-list and the patterns file"
-new_repo; put a.txt "via $tg $B"; git add -A
+new_repo; put a.txt "via $tn $B"; git add -A
 custom_gate ".*"
 expect "allow-list entry .* is rejected" 2
 expect_out "rejection explains" 'allow'
@@ -206,15 +207,15 @@ custom_gate "So1111"
 expect "short allow-list entry is rejected" 2
 custom_gate "$B"
 expect "literal allow-list entry allows only that address" 1
-expect_out "the other leak is still found" '^a\.txt:1: \(\?i\)tele'
-new_repo; put scripts/leak-patterns.txt "# owner $tg"; git add -A
+expect_out "the other leak is still found" '^a\.txt:1: \(\?i\)\[a-z0-9-\]\+\\\.ts\\\.net'
+new_repo; put scripts/leak-patterns.txt "# owner $tn"; git add -A
 expect "leak in a patterns-file comment" 1
 new_repo; put scripts/leak-patterns.txt "(?i)secretowner-x"; git add -A
 LEAK_GATE_EXTRA="$extra" expect "private pattern in a patterns-file pattern line" 1
 expect "generic patterns do not flag the patterns file's own pattern lines" 0
 
 echo "== 5: lockfiles"
-new_repo; put sub/yarn.lock "{\"path\":\"$H/x\",\"via\":\"$tg\"}"; git add -A
+new_repo; put sub/yarn.lock "{\"path\":\"$H/x\",\"via\":\"$tn\"}"; git add -A
 both "lockfile without a manifest beside it is scanned" 1
 new_repo; put package.json '{}'; put pnpm-lock.yaml "resolved \"file:$H/proj\""; git add -A
 both "home path in a real lockfile" 1
@@ -259,18 +260,18 @@ hook_try "pre-commit hook loads private patterns" 1 "clean"
 expect_out "private hit is anonymous" '^note\.txt:1: private-pattern-2$'
 expect_no_out "private pattern text is not printed" "secretowner"
 hook_repo; rm -f "$pp"
-hook_try "commit-msg hook rejects a leaking message" 1 "notify via $tg"
+hook_try "commit-msg hook rejects a leaking message" 1 "notify via $tn"
 hook_try "hooked repo: clean commit" 0 "clean"
 git init -q --bare "$work/remote$n.git"
 git remote add origin "$work/remote$n.git"
 git push -q origin HEAD:main > "$work/out" 2>&1 && ok "pre-push allows a clean push" || bad "pre-push allows a clean push"
 put b.txt ok; git add -A
-git -c core.hooksPath="$work/nohooks" commit -q -m "notify via $tg"
+git -c core.hooksPath="$work/nohooks" commit -q -m "notify via $tn"
 git push -q origin HEAD:main > "$work/out" 2>&1 && bad "pre-push blocks a leaking commit message" || ok "pre-push blocks a leaking commit message"
 expect_out "pre-push names the commit" '^commit [0-9a-f]+ message:1: '
 git tag -a t1 -m "release one" HEAD~1
 git push -q origin t1 > "$work/out" 2>&1 && ok "pre-push allows a clean annotated tag" || bad "pre-push allows a clean annotated tag"
-git tag -a t2 -m "tag via $tg" HEAD~1
+git tag -a t2 -m "tag via $tn" HEAD~1
 git push -q origin t2 > "$work/out" 2>&1 && bad "pre-push blocks a tag with a leaking message" || ok "pre-push blocks a tag with a leaking message"
 expect_out "pre-push names the tag" '^tag [0-9a-f]+ message:1: '
 rm -f "$pp"
@@ -293,7 +294,7 @@ done
 
 echo "== 9: symlinks"
 new_repo; ln -s "$H/secret" link; git add -A; both "symlink target is a home path" 1
-new_repo; ln -s x f; commit x; rm f; put f "via $tg"; git add f
+new_repo; ln -s x f; commit x; rm f; put f "via $tn"; git add f
 expect "symlink replaced by a file with a leak (staged)" 1 --staged
 
 echo "== 10: secrets"
@@ -328,16 +329,16 @@ one_file "real address prefix padded with 1s is flagged" 1 "mint = \"${B:0:20}${
 one_file "lower-case base58 run" 1 "$(echo "$B" | tr 'A-Z' 'a-z')"
 
 echo "== 1b: annotated tags and ref names"
-new_repo; put a.txt ok; commit ok; git tag -a v1 -m "tag via $tg"
+new_repo; put a.txt ok; commit ok; git tag -a v1 -m "tag via $tn"
 expect "annotated tag message" 1 --history
 expect_out "tag hit names the tag object" '^tag [0-9a-f]+ message:1: '
 new_repo; put a.txt ok; commit ok
 GIT_COMMITTER_EMAIL=someone@example.org git tag -a v1 -m ok
 expect "tagger email not a noreply address" 1 --history
 expect_out "and says why" 'tagger email is not a GitHub noreply address'
-new_repo; put a.txt ok; commit ok; git tag -a "v1-$tg" -m ok
+new_repo; put a.txt ok; commit ok; git tag -a "v1-$tn" -m ok
 expect "annotated tag name" 1 --history
-new_repo; put a.txt ok; commit ok; git branch "x-$tg"
+new_repo; put a.txt ok; commit ok; git branch "x-$tn"
 expect "branch name" 1 --history
 expect_out "ref hit is labelled" '^ref names:'
 new_repo; put a.txt ok; commit ok; git tag -a v1 -m "release one"
@@ -370,10 +371,10 @@ for c in "$H/owner/x" "$B" "$D9"":AAH4xYzAbCdEfGhIjKlMnOpQrStUvWxYz12" "owner.pe
   both "patterns-file pattern line: ${c:0:12}..." 1
 done
 new_repo; put scripts/leak-patterns.txt "[allow-identity]
-owner $tg x"; git add -A
+owner $tn x"; git add -A
 expect "[allow-identity] entry in a patterns file is scanned" 1
 new_repo; put scripts/leak-patterns.txt "[allow-binary]
-docs/$tg.md"; git add -A
+docs/$tn.md"; git add -A
 expect "[allow-binary] entry is scanned" 1
 new_repo; put scripts/leak-patterns.txt "[allow]
 $B"; git add -A
@@ -418,7 +419,7 @@ expect_out "and says so" '^a\.txt:0: .*too large'
 one_file "whitespace runs and blank lines" 1 "a      b
 	  
 
-via $tg"
+via $tn"
 expect_out "keep line numbers" '^sample\.txt:4: '
 one_file "placeholders still pass" 0 "\"Pool2Vault${sys:0:26}\" \"Mint${sys:0:30}111111111""2\""
 
@@ -432,10 +433,10 @@ x"; commit ok
 expect "newline in a lockfile-like path" 1 --history
 
 echo "== N4: paths matching private patterns are withheld"
-new_repo; put "SecretOwner-notes.md" x; put secretowner.txt "via $tg"; git add -A
+new_repo; put "SecretOwner-notes.md" x; put secretowner.txt "via $tn"; git add -A
 LEAK_GATE_EXTRA="$extra" expect "private file name and content hit" 1
 expect_out "name hit is withheld" '^<path withheld [0-9]+>:0: private-pattern-2$'
-expect_out "content hit is withheld" '^<path withheld [0-9]+>:1: \(\?i\)tele'
+expect_out "content hit is withheld" '^<path withheld [0-9]+>:1: \(\?i\)\[a-z0-9-\]\+\\\.ts\\\.net'
 expect_no_out "no private text (1)" "ecretOwner"
 expect_no_out "no private text (2)" "ecretowner"
 
@@ -449,17 +450,17 @@ done
 : > "$work/empty.txt"
 LEAK_GATE_EXTRA="$work/empty.txt" expect "empty private file" 0
 expect_out "warns" 'holds no patterns'
-for c in 'tele\342\200\213gram' 'tele\302\255gram' 'tele\342\201\240gram' 'tele\357\273\277gram' '/\342\200\213Users/someone/x'; do
+for c in 'box.tailnet.\342\200\213ts.net' 'box.tailnet.\302\255ts.net' 'box.tailnet.\342\201\240ts.net' 'box.tailnet.\357\273\277ts.net' '/\342\200\213Users/someone/x'; do
   new_repo; printf "via $c\n" > a.txt; git add -A
   expect "invisible character: $c" 1
 done
-new_repo; printf 'x\n' > "$(printf 'tele\342\200\214gram.txt')"; git add -A
+new_repo; printf 'x\n' > "$(printf 'box.tailnet.\342\200\214ts.net.txt')"; git add -A
 expect "invisible character in a file name" 1
 
 echo "== fixtures: the placeholder rule exempts only base58 runs"
-one_file "banned word glued to ten 1s" 1 "${tg}1111111111"
-one_file "banned word glued to a placeholder" 1 "${TG}Mint${sys:0:30}"
-one_file "banned word glued to 32 ones" 1 "x${tg}${sys}"
+LEAK_GATE_EXTRA="$extra" one_file "banned word glued to ten 1s" 1 "secret""owner1111111111"
+LEAK_GATE_EXTRA="$extra" one_file "banned word glued to a placeholder" 1 "Secret""OwnerMint${sys:0:30}"
+LEAK_GATE_EXTRA="$extra" one_file "banned word glued to 32 ones" 1 "xsecret""owner${sys}"
 
 total=$((pass + fail))
 echo "$pass/$total passed"

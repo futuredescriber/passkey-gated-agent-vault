@@ -169,8 +169,10 @@ test('open, refund, confirm_creator and reject_creator are gone, and their numbe
   for (const n of [21, 22, 24, 25]) assert.ok(!Object.values(V.TAG).includes(n), `tag ${n}`);
   for (const n of [11, 12]) assert.ok(!Object.values(V.MESSAGE).includes(n), `kind ${n}`);
   const src = (name) => readFileSync(new URL(`../../../programs/vault/src/${name}.rs`, import.meta.url), 'utf8');
+  const coreSrc = (name) => readFileSync(new URL(`../../../programs/vault/core/src/${name}.rs`, import.meta.url), 'utf8');
   assert.doesNotMatch(src('lib'), /pub const TAG_\w+: u8 = (21|22|24|25);/);
   assert.doesNotMatch(src('message'), /pub const KIND_\w+: u8 = (11|12);/);
+  assert.doesNotMatch(coreSrc('message'), /pub const KIND_\w+: u8 = (11|12);/);
 });
 
 test('sweep_in: accounts and data in the published order', () => {
@@ -231,6 +233,7 @@ test('decodeVault reads the creator fields; a vault that was not opened has no c
 
 test('the constants, tags, message kinds and errors match the program\'s source', () => {
   const src = (name) => readFileSync(new URL(`../../../programs/vault/src/${name}.rs`, import.meta.url), 'utf8');
+  const coreSrc = (name) => readFileSync(new URL(`../../../programs/vault/core/src/${name}.rs`, import.meta.url), 'utf8');
   const limits = src('limits');
   const expected = { X: 60_000_000n, AGENT_FEE_CAP: 10_000_000n, MIN_AGENT_FEE: 1_000_000n };
   for (const [name, value] of Object.entries(expected)) {
@@ -251,7 +254,8 @@ test('the constants, tags, message kinds and errors match the program\'s source'
     assert.equal(V.TAG[name], n);
     assert.match(src('lib'), new RegExp(`pub const TAG_${rust}: u8 = ${n};`));
   }
-  assert.match(src('message'), /pub const KIND_WALLET_OPEN: u8 = 14;/);
+  assert.match(src('message'), /pub use vault_core::message::\*;/);
+  assert.match(coreSrc('message'), /pub const KIND_WALLET_OPEN: u8 = 14;/);
   const errors = Object.fromEntries([...src('error').matchAll(/^ {4}([A-Za-z0-9]+) = (\d+),$/gm)].map((m) => [m[2], m[1]]));
   assert.deepEqual(V.ERRORS, errors);
 });

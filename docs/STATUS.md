@@ -14,6 +14,51 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Pre-publish cleanup (`main`)
+
+Working tree on top of `d5c672f`, 2026-12-09, macOS host. No program
+(`programs/`), client/kit runtime, page, or `formal*` code changed.
+
+- **`packages/vault-client/test/open.test.mjs`:** updated the program-source
+  constant and removed-kind checks to read `programs/vault/core/src/message.rs`
+  (where `KIND_WALLET_OPEN` moved in `870550c`) and assert that
+  `programs/vault/src/message.rs` re-exports `pub use vault_core::message::*;`.
+- **`scripts/test-leak-gate.sh`:** updated the self-test fixtures after
+  `84a23de` removed the chat app's name from `scripts/leak-patterns.txt` so the
+  suite tests still-banned generic patterns (`t.me/` links and `*.ts.net`
+  hostnames) and private patterns glued to base58 placeholders without changing
+  `scripts/leak-patterns.txt` or `scripts/leak-gate.sh`.
+- **`packages/kit` investigation:** the 4 Internet Computer certificate test
+  failures recorded on `launch-demo` (`33f844d` / base `dad3067`) occurred
+  because that worktree had no `packages/kit/node_modules` (`@noble/curves`
+  missing). With `@noble/curves` installed in this checkout, the entire
+  `packages/kit` suite passes (**172 passed, 0 failed**, including all 8
+  `ic.test.mjs` certificate tests).
+- **Public docs aligned:** reconciled `README.md`, `SECURITY.md`, `AGENTS.md`,
+  and `docs/STATUS.md` ("Not tested") with the recorded throwaway devnet runs,
+  corrected the agent-name description in `docs/ARCHITECTURE.md` and
+  `docs/STATUS.md` (on the approval page the name replaces "your agent" only in
+  the done sentence), and updated three stale `formal-extracted/README.md`
+  section anchors below.
+
+| Check | Command | Result |
+|---|---|---|
+| `packages/vault-client` | `npm --prefix packages/vault-client test` | **27 passed**, 0 failed |
+| Rust host tests | `cargo test --release --locked --workspace` in `programs/vault` | **39 passed** (program); **6 passed** (`core/`) |
+| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` | **Passed** (30 files) |
+| Plugin Node tests | `node --test integrations/hermes/test/*.test.mjs` | **56 passed**, 0 failed |
+| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` | **32 OK** |
+| Page files and hashes | `node scripts/page.mjs check` in `apps/approval-page` | **Passed** |
+| Approval page unit tests | `npm --prefix apps/approval-page test` | **90 passed**, 0 failed |
+| `packages/kit` unit tests | `npm --prefix packages/kit test` | **172 passed**, 0 failed |
+| Expected-build inputs | `node scripts/reviewer-demo.mjs --check-build-inputs` | **Passed** (matches `870550c`) |
+| Leak gate self-tests | `bash scripts/test-leak-gate.sh` | **210/210 passed** |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history` across all remote refs (`origin/main`, `origin/docs/overview`, `origin/feat/devnet-build`, `origin/feat/solana-verify`, `archive/dual-opening-with-helper`) with the private pattern file loaded | Working tree **Passed**; remote-ref `--history` **Passed** (0 hits) |
+
+Not run in this pass: LiteSVM, Playwright E2E, Hermes E2E, local validator, and
+Lean / `scripts/check-extracted.sh` (nothing in `programs/`, `formal*`, or
+runtime JS/Python code changed).
+
 ## Approval watcher for the Hermes plugin (`approval-watch`)
 
 Recorded 2026-12-09 on the `approval-watch` branch, macOS host. Commits
@@ -86,11 +131,13 @@ or `formal*` changed.
   space) is in `packages/vault-client` and its copies.
 - **The setup page shows the name** (`a0ad0ad`, `4e1bebf`) and **the approval page
   shows it** (`1131206`). The name is a label from the link: it is never
-  signed or trusted, is shown only as text, replaces "your agent" in the
-  owner's sentences, and sits next to the key under Details ("name from the
-  link, not checked"). A link whose name
-  holds markup, control or bidi characters, or is too long, is refused. A link
-  without a name reads exactly as before.
+  signed or trusted, is shown only as text, sits next to the key in the setup
+  page's first step, replaces "your agent" in the setup page's address row and
+  "How you're protected" (and appears in its opened sentence), replaces "your
+  agent" only in the approval page's done sentence, and sits next to the key
+  under Details on both pages ("name from the link, not checked"). A link whose
+  name holds markup, control or bidi characters, or is too long, is refused. A
+  link without a name reads exactly as before.
 
 Recorded 2026-12-09 on the `launch-demo` branch, macOS host.
 
@@ -830,7 +877,7 @@ stated for real balances (`program_lamports_conserved`,
 `program_wrap_scope`, `program_stray_scope`, `program_step_balances`).
 `15dc8cf` documents it, with the differences found between the model and
 the real effects
-([`formal-extracted/README.md`](../formal-extracted/README.md#the-ledgers-and-the-real-balances-ledgerlean));
+([`formal-extracted/README.md`](../formal-extracted/README.md#whole-run-simulation-and-real-balance-ledger-simulationlean-ledgerlean-blueprintlean));
 none was changed.
 
 Recorded on 2026-12-07, x86_64 macOS host, at `15dc8cf`.
@@ -880,7 +927,7 @@ hypotheses of `begin_swap`, `sweep`, `sweep_stray`, `wrap_sol` and
 `sweep_in` in `Simulation.lean`'s `Exec` by those checks, with `Derived`
 (the model's addresses are the ones derived from the opened account's
 seeds) assumed at the opening and kept by every step. `edcdc7c` documents
-it ([`formal-extracted/README.md`](../formal-extracted/README.md#the-account-checks-accountlean-accountslean)).
+it ([`formal-extracted/README.md`](../formal-extracted/README.md#state-invariants-and-account-checks-statelean-invariantslean-accountlean-accountslean)).
 No wrapper was found to be missing a check.
 
 Recorded on 2026-12-07, x86_64 macOS host, at `edcdc7c`.
@@ -927,7 +974,7 @@ The `program_*` corollaries state `enrolled_origin`, `exit_target`,
 a run reaches. Every instruction maps to exactly one model event; none is
 excluded. No disagreement between the model and the extracted rules was
 found. `9a5d477` documents the theorems and their hypotheses
-([`formal-extracted/README.md`](../formal-extracted/README.md#a-run-of-the-program-and-a-run-of-the-model-simulationlean)).
+([`formal-extracted/README.md`](../formal-extracted/README.md#whole-run-simulation-and-real-balance-ledger-simulationlean-ledgerlean-blueprintlean)).
 
 Recorded on 2026-12-07, x86_64 macOS host, at `9a5d477` (the Lean is that
 of `da01ef8`).
@@ -1463,20 +1510,23 @@ assumed) and source-to-binary verification remain unproved.
 
 ## Not tested
 
-- **Real phones, passkeys, and browsers:** iOS Safari (iCloud Keychain),
-  Android Chrome (Google Password Manager), Firefox, and third-party passkey
-  managers (only headless Chromium with a DevTools virtual authenticator has
-  been tested).
-- **Real Solana wallet apps:** Phantom, Solflare, Backpack, Android MWA, iOS
-  Universal Links, real wallet signing screens, and any extra instructions
-  specific wallets might append beyond `ComputeBudget`, `Lighthouse`, and
-  `SPL Memo v2`.
+- **Real phones, passkeys, and browsers:** Android Chrome (Google Password
+  Manager), Firefox, and third-party passkey managers (iOS Safari with Face ID
+  ran in `phone-run-1` and `phone-run-2` above; automated suites use headless
+  Chromium with a DevTools virtual authenticator).
+- **Real Solana wallet apps:** Solflare, Backpack, Android MWA, and any extra
+  instructions specific wallets might append beyond `ComputeBudget`,
+  `Lighthouse`, and `SPL Memo v2` (Phantom desktop extension and iOS app
+  deeplinks ran on devnet in `devnet-test-1`, `rehearsal-1`, `phone-run-1`, and
+  `phone-run-2`).
 - **Reproducible build across machines and against a deployment:** the
   `solana-verify` and custom container builds have run on one machine only,
   and neither has been compared with a deployed program.
-- **Devnet and public RPC providers:** nothing is deployed to devnet;
-  `close`, `sweep-stray`, `sweep-in`, `prepare-table`, `close-table`, and
-  browser CORS RPC calls have not been tested against public RPC endpoints.
+- **Devnet and public RPC providers:** nothing is released on devnet (only the
+  throwaway devnet deployment used for the devnet runs above exists);
+  `sweep-stray` and `sweep-in` have not been tested on devnet (`prepare-table`,
+  `close`, `close-table`, and browser devnet RPC calls ran in `devnet-test-1`,
+  `rehearsal-1`, `phone-run-1`, and `phone-run-2`).
 - **Mainnet-fork Jupiter routes (`programs/vault/test/fork`):** not run on
   `main`.
 - **Node 20 and Linux local full suites:** `engines` declares Node >=20.11
@@ -1492,9 +1542,10 @@ assumed) and source-to-binary verification remain unproved.
   an Internet Computer canister or tested through IC HTTP gateways. The
   canister checks have run only against a local PocketIC replica.
 - **Trading-agent adapters:** the Hermes plugin has run only through its
-  tool handlers against a local validator and a simulated network: not on
-  devnet, not inside a running Hermes agent session, and not installed from
-  the catalog (it is not listed). It has no trade router.
+  tool handlers (`call_tool.py`) against a local validator, a simulated
+  network, and the throwaway devnet test runs above: not inside a running
+  Hermes agent session, and not installed from the catalog (it is not listed).
+  It has no trade router.
 
 ## Known limits
 
@@ -1580,6 +1631,10 @@ At least:
 - How larger-value approvals might be verified outside the browser page.
 - Which wallet apps and versions to target first for Wallet Standard, Android
   MWA, and iOS Safari Universal Links handoff.
+- Whether to simplify `lock_down` in the approval-page UI (for example,
+  tucking it under the close/exit flow as an optional "freeze trading without
+  sweeping" choice, or dropping it in a future incompatible program version),
+  since closing is already instant and pays only the source wallet.
 
 ## What is next
 

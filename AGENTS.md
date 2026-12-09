@@ -1,6 +1,6 @@
 # Working in this repository
 
-This repository holds a pre-release, unaudited, local-only prototype. The
+This repository holds a pre-release, unaudited prototype. The
 GitHub repository is private for now and is meant to become public, so
 everything committed here, including commit messages, author names and
 emails, and old revisions, must be fit to publish. "Passkey-gated agent
@@ -9,8 +9,9 @@ vault" is a working name; commands and settings still say "agent-vault".
 ## What it is
 
 A Solana vault designed for any AI trading agent to plug into. The first
-adapter is a Hermes plugin (`integrations/hermes/agent-vault`), and nothing is
-deployed. The vault does not
+adapter is a Hermes plugin (`integrations/hermes/agent-vault`). Nothing is
+released and no pages are hosted (only throwaway devnet test runs recorded in
+`docs/STATUS.md` exist). The vault does not
 exist until its owner funds and opens it directly (`wallet_open`, tag 29) in
 one transaction signed by both the funding wallet and the owner's passkey. The
 funding wallet becomes the vault's sole payout wallet, and the owner's passkey
