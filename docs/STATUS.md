@@ -76,9 +76,10 @@ description, the deadline margin). Nothing in `programs/` or `formal*` changed.
   execution window has passed, or when the proposal never showed up on chain
   by the approve-by time; and 2 on a bad file or URL. A missing vault or an
   older proposal number is treated as a node that has not caught up and does
-  not end it. If reads keep failing, a local deadline (approve-by plus 60
-  seconds, then refined from each good read to approve-by plus 10 seconds)
-  still ends it. The RPC URL stays in a mode 0600 watch file, never in the command.
+  not end it. A local deadline still ends it if reads keep failing or the
+  chain clock stops moving: approve-by plus 60 seconds, by local time until
+  the first good read and then by the chain's clock as that read saw it;
+  later reads can only bring it closer. The RPC URL stays in a mode 0600 watch file, never in the command.
 - **End to end:** the test starts the watch command after the proposal, checks
   it still runs before the approval, checks it exits 0 with `APPROVED` after the
   owner's approval, and, after the trade is carried out, that the same command
@@ -96,6 +97,18 @@ The unit tests cover a stale read with an older proposal number, a missing
 vault on the first reads, a confirmed replacement, the deadline, and an
 approved trade whose execution window has passed. Not tested: a real lagging
 node behind a load balancer (the stale reads are simulated).
+
+A follow-up commit (the one that adds this paragraph) stops a stalled chain
+clock from holding off the local deadline: before it, each good read set the
+deadline afresh, so a clock that stopped moving while reads kept succeeding
+kept the watcher running. It also widens the margin after a good read from 10
+to 60 seconds, so a chain clock running slower than wall time does not end the
+watcher while the proposal can still be approved. At that commit: plugin node tests **59 passed**, 0
+failed (three new tests: a stalled clock with a pending proposal, a missing
+vault, and an older proposal number, each ending with 4; all three failed
+without the fix); plugin Python tests **32 OK**; verifier copy **Passed**;
+leak gate on the working tree **Passed**. The end-to-end test was not re-run
+for this change.
 
 Not tested: the watcher started by Hermes's own terminal tool (background run
 with a notification) in a live Hermes session. The end-to-end test starts it
