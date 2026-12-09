@@ -14,6 +14,66 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Plugin makes its own key, names its agent, and a higher default fee (`launch-demo`)
+
+Five changes, in five commits, on top of `dad3067`. Nothing in `programs/` or
+`formal*` changed.
+
+- **Default agent fee 0.01 SOL, refund-key top-up 0.002 SOL** (`074b240`). The
+  fee is the program's cap (`AGENT_FEE_CAP`); the program is unchanged.
+- **The plugin makes its own agent key** (`21db593`). Install no longer asks
+  for a pasted key. On first use the plugin makes one (a bridge `new_key`
+  command), saves it through Hermes's `save_env_value_secure` under a lock file
+  in its data folder, and never returns, prints or stores it elsewhere. A
+  Hermes without that function gets a plain "set `AGENT_VAULT_AGENT_KEY`
+  yourself" message. Install asks the user to start a new session.
+- **An optional agent name in the links** (`c2b4413`). `agent_vault_invite` takes
+  `agent_name`; the setup link, and later the approval link, end with `&name=`.
+  `checkAgentName` (1-24 letters, marks, digits, space and `.-_'`; no double
+  space) is in `packages/vault-client` and its copies.
+- **The setup page shows the name** (`a0ad0ad`, `4e1bebf`) and **the approval page
+  shows it** (the commit that adds this section). The name is a label from the
+  link: it is never signed or trusted, is shown only as text, and sits next to
+  the key under Details ("name from the link, not checked"). A link whose name
+  holds markup, control or bidi characters, or is too long, is refused. A link
+  without a name reads exactly as before.
+
+Recorded 2026-12-09 on the `launch-demo` branch, macOS host.
+
+| Check | Command | Result |
+|---|---|---|
+| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `c2b4413`) | **34 passed**, 0 failed |
+| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `c2b4413`) | **26 OK** |
+| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` | **Passed** |
+| `packages/vault-client` | `npm test` (at `c2b4413`) | **26 passed**, 1 failed (see below) |
+| `packages/kit` | `npm test` (at `074b240`) | **168 passed**, 4 failed (see below) |
+| Approval page unit tests | `npm test` in `apps/approval-page` (at the Task 5 commit) | **90 passed**, 0 failed |
+| Page files and hashes | `node scripts/page.mjs hashes`, then `check` | **Passed** |
+| Approval page end-to-end | `test/e2e/run.sh` in `apps/approval-page` (at the Task 5 commit) | **75 passed**, 0 failed (the approval-page `run.sh`, which includes the new named-link case) |
+| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at `21db593`) | **2 passed**, 0 failed, with a preset key |
+| LiteSVM | `cd programs/vault/test && npm test` (at `074b240`) | **192 passed**, 0 failed |
+| Plugin validation | `hermes plugins validate integrations/hermes/agent-vault` (at `21db593`) | **Validation passed** |
+| Leak gate | `scripts/leak-gate.sh` (with the private pattern file) | Working tree **Passed**. `--history` still reports older blobs this work did not touch. |
+
+Known failures that are not from this work (the same on the base `dad3067`):
+one `packages/vault-client` test, "constants match the program's source" (a
+`KIND_WALLET_OPEN` pattern), and four `packages/kit` Internet Computer
+certificate tests.
+
+Tests added: the key made once (also with four calls at once), never in a
+result, error or data file, and a clear error without Hermes's secure save;
+the name in the invite, the setup link and the approval link; refusals of a
+name with markup, control or bidi characters, 200 characters, or an empty
+name, on both pages; an old link without a name unchanged on both pages;
+the done sentence and the Details row on the approval page.
+
+Not run: a real phone with a named link; a Hermes gateway session calling the
+tools with the real `save_env_value_secure` (the tests use stand-in modules);
+the Windows lock fallback; the Lean, Rust host, extraction and Miri checks and
+`scripts/check-extracted.sh` (nothing in `programs/` or `formal*` changed); the
+LiteSVM suite after the Task 2 to 5 commits; the extension, canister and phone
+test folders other than the end-to-end run above.
+
 ## Passkey checks in `core/`, extracted and proved (`main`)
 
 - **Pure passkey byte checks in `programs/vault/core`.** `core/src/webauthn.rs`
@@ -491,8 +551,11 @@ and no release pinned. `9fe9316` adds `integrations/hermes`:
   `begin_swap`, a route given by the caller, `finish_swap`). The
   [README](../integrations/hermes/agent-vault/README.md) has the
   disclosures.
-- **Agent key:** only the `AGENT_VAULT_AGENT_KEY` secret (`requires_env`,
-  read with `get_secret`), passed to the bridge in its environment.
+- **Agent key:** the `AGENT_VAULT_AGENT_KEY` secret, read with `get_secret` and
+  passed to the bridge in its environment. When it is missing, the plugin
+  makes one on first use and saves it through Hermes (no `requires_env`; set
+  the secret yourself to use a key you made). This text records the plugin
+  as first recorded; see the `launch-demo` section above for the change.
 - **Release:** read only from `agent-vault/release/` at the plugin's commit;
   `scripts/pin-release.mjs` writes it from a release bundle. Nothing is
   deployed, so it is empty and every tool says no release is pinned.
