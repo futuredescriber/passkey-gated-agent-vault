@@ -200,9 +200,31 @@ const goodLink = (over = {}) => new URLSearchParams({
 
 test('parseOpenLink reads a good link', () => {
   const l = S.parseOpenLink(goodLink(), { programId: PROGRAM });
-  assert.deepEqual({ ...l, salt: [...l.salt] }, { agent: KEYS.agent, salt: [...SALT], amount: 100_000_000n, mints: MINTS, mode: 'fixed' });
+  assert.deepEqual({ ...l, salt: [...l.salt] }, { agent: KEYS.agent, salt: [...SALT], amount: 100_000_000n, mints: MINTS, mode: 'fixed', name: null });
   const open = S.parseOpenLink(goodLink({ mints: '', mode: 'expandable' }), { programId: PROGRAM });
   assert.deepEqual([open.mints, open.mode], [[], 'expandable']);
+});
+
+test('parseOpenLink accepts an optional name, trimmed, and old links parse with name null', () => {
+  assert.equal(S.parseOpenLink(goodLink({ name: ' Robin ' }), { programId: PROGRAM }).name, 'Robin');
+  assert.equal(S.parseOpenLink(goodLink({ name: "Mary-Ann O'Neil" }), { programId: PROGRAM }).name, "Mary-Ann O'Neil");
+  assert.equal(S.parseOpenLink(goodLink(), { programId: PROGRAM }).name, null);
+});
+
+test('parseOpenLink refuses an invalid name with a plain message, never echoing it', () => {
+  for (const name of ['', '   ', '<b>x</b>', 'a'.repeat(200), 'Ro\u202ebin', 'Ro\nbin', 'Ro  bin', 'Ro\u0000bin']) {
+    assert.throws(() => S.parseOpenLink(goodLink({ name }), { programId: PROGRAM }),
+      (e) => e instanceof T.LinkError && /^The agent name /.test(e.message) && !e.message.includes('<b>') && !e.message.includes('aaaa'), JSON.stringify(name));
+  }
+  const twice = goodLink({ name: 'Robin' });
+  twice.append('name', 'Robin');
+  assert.throws(() => S.parseOpenLink(twice, { programId: PROGRAM }), /repeats/);
+});
+
+test('walletOpenSummary shows the agent row with the name when given, as today without', () => {
+  const s = { agent: KEYS.agent, refundKey: KEYS.refundKey, network: 'net', programId: PROGRAM, vault: 'v', agentFee: 1_000_000n, config: { sleeves: [{ tokens: [], expandable: false, perTradeCap: 1n, dayCap: 1n }], executionWindow: 60 } };
+  assert.ok(S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).includes(`Agent: ${KEYS.agent}`));
+  assert.ok(S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0, agentName: 'Robin' }).includes(`Agent: Robin (name from the link, not checked) — ${KEYS.agent}`));
 });
 
 test('parseOpenLink refuses a bad salt, a small amount, too many or repeated mints, wrapped SOL, an unknown mode', () => {

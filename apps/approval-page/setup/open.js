@@ -50,6 +50,22 @@ let endpointInUse = null;
 /** The endpoint the phone flow on this page uses, if any (the refund key box reads through it). */
 export const openEndpoint = () => endpointInUse;
 
+// ---------------------------------------------------------------- the agent's name (a label from the link)
+
+/** The first sentence: with a name, the name sits beside the shortened key and says it is the link's. */
+const passkeySentence = (link, amount) => (link.name
+  ? `Open a vault for agent ${link.name} (name from the link, key ${T.shortAddress(link.agent)}) with ${amount} SOL`
+  : C.passkey(link.agent, amount));
+
+/** Where the address row and "How you're protected" say "your agent", say the name instead (text only; none, no change). */
+function nameAgent(name) {
+  if (!name) return;
+  const host = $('address-text').querySelector('strong');
+  if (host) $('address-text').replaceChildren(host, `, the address ${name} sent`);
+  for (const s of document.querySelectorAll('#protect .sent')) s.textContent = `the same address ${name} sent in the chat`;
+  for (const c of document.querySelectorAll('#protect .checks')) c.textContent = `${name} checks this page's files before it sends you a link.`;
+}
+
 // ---------------------------------------------------------------- entering the flow
 
 /** The agent's link: resume its flow, or start one, or say the vault is open. */
@@ -67,7 +83,7 @@ export async function startOpen(params) {
     return stop(e instanceof T.LinkError ? e.message : 'This link cannot be read. Refusing it.', 'bad-link');
   }
   const record = readJson(store.getItem(linkKey(link.salt)));
-  if (record?.vault) return showOpened(record, { already: true });
+  if (record?.vault) return showOpened(record, { already: true, name: link.name });
   let flowId = record?.flowId;
   let flow = flowId ? loadFlow(store, flowId) : null;
   if (!flow) {
@@ -116,6 +132,7 @@ const readJson = (s) => {
 async function run(flowId, flow, reply) {
   show('open');
   showAddress($('open'));
+  nameAgent(flow.link.name);
   $('open-note').textContent = reply ? C.otherTab : '';
   const save = () => saveFlow(store, flowId, flow);
   const msg = (t = '') => {
@@ -185,7 +202,7 @@ async function run(flowId, flow, reply) {
   const render = async () => {
     details(flow, flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null, { save, flowId });
     try {
-      if (flow.step === 'passkey') return say(C.passkey(flow.link.agent, solAmount(flow.link.amount)), C.passkeyButton, createPasskey, 'open-passkey');
+      if (flow.step === 'passkey') return say(passkeySentence(flow.link, solAmount(flow.link.amount)), C.passkeyButton, createPasskey, 'open-passkey');
       if (flow.step === 'connect') {
         return X.walletFor(chain) ? say(C.connect, C.connectWalletButton, connectExtension, 'open-connect') : say(C.connect, C.connectButton, connect, 'open-connect');
       }
@@ -447,7 +464,7 @@ async function run(flowId, flow, reply) {
     const record = { vault: setup.vault, setup: V.base64urlEncode(flow.setup), openSig: flow.signature, rpc: flow.rpc };
     store.setItem(linkKey(flow.link.salt), JSON.stringify(record));
     dropFlow(store, flowId); // the Phantom session and the flow end here
-    return showOpened(record, { already: false });
+    return showOpened(record, { already: false, name: flow.link.name });
   }
 
   if (signed) {
@@ -521,9 +538,9 @@ function askEndpoint(flow, save) {
 
 function details(flow, s, { save, flowId }) {
   const lines = s
-    ? S.walletOpenSummary({ setup: s, wallet: flow.wallet ?? 'not connected yet', amount: flow.link.amount, expiresAt: flow.expiresAt ?? undefined, now: Math.floor(Date.now() / 1000), networks: NETWORKS, tokens: TOKENS })
+    ? S.walletOpenSummary({ setup: s, wallet: flow.wallet ?? 'not connected yet', agentName: flow.link.name, amount: flow.link.amount, expiresAt: flow.expiresAt ?? undefined, now: Math.floor(Date.now() / 1000), networks: NETWORKS, tokens: TOKENS })
     : [
-      `Agent: ${flow.link.agent}`,
+      S.agentRow(flow.link.name, flow.link.agent),
       `Funding amount: ${sol(flow.link.amount)} (${flow.link.amount} lamports)`,
       `Agent fee: ${sol(DEFAULTS.agentFee)}`,
       `Per trade cap: ${sol(DEFAULTS.perTradeCap)}`,
@@ -560,7 +577,7 @@ function details(flow, s, { save, flowId }) {
   $('open-cancel').onclick = () => {
     // What is kept now, not what this tab last saw: another tab may have sent the opening, or opened the vault.
     const record = readJson(store.getItem(linkKey(flow.link.salt)));
-    if (record?.vault) return showOpened(record, { already: true });
+    if (record?.vault) return showOpened(record, { already: true, name: flow.link.name });
     if (loadFlow(store, flowId)?.step === 'sent') {
       $('open-step').textContent = T.OPEN.elsewhere;
       $('open-msg').textContent = '';
@@ -585,15 +602,16 @@ function details(flow, s, { save, flowId }) {
 }
 
 /** The vault is open: one sentence, nothing to sign; Details has the vault, a check link and the refund key. */
-function showOpened(record, { already }) {
+function showOpened(record, { already, name = null }) {
   show('open');
   showAddress($('open'));
+  nameAgent(name);
   if (already) $('open-note').textContent = '';
   const key = loadRefundKey(store, record.vault);
-  $('open-step').textContent = already ? C.already : key ? C.done : C.doneNoKey;
+  $('open-step').textContent = already ? C.already : (key ? C.done : C.doneNoKey).replace('Vault open', () => (name ? `Vault open for ${name}` : 'Vault open'));
   $('open-go').hidden = true;
   $('open-go').onclick = null;
-  $('open-lines').replaceChildren(li(`Vault address: ${record.vault}`), li(`Opening transaction: ${record.openSig}`));
+  $('open-lines').replaceChildren(...(name ? [li(`Agent name: ${name} (name from the link, not checked)`)] : []), li(`Vault address: ${record.vault}`), li(`Opening transaction: ${record.openSig}`));
   $('open-warnings').replaceChildren(li(T.SOURCE_LIMITS));
   $('open-checked').textContent = '';
   $('open-rpc-form').hidden = true;

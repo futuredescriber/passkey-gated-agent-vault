@@ -19,9 +19,9 @@ export function newWallet() {
 }
 
 /** The agent's setup link, with a fresh invitation id as its salt. */
-export function invitation({ agent = newWallet().address, mints = [], mode = 'expandable', amount = AMOUNT } = {}) {
+export function invitation({ agent = newWallet().address, mints = [], mode = 'expandable', amount = AMOUNT, name } = {}) {
   const salt = V.base64urlEncode(new Uint8Array(crypto.randomBytes(32)));
-  return { agent, url: `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'open', agent, salt, amount: String(amount), mints: mints.join(','), mode })}` };
+  return { agent, url: `${ORIGIN_A}/setup/#${new URLSearchParams({ do: 'open', agent, salt, amount: String(amount), mints: mints.join(','), mode, ...(name === undefined ? {} : { name }) })}` };
 }
 
 /** Adds a System transfer from the wallet to the message, as a wallet that changes transactions would. */

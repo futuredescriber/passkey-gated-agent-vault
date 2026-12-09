@@ -171,6 +171,46 @@ test('already open: the same link again says so and offers nothing to sign', asy
   assert.equal(await page.locator('#open button:visible:not(#protect-open), #open a.button:visible').count(), 0);
 });
 
+test('the agent\'s name from the link is shown as text; a name with markup is refused; no name, as before', async () => {
+  const device = await newDevice();
+  const { page } = device;
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  const fake = await fakePhantom(device, wallet);
+  // Markup in the name: the link is refused with a plain message, and the page gains no element from it.
+  const bad = invitation({ name: '<b>x</b>' });
+  assert.equal(await go(page, `${ORIGIN_A}/setup/`), 'ready');
+  const before = await page.evaluate(() => document.querySelectorAll('b, script').length);
+  assert.equal(await go(page, bad.url), 'bad-link', await textOf(page, 'main'));
+  assert.match(await textOf(page, '#error-text'), /^The agent name may only have letters/);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('b, script').length), before);
+  assert.equal((await textOf(page, 'main')).includes('<b>'), false);
+  // A good name: beside the shortened key, in the details row, and in the opened vault's sentence.
+  const link = invitation({ name: 'Robin' });
+  assert.equal(await go(page, link.url), 'open-passkey', await textOf(page, 'main'));
+  assert.equal((await step(page)).text, `Open a vault for agent Robin (name from the link, key ${short(link.agent)}) with 0.1 SOL`);
+  assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address Robin sent`);
+  assert.equal(await page.evaluate(() => document.querySelector('#protect .checks').textContent), "Robin checks this page's files before it sends you a link.");
+  assert.ok((await page.locator('#open-lines').textContent()).includes(`Agent: Robin (name from the link, not checked) — ${link.agent}`));
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#open b, #open script').length), 0);
+  assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
+  assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
+  assert.ok((await page.locator('#open-lines').textContent()).includes(`Agent: Robin (name from the link, not checked) — ${link.agent}`));
+  assert.equal(await tap(page), 'open-phantom', await textOf(page, 'main'));
+  assert.equal(await tap(page), 'open-done', await textOf(page, 'main'));
+  assert.equal(await textOf(page, '#open-step'), 'Vault open for Robin. You can go back to the chat.');
+  assert.ok((await page.locator('#open-lines').textContent()).includes('Agent name: Robin (name from the link, not checked)'));
+  assert.deepEqual(fake.requests, ['/ul/v1/connect', '/ul/v1/signTransaction']);
+  // The same link again, and an old link without a name.
+  assert.equal(await go(page, link.url), 'open-already');
+  assert.equal(await textOf(page, '#open-step'), 'This vault is already open.');
+  const old = invitation();
+  assert.equal(await go(page, old.url), 'open-passkey', await textOf(page, 'main'));
+  assert.deepEqual(await step(page), { text: `Open a vault for agent ${short(old.agent)} with 0.1 SOL`, button: 'Create passkey' });
+  assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address your agent sent`);
+  assert.deepEqual(device.errors, []);
+});
+
 test('restore refund key: only the key this vault records is taken', async () => {
   assert.ok(opened, 'needs the first test');
   const { page, vault, refundSecret } = opened;

@@ -147,8 +147,11 @@ export function prepareWalletOpen({ settings, wallet, amount, programId, deploym
   return { setup: s, wallet: fundingWallet, amount: fundingAmount, expiresAt, challenge };
 }
 
+/** The `Agent:` row; a name is the link's label, never checked, and always sits next to the key. */
+export const agentRow = (name, key) => (name ? `Agent: ${name} (name from the link, not checked) — ${key}` : `Agent: ${key}`);
+
 /** Human-readable review lines for a wallet-opening proof. */
-export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, networks = {}, tokens = {} }) {
+export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, networks = {}, tokens = {}, agentName = null }) {
   const [sleeve] = s.config.sleeves;
   const mintList = sleeve.tokens.map((mint) => (tokens[mint] ? `${tokens[mint].symbol} (${mint})` : mint)).join(', ')
     || (sleeve.expandable ? 'none yet' : 'none (this vault can never trade)');
@@ -160,7 +163,7 @@ export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, ne
     `Network: ${networks[s.network] ?? 'Local test network'} (genesis ${s.network})`,
     `Program: ${s.programId}`,
     `Vault address: ${s.vault}`,
-    `Agent: ${s.agent}`,
+    agentRow(agentName, s.agent),
     `Refund key: ${s.refundKey}`,
     `Agent fee: ${sol(s.agentFee)}`,
     `Per trade cap: ${sol(sleeve.perTradeCap)}`,
@@ -214,11 +217,13 @@ export async function buildWalletOpenProof({ setup: s, expiresAt, challenge, aut
 
 // ---------------------------------------------------------------- the phone flow (#do=open)
 
-const OPEN_PARAMS = ['do', 'agent', 'salt', 'amount', 'mints', 'mode'];
+const OPEN_PARAMS = ['do', 'agent', 'salt', 'amount', 'mints', 'mode', 'name'];
+const OPTIONAL_OPEN_PARAMS = ['name'];
 const MAX_STARTER_MINTS = 8;
 
 /**
- * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`. It
+ * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`, then an optional `&name`
+ * (a label, never checked). It
  * carries public values only (no endpoint, no caps); the page shows them all
  * before anything is signed. Throws a LinkError, never echoing a value.
  */
@@ -229,7 +234,7 @@ export function parseOpenLink(params, { programId }) {
     if (!OPEN_PARAMS.includes(k)) throw new LinkError(`The link has a parameter this page does not use (${clean(k, 20)}). Refusing it.`);
     seen.set(k, v);
   }
-  for (const k of OPEN_PARAMS) if (!seen.has(k)) throw new LinkError(`The link is missing "${k}".`);
+  for (const k of OPEN_PARAMS) if (!seen.has(k) && !OPTIONAL_OPEN_PARAMS.includes(k)) throw new LinkError(`The link is missing "${k}".`);
   const bad = (what) => {
     throw new LinkError(`The link's ${what}. Refusing the link.`);
   };
@@ -260,7 +265,15 @@ export function parseOpenLink(params, { programId }) {
   if (new Set(mints).size !== mints.length) bad('mints list a token twice');
   const mode = seen.get('mode');
   if (mode !== 'fixed' && mode !== 'expandable') bad('mode is neither fixed nor expandable');
-  return { agent, salt, amount, mints, mode };
+  let name = null;
+  if (seen.has('name')) {
+    try {
+      name = V.checkAgentName(seen.get('name'));
+    } catch (e) {
+      throw new LinkError(`${e.message}. Refusing the link.`);
+    }
+  }
+  return { agent, salt, amount, mints, mode, name };
 }
 
 /**
