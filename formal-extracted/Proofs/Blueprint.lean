@@ -1,4 +1,6 @@
 import Proofs.Simulation
+import Proofs.WebAuthn
+import Proofs.Message
 
 /-!
 # Extracted-code certificate (`formal-extracted`)
@@ -15,6 +17,10 @@ model.
   (`Proofs/Simulation.lean`); `Derived` and `*Accounts` (`Proofs/Accounts.lean`);
   `VaultLinked`, `Outside`, `DepositSpec`, `RouteSpec`, and `Op` specs
   (`Proofs/Ledger.lean`).
+- **Passkey approvals:** `passkey_assertion_accepted`, `client_data_binds_challenge`
+  and `message_header_binds` need no assumption beyond the extraction; SHA-256
+  and the secp256r1 signature check stay with the runtime
+  (`Proofs/WebAuthn.lean`, `Proofs/Message.lean`).
 - **Axioms:** `AxiomsCheck.lean` checks `Proofs.Blueprint.certified` and every
   non-internal theorem in `Proofs` against `[propext, Classical.choice, Quot.sound]`.
 -/
@@ -25,7 +31,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 20 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 23 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -229,6 +235,30 @@ structure Claims : Prop where
           (∀ i : Usize, (hi : i.val < ids.length) → ids[i.val] = opening.SECP256R1 → i.val = current.val - 1) ∧
           (∀ i : Usize, (hi : i.val < ids.length) → ids[i.val] = program → i.val = current.val)
 
+  -- Passkey approvals: the WebAuthn assertion bytes and the signed message
+
+  passkey_assertion_accepted :
+    ∀ (data cd origin pk msg : Slice U8) (rp h challenge : Bytes32),
+      webauthn.parse_precompile data = ok (.Ok (pk, msg)) →
+      webauthn.check_signed_message msg rp h = ok (.Ok ()) →
+      webauthn.check_client_data cd challenge origin = ok true →
+        PrecompileOK data.val ∧ pk.val = (data.val.drop 16).take 33 ∧ msg.val = data.val.drop 113 ∧
+        69 ≤ msg.length ∧ rp.val <+: msg.val ∧
+        msg.val[32]! &&& 1#u8 ≠ 0#u8 ∧ msg.val[32]! &&& 4#u8 ≠ 0#u8 ∧ h.val <:+ msg.val ∧
+        ∃ enc : Array U8 43#usize, (∀ k, k < 43 → enc.val[k]!.val = b64Char (sextet challenge.val k)) ∧
+          ClientDataOK cd.val enc.val origin.val
+
+  client_data_binds_challenge :
+    ∀ (cd : Slice U8) (c1 c2 : Bytes32) (o1 o2 : Slice U8),
+      webauthn.check_client_data cd c1 o1 = ok true →
+      webauthn.check_client_data cd c2 o2 = ok true → c1 = c2
+
+  message_header_binds :
+    ∀ (n p v n' p' v' : Bytes32) (kind kind' : U8) (c c' : U64) (e e' : I64)
+      (out : Array U8 129#usize),
+      message.header n p v kind c e = ok out → message.header n' p' v' kind' c' e' = ok out →
+        n = n' ∧ p = p' ∧ v = v' ∧ kind = kind' ∧ c = c' ∧ e = e'
+
 /-- Single certificate combining every end-to-end extracted claim above. -/
 theorem certified : Claims where
   program_trace_sim := @Proofs.program_trace_sim
@@ -251,6 +281,9 @@ theorem certified : Claims where
   program_trace_inhabited := Proofs.program_trace_inhabited
   window_24h_cap := @Proofs.window_24h_cap
   opening_transaction_allowed := Proofs.opening_transaction_allowed
+  passkey_assertion_accepted := Proofs.passkey_assertion_accepted
+  client_data_binds_challenge := Proofs.client_data_binds_challenge
+  message_header_binds := Proofs.header_binds
 
 end Blueprint
 end Proofs

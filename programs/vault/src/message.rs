@@ -7,36 +7,13 @@
 //! | action counter (u64 LE) | expires at (i64 LE) | payload
 //! ```
 //!
-//! The payload depends on the kind and is listed with each kind below. The
-//! network is the vault's stored network label (a genesis hash), the program
-//! id is this program's address, and the action counter is the vault's
-//! counter, which goes up after every passkey action. Together they make
-//! every approval usable once, on one network, one program, one vault and
-//! for one action.
+//! The layout before the payload, the kinds and their payloads are in
+//! `vault_core::message` (`core/src/message.rs`), proven in
+//! `formal-extracted/Proofs/Message.lean`; this module adds the hash.
 
 use solana_sha256_hasher::hashv;
 
-pub const DOMAIN: &[u8; 16] = b"solana-vault/v1\0";
-
-// Kind 1 is unused (it was creation, which no longer carries a signature).
-/// payload: `Proposal::signed_bytes()` of the pending proposal.
-pub const KIND_APPROVE: u8 = 2;
-/// payload: mint (32) | amount (u64) | the mint's decimals (u8) | destination wallet (32).
-pub const KIND_WITHDRAW: u8 = 3;
-/// payload: destination wallet (32) | zeros (32: no exit in effect). Starts an exit.
-pub const KIND_EXIT: u8 = 4;
-// Never reuse kind 5, which cancelled a recovery exit and was removed.
-/// payload: empty.
-pub const KIND_LOCK_DOWN: u8 = 6;
-// Never reuse kinds 7, 8 and 9, which started and cancelled settings changes
-// and activated a vault made by `create_vault`, and were removed.
-/// payload: the new destination wallet (32) | the current one (32). Switches an exit in effect.
-pub const KIND_SWITCH_EXIT: u8 = 10;
-// Never reuse kinds 11 (`confirm_creator`) and 12 (`reject_creator`), which were removed.
-/// Permanently append the signed 32-byte mint to an expandable sleeve.
-pub const KIND_ADD_TOKEN: u8 = 13;
-/// payload: the setup's SHA-256 (32) | the creator wallet (32). Opens and activates a vault.
-pub const KIND_WALLET_OPEN: u8 = 14;
+pub use vault_core::message::*;
 
 pub fn challenge(
     network: &[u8; 32],
@@ -47,15 +24,5 @@ pub fn challenge(
     expires_at: i64,
     payload: &[u8],
 ) -> [u8; 32] {
-    hashv(&[
-        DOMAIN,
-        network,
-        program_id,
-        vault,
-        &[kind],
-        &action_counter.to_le_bytes(),
-        &expires_at.to_le_bytes(),
-        payload,
-    ])
-    .to_bytes()
+    hashv(&[&header(network, program_id, vault, kind, action_counter, expires_at), payload]).to_bytes()
 }

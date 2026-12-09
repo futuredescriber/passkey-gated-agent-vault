@@ -14,6 +14,55 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## Passkey checks in `core/`, extracted and proved (`main`)
+
+- **Pure passkey byte checks in `programs/vault/core`.** `core/src/webauthn.rs`
+  (precompile layout, signed message, clientDataJSON origin and tail,
+  base64url challenge) and `core/src/message.rs` (the 129-byte signed message
+  header) are `no_std`, with no `unsafe`. `src/webauthn.rs` and `src/message.rs`
+  are now thin wrappers (`src/message.rs` hashes with `sol_sha256`,
+  `src/passkey.rs` hashes `clientDataJSON`, and both map `core::Error` to
+  `VaultError`). Four
+  `core::Error` variants were appended and map to the same `VaultError` codes.
+  A differential run (not committed) compared the old and new functions on
+  2,000,000 random and mutated inputs. Every result and every error matched.
+- **Extraction and proofs.** `formal-extracted/extract.sh` now also extracts the
+  six entry points. `Proofs/WebAuthn.lean` and `Proofs/Message.lean` give exact
+  total-correctness specs. Three new Blueprint claims rest on them:
+  `passkey_assertion_accepted`, `client_data_binds_challenge` and
+  `message_header_binds`, for 23 claims in all. `scripts/reviewer-demo.mjs`
+  `CLAIMS` gained the same three entries.
+- **Miri on the `unsafe` cast.** `layout_tests::vault_cast_reads_and_writes_the_account_bytes`
+  casts at eight alignments, refuses four wrong lengths, and checks that two
+  field writes change exactly their 16 bytes. No CI step was added, because
+  Miri needs a nightly toolchain and its own sysroot build.
+- **Binary size.** The host SBF build (`programs/vault/test/build.sh`) went
+  from 89,840 to 92,088 bytes, +2,248 B (+2.5%). The verified rebuild has the
+  same length.
+
+Recorded on 2026-12-08, x86_64 macOS host.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cargo test --release --locked --workspace` in `programs/vault` | **39 passed** (program); **6 passed** (`core/`) |
+| Miri, Stacked Borrows | `cargo +nightly-2026-11-25 miri test --locked -p vault -- layout_tests position_tests::a_full_sleeve` | **4 passed** (11.3 s wall) |
+| Miri, Tree Borrows | `MIRIFLAGS=-Zmiri-tree-borrows` with the same command | **4 passed** (13.6 s wall) |
+| Miri, broad | `cargo +nightly-2026-11-25 miri test --locked -p vault -- --skip webauthn_fuzz --skip position_properties --skip property_ --skip client_data_tails --skip client_data_variants` | **29 passed**, 10 filtered out (1:04 wall) |
+| LiteSVM + fuzzer | `programs/vault/test/build.sh`; `cd programs/vault/test && npm test` | vault.so **92,088 bytes**; **192 passed**, 0 failed, including the fuzzer (55 s) |
+| Extracted proofs (host) | `lake build`; `lake env lean -DwarningAsError=true AxiomsCheck.lean` in `formal-extracted` | **Build completed** (3,676 jobs); `'Proofs.Blueprint.certified'` and all **796** theorems depend only on `[propext, Classical.choice, Quot.sound]` |
+| One command (pinned container) | `scripts/check-extracted.sh` | **Passed** (3m38s): `Generated files match.`, build completed (3,640 jobs), all **796** theorems on the three standard axioms |
+| Suppressions | `rg -n 'set_option' formal/ formal-extracted/Proofs/ formal-extracted/AxiomsCheck.lean` | **0 matches** |
+| Verified rebuild and reviewer demo | in a throwaway clone with a scratch commit of this working tree: `node scripts/reviewer-demo.mjs --record-build`, then `--check-build-inputs`, then `node scripts/reviewer-demo.mjs` | Recorded vault.so **92,088 bytes**, SHA-256 `1eb3ad22…c8d1b695`; inputs check **passed**; full run **7 passed**, 0 failed, 1 skipped, 6 not checked in **3.6 min**, with the rebuild equal to the record and both Blueprint ↔ README ↔ `CLAIMS` checks passing |
+| Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | Working tree **Passed**; `origin/main..HEAD` **Passed**. The full `--history` still fails on older blobs this work did not touch. |
+
+`scripts/expected-build.json` in this working tree is unchanged, because its
+record must name a commit in this repository. After committing, run
+`node scripts/reviewer-demo.mjs --record-build` and commit the result.
+Otherwise `--check-build-inputs` will report it stale.
+
+Not run: the local validator suite, Playwright, the Hermes E2E, the kit and
+page unit tests (none of those areas changed), and a second machine's rebuild.
+
 ## Phone owner flow, Tasks 9–12 and a second phone run (`phone-run-2`)
 
 Task 9 restyled the owner pages from the owner's screen reviews (Walnut

@@ -80,6 +80,12 @@ START_FROM=(
   vault_core::account::check_synced
   vault_core::account::TokenAccount::destination_fields
   vault_core::account::TokenAccount::held_fields
+  vault_core::webauthn::parse_precompile
+  vault_core::webauthn::check_signed_message
+  vault_core::webauthn::client_origin
+  vault_core::webauthn::check_client_data
+  vault_core::webauthn::base64url_32
+  vault_core::message::header
 )
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)

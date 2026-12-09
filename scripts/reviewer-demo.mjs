@@ -560,6 +560,27 @@ const CLAIMS = [
     litesvmTest: 'programs/vault/test/wallet-opening.test.mjs',
     assumptions: [],
   },
+  {
+    claim: 'A passkey approval is accepted only with the fixed secp256r1 precompile layout, the relying party, user-present and user-verified flags, the clientDataJSON hash, and a clientDataJSON approving exactly the base64url challenge on the given origin.',
+    modelTheorem: null,
+    extractedTheorem: 'Proofs.Blueprint.Claims.passkey_assertion_accepted',
+    litesvmTest: 'programs/vault/test/webauthn.test.mjs',
+    assumptions: ['secp256r1 precompile verifies the signature (runtime)', 'passkey.rs passes the SHA-256 of clientDataJSON and the enrolled passkey fields'],
+  },
+  {
+    claim: 'One clientDataJSON accepted by the program approves exactly one challenge.',
+    modelTheorem: null,
+    extractedTheorem: 'Proofs.Blueprint.Claims.client_data_binds_challenge',
+    litesvmTest: 'programs/vault/test/webauthn.test.mjs',
+    assumptions: [],
+  },
+  {
+    claim: 'The signed message header fixes the network, program, vault, kind, action counter and expiry.',
+    modelTheorem: null,
+    extractedTheorem: 'Proofs.Blueprint.Claims.message_header_binds',
+    litesvmTest: 'programs/vault/test/message-binding.test.mjs',
+    assumptions: ['SHA-256 collision resistance (the challenge is SHA-256 of header and payload)'],
+  },
 ];
 
 export async function runReviewerDemo({ skipLean = false, skipRebuild = false, skipExtracted = false, recordBuild = false, manifestPath = null, fingerprint = null, icLocal = false } = {}) {

@@ -17,7 +17,10 @@
 //! `wallet_open` (29) in `opening.rs`, over the vault account's layout in
 //! `state.rs`; and every instruction's account checks in `account.rs`
 //! (flags, owners, derived addresses, token accounts and mints), over the
-//! facts the program reads from each account.
+//! facts the program reads from each account. Passkey approvals: the
+//! secp256r1 precompile layout and the WebAuthn assertion bytes in
+//! `webauthn.rs`, and the signed message before its payload in `message.rs`
+//! (the program computes the SHA-256 hashes).
 
 #![cfg_attr(not(test), no_std)]
 
@@ -26,6 +29,7 @@ pub mod bytes;
 pub mod exit;
 pub mod listing;
 pub mod lock;
+pub mod message;
 pub mod opening;
 pub mod payout;
 pub mod position;
@@ -34,6 +38,7 @@ pub mod spend_window;
 pub mod state;
 pub mod sweep;
 pub mod trade;
+pub mod webauthn;
 pub mod withdraw;
 
 /// A 32-byte account address as stored in the vault.
@@ -109,4 +114,8 @@ pub enum Error {
     RefusedToken,
     NotSynced,
     AccountInUse,
+    WrongRelyingParty,
+    UserNotVerified,
+    ClientDataHash,
+    ClientDataRejected,
 }

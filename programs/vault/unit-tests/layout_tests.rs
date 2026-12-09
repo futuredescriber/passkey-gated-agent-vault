@@ -73,3 +73,31 @@ fn the_vault_is_2272_bytes() {
     assert_eq!(VAULT_LEN, 2272);
     assert_eq!((MAX_PASSKEYS, MAX_DESTINATIONS, MAX_SLEEVES), (1, 1, 1));
 }
+
+/// The one `unsafe` cast (`vault_from_bytes_mut`): refused at any other
+/// length, and at any alignment of the bytes, a write through the `Vault`
+/// lands at its published offset and nowhere else. Run under Miri to check
+/// alignment, bounds and aliasing (`programs/vault/README.md`).
+#[test]
+fn vault_cast_reads_and_writes_the_account_bytes() {
+    let mut buf = vec![0u8; VAULT_LEN + 8];
+    for len in [0, 1, VAULT_LEN - 1, VAULT_LEN + 1] {
+        assert!(vault_from_bytes_mut(&mut buf[..len]).is_err());
+    }
+    let counter = offset_of!(Vault, action_counter);
+    let out = offset_of!(Vault, swap) + offset_of!(SwapState, output_before);
+    for start in 0..8 {
+        buf.fill(0);
+        let data = &mut buf[start..start + VAULT_LEN];
+        data[counter] = 7;
+        let v = vault_from_bytes_mut(data).unwrap();
+        assert_eq!(v.action_counter.get(), 7);
+        v.action_counter.set(0x0102_0304_0506_0708);
+        v.swap.output_before.set(u64::MAX);
+        let data = &buf[start..start + VAULT_LEN];
+        assert_eq!(data[counter..counter + 8], [8, 7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(data[out..out + 8], [0xff; 8]);
+        let changed = data.iter().filter(|&&b| b != 0).count();
+        assert_eq!(changed, 8 + 8, "only the two fields changed");
+    }
+}

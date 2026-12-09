@@ -984,53 +984,53 @@ def exit.close_to_source
           else ok (core.result.Result.Err Error.WrongSigner, v)
 
 /-- [vault_core::{impl core::clone::Clone for vault_core::LeU64}::clone]:
-    Source: 'core/src/lib.rs', lines 44:9-44:14
+    Source: 'core/src/lib.rs', lines 49:9-49:14
     Visibility: public -/
 def LeU64.Insts.CoreCloneClone.clone (self : LeU64) : Result LeU64 := do
   ok self
 
 /-- Trait implementation: [vault_core::{impl core::clone::Clone for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 44:9-44:14 -/
+    Source: 'core/src/lib.rs', lines 49:9-49:14 -/
 @[reducible]
 def LeU64.Insts.CoreCloneClone : core.clone.Clone LeU64 := {
   clone := LeU64.Insts.CoreCloneClone.clone
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 44:22-44:29
+    Source: 'core/src/lib.rs', lines 49:22-49:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- Trait implementation: [vault_core::{impl core::default::Default for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 44:22-44:29 -/
+    Source: 'core/src/lib.rs', lines 49:22-49:29 -/
 @[reducible]
 def LeU64.Insts.CoreDefaultDefault : core.default.Default LeU64 := {
   default := LeU64.Insts.CoreDefaultDefault.default
 }
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 47:4-49:5
+    Source: 'core/src/lib.rs', lines 52:4-54:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 50:4-52:5
+    Source: 'core/src/lib.rs', lines 55:4-57:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
   ok a
 
 /-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 60:4-62:5
+    Source: 'core/src/lib.rs', lines 65:4-67:5
     Visibility: public -/
 def LeI64.get (self : LeI64) : Result Std.I64 := do
   ok (core.num.I64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 63:4-65:5
+    Source: 'core/src/lib.rs', lines 68:4-70:5
     Visibility: public -/
 def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
   let a ← lift (core.num.I64.to_le_bytes v)
@@ -1142,6 +1142,86 @@ def lock.lock
             proposal := { v.proposal with state := state.PROPOSAL_NONE }
         })
     else ok (core.result.Result.Err Error.CreatorNotConfirmed, v)
+
+/-- [vault_core::message::DOMAIN]
+    Source: 'core/src/message.rs', lines 21:0-21:51
+    Visibility: public -/
+@[global_simps, irreducible]
+def message.DOMAIN : Array Std.U8 16#usize :=
+  Array.make 16#usize [
+    115#u8, 111#u8, 108#u8, 97#u8, 110#u8, 97#u8, 45#u8, 118#u8, 97#u8, 117#u8,
+    108#u8, 116#u8, 47#u8, 118#u8, 49#u8, 0#u8
+    ]
+
+/-- [vault_core::message::put]: loop body 0:
+    Source: 'core/src/message.rs', lines 48:4-51:5 -/
+@[rust_loop_body]
+def message.put_loop.body
+  («at» : Std.Usize) (bytes : Slice Std.U8) (out : Array Std.U8 129#usize)
+  (i : Std.Usize) :
+  Result (ControlFlow ((Array Std.U8 129#usize) × Std.Usize) (Array Std.U8
+    129#usize))
+  := do
+  let i1 := Slice.len bytes
+  if i < i1
+  then
+    let i2 ← Slice.index_usize bytes i
+    let i3 ← «at» + i
+    let a ← Array.update out i3 i2
+    let i4 ← i + 1#usize
+    ok (cont (a, i4))
+  else ok (done out)
+
+/-- [vault_core::message::put]: loop 0:
+    Source: 'core/src/message.rs', lines 48:4-51:5 -/
+@[rust_loop]
+def message.put_loop
+  (out : Array Std.U8 129#usize) («at» : Std.Usize) (bytes : Slice Std.U8)
+  (i : Std.Usize) :
+  Result (Array Std.U8 129#usize)
+  := do
+  loop
+    (fun (out1, i1) => message.put_loop.body «at» bytes out1 i1)
+    (out, i)
+
+/-- [vault_core::message::put]:
+    Source: 'core/src/message.rs', lines 46:0-53:1 -/
+def message.put
+  (out : Array Std.U8 129#usize) («at» : Std.Usize) (bytes : Slice Std.U8) :
+  Result (Std.Usize × (Array Std.U8 129#usize))
+  := do
+  let out1 ← message.put_loop out «at» bytes 0#usize
+  let i := Slice.len bytes
+  let i1 ← «at» + i
+  ok (i1, out1)
+
+/-- [vault_core::message::header]:
+    Source: 'core/src/message.rs', lines 56:0-73:1
+    Visibility: public -/
+def message.header
+  (network : Array Std.U8 32#usize) (program_id : Array Std.U8 32#usize)
+  (vault : Array Std.U8 32#usize) (kind : Std.U8) (action_counter : Std.U64)
+  (expires_at : Std.I64) :
+  Result (Array Std.U8 129#usize)
+  := do
+  let out := Array.repeat 129#usize 0#u8
+  let s ← lift (Array.to_slice message.DOMAIN)
+  let («at», out1) ← message.put out 0#usize s
+  let s1 ← lift (Array.to_slice network)
+  let (at1, out2) ← message.put out1 «at» s1
+  let s2 ← lift (Array.to_slice program_id)
+  let (at2, out3) ← message.put out2 at1 s2
+  let s3 ← lift (Array.to_slice vault)
+  let (at3, out4) ← message.put out3 at2 s3
+  let s4 ← lift (Array.to_slice (Array.make 1#usize [ kind ]))
+  let (at4, out5) ← message.put out4 at3 s4
+  let a ← lift (core.num.U64.to_le_bytes action_counter)
+  let s5 ← lift (Array.to_slice a)
+  let (at5, out6) ← message.put out5 at4 s5
+  let a1 ← lift (core.num.I64.to_le_bytes expires_at)
+  let s6 ← lift (Array.to_slice a1)
+  let (_, out7) ← message.put out6 at5 s6
+  ok out7
 
 /-- [vault_core::opening::SETUP_TAIL_LEN]
     Source: 'core/src/opening.rs', lines 33:0-33:37
@@ -4075,6 +4155,622 @@ def trade.finish
                     Unit (core.convert.FromSame Error) residual
                 let a1 := index_mut_back { s with positions := a }
                 ok (r1, { v with sleeves := a1 })
+
+/-- [vault_core::webauthn::PRECOMPILE_HEADER_LEN]
+    Source: 'core/src/webauthn.rs', lines 20:0-20:44
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.PRECOMPILE_HEADER_LEN : Std.Usize := 16#usize
+
+/-- [vault_core::webauthn::PUBKEY_OFFSET]
+    Source: 'core/src/webauthn.rs', lines 21:0-21:55
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.PUBKEY_OFFSET : Std.Usize := webauthn.PRECOMPILE_HEADER_LEN
+
+/-- [vault_core::webauthn::SIGNATURE_OFFSET]
+    Source: 'core/src/webauthn.rs', lines 22:0-22:55
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.SIGNATURE_OFFSET : Result Std.Usize :=
+  webauthn.PUBKEY_OFFSET + 33#usize
+
+/-- [vault_core::webauthn::MESSAGE_OFFSET]
+    Source: 'core/src/webauthn.rs', lines 23:0-23:56
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.MESSAGE_OFFSET : Result Std.Usize := do
+  let i ← webauthn.SIGNATURE_OFFSET
+  i + 64#usize
+
+/-- [vault_core::webauthn::AUTH_DATA_MIN_LEN]
+    Source: 'core/src/webauthn.rs', lines 27:0-27:40
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.AUTH_DATA_MIN_LEN : Std.Usize := 37#usize
+
+/-- [vault_core::webauthn::FLAG_USER_PRESENT]
+    Source: 'core/src/webauthn.rs', lines 28:0-28:39
+    Visibility: public -/
+@[global_simps, irreducible] def webauthn.FLAG_USER_PRESENT : Std.U8 := 1#u8
+
+/-- [vault_core::webauthn::FLAG_USER_VERIFIED]
+    Source: 'core/src/webauthn.rs', lines 29:0-29:40
+    Visibility: public -/
+@[global_simps, irreducible] def webauthn.FLAG_USER_VERIFIED : Std.U8 := 4#u8
+
+/-- [vault_core::webauthn::matches_at]: loop body 0:
+    Source: 'core/src/webauthn.rs', lines 37:4-39:5
+    Visibility: public -/
+@[rust_loop_body]
+def webauthn.matches_at_loop.body
+  (data : Slice Std.U8) («at» : Std.Usize) (part : Slice Std.U8)
+  (i : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i1 := Slice.len part
+  if i < i1
+  then
+    let i2 ← «at» + i
+    let i3 ← Slice.index_usize data i2
+    let i4 ← Slice.index_usize part i
+    if i3 = i4
+    then let i5 ← i + 1#usize
+         ok (cont i5)
+    else ok (done i)
+  else ok (done i)
+
+/-- [vault_core::webauthn::matches_at]: loop 0:
+    Source: 'core/src/webauthn.rs', lines 37:4-39:5
+    Visibility: public -/
+@[rust_loop]
+def webauthn.matches_at_loop
+  (data : Slice Std.U8) («at» : Std.Usize) (part : Slice Std.U8)
+  (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun i1 => webauthn.matches_at_loop.body data «at» part i1)
+    i
+
+/-- [vault_core::webauthn::matches_at]:
+    Source: 'core/src/webauthn.rs', lines 32:0-41:1
+    Visibility: public -/
+def webauthn.matches_at
+  (data : Slice Std.U8) («at» : Std.Usize) (part : Slice Std.U8) :
+  Result Bool
+  := do
+  let i := Slice.len data
+  if «at» > i
+  then ok false
+  else
+    let i1 := Slice.len part
+    let i2 := Slice.len data
+    let i3 ← i2 - «at»
+    if i1 > i3
+    then ok false
+    else
+      let i4 ← webauthn.matches_at_loop data «at» part 0#usize
+      let i5 := Slice.len part
+      ok (i4 = i5)
+
+/-- [vault_core::webauthn::contains]: loop body 0:
+    Source: 'core/src/webauthn.rs', lines 48:4-51:5
+    Visibility: public -/
+@[rust_loop_body]
+def webauthn.contains_loop.body
+  (haystack : Slice Std.U8) (needle : Slice Std.U8) («at» : Std.Usize)
+  (found : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  if found
+  then ok (done found)
+  else
+    let i := Slice.len haystack
+    if «at» <= i
+    then
+      let i1 := Slice.len needle
+      let i2 := Slice.len haystack
+      let i3 ← i2 - «at»
+      if i1 <= i3
+      then
+        let found1 ← webauthn.matches_at haystack «at» needle
+        let at1 ← «at» + 1#usize
+        ok (cont (at1, found1))
+      else ok (done found)
+    else ok (done found)
+
+/-- [vault_core::webauthn::contains]: loop 0:
+    Source: 'core/src/webauthn.rs', lines 48:4-51:5
+    Visibility: public -/
+@[rust_loop]
+def webauthn.contains_loop
+  (haystack : Slice Std.U8) (needle : Slice Std.U8) («at» : Std.Usize)
+  (found : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (at1, found1) => webauthn.contains_loop.body haystack needle at1
+      found1)
+    («at», found)
+
+/-- [vault_core::webauthn::contains]:
+    Source: 'core/src/webauthn.rs', lines 45:0-53:1
+    Visibility: public -/
+@[reducible]
+def webauthn.contains
+  (haystack : Slice Std.U8) (needle : Slice Std.U8) : Result Bool := do
+  webauthn.contains_loop haystack needle 0#usize false
+
+/-- [vault_core::webauthn::field]:
+    Source: 'core/src/webauthn.rs', lines 56:0-58:1 -/
+def webauthn.field
+  (data : Slice Std.U8) («at» : Std.Usize) : Result Std.U16 := do
+  let i ← Slice.index_usize data «at»
+  let i1 ← lift (UScalar.cast .U16 i)
+  let i2 ← «at» + 1#usize
+  let i3 ← Slice.index_usize data i2
+  let i4 ← lift (UScalar.cast .U16 i3)
+  let i5 ← i4 * 256#u16
+  i1 + i5
+
+/-- [vault_core::webauthn::FIXED_HEADER]
+    Source: 'core/src/webauthn.rs', lines 64:0-64:88
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.FIXED_HEADER : Array Std.U8 12#usize :=
+  Array.make 12#usize [
+    1#u8, 0#u8, 49#u8, 0#u8, 255#u8, 255#u8, 16#u8, 0#u8, 255#u8, 255#u8,
+    113#u8, 0#u8
+    ]
+
+/-- [vault_core::webauthn::THIS_INSTRUCTION_LE]
+    Source: 'core/src/webauthn.rs', lines 66:0-66:54
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.THIS_INSTRUCTION_LE : Array Std.U8 2#usize :=
+  Array.repeat 2#usize 255#u8
+
+/-- [vault_core::webauthn::parse_precompile]:
+    Source: 'core/src/webauthn.rs', lines 72:0-84:1
+    Visibility: public -/
+def webauthn.parse_precompile
+  (data : Slice Std.U8) :
+  Result (core.result.Result ((Slice Std.U8) × (Slice Std.U8)) Error)
+  := do
+  let i := Slice.len data
+  let i1 ← webauthn.MESSAGE_OFFSET
+  let i2 ← i1 + webauthn.AUTH_DATA_MIN_LEN
+  let i3 ← i2 + 32#usize
+  if i < i3
+  then ok (core.result.Result.Err Error.BadPrecompile)
+  else
+    let i4 := Slice.len data
+    let message_len ← i4 - i1
+    let s ← lift (Array.to_slice webauthn.FIXED_HEADER)
+    let b ← webauthn.matches_at data 0#usize s
+    if b
+    then
+      let i5 ← webauthn.field data 12#usize
+      let i6 ← lift (UScalar.cast .Usize i5)
+      if i6 != message_len
+      then ok (core.result.Result.Err Error.BadPrecompile)
+      else
+        let s1 ← lift (Array.to_slice webauthn.THIS_INSTRUCTION_LE)
+        let b1 ← webauthn.matches_at data 14#usize s1
+        if b1
+        then
+          let i7 ← webauthn.SIGNATURE_OFFSET
+          let s2 ←
+            core.slice.index.Slice.index
+              (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) data
+              { start := webauthn.PUBKEY_OFFSET, «end» := i7 }
+          let s3 ←
+            core.slice.index.Slice.index
+              (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8) data
+              { start := i1 }
+          ok (core.result.Result.Ok (s2, s3))
+        else ok (core.result.Result.Err Error.BadPrecompile)
+    else ok (core.result.Result.Err Error.BadPrecompile)
+
+/-- [vault_core::webauthn::check_signed_message]:
+    Source: 'core/src/webauthn.rs', lines 90:0-106:1
+    Visibility: public -/
+def webauthn.check_signed_message
+  (message : Slice Std.U8) (rp_id_hash : Array Std.U8 32#usize)
+  (client_data_hash : Array Std.U8 32#usize) :
+  Result (core.result.Result Unit Error)
+  := do
+  let i := Slice.len message
+  let i1 ← webauthn.AUTH_DATA_MIN_LEN + 32#usize
+  if i < i1
+  then ok (core.result.Result.Err Error.BadPrecompile)
+  else
+    let s ← lift (Array.to_slice rp_id_hash)
+    let b ← webauthn.matches_at message 0#usize s
+    if b
+    then
+      let flags ← Slice.index_usize message 32#usize
+      let i2 ← lift (flags &&& webauthn.FLAG_USER_PRESENT)
+      if i2 = 0#u8
+      then ok (core.result.Result.Err Error.UserNotVerified)
+      else
+        let i3 ← lift (flags &&& webauthn.FLAG_USER_VERIFIED)
+        if i3 = 0#u8
+        then ok (core.result.Result.Err Error.UserNotVerified)
+        else
+          let i4 := Slice.len message
+          let i5 ← i4 - 32#usize
+          let s1 ← lift (Array.to_slice client_data_hash)
+          let b1 ← webauthn.matches_at message i5 s1
+          if b1
+          then ok (core.result.Result.Ok ())
+          else ok (core.result.Result.Err Error.ClientDataHash)
+    else ok (core.result.Result.Err Error.WrongRelyingParty)
+
+/-- [vault_core::webauthn::GET_PREFIX]
+    Source: 'core/src/webauthn.rs', lines 109:0-109:81
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.GET_PREFIX : Array Std.U8 36#usize :=
+  Array.make 36#usize [
+    123#u8, 34#u8, 116#u8, 121#u8, 112#u8, 101#u8, 34#u8, 58#u8, 34#u8, 119#u8,
+    101#u8, 98#u8, 97#u8, 117#u8, 116#u8, 104#u8, 110#u8, 46#u8, 103#u8,
+    101#u8, 116#u8, 34#u8, 44#u8, 34#u8, 99#u8, 104#u8, 97#u8, 108#u8, 108#u8,
+    101#u8, 110#u8, 103#u8, 101#u8, 34#u8, 58#u8, 34#u8
+    ]
+
+/-- [vault_core::webauthn::ORIGIN_FIELD]
+    Source: 'core/src/webauthn.rs', lines 111:0-111:56
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.ORIGIN_FIELD : Array Std.U8 12#usize :=
+  Array.make 12#usize [
+    34#u8, 44#u8, 34#u8, 111#u8, 114#u8, 105#u8, 103#u8, 105#u8, 110#u8, 34#u8,
+    58#u8, 34#u8
+    ]
+
+/-- [vault_core::webauthn::CROSS_ORIGIN_FALSE]
+    Source: 'core/src/webauthn.rs', lines 113:0-113:68
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.CROSS_ORIGIN_FALSE : Array Std.U8 20#usize :=
+  Array.make 20#usize [
+    44#u8, 34#u8, 99#u8, 114#u8, 111#u8, 115#u8, 115#u8, 79#u8, 114#u8, 105#u8,
+    103#u8, 105#u8, 110#u8, 34#u8, 58#u8, 102#u8, 97#u8, 108#u8, 115#u8, 101#u8
+    ]
+
+/-- [vault_core::webauthn::CHALLENGE_AT]
+    Source: 'core/src/webauthn.rs', lines 115:0-115:35
+    Visibility: public -/
+@[global_simps, irreducible] def webauthn.CHALLENGE_AT : Std.Usize := 36#usize
+
+/-- [vault_core::webauthn::ORIGIN_AT]
+    Source: 'core/src/webauthn.rs', lines 116:0-116:52
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.ORIGIN_AT : Result Std.Usize := do
+  let i ← webauthn.CHALLENGE_AT + 43#usize
+  i + 12#usize
+
+/-- [vault_core::webauthn::TYPE_KEY]
+    Source: 'core/src/webauthn.rs', lines 121:0-121:43
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.TYPE_KEY : Array Std.U8 6#usize :=
+  Array.make 6#usize [ 34#u8, 116#u8, 121#u8, 112#u8, 101#u8, 34#u8 ]
+
+/-- [vault_core::webauthn::CHALLENGE_KEY]
+    Source: 'core/src/webauthn.rs', lines 122:0-122:54
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.CHALLENGE_KEY : Array Std.U8 11#usize :=
+  Array.make 11#usize [
+    34#u8, 99#u8, 104#u8, 97#u8, 108#u8, 108#u8, 101#u8, 110#u8, 103#u8,
+    101#u8, 34#u8
+    ]
+
+/-- [vault_core::webauthn::ORIGIN_KEY]
+    Source: 'core/src/webauthn.rs', lines 123:0-123:47
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.ORIGIN_KEY : Array Std.U8 8#usize :=
+  Array.make 8#usize [
+    34#u8, 111#u8, 114#u8, 105#u8, 103#u8, 105#u8, 110#u8, 34#u8
+    ]
+
+/-- [vault_core::webauthn::CROSS_ORIGIN_KEY]
+    Source: 'core/src/webauthn.rs', lines 124:0-124:59
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.CROSS_ORIGIN_KEY : Array Std.U8 13#usize :=
+  Array.make 13#usize [
+    34#u8, 99#u8, 114#u8, 111#u8, 115#u8, 115#u8, 79#u8, 114#u8, 105#u8,
+    103#u8, 105#u8, 110#u8, 34#u8
+    ]
+
+/-- [vault_core::webauthn::TOP_ORIGIN_KEY]
+    Source: 'core/src/webauthn.rs', lines 125:0-125:55
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.TOP_ORIGIN_KEY : Array Std.U8 11#usize :=
+  Array.make 11#usize [
+    34#u8, 116#u8, 111#u8, 112#u8, 79#u8, 114#u8, 105#u8, 103#u8, 105#u8,
+    110#u8, 34#u8
+    ]
+
+/-- [vault_core::webauthn::ESCAPE]
+    Source: 'core/src/webauthn.rs', lines 128:0-128:36
+    Visibility: public -/
+@[global_simps, irreducible]
+def webauthn.ESCAPE : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 92#u8, 117#u8 ]
+
+/-- [vault_core::webauthn::client_origin]: loop body 0:
+    Source: 'core/src/webauthn.rs', lines 138:4-140:5
+    Visibility: public -/
+@[rust_loop_body]
+def webauthn.client_origin_loop.body
+  (data : Slice Std.U8) («end» : Std.Usize) :
+  Result (ControlFlow Std.Usize Std.Usize)
+  := do
+  let i := Slice.len data
+  if «end» < i
+  then
+    let i1 ← Slice.index_usize data «end»
+    if i1 != 34#u8
+    then let end1 ← «end» + 1#usize
+         ok (cont end1)
+    else ok (done «end»)
+  else ok (done «end»)
+
+/-- [vault_core::webauthn::client_origin]: loop 0:
+    Source: 'core/src/webauthn.rs', lines 138:4-140:5
+    Visibility: public -/
+@[rust_loop]
+def webauthn.client_origin_loop
+  (data : Slice Std.U8) («end» : Std.Usize) : Result Std.Usize := do
+  loop
+    (fun end1 => webauthn.client_origin_loop.body data end1)
+    «end»
+
+/-- [vault_core::webauthn::client_origin]:
+    Source: 'core/src/webauthn.rs', lines 133:0-145:1
+    Visibility: public -/
+def webauthn.client_origin
+  (data : Slice Std.U8) :
+  Result (core.result.Result (Slice Std.U8) Error)
+  := do
+  let s ← lift (Array.to_slice webauthn.GET_PREFIX)
+  let b ← webauthn.matches_at data 0#usize s
+  if b
+  then
+    let i ← webauthn.CHALLENGE_AT + 43#usize
+    let s1 ← lift (Array.to_slice webauthn.ORIGIN_FIELD)
+    let b1 ← webauthn.matches_at data i s1
+    if b1
+    then
+      let «end» ← webauthn.ORIGIN_AT
+      let end1 ← webauthn.client_origin_loop data «end»
+      let i1 := Slice.len data
+      if end1 = i1
+      then ok (core.result.Result.Err Error.ClientDataRejected)
+      else
+        let s2 ←
+          core.slice.index.Slice.index
+            (core.slice.index.SliceIndexRangeUsizeSlice Std.U8) data
+            { start := «end», «end» := end1 }
+        ok (core.result.Result.Ok s2)
+    else ok (core.result.Result.Err Error.ClientDataRejected)
+  else ok (core.result.Result.Err Error.ClientDataRejected)
+
+/-- [vault_core::webauthn::tail_ok]:
+    Source: 'core/src/webauthn.rs', lines 150:0-162:1
+    Visibility: public -/
+def webauthn.tail_ok (rest : Slice Std.U8) : Result Bool := do
+  let i := Slice.len rest
+  if i < 2#usize
+  then
+    let i1 := Slice.len rest
+    if i1 = 1#usize
+    then let i2 ← Slice.index_usize rest 0#usize
+         ok (i2 = 125#u8)
+    else ok false
+  else
+    let i1 ← Slice.index_usize rest 0#usize
+    if i1 = 44#u8
+    then
+      let i2 := Slice.len rest
+      let i3 ← i2 - 1#usize
+      let i4 ← Slice.index_usize rest i3
+      if i4 = 125#u8
+      then
+        let s ← lift (Array.to_slice webauthn.TYPE_KEY)
+        let b ← webauthn.contains rest s
+        if b
+        then ok false
+        else
+          let s1 ← lift (Array.to_slice webauthn.CHALLENGE_KEY)
+          let b1 ← webauthn.contains rest s1
+          if b1
+          then ok false
+          else
+            let s2 ← lift (Array.to_slice webauthn.ORIGIN_KEY)
+            let b2 ← webauthn.contains rest s2
+            if b2
+            then ok false
+            else
+              let s3 ← lift (Array.to_slice webauthn.CROSS_ORIGIN_KEY)
+              let b3 ← webauthn.contains rest s3
+              if b3
+              then ok false
+              else
+                let s4 ← lift (Array.to_slice webauthn.TOP_ORIGIN_KEY)
+                let b4 ← webauthn.contains rest s4
+                if b4
+                then ok false
+                else
+                  let s5 ← lift (Array.to_slice webauthn.ESCAPE)
+                  let b5 ← webauthn.contains rest s5
+                  ok (¬ b5)
+      else ok false
+    else ok false
+
+/-- [vault_core::webauthn::b64_char]:
+    Source: 'core/src/webauthn.rs', lines 193:0-205:1
+    Visibility: public -/
+def webauthn.b64_char (v : Std.U8) : Result Std.U8 := do
+  if v < 26#u8
+  then 65#u8 + v
+  else
+    if v < 52#u8
+    then let i ← v - 26#u8
+         97#u8 + i
+    else
+      if v < 62#u8
+      then let i ← v - 52#u8
+           48#u8 + i
+      else if v = 62#u8
+           then ok 45#u8
+           else ok 95#u8
+
+/-- [vault_core::webauthn::base64url_32]: loop body 0:
+    Source: 'core/src/webauthn.rs', lines 213:4-222:5
+    Visibility: public -/
+@[rust_loop_body]
+def webauthn.base64url_32_loop.body
+  (bytes : Array Std.U8 32#usize) (out : Array Std.U8 43#usize) (i : Std.Usize)
+  :
+  Result (ControlFlow ((Array Std.U8 43#usize) × Std.Usize) (Array Std.U8
+    43#usize))
+  := do
+  if i < 10#usize
+  then
+    let i1 ← 3#usize * i
+    let a ← Array.index_usize bytes i1
+    let i2 ← i1 + 1#usize
+    let b ← Array.index_usize bytes i2
+    let i3 ← i1 + 2#usize
+    let c ← Array.index_usize bytes i3
+    let i4 ← a / 4#u8
+    let i5 ← webauthn.b64_char i4
+    let i6 ← 4#usize * i
+    let out1 ← Array.update out i6 i5
+    let i7 ← a % 4#u8
+    let i8 ← i7 * 16#u8
+    let i9 ← b / 16#u8
+    let i10 ← i8 + i9
+    let i11 ← webauthn.b64_char i10
+    let i12 ← i6 + 1#usize
+    let out2 ← Array.update out1 i12 i11
+    let i13 ← b % 16#u8
+    let i14 ← i13 * 4#u8
+    let i15 ← c / 64#u8
+    let i16 ← i14 + i15
+    let i17 ← webauthn.b64_char i16
+    let i18 ← i6 + 2#usize
+    let out3 ← Array.update out2 i18 i17
+    let i19 ← c % 64#u8
+    let i20 ← webauthn.b64_char i19
+    let i21 ← i6 + 3#usize
+    let a1 ← Array.update out3 i21 i20
+    let i22 ← i + 1#usize
+    ok (cont (a1, i22))
+  else ok (done out)
+
+/-- [vault_core::webauthn::base64url_32]: loop 0:
+    Source: 'core/src/webauthn.rs', lines 213:4-222:5
+    Visibility: public -/
+@[rust_loop]
+def webauthn.base64url_32_loop
+  (bytes : Array Std.U8 32#usize) (out : Array Std.U8 43#usize) (i : Std.Usize)
+  :
+  Result (Array Std.U8 43#usize)
+  := do
+  loop
+    (fun (out1, i1) => webauthn.base64url_32_loop.body bytes out1 i1)
+    (out, i)
+
+/-- [vault_core::webauthn::base64url_32]:
+    Source: 'core/src/webauthn.rs', lines 210:0-229:1
+    Visibility: public -/
+def webauthn.base64url_32
+  (bytes : Array Std.U8 32#usize) : Result (Array Std.U8 43#usize) := do
+  let out := Array.repeat 43#usize 0#u8
+  let out1 ← webauthn.base64url_32_loop bytes out 0#usize
+  let a ← Array.index_usize bytes 30#usize
+  let b ← Array.index_usize bytes 31#usize
+  let i ← a / 4#u8
+  let i1 ← webauthn.b64_char i
+  let out2 ← Array.update out1 40#usize i1
+  let i2 ← a % 4#u8
+  let i3 ← i2 * 16#u8
+  let i4 ← b / 16#u8
+  let i5 ← i3 + i4
+  let i6 ← webauthn.b64_char i5
+  let out3 ← Array.update out2 41#usize i6
+  let i7 ← b % 16#u8
+  let i8 ← i7 * 4#u8
+  let i9 ← webauthn.b64_char i8
+  Array.update out3 42#usize i9
+
+/-- [vault_core::webauthn::check_client_data]:
+    Source: 'core/src/webauthn.rs', lines 172:0-190:1
+    Visibility: public -/
+def webauthn.check_client_data
+  (client_data : Slice Std.U8) (challenge : Array Std.U8 32#usize)
+  (origin : Slice Std.U8) :
+  Result Bool
+  := do
+  let challenge_b64 ← webauthn.base64url_32 challenge
+  let s ← lift (Array.to_slice webauthn.GET_PREFIX)
+  let b ← webauthn.matches_at client_data 0#usize s
+  if b
+  then
+    let s1 ← lift (Array.to_slice challenge_b64)
+    let b1 ← webauthn.matches_at client_data webauthn.CHALLENGE_AT s1
+    if b1
+    then
+      let i ← webauthn.CHALLENGE_AT + 43#usize
+      let s2 ← lift (Array.to_slice webauthn.ORIGIN_FIELD)
+      let b2 ← webauthn.matches_at client_data i s2
+      if b2
+      then
+        let i1 ← webauthn.ORIGIN_AT
+        let b3 ← webauthn.matches_at client_data i1 origin
+        if b3
+        then
+          let i2 := Slice.len origin
+          let quote ← i1 + i2
+          let i3 := Slice.len client_data
+          if quote >= i3
+          then ok false
+          else
+            let i4 ← Slice.index_usize client_data quote
+            if i4 != 34#u8
+            then ok false
+            else
+              let i5 ← quote + 1#usize
+              let rest ←
+                core.slice.index.Slice.index
+                  (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+                  client_data { start := i5 }
+              let s3 ← lift (Array.to_slice webauthn.CROSS_ORIGIN_FALSE)
+              let b4 ← webauthn.matches_at rest 0#usize s3
+              if b4
+              then
+                let s4 ← lift (Array.to_slice webauthn.CROSS_ORIGIN_FALSE)
+                let i6 := Slice.len s4
+                let s5 ←
+                  core.slice.index.Slice.index
+                    (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+                    rest { start := i6 }
+                webauthn.tail_ok s5
+              else webauthn.tail_ok rest
+        else ok false
+      else ok false
+    else ok false
+  else ok false
 
 /-- [vault_core::withdraw::withdraw]:
     Source: 'core/src/withdraw.rs', lines 28:0-46:1

@@ -172,6 +172,10 @@ impl From<vault_core::Error> for VaultError {
             E::RefusedToken => VaultError::RefusedToken,
             E::NotSynced => VaultError::NotSynced,
             E::AccountInUse => VaultError::AccountInUse,
+            E::WrongRelyingParty => VaultError::WrongRelyingParty,
+            E::UserNotVerified => VaultError::UserNotVerified,
+            E::ClientDataHash => VaultError::ClientDataHash,
+            E::ClientDataRejected => VaultError::ClientDataRejected,
         }
     }
 }

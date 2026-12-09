@@ -58,14 +58,14 @@ names; details and untested items in [Status](docs/STATUS.md)):
 
 | Layer | Passed | Scope |
 |---|---|---|
-| Program: Rust host unit tests (`cargo test --release --locked`, program and `core/`) | 38 of 38 and 4 of 4, at `ec77c97` | WebAuthn, layout, rolling windows, positions, token checks |
-| Program: LiteSVM instruction suite + 10k-step stateful fuzzer (`npm test`) | 192 of 192, at `ec77c97` | All 16 instructions, with the fuzzer's default seed 388818 and 10,000 steps |
+| Program: Rust host unit tests (`cargo test --release --locked`, program and `core/`) | 39 of 39 and 6 of 6, working tree on top of `f511bf4` | WebAuthn, layout (including the `unsafe` account cast, also under Miri), rolling windows, positions, token checks |
+| Program: LiteSVM instruction suite + 10k-step stateful fuzzer (`npm test`) | 192 of 192, working tree on top of `f511bf4` | All 16 instructions, with the fuzzer's default seed 388818 and 10,000 steps |
 | Program: local validator (`npm run test:validator -- --preload`) | 5 of 5, at `a56b9a1` | 8-starter `wallet_open` (1,105 B, 42,148 CU), kit check + close, `sweep_in`, program lock |
 | Client (`packages/vault-client`) and Kit (`packages/kit`) unit tests | 25 and 147, at `a87fc0b` | Instruction builders, release/opening checks, ALT lifecycle, close, sweep, CLI terminal flows |
 | Pages: copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed, 53, 1, and 40 of 40, at `a56b9a1` | Virtual passkey + local validator across setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
 | One-command reviewer check (`node scripts/reviewer-demo.mjs`) | 8 passed, 5 links not checked, in 2.8 min warm, at `b09a5a4` | Verified rebuild against the recorded hashes, open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal on the rebuilt binary, live Lean certificate, Rust-to-Lean proofs, manifest offline |
 | Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 20 jobs, 22 public theorems, at `f742bf5` | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
-| Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 20 certified claims, 719 theorems, at `7dea2a0` | Plain-data rules and account-check decisions of all 16 instructions, whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour rolling window cap (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
+| Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 23 certified claims, 796 theorems, working tree on top of `f511bf4` | Passkey approval byte checks (precompile layout, clientDataJSON, base64url challenge, signed message header), plain-data rules and account-check decisions of all 16 instructions, whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour rolling window cap (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
 | Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, at `f742bf5` | Working-tree leak gate also passed |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,

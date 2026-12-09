@@ -18,7 +18,7 @@ proceeds. The vault account is 2,272 bytes. Earlier instructions (`create_vault`
 settings changes, recovery exits, moves between sleeves, helper `open` tag 21,
 `refund` tag 22, `confirm_creator` tag 24, and `reject_creator` tag 25) were
 removed; their tags and message kinds are listed in `src/lib.rs` and
-`src/message.rs` and are never reused.
+`core/src/message.rs` and are never reused.
 
 Pre-release. Not audited. Local networks only: nothing here has run on a
 public network. Read [REVIEW_GUIDE.md](REVIEW_GUIDE.md) for what it promises
@@ -37,9 +37,10 @@ and how to attack it.
   that need only plain data (positions, the payout checks, the rolling
   window, the sleeve index check, and the rules of `withdraw`,
   `cancel_proposal`, `approve`, `lock_down`, `exit`, `close_to_source`,
-  `sweep`, `sweep_sol`, `sweep_stray` and `sweep_in`, and the account
+  `sweep`, `sweep_sol`, `sweep_stray` and `sweep_in`, the account
   checks in `account.rs`: flags, owners, derived addresses, token accounts
-  and mints), with no
+  and mints, and the byte checks of every passkey approval in
+  `webauthn.rs` and the signed message's header in `message.rs`), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
   (`../../formal-extracted/`). 1,666 non-blank/non-comment lines without its
   tests at `bf29c20` (counted as in
@@ -78,7 +79,8 @@ fee-recipient addresses.
    ```
 
    `test/build.sh` runs `cargo-build-sbf -- --locked` and writes
-   `target/deploy/vault.so` (89,840 bytes at `bf29c20`).
+   `target/deploy/vault.so` (92,088 bytes with the passkey checks in
+   `core/`; 89,840 bytes at `bf29c20`).
 
 3. Host unit tests:
 
@@ -91,6 +93,20 @@ fee-recipient addresses.
    ```bash
    VAULT_LONG_TESTS=1 cargo test --release --locked
    ```
+
+   The one `unsafe` block (`vault_from_bytes_mut` in `src/state.rs`) under
+   Miri, with the nightly Charon pins (`rustup toolchain install
+   nightly-2026-11-25 --component miri`):
+
+   ```bash
+   cargo +nightly-2026-11-25 miri test --locked -p vault -- layout_tests position_tests::a_full_sleeve
+   MIRIFLAGS=-Zmiri-tree-borrows cargo +nightly-2026-11-25 miri test --locked -p vault -- layout_tests position_tests::a_full_sleeve
+   ```
+
+   `layout_tests::vault_cast_reads_and_writes_the_account_bytes` casts at
+   eight alignments and refuses four wrong lengths. The randomized tests
+   (`webauthn_fuzz`, the property tests, `client_data_*`) are too slow under
+   Miri and are left out; the other 29 host tests also pass under it.
 
 4. Instruction-level tests in LiteSVM (real secp256r1 precompile, real
    SPL Token, Token-2022, and associated-token-account programs; includes the

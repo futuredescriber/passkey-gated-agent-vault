@@ -60,7 +60,7 @@ Stated separately:
 
 Bad prices, worthless tokens, and unavailable services can still cause loss or block an exit.
 
-Lean 4.36.0 certifies **22 public theorems** in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path. The model is a hand transcription of Rust. The plain-data rules of all 16 instructions are extracted from the Rust with Charon and Aeneas and proven against it ([`formal-extracted`](../formal-extracted/README.md)); the wrappers around those rules, the syscalls, the passkey check and the cast from account bytes are assumed there, and binary verification is separate work. [Proofs and assumptions](../formal/README.md)
+Lean 4.36.0 certifies **22 public theorems** in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path. The model is a hand transcription of Rust. The plain-data rules of all 16 instructions, the account-check decisions, and the WebAuthn/secp256r1/challenge byte checks are extracted from the Rust with Charon and Aeneas and proven in [`formal-extracted`](../formal-extracted/README.md); the wrappers around those rules, the syscalls (including instructions-sysvar reads, SHA-256, and the secp256r1 precompile), and the cast from account bytes are assumed there, and binary verification is separate work. [Proofs and assumptions](../formal/README.md)
 
 ## Release bundle and verifier
 

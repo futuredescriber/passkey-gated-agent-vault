@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 71:0-112:1
+    Source: 'core/src/lib.rs', lines 76:0-121:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -65,9 +65,13 @@ inductive Error where
 | RefusedToken : Error
 | NotSynced : Error
 | AccountInUse : Error
+| WrongRelyingParty : Error
+| UserNotVerified : Error
+| ClientDataHash : Error
+| ClientDataRejected : Error
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 45:0-45:30
+    Source: 'core/src/lib.rs', lines 50:0-50:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
@@ -83,7 +87,7 @@ structure state.SwapState where
   output_before : LeU64
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 58:0-58:30
+    Source: 'core/src/lib.rs', lines 63:0-63:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize

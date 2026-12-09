@@ -18,4 +18,6 @@ import Proofs.Account
 import Proofs.Accounts
 import Proofs.Ledger
 import Proofs.Simulation
+import Proofs.WebAuthn
+import Proofs.Message
 import Proofs.Blueprint
