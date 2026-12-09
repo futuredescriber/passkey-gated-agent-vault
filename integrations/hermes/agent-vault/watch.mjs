@@ -14,9 +14,9 @@ import * as V from './verifier/packages/vault-client/src/index.js';
 
 const POLL_MS = 2000;
 // Until the chain clock has been read once, the local clock is trusted to within this much.
+// The local deadline is approve-by plus this margin: by local time until a good read, then by the chain's clock as
+// that read saw it. The margin also covers a read failing right at the deadline and a chain clock running slower than wall time.
 const MARGIN_MS = 60_000;
-// After a good read the deadline is the chain's approve-by time plus this, so a read that fails right at the deadline does not end it early.
-const MARGIN_MS_AFTER_READ = 10_000;
 const STATES = ['none', 'pending', 'approved'];
 
 const expired = (seq) => ({ code: 4, message: `Proposal ${seq} expired before the owner approved it. Propose again if the trade is still wanted.` });
@@ -46,11 +46,14 @@ export async function watchApproval({ file, connect, sleep, now = () => Date.now
   const { rpc, programId, vault, seq, approveBy } = watch;
   const read = connect(rpc);
   let localDeadline = approveBy * 1000 + MARGIN_MS;
+  let anchored = false; // has a good read set the deadline; later reads may only bring it closer, so a stalled chain clock cannot hold it off
   let seen = false; // has any read shown this proposal
   for (;;) {
     try {
       const { v, now: chainNow } = await read(vault, programId);
-      localDeadline = now() + Math.max(0, approveBy - chainNow) * 1000 + MARGIN_MS_AFTER_READ;
+      const fromRead = now() + Math.max(0, approveBy - chainNow) * 1000 + MARGIN_MS;
+      localDeadline = anchored ? Math.min(localDeadline, fromRead) : fromRead;
+      anchored = true;
       const p = v?.proposal;
       if (p && BigInt(p.seq) > BigInt(seq)) return { code: 3, message: `Proposal ${seq} was replaced by a newer proposal (${p.seq}); it can no longer be approved. Do not propose again unless the owner asks.` };
       if (p && BigInt(p.seq) === BigInt(seq)) {

@@ -255,7 +255,9 @@ anything. It prints one line and exits:
 
 Read errors are retried. A missing vault or an older proposal number is treated
 as a node that has not caught up, not as a replacement: the watcher keeps
-polling until the deadline. The RPC URL stays in the watch file, never in the
+polling until the deadline. The first good read sets the deadline by the
+chain's clock, and later reads can only bring it closer, so a stalled chain
+clock cannot keep the watcher running. The RPC URL stays in the watch file, never in the
 command or the printed line. If no watcher is running (no data folder, or it
 was not started), the owner can say "approved" in the chat instead.
 

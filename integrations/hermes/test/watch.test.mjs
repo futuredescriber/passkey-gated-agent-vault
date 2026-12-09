@@ -96,8 +96,23 @@ test('the local deadline follows the first chain clock read, with a margin', asy
   const r = await watchApproval({ file, connect: connectWith(async () => { if (reads++) throw new Error('down'); return { v: vault(1), now: 990 }; }), ...c });
   assert.equal(r.code, 4);
   assert.match(r.message, /expired/);
-  assert.ok(c.now() >= 20_000 - 2000 && c.now() <= 20_000 + 2000, `ended at ${c.now()}`);
+  assert.ok(c.now() >= 70_000 - 2000 && c.now() <= 70_000 + 2000, `ended at ${c.now()}`);
 });
+
+// A sleep that fails the test instead of hanging it if the watcher never ends.
+function capped(c, max = 10_000) {
+  let n = 0;
+  return { now: c.now, sleep: async (ms) => { if (++n > max) throw new Error('the watcher did not end'); await c.sleep(ms); } };
+}
+
+for (const [label, v] of [['a pending proposal', vault(1)], ['a missing vault', null], ['an older seq', vault(1, 6n)]]) {
+  test(`a stalled chain clock still ends the watcher with 4 (${label})`, async () => {
+    const c = clocked(0); // every read succeeds, and the chain clock never moves
+    const r = await watchApproval({ file, connect: connectWith(async () => ({ v, now: 990 })), ...capped(c) });
+    assert.equal(r.code, 4);
+    assert.ok(c.now() >= 70_000 && c.now() <= 70_000 + 2000, `ended at ${c.now()}`);
+  });
+}
 
 test('a stale read with an older seq does not end the watcher', async () => {
   const r = await run([vault(1, 6n), vault(2, 6n), vault(1), vault(2)]);
