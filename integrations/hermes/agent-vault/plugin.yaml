@@ -46,6 +46,6 @@ config_schema:
     description: For local testing only. Accepted only when the pinned release is a local-validator bundle.
   refund_topup_lamports:
     type: int
-    default: 5000000
+    default: 2000000
     label: Refund-key top-up (lamports)
-    description: How much the agent sends to a new vault's refund key to pay approval fees (default 5,000,000 = 0.005 SOL). Sent once when a found vault matches an invitation, and again when the refund key runs low (under its rent-exempt minimum plus 30,000 lamports, at most once a day). Must be at least that sum (about 920,880 lamports).
+    description: How much the agent sends to a new vault's refund key to pay approval fees (default 2,000,000 = 0.002 SOL). Sent once when a found vault matches an invitation, and again when the refund key runs low (under its rent-exempt minimum plus 30,000 lamports, at most once a day). Must be at least that sum (about 920,880 lamports).

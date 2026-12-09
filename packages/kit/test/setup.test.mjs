@@ -259,7 +259,7 @@ test('before a deposit: refused when the fixed costs leave nothing at X, to the 
   const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
   await assert.rejects(fee(6_140_000n), waitFirst(/nothing/));
   const { fake, check } = ready();
-  fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 5_000_001 : 1);
+  fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 10_000_001 : 1);
   await assert.rejects(check(), waitFirst(/agent/));
   for (const bad of [null, 0.5, '1', 2 ** 53]) {
     const r = ready();

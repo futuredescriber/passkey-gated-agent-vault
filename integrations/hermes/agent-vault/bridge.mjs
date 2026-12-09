@@ -35,7 +35,7 @@ const LAMPORTS_PER_SOL = 1_000_000_000n;
 const HISTORY_PAGE = 50; // signatures of the agent's address that `find` reads per request
 const SEEN_KEPT = 500; // processed signatures remembered in seen.json
 const LATER_KEPT = 100; // signatures to read again, in later.json
-const DEFAULT_TOPUP = 5_000_000n;
+const DEFAULT_TOPUP = 2_000_000n;
 // `propose` refills the refund key when it holds less than its rent-exempt
 // minimum (for 0 bytes) plus this: the page stops paying from it below rent
 // plus one fee, so this leaves a few approvals' worth of spendable lamports.

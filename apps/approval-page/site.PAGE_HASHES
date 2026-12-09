@@ -12,6 +12,6 @@ ab788297 ff073017 d44a76b3 c983cb27 b58fb2bf 5aadf6cc 53ce8054 991b04b3  index.h
 325f6bd1 0127216f 3d13093d 4d424e88 3e450b81 dcdb11a8 838d4bc4 a91e53dd  vault-client/bytes.js
 b83e3150 acbe87c0 60757b8e 678a6a48 0cb2c719 c57c0f31 07ee3be4 18f159fd  vault-client/index.js
 e6c450bb 8e1ef2c2 aeb4e369 23336da9 c94ab68a 4e9a729c 8e51c366 a069154a  vault-client/instructions.js
-680f9121 086d3170 b1c47600 faa0a29b 600a081d 67da9476 622d33a3 b1951bb8  vault-client/layout.js
+73ed6106 ec152390 69259145 0caf1248 94d4641e 5795d788 1ad6ab8e d0c6531a  vault-client/layout.js
 f31534ee 090e8ba5 cc1d3cb4 61c24ea4 1d2a3399 79308828 7313f045 37cc56d9  vault-client/message.js
 949a1857 0f884ed9 26f5ab28 00bf761c ff8b109f 88766ea0 1ab8fd95 4548e7fe  vault-client/webauthn.js

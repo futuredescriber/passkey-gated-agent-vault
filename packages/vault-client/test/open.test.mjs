@@ -32,7 +32,7 @@ test('a setup is config | agent fee (7 bytes) | opening mode (29) | salt with no
   const s = I.encodeSetup(p);
   const decoded = I.decodeConfig(I.decodeSetup(s).config);
   assert.deepEqual([decoded.destinations, decoded.recovery, decoded.singleDestinationOk], [[], REFUND_KEY, true]);
-  const fee = V.u64(5_000_000n);
+  const fee = V.u64(10_000_000n);
   fee[7] = V.TAG.walletOpen;
   assert.deepEqual(s, V.concat(p.config, fee, p.salt));
   assert.deepEqual(I.decodeSetup(s), { ...p, openingMode: 'wallet' });
@@ -242,7 +242,7 @@ test('the constants, tags, message kinds and errors match the program\'s source'
   assert.equal(V.HELPER_REFUND_CAP, undefined);
   assert.equal(V.CYCLES_CONTRIBUTION, undefined);
   // Not in the program (the kit's default, and a small deposit for the program's tests).
-  assert.equal(V.DEFAULT_AGENT_FEE, 5_000_000n);
+  assert.equal(V.DEFAULT_AGENT_FEE, 10_000_000n);
   assert.equal(V.MIN_HELLO, 1_000_000n);
 
   const tags = { sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29 };

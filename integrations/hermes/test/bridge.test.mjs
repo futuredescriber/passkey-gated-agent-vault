@@ -240,7 +240,7 @@ test('close-table: an absent table is already closed; settings for another agent
 // ---------------------------------------------------------------- the vault finder
 
 const NOW = () => Math.floor(Date.now() / 1000);
-const TOPUP = 5_000_000n;
+const TOPUP = 2_000_000n;
 const FEE = 5_000n;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -369,7 +369,7 @@ test('find: ignores openings that name this agent but did not come from its own 
     phoneSetup(issue(dir, { mints: [MEME] }), { mints: [MINT2] }), // other mints
     phoneSetup(issue(dir, { mode: 'fixed' }), { mode: 'expandable' }), // other mode
     phoneSetup(issue(dir), { perTradeCap: DEFAULTS.perTradeCap + 1n }), // a cap above the default
-    phoneSetup(issue(dir), { agentFee: DEFAULTS.agentFee + 1n }), // an agent fee above the default
+    phoneSetup(issue(dir), { agentFee: DEFAULTS.agentFee - 1n }), // a different agent fee (the default is the program's cap)
     phoneSetup(issue(dir, { used: true })), // used
   ];
   const chain = finder(strangers);
@@ -528,6 +528,16 @@ test('vault tools also look for a found vault while an invitation is open, at mo
   assert.equal(chain.pages, 0);
 });
 
+test('default top-up is 0.002 SOL and above the refill floor', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { result, error } = await find(chain, dir);
+  assert.ok(result, error);
+  assert.deepEqual(chain.transfers, [{ from: agent.address, to: mine.refundKey, lamports: 2000000n }]);
+  assert.ok(2_000_000n > 920_880n);
+});
+
 test('find: does not top up twice, and skips the signatures it has seen', async () => {
   const dir = dataDir();
   const mine = phoneSetup(issue(dir));
@@ -603,7 +613,7 @@ test('propose: refills the refund key only when it is low and at most once a day
     return [r.result.refundTopUp, chain.transfers.length - before];
   };
   const RENT = 890_880n; // the simulated network's rent-exempt minimum for 0 bytes
-  assert.deepEqual(await propose(RENT + 29_999n, 25), [{ sent: true, lamports: '5000000' }, 1]);
+  assert.deepEqual(await propose(RENT + 29_999n, 25), [{ sent: true, lamports: '2000000' }, 1]);
   assert.equal(chain.transfers.at(-1).to, mine.refundKey);
   assert.ok(NOW() - readJson(file).lastTopUpAt < 60);
   assert.deepEqual(await propose(RENT + 30_000n, 25), [{ sent: false, lamports: '0' }, 0]);

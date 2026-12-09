@@ -118,7 +118,7 @@ class Registration(unittest.TestCase):
         text = (PLUGIN / "plugin.yaml").read_text()
         self.assertRegex(text, r"provides_tools:\n(?:  - \w+\n)*  - agent_vault_invite\n")
         self.assertTrue(tools.TOOLS["agent_vault_invite"][1], "it needs the agent key")
-        self.assertRegex(text, r"refund_topup_lamports:\n    type: int\n    default: 5000000")
+        self.assertRegex(text, r"refund_topup_lamports:\n    type: int\n    default: 2000000")
 
     def test_the_key_is_declared_as_a_secret(self):
         text = (PLUGIN / "plugin.yaml").read_text()

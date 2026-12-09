@@ -26,7 +26,7 @@ export const X = 60_000_000n;
 export const MIN_AGENT_FEE = 1_000_000n;
 export const AGENT_FEE_CAP = 10_000_000n;
 // Not in the program: the default agent fee, and a small deposit for the program's tests.
-export const DEFAULT_AGENT_FEE = 5_000_000n;
+export const DEFAULT_AGENT_FEE = 10_000_000n;
 /**
  * Test-only: the plain-SOL top-up size that `programs/vault/test` sends to an
  * opened vault's deposit address before `sweep_in`. The program enforces no
