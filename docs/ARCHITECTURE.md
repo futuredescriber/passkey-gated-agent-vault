@@ -37,7 +37,11 @@ tests can close a vault with the source wallet, and mobile wallet handoff
 `sign-opening` command connects desktop Wallet Standard browser extensions
 (Phantom, Solflare, Backpack) on localhost after `check-opening` verifies the
 exact message. The Hermes plugin proposes trades and carries out approved ones,
-but only along a route it is given. The sections below say where this matters.
+but only along a route it is given. After it proposes a trade, it also returns
+a watch command and writes a small watch file in its data folder; the agent
+runs that command in the background, and it ends when the owner's approval is
+on chain (or the proposal is replaced or past its approve-by time), so the agent
+can carry the trade out without polling. The sections below say where this matters.
 
 ---
 

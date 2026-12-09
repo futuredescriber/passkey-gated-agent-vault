@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-08. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-09. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -13,6 +13,36 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 `main`, direct wallet opening (`wallet_open`, tag 29) is
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
+
+## Approval watcher for the Hermes plugin (`approval-watch`)
+
+Recorded 2026-12-09 on the `approval-watch` branch, macOS host. Commits
+`e6b915a` (the watcher, `watch.mjs`, and a `watch` result from
+`agent_vault_propose_trade`), `3bc1f9d` (the watcher always ends; a proposal
+whose watch file fails to write is kept), and the commit that adds the
+end-to-end check and this entry. Nothing in `programs/` or `formal*` changed.
+
+- **The watcher** reads the vault and the chain clock every 2 seconds and exits
+  0 when the proposal is approved, 3 when it is replaced, cleared or the vault
+  is missing, 4 past the approve-by time (plus 60 seconds), and 2 on a bad
+  file or URL. The RPC URL stays in a mode 0600 watch file, never in the command.
+- **End to end:** the test starts the watch command after the proposal, checks
+  it still runs before the approval, checks it exits 0 with `APPROVED` after the
+  owner's approval, and, after the trade is carried out, that the same command
+  exits 3.
+
+| Check | Command | Result |
+|---|---|---|
+| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `3bc1f9d`) | **51 passed**, 0 failed |
+| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `3bc1f9d`) | **32 OK** |
+| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` (at `3bc1f9d`) | **Passed** |
+| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at the commit that adds this entry) | **2 passed**, 0 failed |
+| Leak gate | `scripts/leak-gate.sh` (at `3bc1f9d` and on the commit that adds this entry) | Working tree **Passed** |
+
+Not tested: the watcher started by Hermes's own terminal tool (background run
+with a notification) in a live Hermes session. The end-to-end test starts it
+with `sh -c` instead. The watcher has no cap on consecutive read errors; it
+ends only on one of the exit conditions above.
 
 ## Plugin makes its own key, names its agent, and a higher default fee (`launch-demo`)
 
