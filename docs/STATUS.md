@@ -16,25 +16,37 @@ keys.
 
 ## Plugin makes its own key, names its agent, and a higher default fee (`launch-demo`)
 
-Five changes, in five commits, on top of `dad3067`. Nothing in `programs/` or
-`formal*` changed.
+The changes below, in eight commits on top of `dad3067` (`074b240`,
+`4f947f9`, `21db593`, `c2b4413`, `a0ad0ad`, `4e1bebf`, `1131206`, `33f844d`),
+plus the commit that records the `33f844d` checks here. Nothing in `programs/`
+or `formal*` changed.
 
-- **Default agent fee 0.01 SOL, refund-key top-up 0.002 SOL** (`074b240`). The
-  fee is the program's cap (`AGENT_FEE_CAP`); the program is unchanged.
+- **Default agent fee 0.01 SOL, refund-key top-up 0.002 SOL** (`074b240`, and
+  `4f947f9` for the Hermes end-to-end test's expected balance). The fee is the
+  program's cap (`AGENT_FEE_CAP`); the program is unchanged.
 - **The plugin makes its own agent key** (`21db593`). Install no longer asks
   for a pasted key. On first use the plugin makes one (a bridge `new_key`
   command), saves it through Hermes's `save_env_value_secure` under a lock file
   in its data folder, and never returns, prints or stores it elsewhere. A
   Hermes without that function gets a plain "set `AGENT_VAULT_AGENT_KEY`
   yourself" message. Install asks the user to start a new session.
+- **The key check fails closed** (`33f844d`). Under the lock, a failed re-read
+  of Hermes's settings fails the tool instead of making a key. After a save the
+  plugin writes `agent-key.json` (the public address only) in its data folder;
+  when that record exists but the session cannot see the key, the tool fails
+  and asks for a new session, so a second key never replaces the first. A
+  failed save gives a fixed message. The Windows lock fallback retries only on
+  lock contention.
 - **An optional agent name in the links** (`c2b4413`). `agent_vault_invite` takes
   `agent_name`; the setup link, and later the approval link, end with `&name=`.
+  An empty or blank `agent_name` counts as none (`33f844d`).
   `checkAgentName` (1-24 letters, marks, digits, space and `.-_'`; no double
   space) is in `packages/vault-client` and its copies.
 - **The setup page shows the name** (`a0ad0ad`, `4e1bebf`) and **the approval page
-  shows it** (the commit that adds this section). The name is a label from the
-  link: it is never signed or trusted, is shown only as text, and sits next to
-  the key under Details ("name from the link, not checked"). A link whose name
+  shows it** (`1131206`). The name is a label from the link: it is never
+  signed or trusted, is shown only as text, replaces "your agent" in the
+  owner's sentences, and sits next to the key under Details ("name from the
+  link, not checked"). A link whose name
   holds markup, control or bidi characters, or is too long, is refused. A link
   without a name reads exactly as before.
 
@@ -42,18 +54,18 @@ Recorded 2026-12-09 on the `launch-demo` branch, macOS host.
 
 | Check | Command | Result |
 |---|---|---|
-| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `c2b4413`) | **34 passed**, 0 failed |
-| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `c2b4413`) | **26 OK** |
-| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` | **Passed** |
+| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `33f844d`) | **34 passed**, 0 failed |
+| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `33f844d`) | **31 OK** |
+| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` (at `33f844d`) | **Passed** (30 files) |
 | `packages/vault-client` | `npm test` (at `c2b4413`) | **26 passed**, 1 failed (see below) |
-| `packages/kit` | `npm test` (at `074b240`) | **168 passed**, 4 failed (see below) |
-| Approval page unit tests | `npm test` in `apps/approval-page` (at the Task 5 commit) | **90 passed**, 0 failed |
-| Page files and hashes | `node scripts/page.mjs hashes`, then `check` | **Passed** |
-| Approval page end-to-end | `test/e2e/run.sh` in `apps/approval-page` (at the Task 5 commit) | **75 passed**, 0 failed (the approval-page `run.sh`, which includes the new named-link case) |
-| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at `21db593`) | **2 passed**, 0 failed, with a preset key |
+| `packages/kit` | `npm test` (at `33f844d`; `packages/` is unchanged since `c2b4413`) | **168 passed**, 4 failed (see below) |
+| Approval page unit tests | `npm test` in `apps/approval-page` (at `1131206`) | **90 passed**, 0 failed |
+| Page files and hashes | `node scripts/page.mjs hashes`, then `check` (at `1131206`); `check` again at `33f844d` | **Passed** |
+| Approval page end-to-end | `test/e2e/run.sh` in `apps/approval-page` (at `1131206`) | **75 passed**, 0 failed (the approval-page `run.sh`, which includes the new named-link case) |
+| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at `21db593`, again at `33f844d`) | **2 passed**, 0 failed, with a preset key, both times |
 | LiteSVM | `cd programs/vault/test && npm test` (at `074b240`) | **192 passed**, 0 failed |
 | Plugin validation | `hermes plugins validate integrations/hermes/agent-vault` (at `21db593`) | **Validation passed** |
-| Leak gate | `scripts/leak-gate.sh` (with the private pattern file) | Working tree **Passed**. `--history` still reports older blobs this work did not touch. |
+| Leak gate | `scripts/leak-gate.sh` (with the private pattern file), at `33f844d` and on the commit that adds this row | Working tree **Passed**. `--history` over the branch's own commits (`launch-demo --not --remotes`) **Passed**; the full `--history` still reports older blobs this work did not touch. |
 
 Known failures that are not from this work (the same on the base `dad3067`):
 one `packages/vault-client` test, "constants match the program's source" (a
@@ -62,16 +74,24 @@ certificate tests.
 
 Tests added: the key made once (also with four calls at once), never in a
 result, error or data file, and a clear error without Hermes's secure save;
+no second key when a later call (in this worker or another) cannot see the
+saved one; no key when the re-read fails; the record holding only the public
+address; a fixed message for a failed save; the Windows lock retrying only on
+contention (with a stand-in `msvcrt`); an empty or blank `agent_name` giving
+no name, and the schema's `maxLength`;
 the name in the invite, the setup link and the approval link; refusals of a
-name with markup, control or bidi characters, 200 characters, or an empty
-name, on both pages; an old link without a name unchanged on both pages;
+name with markup, control or bidi characters, or 200 characters, or an empty
+`name` in a link, on both pages; an old link without a name unchanged on both pages;
 the done sentence and the Details row on the approval page.
 
 Not run: a real phone with a named link; a Hermes gateway session calling the
 tools with the real `save_env_value_secure` (the tests use stand-in modules);
-the Windows lock fallback; the Lean, Rust host, extraction and Miri checks and
+the Windows lock fallback on Windows (only a stand-in `msvcrt` on macOS); a
+real Hermes worker with a frozen config (the record path is tested with fake
+secret routes); the Lean, Rust host, extraction and Miri checks and
 `scripts/check-extracted.sh` (nothing in `programs/` or `formal*` changed); the
-LiteSVM suite after the Task 2 to 5 commits; the extension, canister and phone
+LiteSVM suite after `074b240`; the `packages/vault-client` tests and the
+approval page tests after the commits named above; the extension, canister and phone
 test folders other than the end-to-end run above.
 
 ## Passkey checks in `core/`, extracted and proved (`main`)
