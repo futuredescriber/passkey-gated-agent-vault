@@ -392,7 +392,7 @@ async function propose(ctx) {
   let watchMissing = 'The plugin has no data folder, so no watch file was written. Ask the owner to say when they have approved';
   if (hasData) {
     try {
-      watch = writeWatch(config.data_dir, { rpc: url, programId: s.programId, vault: s.vault, seq: proposal.seq, approveBy: now + terms.seconds });
+      watch = writeWatch(config.data_dir, { rpc: url, programId: s.programId, vault: s.vault, seq: proposal.seq, approveBy: proposal.approveBy ?? now + terms.seconds }); // the on-chain value; the sum is only for a vault that does not show the proposal pending
     } catch {
       watchMissing = 'The watch file could not be written, so no watcher was made. Ask the owner to say when they have approved';
     }

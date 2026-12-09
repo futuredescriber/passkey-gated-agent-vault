@@ -194,8 +194,9 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   assert.ok(proposed.result.watch, `no watch command: ${proposed.result.watchMissing}`);
   const watcher = spawn('sh', ['-c', proposed.result.watch.command], { stdio: ['ignore', 'pipe', 'pipe'] });
   let watchOut = '';
+  let watchErr = ''; // kept apart: only stdout is the line the agent acts on
   watcher.stdout.on('data', (d) => { watchOut += d; });
-  watcher.stderr.on('data', (d) => { watchOut += `[stderr] ${d}`; });
+  watcher.stderr.on('data', (d) => { watchErr += d; });
   const watchExit = new Promise((resolve) => watcher.on('close', (code) => resolve(code)));
   t.after(() => watcher.kill());
   const waitUnattended = tool('agent_vault_trade_status', { ...trade, wait_seconds: 60 }, { unattended: true });
@@ -209,7 +210,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   assert.deepEqual([foreign.ok, /only the agent key can sign/.test(foreign.error)], [false, true]);
 
   await sleep(3_000);
-  assert.equal(watcher.exitCode, null, `the watcher ended before the approval: ${watchOut}`);
+  assert.equal(watcher.exitCode, null, `the watcher ended before the approval: ${watchOut} ${watchErr}`);
   const v = env.vault(vault);
   const approveBy = env.now() + 300;
   const approval = V.actionChallenge({ programId: PROGRAM, vaultAddress: vault, vault: v, kind: V.MESSAGE.approve, expiresAt: approveBy,
@@ -218,8 +219,8 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   await env.ok([signed.precompile, I.approve({ programId: PROGRAM, vault, approval: { signer: 0, expiresAt: approveBy, clientDataJSON: signed.clientDataJSON } })]);
   await until('the approval to finalize', () => tool('agent_vault_trade_status', trade).result.proposal.state === 'approved');
   const code = await Promise.race([watchExit, sleep(30_000).then(() => 'timeout')]);
-  assert.equal(code, 0, `watcher: ${watchOut}`);
-  assert.ok(watchOut.startsWith('APPROVED'), watchOut);
+  assert.equal(code, 0, `watcher: ${watchOut} ${watchErr}`);
+  assert.ok(watchOut.startsWith('APPROVED'), `${watchOut} ${watchErr}`);
   const wsolBefore = env.balance(V.associatedTokenAddress(sleeveOf(vault), V.WSOL_MINT));
   const executed = tool('agent_vault_execute_trade', { ...trade, route });
   assert.equal(executed.ok, true, executed.error);
