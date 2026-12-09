@@ -129,6 +129,10 @@ TOOLS = {
                     "description": "Mint addresses the vault may trade first (not wrapped SOL, no duplicates, at most 8).",
                 },
                 "token_list": {"type": "string", "enum": ["fixed", "expandable"], "description": "fixed: only the starter mints; expandable: the owner may add tokens later."},
+                "agent_name": {
+                    "type": "string",
+                    "description": "Your own name, as the owner knows you. Shown on the owner's pages as a label from the link, not checked.",
+                },
             },
             ["amount_sol", "starter_mints", "token_list"],
         ),

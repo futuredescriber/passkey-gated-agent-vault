@@ -212,6 +212,12 @@ function starterMints(value, mode) {
   return mints;
 }
 
+/** The agent's own name for the links, checked as the pages check it; undefined when none was given. A label only. */
+function agentNameOf(value) {
+  if (value === undefined || value === null) return undefined;
+  try { return V.checkAgentName(value); } catch (e) { fail(plain(e.message)); }
+}
+
 /**
  * Checks the pinned release as `prepare` does, then makes the owner's one
  * setup link and records the invitation. The invitation's 32-byte id becomes
@@ -226,6 +232,7 @@ async function invite({ args, config, releaseDir, env }) {
   if (args.token_list !== 'fixed' && args.token_list !== 'expandable') fail('token_list must be fixed or expandable');
   const mode = args.token_list;
   const mints = starterMints(args.starter_mints, mode);
+  const agentName = agentNameOf(args.agent_name);
   if (typeof manifest.origin !== 'string') fail('The pinned manifest has no page origin');
   dataDirOf(config);
   const { url, rpc } = rpcOf(config);
@@ -239,9 +246,9 @@ async function invite({ args, config, releaseDir, env }) {
   const expiresAt = issuedAt + INVITATION_SECONDS;
   const dir = path.join(config.data_dir, 'invitations');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false })}\n`, { flag: 'wx' });
+  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false, ...(agentName && { agentName }) })}\n`, { flag: 'wx' });
   return {
-    link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode }),
+    link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode, ...(agentName && { name: agentName }) }),
     invitation: { id, expiresAt },
     pageAddress: manifest.origin,
     followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' },
@@ -368,13 +375,19 @@ async function propose(ctx) {
   const v = await readVault(rpc, s);
   const proposal = describeProposal(v, now);
   const params = { do: 'approve', vault: s.vault, seq: proposal.seq };
+  // The name the owner's invitation carried, from the vault's record (a label; re-checked, never trusted).
+  let name;
+  try {
+    const recorded = readJson(path.join(config.data_dir, 'vaults', `${s.vault}.json`), null)?.agentName;
+    name = recorded === undefined ? undefined : V.checkAgentName(recorded);
+  } catch { name = undefined; }
   return {
     signature,
     proposal,
     refundTopUp,
     pageAddress: release.manifest.origin,
     // The page needs an RPC in its link. Only a page RPC set for this purpose is ever put there.
-    approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq }) : null,
+    approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq, ...(name && { name }) }) : null,
     approveLinkMissing: config.page_rpc ? null : `No page_rpc is set, so no link was made. The owner opens ${release.manifest.origin}/ with ${new URLSearchParams(params)} and an RPC of their choice`,
   };
 }
@@ -549,7 +562,7 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   const settings = settingsCode(s);
   // The vault's record first: a run stopped between the two writes finds it again next time.
   const record = path.join(dir, 'vaults', `${s.vault}.json`);
-  if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null });
+  if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null, ...(invitation.agentName && { agentName: invitation.agentName }) });
   writeJson(file, { ...invitation, used: true, vault: s.vault });
   return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator };
 }

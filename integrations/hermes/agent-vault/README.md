@@ -104,17 +104,22 @@ key's public address, in its result.
 - **`agent_vault_info`**: the agent's public key, the pinned release (fingerprint,
   program, network, page origin), the page where the owner makes a passkey
   (`/setup/#do=enrol`), and the kit `setup` command for the owner. No network.
-- **`agent_vault_invite`** (`amount_sol`, `starter_mints`, `token_list`): makes
+- **`agent_vault_invite`** (`amount_sol`, `starter_mints`, `token_list`, optional `agent_name`): makes
   the one link the owner opens on their phone. `amount_sol` is a decimal
   string of SOL (like `"0.1"`, converted exactly to lamports, at least the
   vault's minimum opening amount); `starter_mints` are at most 8 distinct
   addresses, never wrapped SOL (a fixed list needs at least one);
-  `token_list` is `fixed` or `expandable` (the link's `mode`). It runs the
+  `token_list` is `fixed` or `expandable` (the link's `mode`). `agent_name` is
+  the agent's own name as the owner knows it (1 to 24 letters, digits, spaces
+  and `. - _ '`, checked by the same `checkAgentName` the pages use; anything
+  else fails the tool). It is added last to the link as `name`, only when given,
+  and the pages show it as a label from the link, next to the agent's key: it is
+  never signed and never checked. It runs the
   same release check as `prepare`; if any check fails there is no link and no
   file. Otherwise it writes `invitations/<id>.json` (agent, mints, mode,
-  amount in lamports, issue and expiry times 24 hours apart, `used: false`;
-  public values only) and returns the link
-  (`<origin>/setup/#do=open&agent=...&salt=...&amount=...&mints=...&mode=...`),
+  amount in lamports, issue and expiry times 24 hours apart, `used: false`,
+  and `agentName` when one was given; public values only) and returns the link
+  (`<origin>/setup/#do=open&agent=...&salt=...&amount=...&mints=...&mode=...`, then `&name=...` when named),
   the invitation (`id`, `expiresAt`) and a `followUp`. The id is the setup's
   32-byte salt. The link carries no RPC and no caps. Returns at once.
 
@@ -143,8 +148,8 @@ key's public address, in its result.
   another page is skipped and its invitation stays unused), and
   the kit's `checkVault` says `confirmed`. Anyone can open a vault that names
   the agent's key; any other vault gets nothing. `vaults/<vault>.json`
-  records the found vault's settings code, opening signature, refund key and
-  last top-up time, then its invitation is marked used (with the vault), and the agent key
+  records the found vault's settings code, opening signature, refund key,
+  last top-up time and the invitation's `agentName` (when it had one), then its invitation is marked used (with the vault), and the agent key
   sends `refund_topup_lamports` to the refund key once. Returns
   `{found: [{vault, settings, openSignature, sourceWallet, toppedUp}],
   pendingInvitations, topUpRetries}` (`pendingInvitations` counts the unused,
@@ -196,7 +201,8 @@ key's public address, in its result.
   the same release check as `agent_vault_invite` (any failed check makes no
   proposal and sends nothing; it adds the page fetches, up to 20 seconds each,
   to every proposal), then records the proposal (`record_proposal`). Returns its sequence number and,
-  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`), and
+  with `page_rpc` set, the approval link (`<origin>/#do=approve&...`, ending
+  `&name=...` when the vault's record has an `agentName`), and
   `pageAddress`, the page's origin, which the agent says to the owner.
   First, for a vault that `agent_vault_find_vault` matched to an invitation
   (one with a `vaults/<vault>.json` record) and only then, it refills the
@@ -253,10 +259,10 @@ cannot tell).
   the plugin made is saved there with `save_env_value_secure`). The plugin
   keeps an empty `agent-key.lock` in its Hermes data directory. The
   plugin writes `invitations/<id>.json` (public values: agent address, mints,
-  mode, amount, times, used flag) in its Hermes data directory, one per setup
+  mode, amount, times, used flag, the agent's name if given) in its Hermes data directory, one per setup
   link, kept after they expire (marked used, with the vault, once found);
   `vaults/<vault>.json` (the vault's settings code, opening signature, refund
-  key, last top-up time and, while one is in flight, the signed top-up
+  key, last top-up time, the agent's name if the invitation had one and, while one is in flight, the signed top-up
   transaction); `seen.json` (signatures the finder has read); `later.json`
   (signatures to read again); `finder.json` (when the finder last ran); and lookup-table progress files (setup hash, table address,
   transaction signature; no keys) in its Hermes data directory, under
