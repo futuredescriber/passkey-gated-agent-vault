@@ -387,13 +387,22 @@ async function propose(ctx) {
     name = recorded === undefined ? undefined : V.checkAgentName(recorded);
   } catch { name = undefined; }
   const hasData = typeof config.data_dir === 'string' && config.data_dir;
-  const watch = hasData ? writeWatch(config.data_dir, { rpc: url, programId: s.programId, vault: s.vault, seq: proposal.seq, approveBy: now + terms.seconds }) : null;
+  // The proposal is already on chain, so a failed watch file never turns into an error.
+  let watch = null;
+  let watchMissing = 'The plugin has no data folder, so no watch file was written. Ask the owner to say when they have approved';
+  if (hasData) {
+    try {
+      watch = writeWatch(config.data_dir, { rpc: url, programId: s.programId, vault: s.vault, seq: proposal.seq, approveBy: now + terms.seconds });
+    } catch {
+      watchMissing = 'The watch file could not be written, so no watcher was made. Ask the owner to say when they have approved';
+    }
+  }
   return {
     signature,
     proposal,
     refundTopUp,
     watch,
-    ...(!watch && { watchMissing: 'The plugin has no data folder, so no watch file was written. Ask the owner to say when they have approved' }),
+    ...(!watch && { watchMissing }),
     pageAddress: release.manifest.origin,
     // The page needs an RPC in its link. Only a page RPC set for this purpose is ever put there.
     approveLink: config.page_rpc ? pageLink(release.manifest.origin, '/', { do: 'approve', rpc: config.page_rpc, vault: s.vault, seq: proposal.seq, ...(name && { name }) }) : null,

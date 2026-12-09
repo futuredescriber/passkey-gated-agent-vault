@@ -800,3 +800,18 @@ test('watchCommand: a path with a space and a quote still parses back into exact
   assert.equal(words[1], file);
   assert.equal(watchCommand('/a b/c', "/d'e"), "node '/a b/c' '/d'\\''e'");
 });
+
+test('propose: a watch file that cannot be written leaves the proposal standing, with no watch', async (t) => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { release } = passingRelease(t, chain);
+  assert.equal((await find(chain, dir)).result?.found.length, 1);
+  fs.writeFileSync(path.join(dir, 'watches'), 'a file where the folder should be');
+  const trade = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
+  const good = await call('propose', trade, { chain, config: { data_dir: dir }, release });
+  assert.ok(good.result, good.error);
+  assert.ok(good.result.signature);
+  assert.equal(good.result.watch, null);
+  assert.match(good.result.watchMissing, /could not be written/);
+});
