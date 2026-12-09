@@ -354,8 +354,11 @@ used.
 The canister checks against a running local replica are in
 `apps/approval-page` (`npm run test:canister`, see its README).
 
-Not tested: devnet, public RPC providers, real wallets or passkeys, and
-Windows. The canister checks have not run against a canister on the IC
-mainnet (none exists); only a mainnet `read_state` certificate for another
-canister is checked, and the certified update call (`list_permitted`) has run
-only against a local replica. Nobody independent has audited this code.
+Not tested: Solflare, Backpack, Android, Windows, `sweep-in` and `sweep-stray`
+on devnet, and third-party public RPC providers (Phantom desktop/iOS, iOS
+Safari passkeys, and the public devnet RPC were exercised in throwaway devnet
+runs; see [STATUS.md](../../docs/STATUS.md)). The canister checks have not run
+against a canister on the IC mainnet (none exists); only a mainnet `read_state`
+certificate for another canister is checked, and the certified update call
+(`list_permitted`) has run only against a local replica. Nobody independent has
+audited this code.

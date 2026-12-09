@@ -1,8 +1,8 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **3,296 lines of Rust** at `bf29c20` (1,630 in `src/`, 1,666
-in the `core/` crate: the account layout and the plain-data rules) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
+reviewed. It is small on purpose: **3,320 lines of Rust** at `870550c` (1,461 in `src/`, 1,859
+in the `core/` crate: the account layout, plain-data rules, account checks, and passkey byte checks) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
 through earlier revisions and found issues that were fixed, but they are not a
@@ -274,23 +274,23 @@ Signed `wallet_open` wire sizes (`node test/measure-wallet.mjs`):
 | 8 | 1,413 | 922 | 944 | 1,105 |
 
 Latest `npm run measure` snapshot (`test/results/measurements.json`, 22 rows,
-`vault.so` = 85,792 bytes, vault account = 2,272 bytes):
+`vault.so` = 92,088 bytes, vault account = 2,272 bytes):
 
 | Instruction | Bytes | CU (LiteSVM) | Note |
 |---|---:|---:|---|
-| `wallet_open` (1 listed, v0 + ALT) | 908 | 52,956 | highest of 25 setups, short origin |
-| `wallet_open` (8 listed, v0 + ALT) | 922 | 53,650 | highest of 25 setups, short origin |
-| `wallet_open` (8 listed, v0 + ALT, Chrome + two budgets) | 1,083 | 39,618 | short origin, precompile + `wallet_open` + 2 budgets, one setup |
-| `sweep_in` | 370 | 15,136 | |
-| `close_to_source` | 302 | 1,822 | separate fee payer |
-| `approve` | 600 | 3,252 | precompile + `approve` |
-| `sync + begin_swap + route + finish_swap` (buy) | 529 | 35,206 | wSOL synced first |
-| `approve + sync + begin + route + finish` (one tx) | 897 | 38,363 | |
-| `withdraw` (wSOL) | 805 | 14,140 | precompile + `withdraw` |
-| `exit` / `exit` (switch) | 632 | 3,242 / 3,247 | |
-| `sweep` (token / wSOL) | 405 | 8,014 / 4,940 | |
-| `sweep_sol` | 305 | 4,783 | |
-| `sweep_stray` (intake token / vault token / intake wSOL) | 405 / 373 / 405 | 18,244 / 16,725 / 10,874 | highest of 25 setups |
+| `wallet_open` (1 listed, v0 + ALT) | 908 | 62,535 | highest of 25 setups, short origin |
+| `wallet_open` (8 listed, v0 + ALT) | 922 | 52,522 | highest of 25 setups, short origin |
+| `wallet_open` (8 listed, v0 + ALT, Chrome + two budgets) | 1,083 | 47,678 | short origin, precompile + `wallet_open` + 2 budgets, one setup |
+| `sweep_in` | 370 | 9,141 | |
+| `close_to_source` | 302 | 1,800 | separate fee payer |
+| `approve` | 600 | 5,046 | precompile + `approve` |
+| `sync + begin_swap + route + finish_swap` (buy) | 529 | 20,210 | wSOL synced first |
+| `approve + sync + begin + route + finish` (one tx) | 897 | 25,170 | |
+| `withdraw` (wSOL) | 805 | 14,602 | precompile + `withdraw` |
+| `exit` / `exit` (switch) | 632 | 5,034 / 5,049 | |
+| `sweep` (token / wSOL) | 405 | 9,628 / 5,037 | |
+| `sweep_sol` | 305 | 4,763 | |
+| `sweep_stray` (intake token / vault token / intake wSOL) | 405 / 373 / 405 | 16,833 / 12,315 / 10,945 | highest of 25 setups |
 
 Compute units vary in steps of ~1,500 per PDA bump search; rows not marked
 "highest of 25 setups" come from one random setup and change between runs. All measured rows
@@ -322,13 +322,14 @@ members ending in `}` that contain no `"type"`, `"challenge"`, `"origin"`,
 | an origin with a trailing slash, `:443`, upper case, a path | cannot be enrolled | enrolment requires the browser's serialised form |
 
 Tested: `unit-tests/client_data_variants.rs`, `unit-tests/webauthn_tests.rs`,
-`unit-tests/webauthn_fuzz.rs`. Not yet tested on real phones (iOS Safari,
-Firefox, third-party password managers).
+`unit-tests/webauthn_fuzz.rs`, plus throwaway devnet runs with iOS Safari Face ID
+(recorded in `docs/STATUS.md`). Not yet tested on Android Chrome, Firefox, or
+third-party password managers.
 
 ## Out of scope
 
 - The approval/setup pages and trading-agent adapters.
-- Real phone passkeys, Safari, and Firefox output (only Chromium fixtures).
+- Android, Firefox, and third-party password manager fixtures (unit fixtures use Chromium).
 - Transfer-hook tokens (refused on entry; cannot be swept).
 - Pools whose prices are pushed off-chain (stale on forks).
 - Fees, priority fees, and transaction landing on mainnet.
@@ -341,8 +342,8 @@ Use the first. If an agent's provider refuses it as a possible security risk,
 use the second.
 
 > You are reviewing a Solana program meant to be locked (no upgrade authority)
-> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,296 lines).
-> Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/` (note that `formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` document which pure rules in `core/src/` are already machine-checked in Lean, so focus especially on the unproven `src/` wrappers, CPIs, `webauthn.rs`, `passkey.rs`, and `unsafe` byte casts).
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,320 lines).
+> Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/` (note that `formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` document which pure rules and passkey byte checks in `core/src/` are already machine-checked in Lean, so focus especially on the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` byte casts).
 > Your goal is to find any way to move funds anywhere other than the enrolled
 > funding wallet or the input of an approved swap; to open, approve, or execute
 > anything without the owner's passkey; to make an approval do something
@@ -359,10 +360,10 @@ use the second.
 > run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, 3,296 lines), before we lock it (remove
+> `programs/vault/` (Rust, Pinocchio, 3,320 lines), before we lock it (remove
 > its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven
 > guarantees it must uphold (destinations, approval, swap bounds, no reuse,
-> caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/` (`formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` show what is already checked in Lean for `core/src/`, so pay special attention to the unproven `src/` wrappers, CPIs, `webauthn.rs`, `passkey.rs`, and `unsafe` casts). For
+> caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/` (`formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` show what is already checked in Lean for `core/src/` including the passkey byte checks, so pay special attention to the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` casts). For
 > each guarantee, check that the code upholds it in every case: every
 > instruction, every account it may be given (including accounts that look
 > valid but are not the expected ones), every order of instructions within a

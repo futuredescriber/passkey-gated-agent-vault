@@ -20,30 +20,30 @@ settings changes, recovery exits, moves between sleeves, helper `open` tag 21,
 removed; their tags and message kinds are listed in `src/lib.rs` and
 `core/src/message.rs` and are never reused.
 
-Pre-release. Not audited. Local networks only: nothing here has run on a
-public network. Read [REVIEW_GUIDE.md](REVIEW_GUIDE.md) for what it promises
-and how to attack it.
+Pre-release. Not audited. Beyond local networks and simulators, it has only
+been exercised in throwaway Solana devnet test runs (recorded in
+[STATUS.md](../../docs/STATUS.md); not a release). Read
+[REVIEW_GUIDE.md](REVIEW_GUIDE.md) for what it promises and how to attack it.
 
 ## Layout
 
-- `src/` the program (Pinocchio, 1,630 non-blank/non-comment lines of Rust at
-  `bf29c20`, no
-  other runtime dependencies than its address and SHA-256 crates and
-  `core/`). `lib.rs`
-  dispatches 16 instructions; `src/ix/` holds one file per group of
-  instructions; `state.rs` loads the only account type (its layout is in
-  `core/src/state.rs`); `limits.rs` holds every hard limit.
+- `src/` the program (Pinocchio, 1,461 non-blank/non-comment lines of Rust at
+  `870550c`, no other runtime dependencies than its address and SHA-256 crates
+  and `core/`). `lib.rs` dispatches 16 instructions; `src/ix/` holds one file
+  per group of instructions; `state.rs` loads the only account type (its layout
+  is in `core/src/state.rs`); `limits.rs` holds every hard limit.
 - `core/` the `vault-core` crate: the vault account's layout and the rules
   that need only plain data (positions, the payout checks, the rolling
-  window, the sleeve index check, and the rules of `withdraw`,
+  window, the sleeve index check, the rules of all 16 instructions—`withdraw`,
   `cancel_proposal`, `approve`, `lock_down`, `exit`, `close_to_source`,
-  `sweep`, `sweep_sol`, `sweep_stray` and `sweep_in`, the account
+  `sweep`, `sweep_sol`, `sweep_stray`, `wrap_sol`, `sweep_in`, `add_token`,
+  `record_proposal`, `begin_swap`, `finish_swap`, and `wallet_open`—the account
   checks in `account.rs`: flags, owners, derived addresses, token accounts
   and mints, and the byte checks of every passkey approval in
   `webauthn.rs` and the signed message's header in `message.rs`), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
-  (`../../formal-extracted/`). 1,666 non-blank/non-comment lines without its
-  tests at `bf29c20` (counted as in
+  (`../../formal-extracted/`). 1,859 non-blank/non-comment lines without its
+  tests at `870550c` (3,320 total with `src/`, counted as in
   [STATUS](../../docs/STATUS.md#what-is-built)). The program calls
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn
@@ -210,11 +210,11 @@ fee-recipient addresses.
 
 ## Reproducible container build and verification
 
-There are two container builds. Both build only `Cargo.toml`, `Cargo.lock`
-and `src/` with `cargo-build-sbf -- --locked`, embed no compile-time keys and
-do not strip or post-process the output. Build on Linux/amd64 containers only:
-a macOS host build of the same commit lays out functions in a different order
-and gives a different hash (same length).
+There are two container builds. Both build only `Cargo.toml`, `Cargo.lock`,
+`src/`, and `core/` with `cargo-build-sbf -- --locked`, embed no compile-time
+keys and do not strip or post-process the output. Build on Linux/amd64
+containers only: a macOS host build of the same commit lays out functions in a
+different order and gives a different hash (same length).
 
 ### Main path: `solana-verify` (Solana verified builds)
 

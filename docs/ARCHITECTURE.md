@@ -290,22 +290,26 @@ code: deploy each incompatible version under a new program ID.
   floor, topping up the static passkey-page canister so it becomes completely
   self-sustaining without coupling the vault program or charging per-vault
   opening fees.
-- **Wallet-signing handoff (Wallet Standard, MWA, and iOS Universal Links) and
-  source-wallet close.** Today `#do=wallet-open` stays wallet-free and outputs
-  `proof.json` for the kit, and closing outside tests uses only the refund key
-  (`agent-vault close`). Future wallet integration will connect desktop wallets
-  via Wallet Standard (Phantom, Solflare, Backpack), Android wallets via Mobile
-  Wallet Adapter (MWA), and iOS wallets via Safari Universal Links—noting that
-  iOS passkeys require real Safari rather than a wallet's in-app webview—and
-  provide a standalone way for the source wallet itself to sign
-  `close_to_source` and sweep funds back if both the passkey and refund key are
-  lost.
-- **Closing a phone-opened vault from the pages.** After an exit and
-  `Send everything`, the vault account itself still holds its rent (about
-  0.006 SOL), and today only the kit's `agent-vault close` closes it, which a
-  vault opened on a phone has no setup file for. The pages are meant to close
-  the vault account and return that last SOL to the source wallet, without
-  the computer-based kit.
+- **Additional mobile wallet handoff (Android MWA, other wallets) and
+  source-wallet close.** Desktop Wallet Standard extensions (Phantom, Solflare,
+  Backpack) are already supported by `agent-vault sign-opening` and `#do=open`,
+  and iOS Phantom deeplinks are built in `#do=open`, while `#do=wallet-open`
+  stays wallet-free and outputs `proof.json` for the kit. Closing outside tests
+  still uses only the refund key (`agent-vault close`) or the passkey (`exit`).
+  Future wallet integration will add Android Mobile Wallet Adapter (MWA),
+  additional mobile wallets beyond Phantom (noting that iOS passkeys require
+  real Safari rather than a wallet's in-app webview), and a standalone way for
+  the source wallet itself to sign `close_to_source` and sweep funds back if
+  both the passkey and refund key are lost.
+- **Sweeping `intake` SOL and stray tokens from the pages.** Vault accounts are
+  never closed and their rent (0.012192 SOL at mainnet's 2026-12-01 rate;
+  0.00618 SOL on devnet) is never returned, even by `agent-vault close`.
+  However, after an exit and `Send everything` on the approval page, any plain
+  SOL still sitting at the deposit (`intake`) address or stray tokens on
+  `intake`/`vault` remain unswept; today only the kit's `agent-vault close` and
+  `agent-vault sweep-stray` sweep them, which a vault opened on a phone has no
+  kit setup file for. The pages are meant to sweep those balances to the source
+  wallet too, without the computer-based kit.
 - **Locked versions.** Once reviewed and audited, the Solana program and the
   static IC passkey-page canister can have their upgrade authority /
   controllers removed so nobody can change them. Any future change would be a
@@ -337,16 +341,21 @@ code: deploy each incompatible version under a new program ID.
   fingerprint to the deployed program, the page canister, and the Lean proofs
   should be checkable by an outsider at low cost, with what is proven, checked,
   and assumed stated separately. The largest open link is Rust-to-model
-  correspondence beyond the plain-data rules: the Charon/Aeneas extraction
-  covers those of all 16 instructions and assumes the wrappers, syscalls and
-  passkey check. See the
+  correspondence beyond the extracted pure rules: the Charon/Aeneas extraction
+  covers the plain-data rules of all 16 instructions, the account-check
+  decisions, and the passkey approval byte checks (`webauthn.rs`, `message.rs`),
+  while assuming the wrappers, syscalls (including SHA-256 and the secp256r1
+  precompile), and `unsafe` byte cast. See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks 22 model-level theorems
   covering direct wallet opening, mint enrollment, payout beneficiaries, and
-  debit bounds. The plain-data rules of all 16 instructions are extracted from
-  the Rust and proven against that model; the wrappers' account handling,
-  CPIs, syscalls, passkey check and the cast from account bytes are assumed,
-  and compiler/binary verification and an independent human audit remain open. [Model and proof scope](../formal/README.md)
+  debit bounds. The plain-data rules of all 16 instructions, the account-check
+  decisions, and the passkey approval byte checks are extracted from the Rust
+  and proven against that model (23 certified claims, 796 theorems); the
+  wrappers' account handling, CPIs, syscalls (including SHA-256 and the
+  secp256r1 precompile), and the cast from account bytes are assumed, and
+  compiler/binary verification and an independent human audit remain open.
+  [Model and proof scope](../formal/README.md)
 
 Together, these let the vault operate **without any central operator or helper
 service**. Even a locked deployment still relies on Solana, the Internet

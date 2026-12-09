@@ -2,7 +2,7 @@
   "name": "@agent-vault/kit",
   "version": "0.1.0",
   "private": true,
-  "description": "Builds a vault's setup, shows its deposit address, and checks the opened vault. One dependency, @noble/curves, checks the BLS signatures of Internet Computer certificates.",
+  "description": "Owner CLI (agent-vault): builds direct wallet-opening setups, checks pinned releases and IC certificates, manages setup lookup tables, verifies and hands off opening transactions, closes vaults, and sweeps top-ups and stray tokens. One dependency, @noble/curves, checks BLS signatures of Internet Computer certificates.",
   "type": "module",
   "bin": {
     "agent-vault": "bin/agent-vault.mjs"

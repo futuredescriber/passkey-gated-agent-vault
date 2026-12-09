@@ -317,8 +317,11 @@ cannot tell).
   needs the route instructions from elsewhere, and the plugin adds no
   DEX aggregator. The trade must fit one legacy transaction (1,232 bytes):
   routes that need address lookup tables are not supported.
-- **The settings come from the owner's kit,** not from the plugin: building
-  them needs the vault's refund key, which stays off the agent's computer.
+- **The settings never come from the plugin:** for the kit path
+  (`agent_vault_prepare_invitation`), the owner's kit builds them; for the
+  phone path (`agent_vault_invite`), the owner's phone setup page (`#do=open`)
+  builds them. Either way, the vault's refund key stays off the agent's
+  computer.
 - No tool cancels a proposal, and nothing hands the checked opening message to
   a wallet app (as in the kit).
 

@@ -78,12 +78,13 @@ L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95
 MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
 JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4
 SysvarRent111111111111111111111111111111111
-# Public genesis hashes (mainnet-beta, devnet), pinned in the vault client.
+# Public genesis hashes (mainnet-beta, devnet, testnet), pinned in the vault
+# client and used by the approval page to name networks.
 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
 EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
+4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY
 SysvarC1ock11111111111111111111111111111111
-# Public token mints: JUP, cbBTC, BONK, JTO, Wormhole WETH, Wormhole WBTC
-JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN
+# Public token mints: cbBTC, BONK, JTO, Wormhole WETH, Wormhole WBTC
 cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij
 DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263
 jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL
@@ -110,11 +111,6 @@ EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm
 GXjSWDoMQkDEbhon9ALxz8chUUsVKg3x8V3NajjDpump
 2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo
 AddressLookupTab1e1111111111111111111111111
-# Genesis hashes of Solana mainnet, devnet and testnet (the approval page
-# names networks by them)
-5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d
-EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG
-4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY
 # Fueler: the RecentBlockhashes sysvar, needed by the System Program's durable
 # nonce instructions (owner-approved 2026-12-02)
 SysvarRecentB1ockHashes11111111111111111111

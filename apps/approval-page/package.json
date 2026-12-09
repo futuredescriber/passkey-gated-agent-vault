@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=20.11" },
-  "description": "The vault's approval page: a static page (site/) and its tests. The page itself has no dependencies; Playwright is for the end-to-end tests only.",
+  "description": "Static passkey approval (site/) and setup (setup/) pages and their tests. Setup vendors tweetnacl for Phantom deeplinks; Playwright is for end-to-end tests only.",
   "scripts": {
     "test": "TZ=UTC node --test test/unit/*.test.mjs",
     "test:phone": "node --test test/phone/*.test.mjs",

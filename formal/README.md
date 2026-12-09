@@ -59,7 +59,7 @@ Tags 8 and 26 set the exit target. Rust dispatches 26 to `close_to_source`, whic
 
 ## Source correspondence
 
-Paths and line numbers are relative to the repository root at commit `8ae5d2c` on `main`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
+Paths and line numbers are relative to the repository root at commit `870550c` on `main`. Each dispatcher row identifies its guard or effect. `Event.tags` gives wire tags, `after` gives control, lamport and token balance updates, and `beneficiaries` and `moves` give payout and lamport effects. The table maps the scope of the model and does not establish source equivalence.
 
 | Check or operation | Production source | Lean specification or proof |
 |---|---|---|
@@ -84,7 +84,7 @@ Paths and line numbers are relative to the repository root at commit `8ae5d2c` o
 | Counter and signature domain | `programs/vault/src/passkey.rs:71` | `formal/Vault/Model.lean:164` |
 | Signed proposal projection. Rust also encodes kind, sleeve and to-sleeve | `programs/vault/core/src/state.rs:161` | `formal/Vault/Model.lean:88` |
 | Post-open configuration and credential | `programs/vault/core/src/opening.rs:400` | `formal/Vault/Safety.lean:194` |
-| Kind 14 takes the key from the precompile and the origin from clientDataJSON and checks the signed wallet and committed credential | `programs/vault/src/ix/open.rs:135`, `programs/vault/src/ix/open.rs:197`, `programs/vault/src/ix/open.rs:121`, `programs/vault/core/src/opening.rs:561` | `formal/Vault/Safety.lean:15` |
+| Kind 14 takes the key from the precompile and the origin from clientDataJSON and checks the signed wallet and committed credential | `programs/vault/src/ix/open.rs:135`, `programs/vault/src/ix/open.rs:224`, `programs/vault/src/ix/open.rs:121`, `programs/vault/core/src/opening.rs:561` | `formal/Vault/Safety.lean:15` |
 | First following vault instruction | `programs/vault/src/ix/swap.rs:37` | `formal/Vault/Model.lean:263` |
 | Transfer and close beneficiaries | `programs/vault/src/ix/stray.rs:88`, `programs/vault/src/token.rs:103` | `formal/Vault/Model.lean:322` |
 | Outside deposits (System transfers, token transfers or mints in, `SyncNative`) | none: other programs | `formal/Vault/Model.lean:285` |

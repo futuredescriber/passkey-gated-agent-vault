@@ -3,8 +3,9 @@
 What is needed before [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md) can
 be run. Everything here is on a public **test** network (devnet) with
 throwaway keys and test tokens: no real funds, no mainnet. Nothing in this
-repository deploys or hosts anything by itself. None of these steps has been
-run yet.
+repository deploys or hosts anything by itself. Throwaway devnet runs with an
+iPhone (Safari + Phantom) are recorded in [STATUS.md](../../docs/STATUS.md);
+the full cross-device checklist remains open.
 
 **Hosting the pages needs the project owner's approval first.** So does any
 change to a computer's network or hosting settings. Do not start step 3
@@ -75,8 +76,9 @@ Do not use a page whose files do not match.
 Use one devnet RPC for the kit and a **different** one for the pages, so one
 endpoint cannot mislead both. The page's endpoint must accept browser CORS
 requests and return finalized vault accounts and finalized tag-29 opening
-transactions with metadata. Public devnet endpoints have not been tested with
-this flow.
+transactions with metadata. The public devnet endpoint has been exercised in
+throwaway runs (subject to rate limits; see [STATUS.md](../../docs/STATUS.md)),
+while third-party public RPC providers have not been tested systematically.
 
 Type the page's endpoint on the page. It becomes part of the URL fragment, so
 do not share a link containing an endpoint with a private API key.
@@ -139,12 +141,15 @@ flags, and generate a local release manifest with
 
 ## 7. Propose and execute a supervised practice swap
 
-There is no standalone agent CLI. The
+For the phone-first flow (`#do=open`), the
+[Hermes plugin](../../integrations/hermes/agent-vault/README.md) (`agent_vault_invite`,
+`agent_vault_find_vault`, `agent_vault_propose_trade`, `agent_vault_execute_trade`)
+can drive the agent side via `integrations/hermes/test/call_tool.py`. There is
+no standalone non-Hermes agent CLI; for the kit-based manual flow below, the
 [local demo](test/e2e/demo.test.mjs) shows a practice buy with a six-decimal
-test mint. For the phone test, adapt those instructions in a devnet driver
-using the deployed program ID, confirmed vault, enrolled agent, and listed
-test mint (`agent-vault demo` itself uses a local validator and virtual
-passkey).
+test mint that can be adapted for devnet using the deployed program ID,
+confirmed vault, enrolled agent, and listed test mint (`agent-vault demo`
+itself uses a local validator and virtual passkey).
 
 1. Prepare the agent's wrapped-SOL and test-token accounts and the sleeve's
    test-token account. Mint 2.5 test tokens to the agent. Check the sleeve

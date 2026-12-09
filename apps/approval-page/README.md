@@ -25,8 +25,11 @@ Both pages must be served on the **same origin**: a passkey is bound to its
 page address (scheme, host, and port), and the passkey a setup page creates is
 the one the approval page at that address uses.
 
-Pre-release. Not audited. Tested only in headless Chromium with a virtual
-authenticator against a local validator. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md).
+Pre-release. Not audited. Automated suites run in headless Chromium with a
+virtual authenticator against a local validator; iOS Safari + Face ID and
+Phantom deeplinks have also been exercised in throwaway devnet test runs
+(recorded in [STATUS.md](../../docs/STATUS.md)). Android, Firefox, and other
+wallets remain untested. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md).
 
 ## Files
 
@@ -525,8 +528,10 @@ tap and the WebAuthn call. `E2E_SCREENSHOTS=<dir>`, `LINKS_SHOTS=<dir>`, and
 `wallet_open` setup, and a practice swap where the agent supplies the output
 tokens itself (no exchange is involved). `open-phone.test.mjs` answers
 Phantom's deeplinks with a fake Phantom app; `open-extension.test.mjs`
-injects a fake Wallet Standard wallet before the page loads. Real phones,
-real wallet apps and extensions, devnet, and public endpoints are not tested.
+injects a fake Wallet Standard wallet before the page loads. The automated
+suites do not test real phones, real wallet apps/extensions, devnet, or public
+endpoints (see [STATUS.md](../../docs/STATUS.md) for the recorded manual
+throwaway devnet runs with iOS Safari and Phantom).
 
 `npm run test:canister` runs the canister checks against a local PocketIC
 replica (see above).

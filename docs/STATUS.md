@@ -14,9 +14,227 @@ prototype) is preserved on the `archive/dual-opening-with-helper` tag. On
 the sole opening path and the Solana program binary embeds zero compile-time
 keys.
 
+## What is built
+
+| Part | State |
+|---|---|
+| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 3,320 Rust LOC at `870550c`: 1,461 in `src/` and 1,859 in `core/` for account layout, account checks, plain-data rules, and passkey byte checks, counted as the non-blank lines not starting with `//` in `.rs` files of `src/` and `core/src/`, without `#[cfg(test)] mod tests` blocks; `vault.so` = 92,088 bytes; 2,272-byte account; `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
+| Client (`packages/vault-client`) | Built locally; zero dependencies |
+| Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `sign-opening` (desktop Wallet Standard handoff), `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo`, plus browser-safe v1 opening rules (`v1.js`, `opening-rules.js`). One dependency, `@noble/curves`, for IC certificate signatures |
+| Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Deployed and locked on a local PocketIC replica in tests; not hosted |
+| Hermes plugin (`integrations/hermes/agent-vault`) | Built and tested locally: 9 tools (`agent_vault_info`, `agent_vault_invite`, `agent_vault_find_vault`, `agent_vault_prepare_invitation`, `agent_vault_status`, `agent_vault_close_table`, `agent_vault_propose_trade`, `agent_vault_trade_status`, `agent_vault_execute_trade`), generated agent key, background approval watcher (`watch.mjs`), and exact verifier copy of kit/client. Not in the Hermes catalog, no release pinned, and no trade router |
+| Lean 4 formal model & extraction (`formal/`, `formal-extracted/`) | Built and checked locally and in CI on Lean 4.36.0: 22 public theorems in `formal/Blueprint.lean`, plus Charon/Aeneas extraction of `programs/vault/core` (all 16 instructions' plain-data rules, account checks, and passkey approval byte checks) certifying 23 claims and 796 theorems in `Proofs.Blueprint.certified` |
+| Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (8 checks + `--ic-local`). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see below) |
+| CI workflow (`.github/workflows/checks.yml`) | 9 jobs: `formal-lean`, `formal-extracted` (extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `hermes-plugin`, `approval-page` (`page.mjs check` + unit), `expected-build`, and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
+| Devnet / real-device runs | Throwaway devnet runs recorded below (`devnet-test-1`, `rehearsal-1`, `phone-run-1`, `phone-run-2` with iPhone Safari + Face ID + Phantom); nothing released, full cross-device checklist open |
+
+**Nobody independent has audited this code.** Nothing is locked. Rust-to-Lean
+correspondence beyond the extracted pure rules and passkey byte checks (the
+wrappers, CPIs, syscalls including SHA-256 and the secp256r1 precompile, and
+the `unsafe` cast from account bytes are assumed) and source-to-binary
+verification remain unproved.
+
+## Not tested
+
+- **Real phones, passkeys, and browsers:** Android Chrome (Google Password
+  Manager), Firefox, and third-party passkey managers (iOS Safari with Face ID
+  ran in `phone-run-1` and `phone-run-2` above; automated suites use headless
+  Chromium with a DevTools virtual authenticator).
+- **Real Solana wallet apps:** Solflare, Backpack, Android MWA, and any extra
+  instructions specific wallets might append beyond `ComputeBudget`,
+  `Lighthouse`, and `SPL Memo v2` (Phantom desktop extension and iOS app
+  deeplinks ran on devnet in `devnet-test-1`, `rehearsal-1`, `phone-run-1`, and
+  `phone-run-2`).
+- **Reproducible build across machines and against a deployment:** the
+  `solana-verify` and custom container builds have run on one machine only,
+  and neither has been compared with a deployed program.
+- **Devnet and public RPC providers:** nothing is released on devnet (only the
+  throwaway devnet deployment used for the devnet runs above exists);
+  `sweep-stray` and `sweep-in` have not been tested on devnet (`prepare-table`,
+  `close`, `close-table`, and browser devnet RPC calls ran in `devnet-test-1`,
+  `rehearsal-1`, `phone-run-1`, and `phone-run-2`).
+- **Mainnet-fork Jupiter routes (`programs/vault/test/fork`):** not run on
+  `main`.
+- **Node 20 and Linux local full suites:** `engines` declares Node >=20.11
+  (>=20.19 for the kit), but local runs used Node 26 on macOS (CI runs unit suites on Ubuntu + Node
+  22).
+- **Interactive typed `close` prompt against a real validator:** tested
+  against simulated RPCs in `packages/kit`; local-validator tests use
+  `--confirm-close`.
+- **Real transfer-hook program with `sweep_stray`:** tests use Token-2022
+  mints naming a hook program; Token-2022 rejects before invoking any hook
+  because `sweep_stray` supplies no extra accounts.
+- **Static IC page hosting (`*.icp0.io`):** pages have not been deployed to
+  an Internet Computer canister or tested through IC HTTP gateways. The
+  canister checks have run only against a local PocketIC replica.
+- **Trading-agent adapters:** the Hermes plugin has run only through its
+  tool handlers (`call_tool.py`) against a local validator, a simulated
+  network, and the throwaway devnet test runs above: not inside a running
+  Hermes agent session, and not installed from the catalog (it is not listed).
+  It has no trade router.
+
+## Known limits
+
+[Architecture](ARCHITECTURE.md) lists where money can get stuck or be lost
+and what must be trusted. Highlights:
+
+- **Vault rent is never returned.** Vault accounts are never closed, leaving
+  the 2,272-byte rent minimum behind (12,192,000 lamports = 0.012192 SOL at
+  mainnet's 2026-12-01 rate; rent can change).
+- **Pre-opening plain SOL at `intake`:** `wallet_open` does not draw from
+  `intake`. SOL sent there before opening stays stuck unless the vault is
+  later opened and `sweep_in` is called.
+- **Older setups and layouts are refused without migration:** legacy
+  backup-wallet setups, 7,062-byte vaults, `vault-settings-v1` codes, setup
+  record versions 1–2, and receipt-path tags (21, 24) are refused with clear
+  errors.
+- **Missing standalone tools:** closing directly with the source wallet,
+  Android MWA / other mobile wallet handoffs beyond Phantom, sweeping `intake`
+  SOL / stray tokens from the pages without the kit, and a trade router are not
+  built yet (desktop Wallet Standard handoff in `sign-opening` / `#do=open`,
+  iOS Phantom deeplinks in `#do=open`, and the Hermes agent plugin are built).
+- **`agent-vault close` and `sweep-stray`:** cannot verify off-chain who
+  controls the source wallet (check the full address with a second RPC before
+  typing `close`); refund key needs a small SOL balance for fees and new ATA
+  rent; non-transferable or transfer-hook tokens cannot move; lagging/unclear
+  RPC responses stop cleanly so you can rerun.
+- **Selling caps track purchase cost, not market value:** one approved bad
+  sale of an appreciated token can lose more than the per-trade buy cap.
+- **Browser URL history:** an RPC URL typed into a page is stored in the URL
+  fragment in browser history; never use an endpoint containing a private API
+  key.
+
+## Before a devnet test
+
+- Rebuild with `scripts/solana-verify-build.sh` on a second machine and
+  compare hashes; deploy only that build's `vault.so`.
+- With owner approval, deploy to devnet under a fresh program ID, host the
+  pinned static pages over HTTPS, and run
+  [REAL_DEVICE_CHECKLIST.md](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
+  with throwaway keys and free devnet SOL.
+
+Read-only devnet reference checks from 2026-12-01 (re-check before deploying):
+- Rent was `(bytes + 128) × 2,575` lamports (6,180,000 lamports for 2,272
+  bytes).
+- SPL Token and ATA programs were immutable; Token-2022 was upgradeable.
+- Note on Lighthouse: mainnet deployment was verified immutable (upgrade
+  authority `None`); devnet deployment was upgradeable.
+
+## Before real money
+
+At least:
+
+- Independent human security audit of the program, client, kit, pages, and
+  deployment/release workflow.
+- Cross-machine `solana-verify` build check, and `verify-from-repo` /
+  `get-program-hash` against the deployed program, before locking it.
+- Real-device passkey and wallet-app signing checks across iOS Safari,
+  Android Chrome, and target Solana wallets (Phantom, Solflare, Backpack).
+- `sweep-stray`, `sweep-in`, `close`, and `close-table` verified on devnet
+  against real token mints and public RPCs.
+- A standalone source-wallet `close_to_source` interface (via the wallet
+  handoff or kit) so an owner who loses both the passkey and refund key can
+  still close a vault directly with the source wallet.
+- Parent-directory `fsync` when the kit first creates `refund-keys/`.
+- Small owner-only trial while upgradeable, followed by locking the Solana
+  program and the static IC passkey-page canister (`*.icp0.io`: revoke the
+  asset canister's own permissions, then remove its controllers) and
+  verifying locks publicly with `verify-release`.
+
+## Before going public
+
+- Review every folder README and CLI prompt wording once more before making
+  the repository public.
+- Enable GitHub private vulnerability reporting (referenced by
+  [SECURITY.md](../SECURITY.md)) when switching repository visibility.
+
+## Still undecided
+
+- Whether an optional future IC Fueler / tip-jar canister (archived on
+  `archive/dual-opening-with-helper`) will be deployed later to fund static
+  IC page canister cycles from voluntary SOL tips.
+- What further Rust-to-Lean correspondence evidence is required before
+  locking.
+- Whether trade proposals should remain public on-chain or be made private.
+- How larger-value approvals might be verified outside the browser page.
+- Which wallet apps and versions to target first for Wallet Standard, Android
+  MWA, and iOS Safari Universal Links handoff.
+- Whether to simplify `lock_down` in the approval-page UI (for example,
+  tucking it under the close/exit flow as an optional "freeze trading without
+  sweeping" choice, or dropping it in a future incompatible program version),
+  since closing is already instant and pays only the source wallet.
+
+## What is next
+
+1. Repeat `scripts/solana-verify-build.sh` on a second machine and compare
+   with the hashes above.
+2. With owner approval, run the devnet +
+   [real-device checklist](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
+   with throwaway keys and test SOL.
+3. Build Android MWA / additional mobile wallet handoffs, sweeping `intake`
+   SOL and stray tokens from the pages, and a standalone source-wallet
+   `close_to_source` interface. For the Hermes plugin: a pinned release, a
+   candidate pin, and an outside reproduction of its demo (roadmap step 6).
+4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
+   a second-machine rebuild, and, with the owner's approval, an IC mainnet
+   page canister to run the canister checks against.
+   (Transfer-fee mints stay accepted in `withdraw` and the sweeps, so they
+   can't be trapped in the vault; the model charges the fee.)
+
+Publishing the code, hosting pages, creating an Internet Computer canister,
+and spending money each require the project owner's approval.
+
+---
+
+# Recorded test runs (chronological log)
+
+## Pre-publish audit cleanup (`main`)
+
+2026-12-09, macOS host (on top of `fd33c63`). No program (`programs/vault/src` or
+`core/`), client/kit runtime, page runtime, or `formal*` proof code changed.
+
+- **Clutter removed:** deleted internal planning/spec docs under
+  `docs/superpowers/` and stale `2026-11-30` mainnet-fork snapshots under
+  `programs/vault/test/fork/results/`; refreshed
+  `programs/vault/test/results/measurements.json` against the current
+  92,088-byte `vault.so`.
+- **Docs aligned:** fixed the vault-rent contradiction in `docs/ARCHITECTURE.md`
+  and `docs/STATUS.md` (vault accounts are never closed and their rent is never
+  returned, even by `agent-vault close`; the gap on phone-opened vaults is
+  sweeping `intake` SOL / stray tokens without a kit setup file); moved the
+  current-state summary to the top of `docs/STATUS.md` and updated "What is
+  built", "Known limits", and "What is next"; updated stale wallet-handoff,
+  passkey-extraction, devnet-run, LOC (`3,320` at `870550c`), and line-number
+  references across `README.md`, `docs/ARCHITECTURE.md`,
+  `docs/VERIFIABLE-SETUP.md`, `programs/vault/README.md`,
+  `programs/vault/REVIEW_GUIDE.md`, `apps/approval-page/README.md`,
+  `apps/approval-page/REAL_DEVICE_SETUP.md`,
+  `apps/approval-page/REAL_DEVICE_CHECKLIST.md`, `packages/kit/README.md`,
+  `integrations/hermes/agent-vault/README.md`, and `formal/README.md`.
+- **Metadata & hygiene:** deduplicated three repeated allowlist entries in
+  `scripts/leak-patterns.txt`, updated `packages/kit/package.json` (synced to
+  `integrations/hermes/agent-vault/verifier/`) and
+  `apps/approval-page/package.json` descriptions, and added `.DS_Store` to
+  `.gitignore`.
+
+| Check | Command | Result |
+|---|---|---|
+| `packages/vault-client` | `npm --prefix packages/vault-client test` | **27 passed**, 0 failed |
+| `packages/kit` | `npm --prefix packages/kit test` | **172 passed**, 0 failed |
+| Approval page files & unit tests | `node scripts/page.mjs check` and `npm --prefix apps/approval-page test` | **Passed**; **90 passed**, 0 failed |
+| Hermes verifier copy & unit tests | `node integrations/hermes/scripts/verifier.mjs check`, `node --test integrations/hermes/test/*.test.mjs`, `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` | **Passed** (30 files); **59 passed** Node; **32 OK** Python |
+| Instruction measurements | `npm --prefix programs/vault/test run measure` | Refreshed `results/measurements.json` (22 rows, `vault.so` 92,088 B) |
+| Expected-build inputs | `node scripts/reviewer-demo.mjs --check-build-inputs` | **Passed** (matches `870550c`) |
+| Leak gate self-tests & scan | `bash scripts/test-leak-gate.sh`; `bash scripts/leak-gate.sh` | **210/210 passed**; working tree **Passed** |
+| Markdown links & `formal/README.md` lines | Relative file/anchor scan across all 17 `.md` files and line-ref check | **0 broken links/anchors**; all line refs valid |
+
+Not run in this pass: Rust host tests, LiteSVM/fuzzer, local validator,
+Playwright E2E, Hermes E2E, and Lean / `scripts/check-extracted.sh` (no Rust,
+Lean, or runtime code changed).
+
 ## Pre-publish cleanup (`main`)
 
-Working tree on top of `d5c672f`, 2026-12-09, macOS host. No program
+Committed in `c424386` (on top of `d5c672f`), 2026-12-09, macOS host. No program
 (`programs/`), client/kit runtime, page, or `formal*` code changed.
 
 - **`packages/vault-client/test/open.test.mjs`:** updated the program-source
@@ -98,7 +316,7 @@ vault on the first reads, a confirmed replacement, the deadline, and an
 approved trade whose execution window has passed. Not tested: a real lagging
 node behind a load balancer (the stale reads are simulated).
 
-A follow-up commit (the one that adds this paragraph) stops a stalled chain
+A follow-up commit (`ecfab6f`, merged in `fd33c63`) stops a stalled chain
 clock from holding off the local deadline: before it, each good read set the
 deadline afresh, so a clock that stopped moving while reads kept succeeding
 kept the watcher running. It also widens the margin after a good read from 10
@@ -237,10 +455,8 @@ Recorded on 2026-12-08, x86_64 macOS host.
 | Verified rebuild and reviewer demo | in a throwaway clone with a scratch commit of this working tree: `node scripts/reviewer-demo.mjs --record-build`, then `--check-build-inputs`, then `node scripts/reviewer-demo.mjs` | Recorded vault.so **92,088 bytes**, SHA-256 `1eb3ad22…c8d1b695`; inputs check **passed**; full run **7 passed**, 0 failed, 1 skipped, 6 not checked in **3.6 min**, with the rebuild equal to the record and both Blueprint ↔ README ↔ `CLAIMS` checks passing |
 | Leak gate | `scripts/leak-gate.sh`; `scripts/leak-gate.sh --history origin/main..HEAD` (with the private pattern file) | Working tree **Passed**; `origin/main..HEAD` **Passed**. The full `--history` still fails on older blobs this work did not touch. |
 
-`scripts/expected-build.json` in this working tree is unchanged, because its
-record must name a commit in this repository. After committing, run
-`node scripts/reviewer-demo.mjs --record-build` and commit the result.
-Otherwise `--check-build-inputs` will report it stale.
+Committed in `870550c`; `scripts/expected-build.json` was refreshed for that
+commit in `7dd864e`.
 
 Not run: the local validator suite, Playwright, the Hermes E2E, the kit and
 page unit tests (none of those areas changed), and a second machine's rebuild.
@@ -299,7 +515,7 @@ Found on the phone:
 Not run: Android; Chrome or Edge as the starting browser; a browser without
 CSS `:has()`; the page's rendering as the iPhone's toolbars come and go was
 looked at only by the owner, not recorded; tap counts; a Hermes agent session;
-closing the vault account; mainnet.
+sweeping `intake` SOL / stray tokens from the phone; mainnet.
 
 Later on the branch: Task 13 brought the same look to the computer kit's
 screens (`#do=enrol`, `#do=wallet-open`, `#do=check`, the start page), and
@@ -478,11 +694,15 @@ those requests to the local server behind it (the same files). Recorded on
 | `agent_vault_execute_trade` (stand-in route: the agent's own test tokens) | **Passed**: 1,000,000 lamports of wrapped SOL in, 1,500 test-token units out |
 | Exit with the passkey and `Send everything` on the phone | **Passed**: exit to the Phantom account; the SOL and 1,500 test-token units reached it. 6,180,000 lamports stayed in the vault account |
 
-Found, not fixed: as in the Chrome rehearsal, a phone-opened vault cannot be
-fully closed from the pages (the vault account's rent stays).
+Note: the 6,180,000 lamports left in the vault account are devnet's permanent
+rent-exempt minimum for the 2,272-byte vault account (vault accounts are never
+closed by either the pages or `agent-vault close`). What `Send everything` on
+the approval page still leaves to `agent-vault close` is plain SOL at `intake`
+and stray tokens, which a phone-opened vault has no kit setup file for.
 
 Not run: tap and app-switch counts were not recorded; a Hermes agent session;
-a real router; closing the vault account; Android; and any mainnet step.
+a real router; sweeping `intake` SOL / stray tokens from the phone; Android;
+and any mainnet step.
 
 ## Chrome rehearsal (`rehearsal-1`)
 
@@ -510,9 +730,12 @@ Chrome 158, Node 26.
 
 Found, not fixed:
 
-- **A phone-opened vault cannot be fully closed from the pages.** After exit and
-  `Send everything`, the vault account's lamports remain; the page points to
-  `agent-vault close`, which needs a kit-saved setup the phone flow never makes.
+- **Sweeping `intake` SOL / stray tokens from a phone-opened vault:** the
+  6,180,000 lamports remaining in the vault account are devnet's permanent
+  rent-exempt minimum (vault accounts are never closed by either the pages or
+  `agent-vault close`), but the approval page's `Send everything` note points
+  to `agent-vault close` for plain SOL still at the deposit (`intake`) address,
+  which needs a kit-saved setup the phone flow never makes.
 - **The extension path waits silently** at `Connect wallet` while the wallet's own
   connect prompt is open.
 - **Phantom's Auto-Confirm on localhost** did not sign the opening by itself: both
@@ -551,10 +774,8 @@ on this branch and on `main` alike, on older blobs this branch did not touch.
 ## Phantom phone spike (2026-12-07, no repository code)
 
 A throwaway test page (not committed) served over the owner's private
-Tailscale network at an HTTPS address, opened in Safari on the owner's
-iPhone, devnet only. It tested the phone owner flow's assumptions
-([design](superpowers/specs/2026-12-07-phone-owner-flow-design.md), "Spike
-results"):
+network at an HTTPS address, opened in Safari on the owner's iPhone, devnet
+only. It tested the phone owner flow's assumptions:
 
 | Check | Result |
 |---|---|
@@ -1502,169 +1723,3 @@ scripts; Node v26 / Rust 1.100.1 / Agave 4.4.2 / Lean 4.24.0):
 Compute units vary in steps of ~1,500 depending on PDA bump searches. Rows not
 marked "highest of 25 setups" come from one random setup and change between
 runs. Snapshot taken 2026-12-07 (UTC) against the 85,792-byte `vault.so`.
-
-## What is built
-
-| Part | State |
-|---|---|
-| Vault program (`programs/vault`) | Built locally (zero-config binary, 16 instructions, 3,296 Rust LOC including the 1,666-line `core/` crate (account layout, account checks and plain-data rules), counted at `bf29c20` as the non-blank lines not starting with `//` in the `.rs` files of `src/` and `core/src/`, without the `#[cfg(test)] mod tests` blocks (the same count gives the earlier 3,090 at `ec77c97` and 2,361 at `77d88f8`), 2,272-byte account, `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
-| Client (`packages/vault-client`) | Built locally; zero dependencies |
-| Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo`. One dependency, `@noble/curves`, for IC certificate signatures |
-| Static passkey pages (`apps/approval-page`) | Built locally: `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Deployed and locked on a local PocketIC replica in tests; not hosted |
-| Lean 4 formal model (`formal/`) | Built and checked locally and in CI on Lean 4.36.0: 22 public theorems in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and debit bounds |
-| Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (5/5). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see above) |
-| CI workflow (`.github/workflows/checks.yml`) | Covers `formal-lean`, `formal-extracted` (the extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `approval-page` (`page.mjs check` + unit), and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
-| Devnet deployment / real-device run | Not started |
-
-**Nobody independent has audited this code.** Nothing is locked. Rust-to-Lean
-correspondence beyond the plain-data rules of the 16 instructions (the
-wrappers, syscalls, passkey check and the cast from account bytes are
-assumed) and source-to-binary verification remain unproved.
-
-## Not tested
-
-- **Real phones, passkeys, and browsers:** Android Chrome (Google Password
-  Manager), Firefox, and third-party passkey managers (iOS Safari with Face ID
-  ran in `phone-run-1` and `phone-run-2` above; automated suites use headless
-  Chromium with a DevTools virtual authenticator).
-- **Real Solana wallet apps:** Solflare, Backpack, Android MWA, and any extra
-  instructions specific wallets might append beyond `ComputeBudget`,
-  `Lighthouse`, and `SPL Memo v2` (Phantom desktop extension and iOS app
-  deeplinks ran on devnet in `devnet-test-1`, `rehearsal-1`, `phone-run-1`, and
-  `phone-run-2`).
-- **Reproducible build across machines and against a deployment:** the
-  `solana-verify` and custom container builds have run on one machine only,
-  and neither has been compared with a deployed program.
-- **Devnet and public RPC providers:** nothing is released on devnet (only the
-  throwaway devnet deployment used for the devnet runs above exists);
-  `sweep-stray` and `sweep-in` have not been tested on devnet (`prepare-table`,
-  `close`, `close-table`, and browser devnet RPC calls ran in `devnet-test-1`,
-  `rehearsal-1`, `phone-run-1`, and `phone-run-2`).
-- **Mainnet-fork Jupiter routes (`programs/vault/test/fork`):** not run on
-  `main`.
-- **Node 20 and Linux local full suites:** `engines` declares Node >=20.11
-  (>=20.19 for the kit), but local runs used Node 26 on macOS (CI runs unit suites on Ubuntu + Node
-  22).
-- **Interactive typed `close` prompt against a real validator:** tested
-  against simulated RPCs in `packages/kit`; local-validator tests use
-  `--confirm-close`.
-- **Real transfer-hook program with `sweep_stray`:** tests use Token-2022
-  mints naming a hook program; Token-2022 rejects before invoking any hook
-  because `sweep_stray` supplies no extra accounts.
-- **Static IC page hosting (`*.icp0.io`):** pages have not been deployed to
-  an Internet Computer canister or tested through IC HTTP gateways. The
-  canister checks have run only against a local PocketIC replica.
-- **Trading-agent adapters:** the Hermes plugin has run only through its
-  tool handlers (`call_tool.py`) against a local validator, a simulated
-  network, and the throwaway devnet test runs above: not inside a running
-  Hermes agent session, and not installed from the catalog (it is not listed).
-  It has no trade router.
-
-## Known limits
-
-[Architecture](ARCHITECTURE.md) lists where money can get stuck or be lost
-and what must be trusted. Highlights:
-
-- **Vault rent is never returned.** Vault accounts are never closed, leaving
-  the 2,272-byte rent minimum behind (12,192,000 lamports = 0.012192 SOL at
-  mainnet's 2026-12-01 rate; rent can change).
-- **Pre-opening plain SOL at `intake`:** `wallet_open` does not draw from
-  `intake`. SOL sent there before opening stays stuck unless the vault is
-  later opened and `sweep_in` is called.
-- **Older setups and layouts are refused without migration:** legacy
-  backup-wallet setups, 7,062-byte vaults, `vault-settings-v1` codes, setup
-  record versions 1–2, and receipt-path tags (21, 24) are refused with clear
-  errors.
-- **Missing standalone tools:** closing directly with the source wallet,
-  browser/mobile wallet signing handoff, and trading-agent proposal/execution
-  CLIs are not built outside tests.
-- **`agent-vault close` and `sweep-stray`:** cannot verify off-chain who
-  controls the source wallet (check the full address with a second RPC before
-  typing `close`); refund key needs a small SOL balance for fees and new ATA
-  rent; non-transferable or transfer-hook tokens cannot move; lagging/unclear
-  RPC responses stop cleanly so you can rerun.
-- **Selling caps track purchase cost, not market value:** one approved bad
-  sale of an appreciated token can lose more than the per-trade buy cap.
-- **Browser URL history:** an RPC URL typed into a page is stored in the URL
-  fragment in browser history; never use an endpoint containing a private API
-  key.
-
-## Before a devnet test
-
-- Rebuild with `scripts/solana-verify-build.sh` on a second machine and
-  compare hashes; deploy only that build's `vault.so`.
-- With owner approval, deploy to devnet under a fresh program ID, host the
-  pinned static pages over HTTPS, and run
-  [REAL_DEVICE_CHECKLIST.md](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
-  with throwaway keys and free devnet SOL.
-
-Read-only devnet reference checks from 2026-12-01 (re-check before deploying):
-- Rent was `(bytes + 128) × 2,575` lamports (6,180,000 lamports for 2,272
-  bytes).
-- SPL Token and ATA programs were immutable; Token-2022 was upgradeable.
-- Note on Lighthouse: mainnet deployment was verified immutable (upgrade
-  authority `None`); devnet deployment was upgradeable.
-
-## Before real money
-
-At least:
-
-- Independent human security audit of the program, client, kit, pages, and
-  deployment/release workflow.
-- Cross-machine `solana-verify` build check, and `verify-from-repo` /
-  `get-program-hash` against the deployed program, before locking it.
-- Real-device passkey and wallet-app signing checks across iOS Safari,
-  Android Chrome, and target Solana wallets (Phantom, Solflare, Backpack).
-- `sweep-stray`, `sweep-in`, `close`, and `close-table` verified on devnet
-  against real token mints and public RPCs.
-- A standalone source-wallet `close_to_source` interface (via the wallet
-  handoff or kit) so an owner who loses both the passkey and refund key can
-  still close a vault directly with the source wallet.
-- Parent-directory `fsync` when the kit first creates `refund-keys/`.
-- Small owner-only trial while upgradeable, followed by locking the Solana
-  program and the static IC passkey-page canister (`*.icp0.io`: revoke the
-  asset canister's own permissions, then remove its controllers) and
-  verifying locks publicly with `verify-release`.
-
-## Before going public
-
-- Review every folder README and CLI prompt wording once more before making
-  the repository public.
-- Enable GitHub private vulnerability reporting (referenced by
-  [SECURITY.md](../SECURITY.md)) when switching repository visibility.
-
-## Still undecided
-
-- Whether an optional future IC Fueler / tip-jar canister (archived on
-  `archive/dual-opening-with-helper`) will be deployed later to fund static
-  IC page canister cycles from voluntary SOL tips.
-- What further Rust-to-Lean correspondence evidence is required before
-  locking.
-- Whether trade proposals should remain public on-chain or be made private.
-- How larger-value approvals might be verified outside the browser page.
-- Which wallet apps and versions to target first for Wallet Standard, Android
-  MWA, and iOS Safari Universal Links handoff.
-- Whether to simplify `lock_down` in the approval-page UI (for example,
-  tucking it under the close/exit flow as an optional "freeze trading without
-  sweeping" choice, or dropping it in a future incompatible program version),
-  since closing is already instant and pays only the source wallet.
-
-## What is next
-
-1. Repeat `scripts/solana-verify-build.sh` on a second machine and compare
-   with the hashes above.
-2. With owner approval, run the devnet +
-   [real-device checklist](../apps/approval-page/REAL_DEVICE_CHECKLIST.md)
-   with throwaway keys and test SOL.
-3. Build the wallet-signing handoff (Wallet Standard / MWA / iOS Universal
-   Links) and a standalone source-wallet `close_to_source` interface. For the
-   Hermes plugin: a pinned release, a candidate pin, and an outside
-   reproduction of its demo (roadmap step 6).
-4. Follow the [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap):
-   a second-machine rebuild, and, with the owner's approval, an IC mainnet
-   page canister to run the canister checks against.
-   (Transfer-fee mints stay accepted in `withdraw` and the sweeps, so they
-   can't be trapped in the vault; the model charges the fee.)
-
-Publishing the code, hosting pages, creating an Internet Computer canister,
-and spending money each require the project owner's approval.

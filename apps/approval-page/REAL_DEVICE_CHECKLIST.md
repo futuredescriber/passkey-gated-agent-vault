@@ -1,7 +1,9 @@
 # Real-device checklist
 
-Nothing in this repository has run on a real phone. Run this list before the
-approval page is locked, on devnet with throwaway vaults and no real funds,
+An iPhone (Safari + Face ID + Phantom) has been exercised on devnet in
+throwaway test runs (recorded in [STATUS.md](../../docs/STATUS.md)), but the
+full cross-device checklist below has not been completed. Run this list before
+the approval page is locked, on devnet with throwaway vaults and no real funds,
 prepared as [REAL_DEVICE_SETUP.md](REAL_DEVICE_SETUP.md) describes. The pages
 must be pinned to a devnet deployment (`--program-id` and `--genesis`), served
 over HTTPS at one origin, and verified against `site.PAGE_HASHES` and
@@ -20,7 +22,7 @@ Devices:
 
 | # | Check | How | iOS | Android | Manager |
 |---|---|---|---|---|---|
-| 1 | The passkey prompt appears on the first tap and is not refused because of timing. | On a swap approval over mobile data, tap "Approve with passkey" once. Expect the prompt at once and "Done — confirmed on Solana". A `NotAllowedError`, or a second prompt, fails. | | | |
+| 1 | The passkey prompt appears on the first tap and is not refused because of timing. | On a swap approval over mobile data, tap "Approve with Face ID" (or passkey button) once. Expect the prompt at once and confirmation (full "Done — confirmed on Solana" under Details). A `NotAllowedError`, or a second prompt, fails. | | | |
 | 2 | Enrolment makes a discoverable passkey on this page origin. | `/setup/#do=enrol`, create the passkey. Expect the `vault-passkey:...` enrolment code; the passkey appears in the device's passwords list under "Vault owner (date)". | | | |
 | 3 | The browser's signed data passes the program. | Sign `wallet_open` (`#do=wallet-open`), `approve`, and `withdraw` once each; each lands on devnet. Capture three `clientDataJSON` samples per browser (`proof.json` and `document.body.dataset.tx`) for the unit fixtures. | | | |
 | 4 | Flags and counter are accepted. | Synced passkeys report backup flags and a zero counter: opening and approvals still land. | | | |
@@ -36,7 +38,7 @@ Devices:
 | 14 | `#do=check` verifies the finalized wallet opening. | After `wallet_open` finalizes on devnet, open the kit's `#do=check` link (`setup` + `openSig`) on the phone and enter an independent devnet RPC. Expect the **whole** funding/source wallet address, limits, tokens, refund key's public address, and instruction to run `agent-vault refund-key` on your computer. | | | |
 | 15 | Local time is right. | "Approve by" shows UTC and the phone's own time, with the phone's date when it differs. | | | |
 | 16 | Background and return. | Open an approval screen, switch to another app for a minute, return: the screen stays (at most a short "could not re-check" notice), and the button works after the next re-check. | | | |
-| 17 | No page asks for the refund key. | Open `#do=wallet-open`, `#do=check`, overview, and an exit link. No page asks for the refund key or connects to a wallet, and the fee box warns never to paste that key. Do not paste it, not even to test this. | | | |
+| 17 | Kit screens and approval screens never ask for the refund key or connect to a wallet. | Open `#do=wallet-open`, `#do=check`, overview, and an exit link. None of those screens asks for the refund key or connects to a wallet, and the fee box warns never to paste that key (only `#do=open` connects to Phantom/Wallet Standard, and only `#do=restore` takes a saved refund key). Do not paste a refund key into a fee box, not even to test this. | | | |
 | 18 | A closed vault is clear. | Close vault C with `agent-vault close`. Once finalized, `#do=check` and the approval page say it is closed for good with the whole source address and offer no approvals. Then close vault D with a passkey exit on the approval page: expect the same, and everything goes to its source wallet. | | | |
 | 19 | Wrong origin, link, or passkey is refused. | At another origin, links are refused. Removing `setup` or `openSig` from `#do=check`, opening legacy `#do=confirm` or `#do=setup`, or adding `helper` or `program` parameters all fail before sending anything. A passkey from another vault gives "This passkey is not enrolled … Nothing was sent." | | | |
 | 20 | A practice trade on an opened vault. | Follow the supervised swap in [REAL_DEVICE_SETUP.md](REAL_DEVICE_SETUP.md#7-propose-and-execute-a-supervised-practice-swap) on vault A. Check the recorded proposal on the phone, approve it with the passkey, execute with the agent key, and verify the finalized balances and cleared proposal. | | | |
