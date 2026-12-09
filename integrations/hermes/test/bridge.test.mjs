@@ -203,19 +203,21 @@ test('invite link ends with &name=Robin when agent_name is given', async (t) => 
   assert.equal(file.agentName, 'Robin');
 });
 
-test('invite has no name parameter when not given', async (t) => {
+test('invite has no name parameter when not given, or given empty', async (t) => {
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
-  const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed' }, { chain, release, config: { data_dir: dir } });
-  assert.ok(result, error);
-  assert.ok(!new URLSearchParams(result.link.split('#')[1]).has('name'));
-  assert.ok(!('agentName' in readJson(path.join(dir, 'invitations', `${result.invitation.id}.json`))));
+  for (const name of [{}, { agent_name: '' }, { agent_name: '   ' }, { agent_name: null }]) {
+    const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', ...name }, { chain, release, config: { data_dir: dir } });
+    assert.ok(result, error);
+    assert.ok(!new URLSearchParams(result.link.split('#')[1]).has('name'), JSON.stringify(name));
+    assert.ok(!('agentName' in readJson(path.join(dir, 'invitations', `${result.invitation.id}.json`))));
+  }
 });
 
 test('invalid agent_name fails the tool with the checker\'s message', async (t) => {
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
-  for (const agent_name of ['<b>x</b>', 'a'.repeat(25), 'a\u202Eb', '']) {
+  for (const agent_name of ['<b>x</b>', 'a'.repeat(25), 'a\u202Eb', 'a  b', 7]) {
     const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', agent_name }, { chain, release, config: { data_dir: dir } });
     assert.equal(result, undefined);
     assert.match(error, /The agent name/);

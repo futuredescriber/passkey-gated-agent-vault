@@ -50,8 +50,16 @@ none makes one (an ed25519 key from Node's `crypto`, in the bridge's internal
 `hermes_cli.config.save_env_value_secure`, in the profile's `.env`. That tool's
 result adds `agentKeyGenerated` with the key's public address (never the key).
 Making a key runs under a lock file, `agent-key.lock` in the plugin's data
-directory, so two tools called at once save one key. A Hermes without
-`save_env_value_secure` gets a clear error asking you to set the key yourself.
+directory, so two tools called at once save one key. Under the lock the plugin
+reads the key again (Hermes's `get_secret`, then the profile's `.env` through
+`load_env`); if that read fails, it makes no key and the tool fails. After a
+save it writes `agent-key.json` beside the lock, holding only the key's public
+address. When that record exists but this session cannot see the key (a
+worker whose settings were frozen before the save, for example), the tool fails
+and asks for a new session (`/new`), so a second key never replaces the first.
+To make a fresh key on purpose, remove both the key from Hermes's settings and
+`agent-key.json`. A Hermes without `save_env_value_secure` gets a clear error
+asking you to set the key yourself.
 The vault's opening pays the agent key its agent fee, so a new key needs no
 funding for `agent_vault_invite` (`agent_vault_prepare_invitation` pays a
 lookup table's rent first, so it does).
@@ -112,7 +120,7 @@ key's public address, in its result.
   `token_list` is `fixed` or `expandable` (the link's `mode`). `agent_name` is
   the agent's own name as the owner knows it (1 to 24 letters, digits, spaces
   and `. - _ '`, checked by the same `checkAgentName` the pages use; anything
-  else fails the tool). It is added last to the link as `name`, only when given,
+  else fails the tool; empty or only spaces counts as not given). It is added last to the link as `name`, only when given,
   and the pages show it as a label from the link, next to the agent's key: it is
   never signed and never checked. It runs the
   same release check as `prepare`; if any check fails there is no link and no
@@ -257,7 +265,8 @@ cannot tell).
   agent key.
 - **Stored data:** Hermes stores the agent key in the profile's `.env` (a key
   the plugin made is saved there with `save_env_value_secure`). The plugin
-  keeps an empty `agent-key.lock` in its Hermes data directory. The
+  keeps an empty `agent-key.lock` and, once it has made a key, `agent-key.json`
+  (that key's public address only) in its Hermes data directory. The
   plugin writes `invitations/<id>.json` (public values: agent address, mints,
   mode, amount, times, used flag, the agent's name if given) in its Hermes data directory, one per setup
   link, kept after they expire (marked used, with the vault, once found);

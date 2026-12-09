@@ -55,18 +55,17 @@ def _reread_secret(name):
     """A secret read again under the key lock: get_secret, then this profile's saved .env values.
 
     The second read finds a key that another process (or another turn whose
-    secret view this one does not share) has just saved, so two first uses
-    never make two different keys.
+    secret view this one does not share) has just saved. A read that fails
+    raises, so the plugin makes no key it cannot be sure is the first. (A
+    worker with a frozen config sees no .env values here; the plugin's own
+    record of a saved key covers that case.)
     """
     value = _get_secret(name)
     if value or name != KEY_NAME:
         return value
-    try:
-        from hermes_cli.config import load_env
+    from hermes_cli.config import load_env
 
-        return load_env().get(name) or None
-    except Exception:
-        return None
+    return load_env().get(name) or None
 
 
 def _data_dir():

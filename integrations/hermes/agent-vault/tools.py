@@ -14,6 +14,7 @@ approval itself. A tool that would wait for the owner refuses to wait in
 unattended runs (cron, the messaging gateway, single-query runs).
 """
 
+import errno
 import json
 import os
 import shutil
@@ -39,6 +40,7 @@ MAX_WAIT_SECONDS = 600
 POLL_SECONDS = 5
 CONFIG_KEYS = ("rpc", "page_rpc", "ic_url", "ic_root_key", "refund_topup_lamports")
 KEY_LOCK = "agent-key.lock"
+KEY_RECORD = "agent-key.json"
 
 SET_IT_YOURSELF = (
     f"Set {KEY_NAME} yourself through Hermes's secret settings (a new throwaway devnet key, as a JSON "
@@ -48,6 +50,20 @@ CANNOT_SAVE = (
     "The agent key is not set, and this Hermes gives the plugin no way to save one "
     f"(hermes_cli.config.save_env_value_secure is missing). {SET_IT_YOURSELF}"
 )
+CANNOT_CHECK = (
+    "The plugin could not check whether an agent key was already saved, so it made none (a second key "
+    f"would replace the first). Start a new session (/new) and call the tool again. {SET_IT_YOURSELF}"
+)
+SAVE_FAILED = f"Hermes could not save the new agent key, so the plugin did not use it. {SET_IT_YOURSELF}"
+
+
+def _already_made(address):
+    return (
+        f"This plugin already made and saved an agent key ({address}), but this session cannot see it, so it "
+        "made no second key (a second key would replace the first). Start a new session (/new) and call the "
+        f"tool again. {SET_IT_YOURSELF}"
+    )
+
 
 UNATTENDED = (
     "This waits for the owner, so it is not available in unattended runs (cron, "
@@ -131,7 +147,9 @@ TOOLS = {
                 "token_list": {"type": "string", "enum": ["fixed", "expandable"], "description": "fixed: only the starter mints; expandable: the owner may add tokens later."},
                 "agent_name": {
                     "type": "string",
-                    "description": "Your own name, as the owner knows you. Shown on the owner's pages as a label from the link, not checked.",
+                    "maxLength": 24,
+                    "description": "Your own name, as the owner knows you (1 to 24 letters, digits, spaces and . - _ '; "
+                                   "leave it out or empty for none). Shown on the owner's pages as a label from the link, not checked.",
                 },
             },
             ["amount_sol", "starter_mints", "token_list"],
@@ -245,6 +263,10 @@ class ToolFailure(Exception):
     pass
 
 
+# msvcrt.locking errors that mean another process holds the lock
+_LOCK_BUSY = {getattr(errno, "EDEADLOCK", errno.EDEADLK), errno.EACCES}
+
+
 class _KeyLock:
     """An exclusive lock on a file in the plugin's data folder, across threads and processes.
 
@@ -266,8 +288,9 @@ class _KeyLock:
                     try:
                         msvcrt.locking(self._file.fileno(), msvcrt.LK_LOCK, 1)
                         break
-                    except OSError:  # LK_LOCK gives up after about 10 seconds; keep waiting
-                        continue
+                    except OSError as e:  # LK_LOCK gives up after about 10 seconds; keep waiting
+                        if e.errno not in _LOCK_BUSY:
+                            raise
         except BaseException:
             self._file.close()
             raise
@@ -282,6 +305,21 @@ class _KeyLock:
                 msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
         finally:
             self._file.close()
+
+
+def _write_record(path, address):
+    """Records that this plugin made and saved a key: its public address, never the key."""
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps({"address": address}) + "\n")
+    os.replace(temp, path)
+
+
+def _recorded_address(path):
+    try:
+        address = json.loads(path.read_text()).get("address")
+    except (OSError, ValueError, AttributeError):
+        address = None
+    return address if isinstance(address, str) and address else "address unreadable"
 
 
 class VaultTools:
@@ -344,26 +382,49 @@ class VaultTools:
         return json.dumps(key, separators=(",", ":")), address
 
     def _agent_key(self):
-        """The agent key from Hermes; on first use, a new one, made once and saved through Hermes."""
+        """The agent key from Hermes; on first use, a new one, made once and saved through Hermes.
+
+        Under the lock, a key is made only when the re-read worked and found none, and no earlier
+        call has recorded making one (the record holds the public address only). Otherwise the
+        call fails: a second key would replace the first in Hermes's settings.
+        """
         key = self._get_secret(KEY_NAME)
         if key:
             return key
         if self._save_secret is None:
             raise ToolFailure(CANNOT_SAVE)
-        with _KeyLock(self._data_path() / KEY_LOCK):
+        data = self._data_path()
+        record = data / KEY_RECORD
+        with _KeyLock(data / KEY_LOCK):
             # Another call may have made and saved one while this call waited.
-            key = self._reread_secret(KEY_NAME)
+            try:
+                key = self._reread_secret(KEY_NAME)
+            except ToolFailure:
+                raise
+            except Exception:
+                raise ToolFailure(CANNOT_CHECK) from None
             if key:
                 return key
+            if record.exists():
+                raise ToolFailure(_already_made(_recorded_address(record)))
             text, address = self._new_key()
             try:
                 self._save_secret(KEY_NAME, text)
             except ToolFailure:
                 raise
-            except Exception as e:
-                reason = str(e) if str(e) and text not in str(e) else type(e).__name__
-                raise ToolFailure(f"Hermes could not save the new agent key ({reason}). {SET_IT_YOURSELF}") from None
-            saved = self._reread_secret(KEY_NAME)
+            except Exception:
+                raise ToolFailure(SAVE_FAILED) from None  # a fixed message: no form of the key can leak
+            try:
+                _write_record(record, address)
+            except OSError:
+                raise ToolFailure(
+                    f"The new agent key ({address}) was saved, but the plugin could not record it in its data "
+                    "folder. Start a new session (/new) and call the tool again"
+                ) from None
+            try:
+                saved = self._reread_secret(KEY_NAME)
+            except Exception:
+                saved = None
         # Hermes publishes a saved secret to this process at once; if this turn's secret view
         # still lacks it, this call uses the key it has just saved, and later calls read it.
         key = saved or text

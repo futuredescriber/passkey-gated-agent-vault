@@ -121,6 +121,9 @@ class Registration(unittest.TestCase):
         self.assertRegex(text, r"provides_tools:\n(?:  - \w+\n)*  - agent_vault_invite\n")
         self.assertTrue(tools.TOOLS["agent_vault_invite"][1], "it needs the agent key")
         self.assertRegex(text, r"refund_topup_lamports:\n    type: int\n    default: 2000000")
+        name = tools.TOOLS["agent_vault_invite"][2]["parameters"]["properties"]["agent_name"]
+        self.assertEqual(name["maxLength"], 24)
+        self.assertIn("letters, digits, spaces", name["description"])
 
     def test_install_asks_for_no_key_and_says_to_start_a_new_session(self):
         text = (PLUGIN / "plugin.yaml").read_text()
@@ -392,6 +395,46 @@ class AgentKey(unittest.TestCase):
         data_text = self.all_data_text()
         for form in secret_forms:
             self.assertNotIn(form, data_text, "the key is never written to the plugin's data folder")
+        record = json.loads((Path(self.data) / tools.KEY_RECORD).read_text())
+        self.assertEqual(record, {"address": base58(key[32:])}, "the record holds the public address only")
+
+    def test_a_second_call_that_cannot_see_the_saved_key_makes_no_second_key(self):
+        bridge = Bridge(FAKE_KEY, {"ok": True, "result": {"agentPublicKey": "A"}})
+        vault_tools, restore = make(bridge)
+        self.addCleanup(restore)
+        # A frozen secret view (a managed worker): neither get_secret nor the re-read ever sees the save.
+        secrets = Secrets(visible_after_save=False)
+        first = call(self.tools_for(secrets), "agent_vault_info", {})
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(len(secrets.saves), 1)
+        self.assertEqual(json.loads((Path(self.data) / tools.KEY_RECORD).read_text()),
+                         {"address": FAKE_KEY["result"]["address"]})
+        for vault_tools in (self.tools_for(secrets), self.tools_for(Secrets())):  # this worker, another worker
+            again = call(vault_tools, "agent_vault_info", {})
+            self.assertFalse(again["ok"], again)
+            self.assertIn("Start a new session", again["error"])
+            self.assertIn(FAKE_KEY["result"]["address"], again["error"])
+            self.assertIn("Set AGENT_VAULT_AGENT_KEY", again["error"])
+        self.assertEqual(len(secrets.saves), 1, "no second key is saved")
+        self.assertEqual([r["request"]["tool"] for r in bridge.requests], ["new_key", "info"])
+
+    def test_a_reread_that_fails_makes_no_key(self):
+        bridge = Bridge(FAKE_KEY)
+        vault_tools, restore = make(bridge)
+        self.addCleanup(restore)
+        secrets = Secrets()
+
+        def broken(name):
+            raise RuntimeError("cannot read the profile's .env")
+
+        secrets.reread_secret = broken
+        answer = call(self.tools_for(secrets, reread=True), "agent_vault_info", {})
+        self.assertFalse(answer["ok"])
+        self.assertIn("could not check", answer["error"])
+        self.assertIn("Set AGENT_VAULT_AGENT_KEY", answer["error"])
+        self.assertEqual(secrets.saves, [])
+        self.assertEqual(bridge.requests, [], "no key is made")
+        self.assertFalse((Path(self.data) / tools.KEY_RECORD).exists())
 
     @unittest.skipUnless(HAS_NODE, "needs Node")
     def test_two_calls_at_once_make_one_key(self):
@@ -476,7 +519,9 @@ class AgentKey(unittest.TestCase):
         answer = vault_tools.handler("agent_vault_info")({})
         self.assertIn("Set AGENT_VAULT_AGENT_KEY", answer)
         self.assertNotIn("7,7,7", answer)
+        self.assertNotIn("administrator", answer, "the save error's own text is never relayed")
         self.assertEqual([r["request"]["tool"] for r in bridge.requests], ["new_key"])
+        self.assertFalse((Path(self.data) / tools.KEY_RECORD).exists(), "nothing was saved, so nothing is recorded")
 
 
 class HermesSecretSave(unittest.TestCase):
@@ -491,6 +536,22 @@ class HermesSecretSave(unittest.TestCase):
             plugin._save_secret("AGENT_VAULT_AGENT_KEY", "[k]")
         self.assertEqual(calls, [("save", "AGENT_VAULT_AGENT_KEY", "[k]"), ("invalidate",)])
 
+    def test_the_reread_lets_a_failed_env_read_fail(self):
+        def broken():
+            raise OSError("cannot read .env")
+
+        with hermes_modules(**{
+            "hermes_cli": {}, "hermes_cli.config": {"load_env": broken},
+            "agent": {}, "agent.secret_scope": {"get_secret": lambda name, default=None: None},
+        }):
+            with self.assertRaises(OSError):
+                plugin._reread_secret("AGENT_VAULT_AGENT_KEY")
+        with hermes_modules(**{
+            "hermes_cli": {}, "hermes_cli.config": {"load_env": lambda: {"AGENT_VAULT_AGENT_KEY": "[k]"}},
+            "agent": {}, "agent.secret_scope": {"get_secret": lambda name, default=None: None},
+        }):
+            self.assertEqual(plugin._reread_secret("AGENT_VAULT_AGENT_KEY"), "[k]")
+
     def test_hermes_without_secure_save_gives_clear_error(self):
         data = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(data, ignore_errors=True))
@@ -499,7 +560,7 @@ class HermesSecretSave(unittest.TestCase):
         tools.subprocess.run = bridge
         self.addCleanup(lambda: setattr(tools.subprocess, "run", original))
         with hermes_modules(**{
-            "hermes_cli": {}, "hermes_cli.config": {"save_env_value": lambda n, v: None},
+            "hermes_cli": {}, "hermes_cli.config": {"save_env_value": lambda n, v: None, "load_env": lambda: {}},
             "agent": {}, "agent.secret_scope": {"get_secret": lambda name, default=None: None},
             "plugins": {}, "plugins.plugin_storage": {"plugin_data_dir": lambda name: Path(data)},
         }):
@@ -511,6 +572,42 @@ class HermesSecretSave(unittest.TestCase):
         self.assertIn("save_env_value_secure", answer["error"])
         self.assertNotIn("Traceback", answer["error"])
         self.assertNotIn("7,7,7", answer["error"])
+
+
+class WindowsKeyLock(unittest.TestCase):
+    """The msvcrt branch of the key lock, with a stand-in msvcrt (this test also runs off Windows)."""
+
+    def setUp(self):
+        self.data = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.data, ignore_errors=True))
+        saved = (tools.fcntl, getattr(tools, "msvcrt", None))
+        self.addCleanup(lambda: (setattr(tools, "fcntl", saved[0]), setattr(tools, "msvcrt", saved[1])))
+        tools.fcntl = None
+
+    def fake_msvcrt(self, *errors):
+        calls, errors = [], list(errors)
+
+        def locking(fd, mode, size):
+            calls.append(mode)
+            if mode == "lock" and errors:
+                raise errors.pop(0)
+
+        tools.msvcrt = types.SimpleNamespace(LK_LOCK="lock", LK_UNLCK="unlock", locking=locking)
+        return calls
+
+    def test_waits_while_another_process_holds_the_lock(self):
+        busy = sorted(tools._LOCK_BUSY)
+        calls = self.fake_msvcrt(*(OSError(code, "busy") for code in busy))
+        with tools._KeyLock(Path(self.data) / "agent-key.lock"):
+            pass
+        self.assertEqual(calls, ["lock"] * (len(busy) + 1) + ["unlock"])
+
+    def test_any_other_lock_error_is_raised(self):
+        calls = self.fake_msvcrt(OSError(__import__("errno").EBADF, "bad file"))
+        with self.assertRaises(OSError):
+            with tools._KeyLock(Path(self.data) / "agent-key.lock"):
+                self.fail("the lock was not taken")
+        self.assertEqual(calls, ["lock"])
 
 
 @unittest.skipUnless(HAS_NODE, "needs Node")

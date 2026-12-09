@@ -212,9 +212,13 @@ function starterMints(value, mode) {
   return mints;
 }
 
-/** The agent's own name for the links, checked as the pages check it; undefined when none was given. A label only. */
+/**
+ * The agent's own name for the links, checked as the pages check it. A label only.
+ * Undefined when none was given: absent, null, or empty or only spaces, as models often send "".
+ */
 function agentNameOf(value) {
   if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string' && value.trim() === '') return undefined;
   try { return V.checkAgentName(value); } catch (e) { fail(plain(e.message)); }
 }
 
