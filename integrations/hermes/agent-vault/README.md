@@ -41,13 +41,28 @@ The plugin is not in the catalog. Installing from a clone of this repository
 (`hermes plugins install file:///PATH/TO/REPO#integrations/hermes/agent-vault`)
 is the only route today, and Hermes warns that it is a local URL.
 
-Settings. `hermes plugins install` asks for the key; the others are the
-plugin's settings (`plugins.entries.agent-vault.settings` in the profile's
-`config.yaml`, or the plugin settings in the desktop app):
+Installing asks for nothing. Hermes then shows `after-install.md`: start a
+new session (`/new`) so the tools load.
+
+**The agent key.** On first use, the first tool that needs the key and finds
+none makes one (an ed25519 key from Node's `crypto`, in the bridge's internal
+`new_key` command) and saves it as `AGENT_VAULT_AGENT_KEY` with Hermes's own
+`hermes_cli.config.save_env_value_secure`, in the profile's `.env`. That tool's
+result adds `agentKeyGenerated` with the key's public address (never the key).
+Making a key runs under a lock file, `agent-key.lock` in the plugin's data
+directory, so two tools called at once save one key. A Hermes without
+`save_env_value_secure` gets a clear error asking you to set the key yourself.
+The vault's opening pays the agent key its agent fee, so a new key needs no
+funding for `agent_vault_invite` (`agent_vault_prepare_invitation` pays a
+lookup table's rent first, so it does).
+
+The other settings are the plugin's own
+(`plugins.entries.agent-vault.settings` in the profile's `config.yaml`, or the
+plugin settings in the desktop app):
 
 | Setting | Kind | Use |
 |---|---|---|
-| `AGENT_VAULT_AGENT_KEY` | secret (`requires_env`) | The agent's key: a JSON list of 64 numbers (Solana's key file format). Hermes stores it in the profile's `.env`; the plugin reads it only through `agent.secret_scope.get_secret`, never from a key file |
+| `AGENT_VAULT_AGENT_KEY` | secret (made on first use; optional to set) | The agent's key: a JSON list of 64 numbers (Solana's key file format). Hermes stores it in the profile's `.env`; the plugin reads it through `agent.secret_scope.get_secret` (and, under the key lock only, Hermes's `load_env`), never from a key file. Set it yourself to use a key you made |
 | `rpc` | required | An `https://` devnet RPC, or a local validator at `http://127.0.0.1` |
 | `page_rpc` | optional | An RPC URL that may appear in the owner's approval links. Without it, `agent_vault_propose_trade` gives the link's parts but no link |
 | `refund_topup_lamports` | optional, default 2000000 | How much the agent sends to a vault's refund key for approval fees (0.002 SOL): once when `agent_vault_find_vault` matches the vault to an invitation, and as a refill in `agent_vault_propose_trade` |
@@ -83,6 +98,8 @@ them); the bridge runs only that code.
 ## Tools
 
 Each call returns JSON: `{"ok": true, "result": ...}` or `{"ok": false, "error": "..."}`.
+The call that made the agent key (first use) also has `agentKeyGenerated`, the
+key's public address, in its result.
 
 - **`agent_vault_info`**: the agent's public key, the pinned release (fingerprint,
   program, network, page origin), the page where the owner makes a passkey
@@ -229,8 +246,12 @@ cannot tell).
   used.
 - **Subprocess:** each tool call runs `node bridge.mjs` once in this folder,
   with an environment holding only `PATH` and, for tools that sign or check
-  the agent, `AGENT_VAULT_AGENT_KEY`. It is stopped after 300 seconds.
-- **Stored data:** Hermes stores the agent key in the profile's `.env`. The
+  the agent, `AGENT_VAULT_AGENT_KEY`. It is stopped after 300 seconds. On
+  first use, one more run (`new_key`, environment `PATH` only) makes the
+  agent key.
+- **Stored data:** Hermes stores the agent key in the profile's `.env` (a key
+  the plugin made is saved there with `save_env_value_secure`). The plugin
+  keeps an empty `agent-key.lock` in its Hermes data directory. The
   plugin writes `invitations/<id>.json` (public values: agent address, mints,
   mode, amount, times, used flag) in its Hermes data directory, one per setup
   link, kept after they expire (marked used, with the vault, once found);

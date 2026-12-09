@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { connect, fingerprintOf, handle, pinnedRelease } from '../agent-vault/bridge.mjs';
-import { newKey } from '../../../packages/kit/src/keys.js';
+import { newKey, parseKeyFile } from '../../../packages/kit/src/keys.js';
 import { buildSetup, readSetup } from '../../../packages/kit/src/setup.js';
 import * as V from '../../../packages/vault-client/src/index.js';
 import { FakeChain } from '../../../packages/kit/test/fake-chain.mjs';
@@ -82,6 +82,19 @@ test('info: the agent key from the environment only, and the owner\'s starting l
   const bad = await call('info', {}, { keys: { AGENT_VAULT_AGENT_KEY: '[1,2,3]' } });
   assert.match(bad.error, /not a valid key/);
   assert.ok(!bad.error.includes('[1,2,3]'), 'an error never quotes the key');
+});
+
+test('new_key returns a 64-byte Solana key whose public half matches address', async () => {
+  const { key, address } = await handle({ tool: 'new_key' }, {});
+  assert.equal(key.length, 64);
+  assert.ok(key.every((b) => Number.isInteger(b) && b >= 0 && b <= 255));
+  assert.equal(parseKeyFile(JSON.stringify(key), 'new key').address, address);
+  assert.equal(V.toAddress(Uint8Array.from(key.slice(32))), address);
+  const other = await handle({ tool: 'new_key' }, {});
+  assert.notEqual(other.address, address, 'each call makes a new key');
+  // It is the plugin's internal command, not a tool, and needs no key, release or settings.
+  const { TOOLS } = await import('../agent-vault/bridge.mjs');
+  assert.ok(!Object.hasOwn(TOOLS, 'new_key'));
 });
 
 test('prepare: a failed release check returns its reason and no invitation, before any table is made', async () => {

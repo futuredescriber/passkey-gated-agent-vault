@@ -3,7 +3,10 @@
 Each tool runs bridge.mjs with Node, which runs the vault kit's own code
 (copied unchanged into verifier/). This module only routes: it reads the
 agent key through Hermes's secret route, passes it to that one Node process
-in its environment, and turns the answer into the tool's JSON result.
+in its environment, and turns the answer into the tool's JSON result. When
+Hermes has no agent key yet, the first tool that needs one makes it (the
+bridge's internal new_key) and saves it through Hermes's secret settings; a
+result shows only its public address.
 
 Nothing here approves anything. The owner approves every action with a
 passkey on the vault's own pages, and the Solana program checks that
@@ -15,8 +18,15 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 KEY_NAME = "AGENT_VAULT_AGENT_KEY"
@@ -28,6 +38,16 @@ BRIDGE_TIMEOUT_SECONDS = 300
 MAX_WAIT_SECONDS = 600
 POLL_SECONDS = 5
 CONFIG_KEYS = ("rpc", "page_rpc", "ic_url", "ic_root_key", "refund_topup_lamports")
+KEY_LOCK = "agent-key.lock"
+
+SET_IT_YOURSELF = (
+    f"Set {KEY_NAME} yourself through Hermes's secret settings (a new throwaway devnet key, as a JSON "
+    "list of 64 numbers); the plugin never reads it from a key file"
+)
+CANNOT_SAVE = (
+    "The agent key is not set, and this Hermes gives the plugin no way to save one "
+    f"(hermes_cli.config.save_env_value_secure is missing). {SET_IT_YOURSELF}"
+)
 
 UNATTENDED = (
     "This waits for the owner, so it is not available in unattended runs (cron, "
@@ -221,17 +241,62 @@ class ToolFailure(Exception):
     pass
 
 
+class _KeyLock:
+    """An exclusive lock on a file in the plugin's data folder, across threads and processes.
+
+    The file stays empty: it only orders the processes that might make a key.
+    """
+
+    def __init__(self, path):
+        self._path = Path(path)
+
+    def __enter__(self):
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = open(self._path, "a+b")
+        try:
+            if fcntl is not None:
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_EX)
+            else:
+                self._file.seek(0)
+                while True:
+                    try:
+                        msvcrt.locking(self._file.fileno(), msvcrt.LK_LOCK, 1)
+                        break
+                    except OSError:  # LK_LOCK gives up after about 10 seconds; keep waiting
+                        continue
+        except BaseException:
+            self._file.close()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if fcntl is not None:
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            else:
+                self._file.seek(0)
+                msvcrt.locking(self._file.fileno(), msvcrt.LK_UNLCK, 1)
+        finally:
+            self._file.close()
+
+
 class VaultTools:
     """The tools, given Hermes's secret and config routes.
 
     get_secret(name) and get_config(key) are Hermes's own; unattended() says
-    whether this run has no one to wait for. release_dir is the plugin's own
-    release/ folder: tests may pass another, nothing at runtime does.
+    whether this run has no one to wait for. save_secret(name, value) saves a
+    secret through Hermes (None: the plugin cannot make its own key), and
+    reread_secret(name) reads one again after another call may have saved it
+    (default: get_secret). release_dir is the plugin's own release/ folder:
+    tests may pass another, nothing at runtime does.
     """
 
-    def __init__(self, get_secret, get_config, unattended, *, release_dir=RELEASE_DIR,
-                 state_dir=None, data_dir=None, sleep=time.sleep, clock=time.monotonic):
+    def __init__(self, get_secret, get_config, unattended, *, save_secret=None, reread_secret=None,
+                 release_dir=RELEASE_DIR, state_dir=None, data_dir=None, sleep=time.sleep, clock=time.monotonic):
         self._get_secret = get_secret
+        self._save_secret = save_secret
+        self._reread_secret = reread_secret or get_secret
+        self._call = threading.local()  # what the current call did: its generated key's address
         self._get_config = get_config
         self._unattended = unattended
         self._release_dir = Path(release_dir)
@@ -260,17 +325,56 @@ class VaultTools:
             config["data_dir"] = str(self._data_dir() if callable(self._data_dir) else self._data_dir)
         return config
 
+    def _data_path(self):
+        if self._data_dir is None:
+            raise ToolFailure(f"The plugin has no data folder, so it cannot make an agent key. {SET_IT_YOURSELF}")
+        return Path(self._data_dir() if callable(self._data_dir) else self._data_dir)
+
+    def _new_key(self):
+        """A new key from the bridge, as (key file text, address). The text is only ever saved."""
+        made = self._run({"tool": "new_key"}, {"PATH": os.environ.get("PATH", "")})
+        key, address = (made or {}).get("key"), (made or {}).get("address")
+        if not (isinstance(key, list) and len(key) == 64 and all(type(b) is int and 0 <= b <= 255 for b in key)
+                and isinstance(address, str) and address):
+            raise ToolFailure("The kit made a key in an unexpected form, so none was saved")
+        return json.dumps(key, separators=(",", ":")), address
+
+    def _agent_key(self):
+        """The agent key from Hermes; on first use, a new one, made once and saved through Hermes."""
+        key = self._get_secret(KEY_NAME)
+        if key:
+            return key
+        if self._save_secret is None:
+            raise ToolFailure(CANNOT_SAVE)
+        with _KeyLock(self._data_path() / KEY_LOCK):
+            # Another call may have made and saved one while this call waited.
+            key = self._reread_secret(KEY_NAME)
+            if key:
+                return key
+            text, address = self._new_key()
+            try:
+                self._save_secret(KEY_NAME, text)
+            except ToolFailure:
+                raise
+            except Exception as e:
+                reason = str(e) if str(e) and text not in str(e) else type(e).__name__
+                raise ToolFailure(f"Hermes could not save the new agent key ({reason}). {SET_IT_YOURSELF}") from None
+            saved = self._reread_secret(KEY_NAME)
+        # Hermes publishes a saved secret to this process at once; if this turn's secret view
+        # still lacks it, this call uses the key it has just saved, and later calls read it.
+        key = saved or text
+        if key == text:
+            self._call.generated = address
+        return key
+
     def _bridge(self, tool, args, needs_key):
         env = {"PATH": os.environ.get("PATH", "")}
         if needs_key:
-            key = self._get_secret(KEY_NAME)
-            if not key:
-                raise ToolFailure(
-                    f"The agent key is not set. Set {KEY_NAME} through Hermes's secret settings; "
-                    "the plugin never reads it from a file"
-                )
-            env[KEY_NAME] = key
+            env[KEY_NAME] = self._agent_key()
         request = {"tool": tool, "args": args, "config": self._config(), "releaseDir": str(self._release_dir)}
+        return self._run(request, env)
+
+    def _run(self, request, env):
         try:
             done = subprocess.run(
                 [self._node(), str(BRIDGE)],
@@ -324,6 +428,14 @@ class VaultTools:
         """Runs one tool; returns its result, or raises ToolFailure."""
         if name not in TOOLS:
             raise ToolFailure(f"Unknown tool {name}")
+        self._call.generated = None
+        result = self._tool(name, args)
+        if self._call.generated and isinstance(result, dict):
+            # The public address only, so the agent can tell the owner which key it made.
+            result["agentKeyGenerated"] = self._call.generated
+        return result
+
+    def _tool(self, name, args):
         tool, needs_key, _ = TOOLS[name]
         args = dict(args or {})
         if name == "agent_vault_status":

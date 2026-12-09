@@ -19,13 +19,6 @@ provides_tools:
   - agent_vault_propose_trade
   - agent_vault_trade_status
   - agent_vault_execute_trade
-requires_env:
-  - name: AGENT_VAULT_AGENT_KEY
-    description: >-
-      The agent's Solana key, as a JSON list of 64 numbers (Solana's key file
-      format). Use a new throwaway key for devnet. It can propose trades, carry
-      out approved ones and pay small fees; it cannot approve or withdraw.
-    secret: true
 config_schema:
   rpc:
     type: str
