@@ -37,11 +37,7 @@ tests can close a vault with the source wallet, and mobile wallet handoff
 `sign-opening` command connects desktop Wallet Standard browser extensions
 (Phantom, Solflare, Backpack) on localhost after `check-opening` verifies the
 exact message. The Hermes plugin proposes trades and carries out approved ones,
-but only along a route it is given. After it proposes a trade, it also returns
-a watch command and writes a small watch file in its data folder; the agent
-runs that command in the background, and it ends when the owner's approval is
-on chain (or the proposal is replaced or past its approve-by time), so the agent
-can carry the trade out without polling. The sections below say where this matters.
+but only along a route it is given. The sections below say where this matters.
 
 ---
 
@@ -178,6 +174,13 @@ sequenceDiagram
    external route, and `finish_swap`. The program sends the agent the exact
    approved input, the route runs, and `finish_swap` cancels the whole
    transaction unless the sleeve received at least the approved minimum.
+
+In the Hermes plugin, the tool that proposes a trade also writes a small watch
+file in its data folder and returns a watch command. Its description tells the
+agent to run that command in the background, so that the agent is told when the
+owner's approval is on chain (the command also ends when the proposal is
+replaced or cleared, or the approve-by time has passed). The watcher only
+reads; carrying the trade out is still the agent's own step 3.
 
 Each vault has one sleeve: its reserve is wrapped SOL, and it has a list of up
 to 8 tokens it can trade. At creation the owner chooses a permanent list mode.

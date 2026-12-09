@@ -195,6 +195,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   const watcher = spawn('sh', ['-c', proposed.result.watch.command], { stdio: ['ignore', 'pipe', 'pipe'] });
   let watchOut = '';
   watcher.stdout.on('data', (d) => { watchOut += d; });
+  watcher.stderr.on('data', (d) => { watchOut += `[stderr] ${d}`; });
   const watchExit = new Promise((resolve) => watcher.on('close', (code) => resolve(code)));
   t.after(() => watcher.kill());
   const waitUnattended = tool('agent_vault_trade_status', { ...trade, wait_seconds: 60 }, { unattended: true });

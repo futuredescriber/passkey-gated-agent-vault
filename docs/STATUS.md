@@ -19,13 +19,14 @@ keys.
 Recorded 2026-12-09 on the `approval-watch` branch, macOS host. Commits
 `e6b915a` (the watcher, `watch.mjs`, and a `watch` result from
 `agent_vault_propose_trade`), `3bc1f9d` (the watcher always ends; a proposal
-whose watch file fails to write is kept), and the commit that adds the
-end-to-end check and this entry. Nothing in `programs/` or `formal*` changed.
+whose watch file fails to write is kept), the end-to-end check (`6617873`), and the commit
+that corrects this entry. Nothing in `programs/` or `formal*` changed.
 
 - **The watcher** reads the vault and the chain clock every 2 seconds and exits
   0 when the proposal is approved, 3 when it is replaced, cleared or the vault
-  is missing, 4 past the approve-by time (plus 60 seconds), and 2 on a bad
-  file or URL. The RPC URL stays in a mode 0600 watch file, never in the command.
+  is missing, 4 once the chain clock passes the approve-by time (or, if reads keep
+  failing, a local deadline of approve-by plus 60 seconds, refined from each
+  chain clock read), and 2 on a bad file or URL. The RPC URL stays in a mode 0600 watch file, never in the command.
 - **End to end:** the test starts the watch command after the proposal, checks
   it still runs before the approval, checks it exits 0 with `APPROVED` after the
   owner's approval, and, after the trade is carried out, that the same command
@@ -33,16 +34,15 @@ end-to-end check and this entry. Nothing in `programs/` or `formal*` changed.
 
 | Check | Command | Result |
 |---|---|---|
-| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `3bc1f9d`) | **51 passed**, 0 failed |
-| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `3bc1f9d`) | **32 OK** |
-| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` (at `3bc1f9d`) | **Passed** |
-| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at the commit that adds this entry) | **2 passed**, 0 failed |
-| Leak gate | `scripts/leak-gate.sh` (at `3bc1f9d` and on the commit that adds this entry) | Working tree **Passed** |
+| Plugin node tests | `node --test integrations/hermes/test/*.test.mjs` (at `6617873`, again on the commit that corrects this entry) | **51 passed**, 0 failed |
+| Plugin Python tests | `python3 -m unittest discover -s integrations/hermes/test -p 'test_*.py'` (at `6617873`) | **32 OK** |
+| Verifier copy | `node integrations/hermes/scripts/verifier.mjs check` (at `6617873`) | **Passed** |
+| Hermes plugin end-to-end | `integrations/hermes/test/e2e/run.sh` (at `6617873`; the later commit changes only docs and the test's failure messages) | **2 passed**, 0 failed |
+| Leak gate | `scripts/leak-gate.sh` (at `6617873` and on the commit that corrects this entry) | Working tree **Passed** |
 
 Not tested: the watcher started by Hermes's own terminal tool (background run
 with a notification) in a live Hermes session. The end-to-end test starts it
-with `sh -c` instead. The watcher has no cap on consecutive read errors; it
-ends only on one of the exit conditions above.
+with `sh -c` instead.
 
 ## Plugin makes its own key, names its agent, and a higher default fee (`launch-demo`)
 
