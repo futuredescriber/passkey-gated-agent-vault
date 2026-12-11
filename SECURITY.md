@@ -10,8 +10,7 @@ that holds real money from it.
 
 Please report a vulnerability privately through GitHub's private
 vulnerability reporting: on this repository's **Security** tab, choose
-**Report a vulnerability**. The repository is private for now; private
-reporting is to be turned on when it is made public. Do not open a public
+**Report a vulnerability**. Do not open a public
 issue, pull request or discussion for it.
 
 A useful report says which part and which commit it concerns, what an

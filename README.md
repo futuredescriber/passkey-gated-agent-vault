@@ -15,6 +15,8 @@ come from elsewhere. **Do not use it with real money.** This code was written
 with AI assistance, directed by its owner, and has not been independently
 audited.
 
+![Passkey-Gated Agent Vault — 1. The Big Picture](docs/diagrams/diagram-1-big-picture.jpg)
+
 ```mermaid
 flowchart LR
     W["Owner's funding wallet"] -->|"1. signs wallet_open (tag 29) + funds SOL"| P["Vault program<br/>(Solana)"]
@@ -95,6 +97,7 @@ are outside both. This prototype remains unaudited.
 - **[Verifiable setup](docs/VERIFIABLE-SETUP.md):** release manifests, lookup
   tables, opening checks, reviewer demo, and roadmap.
 - **[Security](SECURITY.md):** how to report a problem and what is in scope.
+- **[Diagrams](docs/diagrams/):** eight visual overviews covering the [big picture](docs/diagrams/diagram-1-big-picture.jpg), [user flow](docs/diagrams/diagram-2-user-flow.jpg), [on-chain accounts](docs/diagrams/diagram-3-onchain-accounts.jpg), [direct wallet opening](docs/diagrams/diagram-4-wallet-open.jpg), [trading loop](docs/diagrams/diagram-5-trading-loop.jpg), [exits and sweeps](docs/diagrams/diagram-6-exits-and-sweeps.jpg), [IC passkey pages](docs/diagrams/diagram-7-ic-passkey-pages.jpg), and [verification chain](docs/diagrams/diagram-8-verification-chain.jpg).
 
 ## How it works
 

@@ -12,6 +12,8 @@ This page has three parts. Keep them separate:
 
 ## In short
 
+![Passkey-Gated Agent Vault — 1. The Big Picture](diagrams/diagram-1-big-picture.jpg)
+
 A Solana program holds the money an AI agent trades with. The agent suggests
 trades and carries out the approved ones, but it cannot approve trades or
 withdraw. **The owner approves each trade with a passkey, and the program
@@ -43,6 +45,8 @@ but only along a route it is given. The sections below say where this matters.
 
 ## 1. What is built
 
+![Passkey-Gated Agent Vault — 2. How Setup & Trading Work](diagrams/diagram-2-user-flow.jpg)
+
 ### The parts
 
 | Part | What it does | What it cannot do |
@@ -73,7 +77,11 @@ The kit and setup page share exact copies of the same checking code.
 earlier receipt/helper/Fueler prototype is preserved on the
 `archive/dual-opening-with-helper` tag and removed from this branch.
 
+![Passkey-Gated Agent Vault — 3. How Your Money Lives on Solana](diagrams/diagram-3-onchain-accounts.jpg)
+
 ### Opening directly with the funding wallet
+
+![Passkey-Gated Agent Vault — 4. Direct Wallet Opening](diagrams/diagram-4-wallet-open.jpg)
 
 ```mermaid
 sequenceDiagram
@@ -164,6 +172,8 @@ sequenceDiagram
 
 ### Trading
 
+![Passkey-Gated Agent Vault — 5. The Passkey-Gated Trading Loop](diagrams/diagram-5-trading-loop.jpg)
+
 1. The agent saves one proposed trade on-chain (`record_proposal`): the tokens,
    the exact amount going in, and the smallest amount that must come back.
 2. The approval page shows it, and the owner's passkey signs that exact
@@ -196,6 +206,8 @@ sells have their own limits based on purchase cost. Those rules are in the
 [review guide](../programs/vault/REVIEW_GUIDE.md).
 
 ### Getting money out
+
+![Passkey-Gated Agent Vault — 6. Money In, Out & Emergency Exits](diagrams/diagram-6-exits-and-sweeps.jpg)
 
 | When | Owner's passkey | Refund key or source wallet |
 |---|---|---|
@@ -281,6 +293,8 @@ code: deploy each incompatible version under a new program ID.
   Computer canister at its `*.icp0.io` origin. Using the canister origin is the
   chosen default to eliminate DNS and domain-registrar takeover risk, since
   passkeys are permanently bound to their origin.
+
+  ![Passkey-Gated Agent Vault — 7. Passkey Pages & IC Hosting](diagrams/diagram-7-ic-passkey-pages.jpg)
 - **Optional future IC Fueler / tip-jar canister.** Because direct wallet
   opening eliminates the helper canister and charges zero protocol fee in the
   vault program, the only ongoing IC hosting cost is serving the static passkey

@@ -60,6 +60,14 @@ eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 [allow-binary]
 # Exact repository paths of images, PDFs and archives that a person has
 # checked for hidden metadata. They are still scanned byte by byte.
+docs/diagrams/diagram-1-big-picture.jpg
+docs/diagrams/diagram-2-user-flow.jpg
+docs/diagrams/diagram-3-onchain-accounts.jpg
+docs/diagrams/diagram-4-wallet-open.jpg
+docs/diagrams/diagram-5-trading-loop.jpg
+docs/diagrams/diagram-6-exits-and-sweeps.jpg
+docs/diagrams/diagram-7-ic-passkey-pages.jpg
+docs/diagrams/diagram-8-verification-chain.jpg
 
 [allow]
 # Public Solana program ids, sysvars and mints. Exact base58 strings of 32-88

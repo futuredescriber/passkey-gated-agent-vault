@@ -121,6 +121,8 @@ The demo exports a small unsigned report: the git pin, release fingerprint, comm
 
 ## Verification roadmap
 
+![Passkey-Gated Agent Vault — 8. Don't Trust, Verify](diagrams/diagram-8-verification-chain.jpg)
+
 **This section is a plan. Only the rows marked built exist.** The aim is a release that anyone can check without trusting the project, the agent, or the chat, at the lowest possible cost to the person checking.
 
 ### The chain of links

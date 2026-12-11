@@ -1,9 +1,8 @@
 # Working in this repository
 
-This repository holds a pre-release, unaudited prototype. The
-GitHub repository is private for now and is meant to become public, so
-everything committed here, including commit messages, author names and
-emails, and old revisions, must be fit to publish. "Passkey-gated agent
+This repository holds a pre-release, unaudited prototype. Everything
+committed here, including commit messages, author names and emails, and
+old revisions, must be fit to publish. "Passkey-gated agent
 vault" is a working name; commands and settings still say "agent-vault".
 
 ## What it is
@@ -64,8 +63,8 @@ code or tests, trust the code and tests, and report the difference.
 
 ## Rules
 
-- Never change the GitHub repository's visibility. It stays private until the
-  owner decides otherwise.
+- Never change the GitHub repository's visibility without the owner's
+  explicit approval.
 - Fresh history only. Code arrives as cleaned copies: never copy `.git` data,
   merge, or cherry-pick from another repository.
 - Nothing personal: no owner names (except the owner's public attribution in
