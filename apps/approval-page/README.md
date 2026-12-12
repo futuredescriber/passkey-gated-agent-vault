@@ -8,7 +8,16 @@ program enforces its own rules for every action, whatever the pages say.
   day to day. It approves a trade, withdraws, exits, locks down, enrolls a new
   mint on an expandable vault, and shows a read-only overview. A trade shows
   one sentence and one button (`Buy <token> with <amount>? You get at least
-  <min>.`, `Approve with Face ID`); everything else is under `Details`. Every vault has
+  <min>.`, `Approve with Face ID`); everything else is under `Details`. Under
+  the sentence, without opening `Details`, the card shows the traded token's
+  full address in groups of four (with its symbol only when it is on
+  `config.js` `TOKENS`, and a line when it is not), both amounts with units,
+  and the worst-case price the signed amount, minimum and decimals imply (six
+  significant digits, rounded against the owner; the program checks the
+  signed decimals against the mints). It warns when the minimum is 1 base
+  unit or less, and, for a sell under half its recorded purchase cost, says
+  that cost came from the network endpoint. The page has no price feed and
+  asks the owner to compare with a source they opened themselves. Every vault has
   one passkey, one sleeve, and one payout wallet. This is the page meant to be
   published once and locked.
 - **The setup page** (`setup/`, served at `<origin>/setup/`) opens a vault on
