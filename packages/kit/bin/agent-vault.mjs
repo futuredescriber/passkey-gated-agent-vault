@@ -21,7 +21,7 @@ import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
 import { createKeyFile, newKey, parseKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
-import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
+import { ALLOW_MAINNET, DEVNET, MAINNET_WARNING, checkNetwork, checkUrl, createRpc, getAccounts, mainnetAllowed, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
 import {
   DEFAULTS, OlderSetup, SOL_ONLY, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
 } from '../src/setup.js';
@@ -65,7 +65,10 @@ const USAGE = `Usage: agent-vault <command> [options]
 
 Every other command takes --json. Files are kept in ~/.config/agent-vault/devnet,
 or in AGENT_VAULT_HOME. Its config.json can hold programId, network and rpc.
-An option given here is used instead of the one there.`;
+An option given here is used instead of the one there.
+
+Mainnet is refused unless you opt in yourself: --allow-mainnet on any command, or
+AGENT_VAULT_ALLOW_MAINNET=1. Unaudited prototype: real funds are at risk. Testnet is always refused.`;
 
 const HOME = kitHome();
 const FROM_CONFIG = ['programId', 'network', 'rpc'];
@@ -776,10 +779,13 @@ try {
     throw new Error(json ? 'unknown command' : USAGE);
   }
   const [command, flags, switches = []] = COMMANDS[name];
-  const options = { json: { type: 'boolean' } };
+  const options = { json: { type: 'boolean' }, 'allow-mainnet': { type: 'boolean' } };
   for (const f of switches) options[f] = { type: 'boolean' };
   for (const f of flags) options[f] = { type: 'string', ...(f === 'token' ? { multiple: true } : {}) };
   const { values } = parseArgs({ args, options, strict: true, allowPositionals: false });
+  // The opt-in to mainnet: the flag sets the variable every network check reads (src/rpc.js). One warning line, on standard error.
+  if (values['allow-mainnet']) process.env[ALLOW_MAINNET] = '1';
+  if (mainnetAllowed()) console.error(MAINNET_WARNING);
   const { text, ...result } = await command(values);
   console.log(json ? JSON.stringify(result) : text(result));
 } catch (e) {

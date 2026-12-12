@@ -58,15 +58,33 @@ export function createRpc(url, { timeoutMs = 20_000, maxBytes = 16 * 1024 * 1024
 /** Rent for an account of `size` bytes, as this network charges it now. */
 export const getRent = async (rpc, size, config = FINALIZED) => lamports(await rpc('getMinimumBalanceForRentExemption', [size, config]));
 
-/** Public networks, by genesis hash. This build works only on devnet and on a local network. */
+/** Public networks, by genesis hash. This build works on devnet and on a local network, and on mainnet only with the owner's explicit opt-in. */
 export const DEVNET = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
-const REFUSED = ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']; // mainnet, testnet
+export const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+const REFUSED = [MAINNET, '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']; // mainnet, testnet
 
-/** Throws unless `network` is devnet, or another network that is not public and whose RPCs all run on this computer. */
-export function requireTestNetwork(network, urls) {
+/**
+ * The opt-in to mainnet, off unless this variable is exactly "1". The kit's
+ * command sets it for `--allow-mainnet`; the Hermes plugin passes its own
+ * `allow_mainnet` setting instead and never reads this. Testnet has no opt-in.
+ */
+export const ALLOW_MAINNET = 'AGENT_VAULT_ALLOW_MAINNET';
+export const mainnetAllowed = (env = process.env) => env[ALLOW_MAINNET] === '1';
+/** Shown once whenever the opt-in is on. */
+export const MAINNET_WARNING = 'WARNING: mainnet is allowed by explicit opt-in. This is an unaudited prototype: real funds are at risk, and using it on mainnet is the owner\'s own decision.';
+
+/**
+ * Throws unless `network` is devnet, or another network that is not public
+ * and whose RPCs all run on this computer, or mainnet with the opt-in
+ * (`allowMainnet`, by default `mainnetAllowed()`). Returns 'devnet', 'local'
+ * or 'mainnet'. The name is from when there was no opt-in.
+ */
+export function requireTestNetwork(network, urls, { allowMainnet = mainnetAllowed() } = {}) {
   V.addressBytes(network);
-  if (REFUSED.includes(network)) throw new Error('this build works only on devnet and on a local network, never on mainnet or testnet');
+  const optedIn = network === MAINNET && allowMainnet === true;
+  if (REFUSED.includes(network) && !optedIn) throw new Error('this build works only on devnet and on a local network, never on mainnet or testnet');
   for (const url of urls) checkUrl(url);
+  if (optedIn) return 'mainnet';
   if (network === DEVNET) return 'devnet';
   if (urls.length === 0 || !urls.every(isLoopback)) throw new Error('a network other than devnet must be local, with its RPC on this computer (127.0.0.1)');
   return 'local';

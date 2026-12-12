@@ -53,7 +53,7 @@ export async function checkPages({ pages, origin }, root, pageUrl) {
   return `${files.length} files match${hosted ? ' including both navigation routes' : ''}`;
 }
 
-export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, icUrl, icRootKey, icNowMs, requireCanister = false, root = ROOT }) {
+export async function verifyRelease({ manifest, readError, fingerprint, rpc, url, pageUrl, icUrl, icRootKey, icNowMs, requireCanister = false, root = ROOT, allowMainnet }) {
   const checks = [];
   let slot = null;
   const run = async (name, check, skip) => {
@@ -74,7 +74,7 @@ export async function verifyRelease({ manifest, readError, fingerprint, rpc, url
   const untrusted = checks[0].status === 'failed' && 'Could not verify the fingerprint';
   let state;
   await run('program', async () => {
-    const network = requireTestNetwork(manifest.network, [url]);
+    const network = requireTestNetwork(manifest.network, [url], { allowMainnet });
     if (manifest.bundle === 'local-validator') expect('Local fixture network', 'local', network);
     await checkNetwork(rpc, manifest.network);
     const ids = [manifest.programId, V.programDataAddress(manifest.programId)];

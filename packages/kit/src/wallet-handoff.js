@@ -3,17 +3,17 @@
 // Runs strictly on 127.0.0.1 after `verifyRelease` and `checkOpening` have
 // already verified the exact v0 opening message. Never exposes the kit's RPC
 // URL to the browser, never touches the approval/setup passkey pages, and
-// refuses mainnet/testnet.
+// refuses testnet, and mainnet unless the owner opted in (rpc.js).
 
 import crypto from 'node:crypto';
 import http from 'node:http';
 import * as V from './client.js';
 import { isSignature } from './receipts.js';
-import { DEVNET, plain } from './rpc.js';
+import { DEVNET, MAINNET, MAINNET_WARNING, mainnetAllowed, plain } from './rpc.js';
 import { sendBytes } from './transaction.js';
 
 const REFUSED_NETWORKS = [
-  '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', // mainnet
+  MAINNET,
   '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY', // testnet
 ];
 
@@ -547,6 +547,7 @@ export async function signOpeningInBrowser({
   port = 0,
   timeoutMs,
   onListening,
+  allowMainnet = mainnetAllowed(),
 }) {
   if (typeof unsignedMessage !== 'string' || !unsignedMessage) {
     throw new Error('Expected a verified base64 unsignedMessage');
@@ -557,14 +558,17 @@ export async function signOpeningInBrowser({
   }
   V.addressBytes(settings?.payoutWallet);
   V.addressBytes(network);
-  if (REFUSED_NETWORKS.includes(network)) {
+  const isMainnet = network === MAINNET && allowMainnet === true;
+  if (REFUSED_NETWORKS.includes(network) && !isMainnet) {
     throw new Error('Wallet handoff works only on devnet and local test networks, never on mainnet or testnet');
   }
+  // With the opt-in, the page shows the warning above the transaction's own warnings.
+  if (isMainnet) warnings = [MAINNET_WARNING, ...warnings];
 
   const isDevnet = network === DEVNET;
-  const chain = isDevnet ? 'solana:devnet' : 'solana:localnet';
-  const submitMode = isDevnet ? 'wallet-or-kit' : 'kit';
-  const networkLabel = isDevnet ? 'Solana Devnet' : 'Local test validator';
+  const chain = isMainnet ? 'solana:mainnet' : isDevnet ? 'solana:devnet' : 'solana:localnet';
+  const submitMode = isDevnet || isMainnet ? 'wallet-or-kit' : 'kit';
+  const networkLabel = isMainnet ? 'Solana Mainnet' : isDevnet ? 'Solana Devnet' : 'Local test validator';
   const token = crypto.randomBytes(32).toString('hex');
 
   const computedTimeout = timeoutMs ?? (
