@@ -41,7 +41,8 @@ const swapWith = (change) => ({ swapInstruction: { ...swapInstruction(), ...chan
 
 test('routeFromJupiterBuild: the swap instruction, table addresses only, and a fixed compute-unit limit', () => {
   const route = routeFromJupiterBuild(build(), terms);
-  assert.deepEqual(Object.keys(route), ['instructions', 'lookupTables', 'computeUnitLimit']);
+  assert.deepEqual(Object.keys(route), ['instructions', 'lookupTables', 'computeUnitLimit', 'notes']);
+  assert.deepEqual(route.notes, []);
   assert.deepEqual(route.lookupTables, [TABLE]);
   assert.equal(route.computeUnitLimit, 1_400_000);
   assert.deepEqual(route.instructions, [{
@@ -66,10 +67,10 @@ test('routeFromJupiterBuild: Jupiter\'s compute budget, cleanup, tip and other i
 });
 
 test('routeFromJupiterBuild: setup may only create the executor\'s own token accounts', () => {
-  const route = routeFromJupiterBuild(build({ setupInstructions: [createAccount(), createAccount(MINT, V.TOKEN_2022_PROGRAM)] }), terms);
+  const route = routeFromJupiterBuild(build({ setupInstructions: [createAccount(V.WSOL_MINT), createAccount(MINT, V.TOKEN_2022_PROGRAM)] }), terms);
   assert.deepEqual(route.instructions.map((i) => i.programId), [V.ATA_PROGRAM, V.ATA_PROGRAM, JUPITER_PROGRAM]);
-  const other = /setup instruction other than creating the executor's own token account/;
-  refuses({ setupInstructions: [createAccount(MINT, V.TOKEN_PROGRAM, sleeve)] }, other); // an account for someone else
+  const other = /setup instruction other than creating the executor's own token account for the trade's mints, or the destination/;
+  refuses({ setupInstructions: [createAccount(MINT, V.TOKEN_PROGRAM, address('someone else'))] }, other); // an account for someone else (the sleeve's is the destination)
   refuses({ setupInstructions: [{ ...createAccount(), data: b64(0) }] }, other); // the create that fails when the account exists
   refuses({ setupInstructions: [{ ...createAccount(), data: '' }] }, other);
   refuses({ setupInstructions: [{ ...createAccount(), programId: V.TOKEN_PROGRAM }] }, other);
@@ -93,7 +94,7 @@ test('routeFromJupiterBuild: refuses terms other than the approved ones', () => 
   refuses({ swapMode: 'ExactOut' }, /does not spend an exact input/);
   for (const bad of [undefined, 5000.5, '5e3', '-1', '', '0x10', '1'.repeat(21), '18446744073709551616', null, {}]) {
     refuses({ otherAmountThreshold: bad }, /no usable amounts/);
-    refuses({ inAmount: bad }, /no usable amounts/);
+    refuses({ inAmount: bad }, /no usable amounts|no inAmount/);
   }
 });
 
@@ -217,4 +218,36 @@ test('fetchJupiterBuild: refuses unusable requests before asking', async () => {
   await refuse({ params: { maxAccounts: 30 } }, /cannot be used/);
   await assert.rejects(fetchJupiterBuild({ ...ask }), /needs a fetch function/);
   assert.equal(calls.length, 0);
+});
+
+test('routeFromJupiterBuild: setup creates only for the trade\'s mints or the destination, never twice', () => {
+  // The executor's own accounts for the input and output mints, and the destination (the sleeve's output account) when Jupiter adds it.
+  const ok = routeFromJupiterBuild(build({ setupInstructions: [createAccount(V.WSOL_MINT), createAccount(MINT), createAccount(MINT, V.TOKEN_PROGRAM, sleeve, executor)] }), terms);
+  assert.deepEqual(ok.instructions.map((i) => i.programId), [V.ATA_PROGRAM, V.ATA_PROGRAM, V.ATA_PROGRAM, JUPITER_PROGRAM]);
+  const other = /setup instruction other than creating the executor's own token account for the trade's mints, or the destination/;
+  // Another mint, as in four creates for an unknown Token-2022 mint.
+  const unknown = address('an unknown mint');
+  refuses({ setupInstructions: Array.from({ length: 4 }, () => createAccount(unknown, V.TOKEN_2022_PROGRAM)) }, other);
+  refuses({ setupInstructions: [createAccount(unknown)] }, other);
+  // The sleeve's account for the input mint is not the destination.
+  refuses({ setupInstructions: [createAccount(V.WSOL_MINT, V.TOKEN_PROGRAM, sleeve, executor)] }, other);
+  // A create paid by someone else is refused (that someone would also have to sign).
+  refuses({ setupInstructions: [createAccount(MINT, V.TOKEN_PROGRAM, sleeve, sleeve)] }, /only the executor signs/);
+  // The same account twice, or the same owner and mint under both token programs.
+  const twice = /creates the same token account twice/;
+  refuses({ setupInstructions: [createAccount(MINT), createAccount(MINT)] }, twice);
+  refuses({ setupInstructions: [createAccount(MINT), createAccount(MINT, V.TOKEN_2022_PROGRAM)] }, twice);
+});
+
+test('routeFromJupiterBuild: an echoed platform fee or a missing inAmount refuses; unusual things are noted', () => {
+  for (const fee of [{ platformFee: { amount: '10', feeBps: 20 } }, { platformFee: { feeBps: 1 } }, { feeBps: 5 }, { platformFeeBps: '3' }, { platformFee: 7 }]) {
+    refuses(fee, /charges a platform fee/);
+  }
+  for (const none of [{ platformFee: null }, { platformFee: { amount: '0', feeBps: 0 } }, { feeBps: 0 }, { platformFeeBps: '0' }]) {
+    assert.deepEqual(routeFromJupiterBuild(build(none), terms).notes, []);
+  }
+  refuses({ inAmount: undefined }, /Jupiter gave no inAmount/);
+  refuses({ swapMode: 'ExactOut' }, /does not spend an exact input/);
+  const noted = routeFromJupiterBuild(build({ swapMode: undefined, ...swapWith({ accounts: [...swapInstruction().accounts, meta(executor, false, true)] }) }), terms);
+  assert.deepEqual(noted.notes, ['Jupiter did not say the swap mode; ExactIn was assumed', 'the swap instruction lists the executor as an account that does not sign']);
 });
