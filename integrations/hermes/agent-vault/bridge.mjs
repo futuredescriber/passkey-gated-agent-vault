@@ -395,7 +395,7 @@ async function chainTime(rpc) {
 async function send(rpc, agent, instructions, check) {
   const lifetime = await getBlockhash(rpc);
   const tx = buildTransaction({ payer: agent, instructions, ...lifetime });
-  if (check) await check(tx);
+  if (check) await check(tx, lifetime);
   const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight });
   if (result.state !== 'finalized') fail(`Transaction ${tx.signature} ${result.state}${result.error ? `: ${result.error}` : ''}`);
   return tx.signature;
@@ -551,7 +551,7 @@ async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit
   } catch (e) {
     fail(`The trade's transaction could not be built: ${plain(e.message)}`);
   }
-  if (check) await check(tx);
+  if (check) await check(tx, lifetime);
   const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight });
   if (result.state !== 'finalized') fail(`Transaction ${tx.signature} ${result.state}${result.error ? `: ${result.error}` : ''}`);
   return tx.signature;
@@ -746,6 +746,25 @@ async function execute(ctx) {
   const p = describeProposal(v, now);
   if (p.state !== 'approved') fail(`There is no approved proposal to carry out (the proposal is ${p.state})`);
   if (p.expired) fail('The approved proposal is past its execution window');
+  // A swap sent earlier for this proposal that may still land: nothing new is built while it can.
+  const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'vaults', `${s.vault}.json`) : null;
+  const pending = recordFile ? readJson(recordFile, null)?.pendingSwap : undefined;
+  if (pending && pending.seq === p.seq) {
+    const { value: [status] } = await rpc('getSignatureStatuses', [[pending.signature], { searchTransactionHistory: true }]);
+    const { blockHeight } = await rpc('getEpochInfo', [{ commitment: 'finalized' }]);
+    if ((status && status.err === null) || (!status && !(blockHeight > pending.lastValidBlockHeight))) {
+      return { pending: true, signature: pending.signature, message: `The swap sent earlier for proposal ${p.seq} is still pending and may land, so nothing new was sent. Check the trade's state with agent_vault_trade_status before trying again` };
+    }
+  }
+  const remember = (pendingSwap) => {
+    if (!recordFile) return;
+    const record = readJson(recordFile, null);
+    if (!record) return; // only an existing vault record carries it
+    if (pendingSwap) record.pendingSwap = pendingSwap;
+    else delete record.pendingSwap;
+    writeJson(recordFile, record);
+  };
+  if (pending) remember(null); // its blockhash has expired or it failed: it can no longer land
   // Each mint's token program is the one that owns it.
   const { accounts: mints } = await getAccounts(rpc, [p.inputMint, p.outputMint]);
   const [inputTokenProgram, outputTokenProgram] = mints.map((m, i) => {
@@ -773,8 +792,21 @@ async function execute(ctx) {
   if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   const sync = [[p.inputMint, input], [p.outputMint, output]].filter(([m]) => m === V.WSOL_MINT).map(([, a]) => I.syncNative(a));
   const instructions = [...sync, I.beginSwap({ ...common, executor: agent.address, executorInputAccount }), ...route.instructions, I.finishSwap(common)];
-  const check = simulationGuard(rpc, { agent, executorInputAccount, instructions, computeUnitLimit: route.v0 ? route.computeUnitLimit : undefined });
-  const signature = route.v0 ? await sendV0(rpc, agent, instructions, route, check) : await send(rpc, agent, instructions, check);
+  const guard = simulationGuard(rpc, { agent, executorInputAccount, instructions, computeUnitLimit: route.v0 ? route.computeUnitLimit : undefined });
+  // Recorded before it is sent (never a key): a later call finds it while it may still land.
+  const check = async (tx, lifetime) => {
+    await guard(tx);
+    remember({ signature: tx.signature, seq: p.seq, lastValidBlockHeight: lifetime.lastValidBlockHeight });
+  };
+  let signature;
+  try {
+    signature = route.v0 ? await sendV0(rpc, agent, instructions, route, check) : await send(rpc, agent, instructions, check);
+  } catch (e) {
+    // Finalized as failed, or expired: it can no longer land. An unclear answer keeps the record.
+    if (/^Transaction \S+ (failed|expired)/.test(e.message)) remember(null);
+    throw e;
+  }
+  remember(null);
   const after = describeProposal(await readVault(rpc, s), now);
   return {
     signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state,
