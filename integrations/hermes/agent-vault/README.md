@@ -75,7 +75,9 @@ plugin settings in the desktop app):
 | `page_rpc` | optional | An RPC URL that may appear in the owner's approval links. Without it, `agent_vault_propose_trade` gives the link's parts but no link |
 | `refund_topup_lamports` | optional, default 2000000 | How much the agent sends to a vault's refund key for approval fees (0.002 SOL): once when `agent_vault_find_vault` matches the vault to an invitation, and as a refill in `agent_vault_propose_trade` |
 | `allow_mainnet` | optional, default false | Only when exactly `true` do the tools pass the kit's mainnet opt-in to every network check; each result on mainnet then carries the kit's warning. Needs a kit copy that has the opt-in; without one the tools refuse the setting |
-| `JUPITER_API_KEY` | secret, optional | Jupiter's API key, used only by `agent_vault_execute_trade` with `route: "jupiter"`. Read through Hermes's secret settings, passed only to the bridge's environment and sent only in Jupiter's `x-api-key` header; never read from a file, logged, or put in an error. Without it Jupiter's keyless, slower limit applies |
+| `min_out_floor_bps` | optional, default 9700 | Mainnet only: the price floor of `agent_vault_propose_trade`, as a share of the output a fresh Jupiter quote expects (9000 to 10000). See "What the tool guards do" |
+| `agent_max_lamports` | optional, default 50000000 | Mainnet only: `agent_vault_execute_trade` refuses while the agent key holds more than this (at least 20000000). See "What the tool guards do" |
+| `JUPITER_API_KEY` | secret, optional | Jupiter's API key, used only by `agent_vault_execute_trade` with `route: "jupiter"` and by the mainnet price check of `agent_vault_propose_trade`. Read through Hermes's secret settings, passed only to the bridge's environment and sent only in Jupiter's `x-api-key` header; never read from a file, logged, or put in an error. Without it Jupiter's keyless, slower limit applies |
 | `ic_url`, `ic_root_key` | optional | Where the page canister is read (default `https://icp-api.io`), and a local replica's root key (local-validator releases only) |
 
 The canister checks need `@noble/curves` 2.4.0: run `npm ci` once in
@@ -266,6 +268,42 @@ key's public address, in its result.
   gives up exactly the approved amount and must receive at least `min_out`,
   or the whole transaction is undone. This path has unit tests of the exact
   bytes sent; see the repository's status page for what has run on a chain.
+
+**What the tool guards do.** The tools are called by a model, which can be
+wrong or misled by what it reads. When the pinned release is on mainnet and
+`allow_mainnet` is on, the tool layer adds these checks:
+
+- `agent_vault_propose_trade` first asks Jupiter's hosted API to build a
+  swap of the same mints and amount (50 bps of slippage; the route is never
+  used) and reads its `outAmount` (the expected output) and
+  `otherAmountThreshold` (the least after slippage). It makes no proposal
+  when `min_out` is below `min_out_floor_bps` of the expected output (rounded
+  up; default 9700, so 97%), or above the guaranteed output, which could
+  never be carried out. When no quote can be had, it makes no proposal. The
+  result's `priceCheck` holds the quote used: `amount`, `expectedOut`,
+  `guaranteedOut`, `slippageBps`, `floorBps`, `floor`, `minOut`, the mints'
+  decimals, and `quotedPrice` and `minOutPrice` (output tokens per input
+  token, rounded down to 12 decimal places), all as exact strings, for the
+  agent's message to the owner. Off mainnet there is no quote.
+- `agent_vault_execute_trade` accepts only `route: "jupiter"`; routes given
+  as instructions are refused. Off mainnet all three forms stay.
+- `agent_vault_execute_trade` refuses, before it sends anything, while the
+  agent key holds more than `agent_max_lamports` (default 50,000,000, 0.05
+  SOL). The agent key signs the whole swap, so a bad route can spend its
+  SOL; the ceiling bounds that loss. An opening pays the agent at most 0.01
+  SOL and top-ups move SOL off the key, so normal use stays under it; fee
+  money above it should be moved off the key.
+- On every network, `slippage_bps` for the jupiter route is 1 to 300.
+
+The Jupiter key comes only from `JUPITER_API_KEY`, passed only to the
+bridge for a proposal or a jupiter route; no other environment variable of
+the Hermes process reaches the bridge. These guards stop a mistaken or
+misled agent that uses these tools. They do not stop anyone who holds the
+agent key and writes transactions themselves, and they read Jupiter's
+answer, a third party's, not what its route will do. The owner's own check
+of the approval card remains the control, and the approved `min_out` is
+what the program enforces. The guards have unit tests against a simulated
+network only.
 
 **Carrying out an approved trade.** `agent_vault_propose_trade` writes
 `<data_dir>/watches/<vault>-<seq>.json` (mode 0600) holding the RPC URL, the
