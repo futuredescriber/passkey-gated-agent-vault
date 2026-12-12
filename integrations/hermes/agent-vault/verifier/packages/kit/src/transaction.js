@@ -117,8 +117,8 @@ export function computeBudgetInstructions({ computeUnitLimit, computeUnitPrice }
     out.push({ programAddress: COMPUTE_BUDGET_PROGRAM, accounts: [], data: V.concat(V.u8(2), new Uint8Array(new Uint32Array([computeUnitLimit]).buffer)) });
   }
   if (computeUnitPrice !== undefined) {
-    let price;
-    try { price = BigInt(computeUnitPrice); } catch { price = -1n; }
+    // Only a non-negative safe integer or a bigint within u64: never a string, a boolean or anything else BigInt() would read.
+    const price = typeof computeUnitPrice === 'bigint' ? computeUnitPrice : Number.isSafeInteger(computeUnitPrice) ? BigInt(computeUnitPrice) : -1n;
     if (price < 0n || price > MAX_U64) throw new Error('the compute-unit price must be a whole number of micro-lamports');
     out.push({ programAddress: COMPUTE_BUDGET_PROGRAM, accounts: [], data: V.concat(V.u8(3), V.u64(price)) });
   }
