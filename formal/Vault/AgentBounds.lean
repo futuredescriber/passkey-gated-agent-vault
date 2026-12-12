@@ -46,6 +46,11 @@ def Event.begun : Event → Option Nat
   | .beginSwap _ p .. => some p.seq
   | _ => none
 
+/-- The sequence number of the proposal a passkey-signed `approve` approves. -/
+def Event.approval : Event → Option Nat
+  | .approve p _ => some p.seq
+  | _ => none
+
 /-- The accounts whose lamports the vault holds: the vault account, the
     sleeve and intake authorities, and the sleeve's wrapped-SOL account. -/
 def custodyLamports (d : Deployment) : List Address :=
@@ -941,5 +946,87 @@ theorem agent_only_segment : Claim.agent_only_segment := by
   · rcases count with ⟨_, fin, _⟩ | ⟨_, _, fin⟩
     · omega
     · exact fin
+
+
+/-! ## Counting begins against approvals -/
+
+namespace Claim
+
+/-- **No more swaps than signatures.** In any reachable history the number
+    of accepted `beginSwap` events is at most the number of accepted
+    `approve` events, each of which carried a passkey signature
+    (`passkey_events_signed`). With `begun_proposals_unique` and
+    `treasury_debit_classified` this bounds the total the agent can ever
+    take out through swaps: at most one debit per signed approval, each of
+    exactly the amount that approval names.
+
+    Not claimed: that every approval is used, or anything about what the
+    route returns (see `swap_round_trip`). -/
+def begins_bounded_by_approvals : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s →
+    (hist.filterMap Event.begun).length ≤ (hist.filterMap Event.approval).length
+
+end Claim
+
+/-- One when an approved proposal is waiting to be begun. -/
+private def waiting (s : State) : Nat :=
+  match s.slot, s.swap with
+  | .approved _ _, none => 1
+  | _, _ => 0
+
+private theorem waiting_le (s : State) : waiting s ≤ 1 := by
+  unfold waiting; split <;> omega
+
+private theorem waiting_step (step : Step env s e z) :
+    (∀ n, e.begun = some n → waiting s = 1 ∧ waiting z = 0) ∧
+    (∀ n, e.approval = some n → e.begun = none ∧ waiting s = 0) ∧
+    (e.begun = none → e.approval = none → waiting z ≤ waiting s) := by
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case beginSwap signer p a following to =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      have closed : s.swap = none := by
+        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
+        · exact sn
+        · cases eq
+        · cases eq
+      refine ⟨fun _ _ => ⟨(by simp [waiting, hs, closed]), (by simp [waiting, after, controlAfter])⟩,
+        fun _ h => (by cases h), fun h => by cases h⟩
+    case approve p t =>
+      exact ⟨fun _ h => (by cases h), fun _ _ => ⟨rfl, (by simp [waiting, g.2.1])⟩,
+        fun _ h => by cases h⟩
+    all_goals
+      refine ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ _ => ?_⟩
+      first
+        | exact Nat.le_refl _
+        | simp [waiting, after, controlAfter]
+
+theorem begins_bounded_by_approvals : Claim.begins_bounded_by_approvals := by
+  intro env hist s r
+  suffices h : (hist.filterMap Event.begun).length + waiting s ≤
+      (hist.filterMap Event.approval).length by omega
+  induction r with
+  | nil => simp [waiting, initial]
+  | @next past a e b prev step ih =>
+    obtain ⟨begun, approved, quiet⟩ := waiting_step step
+    have bound := waiting_le b
+    cases hb : e.begun with
+    | some n =>
+      obtain ⟨one, zero⟩ := begun n hb
+      cases ha : e.approval with
+      | some k => rw [(approved k ha).1] at hb; cases hb
+      | none =>
+        simp only [List.filterMap_cons, hb, ha, List.length_cons]
+        omega
+    | none =>
+      cases ha : e.approval with
+      | some k =>
+        have zero := (approved k ha).2
+        simp only [List.filterMap_cons, hb, ha, List.length_cons]
+        omega
+      | none =>
+        have le := quiet hb ha
+        simp only [List.filterMap_cons, hb, ha]
+        omega
 
 end Vault
