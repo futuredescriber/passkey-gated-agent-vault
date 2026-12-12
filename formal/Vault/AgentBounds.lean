@@ -1,0 +1,1149 @@
+import Vault.Safety
+import Vault.Replay
+import Vault.Witness
+
+/-!
+# What the agent key can do on its own
+
+Theorems about the hand-written model in `Vault/Model.lean`, not about the
+deployed binary. Each public theorem `foo` proves a separately stated
+proposition `Claim.foo`.
+
+Events are sorted by what their guard (`Allowed`) demands:
+
+* passkey-signed (`Event.passkeySigned`): `walletOpen`, `enroll`, `approve`,
+  `withdraw`, `exit`, `lock`. Their guard contains `verify`, which asks the
+  environment's signature relation for a message under the committed
+  credential and consumes one action counter.
+* agent-signed: `record`, `cancel`, `beginSwap` (the guard compares the
+  signer with the configured agent key).
+* funding-wallet or recovery-key signed: `close`.
+* anyone: `finishSwap`, `sweep`, `sweepSol`, `stray`, `wrap`, `sweepIn`, and
+  the outside `deposit`. `invalid` never steps.
+
+`Event.agentOrAnyone` is everything except the passkey-signed events and
+`close`: what the agent key, or no key at all, can get accepted.
+-/
+
+namespace Vault
+open Spec
+
+/-- The events whose guard demands a passkey signature (`verify`). -/
+def Event.passkeySigned : Event → Bool
+  | .walletOpen .. | .enroll .. | .approve .. | .withdraw .. | .exit .. | .lock _ => true
+  | _ => false
+
+/-- The events that need neither a passkey signature nor the funding
+    wallet's or recovery key's signature: the agent's own instructions and
+    the ones anyone can submit. -/
+def Event.agentOrAnyone : Event → Bool
+  | .walletOpen .. | .enroll .. | .approve .. | .withdraw .. | .exit .. | .lock _ => false
+  | .close _ => false
+  | _ => true
+
+/-- The proposal sequence number a `beginSwap` starts executing. -/
+def Event.begun : Event → Option Nat
+  | .beginSwap _ p .. => some p.seq
+  | _ => none
+
+/-- The sequence number of the proposal a passkey-signed `approve` approves. -/
+def Event.approval : Event → Option Nat
+  | .approve p _ => some p.seq
+  | _ => none
+
+/-- The accounts whose lamports the vault holds: the vault account, the
+    sleeve and intake authorities, and the sleeve's wrapped-SOL account. -/
+def custodyLamports (d : Deployment) : List Address :=
+  [d.vault, d.sleeve, d.intake, d.wrapped]
+
+/-- The side condition the model's `deposit` event leaves to its reader: the
+    lamports it moves come from an account outside the vault's custody. -/
+def OutsideFunded (d : Deployment) : Event → Prop
+  | .deposit src .. => src ∉ custodyLamports d
+  | _ => True
+
+/-- The environment with every signature removed. -/
+def Env.unsignedWorld (env : Env) : Env := { env with signed := fun _ _ => False }
+
+namespace Claim
+
+/-- **Which events need the passkey.** For one accepted step:
+
+    * if the event is passkey-signed, the environment's signature relation
+      holds for a message under the credential committed after the step,
+      bound to this network, program and vault, carrying the vault's current
+      action counter, and the step consumes that counter;
+    * if it is not, the very same step is accepted in the world where the
+      signature relation is empty, so no signature was looked at.
+
+    Not claimed: that the signature relation matches real WebAuthn
+    verification (the environment supplies it), or who holds the passkey. -/
+def passkey_events_signed : Prop :=
+  ∀ {env : Env} {s : State} {e : Event} {z : State}, Step env s e z →
+    (e.passkeySigned = true →
+      ∃ kind t payload,
+        env.signed z.cfg.credential
+          ⟨z.cfg.network, env.deployment.program, env.deployment.vault, kind, t, payload⟩ ∧
+        e.counterUsed = some t.counter ∧ t.counter = s.counter ∧ z.counter = s.counter + 1) ∧
+    (e.passkeySigned = false → Step env.unsignedWorld s e z)
+
+/-- **No passkey event without a signature.** With an empty signature
+    relation no passkey-signed event is ever accepted, in any state, for any
+    `runtimeOK` and any balances. -/
+def passkey_events_need_signature : Prop :=
+  ∀ {env : Env} {s : State} {e : Event} {z : State},
+    Step env.unsignedWorld s e z → e.passkeySigned = false
+
+/-- **The agent cannot change where money goes.** An accepted step whose
+    event is not passkey-signed leaves the committed configuration (which
+    holds the credential, agent and recovery keys), the funding wallet, the
+    enrolled destinations, the listed mints, the action counter and the
+    opened, confirmed and locked flags exactly as they were. The exit target
+    also stays, with one exception: `close`, which the guard accepts only
+    from the funding wallet or the recovery key, only when no exit is set,
+    and which sets the target to the funding wallet.
+
+    Not claimed: anything about balances (see the debit claims). -/
+def unsigned_step_keeps_routing : Prop :=
+  ∀ {env : Env} {s : State} {e : Event} {z : State}, Step env s e z →
+    e.passkeySigned = false →
+      z.cfg = s.cfg ∧ z.creator = s.creator ∧ z.destinations = s.destinations ∧
+      z.listed = s.listed ∧ z.counter = s.counter ∧ z.opened = s.opened ∧
+      z.confirmed = s.confirmed ∧ z.locked = s.locked ∧
+      (z.exitTo = s.exitTo ∨
+        ∃ signer, e = .close signer ∧ (signer = s.creator ∨ signer = s.cfg.recovery) ∧
+          s.exitTo = none ∧ z.exitTo = some s.creator)
+
+/-- **The agent key is not the funding wallet or the recovery key.** In every
+    reachable opened state the funding wallet differs from the agent key, the
+    recovery key, the vault, the sleeve and the intake, and the agent key
+    differs from the recovery key; so a `close` is never signed by the agent
+    key. Opening checks these exclusions once and nothing changes them. -/
+def agent_key_distinct : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s → s.opened = true →
+    s.creator ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
+      s.cfg.recovery, s.cfg.agent] ∧ s.cfg.agent ∉ [0, s.cfg.recovery] ∧
+    ∀ signer z, Step env s (.close signer) z → signer ≠ s.cfg.agent
+
+end Claim
+
+theorem passkey_events_signed : Claim.passkey_events_signed := by
+  intro env s e z step
+  cases step with | commit now g runtime funds seq =>
+    refine ⟨fun h => ?_, fun h => ?_⟩
+    · cases e <;> first | (cases h; done) | skip
+      case walletOpen o t => exact ⟨14, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
+      case enroll m t => exact ⟨13, t, _, g.2.2.2.2.2.1, rfl, g.2.2.2.2.2.2.1, rfl⟩
+      case approve p t => exact ⟨2, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
+      case withdraw w to t => exact ⟨3, t, _, g.2.2.2.2.1, rfl, g.2.2.2.2.2.1, rfl⟩
+      case exit w t => exact ⟨_, t, _, g.2.1, rfl, g.2.2.1, rfl⟩
+      case lock t => exact ⟨6, t, _, g.2.2.1, rfl, g.2.2.2.1, rfl⟩
+    · cases e <;> first | (cases h; done) | skip
+      all_goals exact Step.commit (env := env.unsignedWorld) now g runtime funds seq
+
+theorem passkey_events_need_signature : Claim.passkey_events_need_signature := by
+  intro env s e z step
+  cases step with | commit now g runtime funds seq =>
+    cases e <;> first
+      | rfl
+      | (simp [Allowed, verify, Env.unsignedWorld] at g)
+
+theorem unsigned_step_keeps_routing : Claim.unsigned_step_keeps_routing := by
+  intro env s e z step h
+  cases step with | commit now g runtime funds seq =>
+    cases e <;> first | (cases h; done) | skip
+    case close signer =>
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inr ⟨signer, rfl, g.2.2.2, g.2.2.1, rfl⟩⟩
+    all_goals exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inl rfl⟩
+
+private theorem roles (r : Reach env hist s) : s.opened = true →
+    s.creator ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
+      s.cfg.recovery, s.cfg.agent] ∧ s.cfg.agent ∉ [0, s.cfg.recovery] := by
+  induction r with
+  | nil => simp [initial]
+  | @next hist s e z prev step ih =>
+    cases step with | commit now g runtime funds seq =>
+      cases e
+      case walletOpen o t => exact fun _ => ⟨g.2.1.signer, g.2.1.agent⟩
+      all_goals exact ih
+
+theorem agent_key_distinct : Claim.agent_key_distinct := by
+  intro env hist s r opened
+  obtain ⟨creator, agent⟩ := roles r opened
+  refine ⟨creator, agent, ?_⟩
+  intro signer z step
+  cases step with | commit now g runtime funds seq =>
+    simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at creator agent
+    rcases g.2.2.2 with rfl | rfl
+    · exact creator.2.2.2.2.2
+    · exact fun h => agent.2 h.symm
+
+
+/-! ## Approvals cannot be stretched, and a swap is bounded by its approval -/
+
+/-- The record guard's terms for whichever proposal sits in the slot. -/
+private theorem slot_terms (r : Reach env hist s) :
+    ∀ p, (s.slot = .pending p ∨ ∃ tm, s.slot = .approved p tm) →
+      p.input ≠ p.output ∧ p.seq = s.seq := by
+  induction r with
+  | nil => intro p h; simp [initial] at h
+  | @next hist s e z prev step ih =>
+    cases step with | commit now g runtime funds seq =>
+      cases e <;> intro p h <;> simp only [after, controlAfter] at h ⊢
+      case record signer q =>
+        have : q = p := by simpa using h
+        subst this
+        exact ⟨g.2.2.2.2.2.2.2.1, rfl⟩
+      case approve q t =>
+        have : q = p := by simpa using h
+        subst this
+        exact ih q (.inl g.2.1)
+      all_goals first
+        | exact ih p h
+        | (simp at h; done)
+
+/-- The approved proposal in the slot was approved by an earlier passkey
+    signature, at a step time no later than its approve-by time and its
+    ticket's expiry. -/
+private theorem approval_window (r : Reach env hist s) :
+    ∀ p atTime, s.slot = .approved p atTime →
+      ∃ t, Event.approve p t ∈ hist ∧ env.signed s.cfg.credential
+        ⟨s.cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩ ∧
+        atTime ≤ p.approveBy ∧ atTime ≤ t.expires := by
+  induction r with
+  | nil => simp [initial]
+  | @next hist s e z prev step ih =>
+    cases step with | commit now g runtime funds seq =>
+      cases e <;> simp only [after, controlAfter] <;> intro p tm eq <;> try contradiction
+      case approve q t =>
+        cases eq
+        exact ⟨t, .head _, g.2.2.2.1, g.2.2.1, g.2.2.2.2.2.2.1⟩
+      all_goals
+        obtain ⟨t, mem, sig, by1, by2⟩ := ih _ _ eq
+        exact ⟨t, .tail _ mem, sig, by1, by2⟩
+
+/-- While a swap is open the slot holds its approved proposal and the saved
+    accounts are the sleeve's accounts for the proposal's two mints. -/
+private theorem open_swap (r : Reach env hist s) :
+    ∀ saved, s.swap = some saved →
+      ∃ p tm, s.slot = .approved p tm ∧
+        saved.accounts.input = treasury env.deployment p.input ∧
+        saved.accounts.output = treasury env.deployment p.output := by
+  induction r with
+  | nil => simp [initial]
+  | @next hist s e z prev step ih =>
+    cases step with | commit now g runtime funds seq =>
+      cases e <;> intro saved h <;> simp only [after, controlAfter] at h ⊢
+      case beginSwap signer p a following to =>
+        obtain ⟨_, _, _, ⟨tm, hs, _⟩, _, _, hin, hout, _⟩ := g
+        cases h
+        exact ⟨p, tm, hs, hin, hout⟩
+      case deposit => exact ih saved h
+      all_goals first
+        | (cases h; done)
+        | (rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
+           · rw [sn] at h; cases h
+           · cases eq
+           · cases eq)
+
+private theorem fresh_trace (r : Reach env hist s) (emit : Event → Option Nat) (bound : State → Nat)
+    (law : ∀ {past a e b}, Reach env past a → Step env a e b →
+      bound a ≤ bound b ∧ ∀ n, emit e = some n → bound a ≤ n ∧ n < bound b) :
+    (hist.filterMap emit).Nodup ∧ ∀ n ∈ hist.filterMap emit, n < bound s := by
+  induction r with
+  | nil => simp
+  | @next past a e b prev step ih =>
+    obtain ⟨mono, advance⟩ := law prev step
+    cases he : emit e with
+    | none =>
+      simp only [List.filterMap_cons, he]
+      exact ⟨ih.1, fun n hn => Nat.lt_of_lt_of_le (ih.2 n hn) mono⟩
+    | some v =>
+      obtain ⟨lo, hi⟩ := advance _ he
+      simp only [List.filterMap_cons, he, List.nodup_cons, List.mem_cons]
+      exact ⟨⟨fun mem => Nat.not_lt_of_le lo (ih.2 v mem), ih.1⟩, fun n hn => by
+        rcases hn with rfl | old
+        · exact hi
+        · exact Nat.lt_of_lt_of_le (ih.2 n old) mono⟩
+
+private def beginFrontier (s : State) : Nat :=
+  s.seq + if s.swap ≠ none ∨ s.slot = .empty then 1 else 0
+
+namespace Claim
+
+/-- **An approval is begun at most once.** In any reachable history the
+    sequence numbers of the proposals that `beginSwap` started are pairwise
+    different. Together with the certified `begin_authorized` (each begin's
+    proposal, with all its terms including the sequence number, was approved
+    by an earlier passkey signature) this means one signature starts at most
+    one swap. Unlike `executed_proposals_unique`, which counts finishes, this
+    also covers a history that ends at a begin. -/
+def begun_proposals_unique : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State},
+    Reach env hist s → (hist.filterMap Event.begun).Nodup
+
+/-- **A begin is inside the approval's window.** An accepted `beginSwap` of
+    proposal `p` was let through at a clock reading `now` (the one its
+    `runtimeOK` check saw) for which some earlier accepted, passkey-signed
+    `approve p t` exists with `now ≤ p.approveBy + window` and
+    `now ≤ t.expires + window`, where `window` is the committed
+    configuration's execution window.
+
+    Not claimed: that clock readings of different steps are ordered. The
+    model gives each step its own `now` and has no global clock, so this
+    bounds the reading the begin step itself was checked against, not
+    elapsed real time. -/
+def begin_within_window : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {signer : Address} {p : Proposal}
+    {a : SwapAccounts} {following : Option (Nat × SwapAccounts)} {to : Payee} {z : State},
+    Reach env hist s → Step env s (.beginSwap signer p a following to) z →
+      ∃ now t, env.runtimeOK now s (.beginSwap signer p a following to) ∧
+        Event.approve p t ∈ hist ∧
+        env.signed s.cfg.credential
+          ⟨s.cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩ ∧
+        now ≤ p.approveBy + s.cfg.window ∧ now ≤ t.expires + s.cfg.window
+
+/-- **A swap is bounded by its approval.** Take a reachable state `s₀`, an
+    accepted `beginSwap` of `p` on accounts `a` from it, any run `mid` after
+    it that contains no `finishSwap`, and then an accepted `finishSwap`.
+    Then:
+
+    * `mid` consists of outside deposits only;
+    * the finish is of the same proposal on the same accounts;
+    * across the whole swap the sleeve's input balance fell by exactly the
+      approved amount (so no deposit reached the input account in between);
+    * the sleeve's output balance rose by at least the approved minimum;
+    * if the finish follows the begin directly, the route itself delivered
+      at least the approved minimum.
+
+    Not claimed: when deposits arrive between begin and finish they count
+    towards the minimum, so the route's own delivery `n` can then be smaller
+    than `p.minOut`. The model also lets the route source be one of the
+    vault's own lamport accounts (see `swap_output_from_custody`), so a rise
+    of the output balance is not by itself a gain for the vault as a whole.
+    Nothing is said about prices or whether the minimum was adequate. -/
+def swap_round_trip : Prop :=
+  ∀ {env : Env} {hist mid : List Event} {s₀ s₁ s₂ z : State} {signer : Address}
+    {p p' : Proposal} {a a' : SwapAccounts} {following : Option (Nat × SwapAccounts)}
+    {to : Payee} {route : Address} {n : Nat},
+    Reach env hist s₀ →
+    Step env s₀ (.beginSwap signer p a following to) s₁ →
+    Run (Step env) s₁ mid s₂ →
+    (∀ e ∈ mid, ∀ q b r k, e ≠ .finishSwap q b r k) →
+    Step env s₂ (.finishSwap p' a' route n) z →
+      (∀ e ∈ mid, ∃ src b l m u, e = .deposit src b l m u) ∧
+      p' = p ∧ a' = a ∧
+      z.tokens p.input a.input = s₀.tokens p.input a.input - p.amount ∧
+      s₀.tokens p.output a.output + p.minOut ≤ z.tokens p.output a.output ∧
+      (mid = [] → p.minOut ≤ n)
+
+end Claim
+
+theorem begun_proposals_unique : Claim.begun_proposals_unique := by
+  intro env hist s r
+  apply (fresh_trace r Event.begun beginFrontier ?_).1
+  intro past a e b prev step
+  have terms := slot_terms prev
+  cases step with | commit now g runtime funds seq =>
+    cases e <;> simp only [Event.begun, beginFrontier, after, controlAfter]
+    case beginSwap signer p acc following to =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      have none : a.swap = none := by
+        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
+        · exact sn
+        · cases eq
+        · cases eq
+      have cur := (terms p (.inr ⟨tm, hs⟩)).2
+      simp [none, hs, cur]
+    case walletOpen o t => simp [g.1.2.2.1]; split <;> omega
+    case record signer p => simp [g.2.2.2.1]; split <;> split <;> omega
+    case finishSwap p acc route n =>
+      obtain ⟨saved, hsw, _⟩ := g.2.2.2.2
+      simp [hsw]
+    case approve p t => simp [g.2.1]
+    all_goals
+      refine ⟨?_, fun n h => by cases h⟩
+      first
+        | exact Nat.le_refl _
+        | (split <;> simp)
+
+theorem begin_within_window : Claim.begin_within_window := by
+  intro env hist s signer p a following to z r step
+  cases step with | commit now g runtime funds seq =>
+    obtain ⟨_, _, _, ⟨tm, hs, _, live⟩, _⟩ := g
+    obtain ⟨t, mem, sig, by1, by2⟩ := approval_window r p tm hs
+    exact ⟨now, t, runtime, mem, sig, by omega, by omega⟩
+
+private theorem open_segment (run : Run (Step env) s₁ mid s₂) (sv : SwapSnapshot)
+    (h : s₁.swap = some sv) (nofin : ∀ e ∈ mid, ∀ q b r k, e ≠ .finishSwap q b r k) :
+    s₂.swap = some sv ∧ s₂.slot = s₁.slot ∧
+    (∀ e ∈ mid, ∃ src b l m u, e = .deposit src b l m u) ∧
+    (∀ m k, s₁.tokens m k ≤ s₂.tokens m k) ∧ (mid = [] → s₂ = s₁) := by
+  induction run with
+  | nil => exact ⟨h, rfl, by simp, fun _ _ => Int.le_refl _, fun _ => rfl⟩
+  | @next past s e z prev step ih =>
+    obtain ⟨sw, sl, deps, mono, _⟩ := ih (fun e mem => nofin e (.tail _ mem))
+    cases step with | commit now g runtime funds seq =>
+      rcases seq with sn | ⟨q, b, r, k, eq⟩ | ⟨src, b, l, m, u, eq⟩
+      · rw [sn] at sw; cases sw
+      · exact absurd eq (nofin e (.head _) q b r k)
+      · subst eq
+        refine ⟨sw, sl, ?_, ?_, by simp⟩
+        · intro e mem
+          rcases List.mem_cons.mp mem with rfl | old
+          · exact ⟨_, _, _, _, _, rfl⟩
+          · exact deps e old
+        · intro m' k'
+          have step : s.tokens m' k' ≤
+              (after env.deployment now s (.deposit src b l m u)).tokens m' k' := by
+            simp only [after, tokenAfter, tokenTransfer, wrappedCredit]
+            split <;> omega
+          exact Int.le_trans (mono m' k') step
+
+theorem swap_round_trip : Claim.swap_round_trip := by
+  intro env hist mid s₀ s₁ s₂ z signer p p' a a' following to route n r begin run nofin finish
+  have distinct := (slot_terms r p)
+  cases begin with | commit now₀ g₀ _ funds₀ _ =>
+    obtain ⟨_, _, _, ⟨tm, hs, _⟩, _, _, hin, hout, apart⟩ := g₀
+    have mints : p.input ≠ p.output := (distinct (.inr ⟨tm, hs⟩)).1
+    obtain ⟨sw, sl, deps, mono, same⟩ := open_segment run (snapshot s₀ p a) rfl nofin
+    cases finish with | commit now₂ g₂ _ funds₂ _ =>
+      obtain ⟨_, _, ⟨tm', hs'⟩, away, saved, hsaved, hacc, hinput, houtput⟩ := g₂
+      have slot : Slot.approved p' tm' = Slot.approved p tm := by
+        rw [← hs', sl]; exact hs
+      cases slot
+      rw [sw] at hsaved
+      cases hsaved
+      simp only [snapshot] at hacc hinput houtput
+      subst hacc
+      have outAfter : (after env.deployment now₂ s₂ (.finishSwap p a route n)).tokens p.output a.output =
+          s₂.tokens p.output a.output + n := by
+        simp [after, tokenAfter, tokenTransfer, withheld, applyMoves, net, away]
+      have inAfter : (after env.deployment now₂ s₂ (.finishSwap p a route n)).tokens p.input a.input =
+          s₂.tokens p.input a.input := by
+        simp [after, tokenAfter, tokenTransfer, Ne.symm mints]
+      refine ⟨deps, rfl, rfl, ?_, ?_, ?_⟩
+      · rw [inAfter]; omega
+      · rw [outAfter]; omega
+      · intro empty
+        have eq := same empty
+        subst eq
+        have unchanged : (after env.deployment now₀ s₀ (.beginSwap signer p a following to)).tokens
+            p.output a.output = s₀.tokens p.output a.output := by
+          simp [after, tokenAfter, tokenTransfer, mints]
+        rw [unchanged] at houtput
+        omega
+
+
+/-! ## Every debit of a vault-held balance -/
+
+namespace Claim
+
+/-- **Token debits.** If an accepted step in a reachable history lowers the
+    sleeve's balance of any mint `m` (the balance at `treasury d m`: the
+    wrapped-SOL account for the native mint, the sleeve's token account
+    otherwise), then the event is one of:
+
+    1. a `beginSwap` by the agent key of a proposal with input mint `m` that
+       an earlier passkey signature approved with exactly these terms, and
+       the balance falls by exactly the approved amount;
+    2. a passkey-signed `withdraw` of mint `m` to a token account owned by
+       the funding wallet, and the balance falls by exactly its amount;
+    3. a `sweep` or `stray` with at least one beneficiary, all of whose
+       beneficiaries are the funding wallet.
+
+    In cases 2 and 3 the funding wallet is the signer of an earlier
+    passkey-signed opening (`ConfirmedBy`).
+
+    Not claimed: token accounts under the vault's or intake's authority at
+    other addresses (the model does not tie an address to its owner; a sweep
+    names the owner the program read). Debits by a mint's permanent delegate
+    are not modeled. -/
+def treasury_debit_classified : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address},
+    Reach env hist s → Step env s e z →
+    z.tokens m (treasury env.deployment m) < s.tokens m (treasury env.deployment m) →
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧ p.input = m ∧
+        signer = s.cfg.agent ∧ ApprovedBy env s.cfg p hist ∧
+        z.tokens m (treasury env.deployment m) =
+          s.tokens m (treasury env.deployment m) - p.amount) ∨
+      (∃ w to t, e = .withdraw w to t ∧ w.mint = m ∧ to.owner = s.creator ∧
+        ConfirmedBy env s.cfg s.creator hist ∧
+        z.tokens m (treasury env.deployment m) =
+          s.tokens m (treasury env.deployment m) - w.amount) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        beneficiaries env.deployment e ≠ [] ∧
+        (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
+        ConfirmedBy env s.cfg s.creator hist)
+
+/-- **Lamport debits.** If an accepted step in a reachable history lowers
+    the lamports of the vault account, the sleeve, the intake or the
+    wrapped-SOL account (`custodyLamports`), and the event is not a
+    `deposit` whose source is one of those four accounts (`OutsideFunded`),
+    then the event is one of:
+
+    1. passkey-signed: the `walletOpen` whose funding signer is that very
+       account, or a `withdraw` to a token account owned by the funding
+       wallet;
+    2. a `beginSwap` by the agent key of a proposal whose input is wrapped
+       SOL, approved by an earlier passkey signature with exactly these
+       terms; the account is the wrapped-SOL account and it falls by exactly
+       the approved amount;
+    3. a `sweep`, `sweepSol` or `stray` with at least one beneficiary, all of
+       whose beneficiaries are the funding wallet;
+    4. an internal move: a `finishSwap`, `wrap` or `sweepIn`, every lamport
+       move of which ends at the wrapped-SOL account.
+
+    The `OutsideFunded` premise is needed: see `deposit_source_unchecked`.
+    Case 4 includes a `finishSwap` whose route source is the vault, sleeve or
+    intake account itself, which the model does not exclude (see
+    `swap_output_from_custody`). Network fees and rent collection are not
+    modeled. -/
+def custody_lamport_debit_classified : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {k : Address},
+    Reach env hist s → Step env s e z →
+    k ∈ custodyLamports env.deployment → OutsideFunded env.deployment e →
+    z.lamports k < s.lamports k →
+      (e.passkeySigned = true ∧
+        ((∃ o t, e = .walletOpen o t ∧ k = o.signer) ∨
+         (∃ w to t, e = .withdraw w to t ∧ to.owner = s.creator ∧
+           ConfirmedBy env s.cfg s.creator hist))) ∨
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧
+        signer = s.cfg.agent ∧ ApprovedBy env s.cfg p hist ∧
+        p.input = env.deployment.nativeMint ∧ k = env.deployment.wrapped ∧
+        z.lamports k = s.lamports k - p.amount) ∨
+      (((∃ w, e = .sweep w) ∨ (∃ kind w, e = .stray kind w) ∨ ∃ w a b, e = .sweepSol w a b) ∧
+        beneficiaries env.deployment e ≠ [] ∧
+        (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
+        ConfirmedBy env s.cfg s.creator hist) ∨
+      (((∃ p a route n, e = .finishSwap p a route n) ∨ (∃ a b n, e = .wrap a b n) ∨
+          ∃ a b n, e = .sweepIn a b n) ∧
+        ∀ mv ∈ moves env.deployment e, mv.dst = env.deployment.wrapped)
+
+/-- **A limit of the model: a deposit's source is not checked.** The model's
+    `deposit` event debits its `source` without any guard, and nothing
+    requires the source to be outside the vault. So the statement "no
+    lamports leave a vault-held account without a passkey signature or an
+    approved swap" is false in the model as written: after the witness's
+    signed opening, one `deposit` event, which needs no signature, moves all
+    53,000,000 lamports out of the wrapped-SOL account (address 5) to an
+    unrelated address (99), while the account's 52,200,000 wrapped units
+    stay on the token ledger.
+
+    This is a statement about the model's `deposit` event, which stands for
+    transfers by other programs, not about the vault program: it shows that
+    the lamport bound needs the `OutsideFunded` side condition, which the
+    model states in a comment but does not enforce. -/
+def deposit_source_unchecked : Prop :=
+  ∃ z, Reach Example.env
+      [.deposit 5 99 53000000 0 0, .walletOpen Example.opening Example.t0] z ∧
+    (Event.deposit 5 99 53000000 0 0).passkeySigned = false ∧
+    Example.deployment.wrapped = 5 ∧
+    z.lamports 5 = 0 ∧ z.lamports 99 = 53000000 ∧ z.tokens 8 5 = 52200000
+
+end Claim
+
+theorem deposit_source_unchecked : Claim.deposit_source_unchecked := by
+  have c₀ : Step Example.env (initial Example.env)
+      (.walletOpen Example.opening Example.t0) Example.opened :=
+    .commit 0 (by
+      refine ⟨by decide, ?_, by decide, ?_⟩
+      · constructor <;> decide
+      · unfold verify Example.env; decide) trivial
+      (by simp +decide only [balancesOK, Example.env, moves, tokenTransfer, wrappedCredit,
+            funded, Example.deployment]; try decide) (.inl rfl)
+  have c₁ : Step Example.env Example.opened (.deposit 5 99 53000000 0 0)
+      (after Example.deployment 1 Example.opened (.deposit 5 99 53000000 0 0)) :=
+    .commit 1 trivial trivial (by
+      simp +decide only [balancesOK, tokenTransfer, wrappedCredit]; try decide)
+      (.inr (.inr ⟨_, _, _, _, _, rfl⟩))
+  exact ⟨_, (Run.nil.next c₀).next c₁, rfl, rfl, by decide, by decide, by decide⟩
+
+private theorem swap_output (r : Reach env hist s)
+    (g : Allowed env.deployment env.signed now s (.finishSwap p a route n)) :
+    a.output = treasury env.deployment p.output := by
+  obtain ⟨_, _, ⟨tm, hs⟩, _, saved, hsaved, hacc, _⟩ := g
+  obtain ⟨q, tm', hq, _, hout⟩ := open_swap r saved hsaved
+  rw [hs] at hq
+  cases hq
+  rw [← hacc]; exact hout
+
+theorem treasury_debit_classified : Claim.treasury_debit_classified := by
+  intro env hist s e z m r step dec
+  have pay := fun b (hb : b ∈ beneficiaries env.deployment e) =>
+    payout_to_confirmed_wallet r step hb
+  have confirmed : ∀ b, b ∈ beneficiaries env.deployment e →
+      ConfirmedBy env s.cfg s.creator hist := fun b hb => by
+    have := pay b hb
+    rw [← this.1]; exact this.2
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case beginSwap signer p a following to =>
+      refine .inl ⟨signer, p, a, following, to, rfl, ?_⟩
+      have auth := (begin_authorized r (.commit now g runtime funds seq)).1
+      obtain ⟨agent, _, _, _, _, _, hin, _, _⟩ := g
+      have apart : a.input ≠ to.account := funds.2.1.2
+      simp only [after, tokenAfter, tokenTransfer] at dec ⊢
+      by_cases hm : p.input = m
+      · subst hm
+        rw [← hin] at dec ⊢
+        simp [applyMoves, net, apart, Ne.symm apart] at dec ⊢
+        exact ⟨agent, auth, by omega⟩
+      · simp [hm] at dec
+    case withdraw w to t =>
+      refine .inr (.inl ⟨w, to, t, rfl, ?_⟩)
+      have apart : treasury env.deployment w.mint ≠ to.account := funds.2.1.2
+      have owner : to.owner = s.creator := (pay to.owner (by simp [beneficiaries])).1
+      have conf := confirmed to.owner (by simp [beneficiaries])
+      simp only [after, tokenAfter, tokenTransfer] at dec ⊢
+      by_cases hm : w.mint = m
+      · subst hm
+        simp [applyMoves, net, apart, Ne.symm apart] at dec ⊢
+        exact ⟨owner, conf, by omega⟩
+      · simp [hm] at dec
+    case finishSwap p a route n =>
+      exfalso
+      have hout := swap_output r g
+      have away : route ≠ a.output := g.2.2.2.1
+      simp only [after, tokenAfter, tokenTransfer, withheld] at dec
+      by_cases hm : p.output = m
+      · subst hm
+        rw [← hout] at dec
+        simp [applyMoves, net, away] at dec
+        omega
+      · simp [hm] at dec
+    case sweep w =>
+      refine .inr (.inr ⟨.inl ⟨w, rfl⟩, ?_⟩)
+      have nonempty : beneficiaries env.deployment (.sweep w) ≠ [] := by
+        obtain ⟨held, _⟩ := funds.2.2.2
+        have feeLe := charge_le env.deployment w.mint w.fee w.tokens
+        simp only [beneficiaries, sweepBeneficiaries]
+        simp only [after, tokenAfter, tokenTransfer, wrappedCredit, withheld] at dec
+        by_cases cn : (w.close && w.mint == env.deployment.nativeMint) = true
+        · simp [cn]
+        · simp only [cn] at dec ⊢
+          by_cases pos : w.tokens > 0
+          · simp [pos]
+          · exfalso
+            have zero : w.tokens = 0 := by omega
+            have fz : charge env.deployment w.mint w.fee 0 = 0 := by
+              rw [zero] at feeLe; omega
+            by_cases hm : w.mint = m
+            · subst hm
+              simp [zero, fz, applyMoves, net] at dec
+            · simp [hm] at dec
+      obtain ⟨b, hb⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact ⟨nonempty, fun b hb => (pay b hb).1, confirmed b hb⟩
+    case stray kind w =>
+      refine .inr (.inr ⟨.inr ⟨kind, w, rfl⟩, ?_⟩)
+      have nonempty : beneficiaries env.deployment (.stray kind w) ≠ [] := by
+        obtain ⟨held, _⟩ := funds.2.2.2
+        have feeLe := charge_le env.deployment w.mint w.fee w.tokens
+        simp only [beneficiaries, sweepBeneficiaries]
+        simp only [after, tokenAfter, tokenTransfer, wrappedCredit, withheld] at dec
+        by_cases cn : (w.close && w.mint == env.deployment.nativeMint) = true
+        · simp [cn]
+        · simp only [cn] at dec ⊢
+          by_cases pos : w.tokens > 0
+          · simp [pos]
+          · exfalso
+            have zero : w.tokens = 0 := by omega
+            have fz : charge env.deployment w.mint w.fee 0 = 0 := by
+              rw [zero] at feeLe; omega
+            by_cases hm : w.mint = m
+            · subst hm
+              simp [zero, fz, applyMoves, net] at dec
+            · simp [hm] at dec
+      obtain ⟨b, hb⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact ⟨nonempty, fun b hb => (pay b hb).1, confirmed b hb⟩
+    all_goals
+      exfalso
+      simp only [after, tokenAfter, tokenTransfer, wrappedCredit] at dec
+      first
+        | exact Int.lt_irrefl _ dec
+        | (split at dec <;> omega)
+
+
+private theorem sweep_lamports_pay (d : Deployment) (l : Ledger) (w : Sweep) (k : Address)
+    (dec : applyMoves l (sweepMoves d w) k < l k) : sweepBeneficiaries d w ≠ [] := by
+  by_cases hc : w.close = true <;> by_cases hn : w.mint = d.nativeMint <;>
+    by_cases ht : w.tokens > 0 <;>
+    simp [sweepBeneficiaries, hc, hn, ht]
+  all_goals
+    simp [sweepMoves, applyMoves, net, hc, hn] at dec
+    try omega
+
+theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classified := by
+  intro env hist s e z k r step custody outside dec
+  have pay := fun b (hb : b ∈ beneficiaries env.deployment e) =>
+    payout_to_confirmed_wallet r step hb
+  have confirmed : ∀ b, b ∈ beneficiaries env.deployment e →
+      ConfirmedBy env s.cfg s.creator hist := fun b hb => by
+    have := pay b hb
+    rw [← this.1]; exact this.2
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case walletOpen o t =>
+      refine .inl ⟨rfl, .inl ⟨o, t, rfl, ?_⟩⟩
+      apply Classical.byContradiction
+      intro ne
+      simp [after, moves, applyMoves, net, Ne.symm ne] at dec
+      omega
+    case withdraw w to t =>
+      exact .inl ⟨rfl, .inr ⟨w, to, t, rfl, (pay to.owner (by simp [beneficiaries])).1,
+        confirmed to.owner (by simp [beneficiaries])⟩⟩
+    case beginSwap signer p a following to =>
+      refine .inr (.inl ⟨signer, p, a, following, to, rfl, ?_⟩)
+      have auth := (begin_authorized r (.commit now g runtime funds seq)).1
+      obtain ⟨agent, _, _, _, _, _, hin, _, _⟩ := g
+      simp only [after, moves] at dec ⊢
+      by_cases native : p.input = env.deployment.nativeMint
+      · have wrapped : a.input = env.deployment.wrapped := by
+          rw [hin]; simp [treasury, native]
+        have apart : a.input ≠ to.account := funds.2.1.2
+        by_cases hk : a.input = k
+        · have ht : to.account ≠ k := fun h => apart (hk.trans h.symm)
+          simp [native, applyMoves, net, hk, ht]
+          exact ⟨agent, auth, hk ▸ wrapped, by omega⟩
+        · exfalso
+          simp [native, applyMoves, net, hk] at dec
+          split at dec <;> omega
+      · simp [native, applyMoves, net] at dec
+    case finishSwap p a route n =>
+      refine .inr (.inr (.inr ⟨.inl ⟨p, a, route, n, rfl⟩, ?_⟩))
+      have hout := swap_output r g
+      intro mv hmv
+      simp only [moves] at hmv
+      split at hmv
+      · rename_i native
+        simp at hmv
+        subst hmv
+        simp [hout, treasury, native]
+      · simp at hmv
+    case wrap a b n =>
+      obtain ⟨_, rfl, rfl⟩ := g
+      exact .inr (.inr (.inr ⟨.inr (.inl ⟨_, _, _, rfl⟩), by simp [moves]⟩))
+    case sweepIn a b n =>
+      obtain ⟨_, rfl, rfl⟩ := g
+      exact .inr (.inr (.inr ⟨.inr (.inr ⟨_, _, _, rfl⟩), by simp [moves]⟩))
+    case deposit src b n m u =>
+      exfalso
+      by_cases hs : src = k
+      · subst hs; exact outside custody
+      · simp [after, moves, applyMoves, net, hs] at dec
+        split at dec <;> omega
+    case sweep w =>
+      have nonempty : beneficiaries env.deployment (.sweep w) ≠ [] :=
+        sweep_lamports_pay env.deployment s.lamports w k dec
+      obtain ⟨b, hb⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact .inr (.inr (.inl ⟨.inl ⟨w, rfl⟩, nonempty, fun b hb => (pay b hb).1, confirmed b hb⟩))
+    case stray kind w =>
+      have nonempty : beneficiaries env.deployment (.stray kind w) ≠ [] :=
+        sweep_lamports_pay env.deployment s.lamports w k dec
+      obtain ⟨b, hb⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact .inr (.inr (.inl ⟨.inr (.inl ⟨kind, w, rfl⟩), nonempty,
+        fun b hb => (pay b hb).1, confirmed b hb⟩))
+    case sweepSol w a b =>
+      have nonempty : beneficiaries env.deployment (.sweepSol w a b) ≠ [] := by
+        by_cases pos : a + b > 0
+        · simp [beneficiaries, pos]
+        · exfalso
+          have za : a = 0 := by omega
+          have zb : b = 0 := by omega
+          simp [after, moves, applyMoves, net, za, zb] at dec
+      obtain ⟨c, hc⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact .inr (.inr (.inl ⟨.inr (.inr ⟨w, a, b, rfl⟩), nonempty,
+        fun b hb => (pay b hb).1, confirmed c hc⟩))
+    all_goals
+      exfalso
+      simp [after, moves, applyMoves, net] at dec
+
+
+/-! ## A run segment with no passkey, funding-wallet or recovery signature -/
+
+namespace Claim
+
+/-- **The most a run without the owner can do.** Take a reachable state
+    `s₀` and any run from it in which every accepted event is one the agent
+    key or anyone can submit (`Event.agentOrAnyone`: no passkey-signed event
+    and no `close`). Then, for every `runtimeOK`, signature relation and
+    balances:
+
+    * the committed configuration, funding wallet, enrolled destinations,
+      listed mints, action counter, exit target and the opened, confirmed
+      and locked flags at the end are those of `s₀`;
+    * every `beginSwap` and every `finishSwap` in the segment is of the one
+      proposal that was already approved in `s₀`'s slot, which an earlier
+      passkey signature in the history before the segment approved with
+      exactly these terms. If no approved proposal is waiting in `s₀`, the
+      segment contains no begin and no finish;
+    * the segment contains at most one begin and at most one finish;
+    * if no exit was started before the segment, the only events in it that
+      pay anyone are `stray` sweeps.
+
+    Not claimed: that no payout occurs. `stray` (and, once an exit is set,
+    `sweep` and `sweepSol`) needs no signature in the model and can move
+    vault-held balances; the certified `payout_to_confirmed_wallet` says
+    every beneficiary of those is the funding wallet. Balances are covered
+    by the two debit claims, the second of which needs `OutsideFunded`. -/
+def agent_only_segment : Prop :=
+  ∀ {env : Env} {hist seg : List Event} {s₀ z : State},
+    Reach env hist s₀ → Run (Step env) s₀ seg z →
+    (∀ e ∈ seg, e.agentOrAnyone = true) →
+      (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+        z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+        z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+      (∀ signer p a following to, Event.beginSwap signer p a following to ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p a route n, Event.finishSwap p a route n ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1 ∧
+      (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w)
+
+end Claim
+
+private def Event.swapProposal : Event → Option Proposal
+  | .beginSwap _ p .. => some p
+  | .finishSwap p .. => some p
+  | _ => none
+
+private def segInv (d : Deployment) (s₀ : State) (seg : List Event) (z : State) : Prop :=
+  (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+    z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+    z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+  (∀ e ∈ seg, ∀ p, e.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm) ∧
+  (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries d e ≠ [] → ∃ kind w, e = .stray kind w) ∧
+  ((z.slot = s₀.slot ∧ (seg.filterMap Event.executed).length = 0 ∧
+      ((seg.filterMap Event.begun).length = 0 ∨
+        ((seg.filterMap Event.begun).length = 1 ∧ z.swap ≠ none))) ∨
+   ((∀ p tm, z.slot ≠ .approved p tm) ∧ (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1))
+
+private theorem seg_step (step : Step env s e z) (ok : e.agentOrAnyone = true)
+    (inv : segInv env.deployment s₀ seg s) : segInv env.deployment s₀ (e :: seg) z := by
+  obtain ⟨fixed, swaps, pays, count⟩ := inv
+  have weak : (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1 := by
+    rcases count with ⟨_, fin, beg⟩ | ⟨_, beg, fin⟩
+    · exact ⟨by rcases beg with b | ⟨b, _⟩ <;> omega, by omega⟩
+    · exact ⟨beg, fin⟩
+  have swapsCons : (∀ p, e.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm) →
+      ∀ e' ∈ e :: seg, ∀ p, e'.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm := by
+    intro new e' mem p h
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact new p h
+    · exact swaps e' old p h
+  have paysCons : (s₀.exitTo = none → beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w) →
+      s₀.exitTo = none → ∀ e' ∈ e :: seg, beneficiaries env.deployment e' ≠ [] →
+        ∃ kind w, e' = .stray kind w := by
+    intro new h0 e' mem paid
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact new h0 paid
+    · exact pays h0 e' old paid
+  have exitFixed : s.exitTo = s₀.exitTo := fixed.2.2.2.2.2.2.2.2
+  cases step with | commit now g runtime funds seq =>
+    have quiet : e.begun = none → e.executed = none →
+        (after env.deployment now s e).slot = s.slot →
+        (after env.deployment now s e).swap = s.swap →
+        ((after env.deployment now s e).slot = s₀.slot ∧
+          ((e :: seg).filterMap Event.executed).length = 0 ∧
+          (((e :: seg).filterMap Event.begun).length = 0 ∨
+            (((e :: seg).filterMap Event.begun).length = 1 ∧
+              (after env.deployment now s e).swap ≠ none))) ∨
+        ((∀ p tm, (after env.deployment now s e).slot ≠ .approved p tm) ∧
+          ((e :: seg).filterMap Event.begun).length ≤ 1 ∧
+          ((e :: seg).filterMap Event.executed).length ≤ 1) := by
+      intro hb he hsl hsw
+      simp only [List.filterMap_cons, hb, he, hsl, hsw]
+      exact count
+    cases e <;> first | (cases ok; done) | skip
+    case record signer p =>
+      exact ⟨fixed, swapsCons (fun q h => by cases h),
+        paysCons (fun _ h => by simp [beneficiaries] at h),
+        .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
+          weak.1, weak.2⟩⟩
+    case cancel signer =>
+      exact ⟨fixed, swapsCons (fun q h => by cases h),
+        paysCons (fun _ h => by simp [beneficiaries] at h),
+        .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
+          weak.1, weak.2⟩⟩
+    case beginSwap signer p a following to =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      have closed : s.swap = none := by
+        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
+        · exact sn
+        · cases eq
+        · cases eq
+      rcases count with ⟨sl, fin, beg⟩ | ⟨no, _, _⟩
+      · rcases beg with b0 | ⟨_, sw⟩
+        · refine ⟨fixed, swapsCons (fun q h => ?_),
+            paysCons (fun _ h => by simp [beneficiaries] at h),
+            .inl ⟨sl, fin,
+              .inr ⟨by
+                show (_ :: seg.filterMap Event.begun).length = 1
+                rw [List.length_cons, b0], by simp [after, controlAfter]⟩⟩⟩
+          simp only [Event.swapProposal, Option.some.injEq] at h
+          subst h
+          exact ⟨tm, by rw [← sl]; exact hs⟩
+        · exact absurd closed sw
+      · exact absurd hs (no p tm)
+    case finishSwap p a route n =>
+      obtain ⟨tm, hs⟩ := g.2.2.1
+      rcases count with ⟨sl, fin, beg⟩ | ⟨no, _, _⟩
+      · refine ⟨fixed, swapsCons (fun q h => ?_),
+          paysCons (fun _ h => by simp [beneficiaries] at h),
+          .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
+            weak.1, by
+            show (_ :: seg.filterMap Event.executed).length ≤ 1
+            rw [List.length_cons, fin]; exact Nat.le_refl _⟩⟩
+        simp only [Event.swapProposal, Option.some.injEq] at h
+        subst h
+        exact ⟨tm, by rw [← sl]; exact hs⟩
+      · exact absurd hs (no p tm)
+    case sweep w =>
+      refine ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun h0 _ => ?_),
+        quiet rfl rfl rfl rfl⟩
+      have target : s.exitTo = some w.wallet := g.1
+      rw [exitFixed, h0] at target
+      cases target
+    case sweepSol w a b =>
+      refine ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun h0 _ => ?_),
+        quiet rfl rfl rfl rfl⟩
+      have target : s.exitTo = some w := g
+      rw [exitFixed, h0] at target
+      cases target
+    case stray kind w =>
+      exact ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun _ _ => ⟨kind, w, rfl⟩),
+        quiet rfl rfl rfl rfl⟩
+    case invalid tag => exact g.elim
+    all_goals
+      exact ⟨fixed, swapsCons (fun q h => by cases h),
+        paysCons (fun _ h => by simp [beneficiaries] at h), quiet rfl rfl rfl rfl⟩
+
+theorem agent_only_segment : Claim.agent_only_segment := by
+  intro env hist seg s₀ z r run ok
+  have inv : segInv env.deployment s₀ seg z := by
+    induction run with
+    | nil =>
+      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by simp, by simp,
+        .inl ⟨rfl, rfl, .inl rfl⟩⟩
+    | next prev step ih =>
+      exact seg_step step (ok _ (.head _)) (ih (fun e mem => ok e (.tail _ mem)))
+  obtain ⟨fixed, swaps, pays, count⟩ := inv
+  have approved : ∀ p, (∃ tm, s₀.slot = .approved p tm) →
+      (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist := by
+    intro p ⟨tm, hs⟩
+    obtain ⟨t, mem, sig, _, _⟩ := approval_window r p tm hs
+    exact ⟨⟨tm, hs⟩, t, mem, sig⟩
+  refine ⟨fixed, ?_, ?_, ?_, ?_, pays⟩
+  · intro signer p a following to mem
+    exact approved p (swaps _ mem p rfl)
+  · intro p a route n mem
+    exact approved p (swaps _ mem p rfl)
+  · rcases count with ⟨_, _, beg⟩ | ⟨_, beg, _⟩
+    · rcases beg with b | ⟨b, _⟩ <;> omega
+    · exact beg
+  · rcases count with ⟨_, fin, _⟩ | ⟨_, _, fin⟩
+    · omega
+    · exact fin
+
+
+/-! ## Counting begins against approvals -/
+
+namespace Claim
+
+/-- **No more swaps than signatures.** In any reachable history the number
+    of accepted `beginSwap` events is at most the number of accepted
+    `approve` events, each of which carried a passkey signature
+    (`passkey_events_signed`). With `begun_proposals_unique` and
+    `treasury_debit_classified` this bounds the total the agent can ever
+    take out through swaps: at most one debit per signed approval, each of
+    exactly the amount that approval names.
+
+    Not claimed: that every approval is used, or anything about what the
+    route returns (see `swap_round_trip`). -/
+def begins_bounded_by_approvals : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s →
+    (hist.filterMap Event.begun).length ≤ (hist.filterMap Event.approval).length
+
+end Claim
+
+/-- One when an approved proposal is waiting to be begun. -/
+private def waiting (s : State) : Nat :=
+  match s.slot, s.swap with
+  | .approved _ _, none => 1
+  | _, _ => 0
+
+private theorem waiting_le (s : State) : waiting s ≤ 1 := by
+  unfold waiting; split <;> omega
+
+private theorem waiting_step (step : Step env s e z) :
+    (∀ n, e.begun = some n → waiting s = 1 ∧ waiting z = 0) ∧
+    (∀ n, e.approval = some n → e.begun = none ∧ waiting s = 0) ∧
+    (e.begun = none → e.approval = none → waiting z ≤ waiting s) := by
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case beginSwap signer p a following to =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      have closed : s.swap = none := by
+        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
+        · exact sn
+        · cases eq
+        · cases eq
+      refine ⟨fun _ _ => ⟨(by simp [waiting, hs, closed]), (by simp [waiting, after, controlAfter])⟩,
+        fun _ h => (by cases h), fun h => by cases h⟩
+    case approve p t =>
+      exact ⟨fun _ h => (by cases h), fun _ _ => ⟨rfl, (by simp [waiting, g.2.1])⟩,
+        fun _ h => by cases h⟩
+    all_goals
+      refine ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ _ => ?_⟩
+      first
+        | exact Nat.le_refl _
+        | simp [waiting, after, controlAfter]
+
+theorem begins_bounded_by_approvals : Claim.begins_bounded_by_approvals := by
+  intro env hist s r
+  suffices h : (hist.filterMap Event.begun).length + waiting s ≤
+      (hist.filterMap Event.approval).length by omega
+  induction r with
+  | nil => simp [waiting, initial]
+  | @next past a e b prev step ih =>
+    obtain ⟨begun, approved, quiet⟩ := waiting_step step
+    have bound := waiting_le b
+    cases hb : e.begun with
+    | some n =>
+      obtain ⟨one, zero⟩ := begun n hb
+      cases ha : e.approval with
+      | some k => rw [(approved k ha).1] at hb; cases hb
+      | none =>
+        simp only [List.filterMap_cons, hb, ha, List.length_cons]
+        omega
+    | none =>
+      cases ha : e.approval with
+      | some k =>
+        have zero := (approved k ha).2
+        simp only [List.filterMap_cons, hb, ha, List.length_cons]
+        omega
+      | none =>
+        have le := quiet hb ha
+        simp only [List.filterMap_cons, hb, ha]
+        omega
+
+
+/-! ## A second limit of the model: a swap's output paid from the sleeve's own SOL -/
+
+namespace SelfFunded
+open Example
+
+/-- Sell 50 units of the listed token (mint 12) for at least 1,000 lamports
+    of wrapped SOL (mint 8). -/
+def sale : Proposal := ⟨1, 12, 8, 6, 9, 50, 1000, 1, 50⟩
+def swapAccounts : SwapAccounts := ⟨2, 13, 5⟩
+def world : Env := { Example.env with
+  initialTokens := fun _ _ => 0
+  signed := fun k m => k = 42 ∧ m ∈
+    [⟨1, 1, 2, 14, t0, .confirm 100 11⟩, ⟨1, 1, 2, 2, t1, .approve sale⟩] }
+
+def tokensIn := Event.deposit 99 13 0 12 50
+def solAtSleeve := Event.deposit 99 4 1000 8 1000
+def beginSale := Event.beginSwap 9 sale swapAccounts (some (5, swapAccounts)) executorAccount
+def finishSale := Event.finishSwap sale swapAccounts 4 1000
+
+def s₁ := after deployment 0 (initial world) (.walletOpen opening t0)
+def s₂ := after deployment 0 s₁ tokensIn
+def s₃ := after deployment 0 s₂ solAtSleeve
+def s₄ := after deployment 1 s₃ (.record 9 sale)
+def s₅ := after deployment 2 s₄ (.approve sale t1)
+def s₆ := after deployment 3 s₅ beginSale
+def s₇ := after deployment 3 s₆ finishSale
+end SelfFunded
+
+namespace Claim
+
+/-- **A limit of the model: the route source is not kept away from the
+    vault's own accounts.** `finishSwap` only requires the route source to
+    differ from the output account, and `deposit` can credit wrapped-SOL
+    units at any address. In this trace of the model the sleeve authority
+    (address 4) holds 1,000 lamports and is credited 1,000 wrapped units by a
+    `deposit`; the agent begins an approved sale of 50 token units, which
+    leave the sleeve's token account (13) for the executor's account (16);
+    the finish names the sleeve authority as the route source and is
+    accepted, moving the sleeve's own 1,000 lamports into the wrapped
+    account (5). The approved minimum is met, yet nothing arrived from
+    outside after the begin.
+
+    So in the model `swap_round_trip`'s "output rose by at least the
+    minimum" does not by itself mean the vault's accounts as a whole gained
+    that much. The step that makes this possible, wrapped units credited at
+    the sleeve authority's address, stands for nothing a token program does
+    (that address is not a token account); the model does not rule it out
+    because it does not type its addresses. This is a statement about the
+    model, not about the program. -/
+def swap_output_from_custody : Prop :=
+  ∃ z, Reach SelfFunded.world
+      [.finishSwap SelfFunded.sale ⟨2, 13, 5⟩ 4 1000,
+       .beginSwap 9 SelfFunded.sale ⟨2, 13, 5⟩ (some (5, ⟨2, 13, 5⟩)) ⟨16, 9, {}⟩,
+       .approve SelfFunded.sale Example.t1, .record 9 SelfFunded.sale,
+       .deposit 99 4 1000 8 1000, .deposit 99 13 0 12 50,
+       .walletOpen Example.opening Example.t0] z ∧
+    Example.deployment.sleeve = 4 ∧ Example.deployment.wrapped = 5 ∧
+    z.tokens 12 13 = 0 ∧ z.tokens 12 16 = 50 ∧
+    z.lamports 4 = 0 ∧ z.lamports 5 = 53001000 ∧ z.tokens 8 5 = 52201000
+
+end Claim
+
+open SelfFunded Example in
+theorem swap_output_from_custody : Claim.swap_output_from_custody := by
+  have c₁ : Step world (initial world) (.walletOpen opening t0) s₁ :=
+    .commit 0 (by
+      refine ⟨by decide, ?_, by decide, ?_⟩
+      · constructor <;> decide
+      · unfold verify world; decide) trivial
+      (by unfold balancesOK; dsimp [moves, funded, tokenTransfer, wrappedCredit]; decide)
+      (.inl rfl)
+  have c₂ : Step world s₁ tokensIn s₂ :=
+    .commit 0 trivial trivial
+      (by unfold balancesOK tokensIn; dsimp [tokenTransfer, wrappedCredit]; decide)
+      (.inl rfl)
+  have c₃ : Step world s₂ solAtSleeve s₃ :=
+    .commit 0 trivial trivial
+      (by unfold balancesOK solAtSleeve; dsimp [tokenTransfer, wrappedCredit]; decide)
+      (.inl rfl)
+  have c₄ : Step world s₃ (.record 9 sale) s₄ :=
+    .commit 1 (by
+      simp only [Allowed, Active, free, s₃, s₂, s₁, tokensIn, solAtSleeve, after, controlAfter]
+      decide) trivial (by trivial) (.inl rfl)
+  have c₅ : Step world s₄ (.approve sale t1) s₅ :=
+    .commit 2 (by unfold Allowed Active verify world; decide) trivial (by trivial) (.inl rfl)
+  have c₆ : Step world s₅ beginSale s₆ :=
+    .commit 3 (by
+      refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
+      trivial
+      (by
+        unfold balancesOK beginSale
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · show funded s₅.lamports []
+          trivial
+        · dsimp [tokenTransfer, funded]; decide
+        · trivial
+        · decide)
+      (.inl rfl)
+  have c₇ : Step world s₆ finishSale s₇ :=
+    .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, snapshot s₅ sale swapAccounts,
+      rfl, rfl, by decide, by decide⟩ trivial
+      (by
+        unfold balancesOK finishSale
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · show funded s₆.lamports [⟨4, 5, 1000⟩]
+          dsimp [funded]; decide
+        · dsimp [tokenTransfer, funded]; decide
+        · trivial
+        · trivial)
+      (.inr (.inl ⟨_, _, _, _, rfl⟩))
+  exact ⟨s₇, ((((((Run.nil.next c₁).next c₂).next c₃).next c₄).next c₅).next c₆).next c₇,
+    rfl, rfl, by decide, by decide, by decide, by decide, by decide⟩
+
+end Vault
