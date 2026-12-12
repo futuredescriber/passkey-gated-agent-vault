@@ -6,6 +6,13 @@
 //
 //   node fork/fork.mjs [case ...]        (cases: see CASES; default all)
 //   FORK_CACHE=1 node fork/fork.mjs      reuse cached routes instead of fetching
+//   FORK_MAINNET_RPC=URL                 the mainnet RPC accounts are cloned from (read only)
+//   JUPITER_API_KEY=KEY                  optional; without it Jupiter's keyless limit applies
+//
+// The vault swap goes through the kit's own modules, the ones the Hermes
+// plugin uses: fetchJupiterBuild and routeFromJupiterBuild (packages/kit/src/
+// jupiter.js), getLookupTables and buildV0Transaction (packages/kit/src/
+// transaction.js). Only what routeFromJupiterBuild accepts is sent.
 //
 // Each case fetches a fresh route and clones its accounts immediately before
 // it runs (Jupiter's keyless API allows about one request every two
@@ -42,7 +49,9 @@ process.env.VAULT_PROGRAM_ID = sh('solana-keygen', ['pubkey', path.join(prog, 't
 const H = await import('../harness.mjs');
 const { walletProof } = await import('../wallet-opening.mjs');
 const { RpcEnv, keyFile, rpcCall } = await import('../rpc-env.mjs');
-const kit = await import('@solana/kit');
+const { fetchJupiterBuild, routeFromJupiterBuild } = await import('../../../../packages/kit/src/jupiter.js');
+const { parseKeyFile } = await import('../../../../packages/kit/src/keys.js');
+const { buildV0Transaction, getLookupTables } = await import('../../../../packages/kit/src/transaction.js');
 const { V, PROGRAM_ID, act, propose, swapIxs } = H;
 
 const MINT = {
@@ -76,6 +85,8 @@ async function localKey(name) {
 }
 // The agent (proposer and executor) and the refund key.
 const executor = await localKey('executor');
+// The same throwaway key as the kit reads it ({ address, sign }), for the kit's transaction builder.
+const executorKey = parseKeyFile(fs.readFileSync(path.join(local, 'executor.json'), 'utf8'), 'the fork executor key');
 const refundKey = await localKey('refund-key');
 // The vault's address follows from its setup, so each case's setup is fixed before its routes are fetched.
 const passkey = H.newPasskey(H.ORIGIN);
@@ -87,21 +98,20 @@ const setupOpts = (c) => ({
 const setupFor = (c) => H.setupOf(setupOpts(c));
 
 // ------------------------------------------------------------------ Jupiter
+/** One build from Jupiter through the kit. The kit asks once; waiting out a rate limit is this test's own. */
 async function jupiter(inputMint, outputMint, amount, destination, params) {
-  const q = new URLSearchParams({
-    inputMint, outputMint, amount: String(amount), slippageBps: '300', taker: executor.address,
-    wrapAndUnwrapSol: 'false', destinationTokenAccount: destination, ...params,
-  });
   for (let i = 0; i < 8; i++) {
-    const r = await fetch(`https://api.jup.ag/swap/v2/build?${q}`);
-    if (r.status === 429) {
+    try {
+      const b = await fetchJupiterBuild({
+        fetch, apiKey: process.env.JUPITER_API_KEY || undefined, inputMint, outputMint, amount, taker: executor.address,
+        destinationTokenAccount: destination, slippageBps: 300, params,
+      });
+      await sleep(2200);
+      return b;
+    } catch (e) {
+      if (!/limiting requests/.test(e.message)) throw e;
       await sleep(4000 * (i + 1));
-      continue;
     }
-    const b = await r.json();
-    if (!b.swapInstruction) throw new Error('jupiter: ' + JSON.stringify(b).slice(0, 300));
-    await sleep(2200);
-    return b;
   }
   throw new Error('jupiter: rate limited');
 }
@@ -173,34 +183,41 @@ async function startFork(name, c, r) {
 }
 
 // ------------------------------------------------------------------ one case
-function toIx(j) {
-  return {
-    programAddress: j.programId,
-    accounts: j.accounts.map((a) => ({ address: a.pubkey, signer: a.isSigner, writable: a.isWritable })),
-    data: Uint8Array.from(Buffer.from(j.data, 'base64')),
-  };
-}
+/** The kit's route form (base64 data, `programId`) as the harness's instructions. */
+const toIx = (r) => ({ programAddress: r.programId, accounts: r.accounts, data: Uint8Array.from(Buffer.from(r.data, 'base64')) });
+const localRpc = async (method, params) => rpcCall(URL_LOCAL, method, params);
 
-/** Sends a v0 transaction with Jupiter's lookup tables and a compute-unit limit; returns sizes too. */
-async function sendSwap(env, ixs, signers, tables, { dryRun = false } = {}) {
-  const cu = { programAddress: 'ComputeBudget111111111111111111111111111111', accounts: [], data: V.concat(V.u8(2), new Uint8Array(new Uint32Array([1_400_000]).buffer)) };
-  const lifetime = await env.lifetime();
-  let msg = kit.pipe(
-    kit.createTransactionMessage({ version: 0 }),
-    (m) => kit.setTransactionMessageFeePayer(executor.address, m),
-    (m) => Object.freeze({ ...m, lifetimeConstraint: lifetime }),
-    (m) => kit.appendTransactionMessageInstructions([cu, ...ixs].map(V.toKitInstruction), m),
-  );
-  // (The kit function's name is assembled because the repository's leak gate flags long base58-like words.)
-  const compress = kit['compressTransactionMessage' + 'UsingAddressLookupTables'];
-  msg = compress(msg, Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v])));
-  const tx = kit.compileTransaction(msg);
-  const bytes = kit.getTransactionEncoder().encode(tx).length;
+/**
+ * Sends a v0 transaction built by the kit (`buildV0Transaction`), with the route's lookup tables read from the fork
+ * (`getLookupTables`) and its compute-unit limit; returns sizes too. `dryRun` only measures: signatures are blank.
+ */
+async function sendSwap(env, ixs, route, { dryRun = false } = {}) {
   const accounts = new Set([executor.address, ...ixs.flatMap((i) => [i.programAddress, ...i.accounts.map((a) => a.address)])]).size;
-  if (dryRun || bytes > 1232) return { ok: false, err: bytes > 1232 ? `does not fit v0 (${bytes} bytes)` : 'dry run', bytes, accounts };
-  const needed = new Set([executor.address, ...ixs.flatMap((ix) => ix.accounts.filter((a) => a.signer).map((a) => a.address))]);
-  const signed = await kit.signTransaction(signers.filter((s, i, a) => needed.has(s.address) && a.indexOf(s) === i).map((s) => s.keyPair), tx);
-  return { ...(await env.submit(signed, bytes)), accounts };
+  const lookupTables = await getLookupTables(localRpc, route.lookupTables, { commitment: 'confirmed' });
+  const { blockhash } = await env.lifetime();
+  const blank = (address) => ({ address, sign: () => new Uint8Array(64) });
+  const signers = dryRun ? [...new Set(ixs.flatMap((ix) => ix.accounts.filter((a) => a.signer).map((a) => a.address)))].map(blank) : [];
+  let tx;
+  try {
+    tx = buildV0Transaction({ payer: dryRun ? blank(executor.address) : executorKey, signers, instructions: ixs, blockhash, lookupTables, computeUnitLimit: route.computeUnitLimit });
+  } catch (e) {
+    const size = /too large \((\d+) bytes/.exec(e.message);
+    if (!size) throw e;
+    return { ok: false, err: `does not fit v0 (${size[1]} bytes)`, bytes: Number(size[1]), accounts };
+  }
+  const bytes = tx.bytes.length;
+  if (dryRun) return { ok: false, err: 'dry run', bytes, accounts };
+  const sig = env.rpc('sendTransaction', [Buffer.from(tx.bytes).toString('base64'), { encoding: 'base64', skipPreflight: true }]);
+  let status;
+  for (let i = 0; i < 120; i++) {
+    status = env.rpc('getSignatureStatuses', [[sig]]).value[0];
+    if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') break;
+    await sleep(250);
+  }
+  const t = env.rpc('getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]);
+  if (!t) return { ok: false, err: 'the transaction did not land', code: null, logs: [], bytes, accounts };
+  const err = t.meta.err;
+  return { ok: !err, err: err ? JSON.stringify(err) : null, code: err?.InstructionError?.[1]?.Custom ?? null, logs: t.meta.logMessages ?? [], cu: t.meta.computeUnitsConsumed, bytes, accounts };
 }
 
 async function runCase(name) {
@@ -238,34 +255,36 @@ async function runCase(name) {
     await env.ata(executor.address, c.reserve);
     await env.ata(executor.address, c.token, tp);
     for (const leg of ['buy', 'sell']) {
-      const route = r[leg];
-      if (!route) continue;
+      const build = r[leg];
+      if (!build) continue;
       const [inMint, outMint, inProg, outProg] = leg === 'buy' ? [c.reserve, c.token, V.TOKEN_PROGRAM, tp] : [c.token, c.reserve, tp, V.TOKEN_PROGRAM];
-      const amount = BigInt(route.inAmount);
-      const minOut = BigInt(route.otherAmountThreshold);
-      const hops = route.routePlan.map((h) => h.swapInfo.label).join(' > ');
-      for (const si of route.setupInstructions ?? []) {
-        const x = await env.send([toIx(si)], [executor], { feePayer: executor });
-        if (x.err) console.log('  setup instruction failed (often harmless):', x.err);
-      }
+      const amount = BigInt(build.inAmount);
+      const minOut = BigInt(build.otherAmountThreshold);
+      const hops = build.routePlan.map((h) => h.swapInfo.label).join(' > ');
       const outAcct = V.associatedTokenAddress(s, outMint, outProg);
+      // The kit's check of Jupiter's answer against the terms about to be proposed. Only what it returns is sent:
+      // Jupiter's swap instruction, and setup instructions that create the executor's own token accounts.
+      const route = routeFromJupiterBuild(build, {
+        inputMint: inMint, outputMint: outMint, amount, minOut, executor: executor.address,
+        executorInputAccount: V.associatedTokenAddress(executor.address, inMint, inProg), destinationTokenAccount: outAcct, vaultProgramId: PROGRAM_ID,
+      });
+      const routeIxs = route.instructions.map(toIx);
       const before = env.balance(outAcct);
       await env.ok([propose(ctx, { sleeve: c.sleeve, inputMint: inMint, outputMint: outMint, amount, minOut })], [executor]);
       const approval = act.approve(ctx);
-      const swap = swapIxs(ctx, { sleeve: c.sleeve, inputMint: inMint, outputMint: outMint, inputProgram: inProg, outputProgram: outProg, route: [toIx(route.swapInstruction)], executor });
-      const tables = route.addressesByLookupTableAddress ?? {};
-      const together = await sendSwap(env, [...approval, ...swap], [executor], tables, { dryRun: true });
+      const swap = swapIxs(ctx, { sleeve: c.sleeve, inputMint: inMint, outputMint: outMint, inputProgram: inProg, outputProgram: outProg, route: routeIxs, executor });
+      const together = await sendSwap(env, [...approval, ...swap], route, { dryRun: true });
       step({ name: `${leg}: approve + execute in one v0 transaction (size only)`, ok: together.bytes <= 1232, bytes: together.bytes, note: `${together.accounts} accounts` });
       const a = await env.send(approval);
       step({ name: `${leg}: approve`, ...a });
-      const res = await sendSwap(env, swap, [executor], tables);
+      const res = await sendSwap(env, swap, route);
       const got = env.balance(outAcct) - before;
-      step({ name: `${leg} ${amount} ${inMint === MINT.SOL ? 'SOL units' : 'units'} via ${hops} (${route.routePlan.length} hops)`, ...res, note: `received ${got} (min ${minOut}), ${res.accounts} accounts` });
+      step({ name: `${leg} ${amount} ${inMint === MINT.SOL ? 'SOL units' : 'units'} via ${hops} (${build.routePlan.length} hops)`, ...res, note: `received ${got} (min ${minOut}), ${res.accounts} accounts` });
       if (res.ok) assertOk(got >= minOut, 'received at least the minimum');
-      result.steps.at(-1).hops = route.routePlan.length;
+      result.steps.at(-1).hops = build.routePlan.length;
       if (!res.ok) {
         // Baseline: the same route for a plain wallet, to tell a stale fork from a vault problem.
-        const base = await sendSwap(env, [toIx(route.swapInstruction)], [executor], tables);
+        const base = await sendSwap(env, routeIxs, route);
         step({ name: `${leg}: baseline, same route from the executor's own wallet`, ...base });
         result.status = base.ok ? 'FAIL' : 'INCONCLUSIVE';
         result.reason = base.ok
