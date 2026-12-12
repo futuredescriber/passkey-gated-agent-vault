@@ -56,6 +56,13 @@ test('connect url has the exact parameters', () => {
   assert.equal(url.searchParams.get('app_url'), APP);
   assert.equal(url.searchParams.get('dapp_encryption_public_key'), dappPublicKey);
   assert.equal(url.searchParams.get('cluster'), 'devnet');
+  // The cluster follows the pinned network: mainnet only for mainnet's genesis hash; devnet for devnet, a local network, the placeholder and testnet (which the setup refuses before any wallet is asked).
+  assert.equal(P.clusterOf('5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'), 'mainnet-beta');
+  for (const g of ['EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY', '11111111111111111111111111111111', undefined]) assert.equal(P.clusterOf(g), 'devnet', String(g));
+  const main = new URL(P.connectUrl({ appUrl: APP, redirectLink: REDIRECT, dappPublicKey, cluster: P.clusterOf('5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d') }));
+  assert.equal(main.searchParams.get('cluster'), 'mainnet-beta');
+  assert.deepEqual([...main.searchParams.keys()].sort(), ['app_url', 'cluster', 'dapp_encryption_public_key', 'redirect_link']);
+  for (const cluster of ['testnet', 'mainnet', '', null]) assert.throws(() => P.connectUrl({ appUrl: APP, redirectLink: REDIRECT, dappPublicKey, cluster }), /unknown network/, String(cluster));
   assert.equal(url.searchParams.get('redirect_link'), REDIRECT);
   assert.equal(base58Decode(dappPublicKey).length, 32);
 });

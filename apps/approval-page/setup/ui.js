@@ -4,7 +4,7 @@
 
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
-import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
+import { DEPLOYMENTS, MAINNET_PINNED, NETWORKS, PROGRAM_ID, REAL_FUNDS_WARNING, VERSION } from './config.js';
 import { FEE_LINE, OLDER_VAULT, REFUND_KEY, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
 import { browserLink, inAppBrowser, inAppText, otherBrowser, passkeyBlocked, phoneOs } from './inapp.js';
 
@@ -186,6 +186,16 @@ export function stop(message, state = 'error', said = null) {
 export const whereText = () => `This page: ${location.origin}, version ${VERSION}. Vault program: ${PROGRAM_ID}.`;
 export function showWhere() {
   for (const p of document.querySelectorAll('.where')) p.textContent = whereText();
+}
+
+/**
+ * On a copy pinned to Solana mainnet (config.js MAINNET_PINNED), one warning
+ * right under the wordmark, outside every screen's section, so that no
+ * screen of either page shows without it. Any other copy shows nothing.
+ */
+export function showRealFunds() {
+  if (!MAINNET_PINNED || $('real-funds')) return;
+  document.querySelector('main > h1.brand').after(el('p', { id: 'real-funds', class: 'real-funds', role: 'note' }, REAL_FUNDS_WARNING));
 }
 /**
  * The small address row at the top of a card, and its "How you're protected"

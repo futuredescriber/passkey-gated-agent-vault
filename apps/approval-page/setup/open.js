@@ -138,7 +138,7 @@ async function run(flowId, flow, reply) {
   const msg = (t = '') => {
     $('open-msg').textContent = t;
   };
-  const chain = X.chainOf(DEPLOYMENTS[PROGRAM_ID]); // the release network's Wallet Standard chain (devnet or local only)
+  const chain = X.chainOf(DEPLOYMENTS[PROGRAM_ID]); // the pinned network's Wallet Standard chain (mainnet only on a copy pinned to it)
   /** The flow is still the one kept under its id, at `step`: Start over (in any tab) has not dropped it. */
   const stillKept = (step) => loadFlow(store, flowId)?.step === step;
   /** Dropped while the wallet was asked: nothing is saved or sent. */
@@ -265,7 +265,7 @@ async function run(flowId, flow, reply) {
     const { dappPublicKey } = P.newSession(store, flowId);
     Object.assign(flow, { step: 'connecting' });
     save();
-    location.assign(P.connectUrl({ appUrl: location.origin, redirectLink, dappPublicKey }));
+    location.assign(P.connectUrl({ appUrl: location.origin, redirectLink, dappPublicKey, cluster: P.clusterOf(DEPLOYMENTS[PROGRAM_ID]) }));
   }
 
   // Step 2, with a browser extension: it connects in this tab.

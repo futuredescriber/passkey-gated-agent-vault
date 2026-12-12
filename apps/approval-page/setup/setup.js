@@ -12,7 +12,7 @@ import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
 import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
-import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showWhere, stop } from './ui.js';
+import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showRealFunds, showWhere, stop } from './ui.js';
 
 const hex = V.hexEncode;
 
@@ -244,6 +244,7 @@ async function main() {
     setState('framed');
     return;
   }
+  showRealFunds(); // a mainnet-pinned copy: its one warning, on every screen from here on
   if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();

@@ -24,10 +24,8 @@ export const WALLET_OPEN_TTL_SECS = 600;
 /** A reviewed proof is not signed with less than this much of its validity left; the owner reviews again. */
 export const WALLET_OPEN_MIN_LEFT_SECS = 120;
 const MAX_U64 = (1n << 64n) - 1n;
-const PROTOTYPE_REFUSED_NETWORKS = [
-  '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
-  '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY',
-];
+const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+const TESTNET = '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY';
 
 function bytesToBase64(bytes) {
   let out = '';
@@ -117,7 +115,12 @@ export function parseFundingAmount(value, unit = 'sol') {
 export function prepareWalletOpen({ settings, wallet, amount, programId, deployments, origin, now }) {
   const bytes = parseSettingsCode(settings, { programId });
   const s = readSetup({ programId, bytes });
-  if (PROTOTYPE_REFUSED_NETWORKS.includes(s.network)) {
+  // Testnet is refused on every copy. Mainnet is refused unless this copy's pin (config.js
+  // DEPLOYMENTS, which nothing in a link can change) is mainnet for this program.
+  if (s.network === TESTNET) {
+    throw new Error('Wallet openings in this prototype are refused on testnet.');
+  }
+  if (s.network === MAINNET && deployments[programId] !== MAINNET) {
     throw new Error('Wallet openings in this prototype require devnet or a local test network.');
   }
   if (s.network !== deployments[programId]) {

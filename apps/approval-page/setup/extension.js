@@ -10,13 +10,20 @@
 
 /** Devnet's genesis hash. */
 const DEVNET = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
-/** Mainnet's and testnet's: no extension is asked there (the deeplink path is used). */
-const NOT_OFFERED = ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY'];
+/** Mainnet's and testnet's. */
+const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+const TESTNET = '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY';
 
-/** The Wallet Standard chain to ask an extension on: devnet, or a local network; null (never mainnet) otherwise. */
-export function chainOf(genesis) {
-  if (genesis === DEVNET) return 'solana:devnet';
-  return NOT_OFFERED.includes(genesis) ? null : 'solana:localnet';
+/**
+ * The Wallet Standard chain to ask an extension on, for the genesis hash
+ * this copy of the page is pinned to (config.js; open.js passes nothing
+ * else): devnet, mainnet on a copy pinned to mainnet, or a local network.
+ * null on testnet: no extension is asked there.
+ */
+export function chainOf(pinnedGenesis) {
+  if (pinnedGenesis === DEVNET) return 'solana:devnet';
+  if (pinnedGenesis === MAINNET) return 'solana:mainnet';
+  return pinnedGenesis === TESTNET ? null : 'solana:localnet';
 }
 
 const wallets = [];

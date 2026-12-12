@@ -76,8 +76,16 @@ export function returnLink(loc, userAgent, flowId, touchPoints = 0) {
   return plain;
 }
 
-export function connectUrl({ appUrl, redirectLink, dappPublicKey }) {
-  const q = new URLSearchParams({ app_url: appUrl, dapp_encryption_public_key: dappPublicKey, cluster: 'devnet', redirect_link: redirectLink });
+/**
+ * Phantom's name for the network of the genesis hash this copy of the page
+ * is pinned to (config.js): `mainnet-beta` only on a copy pinned to mainnet,
+ * `devnet` otherwise (devnet itself, and a local network, as before).
+ */
+export const clusterOf = (pinnedGenesis) => (pinnedGenesis === '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d' ? 'mainnet-beta' : 'devnet');
+
+export function connectUrl({ appUrl, redirectLink, dappPublicKey, cluster = 'devnet' }) {
+  if (cluster !== 'devnet' && cluster !== 'mainnet-beta') throw new Error('Phantom: unknown network.');
+  const q = new URLSearchParams({ app_url: appUrl, dapp_encryption_public_key: dappPublicKey, cluster, redirect_link: redirectLink });
   return `${PHANTOM_BASE}/connect?${q}`;
 }
 

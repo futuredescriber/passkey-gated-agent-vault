@@ -351,6 +351,19 @@ body:is([data-state="done"], [data-state="not-done"], [data-state="unknown"], [d
 }
 #error-text { font-size: 1.1rem; font-weight: 500; line-height: 1.45; margin: 0 0 1rem; }
 
+/* ---------------------------------------------------------------- a mainnet-pinned copy's one warning, under the wordmark on every screen */
+.real-funds {
+  margin: 0 0 1rem;
+  padding: .6rem .85rem;
+  font-size: .95rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 4px double var(--danger);
+  border-radius: 14px;
+}
+
 /* ---------------------------------------------------------------- dangerous actions (unchanged meaning: words, double border, typed step) */
 .banner {
   margin: 0 0 1rem;

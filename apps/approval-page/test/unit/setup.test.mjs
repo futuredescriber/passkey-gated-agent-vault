@@ -95,12 +95,23 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs and v1 code
 
   // More refusals: prototype-refused networks, malformed codes and wallets, every forbidden wallet, too little.
   const base = { settings: settingsCode, wallet: KEYS.owner, amount: V.X, programId, deployments, origin, now: chain.time };
-  for (const mainnetOrTestnet of ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']) {
-    const netBytes = buildSetup({ network: mainnetOrTestnet, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(passkey) });
-    assert.throws(() => S.prepareWalletOpen({
-      ...base, settings: ['vault-settings-v2', programId, V.base64urlEncode(netBytes)].join('.'), deployments: { [programId]: mainnetOrTestnet },
-    }), /require devnet or a local test network/);
+  const [MAINNET, TESTNET] = ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY'];
+  const settingsOn = (network) => ['vault-settings-v2', programId, V.base64urlEncode(buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(passkey) }))].join('.');
+  // Testnet: refused on every copy, even one pinned to it.
+  for (const pinned of [deployments[programId], TESTNET, MAINNET]) {
+    assert.throws(() => S.prepareWalletOpen({ ...base, settings: settingsOn(TESTNET), deployments: { [programId]: pinned } }), /refused on testnet/, pinned);
   }
+  // Mainnet: refused as before on a copy not pinned to mainnet (this checkout's placeholder, devnet, a local network, testnet).
+  for (const pinned of [deployments[programId], V.SYSTEM_PROGRAM, 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG', TESTNET, undefined]) {
+    assert.throws(() => S.prepareWalletOpen({ ...base, settings: settingsOn(MAINNET), deployments: { [programId]: pinned } }), /require devnet or a local test network/, String(pinned));
+  }
+  // The pin is per program: mainnet pinned for another program id does not count.
+  assert.throws(() => S.prepareWalletOpen({ ...base, settings: settingsOn(MAINNET), deployments: { [address('other prog')]: MAINNET } }), /require devnet or a local test network/);
+  // Only a copy pinned to mainnet for this program accepts mainnet settings, and it accepts nothing else.
+  const onMainnet = S.prepareWalletOpen({ ...base, settings: settingsOn(MAINNET), deployments: { [programId]: MAINNET } });
+  assert.equal(onMainnet.setup.network, MAINNET);
+  assert.match(S.walletOpenSummary({ ...onMainnet, now: chain.time, networks: { [MAINNET]: 'Solana mainnet' } }).join('\n'), /^Network: Solana mainnet \(genesis 5eykt/m);
+  assert.throws(() => S.prepareWalletOpen({ ...base, deployments: { [programId]: MAINNET } }), /another network than this page/);
   assert.throws(() => S.prepareWalletOpen({ ...base, settings: settingsCode.slice(0, -1) }), /Incomplete settings code|opening mode|setup/);
   assert.throws(() => S.prepareWalletOpen({ ...base, settings: `${settingsCode}.extra` }), /pinned program/);
   assert.throws(() => S.prepareWalletOpen({ ...base, settings: '' }), /Paste a vault-settings-v2/);

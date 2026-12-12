@@ -11,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
-import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showWhere, stop } from './ui.js';
+import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showRealFunds, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -492,6 +492,7 @@ async function main() {
     setState('framed');
     return;
   }
+  showRealFunds(); // a mainnet-pinned copy: its one warning, on every screen from here on
   if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();

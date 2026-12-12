@@ -197,7 +197,8 @@ test('enrolled phone signs a vault-settings-v2 wallet-opening proof offline and 
       await page.locator('#wo-wallet').fill(KEYS.owner);
       await page.locator('#wo-amount').fill('0.06');
       await page.locator('#wo-review-btn').click();
-      assert.match(await page.locator('#wo-message').textContent(), /require devnet or a local test network/);
+      // This page is not pinned to mainnet, so mainnet is refused as before; testnet is refused on every copy.
+      assert.match(await page.locator('#wo-message').textContent(), network.startsWith('5eykt') ? /require devnet or a local test network/ : /refused on testnet/);
       assert.equal(await page.locator('#wo-review').isVisible(), false);
     }
   } finally {
