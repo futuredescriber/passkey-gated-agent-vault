@@ -318,8 +318,10 @@ def begin_within_window : Prop :=
 
     Not claimed: when deposits arrive between begin and finish they count
     towards the minimum, so the route's own delivery `n` can then be smaller
-    than `p.minOut`. Nothing is said about prices or whether the minimum was
-    adequate, or about the lamport side of a wrapped-SOL leg. -/
+    than `p.minOut`. The model also lets the route source be one of the
+    vault's own lamport accounts (see `swap_output_from_custody`), so a rise
+    of the output balance is not by itself a gain for the vault as a whole.
+    Nothing is said about prices or whether the minimum was adequate. -/
 def swap_round_trip : Prop :=
   ∀ {env : Env} {hist mid : List Event} {s₀ s₁ s₂ z : State} {signer : Address}
     {p p' : Proposal} {a a' : SwapAccounts} {following : Option (Nat × SwapAccounts)}
@@ -494,8 +496,9 @@ def treasury_debit_classified : Prop :=
 
     The `OutsideFunded` premise is needed: see `deposit_source_unchecked`.
     Case 4 includes a `finishSwap` whose route source is the vault, sleeve or
-    intake account itself, which the model does not exclude. Network fees
-    and rent collection are not modeled. -/
+    intake account itself, which the model does not exclude (see
+    `swap_output_from_custody`). Network fees and rent collection are not
+    modeled. -/
 def custody_lamport_debit_classified : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {k : Address},
     Reach env hist s → Step env s e z →
@@ -1028,5 +1031,119 @@ theorem begins_bounded_by_approvals : Claim.begins_bounded_by_approvals := by
         have le := quiet hb ha
         simp only [List.filterMap_cons, hb, ha]
         omega
+
+
+/-! ## A second limit of the model: a swap's output paid from the sleeve's own SOL -/
+
+namespace SelfFunded
+open Example
+
+/-- Sell 50 units of the listed token (mint 12) for at least 1,000 lamports
+    of wrapped SOL (mint 8). -/
+def sale : Proposal := ⟨1, 12, 8, 6, 9, 50, 1000, 1, 50⟩
+def swapAccounts : SwapAccounts := ⟨2, 13, 5⟩
+def world : Env := { Example.env with
+  initialTokens := fun _ _ => 0
+  signed := fun k m => k = 42 ∧ m ∈
+    [⟨1, 1, 2, 14, t0, .confirm 100 11⟩, ⟨1, 1, 2, 2, t1, .approve sale⟩] }
+
+def tokensIn := Event.deposit 99 13 0 12 50
+def solAtSleeve := Event.deposit 99 4 1000 8 1000
+def beginSale := Event.beginSwap 9 sale swapAccounts (some (5, swapAccounts)) executorAccount
+def finishSale := Event.finishSwap sale swapAccounts 4 1000
+
+def s₁ := after deployment 0 (initial world) (.walletOpen opening t0)
+def s₂ := after deployment 0 s₁ tokensIn
+def s₃ := after deployment 0 s₂ solAtSleeve
+def s₄ := after deployment 1 s₃ (.record 9 sale)
+def s₅ := after deployment 2 s₄ (.approve sale t1)
+def s₆ := after deployment 3 s₅ beginSale
+def s₇ := after deployment 3 s₆ finishSale
+end SelfFunded
+
+namespace Claim
+
+/-- **A limit of the model: the route source is not kept away from the
+    vault's own accounts.** `finishSwap` only requires the route source to
+    differ from the output account, and `deposit` can credit wrapped-SOL
+    units at any address. In this trace of the model the sleeve authority
+    (address 4) holds 1,000 lamports and is credited 1,000 wrapped units by a
+    `deposit`; the agent begins an approved sale of 50 token units, which
+    leave the sleeve's token account (13) for the executor's account (16);
+    the finish names the sleeve authority as the route source and is
+    accepted, moving the sleeve's own 1,000 lamports into the wrapped
+    account (5). The approved minimum is met, yet nothing arrived from
+    outside after the begin.
+
+    So in the model `swap_round_trip`'s "output rose by at least the
+    minimum" does not by itself mean the vault's accounts as a whole gained
+    that much. The step that makes this possible, wrapped units credited at
+    the sleeve authority's address, stands for nothing a token program does
+    (that address is not a token account); the model does not rule it out
+    because it does not type its addresses. This is a statement about the
+    model, not about the program. -/
+def swap_output_from_custody : Prop :=
+  ∃ z, Reach SelfFunded.world
+      [.finishSwap SelfFunded.sale ⟨2, 13, 5⟩ 4 1000,
+       .beginSwap 9 SelfFunded.sale ⟨2, 13, 5⟩ (some (5, ⟨2, 13, 5⟩)) ⟨16, 9, {}⟩,
+       .approve SelfFunded.sale Example.t1, .record 9 SelfFunded.sale,
+       .deposit 99 4 1000 8 1000, .deposit 99 13 0 12 50,
+       .walletOpen Example.opening Example.t0] z ∧
+    Example.deployment.sleeve = 4 ∧ Example.deployment.wrapped = 5 ∧
+    z.tokens 12 13 = 0 ∧ z.tokens 12 16 = 50 ∧
+    z.lamports 4 = 0 ∧ z.lamports 5 = 53001000 ∧ z.tokens 8 5 = 52201000
+
+end Claim
+
+open SelfFunded Example in
+theorem swap_output_from_custody : Claim.swap_output_from_custody := by
+  have c₁ : Step world (initial world) (.walletOpen opening t0) s₁ :=
+    .commit 0 (by
+      refine ⟨by decide, ?_, by decide, ?_⟩
+      · constructor <;> decide
+      · unfold verify world; decide) trivial
+      (by unfold balancesOK; dsimp [moves, funded, tokenTransfer, wrappedCredit]; decide)
+      (.inl rfl)
+  have c₂ : Step world s₁ tokensIn s₂ :=
+    .commit 0 trivial trivial
+      (by unfold balancesOK tokensIn; dsimp [tokenTransfer, wrappedCredit]; decide)
+      (.inl rfl)
+  have c₃ : Step world s₂ solAtSleeve s₃ :=
+    .commit 0 trivial trivial
+      (by unfold balancesOK solAtSleeve; dsimp [tokenTransfer, wrappedCredit]; decide)
+      (.inl rfl)
+  have c₄ : Step world s₃ (.record 9 sale) s₄ :=
+    .commit 1 (by
+      simp only [Allowed, Active, free, s₃, s₂, s₁, tokensIn, solAtSleeve, after, controlAfter]
+      decide) trivial (by trivial) (.inl rfl)
+  have c₅ : Step world s₄ (.approve sale t1) s₅ :=
+    .commit 2 (by unfold Allowed Active verify world; decide) trivial (by trivial) (.inl rfl)
+  have c₆ : Step world s₅ beginSale s₆ :=
+    .commit 3 (by
+      refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
+      trivial
+      (by
+        unfold balancesOK beginSale
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · show funded s₅.lamports []
+          trivial
+        · dsimp [tokenTransfer, funded]; decide
+        · trivial
+        · decide)
+      (.inl rfl)
+  have c₇ : Step world s₆ finishSale s₇ :=
+    .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, snapshot s₅ sale swapAccounts,
+      rfl, rfl, by decide, by decide⟩ trivial
+      (by
+        unfold balancesOK finishSale
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · show funded s₆.lamports [⟨4, 5, 1000⟩]
+          dsimp [funded]; decide
+        · dsimp [tokenTransfer, funded]; decide
+        · trivial
+        · trivial)
+      (.inr (.inl ⟨_, _, _, _, rfl⟩))
+  exact ⟨s₇, ((((((Run.nil.next c₁).next c₂).next c₃).next c₄).next c₅).next c₆).next c₇,
+    rfl, rfl, by decide, by decide, by decide, by decide, by decide⟩
 
 end Vault
