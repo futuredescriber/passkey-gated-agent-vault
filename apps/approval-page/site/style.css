@@ -60,6 +60,22 @@ body {
 main { max-width: 30rem; margin: 0 auto; padding: 12px 16px 3rem; }
 a { color: inherit; text-underline-offset: .2em; }
 
+/* ---------------------------------------------------------------- a mainnet build's warning (ui.js showMainnetWarning): stays on screen */
+.mainnet-warning {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  margin: 0;
+  padding: .6rem 1rem;
+  font-size: .95rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-bottom: 2px solid var(--danger);
+}
+
 /* ---------------------------------------------------------------- the wordmark */
 h1.brand {
   display: flex;

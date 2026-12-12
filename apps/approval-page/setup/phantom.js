@@ -8,6 +8,7 @@
 
 import { base58Encode, base58Decode } from './vault-client/index.js';
 import { iosBrowser } from './inapp.js';
+import { WALLET_CLUSTER } from './config.js';
 
 export const PHANTOM_BASE = 'https://phantom.app/ul/v1';
 const NO_FLOW = "Open the agent's link again in the browser you started in.";
@@ -76,8 +77,9 @@ export function returnLink(loc, userAgent, flowId, touchPoints = 0) {
   return plain;
 }
 
+/** The cluster is the build's own (config.js `WALLET_CLUSTER`, from the pinned network): no caller or link names it. */
 export function connectUrl({ appUrl, redirectLink, dappPublicKey }) {
-  const q = new URLSearchParams({ app_url: appUrl, dapp_encryption_public_key: dappPublicKey, cluster: 'devnet', redirect_link: redirectLink });
+  const q = new URLSearchParams({ app_url: appUrl, dapp_encryption_public_key: dappPublicKey, cluster: WALLET_CLUSTER, redirect_link: redirectLink });
   return `${PHANTOM_BASE}/connect?${q}`;
 }
 

@@ -82,6 +82,23 @@ hash (and check every other served byte against the repository). A published
 page carries the real program ID and genesis hash pinned with `tools/pin.mjs`.
 Changing either changes the hashes, as it should.
 
+**Mainnet builds.** A build is for Solana mainnet only when `PINNED_GENESIS`
+is mainnet's genesis hash; nothing in a link, an endpoint's answer or the
+browser's storage is read for it. `tools/pin.mjs` writes a mainnet pin only
+with `--allow-mainnet`, and refuses testnet:
+
+```sh
+node tools/pin.mjs --program-id <program-id> --genesis 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d --allow-mainnet
+```
+
+A mainnet build shows one fixed warning at the top of both pages, names
+`mainnet-beta` to the Phantom app and `solana:mainnet` to a wallet extension,
+and refuses every other network. Any other build refuses mainnet as before.
+This is an unaudited prototype: mainnet means real funds, and using it there
+is the owner's own decision. Covered by `test/unit/mainnet-pin.test.mjs` on
+scratch copies only; no mainnet build has been opened in a browser or used
+with a wallet. Never commit a mainnet pin or a real program id.
+
 ## Look
 
 One screen at a time: the step's sentence, one button, and `Details` folded
@@ -377,8 +394,8 @@ open says `This vault is already open.`
 
 **A browser wallet extension.** When a Wallet Standard wallet that has
 `solana:signTransaction` and the release network's chain (`solana:devnet`
-for devnet; `solana:localnet` for a network the page does not name; never
-mainnet or testnet, where the deeplinks are used) is registered in the page, as in a desktop browser with the Phantom extension,
+for devnet; `solana:mainnet` only in a build pinned for mainnet;
+`solana:localnet` for a network the page does not name; never testnet) is registered in the page, as in a desktop browser with the Phantom extension,
 step 2 reads `Connect wallet` and connects to it in the same tab
 (`standard:connect`, `setup/extension.js`). After Face ID the page asks it
 at once to sign the same v1 transaction (`solana:signTransaction`); step 4
@@ -427,7 +444,8 @@ source wallet can still close the vault.
   with zero network requests. Paste (or pre-fill via fragment) the
   `vault-settings-v2` code, the funding wallet's public address, and the
   funding amount (in SOL or lamports, at least 0.06 SOL). The page validates
-  the setup against the pinned program and non-mainnet/testnet guard, displays
+  the setup against the pinned program and the network guard (testnet never;
+  mainnet only in a build pinned for mainnet), displays
   the full agent key, refund key, caps, token list, and funding wallet
   warning, and asks the passkey to sign the kind-14 challenge. The passkey
   signs the setup and the funding wallet; the amount is shown for review but

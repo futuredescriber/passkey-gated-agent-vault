@@ -2,6 +2,7 @@
 
 import * as V from './vault-client/index.js';
 import { verifyP256 } from './chain.js';
+import { MAINNET_BUILD, MAINNET_GENESIS, TESTNET_GENESIS } from './config.js';
 import { DEFAULTS, forbiddenCreators, readSetup, rule, signingAddress, sol } from './kit/setup-rules.js';
 import { recoverP256 } from './recover-key.js';
 import { LinkError, clean, duration, isCanonicalOrigin, utcTime } from './text.js';
@@ -24,10 +25,22 @@ export const WALLET_OPEN_TTL_SECS = 600;
 /** A reviewed proof is not signed with less than this much of its validity left; the owner reviews again. */
 export const WALLET_OPEN_MIN_LEFT_SECS = 120;
 const MAX_U64 = (1n << 64n) - 1n;
-const PROTOTYPE_REFUSED_NETWORKS = [
-  '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d',
-  '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY',
-];
+
+/**
+ * Refuses a setup's network by this build's pin (config.js; not by the
+ * `deployments` a caller passes, a link, or an endpoint): testnet in every
+ * build, mainnet unless the build is pinned for mainnet, and every other
+ * network in a mainnet build.
+ */
+function refuseNetwork(network) {
+  if (MAINNET_BUILD) {
+    if (network !== MAINNET_GENESIS) throw new Error('These settings are for another network than this page, which is for Solana mainnet only.');
+    return;
+  }
+  if (network === MAINNET_GENESIS || network === TESTNET_GENESIS) {
+    throw new Error('Wallet openings in this prototype require devnet or a local test network.');
+  }
+}
 
 function bytesToBase64(bytes) {
   let out = '';
@@ -117,9 +130,7 @@ export function parseFundingAmount(value, unit = 'sol') {
 export function prepareWalletOpen({ settings, wallet, amount, programId, deployments, origin, now }) {
   const bytes = parseSettingsCode(settings, { programId });
   const s = readSetup({ programId, bytes });
-  if (PROTOTYPE_REFUSED_NETWORKS.includes(s.network)) {
-    throw new Error('Wallet openings in this prototype require devnet or a local test network.');
-  }
+  refuseNetwork(s.network);
   if (s.network !== deployments[programId]) {
     throw new Error('These settings are for another network than this page.');
   }

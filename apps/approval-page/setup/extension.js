@@ -8,15 +8,21 @@
 // (`wallet-standard:app-ready`), and a wallet that loaded earlier or later
 // registers through the `register` it is handed (`wallet-standard:register-wallet`).
 
-/** Devnet's genesis hash. */
+/** Devnet's, mainnet's and testnet's genesis hashes. */
 const DEVNET = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG';
-/** Mainnet's and testnet's: no extension is asked there (the deeplink path is used). */
-const NOT_OFFERED = ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY'];
+const MAINNET = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+const TESTNET = '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY';
 
-/** The Wallet Standard chain to ask an extension on: devnet, or a local network; null (never mainnet) otherwise. */
-export function chainOf(genesis) {
-  if (genesis === DEVNET) return 'solana:devnet';
-  return NOT_OFFERED.includes(genesis) ? null : 'solana:localnet';
+/**
+ * The Wallet Standard chain to ask an extension on, from the genesis hash the
+ * build pins (open.js passes config.js's pin, never a link's or an endpoint's
+ * value): mainnet for a mainnet build, devnet for a devnet build, a local
+ * network otherwise; null on testnet, where no extension is asked.
+ */
+export function chainOf(pinned) {
+  if (pinned === TESTNET) return null;
+  if (pinned === MAINNET) return 'solana:mainnet';
+  return pinned === DEVNET ? 'solana:devnet' : 'solana:localnet';
 }
 
 const wallets = [];

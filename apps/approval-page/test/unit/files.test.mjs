@@ -187,9 +187,9 @@ test('wallets: the Phantom app through its deeplinks (setup/phantom.js), or a Wa
   // extension.js: the two discovery events, connect and signTransaction, and nothing else of a wallet's.
   const ext = read(PAGES.setup, 'extension.js');
   assert.deepEqual([...new Set(ext.match(/'(?:wallet-standard|standard|solana):[a-zA-Z-]+'/g))].sort(),
-    ["'solana:devnet'", "'solana:localnet'", "'solana:signTransaction'", "'standard:connect'", "'wallet-standard:app-ready'", "'wallet-standard:register-wallet'"]);
-  // Never mainnet (or testnet): the extension is offered only on devnet or a local network.
-  assert.doesNotMatch(ext, /solana:(mainnet|testnet)/);
+    ["'solana:devnet'", "'solana:localnet'", "'solana:mainnet'", "'solana:signTransaction'", "'standard:connect'", "'wallet-standard:app-ready'", "'wallet-standard:register-wallet'"]);
+  // Never testnet. Mainnet only from the pinned network (mainnet-pin.test.mjs); extension.js reads nothing itself.
+  assert.doesNotMatch(ext, /solana:testnet/);
   assert.doesNotMatch(ext, /localStorage|fetch\(|\bimport\b/);
   // open.js words the refusal of a changed transaction for an extension by matching opening-rules.js's sentence.
   assert.match(read(PAGES.setup, 'kit/opening-rules.js'), /^const CHANGED = 'Phantom changed the transaction, so nothing was sent\.';$/m);
@@ -279,12 +279,13 @@ test('tools/links.mjs builds an approval link the page accepts', async () => {
   assert.deepEqual([l.action, l.rpc, l.vault, l.seq], ['approve', 'https://rpc.example', vault, 3n]);
 });
 
-test('the extension path is offered only on devnet or a local network, never mainnet', async () => {
+test('the extension path follows the pinned network: mainnet only for a mainnet pin, never testnet, and never mainnet in this checkout', async () => {
   const { chainOf } = await import('../../setup/extension.js');
-  const { NETWORKS } = await import('../../setup/config.js');
+  const { NETWORKS, DEPLOYMENTS, PROGRAM_ID } = await import('../../setup/config.js');
   const byName = Object.fromEntries(Object.entries(NETWORKS).map(([g, n]) => [n, g]));
-  assert.equal(chainOf(byName['Solana mainnet']), null);
+  assert.equal(chainOf(byName['Solana mainnet']), 'solana:mainnet');
   assert.equal(chainOf(byName['Solana testnet']), null);
+  assert.equal(chainOf(DEPLOYMENTS[PROGRAM_ID]), 'solana:localnet', 'what open.js asks with the placeholder pin');
   assert.equal(chainOf(byName['Solana devnet']), 'solana:devnet');
   assert.equal(chainOf(V.toAddress(V.sha256(V.utf8('a local validator')))), 'solana:localnet');
 });
