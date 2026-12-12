@@ -85,6 +85,13 @@ export function costComparison(p, position) {
   return parts;
 }
 
+/** For a sell: the minimum as a whole percentage of what the sold units cost (null when that cost is 0 or unknown). */
+export function minPctOfCost(p, position) {
+  if (!position || position.held === 0n) return null;
+  const cost = (position.cost * p.amount) / position.held;
+  return cost === 0n ? null : (p.minOut * 100n) / cost;
+}
+
 /** Reserve counted in a rolling window at `now`, as the program counts it. */
 export function windowUsed({ hour, spent }, now) {
   const last = Number(hour);
