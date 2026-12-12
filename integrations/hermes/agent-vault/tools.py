@@ -31,7 +31,8 @@ except ImportError:  # Windows
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 KEY_NAME = "AGENT_VAULT_AGENT_KEY"
-# Optional. Jupiter's API key for route "jupiter": read as a secret, passed only to the bridge's environment.
+# Optional. Jupiter's API key for route "jupiter" and the mainnet price check of a proposal: read as a
+# secret, passed only to the bridge's environment.
 JUPITER_KEY_NAME = "JUPITER_API_KEY"
 BRIDGE = PLUGIN_DIR / "bridge.mjs"
 RELEASE_DIR = PLUGIN_DIR / "release"
@@ -40,7 +41,15 @@ RELEASE_DIR = PLUGIN_DIR / "release"
 BRIDGE_TIMEOUT_SECONDS = 300
 MAX_WAIT_SECONDS = 600
 POLL_SECONDS = 5
-CONFIG_KEYS = ("rpc", "page_rpc", "ic_url", "ic_root_key", "refund_topup_lamports")
+CONFIG_KEYS = (
+    "rpc", "page_rpc", "ic_url", "ic_root_key", "refund_topup_lamports", "min_out_floor_bps", "agent_max_lamports",
+)
+# Said in the trade tools' descriptions: what the mainnet guards are for, and what they are not.
+_GUARDS = (
+    "These guards stop a mistaken or misled agent that uses these tools; they do not stop anyone who holds "
+    "the agent key and writes transactions themselves. The owner's own check of the approval card remains "
+    "the control."
+)
 KEY_LOCK = "agent-key.lock"
 KEY_RECORD = "agent-key.json"
 
@@ -223,7 +232,12 @@ TOOLS = {
             "tell the owner you will carry the trade out as soon as they approve. When it reports approval, "
             "call agent_vault_execute_trade at once, without asking the owner. If watch is null, or the "
             "watcher cannot be started, or it ends without reporting approval (exit 2, 3 or 4), ask the "
-            "owner to say when they have approved, or offer a new proposal if it expired or was replaced.",
+            "owner to say when they have approved, or offer a new proposal if it expired or was replaced. "
+            "On mainnet it first asks Jupiter's hosted API for a quote of the same mints and amount and makes "
+            "no proposal unless min_out is at least the floor (the plugin setting min_out_floor_bps of the "
+            "quoted output, default 97%) and at most the output Jupiter guarantees after 50 bps of slippage; "
+            "with no quote, no proposal. The result's priceCheck (expectedOut, floor, quotedPrice, minOutPrice) "
+            "is the quote used: state it to the owner with the approval link. " + _GUARDS,
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,
@@ -263,7 +277,10 @@ TOOLS = {
             "least the approved min_out, and sends it as v0. Jupiter is a third party: the owner's approved "
             "min_out is the only protection against its route. In every form at most 16 instructions, none may "
             "call the vault program, and only the agent key can sign. The trade is sent once; if it fails or "
-            "expires, nothing is sent again.",
+            "expires, nothing is sent again. On mainnet only route \"jupiter\" is accepted, and the trade is "
+            "refused while the agent key holds more than the plugin setting agent_max_lamports (default "
+            "50000000, 0.05 SOL), because the agent key signs the whole swap and a route can spend its SOL. "
+            + _GUARDS,
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,
@@ -286,10 +303,10 @@ TOOLS = {
                 },
                 "slippage_bps": {
                     "type": "integer",
-                    "minimum": 0,
-                    "maximum": 10000,
+                    "minimum": 1,
+                    "maximum": 300,
                     "description": "Only with route \"jupiter\": the slippage asked of Jupiter, in basis points "
-                    "(default 50). The approved min_out still decides: a build that guarantees less is refused.",
+                    "(1 to 300, default 50). The approved min_out still decides: a build that guarantees less is refused.",
                 },
             },
             ["settings", "open_signature", "route"],
@@ -478,7 +495,8 @@ class VaultTools:
         env = {"PATH": os.environ.get("PATH", "")}
         if needs_key:
             env[KEY_NAME] = self._agent_key()
-        if tool == "execute" and args.get("route") == "jupiter":
+        # Only the two calls that may ask Jupiter: a jupiter route, and a proposal (its mainnet price check).
+        if tool == "propose" or (tool == "execute" and args.get("route") == "jupiter"):
             jupiter_key = self._get_secret(JUPITER_KEY_NAME)
             if isinstance(jupiter_key, str) and jupiter_key.strip():
                 env[JUPITER_KEY_NAME] = jupiter_key.strip()

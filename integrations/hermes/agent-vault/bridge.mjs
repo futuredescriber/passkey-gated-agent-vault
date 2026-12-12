@@ -36,6 +36,15 @@ const I = V.instructions;
 const KEY_VARIABLE = 'AGENT_VAULT_AGENT_KEY';
 const JUPITER_KEY_VARIABLE = 'JUPITER_API_KEY';
 const DEFAULT_SLIPPAGE_BPS = 50;
+const MIN_SLIPPAGE_BPS = 1;
+const MAX_SLIPPAGE_BPS = 300;
+// The mainnet guards in the tool layer (see "What the tool guards do" in README.md).
+const DEFAULT_FLOOR_BPS = 9_700n; // min_out at least 97% of Jupiter's quoted output
+const MIN_FLOOR_BPS = 9_000n;
+const MAX_FLOOR_BPS = 10_000n;
+const DEFAULT_AGENT_MAX_LAMPORTS = 50_000_000n; // 0.05 SOL
+const MIN_AGENT_MAX_LAMPORTS = 20_000_000n; // above one opening's agent fee (at most 0.01 SOL) with room for its fees
+const PRICE_PLACES = 12;
 const MAX_ROUTE_INSTRUCTIONS = 16;
 const MAX_STARTER_MINTS = 8;
 const INVITATION_SECONDS = 86_400;
@@ -90,7 +99,22 @@ export function pinnedRelease(releaseDir) {
 }
 
 /** How a URL becomes an RPC. Unit tests replace it with a simulated network; nothing else does. */
-export const connect = { rpc: (url) => createRpc(url), prepareTable, fetch: (...a) => fetch(...a) };
+export const connect = { rpc: (url) => createRpc(url), prepareTable, fetch: (...a) => fetch(...a), quoteOffMainnet: false };
+
+/** True when this run may work on mainnet and the pinned release is there: the mainnet guards apply. */
+function onMainnet(allowMainnet, manifest) {
+  return allowMainnet === true && typeof NETWORKS.MAINNET === 'string' && manifest.network === NETWORKS.MAINNET;
+}
+
+/** A plugin setting in base units or basis points, from Hermes's config (a string or a whole number), or `fallback` when unset. */
+function setting(config, name, fallback, least, most) {
+  const raw = config[name];
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const text = typeof raw === 'number' && Number.isSafeInteger(raw) ? String(raw) : raw;
+  const value = typeof text === 'string' && /^[0-9]{1,20}$/.test(text) ? BigInt(text) : null;
+  if (value === null || value < least || (most !== undefined && value > most)) fail(`The plugin setting ${name} must be a whole number from ${least}${most === undefined ? ' up' : ` to ${most}`}`);
+  return value;
+}
 
 /**
  * Whether this run may work on mainnet: the plugin's `allow_mainnet` setting,
@@ -387,6 +411,9 @@ async function propose(ctx) {
       fail(`approve_within_seconds must be from 60 to ${V.MAX_APPROVE_BY_SECS}`);
     }
   });
+  // On mainnet, min_out is checked against a fresh Jupiter quote before anything is sent.
+  const mainnet = onMainnet(ctx.allowMainnet, release.manifest);
+  const priceCheck = mainnet || connect.quoteOffMainnet === true ? await quoteGuard(ctx, { agent, s, rpc, terms }) : undefined;
   // The owner's link points at the served page: no proposal is made unless that page passes the release check now.
   const report = await releaseReport(config, release, url, rpc, ctx.allowMainnet);
   const failed = report.checks.filter((c) => c.status !== 'passed');
@@ -419,6 +446,7 @@ async function propose(ctx) {
   return {
     signature,
     proposal,
+    ...(priceCheck && { priceCheck }),
     refundTopUp,
     watch,
     ...(!watch && { watchMissing }),
@@ -521,6 +549,76 @@ async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit
   return tx.signature;
 }
 
+/** Jupiter's API key, from the JUPITER_API_KEY environment variable only. */
+const jupiterKey = (env) => (typeof env[JUPITER_KEY_VARIABLE] === 'string' && env[JUPITER_KEY_VARIABLE].trim() ? env[JUPITER_KEY_VARIABLE].trim() : undefined);
+
+/** num / den as a decimal string, rounded down to `places` decimal places. */
+export function decimal(num, den, places = PRICE_PLACES) {
+  const scaled = (num * 10n ** BigInt(places)) / den;
+  const digits = scaled.toString().padStart(places + 1, '0');
+  return places ? `${digits.slice(0, -places)}.${digits.slice(-places)}` : digits;
+}
+
+/**
+ * The price guard's arithmetic, all in BigInt: refuses `minOut` below
+ * ceil(expectedOut * floorBps / 10000) or above `guaranteedOut`, and
+ * returns what the proposal result reports. Prices are output tokens per
+ * input token (whole tokens, by the mints' decimals), rounded down.
+ */
+export function priceFloor({ amount: inAmount, minOut, expectedOut, guaranteedOut, floorBps, slippageBps, inputDecimals, outputDecimals }) {
+  if (expectedOut <= 0n || guaranteedOut > expectedOut) fail('Jupiter\'s quote is not usable (no output, or a guaranteed output above the expected one), so no proposal was made');
+  const floor = (expectedOut * floorBps + 9_999n) / 10_000n;
+  const percent = decimal(floorBps, 100n, 2);
+  if (minOut < floor) {
+    fail(`min_out ${minOut} is below the price floor of ${floor} (${percent}% of the ${expectedOut} Jupiter quotes now), so no proposal was made. Propose a min_out from ${floor} to ${guaranteedOut}`);
+  }
+  if (minOut > guaranteedOut) {
+    fail(`min_out ${minOut} is above the ${guaranteedOut} Jupiter guarantees now after ${slippageBps} bps of slippage, so the trade could not be carried out and no proposal was made. Propose a min_out from ${floor} to ${guaranteedOut}`);
+  }
+  // Output tokens per input token: (out / 10^od) / (in / 10^id).
+  const price = (out) => decimal(out * 10n ** BigInt(inputDecimals), inAmount * 10n ** BigInt(outputDecimals));
+  return {
+    source: 'Jupiter\'s hosted API, a third party, asked just before this proposal',
+    amount: String(inAmount), expectedOut: String(expectedOut), guaranteedOut: String(guaranteedOut), slippageBps: Number(slippageBps),
+    floorBps: Number(floorBps), floor: String(floor), minOut: String(minOut), inputDecimals, outputDecimals,
+    quotedPrice: price(expectedOut), minOutPrice: price(minOut),
+    priceUnit: `output tokens per input token, rounded down to ${PRICE_PLACES} decimal places`,
+  };
+}
+
+/**
+ * The mainnet price guard of `propose`: a fresh Jupiter build for the same
+ * mints and amount (the route is never used), checked with the kit's
+ * `routeFromJupiterBuild`, then `priceFloor` against its `outAmount` (the
+ * expected output) and `otherAmountThreshold` (the least after slippage).
+ * Fails closed: no quote, no proposal.
+ */
+async function quoteGuard({ config, env }, { agent, s, rpc, terms }) {
+  const floorBps = setting(config, 'min_out_floor_bps', DEFAULT_FLOOR_BPS, MIN_FLOOR_BPS, MAX_FLOOR_BPS);
+  const { accounts: mints } = await getAccounts(rpc, [terms.input_mint, terms.output_mint]);
+  const [input, output] = mints.map((m, i) => {
+    if (!m || ![V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].includes(m.owner) || m.data.length < 45) fail(`The ${i ? 'output' : 'input'} mint could not be read, so no proposal was made`);
+    return { program: m.owner, decimals: m.data[44] };
+  });
+  const common = { programId: s.programId, vault: s.vault, sleeveIndex: 0, inputMint: terms.input_mint, outputMint: terms.output_mint, inputTokenProgram: input.program, outputTokenProgram: output.program };
+  const destinationTokenAccount = I.sleeveAccounts(common).output;
+  const executorInputAccount = V.associatedTokenAddress(agent.address, terms.input_mint, input.program);
+  const apiKey = jupiterKey(env);
+  const want = { inputMint: terms.input_mint, outputMint: terms.output_mint, amount: terms.amount, destinationTokenAccount };
+  let expectedOut, guaranteedOut;
+  try {
+    const build = await fetchJupiterBuild({ fetch: connect.fetch, apiKey, ...want, taker: agent.address, slippageBps: DEFAULT_SLIPPAGE_BPS });
+    routeFromJupiterBuild(build, { ...want, minOut: 0n, executor: agent.address, executorInputAccount, vaultProgramId: s.programId });
+    if (typeof build.outAmount !== 'string' || !/^[0-9]{1,20}$/.test(build.outAmount)) throw new Error('Jupiter gave no usable outAmount');
+    expectedOut = BigInt(build.outAmount);
+    guaranteedOut = BigInt(build.otherAmountThreshold);
+  } catch (e) {
+    const why = plain(e.message);
+    fail(`No price quote could be had from Jupiter, so no proposal was made (on mainnet every proposal is checked against a fresh quote): ${apiKey ? why.replaceAll(apiKey, '[key]') : why}`);
+  }
+  return priceFloor({ amount: terms.amount, minOut: terms.minOut, expectedOut, guaranteedOut, floorBps, slippageBps: DEFAULT_SLIPPAGE_BPS, inputDecimals: input.decimals, outputDecimals: output.decimals });
+}
+
 /**
  * Asks Jupiter's hosted API for a route for exactly the approved terms, and
  * checks its answer with the kit's `routeFromJupiterBuild`. The API key (optional)
@@ -528,8 +626,10 @@ async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit
  */
 async function jupiterRoute({ args, env }, { p, agent, programId, executorInputAccount, destinationTokenAccount }) {
   const slippageBps = args.slippage_bps === undefined ? DEFAULT_SLIPPAGE_BPS : args.slippage_bps;
-  if (!Number.isSafeInteger(slippageBps) || slippageBps < 0 || slippageBps > 10_000) fail('slippage_bps must be a whole number from 0 to 10000');
-  const apiKey = typeof env[JUPITER_KEY_VARIABLE] === 'string' && env[JUPITER_KEY_VARIABLE].trim() ? env[JUPITER_KEY_VARIABLE].trim() : undefined;
+  if (!Number.isSafeInteger(slippageBps) || slippageBps < MIN_SLIPPAGE_BPS || slippageBps > MAX_SLIPPAGE_BPS) {
+    fail(`slippage_bps must be a whole number from ${MIN_SLIPPAGE_BPS} to ${MAX_SLIPPAGE_BPS}`);
+  }
+  const apiKey = jupiterKey(env);
   const terms = { inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, destinationTokenAccount };
   let route;
   try {
@@ -554,9 +654,12 @@ async function jupiterRoute({ args, env }, { p, agent, programId, executorInputA
  * expires, nothing new is sent.
  */
 async function execute(ctx) {
-  const { args } = ctx;
+  const { args, config } = ctx;
   let route;
   const jupiter = args.route === 'jupiter';
+  const mainnet = onMainnet(ctx.allowMainnet, pinnedRelease(ctx.releaseDir).manifest);
+  if (mainnet && !jupiter) fail('On mainnet only route "jupiter" is accepted: the plugin asks Jupiter for the route and checks it itself. Routes written as instructions are refused there. Nothing was sent');
+  const ceiling = mainnet ? setting(config, 'agent_max_lamports', DEFAULT_AGENT_MAX_LAMPORTS, MIN_AGENT_MAX_LAMPORTS) : undefined;
   const { agent, s, rpc } = await confirmedVault(ctx, (setup, key) => {
     if (jupiter) return;
     if (typeof args.route === 'string') fail('route must be a list of instructions, a route object, or "jupiter"');
@@ -577,6 +680,14 @@ async function execute(ctx) {
   const common = { programId: s.programId, vault: s.vault, sleeveIndex: 0, inputMint: p.inputMint, outputMint: p.outputMint, inputTokenProgram, outputTokenProgram };
   const { sleeve, input, output } = I.sleeveAccounts(common);
   const executorInputAccount = V.associatedTokenAddress(agent.address, p.inputMint, inputTokenProgram);
+  // The agent key signs the whole swap, so a route can spend its SOL: on mainnet it may hold at most the ceiling.
+  if (mainnet) {
+    const { accounts: [own] } = await getAccounts(rpc, [agent.address]);
+    const held = own?.lamports ?? 0n;
+    if (held > ceiling) {
+      fail(`The agent key holds ${held} lamports, above its ceiling of ${ceiling} (agent_max_lamports). It signs the whole swap, so a bad route could spend what it holds: move the fee money above the ceiling off the agent key, then try again. Nothing was sent`);
+    }
+  }
   // Asked before anything is sent, so a refused quote costs nothing.
   if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   // The agent's input account and the sleeve's output account must exist first; the agent pays their rent.
@@ -943,8 +1054,7 @@ export async function handle(request, env = process.env) {
   const finder = FINDS_TOO.has(tool) ? await quietFind(ctx) : null;
   const out = finder && result && typeof result === 'object' ? { ...result, finder } : result;
   // Said once per result, whenever this run was allowed onto mainnet and the pinned release is there.
-  const onMainnet = allowMainnet && typeof NETWORKS.MAINNET === 'string' && pinnedRelease(releaseDir).manifest.network === NETWORKS.MAINNET;
-  return onMainnet && out && typeof out === 'object' ? { ...out, warning: NETWORKS.MAINNET_WARNING } : out;
+  return onMainnet(allowMainnet, pinnedRelease(releaseDir).manifest) && out && typeof out === 'object' ? { ...out, warning: NETWORKS.MAINNET_WARNING } : out;
 }
 
 // The fingerprint a manifest file has: checked by pinnedRelease, and used by tests.
