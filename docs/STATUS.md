@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-09. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-12. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -187,6 +187,55 @@ and spending money each require the project owner's approval.
 ---
 
 # Recorded test runs (chronological log)
+
+## Mainnet opt-in, v0 and Jupiter route, local page hosting (`feat/mainnet-small-size`)
+
+**Unaudited prototype. Nothing here has run on mainnet, on a mainnet fork, on
+macOS or with Tailscale.** `main` is unchanged and still refuses mainnet
+everywhere. This branch adds, all off by default:
+
+- **Kit:** mainnet only with `--allow-mainnet` or `AGENT_VAULT_ALLOW_MAINNET=1`
+  (`requireTestNetwork(network, urls, { allowMainnet })`); testnet always
+  refused. `buildV0Transaction` and `getLookupTables`
+  (`packages/kit/src/transaction.js`), and `packages/kit/src/jupiter.js`,
+  which refuses a Jupiter build whose mints, amount, guaranteed minimum,
+  destination, program or signers differ from the approved terms.
+- **Plugin:** the `allow_mainnet` setting, and `agent_vault_execute_trade`
+  with `route: "jupiter"` or instructions with lookup tables and a compute
+  limit. Jupiter is a third party; the approved `min_out` is the only
+  protection against its route.
+- **Pages:** a mainnet build only by the pinned genesis hash
+  (`tools/pin.mjs --allow-mainnet`), with one fixed warning.
+- **Local hosting:** `apps/approval-page/tools/host-local.mjs` and
+  [HOSTING-LOCAL.md](../apps/approval-page/HOSTING-LOCAL.md).
+- **Lean:** 13 theorems on what the agent key can do alone
+  (`formal/Vault/AgentBounds.lean`), certified in `Blueprint.certified`.
+- **Program tests:** `mainnet-route-agent-key.test.mjs`, four tests of the
+  swap path read as a malicious agent key. The program is unchanged.
+
+Run at `d3d9860` on Linux (Node 22, Lean 4.36.0, Agave 4.3.0 tools):
+
+| Check | Result |
+|---|---|
+| `packages/kit` `npm test` | 204 of 204 |
+| `packages/vault-client` `npm test` | 27 of 27 |
+| `node --test integrations/hermes/test/*.test.mjs` | 65 pass, 1 skipped, 1 fails when run as root (it relies on a read-only folder; the same on `main`) |
+| Plugin Python tests | 36 of 36 |
+| `apps/approval-page` unit tests, `page.mjs check`, verifier copy check | 111 of 111; both checks pass |
+| `programs/vault/test` `npm test` (LiteSVM) | 196 of 196 |
+| `formal`: `lake build`, `AxiomsCheck.lean`, placeholder scan | pass |
+
+Not run: the mainnet-fork test (`programs/vault/test/fork/fork.mjs`, rewritten
+to use the new kit modules and only syntax-checked); any v0 transaction from
+the new builder on a validator; the real Jupiter API; the plugin's
+local-validator end-to-end; Playwright; a mainnet-pinned page in a browser or
+with a wallet; `host-local.mjs` as root, on macOS or with Tailscale.
+
+Shown by the new tests and worth knowing before any real money: an approval
+covers exactly the terms the agent wrote. With a minimum of one unit, ten
+approvals inside one hour take 2.5 SOL at the program's largest wrapped-SOL
+caps (the 24-hour buy cap plus the same again in purchase cost through
+sells). Nothing moves without an approval.
 
 ## Pre-publish audit cleanup (`main`)
 

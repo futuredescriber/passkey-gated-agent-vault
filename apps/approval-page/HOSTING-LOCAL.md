@@ -49,6 +49,10 @@ node tools/pin.mjs --program-id <program-id> --genesis <genesis-hash>
 node scripts/page.mjs check
 ```
 
+A mainnet genesis hash is pinned only with `--allow-mainnet` added (see this
+folder's README, "Mainnet builds"). Mainnet means real funds on an unaudited
+prototype.
+
 **2. Check the hash lists against a second device.** Your checkout is
 writable by your everyday account, so the agent could have changed a page
 and its hash list together. On a second device, clone the same commit, pin
