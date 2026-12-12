@@ -196,6 +196,15 @@ structure Claims : Prop where
   agent_only_segment : Vault.Claim.agent_only_segment
   deposit_source_unchecked : Vault.Claim.deposit_source_unchecked
   swap_output_from_custody : Vault.Claim.swap_output_from_custody
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/Lockdown.lean.
+  lock_effective : Vault.Claim.lock_effective
+  lock_permanent : Vault.Claim.lock_permanent
+  lock_keeps_exits_open : Vault.Claim.lock_keeps_exits_open
+  exit_effective : Vault.Claim.exit_effective
+  exit_pays_target : Vault.Claim.exit_pays_target
+  close_always_available : Vault.Claim.close_always_available
+  close_waits_for_open_swap : Vault.Claim.close_waits_for_open_swap
+  exit_sweeps_unsigned : Vault.Claim.exit_sweeps_unsigned
 
 theorem certified : Claims where
   net_all := @Spec.net_all
@@ -233,5 +242,13 @@ theorem certified : Claims where
   agent_only_segment := Vault.agent_only_segment
   deposit_source_unchecked := Vault.deposit_source_unchecked
   swap_output_from_custody := Vault.swap_output_from_custody
+  lock_effective := Vault.lock_effective
+  lock_permanent := Vault.lock_permanent
+  lock_keeps_exits_open := Vault.lock_keeps_exits_open
+  exit_effective := Vault.exit_effective
+  exit_pays_target := Vault.exit_pays_target
+  close_always_available := Vault.close_always_available
+  close_waits_for_open_swap := Vault.close_waits_for_open_swap
+  exit_sweeps_unsigned := Vault.exit_sweeps_unsigned
 
 end Blueprint
