@@ -314,6 +314,49 @@ Known limits:
 - The interactive typed `close` prompt is tested with a simulated network;
   local-validator tests pass `--confirm-close`.
 
+## Getting funds out of a phone-opened vault without the page
+
+This is an unaudited prototype; what follows was tested only against the
+kit's fake network (`test/recover.test.mjs`), not against the real program.
+
+A vault opened from the phone (the setup page's open flow) has no saved kit
+setup, so `agent-vault close` cannot run for it. If the page's origin is lost
+or the phone's browser storage is wiped, the money is stuck, not lost:
+`agent-vault recover` sends the program's `close_to_source`, then the same
+sweeps as `close`, and needs only what you saved offline.
+
+Right after opening, save offline:
+
+- the vault address;
+- the signature of the opening transaction;
+- the settings code (`vault-settings-v2....`);
+- a backup of the refund key, as a key file (a JSON list of 64 bytes).
+
+Either the settings code or the opening signature is enough to find the vault
+(`--program-id` is needed with the signature). `--vault ADDRESS` alone works
+only if the RPC can list the vault's history back to its opening. With the
+opening signature the opening transaction is checked as `close` checks it;
+with the settings code alone only the vault account is checked.
+
+```sh
+agent-vault recover --dry-run --rpc URL --open-signature SIG --program-id ID \
+  --key-file REFUND_KEY.json --fee-payer-file FEE_PAYER.json
+agent-vault recover --rpc URL --open-signature SIG --program-id ID \
+  --key-file REFUND_KEY.json --fee-payer-file FEE_PAYER.json
+```
+
+`--key-file` must be the refund key or the source wallet's key; any other key
+is refused before anything is sent. `--fee-payer-file` is any key with a little
+SOL for fees and rent, because a phone-held refund key usually holds none.
+The dry run simulates what it can (signatures checked) and sends nothing; the
+real run asks you to type `close`. Money goes only to the source wallet read
+from the vault, never to an address from an option. If it stops partway, run
+it again: it reads the chain before each step. Mainnet needs `--allow-mainnet`
+as elsewhere.
+
+Do not keep the source wallet's key on the computer that runs the agent. The
+refund key path is the one to prepare.
+
 ## Before opening (`readSetup` and `checkBeforeDeposit`)
 
 `readSetup` decodes the exact bytes that are hashed and enforces every
