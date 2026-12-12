@@ -4,7 +4,7 @@
 
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
-import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
+import { DEPLOYMENTS, MAINNET_BUILD, MAINNET_WARNING, NETWORKS, PROGRAM_ID, TESTNET_BUILD, VERSION } from './config.js';
 import { FEE_LINE, OLDER_VAULT, REFUND_KEY, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
 import { browserLink, inAppBrowser, inAppText, otherBrowser, passkeyBlocked, phoneOs } from './inapp.js';
 
@@ -35,6 +35,18 @@ export function el(tag, attrs = {}, ...children) {
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
   e.append(...children.flat());
   return e;
+}
+
+let mainnetNote = null;
+/**
+ * A mainnet build's warning, first on the page and kept on screen while it
+ * scrolls. Called before a link is read; takes nothing, so a link cannot
+ * word it, move it or leave it out. Other builds show nothing.
+ */
+export function showMainnetWarning() {
+  if (!MAINNET_BUILD || mainnetNote?.isConnected) return;
+  mainnetNote = el('p', { class: 'mainnet-warning', role: 'note' }, MAINNET_WARNING);
+  document.body.prepend(mainnetNote);
 }
 export const partNodes = (parts) => parts.map((p) => (typeof p === 'string' || p instanceof Node ? p : el('span', { class: 'label' }, p.label)));
 export const li = (parts, attrs = {}) => el('li', attrs, ...partNodes(Array.isArray(parts) ? parts : [parts]));
@@ -278,6 +290,7 @@ export async function loadVault(rpc, address) {
 /** Stops unless the endpoint serves the one network this page's program id is pinned to. */
 export function checkNetwork(genesis) {
   const pinned = DEPLOYMENTS[PROGRAM_ID];
+  if (TESTNET_BUILD) throw new Stop('This page is pinned to Solana testnet, which it does not support. Nothing was read or sent.', 'wrong-network');
   if (genesis !== pinned) {
     throw new Stop(`This network endpoint is not the network this vault lives on. It serves genesis hash ${genesis}; this page's vault program lives only on ${NETWORKS[pinned] ?? 'the network with genesis hash'} ${pinned}. Use an endpoint of that network.`, 'wrong-network');
   }

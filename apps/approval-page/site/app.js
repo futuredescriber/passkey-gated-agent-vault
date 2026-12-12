@@ -11,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
-import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showWhere, stop } from './ui.js';
+import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -489,9 +489,11 @@ function allowOnly(rpc) {
 async function main() {
   if (window.top !== window.self) {
     document.body.replaceChildren(el('p', { role: 'alert', class: 'big' }, 'This page refuses to run inside a frame. Open it directly in your browser.'));
+    showMainnetWarning();
     setState('framed');
     return;
   }
+  showMainnetWarning(); // a mainnet build only (config.js): before the link is read
   if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();

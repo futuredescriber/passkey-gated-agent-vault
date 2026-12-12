@@ -138,7 +138,7 @@ async function run(flowId, flow, reply) {
   const msg = (t = '') => {
     $('open-msg').textContent = t;
   };
-  const chain = X.chainOf(DEPLOYMENTS[PROGRAM_ID]); // the release network's Wallet Standard chain (devnet or local only)
+  const chain = X.chainOf(DEPLOYMENTS[PROGRAM_ID]); // the pinned network's Wallet Standard chain (mainnet only in a mainnet build)
   /** The flow is still the one kept under its id, at `step`: Start over (in any tab) has not dropped it. */
   const stillKept = (step) => loadFlow(store, flowId)?.step === step;
   /** Dropped while the wallet was asked: nothing is saved or sent. */
