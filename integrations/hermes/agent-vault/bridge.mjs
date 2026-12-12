@@ -763,14 +763,14 @@ async function execute(ctx) {
       fail(`The agent key holds ${held} lamports, above its ceiling of ${ceiling} (agent_max_lamports). It signs the whole swap, so a bad route could spend what it holds: move the fee money above the ceiling off the agent key, then try again. Nothing was sent`);
     }
   }
-  // Asked before anything is sent, so a refused quote costs nothing.
-  if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   // The agent's input account and the sleeve's output account must exist first; the agent pays their rent.
   const needed = [[agent.address, p.inputMint, inputTokenProgram, executorInputAccount], [sleeve, p.outputMint, outputTokenProgram, output]];
   const { accounts: existing } = await getAccounts(rpc, needed.map(([, , , a]) => a));
   const create = needed.filter((_, i) => existing[i] === null)
     .map(([owner, mint, tokenProgram]) => I.createTokenAccountIdempotent({ payer: agent.address, owner, mint, tokenProgram }));
   const prepared = create.length ? await send(rpc, agent, create) : null;
+  // Asked only once any account creation has finalized, just before the swap is built, so the route is fresh.
+  if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   const sync = [[p.inputMint, input], [p.outputMint, output]].filter(([m]) => m === V.WSOL_MINT).map(([, a]) => I.syncNative(a));
   const instructions = [...sync, I.beginSwap({ ...common, executor: agent.address, executorInputAccount }), ...route.instructions, I.finishSwap(common)];
   const check = simulationGuard(rpc, { agent, executorInputAccount, instructions, computeUnitLimit: route.v0 ? route.computeUnitLimit : undefined });

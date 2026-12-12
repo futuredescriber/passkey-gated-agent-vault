@@ -202,3 +202,23 @@ test('non-Jupiter routes: a top-level compute-budget instruction is refused', as
     assert.equal(chain.transactions.length, 0);
   }
 });
+
+test('execute, "jupiter": the build is asked only after the account-creation transaction has finalized', async () => {
+  const meta = (pubkey, isSigner = false, isWritable = false) => ({ pubkey, isSigner, isWritable });
+  const answer = {
+    inputMint: V.WSOL_MINT, outputMint: MEME, inAmount: String(AMOUNT), outAmount: '5300', otherAmountThreshold: '5100', swapMode: 'ExactIn', setupInstructions: [],
+    swapInstruction: { programId: JUPITER_PROGRAM, data: swapData, accounts: [meta(V.TOKEN_PROGRAM), meta(agent.address, true), meta(executorInput, false, true), meta(sleeveOutput, false, true), meta(POOL, false, true)] },
+    addressesByLookupTableAddress: { [TABLE]: [] },
+  };
+  const chain = withAgentSol(network());
+  chain.accounts.delete(sleeveOutput); // the sleeve's output account must be created first
+  const seen = [];
+  connect.fetch = async () => {
+    seen.push({ sent: chain.transactions.length, finalized: chain.transactions.map((raw) => chain.landed.get(V.base58Encode(raw.subarray(1, 65)))?.confirmationStatus) });
+    return { status: 200, text: async () => JSON.stringify(answer) };
+  };
+  const { error } = await execute('jupiter', { chain });
+  assert.equal(error, undefined);
+  assert.deepEqual(seen, [{ sent: 1, finalized: ['finalized'] }]);
+  assert.equal(chain.transactions.length, 2);
+});
