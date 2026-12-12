@@ -18,6 +18,7 @@ import { verifyRelease } from '../src/release.js';
 import { checkOpening, closeTable, invitationSetup, prepareTable } from '../src/opening.js';
 import { signOpeningInBrowser } from '../src/wallet-handoff.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
+import { findSetup, keyRole, readRecoverable, recoverVault } from '../src/recover.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
 import { createKeyFile, newKey, parseKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
@@ -56,6 +57,11 @@ const USAGE = `Usage: agent-vault <command> [options]
   close       close a vault for good, and move everything in it to its source wallet.
               Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]   (FILE: your own copy of the refund key)
+  recover     close a vault that has no saved setup here (such as one opened from the phone),
+              and move everything to its source wallet. Never do this if that is not your own wallet.
+                --rpc URL --key-file FILE (the refund key, or the source wallet's key)
+                (--settings CODE | --open-signature SIG | --vault ADDRESS) [--program-id ID]
+                [--fee-payer-file FILE] [--dry-run]
   sweep-stray move tokens sent to a vault's deposit address or its own address to its
               source wallet. Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]
@@ -541,6 +547,64 @@ async function close(options) {
   };
 }
 
+/** Closes a vault from offline backups alone. Like `close`, it asks at the terminal first, unless it is a dry run. */
+async function recover(options) {
+  const unasked = options['confirm-recover'];
+  if (unasked && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--confirm-recover works only in tests. Run this yourself in a terminal window');
+  const dryRun = options['dry-run'] === true;
+  const terminal = unasked || dryRun ? null : openTerminal();
+  const url = required(options, 'rpc');
+  const rpc = createRpc(url);
+  const s = await findSetup(rpc, {
+    programId: setting(options, 'programId'), settings: options.settings, openSignature: options['open-signature'], vault: options.vault,
+    urls: [url], allowMainnet: allowsMainnet(options),
+  });
+  warnIfMainnet(options, s.network);
+  const { vault, exiting } = await readRecoverable(rpc, s);
+  const destination = vault.creatorWallet;
+  if (!options['key-file']) throw new Error('--key-file is missing: the refund key, or the source wallet\'s key');
+  const key = readKeyFile(options['key-file']);
+  const role = keyRole(s, vault, key);
+  const feePayer = options['fee-payer-file'] ? readKeyFile(options['fee-payer-file']) : undefined;
+  if (terminal) {
+    terminal.show([
+      '',
+      exiting ? `The vault ${s.vault} is already closed, for good. This only finishes moving its money.`
+        : `This closes the vault ${s.vault}. All trading stops for good. This cannot be undone.`,
+      'Everything in the vault goes to this wallet, read from the vault itself, and it cannot go anywhere else:',
+      `  ${destination}`,
+      'If that is not your own wallet, stop now: do not type close. This command cannot check whose it is.',
+      `Signing with the ${role} ${key.address}. ${feePayer ? `The fee payer ${feePayer.address}` : 'It'} pays the network fees, and the rent of any new accounts.`,
+      ...(s.openSignature ? [] : ['The opening transaction was not checked (no --open-signature): only the vault account was.']),
+      '',
+    ].join('\n'));
+    if (terminal.ask('Type close if that is your own wallet and you want this: ') !== 'close') throw new Error('you did not type close, so nothing was sent');
+    terminal.show('This can take several minutes.');
+  }
+  const notes = [];
+  const r = await recoverVault({ rpc, setup: s, key, feePayer }, { dryRun, agreed: { destination, exiting }, notes });
+  const done = !dryRun && r.closed && r.left.length === 0;
+  process.exitCode = dryRun || done ? 0 : 1;
+  const meaning = () => {
+    if (dryRun) return `DRY RUN: nothing was sent. Everything would go only to ${destination}.`;
+    if (!r.closed) return 'NOT CLOSED: nothing was sent, so this did not close the vault or move any money.';
+    if (!done) return `NOT FINISHED: the vault is closed, but something could not be moved to ${destination}. See below.`;
+    return `CLOSED: the vault is closed. Its money goes only to ${destination}, and a last check found none left to move.`;
+  };
+  return {
+    ...r,
+    notes,
+    text: () => [
+      meaning(),
+      `Vault: ${r.vault}. Signer: ${r.role} ${r.signer}. Fee payer: ${r.feePayer}.`,
+      ...(r.steps ?? []).map((x) => `Step ${x.step} (${x.accounts.join(', ')}): ${x.simulated === true ? 'simulated, would succeed' : x.simulated === false ? `simulated, would FAIL: ${x.error}` : x.error}`),
+      ...(r.swept ?? []).map((a) => `Moved: ${a}`),
+      ...(r.left ?? []).map(({ account, reason }) => `Left: ${account}: ${reason}`),
+      ...notes.map((x) => `Note: ${x}`),
+    ].join('\n'),
+  };
+}
+
 /** Moves stray tokens to the source wallet. Like `close`, it asks at the terminal first. */
 async function strays(options) {
   // For tests only: no question. This comes before anything else is read or done.
@@ -802,6 +866,7 @@ const COMMANDS = {
   links: [links, ['setup', 'rpc', 'page', 'open-signature'], [MAINNET_SWITCH]],
   'refund-key': [refundKey, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],
   close: [close, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-close', MAINNET_SWITCH]],
+  recover: [recover, ['rpc', 'program-id', 'settings', 'open-signature', 'vault', 'key-file', 'fee-payer-file'], ['dry-run', 'confirm-recover', MAINNET_SWITCH]],
   'sweep-stray': [strays, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-sweep', MAINNET_SWITCH]],
   'sweep-in': [sweepIn, ['setup', 'rpc', 'key-file', 'open-signature'], [MAINNET_SWITCH]],
   demo: [demo, ['starter-pairs', 'token-list']],
