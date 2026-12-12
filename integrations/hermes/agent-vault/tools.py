@@ -518,7 +518,8 @@ class VaultTools:
         except subprocess.TimeoutExpired:
             raise ToolFailure(
                 f"The kit gave no answer within {BRIDGE_TIMEOUT_SECONDS} seconds. A transaction it sent may "
-                "still land: call the tool again, which resumes safely"
+                "still land: check the vault or trade state first (agent_vault_status or agent_vault_trade_status). "
+                "A trade sent earlier is recorded, so executing again sends nothing new while it may still land"
             ) from None
         lines = [line for line in done.stdout.splitlines() if line.strip()]
         try:

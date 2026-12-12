@@ -22,6 +22,7 @@ import { DEFAULTS } from '../../../packages/kit/src/setup-rules.js';
 import * as V from '../../../packages/vault-client/src/index.js';
 import { FakeChain } from '../../../packages/kit/test/fake-chain.mjs';
 import { CODE, KEYS } from '../../../packages/kit/test/sample.mjs';
+import { simulation } from './simulated.mjs';
 
 const I = V.instructions;
 const PROGRAM = V.toAddress(V.sha256(V.utf8('plugin test program')));
@@ -97,6 +98,7 @@ function world(network = NETWORKS.MAINNET) {
     // The simulated network runs only the vault's closing instructions: a sent transaction is kept and counted as landed.
     c.transactions = [];
     c.override = (method, p, next) => {
+      if (method === 'simulateTransaction') return simulation(c, p, { payer: agent.address });
       if (method !== 'sendTransaction') return next();
       const raw = new Uint8Array(Buffer.from(p[0], 'base64'));
       const signature = V.base58Encode(raw.subarray(1, 65));

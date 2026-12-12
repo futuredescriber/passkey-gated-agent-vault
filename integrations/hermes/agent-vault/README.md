@@ -255,10 +255,37 @@ key's public address, in its result.
     mints are the approved ones, its guaranteed minimum after slippage is at
     least the approved `min_out`, its swap instruction calls Jupiter's
     aggregator program and names the sleeve's output account, and nothing in
-    it calls the vault program or needs another signer. Only Jupiter's swap
-    instruction (and, if any, instructions that create the agent's own token
-    accounts) is sent, as v0 with Jupiter's lookup tables and a
-    1,400,000-unit limit; no priority fee is set.
+    it calls the vault program or needs another signer, and it echoes no
+    platform fee. Only Jupiter's swap instruction (and, if any, idempotent
+    creates, paid by the agent, of the agent's own token accounts for the
+    input or output mint or of the sleeve's output account, each once) is
+    sent, as v0 with Jupiter's lookup tables and a 1,400,000-unit limit; no
+    priority fee is set. The build is asked only after any account-creation
+    transaction has finalized. Anything unusual that was not refused (such
+    as no swap mode) is reported in the result's `routeNotes`.
+
+  In the list and object forms no instruction may call the compute-budget
+  program; the plugin sets the budget itself.
+
+  **Simulation before sending (every form, every network).** The exact
+  signed swap is simulated first (signatures checked, blockhash kept), and
+  nothing is sent unless the simulation has no error, the agent key's SOL
+  falls by no more than the fee the transaction implies (5,000 lamports a
+  signature plus limit × price / 1,000,000 when a price is set) plus
+  2,500,000 lamports of rent for each token account it may create (at most
+  three), and the agent's input token account ends with no less than it held,
+  no delegate, no close authority, and the same mint and owner. When the
+  simulation cannot be run or read, nothing is sent. This watches only those
+  two accounts: tokens in the agent's other token accounts, and a simulation
+  that differs from what lands, are not covered.
+
+  **A swap still in flight.** Before a swap is sent, its signature, the
+  proposal's number and its last valid block height are written to the
+  vault's record in the data folder (never a key). A later execute for the
+  same proposal that finds it checks that signature: while it may still land,
+  the result is `{pending: true, signature, message}` and nothing new is sent;
+  once its block height has passed with no landing, or it failed, the record
+  is cleared and a new swap is built.
 
   **The router is Jupiter's hosted API, a third party. The owner's approved
   `min_out` is the only protection against its route:** the checks above read

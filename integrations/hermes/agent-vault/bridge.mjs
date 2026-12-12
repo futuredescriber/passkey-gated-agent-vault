@@ -29,7 +29,7 @@ import { checkUrl, createRpc, getAccounts, getRent, plain, requireTestNetwork } 
 // The kit's mainnet opt-in (MAINNET, MAINNET_WARNING, mainnetAllowed), read by name so that a kit copy without it still loads.
 import * as NETWORKS from './verifier/packages/kit/src/rpc.js';
 import { readSetup } from './verifier/packages/kit/src/setup-rules.js';
-import { MAX_COMPUTE_UNIT_LIMIT, MAX_LOOKUP_TABLES, buildTransaction, buildV0Transaction, getBlockhash, getLookupTables, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
+import { COMPUTE_BUDGET_PROGRAM, MAX_COMPUTE_UNIT_LIMIT, MAX_LOOKUP_TABLES, buildTransaction, buildV0Transaction, getBlockhash, getLookupTables, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
 import * as V from './verifier/packages/vault-client/src/index.js';
 
 const I = V.instructions;
@@ -57,6 +57,11 @@ const DEFAULT_TOPUP = 2_000_000n;
 // minimum (for 0 bytes) plus this: the page stops paying from it below rent
 // plus one fee, so this leaves a few approvals' worth of spendable lamports.
 const REFILL_SPENDABLE = 30_000n;
+// The simulation guard on every swap: what the agent key may lose in one swap transaction.
+const SIGNATURE_FEE = 5_000n; // lamports per signature
+const DEFAULT_UNITS_PER_INSTRUCTION = 200_000; // the chain's default limit, per instruction, when none is set
+const MAX_SWAP_CREATES = 3; // token accounts one swap may create: the agent's input and output accounts and the sleeve's output account
+const TOKEN_ACCOUNT_RENT_BOUND = 2_500_000n; // lamports per created token account (165 bytes needs 2,039,280; a Token-2022 account with a few extensions stays under)
 const FIND_EVERY_SECONDS = 60; // the other vault tools run the finder at most this often
 const REFILL_SECONDS = 86_400; // at most one refill per vault in this time
 const LOCK_STALE_MS = 600_000; // twice the Python side's timeout for one bridge run
@@ -387,9 +392,10 @@ async function chainTime(rpc) {
   return Number(V.readI64(clock.data, 32));
 }
 
-async function send(rpc, agent, instructions) {
+async function send(rpc, agent, instructions, check) {
   const lifetime = await getBlockhash(rpc);
   const tx = buildTransaction({ payer: agent, instructions, ...lifetime });
+  if (check) await check(tx, lifetime);
   const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight });
   if (result.state !== 'finalized') fail(`Transaction ${tx.signature} ${result.state}${result.error ? `: ${result.error}` : ''}`);
   return tx.signature;
@@ -494,6 +500,7 @@ function routeInstruction(r, agent, programId) {
     if (a.signer === true && address !== agent.address) fail(`A route instruction needs ${address} to sign; only the agent key can sign here`);
     return { address, signer: a.signer === true, writable: a.writable === true };
   });
+  if (program === COMPUTE_BUDGET_PROGRAM) fail('A route instruction cannot call the compute-budget program: the plugin sets the compute budget itself. Nothing was sent');
   const data = typeof r.data === 'string' ? Buffer.from(r.data, 'base64') : fail('Each route instruction needs data (base64)');
   return { programAddress: program, accounts, data: new Uint8Array(data) };
 }
@@ -534,7 +541,7 @@ function routeObject(r, agent, programId) {
 }
 
 /** One v0 transaction with the route's lookup tables (read from the chain here) and compute-unit limit. Built and signed once. */
-async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit }) {
+async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit }, check) {
   let tables;
   try { tables = await getLookupTables(rpc, lookupTables); } catch (e) { fail(`A lookup table could not be used: ${plain(e.message)}`); }
   const lifetime = await getBlockhash(rpc);
@@ -544,6 +551,7 @@ async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit
   } catch (e) {
     fail(`The trade's transaction could not be built: ${plain(e.message)}`);
   }
+  if (check) await check(tx, lifetime);
   const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight });
   if (result.state !== 'finalized') fail(`Transaction ${tx.signature} ${result.state}${result.error ? `: ${result.error}` : ''}`);
   return tx.signature;
@@ -639,8 +647,75 @@ async function jupiterRoute({ args, env }, { p, agent, programId, executorInputA
     const why = plain(e.message);
     fail(`No Jupiter route was used, and nothing was sent: ${apiKey ? why.replaceAll(apiKey, '[key]') : why}`);
   }
-  // The same checks as a route the caller passes.
-  return routeObject(route, agent, programId);
+  // The same checks as a route the caller passes. The kit's notes on anything unusual are reported, not sent.
+  const { notes, ...checked } = route;
+  return { ...routeObject(checked, agent, programId), ...(Array.isArray(notes) && notes.length && { notes: notes.map((n) => plain(String(n))) }) };
+}
+
+/** The most lamports one transaction can cost its one fee payer: the signature fees and, with a price, limit × price / 1,000,000. */
+function feeBound(bytes, instructions, computeUnitLimit) {
+  let limit = computeUnitLimit;
+  let price = 0n;
+  for (const ix of instructions) {
+    if (ix.programAddress !== COMPUTE_BUDGET_PROGRAM) continue;
+    const d = ix.data;
+    if (d[0] === 2 && d.length === 5) limit = new DataView(d.buffer, d.byteOffset, 5).getUint32(1, true);
+    else if (d[0] === 3 && d.length === 9) price = new DataView(d.buffer, d.byteOffset, 9).getBigUint64(1, true);
+    else fail('The trade\'s transaction has a compute-budget instruction the plugin cannot read, so nothing was sent');
+  }
+  const others = instructions.filter((ix) => ix.programAddress !== COMPUTE_BUDGET_PROGRAM).length;
+  limit ??= Math.min(MAX_COMPUTE_UNIT_LIMIT, DEFAULT_UNITS_PER_INSTRUCTION * others);
+  return SIGNATURE_FEE * BigInt(bytes[0]) + (BigInt(limit) * price + 999_999n) / 1_000_000n;
+}
+
+/** One account of a simulation answer, as getAccounts reads it, or null. */
+function simulatedAccount(a) {
+  if (a === null) return null;
+  if (typeof a?.owner !== 'string' || !Array.isArray(a.data) || a.data[1] !== 'base64' || typeof a.data[0] !== 'string'
+    || !(Number.isSafeInteger(a.lamports) || typeof a.lamports === 'bigint') || a.lamports < 0) throw new Error('an unreadable account');
+  return { owner: a.owner, lamports: BigInt(a.lamports), data: new Uint8Array(Buffer.from(a.data[0], 'base64')) };
+}
+
+/**
+ * The simulation guard, run on the exact signed bytes just before a swap is
+ * sent. The agent key signs and pays for the whole swap, so every program the
+ * route calls can spend what it holds. The vault bounds its own loss on chain;
+ * this bounds the agent's, for two accounts only: its SOL may fall by no more
+ * than the fee the message implies plus rent for at most three new token
+ * accounts, and its input token account must end with no less than it held,
+ * no delegate, no close authority, and the same mint and owner. Fails closed:
+ * no usable simulation, nothing sent.
+ */
+function simulationGuard(rpc, { agent, executorInputAccount, instructions, computeUnitLimit }) {
+  const refuse = (why) => fail(`The trade's transaction was simulated and refused, so nothing was sent: ${why}`);
+  return async (tx) => {
+    const watched = [agent.address, executorInputAccount];
+    let before, answer, after;
+    try {
+      ({ accounts: before } = await getAccounts(rpc, watched, { commitment: 'confirmed' }));
+      answer = await rpc('simulateTransaction', [Buffer.from(tx.bytes).toString('base64'), {
+        encoding: 'base64', sigVerify: true, replaceRecentBlockhash: false, commitment: 'confirmed', accounts: { encoding: 'base64', addresses: watched },
+      }]);
+    } catch (e) {
+      refuse(`the simulation could not be run (${plain(e.message)})`);
+    }
+    const value = answer?.value;
+    if (!value || !Array.isArray(value.accounts) || value.accounts.length !== 2 || value.err === undefined) refuse('the simulation gave no usable answer');
+    if (value.err !== null) refuse(`it fails (${plain(JSON.stringify(value.err))})`);
+    try { after = value.accounts.map(simulatedAccount); } catch { refuse('the simulation gave an unreadable account'); }
+    const creates = Math.min(MAX_SWAP_CREATES, instructions.filter((ix) => ix.programAddress === V.ATA_PROGRAM).length);
+    const bound = feeBound(tx.bytes, instructions, computeUnitLimit) + BigInt(creates) * TOKEN_ACCOUNT_RENT_BOUND;
+    const lost = (before[0]?.lamports ?? 0n) - (after[0]?.lamports ?? 0n);
+    if (lost > bound) refuse(`the agent key would lose ${lost} lamports, more than the ${bound} its fee and new token accounts can cost`);
+    const [was, is] = [before[1], after[1]];
+    if (!was || was.data.length < 165) refuse('the agent\'s input token account could not be read');
+    if (!is || is.owner !== was.owner || is.data.length < 165) refuse('the agent\'s input token account would be closed or changed');
+    const view = (a) => new DataView(a.data.buffer, a.data.byteOffset, 165);
+    if (!V.concat(is.data.subarray(0, 64)).every((b, i) => b === was.data[i])) refuse('the agent\'s input token account would change its mint or owner');
+    if (view(is).getBigUint64(64, true) < view(was).getBigUint64(64, true)) refuse('the agent\'s input token account would end with less than it holds now');
+    if (view(is).getUint32(72, true) !== 0) refuse('the agent\'s input token account would be left with a delegate');
+    if (view(is).getUint32(129, true) !== 0) refuse('the agent\'s input token account would be left with a close authority');
+  };
 }
 
 /**
@@ -671,6 +746,25 @@ async function execute(ctx) {
   const p = describeProposal(v, now);
   if (p.state !== 'approved') fail(`There is no approved proposal to carry out (the proposal is ${p.state})`);
   if (p.expired) fail('The approved proposal is past its execution window');
+  // A swap sent earlier for this proposal that may still land: nothing new is built while it can.
+  const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'vaults', `${s.vault}.json`) : null;
+  const pending = recordFile ? readJson(recordFile, null)?.pendingSwap : undefined;
+  if (pending && pending.seq === p.seq) {
+    const { value: [status] } = await rpc('getSignatureStatuses', [[pending.signature], { searchTransactionHistory: true }]);
+    const { blockHeight } = await rpc('getEpochInfo', [{ commitment: 'finalized' }]);
+    if ((status && status.err === null) || (!status && !(blockHeight > pending.lastValidBlockHeight))) {
+      return { pending: true, signature: pending.signature, message: `The swap sent earlier for proposal ${p.seq} is still pending and may land, so nothing new was sent. Check the trade's state with agent_vault_trade_status before trying again` };
+    }
+  }
+  const remember = (pendingSwap) => {
+    if (!recordFile) return;
+    const record = readJson(recordFile, null);
+    if (!record) return; // only an existing vault record carries it
+    if (pendingSwap) record.pendingSwap = pendingSwap;
+    else delete record.pendingSwap;
+    writeJson(recordFile, record);
+  };
+  if (pending) remember(null); // its blockhash has expired or it failed: it can no longer land
   // Each mint's token program is the one that owns it.
   const { accounts: mints } = await getAccounts(rpc, [p.inputMint, p.outputMint]);
   const [inputTokenProgram, outputTokenProgram] = mints.map((m, i) => {
@@ -688,21 +782,35 @@ async function execute(ctx) {
       fail(`The agent key holds ${held} lamports, above its ceiling of ${ceiling} (agent_max_lamports). It signs the whole swap, so a bad route could spend what it holds: move the fee money above the ceiling off the agent key, then try again. Nothing was sent`);
     }
   }
-  // Asked before anything is sent, so a refused quote costs nothing.
-  if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   // The agent's input account and the sleeve's output account must exist first; the agent pays their rent.
   const needed = [[agent.address, p.inputMint, inputTokenProgram, executorInputAccount], [sleeve, p.outputMint, outputTokenProgram, output]];
   const { accounts: existing } = await getAccounts(rpc, needed.map(([, , , a]) => a));
   const create = needed.filter((_, i) => existing[i] === null)
     .map(([owner, mint, tokenProgram]) => I.createTokenAccountIdempotent({ payer: agent.address, owner, mint, tokenProgram }));
   const prepared = create.length ? await send(rpc, agent, create) : null;
+  // Asked only once any account creation has finalized, just before the swap is built, so the route is fresh.
+  if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   const sync = [[p.inputMint, input], [p.outputMint, output]].filter(([m]) => m === V.WSOL_MINT).map(([, a]) => I.syncNative(a));
   const instructions = [...sync, I.beginSwap({ ...common, executor: agent.address, executorInputAccount }), ...route.instructions, I.finishSwap(common)];
-  const signature = route.v0 ? await sendV0(rpc, agent, instructions, route) : await send(rpc, agent, instructions);
+  const guard = simulationGuard(rpc, { agent, executorInputAccount, instructions, computeUnitLimit: route.v0 ? route.computeUnitLimit : undefined });
+  // Recorded before it is sent (never a key): a later call finds it while it may still land.
+  const check = async (tx, lifetime) => {
+    await guard(tx);
+    remember({ signature: tx.signature, seq: p.seq, lastValidBlockHeight: lifetime.lastValidBlockHeight });
+  };
+  let signature;
+  try {
+    signature = route.v0 ? await sendV0(rpc, agent, instructions, route, check) : await send(rpc, agent, instructions, check);
+  } catch (e) {
+    // Finalized as failed, or expired: it can no longer land. An unclear answer keeps the record.
+    if (/^Transaction \S+ (failed|expired)/.test(e.message)) remember(null);
+    throw e;
+  }
+  remember(null);
   const after = describeProposal(await readVault(rpc, s), now);
   return {
     signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state,
-    transaction: route.v0 ? 'v0' : 'legacy', ...(jupiter && { router: 'Jupiter\'s hosted API (a third party; the approved min_out is the only protection against its route)' }),
+    transaction: route.v0 ? 'v0' : 'legacy', ...(route.notes && { routeNotes: route.notes }), ...(jupiter && { router: 'Jupiter\'s hosted API (a third party; the approved min_out is the only protection against its route)' }),
   };
 }
 

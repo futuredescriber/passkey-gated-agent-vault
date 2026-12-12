@@ -23,6 +23,7 @@ import { COMPUTE_BUDGET_PROGRAM, LOOKUP_TABLE_PROGRAM, readV0Message } from '../
 import * as V from '../../../packages/vault-client/src/index.js';
 import { FakeChain } from '../../../packages/kit/test/fake-chain.mjs';
 import { CODE, KEYS } from '../../../packages/kit/test/sample.mjs';
+import { simulation } from './simulated.mjs';
 
 const I = V.instructions;
 const PROGRAM = V.toAddress(V.sha256(V.utf8('plugin test program')));
@@ -81,6 +82,7 @@ function network({ state = 2, tables = { [TABLE]: [POOL, sleeveOutput, executorI
   // The simulated network runs only the vault's closing instructions: here a sent transaction is kept and counted as landed.
   chain.transactions = [];
   chain.override = (method, params, next) => {
+    if (method === 'simulateTransaction') return simulation(chain, params, { payer: agent.address });
     if (method !== 'sendTransaction') return next();
     const raw = new Uint8Array(Buffer.from(params[0], 'base64'));
     const signature = V.base58Encode(raw.subarray(1, 65));

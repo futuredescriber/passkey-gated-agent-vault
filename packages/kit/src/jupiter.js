@@ -112,23 +112,41 @@ function instruction(j, name, { executor, vaultProgramId }) {
 
 const TOKEN_PROGRAMS = [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM];
 
-/** True for "create the executor's own associated token account if it is missing", paid by the executor, and nothing else. */
-function createsOwnTokenAccount(ix, executor) {
+/**
+ * The account an idempotent associated-token-account create makes, when it is
+ * paid and funded by the executor and makes either the executor's own account
+ * for the trade's input or output mint, or exactly the approved destination
+ * for the output mint. Undefined for anything else.
+ */
+function allowedCreate(ix, { executor, inputMint, outputMint, destination }) {
   const [payer, account, owner, mint, system, tokenProgram] = ix.accounts.map((a) => a.address);
-  return ix.programId === V.ATA_PROGRAM && ix.accounts.length === 6 && ix.bytes.length === 1 && ix.bytes[0] === 1
-    && payer === executor && owner === executor && system === V.SYSTEM_PROGRAM && TOKEN_PROGRAMS.includes(tokenProgram)
-    && account === V.associatedTokenAddress(executor, mint, tokenProgram);
+  const shaped = ix.programId === V.ATA_PROGRAM && ix.accounts.length === 6 && ix.bytes.length === 1 && ix.bytes[0] === 1
+    && payer === executor && system === V.SYSTEM_PROGRAM && TOKEN_PROGRAMS.includes(tokenProgram)
+    && account === V.associatedTokenAddress(owner, mint, tokenProgram);
+  if (!shaped) return undefined;
+  if (owner === executor && (mint === inputMint || mint === outputMint)) return { account, mint };
+  if (account === destination && mint === outputMint) return { account, mint };
+  return undefined;
 }
+
+/** True for an echoed fee field that is present and not zero. */
+const feeCharged = (value) => {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'object') return ['feeBps', 'amount'].some((k) => feeCharged(value[k]));
+  return !(value === 0 || value === '0' || value === 0n);
+};
 
 /**
  * Turns Jupiter's answer into a route for the approved terms: `{
- * instructions, lookupTables, computeUnitLimit }`, the plugin's route form
+ * instructions, lookupTables, computeUnitLimit, notes }` (notes: plain
+ * sentences on anything unusual that was not refused), the plugin's route form
  * (instructions as `{ programId, accounts: [{ address, signer, writable }],
  * data (base64) }`, lookup tables as addresses only). Throws, naming the
  * reason, unless all of this holds:
  *
  * - the answer's `inputMint`, `outputMint` and `inAmount` are the approved
- *   mints and amount, and its swap mode (if it names one) is ExactIn;
+ *   mints and amount, its swap mode (if it names one) is ExactIn, and no
+ *   echoed platform fee (`platformFee`, `feeBps`, `platformFeeBps`) is set;
  * - `otherAmountThreshold`, the least Jupiter says the swap can give after
  *   slippage, is at least `minOut`;
  * - the swap instruction calls one of `swapPrograms` (Jupiter's aggregator
@@ -139,9 +157,11 @@ function createsOwnTokenAccount(ix, executor) {
  * What is sent, and why. The working transactions of the mainnet-fork test
  * held Jupiter's one swap instruction and nothing else of Jupiter's, so:
  * - `swapInstruction` is sent.
- * - `setupInstructions` are sent only when each is "create the executor's own
- *   associated token account if missing" (at most 4; a route through several
- *   pools can need them). Any other setup instruction refuses the whole build:
+ * - `setupInstructions` are sent only when each is an idempotent create of
+ *   the executor's own associated token account for the input or output mint,
+ *   or of the approved destination for the output mint, paid by the executor
+ *   (at most 4, no account or owner-and-mint twice). Any other setup
+ *   instruction, another mint included, refuses the whole build:
  *   the swap was built to run after it, and nothing else of Jupiter's is given
  *   the executor's signature.
  * - Jupiter's compute-budget instructions are dropped. The limit is always
@@ -174,6 +194,10 @@ export function routeFromJupiterBuild(build, {
   if (build.inputMint !== want.inputMint) throw new Error('Jupiter built a swap from another input mint than the approved one');
   if (build.outputMint !== want.outputMint) throw new Error('Jupiter built a swap to another output mint than the approved one');
   if (build.swapMode !== undefined && build.swapMode !== 'ExactIn') throw new Error('Jupiter built a swap that does not spend an exact input');
+  if (['platformFee', 'feeBps', 'platformFeeBps'].some((k) => feeCharged(build[k]))) throw new Error('Jupiter built a swap that charges a platform fee');
+  if (build.inAmount === undefined || build.inAmount === null) throw new Error('Jupiter gave no inAmount, so the swap\'s input is not known');
+  const notes = [];
+  if (build.swapMode === undefined) notes.push('Jupiter did not say the swap mode; ExactIn was assumed');
   let inAmount, threshold;
   try {
     inAmount = units(build.inAmount, 'inAmount');
@@ -190,12 +214,19 @@ export function routeFromJupiterBuild(build, {
   const writable = (a) => swap.accounts.some((x) => x.address === a && x.writable);
   if (!writable(want.input)) throw new Error('Jupiter\'s swap does not spend from the executor\'s input account');
   if (!writable(want.destination)) throw new Error('Jupiter\'s swap does not name the destination token account');
+  if (swap.accounts.some((a) => a.address === want.executor && !a.signer)) notes.push('the swap instruction lists the executor as an account that does not sign');
 
   const setupList = build.setupInstructions ?? [];
   if (!Array.isArray(setupList) || setupList.length > MAX_SETUP) throw new Error(`Jupiter gave more than ${MAX_SETUP} setup instructions, or an unreadable list`);
+  const created = new Set();
   const setup = setupList.map((j) => {
     const ix = instruction(j, 'setup instruction', rules);
-    if (!createsOwnTokenAccount(ix, want.executor)) throw new Error('Jupiter\'s build needs a setup instruction other than creating the executor\'s own token account; it is not sent');
+    const made = allowedCreate(ix, { executor: want.executor, inputMint: want.inputMint, outputMint: want.outputMint, destination: want.destination });
+    if (!made) throw new Error('Jupiter\'s build needs a setup instruction other than creating the executor\'s own token account for the trade\'s mints, or the destination; it is not sent');
+    for (const key of [made.account, `${made.mint}:${ix.accounts[2].address}`]) {
+      if (created.has(key)) throw new Error('Jupiter\'s build creates the same token account twice; it is not sent');
+      created.add(key);
+    }
     return ix;
   });
 
@@ -209,5 +240,6 @@ export function routeFromJupiterBuild(build, {
     instructions: [...setup, swap].map(({ programId, accounts, data }) => ({ programId, accounts, data })),
     lookupTables,
     computeUnitLimit: JUPITER_COMPUTE_UNIT_LIMIT,
+    notes,
   };
 }
