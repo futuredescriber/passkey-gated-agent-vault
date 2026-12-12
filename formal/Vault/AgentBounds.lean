@@ -655,4 +655,99 @@ theorem treasury_debit_classified : Claim.treasury_debit_classified := by
         | exact Int.lt_irrefl _ dec
         | (split at dec <;> omega)
 
+
+private theorem sweep_lamports_pay (d : Deployment) (l : Ledger) (w : Sweep) (k : Address)
+    (dec : applyMoves l (sweepMoves d w) k < l k) : sweepBeneficiaries d w ≠ [] := by
+  by_cases hc : w.close = true <;> by_cases hn : w.mint = d.nativeMint <;>
+    by_cases ht : w.tokens > 0 <;>
+    simp [sweepBeneficiaries, hc, hn, ht]
+  all_goals
+    simp [sweepMoves, applyMoves, net, hc, hn] at dec
+    try omega
+
+theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classified := by
+  intro env hist s e z k r step custody outside dec
+  have pay := fun b (hb : b ∈ beneficiaries env.deployment e) =>
+    payout_to_confirmed_wallet r step hb
+  have confirmed : ∀ b, b ∈ beneficiaries env.deployment e →
+      ConfirmedBy env s.cfg s.creator hist := fun b hb => by
+    have := pay b hb
+    rw [← this.1]; exact this.2
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case walletOpen o t =>
+      refine .inl ⟨rfl, .inl ⟨o, t, rfl, ?_⟩⟩
+      apply Classical.byContradiction
+      intro ne
+      simp [after, moves, applyMoves, net, Ne.symm ne] at dec
+      omega
+    case withdraw w to t =>
+      exact .inl ⟨rfl, .inr ⟨w, to, t, rfl, (pay to.owner (by simp [beneficiaries])).1,
+        confirmed to.owner (by simp [beneficiaries])⟩⟩
+    case beginSwap signer p a following to =>
+      refine .inr (.inl ⟨signer, p, a, following, to, rfl, ?_⟩)
+      have auth := (begin_authorized r (.commit now g runtime funds seq)).1
+      obtain ⟨agent, _, _, _, _, _, hin, _, _⟩ := g
+      simp only [after, moves] at dec ⊢
+      by_cases native : p.input = env.deployment.nativeMint
+      · have wrapped : a.input = env.deployment.wrapped := by
+          rw [hin]; simp [treasury, native]
+        have apart : a.input ≠ to.account := funds.2.1.2
+        by_cases hk : a.input = k
+        · have ht : to.account ≠ k := fun h => apart (hk.trans h.symm)
+          simp [native, applyMoves, net, hk, ht]
+          exact ⟨agent, auth, hk ▸ wrapped, by omega⟩
+        · exfalso
+          simp [native, applyMoves, net, hk] at dec
+          split at dec <;> omega
+      · simp [native, applyMoves, net] at dec
+    case finishSwap p a route n =>
+      refine .inr (.inr (.inr ⟨.inl ⟨p, a, route, n, rfl⟩, ?_⟩))
+      have hout := swap_output r g
+      intro mv hmv
+      simp only [moves] at hmv
+      split at hmv
+      · rename_i native
+        simp at hmv
+        subst hmv
+        simp [hout, treasury, native]
+      · simp at hmv
+    case wrap a b n =>
+      obtain ⟨_, rfl, rfl⟩ := g
+      exact .inr (.inr (.inr ⟨.inr (.inl ⟨_, _, _, rfl⟩), by simp [moves]⟩))
+    case sweepIn a b n =>
+      obtain ⟨_, rfl, rfl⟩ := g
+      exact .inr (.inr (.inr ⟨.inr (.inr ⟨_, _, _, rfl⟩), by simp [moves]⟩))
+    case deposit src b n m u =>
+      exfalso
+      by_cases hs : src = k
+      · subst hs; exact outside custody
+      · simp [after, moves, applyMoves, net, hs] at dec
+        split at dec <;> omega
+    case sweep w =>
+      have nonempty : beneficiaries env.deployment (.sweep w) ≠ [] :=
+        sweep_lamports_pay env.deployment s.lamports w k dec
+      obtain ⟨b, hb⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact .inr (.inr (.inl ⟨.inl ⟨w, rfl⟩, nonempty, fun b hb => (pay b hb).1, confirmed b hb⟩))
+    case stray kind w =>
+      have nonempty : beneficiaries env.deployment (.stray kind w) ≠ [] :=
+        sweep_lamports_pay env.deployment s.lamports w k dec
+      obtain ⟨b, hb⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact .inr (.inr (.inl ⟨.inr (.inl ⟨kind, w, rfl⟩), nonempty,
+        fun b hb => (pay b hb).1, confirmed b hb⟩))
+    case sweepSol w a b =>
+      have nonempty : beneficiaries env.deployment (.sweepSol w a b) ≠ [] := by
+        by_cases pos : a + b > 0
+        · simp [beneficiaries, pos]
+        · exfalso
+          have za : a = 0 := by omega
+          have zb : b = 0 := by omega
+          simp [after, moves, applyMoves, net, za, zb] at dec
+      obtain ⟨c, hc⟩ := List.exists_mem_of_ne_nil _ nonempty
+      exact .inr (.inr (.inl ⟨.inr (.inr ⟨w, a, b, rfl⟩), nonempty,
+        fun b hb => (pay b hb).1, confirmed c hc⟩))
+    all_goals
+      exfalso
+      simp [after, moves, applyMoves, net] at dec
+
 end Vault
