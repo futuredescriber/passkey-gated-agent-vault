@@ -418,7 +418,17 @@ again. Without such a wallet, the page uses Phantom's deeplinks as above.
 
 **The endpoint.** `PAGE_RPC` in `config.js` is the endpoint a release pins for
 its network, so the agent's link cannot choose it; `null` (this checkout) asks
-the owner for one. The owner may replace it under `Details`.
+the owner for one. The owner may replace it under `Details`. Pin it with
+`tools/pin.mjs ... --page-rpc <https URL>`: the URL is published with the
+pages, so a query string or user name is refused. With `PAGE_RPC` left `null`,
+the approve, overview, exit, withdraw and lockdown links each need `&rpc=<URL>`
+or the page stops with `The link is missing "rpc".`
+
+**The fee key on the way out.** The exit, "Send everything", withdraw and
+lockdown screens need a key that pays the network fee. A vault opened from the
+phone uses the refund key that browser keeps. A vault opened with the kit on a
+computer has none in any browser: under `Details`, paste a separate Solana key
+that holds a little SOL. The vault's own refund key is refused there.
 
 **What is kept on the phone,** in the page origin's `localStorage`, at this
 page address only: while the flow runs, its state (`agent-vault:flow:<id>`)

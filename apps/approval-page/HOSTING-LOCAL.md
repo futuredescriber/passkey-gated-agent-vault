@@ -49,6 +49,9 @@ node tools/pin.mjs --program-id <program-id> --genesis <genesis-hash>
 node scripts/page.mjs check
 ```
 
+Add `--page-rpc <https URL>` to the pin so the pages use your endpoint and no
+link can choose another; without it every link must carry `rpc`.
+
 A mainnet genesis hash is pinned only with `--allow-mainnet` added (see this
 folder's README, "Mainnet builds"). Mainnet means real funds on an unaudited
 prototype.

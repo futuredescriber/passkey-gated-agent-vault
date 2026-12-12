@@ -421,7 +421,7 @@ test("no key in this browser (an iPhone's Chrome; the vault was set up in Safari
     // The paste box is the advanced fallback, under Details.
     assert.equal(await page.locator('#details #fee-key').count(), 1);
     assert.equal(await page.locator('#fee-key').isVisible(), false);
-    assert.match(await page.locator('#fee').textContent(), /^Advanced, if you can't open the link in that browser/);
+    assert.match(await page.locator('#fee').textContent(), /^A fee key is any separate Solana key that holds a little SOL/);
     // In Safari, the other way round: a quiet Open in Chrome.
     assert.equal(await open(safari.page, url), 'ready');
     assert.equal(await textOf(safari.page, '#fee-browser'), 'Open in Chrome');

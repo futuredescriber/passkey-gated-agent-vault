@@ -421,7 +421,7 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
   });
   box.replaceChildren(
     ...say(note),
-    ...(note === FEE_LINE.none ? [el('p', { class: 'small' }, "Advanced, if you can't open the link in that browser: another key can pay the network fee instead.")] : []),
+    ...(note === FEE_LINE.none ? [el('p', { class: 'small' }, "A fee key is any separate Solana key that holds a little SOL. It only pays the network fee. The vault's own refund key is refused here.")] : []),
     el('label', { for: 'fee-key' }, 'Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
     ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key here.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),

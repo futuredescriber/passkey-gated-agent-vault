@@ -178,7 +178,15 @@ test('recover with the source wallet\'s own key, from a settings code alone', as
 test('recover dry run simulates with signatures checked and sends nothing', async () => {
   const chain = full();
   const s = await find(chain, { settings });
-  const r = await recoverVault({ rpc: chain.rpc, setup: s, key: refund, feePayer }, { dryRun: true });
+  const asked = [];
+  const rpc = (method, params) => {
+    if (method === 'simulateTransaction' || method === 'getLatestBlockhash') asked.push([method, params.at(-1).commitment]);
+    return chain.rpc(method, params);
+  };
+  const r = await recoverVault({ rpc, setup: s, key: refund, feePayer }, { dryRun: true });
+  // The simulation looks where its blockhash was read: at finalized a real node answers BlockhashNotFound.
+  assert.deepEqual(asked.filter(([m]) => m === 'simulateTransaction'), [['simulateTransaction', 'confirmed'], ['simulateTransaction', 'confirmed']]);
+  assert.ok(asked.filter(([m]) => m === 'getLatestBlockhash').every(([, c]) => c === 'confirmed'));
   assert.equal(sends(chain), 0);
   assert.equal(r.dryRun, true);
   assert.equal(r.destination, SOURCE);

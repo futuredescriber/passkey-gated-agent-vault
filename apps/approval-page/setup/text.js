@@ -308,7 +308,7 @@ export const APPROVE_BUTTON = 'Approve with Face ID';
 
 /** The fee key, in one sentence where the owner must do something. */
 export const FEE_LINE = Object.freeze({
-  none: "This browser doesn't have this vault's key. Open the link in the browser you set the vault up in.",
+  none: "This browser keeps no key to pay the network fee. If the vault was set up in a browser on this device, open the link there; if it was set up from a computer, paste a fee key under Details.",
   low: 'The refund key this phone keeps holds too little SOL to pay the network fee. Paste a fee key under Details.',
   lowLink: 'The refund key this phone keeps holds too little SOL to pay the network fee, so the fee key in the link pays.',
 });

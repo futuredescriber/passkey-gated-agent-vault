@@ -237,7 +237,7 @@ Run on the branch head on Linux (Node 22, Lean 4.36.0, Agave 4.3.0 tools):
 | `packages/vault-client` `npm test` | 27 of 27 |
 | `node --test integrations/hermes/test/*.test.mjs` | 87 tests: 85 pass, 1 skipped, 1 fails when run as root (it relies on a read-only folder; the same on `main`) |
 | Plugin Python tests | 41 of 41 |
-| `apps/approval-page` unit tests, `page.mjs check`, verifier copy check | 119 of 119; both checks pass |
+| `apps/approval-page` unit tests, `page.mjs check`, verifier copy check | 120 of 120; both checks pass |
 | `programs/vault/test` `npm test` (LiteSVM) | 199 of 199 |
 | `formal`: `lake build`, `AxiomsCheck.lean`, placeholder scan | pass |
 
@@ -257,6 +257,15 @@ only, 7 tests) or from a terminal; the plugin's local-validator end-to-end;
 Playwright, so the new approval card has not been seen in a browser; a
 mainnet-pinned page in a browser or with a wallet; `host-local.mjs` as root,
 on macOS or with Tailscale.
+
+After a read-only review of the ways out: `tools/pin.mjs --page-rpc` pins the
+pages' endpoint (without it the exit, withdraw and lockdown links stop unless
+each carries `rpc`); the page's sentence for a browser that keeps no fee key
+now says a separate funded key can be pasted and that the refund key is
+refused; `agent-vault recover --dry-run` simulates at `confirmed`, where its
+blockhash was read (at `finalized` a node answers BlockhashNotFound). None of
+the three was run on a real node or in a browser. `recover` does not send
+`sweep_stray`, and close and recover set no priority fee.
 
 Still open for the agent key after these guards: tokens in its other token
 accounts, any difference between the simulation and what lands, and the fee

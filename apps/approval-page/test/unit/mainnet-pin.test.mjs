@@ -316,3 +316,20 @@ test('link parameters cannot switch the network or the wallet cluster, or word o
     assert.ok(Object.isFrozen(cfg.DEPLOYMENTS));
   }
 });
+
+test('tools/pin.mjs --page-rpc pins the endpoint for both pages, and refuses one that could carry a key', () => {
+  const { app, pin, page } = scratch();
+  const args = (...more) => ['--program-id', PROGRAM, '--genesis', MAINNET, '--allow-mainnet', ...more];
+  const rpcLine = (p) => /^export const PAGE_RPC = (.*);$/m.exec(read(app, p, 'config.js'))[1];
+  for (const bad of ['https://rpc.example/?api-key=abc', 'https://user:pw@rpc.example', 'https://rpc.example/#x', 'http://rpc.example', 'ftp://rpc.example', 'not a url', "https://rpc.example/'x"]) {
+    assert.throws(() => pin(...args('--page-rpc', bad)), /--page-rpc/, bad);
+  }
+  assert.equal(rpcLine('site'), 'null', 'a refused endpoint changes nothing');
+  assert.match(pin(...args()), /pin no endpoint[^]*must carry "rpc"/);
+  assert.match(pin(...args('--page-rpc', 'https://rpc.example')), /use the endpoint https:\/\/rpc\.example/);
+  assert.equal(rpcLine('site'), "'https://rpc.example'");
+  assert.equal(rpcLine('setup'), "'https://rpc.example'", 'the copy step gives the setup page the same endpoint');
+  page('check');
+  pin(...args('--page-rpc', 'http://localhost:8899'));
+  assert.equal(rpcLine('site'), "'http://localhost:8899'", 'a second run replaces the endpoint');
+});

@@ -349,7 +349,11 @@ agent-vault recover --rpc URL --open-signature SIG --program-id ID \
 `--key-file` must be the refund key or the source wallet's key; any other key
 is refused before anything is sent. `--fee-payer-file` is any key with a little
 SOL for fees and rent, because a phone-held refund key usually holds none.
-The dry run simulates what it can (signatures checked) and sends nothing; the
+The dry run simulates what it can (signatures checked) and sends nothing. It
+prints `would FAIL` with the node's reason when a step would be refused; a
+`BlockhashNotFound` there means the node could not test it, not that the close
+would fail. Before the vault is closed only the first two steps can be
+simulated; the sweeps after them are listed. The
 real run asks you to type `close`. Money goes only to the source wallet read
 from the vault, never to an address from an option. If it stops partway, run
 it again: it reads the chain before each step. Mainnet needs `--allow-mainnet`

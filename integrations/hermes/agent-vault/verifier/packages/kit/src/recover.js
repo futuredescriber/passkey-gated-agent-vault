@@ -98,7 +98,9 @@ async function simulate(rpc, { payer, signers, instructions }) {
   const { blockhash } = await getBlockhash(rpc);
   const { bytes } = buildTransaction({ payer, signers, instructions, blockhash });
   const r = await rpc('simulateTransaction', [Buffer.from(bytes).toString('base64'),
-    { encoding: 'base64', sigVerify: true, commitment: 'finalized', replaceRecentBlockhash: false }]);
+    // The blockhash is read at confirmed (getBlockhash), so the simulation must look there too:
+    // at finalized a node does not know it yet and answers BlockhashNotFound.
+    { encoding: 'base64', sigVerify: true, commitment: 'confirmed', replaceRecentBlockhash: false }]);
   const err = r?.value?.err;
   return err == null ? { ok: true, error: null } : { ok: false, error: plain(JSON.stringify(err)) };
 }
