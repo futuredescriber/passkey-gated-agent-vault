@@ -750,4 +750,196 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
       exfalso
       simp [after, moves, applyMoves, net] at dec
 
+
+/-! ## A run segment with no passkey, funding-wallet or recovery signature -/
+
+namespace Claim
+
+/-- **The most a run without the owner can do.** Take a reachable state
+    `s₀` and any run from it in which every accepted event is one the agent
+    key or anyone can submit (`Event.agentOrAnyone`: no passkey-signed event
+    and no `close`). Then, for every `runtimeOK`, signature relation and
+    balances:
+
+    * the committed configuration, funding wallet, enrolled destinations,
+      listed mints, action counter, exit target and the opened, confirmed
+      and locked flags at the end are those of `s₀`;
+    * every `beginSwap` and every `finishSwap` in the segment is of the one
+      proposal that was already approved in `s₀`'s slot, which an earlier
+      passkey signature in the history before the segment approved with
+      exactly these terms. If no approved proposal is waiting in `s₀`, the
+      segment contains no begin and no finish;
+    * the segment contains at most one begin and at most one finish;
+    * if no exit was started before the segment, the only events in it that
+      pay anyone are `stray` sweeps.
+
+    Not claimed: that no payout occurs. `stray` (and, once an exit is set,
+    `sweep` and `sweepSol`) needs no signature in the model and can move
+    vault-held balances; the certified `payout_to_confirmed_wallet` says
+    every beneficiary of those is the funding wallet. Balances are covered
+    by the two debit claims, the second of which needs `OutsideFunded`. -/
+def agent_only_segment : Prop :=
+  ∀ {env : Env} {hist seg : List Event} {s₀ z : State},
+    Reach env hist s₀ → Run (Step env) s₀ seg z →
+    (∀ e ∈ seg, e.agentOrAnyone = true) →
+      (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+        z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+        z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+      (∀ signer p a following to, Event.beginSwap signer p a following to ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p a route n, Event.finishSwap p a route n ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1 ∧
+      (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w)
+
+end Claim
+
+private def Event.swapProposal : Event → Option Proposal
+  | .beginSwap _ p .. => some p
+  | .finishSwap p .. => some p
+  | _ => none
+
+private def segInv (d : Deployment) (s₀ : State) (seg : List Event) (z : State) : Prop :=
+  (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+    z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+    z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+  (∀ e ∈ seg, ∀ p, e.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm) ∧
+  (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries d e ≠ [] → ∃ kind w, e = .stray kind w) ∧
+  ((z.slot = s₀.slot ∧ (seg.filterMap Event.executed).length = 0 ∧
+      ((seg.filterMap Event.begun).length = 0 ∨
+        ((seg.filterMap Event.begun).length = 1 ∧ z.swap ≠ none))) ∨
+   ((∀ p tm, z.slot ≠ .approved p tm) ∧ (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1))
+
+private theorem seg_step (step : Step env s e z) (ok : e.agentOrAnyone = true)
+    (inv : segInv env.deployment s₀ seg s) : segInv env.deployment s₀ (e :: seg) z := by
+  obtain ⟨fixed, swaps, pays, count⟩ := inv
+  have weak : (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1 := by
+    rcases count with ⟨_, fin, beg⟩ | ⟨_, beg, fin⟩
+    · exact ⟨by rcases beg with b | ⟨b, _⟩ <;> omega, by omega⟩
+    · exact ⟨beg, fin⟩
+  have swapsCons : (∀ p, e.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm) →
+      ∀ e' ∈ e :: seg, ∀ p, e'.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm := by
+    intro new e' mem p h
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact new p h
+    · exact swaps e' old p h
+  have paysCons : (s₀.exitTo = none → beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w) →
+      s₀.exitTo = none → ∀ e' ∈ e :: seg, beneficiaries env.deployment e' ≠ [] →
+        ∃ kind w, e' = .stray kind w := by
+    intro new h0 e' mem paid
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact new h0 paid
+    · exact pays h0 e' old paid
+  have exitFixed : s.exitTo = s₀.exitTo := fixed.2.2.2.2.2.2.2.2
+  cases step with | commit now g runtime funds seq =>
+    have quiet : e.begun = none → e.executed = none →
+        (after env.deployment now s e).slot = s.slot →
+        (after env.deployment now s e).swap = s.swap →
+        ((after env.deployment now s e).slot = s₀.slot ∧
+          ((e :: seg).filterMap Event.executed).length = 0 ∧
+          (((e :: seg).filterMap Event.begun).length = 0 ∨
+            (((e :: seg).filterMap Event.begun).length = 1 ∧
+              (after env.deployment now s e).swap ≠ none))) ∨
+        ((∀ p tm, (after env.deployment now s e).slot ≠ .approved p tm) ∧
+          ((e :: seg).filterMap Event.begun).length ≤ 1 ∧
+          ((e :: seg).filterMap Event.executed).length ≤ 1) := by
+      intro hb he hsl hsw
+      simp only [List.filterMap_cons, hb, he, hsl, hsw]
+      exact count
+    cases e <;> first | (cases ok; done) | skip
+    case record signer p =>
+      exact ⟨fixed, swapsCons (fun q h => by cases h),
+        paysCons (fun _ h => by simp [beneficiaries] at h),
+        .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
+          weak.1, weak.2⟩⟩
+    case cancel signer =>
+      exact ⟨fixed, swapsCons (fun q h => by cases h),
+        paysCons (fun _ h => by simp [beneficiaries] at h),
+        .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
+          weak.1, weak.2⟩⟩
+    case beginSwap signer p a following to =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      have closed : s.swap = none := by
+        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
+        · exact sn
+        · cases eq
+        · cases eq
+      rcases count with ⟨sl, fin, beg⟩ | ⟨no, _, _⟩
+      · rcases beg with b0 | ⟨_, sw⟩
+        · refine ⟨fixed, swapsCons (fun q h => ?_),
+            paysCons (fun _ h => by simp [beneficiaries] at h),
+            .inl ⟨sl, fin,
+              .inr ⟨by
+                show (_ :: seg.filterMap Event.begun).length = 1
+                rw [List.length_cons, b0], by simp [after, controlAfter]⟩⟩⟩
+          simp only [Event.swapProposal, Option.some.injEq] at h
+          subst h
+          exact ⟨tm, by rw [← sl]; exact hs⟩
+        · exact absurd closed sw
+      · exact absurd hs (no p tm)
+    case finishSwap p a route n =>
+      obtain ⟨tm, hs⟩ := g.2.2.1
+      rcases count with ⟨sl, fin, beg⟩ | ⟨no, _, _⟩
+      · refine ⟨fixed, swapsCons (fun q h => ?_),
+          paysCons (fun _ h => by simp [beneficiaries] at h),
+          .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
+            weak.1, by
+            show (_ :: seg.filterMap Event.executed).length ≤ 1
+            rw [List.length_cons, fin]; exact Nat.le_refl _⟩⟩
+        simp only [Event.swapProposal, Option.some.injEq] at h
+        subst h
+        exact ⟨tm, by rw [← sl]; exact hs⟩
+      · exact absurd hs (no p tm)
+    case sweep w =>
+      refine ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun h0 _ => ?_),
+        quiet rfl rfl rfl rfl⟩
+      have target : s.exitTo = some w.wallet := g.1
+      rw [exitFixed, h0] at target
+      cases target
+    case sweepSol w a b =>
+      refine ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun h0 _ => ?_),
+        quiet rfl rfl rfl rfl⟩
+      have target : s.exitTo = some w := g
+      rw [exitFixed, h0] at target
+      cases target
+    case stray kind w =>
+      exact ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun _ _ => ⟨kind, w, rfl⟩),
+        quiet rfl rfl rfl rfl⟩
+    case invalid tag => exact g.elim
+    all_goals
+      exact ⟨fixed, swapsCons (fun q h => by cases h),
+        paysCons (fun _ h => by simp [beneficiaries] at h), quiet rfl rfl rfl rfl⟩
+
+theorem agent_only_segment : Claim.agent_only_segment := by
+  intro env hist seg s₀ z r run ok
+  have inv : segInv env.deployment s₀ seg z := by
+    induction run with
+    | nil =>
+      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by simp, by simp,
+        .inl ⟨rfl, rfl, .inl rfl⟩⟩
+    | next prev step ih =>
+      exact seg_step step (ok _ (.head _)) (ih (fun e mem => ok e (.tail _ mem)))
+  obtain ⟨fixed, swaps, pays, count⟩ := inv
+  have approved : ∀ p, (∃ tm, s₀.slot = .approved p tm) →
+      (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist := by
+    intro p ⟨tm, hs⟩
+    obtain ⟨t, mem, sig, _, _⟩ := approval_window r p tm hs
+    exact ⟨⟨tm, hs⟩, t, mem, sig⟩
+  refine ⟨fixed, ?_, ?_, ?_, ?_, pays⟩
+  · intro signer p a following to mem
+    exact approved p (swaps _ mem p rfl)
+  · intro p a route n mem
+    exact approved p (swaps _ mem p rfl)
+  · rcases count with ⟨_, _, beg⟩ | ⟨_, beg, _⟩
+    · rcases beg with b | ⟨b, _⟩ <;> omega
+    · exact beg
+  · rcases count with ⟨_, fin, _⟩ | ⟨_, _, fin⟩
+    · omega
+    · exact fin
+
 end Vault
