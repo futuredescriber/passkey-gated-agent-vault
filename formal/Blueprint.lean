@@ -181,6 +181,21 @@ structure Claims : Prop where
             { Vault.Example.request with amount }
             to t)
             z
+  -- What the agent key can do alone, and two traces that mark the model's limits.
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/AgentBounds.lean.
+  passkey_events_signed : Vault.Claim.passkey_events_signed
+  passkey_events_need_signature : Vault.Claim.passkey_events_need_signature
+  unsigned_step_keeps_routing : Vault.Claim.unsigned_step_keeps_routing
+  agent_key_distinct : Vault.Claim.agent_key_distinct
+  begun_proposals_unique : Vault.Claim.begun_proposals_unique
+  begins_bounded_by_approvals : Vault.Claim.begins_bounded_by_approvals
+  begin_within_window : Vault.Claim.begin_within_window
+  swap_round_trip : Vault.Claim.swap_round_trip
+  treasury_debit_classified : Vault.Claim.treasury_debit_classified
+  custody_lamport_debit_classified : Vault.Claim.custody_lamport_debit_classified
+  agent_only_segment : Vault.Claim.agent_only_segment
+  deposit_source_unchecked : Vault.Claim.deposit_source_unchecked
+  swap_output_from_custody : Vault.Claim.swap_output_from_custody
 
 theorem certified : Claims where
   net_all := @Spec.net_all
@@ -205,5 +220,18 @@ theorem certified : Claims where
   wallet_enrollment_reachable := Vault.wallet_enrollment_reachable
   positive_reachability := @Vault.positive_reachability
   overdraw_rejected := @Vault.overdraw_rejected
+  passkey_events_signed := Vault.passkey_events_signed
+  passkey_events_need_signature := Vault.passkey_events_need_signature
+  unsigned_step_keeps_routing := Vault.unsigned_step_keeps_routing
+  agent_key_distinct := Vault.agent_key_distinct
+  begun_proposals_unique := Vault.begun_proposals_unique
+  begins_bounded_by_approvals := Vault.begins_bounded_by_approvals
+  begin_within_window := Vault.begin_within_window
+  swap_round_trip := Vault.swap_round_trip
+  treasury_debit_classified := Vault.treasury_debit_classified
+  custody_lamport_debit_classified := Vault.custody_lamport_debit_classified
+  agent_only_segment := Vault.agent_only_segment
+  deposit_source_unchecked := Vault.deposit_source_unchecked
+  swap_output_from_custody := Vault.swap_output_from_custody
 
 end Blueprint
