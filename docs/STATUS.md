@@ -212,24 +212,56 @@ everywhere. This branch adds, all off by default:
   (`formal/Vault/AgentBounds.lean`), certified in `Blueprint.certified`.
 - **Program tests:** `mainnet-route-agent-key.test.mjs`, four tests of the
   swap path read as a malicious agent key. The program is unchanged.
+- **Second round, after a read-only audit and a review of the new code:**
+  `agent-vault recover` closes a vault that has no saved kit setup, with the
+  recovery key or the funding wallet's key and an optional separate fee
+  payer (`packages/kit/src/recover.js`); the approval card shows the full
+  token address, units, the worst-case price and a warning when the minimum
+  protects nothing; on mainnet the plugin accepts only `route: "jupiter"`,
+  refuses a proposal whose `min_out` is under a floor against a fresh
+  Jupiter quote (`min_out_floor_bps`, default 9700), and refuses to execute
+  while the agent key holds more than `agent_max_lamports`; every swap is
+  simulated before it is sent and refused if the agent key would lose more
+  than its fee and token-account rent or its input account would be left
+  with a delegate; a swap in flight is recorded so a second call sends
+  nothing new; eight Lean theorems on lock, exit and close
+  (`formal/Vault/Lockdown.lean`, 43 certified in all). These guards stop a
+  mistaken or prompt-injected agent that uses the tools. They do not stop
+  whoever holds the agent key and writes transactions directly.
 
-Run at `d3d9860` on Linux (Node 22, Lean 4.36.0, Agave 4.3.0 tools):
+Run on the branch head on Linux (Node 22, Lean 4.36.0, Agave 4.3.0 tools):
 
 | Check | Result |
 |---|---|
-| `packages/kit` `npm test` | 204 of 204 |
+| `packages/kit` `npm test` | 215 of 215 |
 | `packages/vault-client` `npm test` | 27 of 27 |
-| `node --test integrations/hermes/test/*.test.mjs` | 65 pass, 1 skipped, 1 fails when run as root (it relies on a read-only folder; the same on `main`) |
-| Plugin Python tests | 36 of 36 |
-| `apps/approval-page` unit tests, `page.mjs check`, verifier copy check | 111 of 111; both checks pass |
-| `programs/vault/test` `npm test` (LiteSVM) | 196 of 196 |
+| `node --test integrations/hermes/test/*.test.mjs` | 87 tests: 85 pass, 1 skipped, 1 fails when run as root (it relies on a read-only folder; the same on `main`) |
+| Plugin Python tests | 41 of 41 |
+| `apps/approval-page` unit tests, `page.mjs check`, verifier copy check | 119 of 119; both checks pass |
+| `programs/vault/test` `npm test` (LiteSVM) | 199 of 199 |
 | `formal`: `lake build`, `AxiomsCheck.lean`, placeholder scan | pass |
 
+The kit's v0 builder (`buildV0Transaction`, `getLookupTables`) has executed a
+full swap in LiteSVM with one lookup table and with none, cross-checked
+against `@solana/kit`'s decoder and compiler
+(`programs/vault/test/v0-kit-builder.test.mjs`). The route there is the test
+relay program with one token transfer, not a Jupiter route.
+
 Not run: the mainnet-fork test (`programs/vault/test/fork/fork.mjs`, rewritten
-to use the new kit modules and only syntax-checked); any v0 transaction from
-the new builder on a validator; the real Jupiter API; the plugin's
-local-validator end-to-end; Playwright; a mainnet-pinned page in a browser or
-with a wallet; `host-local.mjs` as root, on macOS or with Tailscale.
+to use the new kit modules and only syntax-checked); the real Jupiter API (the
+`outAmount` field the price floor reads is assumed, not confirmed);
+`simulateTransaction` on a real RPC (the simulation guard has only met the
+tests' simulated network); a real Jupiter route, several lookup tables or
+mainnet limits; `agent-vault recover` against the program (simulated network
+only, 7 tests) or from a terminal; the plugin's local-validator end-to-end;
+Playwright, so the new approval card has not been seen in a browser; a
+mainnet-pinned page in a browser or with a wallet; `host-local.mjs` as root,
+on macOS or with Tailscale.
+
+Still open for the agent key after these guards: tokens in its other token
+accounts, any difference between the simulation and what lands, and the fee
+of a failed swap. A lying RPC can change which accounts a lookup table loads
+for the route; the program still checks the vault's own accounts.
 
 Shown by the new tests and worth knowing before any real money: an approval
 covers exactly the terms the agent wrote. With a minimum of one unit, ten
