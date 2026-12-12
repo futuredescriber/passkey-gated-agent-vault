@@ -31,6 +31,8 @@ except ImportError:  # Windows
 
 PLUGIN_DIR = Path(__file__).resolve().parent
 KEY_NAME = "AGENT_VAULT_AGENT_KEY"
+# Optional. Jupiter's API key for route "jupiter": read as a secret, passed only to the bridge's environment.
+JUPITER_KEY_NAME = "JUPITER_API_KEY"
 BRIDGE = PLUGIN_DIR / "bridge.mjs"
 RELEASE_DIR = PLUGIN_DIR / "release"
 # Sending a transaction waits for it to finalize (about 15 seconds on a
@@ -250,14 +252,45 @@ TOOLS = {
         True,
         _schema(
             "agent_vault_execute_trade",
-            "Carry out the owner-approved proposal in one transaction: begin_swap, the route given, "
+            "Carry out the owner-approved proposal in one transaction: begin_swap, the route, "
             "finish_swap. The program cancels it unless the vault receives at least the approved minimum. "
-            "This plugin has no router: route is the list of instructions from one, each "
-            "{programId, accounts: [{address, signer, writable}], data (base64)}; only the agent key can sign.",
+            "route is one of three forms. (1) A list of instructions from a router, each "
+            "{programId, accounts: [{address, signer, writable}], data (base64)}: sent as a legacy transaction. "
+            "(2) An object {instructions: [...], lookupTables: [table addresses], computeUnitLimit: n}: sent as a "
+            "v0 transaction with those address lookup tables (read from the chain) and that compute-unit limit "
+            "(at most 1400000). (3) The string \"jupiter\": the plugin asks Jupiter's hosted API to build a route "
+            "for exactly the approved mints and amount, refuses it unless Jupiter's guaranteed minimum is at "
+            "least the approved min_out, and sends it as v0. Jupiter is a third party: the owner's approved "
+            "min_out is the only protection against its route. In every form at most 16 instructions, none may "
+            "call the vault program, and only the agent key can sign. The trade is sent once; if it fails or "
+            "expires, nothing is sent again.",
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,
-                "route": {"type": "array", "items": {"type": "object"}},
+                "route": {
+                    "description": "A list of route instructions, an object {instructions, lookupTables, "
+                    "computeUnitLimit}, or the string \"jupiter\".",
+                    "anyOf": [
+                        {"type": "array", "items": {"type": "object"}},
+                        {
+                            "type": "object",
+                            "properties": {
+                                "instructions": {"type": "array", "items": {"type": "object"}},
+                                "lookupTables": {"type": "array", "items": {"type": "string"}, "maxItems": 16},
+                                "computeUnitLimit": {"type": "integer", "minimum": 1, "maximum": 1400000},
+                            },
+                            "required": ["instructions"],
+                        },
+                        {"type": "string", "enum": ["jupiter"]},
+                    ],
+                },
+                "slippage_bps": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000,
+                    "description": "Only with route \"jupiter\": the slippage asked of Jupiter, in basis points "
+                    "(default 50). The approved min_out still decides: a build that guarantees less is refused.",
+                },
             },
             ["settings", "open_signature", "route"],
         ),
@@ -371,6 +404,9 @@ class VaultTools:
             config["state_dir"] = str(self._state_dir() if callable(self._state_dir) else self._state_dir)
         if self._data_dir is not None:
             config["data_dir"] = str(self._data_dir() if callable(self._data_dir) else self._data_dir)
+        # A real boolean, and only when the setting is exactly true: the bridge accepts nothing else.
+        if self._get_config("allow_mainnet") is True:
+            config["allow_mainnet"] = True
         return config
 
     def _data_path(self):
@@ -442,6 +478,10 @@ class VaultTools:
         env = {"PATH": os.environ.get("PATH", "")}
         if needs_key:
             env[KEY_NAME] = self._agent_key()
+        if tool == "execute" and args.get("route") == "jupiter":
+            jupiter_key = self._get_secret(JUPITER_KEY_NAME)
+            if isinstance(jupiter_key, str) and jupiter_key.strip():
+                env[JUPITER_KEY_NAME] = jupiter_key.strip()
         request = {"tool": tool, "args": args, "config": self._config(), "releaseDir": str(self._release_dir)}
         return self._run(request, env)
 

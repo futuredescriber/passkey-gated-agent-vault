@@ -74,6 +74,8 @@ plugin settings in the desktop app):
 | `rpc` | required | An `https://` devnet RPC, or a local validator at `http://127.0.0.1` |
 | `page_rpc` | optional | An RPC URL that may appear in the owner's approval links. Without it, `agent_vault_propose_trade` gives the link's parts but no link |
 | `refund_topup_lamports` | optional, default 2000000 | How much the agent sends to a vault's refund key for approval fees (0.002 SOL): once when `agent_vault_find_vault` matches the vault to an invitation, and as a refill in `agent_vault_propose_trade` |
+| `allow_mainnet` | optional, default false | Only when exactly `true` do the tools pass the kit's mainnet opt-in to every network check; each result on mainnet then carries the kit's warning. Needs a kit copy that has the opt-in; without one the tools refuse the setting |
+| `JUPITER_API_KEY` | secret, optional | Jupiter's API key, used only by `agent_vault_execute_trade` with `route: "jupiter"`. Read through Hermes's secret settings, passed only to the bridge's environment and sent only in Jupiter's `x-api-key` header; never read from a file, logged, or put in an error. Without it Jupiter's keyless, slower limit applies |
 | `ic_url`, `ic_root_key` | optional | Where the page canister is read (default `https://icp-api.io`), and a local replica's root key (local-validator releases only) |
 
 The canister checks need `@noble/curves` 2.4.0: run `npm ci` once in
@@ -225,16 +227,45 @@ key's public address, in its result.
 - **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
   `wait_seconds`): the current proposal: `none`, `pending` (with its
   approve-by time), or `approved` (with its execute-by time).
-- **`agent_vault_execute_trade`** (`settings`, `open_signature`, `route`):
-  carries out the approved proposal in one legacy transaction: `SyncNative`
-  for wrapped-SOL sleeve accounts, `begin_swap`, the route, `finish_swap`.
-  First, if missing, it creates the agent's input token account and the
-  sleeve's output token account (the agent pays their rent). The program
-  cancels the whole transaction unless the vault receives at least the
-  approved minimum. `route` is a list of instructions
-  (`{programId, accounts: [{address, signer, writable}], data}` with base64
-  data); a route may not call the vault program, and only the agent key can
-  sign.
+- **`agent_vault_execute_trade`** (`settings`, `open_signature`, `route`,
+  optional `slippage_bps`): carries out the approved proposal in one
+  transaction: a compute-unit limit when the route sets one, `SyncNative` for
+  wrapped-SOL sleeve accounts, `begin_swap`, the route, `finish_swap`. First,
+  if missing, it creates the agent's input token account and the sleeve's
+  output token account (the agent pays their rent). The program cancels the
+  whole transaction unless the vault receives at least the approved minimum.
+  The trade's transaction is built and signed once; if it fails or expires,
+  nothing new is sent. `route` has three forms; in each, at most 16
+  instructions, none may call the vault program, and only the agent key can
+  sign:
+  - a list of instructions
+    (`{programId, accounts: [{address, signer, writable}], data}` with base64
+    data): a legacy transaction, as before;
+  - an object `{instructions, lookupTables, computeUnitLimit}`: a v0
+    transaction that loads accounts from up to 16 address lookup tables
+    (given as addresses; their contents are read from the chain, and a table
+    that is not an active table of the lookup-table program is refused) with
+    a compute-unit limit of at most 1,400,000;
+  - the string `"jupiter"`: the plugin asks Jupiter's hosted API
+    (`https://api.jup.ag/swap/v2/build`) for a route for exactly the approved
+    mints and amount, with the agent key as taker and the sleeve's output
+    account as destination. The answer is refused unless its amount and
+    mints are the approved ones, its guaranteed minimum after slippage is at
+    least the approved `min_out`, its swap instruction calls Jupiter's
+    aggregator program and names the sleeve's output account, and nothing in
+    it calls the vault program or needs another signer. Only Jupiter's swap
+    instruction (and, if any, instructions that create the agent's own token
+    accounts) is sent, as v0 with Jupiter's lookup tables and a
+    1,400,000-unit limit; no priority fee is set.
+
+  **The router is Jupiter's hosted API, a third party. The owner's approved
+  `min_out` is the only protection against its route:** the checks above read
+  what Jupiter's answer says, not what its instructions do. The agent key
+  signs the route, so the programs it calls can spend the agent key's own SOL
+  and the token accounts of the agent that the route names. The vault itself
+  gives up exactly the approved amount and must receive at least `min_out`,
+  or the whole transaction is undone. This path has unit tests of the exact
+  bytes sent; see the repository's status page for what has run on a chain.
 
 **Carrying out an approved trade.** `agent_vault_propose_trade` writes
 `<data_dir>/watches/<vault>-<seq>.json` (mode 0600) holding the RPC URL, the
@@ -313,10 +344,9 @@ cannot tell).
 
 ## Not built
 
-- **No router.** Nothing here finds a route or a price; `agent_vault_execute_trade`
-  needs the route instructions from elsewhere, and the plugin adds no
-  DEX aggregator. The trade must fit one legacy transaction (1,232 bytes):
-  routes that need address lookup tables are not supported.
+- **No router of its own.** Nothing here finds a route or a price. A route
+  comes from the caller, or from Jupiter's hosted API with `route: "jupiter"`.
+  The trade must fit one transaction (1,232 bytes). No priority fee is set.
 - **The settings never come from the plugin:** for the kit path
   (`agent_vault_prepare_invitation`), the owner's kit builds them; for the
   phone path (`agent_vault_invite`), the owner's phone setup page (`#do=open`)

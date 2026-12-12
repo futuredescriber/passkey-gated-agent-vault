@@ -24,13 +24,18 @@ import { closeTable, invitationSetup, prepareTable } from './verifier/packages/k
 import { setupBytesFromOpening } from './verifier/packages/kit/src/opening-rules.js';
 import { isSignature } from './verifier/packages/kit/src/receipts.js';
 import { canonical, hash, verifyRelease } from './verifier/packages/kit/src/release.js';
+import { fetchJupiterBuild, routeFromJupiterBuild } from './verifier/packages/kit/src/jupiter.js';
 import { checkUrl, createRpc, getAccounts, getRent, plain, requireTestNetwork } from './verifier/packages/kit/src/rpc.js';
+// The kit's mainnet opt-in (MAINNET, MAINNET_WARNING, mainnetAllowed), read by name so that a kit copy without it still loads.
+import * as NETWORKS from './verifier/packages/kit/src/rpc.js';
 import { readSetup } from './verifier/packages/kit/src/setup-rules.js';
-import { buildTransaction, getBlockhash, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
+import { MAX_COMPUTE_UNIT_LIMIT, MAX_LOOKUP_TABLES, buildTransaction, buildV0Transaction, getBlockhash, getLookupTables, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
 import * as V from './verifier/packages/vault-client/src/index.js';
 
 const I = V.instructions;
 const KEY_VARIABLE = 'AGENT_VAULT_AGENT_KEY';
+const JUPITER_KEY_VARIABLE = 'JUPITER_API_KEY';
+const DEFAULT_SLIPPAGE_BPS = 50;
 const MAX_ROUTE_INSTRUCTIONS = 16;
 const MAX_STARTER_MINTS = 8;
 const INVITATION_SECONDS = 86_400;
@@ -85,7 +90,21 @@ export function pinnedRelease(releaseDir) {
 }
 
 /** How a URL becomes an RPC. Unit tests replace it with a simulated network; nothing else does. */
-export const connect = { rpc: (url) => createRpc(url), prepareTable };
+export const connect = { rpc: (url) => createRpc(url), prepareTable, fetch: (...a) => fetch(...a) };
+
+/**
+ * Whether this run may work on mainnet: the plugin's `allow_mainnet` setting,
+ * as the kit's own `mainnetAllowed` judges it. Off unless the setting is
+ * exactly true, and refused outright by a kit copy that has no mainnet opt-in.
+ */
+function mainnetOptIn(config, env) {
+  const flag = config.allow_mainnet === true;
+  if (typeof NETWORKS.mainnetAllowed !== 'function') {
+    if (flag) fail('allow_mainnet is set, but this plugin\'s copy of the kit has no mainnet opt-in');
+    return false;
+  }
+  return NETWORKS.mainnetAllowed({ flag, env }) === true;
+}
 
 function rpcOf(config) {
   if (typeof config.rpc !== 'string' || !config.rpc) fail('The plugin has no RPC URL. Set rpc in the plugin settings (devnet, or a local validator on this computer)');
@@ -107,9 +126,9 @@ function amount(value, name) {
 }
 
 /** A setup from its settings code, on the pinned release's program and network. */
-function setupOf(settings, release) {
+function setupOf(settings, release, allowMainnet = false) {
   let s;
-  try { s = invitationSetup(text(settings, 'settings')); } catch (e) { if (e instanceof ToolError) throw e; fail(`The settings code is not valid: ${plain(e.message)}`); }
+  try { s = invitationSetup(text(settings, 'settings'), { allowMainnet }); } catch (e) { if (e instanceof ToolError) throw e; fail(`The settings code is not valid: ${plain(e.message)}`); }
   const { manifest } = release;
   if (s.programId !== manifest.programId) fail(`The settings name program ${s.programId}, but the pinned release is program ${manifest.programId}`);
   if (s.network !== manifest.network) fail(`The settings are for network ${s.network}, but the pinned release is on ${manifest.network}`);
@@ -130,8 +149,8 @@ function dataDirOf(config) {
 }
 
 /** The kit's release check of the pinned release, with this plugin's page and Internet Computer settings. */
-const releaseReport = (config, { manifest, fingerprint }, url, rpc) =>
-  verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+const releaseReport = (config, { manifest, fingerprint }, url, rpc, allowMainnet = false) =>
+  verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined, allowMainnet });
 
 const pageLink = (origin, route, params) => `${origin}${route}#${new URLSearchParams(params)}`;
 
@@ -154,22 +173,22 @@ function info({ releaseDir, env }) {
  * table (paid by the agent key) and returns the invitation. Any failed check
  * returns its reason and no invitation.
  */
-async function prepare({ args, config, releaseDir, env }) {
+async function prepare({ args, config, releaseDir, env, allowMainnet }) {
   const release = pinnedRelease(releaseDir);
   const { manifest, fingerprint } = release;
   const agent = agentKey(env);
-  const s = setupOf(args.settings, release);
+  const s = setupOf(args.settings, release, allowMainnet);
   if (s.agent !== agent.address) fail(`The settings name agent ${s.agent}, not this agent (${agent.address})`);
   checkOrigin(s, manifest);
   const { url, rpc } = rpcOf(config);
-  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc, allowMainnet);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) {
     return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
   }
   let lookupTable;
   try {
-    lookupTable = await connect.prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir });
+    lookupTable = await connect.prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir, allowMainnet });
   } catch (e) {
     fail(`The lookup table could not be prepared: ${plain(e.message)}`);
   }
@@ -230,7 +249,7 @@ function agentNameOf(value) {
  * these. Public values only, in the plugin's data folder. Any failed check
  * returns its reason and no link.
  */
-async function invite({ args, config, releaseDir, env }) {
+async function invite({ args, config, releaseDir, env, allowMainnet }) {
   const { manifest, fingerprint } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const lamports = lamportsOf(args.amount_sol);
@@ -241,7 +260,7 @@ async function invite({ args, config, releaseDir, env }) {
   if (typeof manifest.origin !== 'string') fail('The pinned manifest has no page origin');
   dataDirOf(config);
   const { url, rpc } = rpcOf(config);
-  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc, allowMainnet);
   if (report.checks.some((c) => c.status !== 'passed')) {
     return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
   }
@@ -267,14 +286,14 @@ async function readBack(s, openSignature, rpc) {
   return checkVault({ rpc, setup: { network: s.network, programId: s.programId, bytes: s.bytes, openSignature: openSignature || undefined } });
 }
 
-async function status({ args, config, releaseDir }) {
+async function status({ args, config, releaseDir, allowMainnet }) {
   const release = pinnedRelease(releaseDir);
   if (args.release !== undefined && args.release !== release.fingerprint) {
     fail(`The invitation names release ${plain(String(args.release))}, but this plugin pins ${release.fingerprint}`);
   }
-  const s = setupOf(args.settings, release);
+  const s = setupOf(args.settings, release, allowMainnet);
   const { url, rpc } = rpcOf(config);
-  requireTestNetwork(s.network, [url]);
+  requireTestNetwork(s.network, [url], { allowMainnet });
   const result = await readBack(s, args.open_signature, rpc);
   return {
     state: result.state,
@@ -291,28 +310,28 @@ async function status({ args, config, releaseDir }) {
   };
 }
 
-async function closeTableTool({ args, config, env }) {
+async function closeTableTool({ args, config, env, allowMainnet }) {
   const agent = agentKey(env);
   const { url, rpc } = rpcOf(config);
   const settings = args.settings ? text(args.settings, 'settings') : undefined;
   const lookupTable = args.lookup_table ? text(args.lookup_table, 'lookup_table') : undefined;
   if (!settings && !lookupTable) fail('Pass settings or lookup_table');
   try {
-    return await closeTable({ settings, lookupTable, agent, rpc, url, stateDir: config.state_dir });
+    return await closeTable({ settings, lookupTable, agent, rpc, url, stateDir: config.state_dir, allowMainnet });
   } catch (e) {
     fail(`The lookup table could not be closed: ${plain(e.message)}`);
   }
 }
 
 /** A confirmed vault for this agent, or an error saying why not. */
-async function confirmedVault({ args, config, releaseDir, env }, beforeReading = () => {}) {
+async function confirmedVault({ args, config, releaseDir, env, allowMainnet }, beforeReading = () => {}) {
   const release = pinnedRelease(releaseDir);
   const agent = agentKey(env);
-  const s = setupOf(args.settings, release);
+  const s = setupOf(args.settings, release, allowMainnet);
   if (s.agent !== agent.address) fail(`The settings name agent ${s.agent}, not this agent (${agent.address})`);
   beforeReading(s, agent);
   const { url, rpc } = rpcOf(config);
-  requireTestNetwork(s.network, [url]);
+  requireTestNetwork(s.network, [url], { allowMainnet });
   const checked = await readBack(s, text(args.open_signature, 'open_signature'), rpc);
   if (checked.state !== 'confirmed') fail(`The vault is not confirmed (${checked.state}): ${checked.reasons.join('; ')}`);
   if (checked.exits.length) fail('The vault is closing, so it cannot trade');
@@ -369,7 +388,7 @@ async function propose(ctx) {
     }
   });
   // The owner's link points at the served page: no proposal is made unless that page passes the release check now.
-  const report = await releaseReport(config, release, url, rpc);
+  const report = await releaseReport(config, release, url, rpc, ctx.allowMainnet);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) fail(`The release check did not pass, so no proposal was made: ${failed.map((c) => `${c.name}: ${c.reason}`).join('; ')}`);
   const refundTopUp = await refill(config, agent, s, rpc);
@@ -451,20 +470,99 @@ function routeInstruction(r, agent, programId) {
   return { programAddress: program, accounts, data: new Uint8Array(data) };
 }
 
+/** The route's instructions, each checked by `routeInstruction`: at least one, at most 16. */
+function routeInstructions(list, agent, programId) {
+  if (!Array.isArray(list) || list.length === 0) {
+    fail('A route is needed: the instructions that turn the input into the output. Pass the route instructions from a router, or "jupiter" to ask Jupiter\'s hosted API for one');
+  }
+  if (list.length > MAX_ROUTE_INSTRUCTIONS) fail(`At most ${MAX_ROUTE_INSTRUCTIONS} route instructions`);
+  return list.map((r) => routeInstruction(r, agent, programId));
+}
+
 /**
- * Carries out the approved proposal in one transaction: SyncNative for
- * wrapped-SOL sleeve accounts, begin_swap, the route given, finish_swap. The
- * plugin has no router: the route instructions come from the caller.
+ * A route in its object form, { instructions, lookupTables, computeUnitLimit }:
+ * the same instruction checks as the list form, at most 16 distinct lookup
+ * tables (addresses only: their contents are read from the chain), and a
+ * compute-unit limit of at most 1,400,000. `v0` says whether it needs a v0
+ * transaction.
+ */
+function routeObject(r, agent, programId) {
+  const unknown = Object.keys(r).filter((k) => !['instructions', 'lookupTables', 'computeUnitLimit'].includes(k));
+  if (unknown.length) fail(`A route object has only instructions, lookupTables and computeUnitLimit (found ${plain(unknown[0])})`);
+  const instructions = routeInstructions(r.instructions, agent, programId);
+  const tables = r.lookupTables ?? [];
+  if (!Array.isArray(tables) || tables.length > MAX_LOOKUP_TABLES) fail(`lookupTables must be a list of at most ${MAX_LOOKUP_TABLES} table addresses`);
+  const lookupTables = tables.map((t) => {
+    const table = text(t, 'A lookup table address');
+    try { if (V.toAddress(V.addressBytes(table)) !== table) throw new Error(); } catch { fail('A lookup table address is not an address'); }
+    return table;
+  });
+  if (new Set(lookupTables).size !== lookupTables.length) fail('A lookup table is listed twice');
+  const computeUnitLimit = r.computeUnitLimit ?? undefined;
+  if (computeUnitLimit !== undefined && (!Number.isSafeInteger(computeUnitLimit) || computeUnitLimit < 1 || computeUnitLimit > MAX_COMPUTE_UNIT_LIMIT)) {
+    fail(`computeUnitLimit must be a whole number from 1 to ${MAX_COMPUTE_UNIT_LIMIT}`);
+  }
+  return { instructions, lookupTables, computeUnitLimit, v0: lookupTables.length > 0 || computeUnitLimit !== undefined };
+}
+
+/** One v0 transaction with the route's lookup tables (read from the chain here) and compute-unit limit. Built and signed once. */
+async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit }) {
+  let tables;
+  try { tables = await getLookupTables(rpc, lookupTables); } catch (e) { fail(`A lookup table could not be used: ${plain(e.message)}`); }
+  const lifetime = await getBlockhash(rpc);
+  let tx;
+  try {
+    tx = buildV0Transaction({ payer: agent, instructions, ...lifetime, lookupTables: tables, computeUnitLimit });
+  } catch (e) {
+    fail(`The trade's transaction could not be built: ${plain(e.message)}`);
+  }
+  const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight });
+  if (result.state !== 'finalized') fail(`Transaction ${tx.signature} ${result.state}${result.error ? `: ${result.error}` : ''}`);
+  return tx.signature;
+}
+
+/**
+ * Asks Jupiter's hosted API for a route for exactly the approved terms, and
+ * checks its answer with the kit's `routeFromJupiterBuild`. The API key (optional)
+ * comes only from the JUPITER_API_KEY environment variable.
+ */
+async function jupiterRoute({ args, env }, { p, agent, programId, executorInputAccount, destinationTokenAccount }) {
+  const slippageBps = args.slippage_bps === undefined ? DEFAULT_SLIPPAGE_BPS : args.slippage_bps;
+  if (!Number.isSafeInteger(slippageBps) || slippageBps < 0 || slippageBps > 10_000) fail('slippage_bps must be a whole number from 0 to 10000');
+  const apiKey = typeof env[JUPITER_KEY_VARIABLE] === 'string' && env[JUPITER_KEY_VARIABLE].trim() ? env[JUPITER_KEY_VARIABLE].trim() : undefined;
+  const terms = { inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, destinationTokenAccount };
+  let route;
+  try {
+    const build = await fetchJupiterBuild({ fetch: connect.fetch, apiKey, ...terms, taker: agent.address, slippageBps });
+    route = routeFromJupiterBuild(build, { ...terms, minOut: p.minOut, executor: agent.address, executorInputAccount, vaultProgramId: programId });
+  } catch (e) {
+    const why = plain(e.message);
+    fail(`No Jupiter route was used, and nothing was sent: ${apiKey ? why.replaceAll(apiKey, '[key]') : why}`);
+  }
+  // The same checks as a route the caller passes.
+  return routeObject(route, agent, programId);
+}
+
+/**
+ * Carries out the approved proposal in one transaction: a compute-unit limit
+ * when the route sets one, SyncNative for wrapped-SOL sleeve accounts,
+ * begin_swap, the route, finish_swap. The route is a list of instructions
+ * (a legacy transaction, as before), an object { instructions, lookupTables,
+ * computeUnitLimit } (a v0 transaction when it names tables or a limit), or
+ * "jupiter": a route asked of Jupiter's hosted API for exactly the approved
+ * terms. The trade's transaction is built and signed once: when it fails or
+ * expires, nothing new is sent.
  */
 async function execute(ctx) {
   const { args } = ctx;
   let route;
+  const jupiter = args.route === 'jupiter';
   const { agent, s, rpc } = await confirmedVault(ctx, (setup, key) => {
-    if (!Array.isArray(args.route) || args.route.length === 0) {
-      fail('A route is needed: the instructions that turn the input into the output. This plugin has no router; pass the route instructions from one');
-    }
-    if (args.route.length > MAX_ROUTE_INSTRUCTIONS) fail(`At most ${MAX_ROUTE_INSTRUCTIONS} route instructions`);
-    route = args.route.map((r) => routeInstruction(r, key, setup.programId));
+    if (jupiter) return;
+    if (typeof args.route === 'string') fail('route must be a list of instructions, a route object, or "jupiter"');
+    route = args.route && typeof args.route === 'object' && !Array.isArray(args.route)
+      ? routeObject(args.route, key, setup.programId)
+      : { instructions: routeInstructions(args.route, key, setup.programId), lookupTables: [], computeUnitLimit: undefined, v0: false };
   });
   const [v, now] = [await readVault(rpc, s), await chainTime(rpc)];
   const p = describeProposal(v, now);
@@ -479,6 +577,8 @@ async function execute(ctx) {
   const common = { programId: s.programId, vault: s.vault, sleeveIndex: 0, inputMint: p.inputMint, outputMint: p.outputMint, inputTokenProgram, outputTokenProgram };
   const { sleeve, input, output } = I.sleeveAccounts(common);
   const executorInputAccount = V.associatedTokenAddress(agent.address, p.inputMint, inputTokenProgram);
+  // Asked before anything is sent, so a refused quote costs nothing.
+  if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   // The agent's input account and the sleeve's output account must exist first; the agent pays their rent.
   const needed = [[agent.address, p.inputMint, inputTokenProgram, executorInputAccount], [sleeve, p.outputMint, outputTokenProgram, output]];
   const { accounts: existing } = await getAccounts(rpc, needed.map(([, , , a]) => a));
@@ -486,10 +586,13 @@ async function execute(ctx) {
     .map(([owner, mint, tokenProgram]) => I.createTokenAccountIdempotent({ payer: agent.address, owner, mint, tokenProgram }));
   const prepared = create.length ? await send(rpc, agent, create) : null;
   const sync = [[p.inputMint, input], [p.outputMint, output]].filter(([m]) => m === V.WSOL_MINT).map(([, a]) => I.syncNative(a));
-  const instructions = [...sync, I.beginSwap({ ...common, executor: agent.address, executorInputAccount }), ...route, I.finishSwap(common)];
-  const signature = await send(rpc, agent, instructions);
+  const instructions = [...sync, I.beginSwap({ ...common, executor: agent.address, executorInputAccount }), ...route.instructions, I.finishSwap(common)];
+  const signature = route.v0 ? await sendV0(rpc, agent, instructions, route) : await send(rpc, agent, instructions);
   const after = describeProposal(await readVault(rpc, s), now);
-  return { signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state };
+  return {
+    signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state,
+    transaction: route.v0 ? 'v0' : 'legacy', ...(jupiter && { router: 'Jupiter\'s hosted API (a third party; the approved min_out is the only protection against its route)' }),
+  };
 }
 
 
@@ -685,13 +788,13 @@ async function newSignatures(rpc, agent, known, since) {
  * `refund_topup_lamports` once; a top-up that did not land is tried again on
  * the next call. `busy` says what to do when another run holds the lock.
  */
-async function findPass({ config, releaseDir, env }, busy) {
+async function findPass({ config, releaseDir, env, allowMainnet }, busy) {
   const { manifest } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const dir = dataDirOf(config);
   const defaults = releaseDefaults(manifest);
   const { url, rpc } = rpcOf(config);
-  requireTestNetwork(manifest.network, [url]);
+  requireTestNetwork(manifest.network, [url], { allowMainnet });
   const lamports = topUpAmount(config, await getRent(rpc, 0));
   return locked(dir, busy, async () => {
     writeJson(path.join(dir, 'finder.json'), { lastRunAt: now() });
@@ -832,11 +935,16 @@ export async function handle(request, env = process.env) {
   if (tool === 'new_key') return newAgentKey();
   if (!Object.hasOwn(TOOLS, tool ?? '')) fail(`Unknown tool ${plain(String(tool))}`);
   if (typeof releaseDir !== 'string') fail('No release directory');
-  const ctx = { args, config, releaseDir, env };
+  // Decided once per run, and passed to every network check.
+  const allowMainnet = mainnetOptIn(config, env);
+  const ctx = { args, config, releaseDir, env, allowMainnet };
   const result = await TOOLS[tool](ctx);
   // After the tool succeeds, so a vault found here is always reported.
   const finder = FINDS_TOO.has(tool) ? await quietFind(ctx) : null;
-  return finder && result && typeof result === 'object' ? { ...result, finder } : result;
+  const out = finder && result && typeof result === 'object' ? { ...result, finder } : result;
+  // Said once per result, whenever this run was allowed onto mainnet and the pinned release is there.
+  const onMainnet = allowMainnet && typeof NETWORKS.MAINNET === 'string' && pinnedRelease(releaseDir).manifest.network === NETWORKS.MAINNET;
+  return onMainnet && out && typeof out === 'object' ? { ...out, warning: NETWORKS.MAINNET_WARNING } : out;
 }
 
 // The fingerprint a manifest file has: checked by pinnedRelease, and used by tests.
