@@ -48,7 +48,7 @@ export function showMainnetWarning() {
   mainnetNote = el('p', { class: 'mainnet-warning', role: 'note' }, MAINNET_WARNING);
   document.body.prepend(mainnetNote);
 }
-export const partNodes = (parts) => parts.map((p) => (typeof p === 'string' || p instanceof Node ? p : el('span', { class: 'label' }, p.label)));
+export const partNodes = (parts) => parts.map((p) => (typeof p === 'string' || p instanceof Node ? p : p.addr ? el('span', { class: 'addr' }, p.addr) : el('span', { class: 'label' }, p.label)));
 export const li = (parts, attrs = {}) => el('li', attrs, ...partNodes(Array.isArray(parts) ? parts : [parts]));
 export const status = (msg) => {
   $('status').replaceChildren(...(typeof msg === 'string' ? [msg] : msg));
@@ -505,6 +505,10 @@ export async function runAction({ rpc, fee }, spec) {
     $('sentence').replaceChildren(...partNodes(short ?? d.sentence));
     $('full').hidden = !short;
     $('full').replaceChildren(...(short ? partNodes(d.sentence) : []));
+    // A trade's terms, on the card: built from the signed proposal (and the page's own list), never from the link.
+    const terms = spec.terms?.(state, d) ?? null;
+    $('terms').hidden = !terms;
+    $('terms').replaceChildren(...(terms ?? []).map((l) => el('p', l.warn ? { class: 'warn' } : {}, ...partNodes(l.parts))));
     $('consequence').hidden = !d.consequence;
     if (d.consequence) $('consequence').replaceChildren(...partNodes(d.consequence));
     $('config').hidden = !d.lines;

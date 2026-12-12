@@ -74,6 +74,21 @@ function priceParts(p) {
   return ['Implied price at the minimum: you receive at least ', r.outPerIn, ' ', ...sym(p.outputMint), ' per ', ...sym(p.inputMint), ...(r.inPerOut ? [', that is, you pay at most ', r.inPerOut, ' ', ...sym(p.inputMint), ' per ', ...sym(p.outputMint)] : []), '. This page has no price feed: compare this with the market price yourself.'];
 }
 
+/**
+ * A swap's terms on the card (text.js `tradeTerms`, signed values only), and
+ * for a sell whose minimum is under half its recorded cost, a warning that
+ * says where that cost came from.
+ */
+function termsLines(s, p) {
+  const r = s.v.sleeves[p.sleeve]?.reserveMint;
+  if (p.kind !== V.PROPOSAL_KIND.swap) return null;
+  const lines = T.tradeTerms(p, r);
+  if (!lines || p.outputMint !== r) return lines;
+  const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
+  if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this sleeve far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
+  return lines;
+}
+
 /** Caps, windows and purchase cost for a swap, from Solana. */
 function swapFacts(s, p) {
   const sl = s.v.sleeves[p.sleeve];
@@ -113,6 +128,7 @@ const SCREENS = {
     return runAction({ rpc, fee }, {
       verb: T.APPROVE_BUTTON,
       line: (s, d) => T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint),
+      terms: (s, d) => termsLines(s, d.proposal),
       load,
       payload: (s) => s.v.proposal.signedBytes,
       describe: (s, payload) => C.describeApprove(payload, { now: s.now }),
