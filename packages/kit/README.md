@@ -330,7 +330,8 @@ Right after opening, save offline:
 - the vault address;
 - the signature of the opening transaction;
 - the settings code (`vault-settings-v2....`);
-- a backup of the refund key, as a key file (a JSON list of 64 bytes).
+- a backup of the refund key, as a key file: the text the setup page shows
+  under Details after opening (base58), or a JSON list of the same 64 bytes.
 
 Either the settings code or the opening signature is enough to find the vault
 (`--program-id` is needed with the signature). `--vault ADDRESS` alone works

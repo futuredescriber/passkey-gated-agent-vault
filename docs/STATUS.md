@@ -233,7 +233,7 @@ Run on the branch head on Linux (Node 22, Lean 4.36.0, Agave 4.3.0 tools):
 
 | Check | Result |
 |---|---|
-| `packages/kit` `npm test` | 215 of 215 |
+| `packages/kit` `npm test` | 216 of 216 |
 | `packages/vault-client` `npm test` | 27 of 27 |
 | `node --test integrations/hermes/test/*.test.mjs` | 87 tests: 85 pass, 1 skipped, 1 fails when run as root (it relies on a read-only folder; the same on `main`) |
 | Plugin Python tests | 41 of 41 |

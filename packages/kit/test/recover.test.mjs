@@ -207,3 +207,15 @@ test('recover can run again after a partial failure, and carries on', async () =
   assert.equal(chain.sent.filter((x) => x === 'closeToSource').length, 1);
   allAtSource(chain);
 });
+
+test('a key file may hold the 64 bytes as base58, the form the setup page shows a phone-kept refund key in', () => {
+  const made = newKey();
+  const bytes = Uint8Array.from(JSON.parse(made.text));
+  const fromList = parseKeyFile(made.text, 'list');
+  const fromBase58 = parseKeyFile(`${V.base58Encode(bytes)}\n`, 'base58');
+  assert.equal(fromBase58.address, fromList.address);
+  assert.throws(() => parseKeyFile(V.base58Encode(bytes.slice(0, 32)), 'short'), /not a valid key file/);
+  assert.throws(() => parseKeyFile('not a key', 'words'), /not a valid key file/);
+  const wrong = Uint8Array.from(bytes); wrong[40] ^= 1;
+  assert.throws(() => parseKeyFile(V.base58Encode(wrong), 'mismatch'), /not a valid key file/);
+});
