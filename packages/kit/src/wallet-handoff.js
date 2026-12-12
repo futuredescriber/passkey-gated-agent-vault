@@ -3,17 +3,18 @@
 // Runs strictly on 127.0.0.1 after `verifyRelease` and `checkOpening` have
 // already verified the exact v0 opening message. Never exposes the kit's RPC
 // URL to the browser, never touches the approval/setup passkey pages, and
-// refuses mainnet/testnet.
+// refuses testnet always, and mainnet unless the caller passes
+// `allowMainnet: true` (the owner's explicit opt-in; see rpc.js).
 
 import crypto from 'node:crypto';
 import http from 'node:http';
 import * as V from './client.js';
 import { isSignature } from './receipts.js';
-import { DEVNET, plain } from './rpc.js';
+import { DEVNET, MAINNET, MAINNET_WARNING, plain } from './rpc.js';
 import { sendBytes } from './transaction.js';
 
 const REFUSED_NETWORKS = [
-  '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', // mainnet
+  MAINNET, // unless the caller opts in
   '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY', // testnet
 ];
 
@@ -402,7 +403,7 @@ const APP_JS = `'use strict';
     $('net-badge').textContent = s.networkLabel;
     $('payout-wallet').textContent = s.settings.payoutWallet;
     $('mode-hint').textContent = s.submitMode === 'wallet-or-kit'
-      ? 'Make sure your wallet is set to Devnet before signing.'
+      ? 'Make sure your wallet is set to ' + (s.chain === 'solana:mainnet' ? 'Mainnet' : 'Devnet') + ' before signing.'
       : 'Local test network: your wallet will sign the transaction and the local kit RPC will submit it.';
 
     if (s.warnings && s.warnings.length) {
@@ -537,6 +538,8 @@ function parseSignedV0Transaction(base64Text, expectedMessage) {
  * Starts an ephemeral 127.0.0.1 HTTP server that hands a verified unsigned v0
  * `wallet_open` message to a desktop Wallet Standard browser extension
  * (Phantom, Solflare, Backpack) and resolves once the transaction is submitted.
+ * Mainnet is refused unless `allowMainnet` is exactly true; the page then
+ * shows `MAINNET_WARNING` first among its warnings. Testnet is always refused.
  */
 export async function signOpeningInBrowser({
   unsignedMessage,
@@ -547,6 +550,7 @@ export async function signOpeningInBrowser({
   port = 0,
   timeoutMs,
   onListening,
+  allowMainnet = false,
 }) {
   if (typeof unsignedMessage !== 'string' || !unsignedMessage) {
     throw new Error('Expected a verified base64 unsignedMessage');
@@ -557,14 +561,16 @@ export async function signOpeningInBrowser({
   }
   V.addressBytes(settings?.payoutWallet);
   V.addressBytes(network);
-  if (REFUSED_NETWORKS.includes(network)) {
+  const isMainnet = network === MAINNET && allowMainnet === true;
+  if (!isMainnet && REFUSED_NETWORKS.includes(network)) {
     throw new Error('Wallet handoff works only on devnet and local test networks, never on mainnet or testnet');
   }
 
   const isDevnet = network === DEVNET;
-  const chain = isDevnet ? 'solana:devnet' : 'solana:localnet';
-  const submitMode = isDevnet ? 'wallet-or-kit' : 'kit';
-  const networkLabel = isDevnet ? 'Solana Devnet' : 'Local test validator';
+  const chain = isMainnet ? 'solana:mainnet' : isDevnet ? 'solana:devnet' : 'solana:localnet';
+  const submitMode = isMainnet || isDevnet ? 'wallet-or-kit' : 'kit';
+  const networkLabel = isMainnet ? 'Solana Mainnet' : isDevnet ? 'Solana Devnet' : 'Local test validator';
+  if (isMainnet) warnings = [MAINNET_WARNING, ...warnings];
   const token = crypto.randomBytes(32).toString('hex');
 
   const computedTimeout = timeoutMs ?? (

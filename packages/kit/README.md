@@ -11,7 +11,9 @@ signatures of Internet Computer certificates; only the canister checks of
 `verify-release` and `check-opening` load it.
 
 Pre-release and not audited. It works only on devnet and local networks, and
-refuses mainnet and testnet. Use test money only.
+refuses mainnet and testnet. Use test money only. Mainnet can be turned on
+only by an explicit opt-in that is off by default
+([Mainnet opt-in](#mainnet-opt-in-off-by-default)); testnet is always refused.
 
 ## Use
 
@@ -51,6 +53,31 @@ which must be private (`0700`). Its `config.json` (`0600`) can hold
 `programId`, `network` (`devnet` or a genesis hash), and `rpc`. Supply
 required settings in `config.json` or on the command line. Nothing falls back
 to a test key.
+
+## Mainnet opt-in (off by default)
+
+**This is an unaudited prototype, and mainnet means real funds.** Nothing has
+been deployed or run on mainnet. Every command that uses an RPC refuses
+mainnet (by genesis hash) unless you turn it on yourself, in one of two ways:
+
+- `--allow-mainnet` on that command, or
+- `AGENT_VAULT_ALLOW_MAINNET=1` in the environment (only exactly `1` counts).
+
+Nothing else turns it on: not `config.json`, a setup or invitation file, a
+release manifest, a link, or what an RPC answers. When it is on and the
+network is mainnet, the command prints one warning on standard error, and
+`sign-opening`'s local page shows it too. Turning it on changes nothing on
+devnet or a local network, and testnet stays refused. A mainnet RPC URL must
+still be `https://` (plain `http://` only on this computer). The program id
+comes from your pinned release or `--program-id`; none is built in. The other
+texts and defaults were written for test networks ("test SOL", the `devnet`
+folder name, the placeholder caps), so read them with that in mind.
+
+In code, `requireTestNetwork(network, urls, { allowMainnet })` in `src/rpc.js`
+is the check, `mainnetAllowed({ flag, env })` reads the two ways above, and
+`verifyRelease`, `prepareTable`, `closeTable` and `signOpeningInBrowser` take
+`allowMainnet` (default `false`) and pass it on. None of them reads the
+environment.
 
 ## Commands
 
@@ -159,7 +186,8 @@ to a test key.
   uses `solana:signAndSendTransaction` (falling back to `solana:signTransaction`
   + kit RPC broadcast); on a local test validator it uses
   `solana:signTransaction` and broadcasts through the kit RPC. The kit's RPC URL
-  is never sent to the browser, and mainnet/testnet are refused. Mobile wallet
+  is never sent to the browser. Testnet is refused, and mainnet too unless you
+  opt in (above); then it uses `solana:mainnet` like devnet. Mobile wallet
   handoff (Android MWA and iOS Safari Universal Links) is not built yet.
 - **`status [--setup FILE] --rpc URL [--open-signature SIG]`** checks the
   vault on-chain (`checkVault`, below). Before opening it reports `waiting`.
@@ -335,7 +363,9 @@ replica in `test/fixtures`; `node test/record-ic-fixtures.mjs local|mainnet`
 records them again), lookup table preparation/closing,
 `check-opening` preflight, tag-29 receipt verification (including Lighthouse
 and Memo v2 siblings), `close`, `sweep-in`, `sweep-stray`, and CLI terminal
-flows against simulated RPCs, and the phone opening: the v1 transaction
+flows against simulated RPCs, the mainnet opt-in at each entry point
+(`test/mainnet-opt-in.test.mjs`, against fake RPCs that only say they are
+mainnet), and the phone opening: the v1 transaction
 format (SIMD-0385, `v1.js`) and the opening built and checked as one
 (`opening-rules.js`). `programs/vault/test/kit.test.mjs` checks kit
 rules against the real program in LiteSVM.
@@ -360,5 +390,6 @@ Safari passkeys, and the public devnet RPC were exercised in throwaway devnet
 runs; see [STATUS.md](../../docs/STATUS.md)). The canister checks have not run
 against a canister on the IC mainnet (none exists); only a mainnet `read_state`
 certificate for another canister is checked, and the certified update call
-(`list_permitted`) has run only against a local replica. Nobody independent has
-audited this code.
+(`list_permitted`) has run only against a local replica. Nothing has run on
+Solana mainnet, with or without the opt-in. Nobody independent has audited
+this code.
