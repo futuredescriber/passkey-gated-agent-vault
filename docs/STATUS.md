@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-09. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-14. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -187,6 +187,28 @@ and spending money each require the project owner's approval.
 ---
 
 # Recorded test runs (chronological log)
+
+## Extraction for the SBF target description (`sbf-target-extraction`)
+
+2026-12-14, pinned `linux/amd64` container, at `4201f73`. Charon had compiled
+`vault-core` for the host only. `formal-extracted/extract-target.sh` (opt-in)
+repeats the extraction for platform-tools v1.57's `sbpfv3-solana-solana`
+target description, adapted where the pinned nightly cannot load it: a proxy
+for the SBF compiler, not the compiler itself
+([Target check](../formal-extracted/README.md#target-check)). No Rust rule,
+generated Lean or proof changed.
+
+| Check | Command | Result |
+|---|---|---|
+| Extraction for the SBF description | the command in [Target check](../formal-extracted/README.md#target-check) | **Generated files match**: `Types.lean` and `Funs.lean` byte-identical to the committed files |
+| Raw LLBC, x86-64 Linux host vs SBF description | one-off comparison of the two JSON files, before the commit | **35** differing values: 9 in the recorded target description (among them `i128`/`u128` alignment 16 vs 8), 26 target names on type layouts; nothing else |
+| Planted target dependence (two Solana-only early returns, tried separately) | `extract.sh --check`, then `extract-target.sh`, before the commit | Both missed by the host check and **caught** by the target check |
+| Proofs on the target's output | `formal-extracted/check.sh` with that output as `VaultCore/`, before the commit | **Passed**: 23 claims, 796 theorems |
+| Default extraction check and proofs | `scripts/check-extracted.sh` | **Passed** |
+
+Not run: Charon with platform-tools' own `rustc` (not possible with the pinned
+Charon), the script on a macOS host or in CI, and the program, client, kit,
+page and plugin suites (nothing they use changed).
 
 ## Pre-publish audit cleanup (`main`)
 
