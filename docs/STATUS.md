@@ -190,8 +190,8 @@ and spending money each require the project owner's approval.
 
 ## Mainnet opt-in, v0 and Jupiter route, local page hosting (`feat/mainnet-small-size`)
 
-**Unaudited prototype. Nothing here has run on mainnet, on a mainnet fork, on
-macOS or with Tailscale.** `main` is unchanged and still refuses mainnet
+**Unaudited prototype. Nothing here has run on mainnet, on a mainnet fork or
+with Tailscale; on macOS only the checks at the end of this section.** `main` is unchanged and still refuses mainnet
 everywhere. This branch adds, all off by default:
 
 - **Kit:** mainnet only with `--allow-mainnet` or `AGENT_VAULT_ALLOW_MAINNET=1`
@@ -277,6 +277,19 @@ covers exactly the terms the agent wrote. With a minimum of one unit, ten
 approvals inside one hour take 2.5 SOL at the program's largest wrapped-SOL
 caps (the 24-hour buy cap plus the same again in purchase cost through
 sells). Nothing moves without an approval.
+
+At `2d163eb` the approval page says "this vault" and "Treasury" where it said
+"sleeve" (wording only). Run on it, on macOS 15 (Node 26), with test funds on
+a local validator only:
+
+| Check | Result |
+|---|---|
+| `apps/approval-page/test/e2e/run.sh` (Playwright, headless Chromium, local validator) | 75 of 75; this is the first browser run of the new approval card |
+| `apps/approval-page` unit tests, `page.mjs check` | 120 of 120; pass |
+| `packages/kit` `npm test` (on `cbcf590`; the kit is unchanged since) | 216 of 216 |
+
+The rest of "Not run" above still stands: no mainnet, no fork, no Tailscale,
+no real phone or wallet, and `host-local.mjs` not run as root.
 
 ## Pre-publish audit cleanup (`main`)
 
