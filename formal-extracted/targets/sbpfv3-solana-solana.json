@@ -1,0 +1,33 @@
+{
+  "arch": "bpf",
+  "c-enum-min-bits": 32,
+  "cpu": "v3",
+  "crt-objects-fallback": "false",
+  "data-layout": "e-m:e-p:64:64-i64:64-n32:64-S128",
+  "default-visibility": "hidden",
+  "dll-prefix": "",
+  "dynamic-linking": true,
+  "eh-frame-header": false,
+  "emit-debug-gdb-scripts": false,
+  "linker-flavor": "bpf",
+  "llvm-target": "bpfel",
+  "main-needs-argc-argv": false,
+  "max-atomic-width": 64,
+  "metadata": {
+    "description": "Solana BPF target",
+    "host_tools": null,
+    "std": null,
+    "tier": 2
+  },
+  "only-cdylib": true,
+  "os": "solana",
+  "panic-strategy": "abort",
+  "position-independent-executables": true,
+  "singlethread": true,
+  "target-c-int-width": 64,
+  "target-family": [
+    "solana"
+  ],
+  "target-pointer-width": 64,
+  "vendor": "solana"
+}

@@ -8,6 +8,8 @@
 #
 # Needs `charon` and `aeneas` built at the commits below (set CHARON and AENEAS
 # to their paths if they are not on PATH), and the Rust nightly Charon pins.
+# Compiles for the host; extract-target.sh sets EXTRACT_TARGET (with --check
+# only) to compile for the SBF target description instead.
 
 set -euo pipefail
 
@@ -100,6 +102,8 @@ case "${1:-}" in
   "") ;;
   *) die "unknown option: $1" ;;
 esac
+target="${EXTRACT_TARGET:-}"
+[ -z "$target" ] || [ "$check" = 1 ] || die "EXTRACT_TARGET needs --check"
 
 "$CHARON" version | grep -q "$CHARON_COMMIT" \
   || die "charon is not at $CHARON_COMMIT (got: $("$CHARON" version))"
@@ -111,10 +115,17 @@ trap 'rm -rf "$tmp"' EXIT
 
 start_args=()
 for item in "${START_FROM[@]}"; do start_args+=(--start-from "$item"); done
+cargo_args=()
+[ -z "$target" ] || cargo_args=(-- --target "$target")
 
 (cd "$crate" && "$CHARON" cargo --preset=aeneas "${start_args[@]}" \
-  --dest-file "$tmp/vault_core.llbc" >"$tmp/charon.log" 2>&1) \
+  --dest-file "$tmp/vault_core.llbc" ${cargo_args[@]+"${cargo_args[@]}"} \
+  >"$tmp/charon.log" 2>&1) \
   || { cat "$tmp/charon.log" >&2; die "charon failed"; }
+# The LLBC records the target it was compiled for.
+[ -z "$target" ] \
+  || grep -q "\"target_information\":\[{\"key\":\"$target\"" "$tmp/vault_core.llbc" \
+  || die "the LLBC was not compiled for $target"
 
 mkdir -p "$tmp/out"
 "$AENEAS" -backend lean -split-files -abort-on-error -dest "$tmp/out" \
@@ -134,7 +145,7 @@ extra=$(cd "$tmp/out" && ls -A | grep -vxE 'Types\.lean|Funs\.lean' || true)
 if [ "$check" = 1 ]; then
   diff -u "$here/VaultCore/Types.lean" "$tmp/out/Types.lean"
   diff -u "$here/VaultCore/Funs.lean" "$tmp/out/Funs.lean"
-  echo "Generated files match."
+  echo "Generated files match${target:+ for $target}."
 else
   mkdir -p "$here/VaultCore"
   cp "$tmp/out/Types.lean" "$tmp/out/Funs.lean" "$here/VaultCore/"
