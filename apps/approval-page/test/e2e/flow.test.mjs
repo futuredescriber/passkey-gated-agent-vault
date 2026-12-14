@@ -92,14 +92,14 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   assert.equal(await page.locator('#banner').isHidden(), true);
   // Everything else is under Details.
   await openDetails(page);
-  assert.equal(await textOf(page, '#full'), `Treasury (sleeve 0): sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600, env.now())}.`);
+  assert.equal(await textOf(page, '#full'), `Treasury: sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600, env.now())}.`);
   assert.match(await textOf(page, '#full'), /UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d your time\)\.$/);
   assert.deepEqual(await page.locator('#full .label').allInnerTexts(), ['SOL']);
   assert.equal(await page.locator('#step2').isHidden(), true);
   assert.equal(await textOf(page, '#price'), 'Implied price at the minimum: you receive at least 5,648 unlisted token per SOL, that is, you pay at most 0.000177054 SOL per unlisted token. This page has no price feed: compare this with the market price yourself.');
   const f = await facts(page);
   assert.equal(f[0], `WARNING (read from Solana): the vault program is not locked; key ${deployer()} can still change it.`);
-  assert.ok(f.includes("This is a buy. It spends 0.025 SOL of the sleeve's per-trade cap of 0.10 SOL. Bought in the last 24 hours: 0.00 SOL of 0.50 SOL."), f.join('\n'));
+  assert.ok(f.includes("This is a buy. It spends 0.025 SOL of this vault's per-trade cap of 0.10 SOL. Bought in the last 24 hours: 0.00 SOL of 0.50 SOL."), f.join('\n'));
   assert.ok(!f.some((x) => /settings|pending|recovery/i.test(x)), f.join('\n'));
   assert.match(await textOf(page, '#fee'), new RegExp(`Fee payer \\(from the link\\): ${fee.address}, holding [0-9.]+ SOL \\(read from Solana\\)\\. It pays the network fee only; it cannot approve or move anything\\.`));
   await shot(page, 'swap');
@@ -120,7 +120,7 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   ].sort());
   assert.equal(await s0.locator('[data-k="position"]').innerText(), `Bought and still held: 150.00 unlisted token (${token}), which cost 0.025 SOL`);
   assert.equal(await s0.locator('[data-k="sell-window"]').innerText(), 'Sold in the last 24 hours, counted at purchase cost: 0.00 SOL of 0.50 SOL');
-  assert.match(await textOf(page, '#ov-keys'), /Bought across all sleeves in the last 24 hours: 0\.025 SOL/);
+  assert.match(await textOf(page, '#ov-keys'), /Bought by this vault in the last 24 hours: 0\.025 SOL/);
   assert.match(await textOf(page, '#ov-proposal'), /No pending proposal\./);
   await shot(page, 'overview');
   const hosts = new Set(A.requests.slice(before).map(hostOf));
@@ -133,9 +133,9 @@ test('sell: the minimum against the recorded purchase cost, and the sell window'
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58 })), 'ready');
   assert.equal(await textOf(page, '#sentence'), `Sell token ${T.shortAddress(token)} with 150.00? You get at least 0.02 SOL.`);
   await openDetails(page);
-  assert.match(await textOf(page, '#full'), /^Treasury \(sleeve 0\): sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
+  assert.match(await textOf(page, '#full'), /^Treasury: sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
   const f = await facts(page);
-  assert.ok(f.includes('This is a sell. These 150.00 of an unlisted token cost this sleeve 0.025 SOL on average. The minimum, 0.02 SOL, is 80% of that.'), f.join('\n'));
+  assert.ok(f.includes('This is a sell. These 150.00 of an unlisted token cost this vault 0.025 SOL on average. The minimum, 0.02 SOL, is 80% of that.'), f.join('\n'));
   assert.ok(f.includes('Sells count at what the units cost: this one counts 0.025 SOL. Sold in the last 24 hours, counted that way: 0.00 SOL of 0.50 SOL.'), f.join('\n'));
   await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: main.proposer.address, vault: main.vault })], [main.proposer]);
 });
@@ -161,7 +161,7 @@ test('withdraw: its own banner and consequence, the decimals signed, a typed sec
   const to = second.creator.address;
   assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: RPC, vault: second.vault, mint: WSOL, amount: 5_000_000, to, fee: fee.b58 })), 'ready');
   assert.equal(await textOf(page, '#banner'), '⚠ WITHDRAW: NOT A TRADE');
-  assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 0.005 SOL (5,000,000 base units at 9 decimals) from the treasury (sleeve 0) to wallet ${to}. Token: ${WSOL}.`);
+  assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 0.005 SOL (5,000,000 base units at 9 decimals) from the treasury to wallet ${to}. Token: ${WSOL}.`);
   assert.equal(await textOf(page, '#consequence'), `This sends funds out of the vault at once, to wallet ${to}. Check that this wallet is yours.`);
   assert.match(await textOf(page, '#warnings'), /If that is not your funding wallet, stop: take nothing out and send nothing more/);
   assert.match(await textOf(page, '#step2'), /This is not a trade approval\. To continue, type WITHDRAW below\./);

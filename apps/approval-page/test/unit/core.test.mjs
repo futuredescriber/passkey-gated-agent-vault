@@ -161,7 +161,7 @@ test('swap: the exact sentence, from the signed bytes only', () => {
 
 test('swap: unlisted tokens by address; decimals that disagree with the list are used as signed, with a warning', () => {
   const d = C.describeApprove(proposalBytes({ sleeve: 0, toSleeve: 0, inMint: OTHER, inDec: 3, amount: 1_000_500n, outMint: USDC, outDec: 6, minOut: 3_000_000n }), { now: T0 });
-  assert.match(T.text(d.sentence), /^Treasury \(sleeve 0\): sell exactly 1,000.50 of an unlisted token for at least 3.00 USDC\./);
+  assert.match(T.text(d.sentence), /^Treasury: sell exactly 1,000.50 of an unlisted token for at least 3.00 USDC\./);
   const w = C.describeApprove(proposalBytes({ inDec: 9 }), { now: T0 });
   assert.match(T.text(w.sentence), /sell exactly 0\.025 USDC/);
   assert.equal(w.warnings.length, 1);
@@ -176,7 +176,7 @@ test('a move between sleeves is not a proposal this page describes', () => {
 test('sell compared with the recorded purchase cost; rolling windows as the program counts them', () => {
   const p = C.decodeProposal(proposalBytes({ inMint: SOL, inDec: 9, outMint: USDC, outDec: 6, amount: 150_000_000n, minOut: 20_000_000n }));
   const pos = { mint: SOL, held: 150_000_000n, cost: 25_000_000n };
-  assert.equal(T.text(C.costComparison(p, pos)), 'These 0.15 SOL cost this sleeve 25.00 USDC on average. The minimum, 20.00 USDC, is 80% of that.');
+  assert.equal(T.text(C.costComparison(p, pos)), 'These 0.15 SOL cost this vault 25.00 USDC on average. The minimum, 20.00 USDC, is 80% of that.');
   const hour = Math.floor(T0 / 3600);
   const spent = new Array(25).fill(0n);
   spent[hour % 25] = 5n;
@@ -193,12 +193,12 @@ test('sell compared with the recorded purchase cost; rolling windows as the prog
 
 test('withdraw: the decimals are signed; base units shown too; dangerous with a typed word', () => {
   const d = C.describeWithdraw(V.payloads.withdraw({ mint: USDC, amount: 2_500_000_000n, decimals: 6, destination: WALLET }));
-  assert.equal(T.text(d.sentence), `Withdraw exactly 2,500.00 USDC (2,500,000,000 base units at 6 decimals) from the treasury (sleeve 0) to wallet ${WALLET}. Token: ${USDC}.`);
+  assert.equal(T.text(d.sentence), `Withdraw exactly 2,500.00 USDC (2,500,000,000 base units at 6 decimals) from the treasury to wallet ${WALLET}. Token: ${USDC}.`);
   assert.deepEqual(labels(d.sentence), ['USDC']);
   assert.equal(d.banner, 'WITHDRAW: NOT A TRADE');
   assert.equal(d.confirmWord, 'WITHDRAW');
   const u = C.describeWithdraw(V.payloads.withdraw({ mint: OTHER, amount: 5_000_000n, decimals: 2, destination: WALLET }));
-  assert.equal(T.text(u.sentence), `Withdraw exactly 50,000.00 of an unlisted token (5,000,000 base units at 2 decimals) from the treasury (sleeve 0) to wallet ${WALLET}. Token: ${OTHER}.`);
+  assert.equal(T.text(u.sentence), `Withdraw exactly 50,000.00 of an unlisted token (5,000,000 base units at 2 decimals) from the treasury to wallet ${WALLET}. Token: ${OTHER}.`);
   assert.deepEqual(labels(u.sentence), [], 'nothing unsigned in a withdrawal sentence any more');
 });
 

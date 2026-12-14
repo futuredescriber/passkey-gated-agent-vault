@@ -207,7 +207,7 @@ export function duration(secs) {
 
 // ---------------------------------------------------------------- names
 
-export const sleeveName = (i) => (i === 0 ? 'Treasury (sleeve 0)' : `Sleeve ${i}`);
+export const sleeveName = (i) => (i === 0 ? 'Treasury' : `Sleeve ${i}`);
 
 /** "25.00 USDC" with USDC a label, for an amount whose decimals are known. */
 export function amountParts(units, decimals, mint) {

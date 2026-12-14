@@ -77,7 +77,7 @@ export function costComparison(p, position) {
   const cost = (position.cost * p.amount) / position.held;
   const pct = cost === 0n ? null : (p.minOut * 100n) / cost;
   const parts = [
-    'These ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), ' cost this sleeve ',
+    'These ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), ' cost this vault ',
     ...amountParts(cost, p.outputDecimals, p.outputMint), ' on average. The minimum, ',
     ...amountParts(p.minOut, p.outputDecimals, p.outputMint), `, is ${pct}% of that.`,
   ];
@@ -112,7 +112,7 @@ export function describeWithdraw(payload) {
   const to = V.toAddress(payload.subarray(41, 73));
   return action(
     M.withdraw, 'WITHDRAW: NOT A TRADE', 'WITHDRAW',
-    ['Withdraw exactly ', ...amountParts(amount, decimals, mint), ` (${formatAmount(amount, 0)} base units at ${decimals} decimals) from the treasury (sleeve 0) to wallet ${to}. Token: ${mint}.`],
+    ['Withdraw exactly ', ...amountParts(amount, decimals, mint), ` (${formatAmount(amount, 0)} base units at ${decimals} decimals) from the treasury to wallet ${to}. Token: ${mint}.`],
     [`This sends funds out of the vault at once, to wallet ${to}. Check that this wallet is yours.`],
   );
 }

@@ -85,7 +85,7 @@ function termsLines(s, p) {
   const lines = T.tradeTerms(p, r);
   if (!lines || p.outputMint !== r) return lines;
   const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
-  if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this sleeve far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
+  if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this vault far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
   return lines;
 }
 
@@ -96,10 +96,10 @@ function swapFacts(s, p) {
   const r = sl.reserveMint;
   if (p.inputMint === r) {
     const used = C.windowUsed({ hour: sl.windowHour, spent: sl.window }, s.now);
-    return [['This is a buy. It spends ', ...reserveAmt(p.amount, r), " of the sleeve's per-trade cap of ", ...reserveAmt(sl.perTradeCap, r), '. Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), '.']];
+    return [['This is a buy. It spends ', ...reserveAmt(p.amount, r), " of this vault's per-trade cap of ", ...reserveAmt(sl.perTradeCap, r), '. Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), '.']];
   }
   const pos = sl.positions.find((x) => x.mint === p.inputMint);
-  if (!pos) return [['This is a sell of a token this sleeve has no recorded purchase of; the program will refuse it.']];
+  if (!pos) return [['This is a sell of a token this vault has no recorded purchase of; the program will refuse it.']];
   const counted = (pos.cost * p.amount + pos.held - 1n) / pos.held;
   const sold = C.windowUsed(sl.sellWindow, s.now);
   return [
@@ -321,7 +321,7 @@ const SCREENS = {
         [`The spending caps and payout wallet are fixed. Approved proposals must be carried out within ${T.duration(v.executionWindow)}.`],
         ...v.passkeys.map((k, i) => [`Passkey ${i + 1}: ${V.hexEncode(k.pubkey)} on page address ${T.originText(k.origin)}`]),
         ...v.destinations.map((d) => [`Source wallet: ${d}. ${T.SOURCE_LIMITS}`]),
-        ...v.reserveWindows.map((w) => ['Bought across all sleeves in the last 24 hours: ', ...reserveAmt(C.windowUsed(w, now), w.mint)]),
+        ...v.reserveWindows.map((w) => ['Bought by this vault in the last 24 hours: ', ...reserveAmt(C.windowUsed(w, now), w.mint)]),
         [`Passkey actions so far: ${T.groupDigits(String(v.actionCounter))}`],
       ], { id: 'ov-keys' }),
     );
