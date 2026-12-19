@@ -9,10 +9,14 @@
 //   FORK_MAINNET_RPC=URL                 the mainnet RPC accounts are cloned from (read only)
 //   JUPITER_API_KEY=KEY                  optional; without it Jupiter's keyless limit applies
 //
-// The vault swap goes through the kit's own modules, the ones the Hermes
-// plugin uses: fetchJupiterBuild and routeFromJupiterBuild (packages/kit/src/
-// jupiter.js), getLookupTables and buildV0Transaction (packages/kit/src/
-// transaction.js). Only what routeFromJupiterBuild accepts is sent.
+// The vault swap goes through the kit's own modules: fetchJupiterBuild and
+// routeFromJupiterBuild (packages/kit/src/jupiter.js), then
+// buildV1Transaction (packages/kit/src/transaction.js), which sends it as one
+// v1 transaction (SIMD-0385: no lookup tables, at most 64 addresses, up to
+// 4,096 bytes). Each route is asked for with Jupiter's maxAccounts set by
+// v1RouteAccountBudget, so the whole swap fits 64 addresses. Only what
+// routeFromJupiterBuild accepts is sent. The validator must take v1
+// transactions (Agave 4.5 or later; 4.4.2's RPC refuses them).
 //
 // Each case fetches a fresh route and clones its accounts immediately before
 // it runs (Jupiter's keyless API allows about one request every two
@@ -51,7 +55,7 @@ const { walletProof } = await import('../wallet-opening.mjs');
 const { RpcEnv, keyFile, rpcCall } = await import('../rpc-env.mjs');
 const { fetchJupiterBuild, routeFromJupiterBuild } = await import('../../../../packages/kit/src/jupiter.js');
 const { parseKeyFile } = await import('../../../../packages/kit/src/keys.js');
-const { buildV0Transaction, getLookupTables } = await import('../../../../packages/kit/src/transaction.js');
+const { buildV1Transaction, v1RouteAccountBudget } = await import('../../../../packages/kit/src/transaction.js');
 const { V, PROGRAM_ID, act, propose, swapIxs } = H;
 
 const MINT = {
@@ -71,7 +75,7 @@ const KEEPER_AMMS = 'BisonFi,Scorch,HumidiFi,SolFi,SolFi V2,TesseraV,GoonFi V2,Z
  * inside the program's hard ceilings (0.25 SOL per trade).
  */
 export const CASES = {
-  'classic-buy-sell': { sleeve: 0, reserve: MINT.SOL, token: MINT.JUP, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS }, sellParams: { excludeDexes: KEEPER_AMMS, maxAccounts: '30' } },
+  'classic-buy-sell': { sleeve: 0, reserve: MINT.SOL, token: MINT.JUP, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
   'token2022-buy-sell': { sleeve: 0, reserve: MINT.SOL, token: MINT.MOONBOY, tokenProgram: T22, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
   'multi-hop': { sleeve: 0, reserve: MINT.SOL, token: MINT.WIF, amount: 100_000_000n, sell: false, params: { excludeDexes: `${KEEPER_AMMS},Whirlpool,Raydium CLMM,Raydium` }, wantHops: 2 },
   'refused-extension': { sleeve: 0, reserve: MINT.SOL, token: MINT.PYUSD, tokenProgram: T22, amount: 100_000_000n, refused: true, params: {} },
@@ -116,14 +120,35 @@ async function jupiter(inputMint, outputMint, amount, destination, params) {
   throw new Error('jupiter: rate limited');
 }
 
+/**
+ * Jupiter's maxAccounts for one leg: 64 less the addresses that only the
+ * vault's own instructions of the swap transaction name (syncs, begin_swap,
+ * finish_swap; the token accounts are made beforehand). A case's own
+ * maxAccounts can only lower it.
+ */
+function legParams(c, params, [inputMint, outputMint, inputProgram, outputProgram]) {
+  const { vault, sleeve } = setupFor(c);
+  const own = swapIxs({ vault, executor }, { sleeve: c.sleeve, inputMint, outputMint, inputProgram, outputProgram, route: [], executor });
+  const budget = v1RouteAccountBudget({ payer: executor.address, instructions: own,
+    shared: [executor.address, V.associatedTokenAddress(executor.address, inputMint, inputProgram), V.associatedTokenAddress(sleeve, outputMint, outputProgram)] });
+  const asked = params?.maxAccounts === undefined ? budget : Math.min(budget, Number(params.maxAccounts));
+  return { ...params, maxAccounts: String(asked) };
+}
+
 async function routes(name, c) {
   const cache = path.join(local, 'routes', `${name}.json`);
   if (fs.existsSync(cache) && process.env.FORK_CACHE) return JSON.parse(fs.readFileSync(cache, 'utf8'));
   const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
   const s = setupFor(c).sleeve;
   const out = {};
-  out.buy = await jupiter(c.reserve, c.token, c.amount, V.associatedTokenAddress(s, c.token, tp), c.params);
-  if (c.sell) out.sell = await jupiter(c.token, c.reserve, BigInt(out.buy.otherAmountThreshold), V.associatedTokenAddress(s, c.reserve), c.sellParams ?? c.params);
+  const buyParams = legParams(c, c.params, [c.reserve, c.token, V.TOKEN_PROGRAM, tp]);
+  out.buy = await jupiter(c.reserve, c.token, c.amount, V.associatedTokenAddress(s, c.token, tp), buyParams);
+  out.maxAccounts = { buy: Number(buyParams.maxAccounts) };
+  if (c.sell) {
+    const sellParams = legParams(c, c.sellParams ?? c.params, [c.token, c.reserve, tp, V.TOKEN_PROGRAM]);
+    out.sell = await jupiter(c.token, c.reserve, BigInt(out.buy.otherAmountThreshold), V.associatedTokenAddress(s, c.reserve), sellParams);
+    out.maxAccounts.sell = Number(sellParams.maxAccounts);
+  }
   out.fetchedAt = new Date().toISOString();
   fs.writeFileSync(cache, JSON.stringify(out));
   return out;
@@ -185,25 +210,22 @@ async function startFork(name, c, r) {
 // ------------------------------------------------------------------ one case
 /** The kit's route form (base64 data, `programId`) as the harness's instructions. */
 const toIx = (r) => ({ programAddress: r.programId, accounts: r.accounts, data: Uint8Array.from(Buffer.from(r.data, 'base64')) });
-const localRpc = async (method, params) => rpcCall(URL_LOCAL, method, params);
 
 /**
- * Sends a v0 transaction built by the kit (`buildV0Transaction`), with the route's lookup tables read from the fork
- * (`getLookupTables`) and its compute-unit limit; returns sizes too. `dryRun` only measures: signatures are blank.
+ * Sends a v1 transaction built by the kit (`buildV1Transaction`), with the route's compute-unit limit in the message and no
+ * lookup table; returns its size and address count too. `dryRun` only measures: signatures are blank.
  */
 async function sendSwap(env, ixs, route, { dryRun = false } = {}) {
   const accounts = new Set([executor.address, ...ixs.flatMap((i) => [i.programAddress, ...i.accounts.map((a) => a.address)])]).size;
-  const lookupTables = await getLookupTables(localRpc, route.lookupTables, { commitment: 'confirmed' });
   const { blockhash } = await env.lifetime();
   const blank = (address) => ({ address, sign: () => new Uint8Array(64) });
   const signers = dryRun ? [...new Set(ixs.flatMap((ix) => ix.accounts.filter((a) => a.signer).map((a) => a.address)))].map(blank) : [];
   let tx;
   try {
-    tx = buildV0Transaction({ payer: dryRun ? blank(executor.address) : executorKey, signers, instructions: ixs, blockhash, lookupTables, computeUnitLimit: route.computeUnitLimit });
+    tx = buildV1Transaction({ payer: dryRun ? blank(executor.address) : executorKey, signers, instructions: ixs, blockhash, computeUnitLimit: route.computeUnitLimit });
   } catch (e) {
-    const size = /too large \((\d+) bytes/.exec(e.message);
-    if (!size) throw e;
-    return { ok: false, err: `does not fit v0 (${size[1]} bytes)`, bytes: Number(size[1]), accounts };
+    if (!/at most 64 addresses|larger than 4096 bytes/.test(e.message)) throw e;
+    return { ok: false, err: `does not fit v1 (${e.message}; ${accounts} addresses)`, accounts };
   }
   const bytes = tx.bytes.length;
   if (dryRun) return { ok: false, err: 'dry run', bytes, accounts };
@@ -214,7 +236,7 @@ async function sendSwap(env, ixs, route, { dryRun = false } = {}) {
     if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') break;
     await sleep(250);
   }
-  const t = env.rpc('getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]);
+  const t = env.rpc('getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 1 }]);
   if (!t) return { ok: false, err: 'the transaction did not land', code: null, logs: [], bytes, accounts };
   const err = t.meta.err;
   return { ok: !err, err: err ? JSON.stringify(err) : null, code: err?.InstructionError?.[1]?.Custom ?? null, logs: t.meta.logMessages ?? [], cu: t.meta.computeUnitsConsumed, bytes, accounts };
@@ -274,12 +296,12 @@ async function runCase(name) {
       const approval = act.approve(ctx);
       const swap = swapIxs(ctx, { sleeve: c.sleeve, inputMint: inMint, outputMint: outMint, inputProgram: inProg, outputProgram: outProg, route: routeIxs, executor });
       const together = await sendSwap(env, [...approval, ...swap], route, { dryRun: true });
-      step({ name: `${leg}: approve + execute in one v0 transaction (size only)`, ok: together.bytes <= 1232, bytes: together.bytes, note: `${together.accounts} accounts` });
+      step({ name: `${leg}: approve + execute in one v1 transaction (size only)`, ok: together.bytes !== undefined, bytes: together.bytes, note: `${together.accounts} addresses`, ...(together.bytes === undefined ? { err: together.err } : {}) });
       const a = await env.send(approval);
       step({ name: `${leg}: approve`, ...a });
       const res = await sendSwap(env, swap, route);
       const got = env.balance(outAcct) - before;
-      step({ name: `${leg} ${amount} ${inMint === MINT.SOL ? 'SOL units' : 'units'} via ${hops} (${build.routePlan.length} hops)`, ...res, note: `received ${got} (min ${minOut}), ${res.accounts} accounts` });
+      step({ name: `${leg} ${amount} ${inMint === MINT.SOL ? 'SOL units' : 'units'} via ${hops} (${build.routePlan.length} hops)`, ...res, note: `received ${got} (min ${minOut}), ${res.accounts} addresses (maxAccounts ${r.maxAccounts?.[leg] ?? '?'})` });
       if (res.ok) assertOk(got >= minOut, 'received at least the minimum');
       result.steps.at(-1).hops = build.routePlan.length;
       if (!res.ok) {

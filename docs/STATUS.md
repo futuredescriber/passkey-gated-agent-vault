@@ -291,6 +291,46 @@ a local validator only:
 The rest of "Not run" above still stands: no mainnet, no fork, no Tailscale,
 no real phone or wallet, and `host-local.mjs` not run as root.
 
+### Vault swaps as v1 transactions (2026-12-19)
+
+**Not yet run on a fork or a validator.** A vault swap through Jupiter needed
+1,312 bytes as a v0 transaction against the 1,232-byte limit, while the same
+route fit from a plain wallet. The kit now builds swaps as v1 transactions
+(SIMD-0385: no lookup tables, at most 64 addresses, up to 4,096 bytes):
+
+- **Client:** the v1 encoder and decoder moved from `packages/kit/src/v1.js`
+  to `packages/vault-client/src/v1.js` unchanged (only its import, and
+  `MAX_V1_ADDRESSES` is now exported), so every copy of the client has it.
+  `packages/kit/src/v1.js` re-exports it, and the opening still uses it.
+- **Kit:** `buildV1Transaction` (the compute-unit limit and an optional total
+  priority fee go in the message; ComputeBudget instructions are refused) and
+  `v1RouteAccountBudget` (Jupiter's `maxAccounts`: 64 less the addresses only
+  the vault's own instructions name) in `packages/kit/src/transaction.js`.
+- **Fork test:** `fork.mjs` sends each swap with `buildV1Transaction`, asks
+  Jupiter for each leg with that `maxAccounts`, reads transactions with
+  `maxSupportedTransactionVersion: 1`, and reports each swap's bytes and
+  addresses. It now needs a validator that takes v1 transactions (Agave 4.5;
+  4.4.2's RPC refuses them).
+- **Pages and plugin:** the pages' client copies and `setup/kit/v1.js`
+  re-copied, both `PAGE_HASHES` refreshed; the plugin's verifier copy
+  re-copied. The plugin's own route objects (`bridge.mjs`) still send v0.
+
+Run on Linux (Node 22):
+
+| Check | Result |
+|---|---|
+| `packages/kit` `node --test test/*.test.mjs`, without `npm ci` | 216 of 220; the 4 IC certificate tests need `@noble/curves`, which was not installed. New: `transaction-v1.test.mjs`, 4 of 4 |
+| `packages/vault-client` `npm test` | 27 of 27 |
+| `apps/approval-page` `page.mjs check`, unit tests | pass; 120 of 120 (the shipped-file test now allows digits in client file names, for `v1.js`) |
+| `verifier.mjs check` | pass (33 files) |
+| `node --test integrations/hermes/test/*.test.mjs` | 85 pass, 1 skipped, 1 fails when run as root (as before) |
+| Plugin Python tests | 41 of 41 |
+
+Not run: `fork.mjs` with v1 swaps (needs Agave 4.5 and the public mainnet
+RPC), the LiteSVM suite, and any v1 swap on a validator, so whether
+`begin_swap` and `finish_swap` behave the same in a v1 transaction is not yet
+shown. Whether mainnet RPC providers accept v1 transactions is not known.
+
 ## Pre-publish audit cleanup (`main`)
 
 2026-12-09, macOS host (on top of `fd33c63`). No program (`programs/vault/src` or

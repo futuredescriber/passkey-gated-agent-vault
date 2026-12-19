@@ -2,6 +2,7 @@
 
 import * as V from '../../vault-client/src/index.js';
 import { FINALIZED, getAccounts, isCount, plain } from './rpc.js';
+import { MAX_V1_ADDRESSES, decodeV1Message, encodeV1Message, v1Wire } from './v1.js';
 
 const compact = (n) => (n < 0x80 ? Uint8Array.of(n) : Uint8Array.of((n & 0x7f) | 0x80, n >> 7));
 
@@ -231,6 +232,59 @@ export function buildV0Transaction({ payer, signers = [], instructions, blockhas
     throw new Error(`the transaction is too large (${bytes.length} bytes; a packet holds ${V.instructions.MAX_TRANSACTION_BYTES})`);
   }
   return { bytes, signature: V.base58Encode(signatures[0]), message };
+}
+
+// ---------------------------------------------------------------- v1 (SIMD-0385)
+
+/**
+ * A signed v1 transaction (SIMD-0385): no lookup tables, every address
+ * written out (at most 64), up to 4,096 bytes, and the compute budget in the
+ * message itself rather than in ComputeBudget instructions. `computeUnitLimit`
+ * (at most 1,400,000) and `priorityFeeLamports` (the whole priority fee, a
+ * bigint number of lamports, not a price per unit) are optional; so is
+ * `loadedAccountsDataSize`. Each signer provides its address and sign
+ * function. Throws if an instruction calls the compute-budget program, a
+ * signature is missing, or the message breaks a v1 limit (the encoder names
+ * which). Returns the wire, the first signature, the message and how many
+ * addresses it names.
+ */
+export function buildV1Transaction({ payer, signers = [], instructions, blockhash, computeUnitLimit, priorityFeeLamports, loadedAccountsDataSize }) {
+  if (instructions.some((ix) => ix.programAddress === COMPUTE_BUDGET_PROGRAM)) {
+    throw new Error('a v1 transaction carries its compute budget in the message, not in ComputeBudget instructions');
+  }
+  if (computeUnitLimit !== undefined && (!Number.isSafeInteger(computeUnitLimit) || computeUnitLimit < 1 || computeUnitLimit > MAX_COMPUTE_UNIT_LIMIT)) {
+    throw new Error(`the compute-unit limit must be a whole number from 1 to ${MAX_COMPUTE_UNIT_LIMIT}`);
+  }
+  const config = {
+    ...(computeUnitLimit !== undefined ? { computeUnitLimit } : {}),
+    ...(priorityFeeLamports !== undefined ? { priorityFeeLamports } : {}),
+    ...(loadedAccountsDataSize !== undefined ? { loadedAccountsDataSize } : {}),
+  };
+  const message = encodeV1Message({ payer: payer.address, instructions, lifetime: blockhash, config });
+  // The signers' addresses come first in the message, in the order their signatures follow it.
+  const { header: [signerCount], addresses } = decodeV1Message(message);
+  const signatures = addresses.slice(0, signerCount).map((address) => {
+    const key = [payer, ...signers].find((s) => s.address === address);
+    if (!key) throw new Error(`the signature of ${address} is missing`);
+    return key.sign(message);
+  });
+  const bytes = v1Wire(message, signatures);
+  return { bytes, signature: V.base58Encode(signatures[0]), message, addresses: addresses.length };
+}
+
+/**
+ * The most accounts a swap route may use (Jupiter's `maxAccounts`) so that
+ * one v1 transaction holding it and `instructions` (everything else: the
+ * vault's begin_swap and finish_swap, syncs, account creations) stays within
+ * 64 addresses. Addresses the route is bound to name as well (`shared`: the
+ * executor, its input account, the destination) are counted once. Jupiter
+ * treats `maxAccounts` as an estimate, so a route can still come back larger:
+ * the encoder refuses it then.
+ */
+export function v1RouteAccountBudget({ payer, instructions, shared = [] }) {
+  const own = new Set([payer, ...instructions.flatMap((ix) => [ix.programAddress, ...ix.accounts.map((a) => a.address)])]);
+  for (const a of shared) own.delete(a);
+  return MAX_V1_ADDRESSES - own.size;
 }
 
 /**
