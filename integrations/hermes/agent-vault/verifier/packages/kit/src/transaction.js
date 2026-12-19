@@ -236,13 +236,19 @@ export function buildV0Transaction({ payer, signers = [], instructions, blockhas
 
 // ---------------------------------------------------------------- v1 (SIMD-0385)
 
+/** The most account data one transaction may load: 64 MiB, what a v0 transaction gets when it sets no limit. */
+export const MAX_LOADED_ACCOUNTS_DATA_SIZE = 64 * 1024 * 1024;
+
 /**
  * A signed v1 transaction (SIMD-0385): no lookup tables, every address
  * written out (at most 64), up to 4,096 bytes, and the compute budget in the
  * message itself rather than in ComputeBudget instructions. `computeUnitLimit`
- * (at most 1,400,000) and `priorityFeeLamports` (the whole priority fee, a
- * bigint number of lamports, not a price per unit) are optional; so is
- * `loadedAccountsDataSize`. Each signer provides its address and sign
+ * (at most 1,400,000), `loadedAccountsDataSize` (at most
+ * `MAX_LOADED_ACCOUNTS_DATA_SIZE`) and `priorityFeeLamports` (the whole
+ * priority fee, a bigint number of lamports, not a price per unit) are
+ * optional here, but v1 gives what is left out nothing: no compute units and
+ * no account data, so such a transaction fails. Set both limits for anything
+ * that runs a program. Each signer provides its address and sign
  * function. Throws if an instruction calls the compute-budget program, a
  * signature is missing, or the message breaks a v1 limit (the encoder names
  * which). Returns the wire, the first signature, the message and how many
@@ -254,6 +260,9 @@ export function buildV1Transaction({ payer, signers = [], instructions, blockhas
   }
   if (computeUnitLimit !== undefined && (!Number.isSafeInteger(computeUnitLimit) || computeUnitLimit < 1 || computeUnitLimit > MAX_COMPUTE_UNIT_LIMIT)) {
     throw new Error(`the compute-unit limit must be a whole number from 1 to ${MAX_COMPUTE_UNIT_LIMIT}`);
+  }
+  if (loadedAccountsDataSize !== undefined && (!Number.isSafeInteger(loadedAccountsDataSize) || loadedAccountsDataSize < 1 || loadedAccountsDataSize > MAX_LOADED_ACCOUNTS_DATA_SIZE)) {
+    throw new Error(`the loaded accounts data size must be a whole number of bytes from 1 to ${MAX_LOADED_ACCOUNTS_DATA_SIZE}`);
   }
   const config = {
     ...(computeUnitLimit !== undefined ? { computeUnitLimit } : {}),

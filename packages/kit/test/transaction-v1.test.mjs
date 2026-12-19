@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
 import { newKey, parseKeyFile } from '../src/keys.js';
-import { COMPUTE_BUDGET_PROGRAM, buildV1Transaction, v1RouteAccountBudget } from '../src/transaction.js';
+import { COMPUTE_BUDGET_PROGRAM, MAX_LOADED_ACCOUNTS_DATA_SIZE, buildV1Transaction, v1RouteAccountBudget } from '../src/transaction.js';
 import { MAX_V1_ADDRESSES, MAX_V1_BYTES, decodeV1Message, splitV1Wire } from '../src/v1.js';
 import { address } from './fake-rpc.mjs';
 
@@ -35,10 +35,10 @@ function open(bytes) {
 test('v1: the compute budget goes in the message, every address is written out, and the payer signs', () => {
   const [a, b] = filler(2, 'v1');
   const instructions = [ix([rw(a), ro(b), { address: payer.address, signer: true, writable: true }])];
-  const tx = buildV1Transaction({ payer, instructions, blockhash, computeUnitLimit: 1_400_000, priorityFeeLamports: 14_000n });
+  const tx = buildV1Transaction({ payer, instructions, blockhash, computeUnitLimit: 1_400_000, priorityFeeLamports: 14_000n, loadedAccountsDataSize: MAX_LOADED_ACCOUNTS_DATA_SIZE });
   const m = open(tx.bytes);
   assert.equal(tx.bytes[0], 129, 'the v1 version byte');
-  assert.deepEqual(m.config, { priorityFeeLamports: 14_000n, computeUnitLimit: 1_400_000 });
+  assert.deepEqual(m.config, { priorityFeeLamports: 14_000n, computeUnitLimit: 1_400_000, loadedAccountsDataSize: 64 * 1024 * 1024 });
   assert.deepEqual(m.addresses, [payer.address, a, b, PROGRAM]);
   assert.equal(m.lifetime, blockhash);
   assert.equal(tx.addresses, 4);
@@ -59,6 +59,7 @@ test('v1: ComputeBudget instructions, a limit out of range, 65 addresses and mor
   const budget = { programAddress: COMPUTE_BUDGET_PROGRAM, accounts: [], data: Uint8Array.of(2, 0, 0, 0, 0) };
   assert.throws(() => buildV1Transaction({ payer, instructions: [budget], blockhash }), /compute budget in the message/);
   assert.throws(() => buildV1Transaction({ payer, instructions: [ix([])], blockhash, computeUnitLimit: 1_400_001 }), /compute-unit limit/);
+  assert.throws(() => buildV1Transaction({ payer, instructions: [ix([])], blockhash, loadedAccountsDataSize: MAX_LOADED_ACCOUNTS_DATA_SIZE + 1 }), /loaded accounts data size/);
   // The payer, the program and 62 accounts: 64 addresses fit; one more does not.
   const fits = buildV1Transaction({ payer, instructions: [ix(filler(62, 'cap').map(ro))], blockhash });
   assert.equal(fits.addresses, MAX_V1_ADDRESSES);

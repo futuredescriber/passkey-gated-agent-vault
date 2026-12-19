@@ -454,7 +454,10 @@ and the sleeve's ATA as destination, `wrapAndUnwrapSol=false`), and
 `finish_swap`. The kit sends it as one v1 transaction (SIMD-0385,
 `buildV1Transaction`: no lookup tables, at most 64 addresses, up to 4,096
 bytes), with Jupiter's `maxAccounts` set by `v1RouteAccountBudget` to 64 less
-the addresses only the vault's own instructions name. Jupiter treats
+the addresses only the vault's own instructions name. The compute-unit limit
+and the account-data limit go in the message; v1 gives 0 for either when it
+is left out, so the fork test sets 1,400,000 units and 64 MiB
+(`MAX_LOADED_ACCOUNTS_DATA_SIZE`, what a v0 transaction gets by default). Jupiter treats
 `maxAccounts` as an estimate, so the encoder still refuses a route that comes
 back too large. A v0 transaction with lookup tables
 (`buildV0Transaction`) is limited to 1,232 bytes, and the Hermes plugin's

@@ -302,8 +302,10 @@ route fit from a plain wallet. The kit now builds swaps as v1 transactions
   to `packages/vault-client/src/v1.js` unchanged (only its import, and
   `MAX_V1_ADDRESSES` is now exported), so every copy of the client has it.
   `packages/kit/src/v1.js` re-exports it, and the opening still uses it.
-- **Kit:** `buildV1Transaction` (the compute-unit limit and an optional total
-  priority fee go in the message; ComputeBudget instructions are refused) and
+- **Kit:** `buildV1Transaction` (the compute-unit limit, the account-data
+  limit and an optional total priority fee go in the message; ComputeBudget
+  instructions are refused; v1 gives 0 units and 0 bytes of account data
+  when a limit is left out, so the fork test sets 1,400,000 and 64 MiB) and
   `v1RouteAccountBudget` (Jupiter's `maxAccounts`: 64 less the addresses only
   the vault's own instructions name) in `packages/kit/src/transaction.js`.
 - **Fork test:** `fork.mjs` sends each swap with `buildV1Transaction`, asks

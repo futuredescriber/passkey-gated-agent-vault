@@ -55,7 +55,7 @@ const { walletProof } = await import('../wallet-opening.mjs');
 const { RpcEnv, keyFile, rpcCall } = await import('../rpc-env.mjs');
 const { fetchJupiterBuild, routeFromJupiterBuild } = await import('../../../../packages/kit/src/jupiter.js');
 const { parseKeyFile } = await import('../../../../packages/kit/src/keys.js');
-const { buildV1Transaction, v1RouteAccountBudget } = await import('../../../../packages/kit/src/transaction.js');
+const { MAX_LOADED_ACCOUNTS_DATA_SIZE, buildV1Transaction, v1RouteAccountBudget } = await import('../../../../packages/kit/src/transaction.js');
 const { V, PROGRAM_ID, act, propose, swapIxs } = H;
 
 const MINT = {
@@ -212,8 +212,9 @@ async function startFork(name, c, r) {
 const toIx = (r) => ({ programAddress: r.programId, accounts: r.accounts, data: Uint8Array.from(Buffer.from(r.data, 'base64')) });
 
 /**
- * Sends a v1 transaction built by the kit (`buildV1Transaction`), with the route's compute-unit limit in the message and no
- * lookup table; returns its size and address count too. `dryRun` only measures: signatures are blank.
+ * Sends a v1 transaction built by the kit (`buildV1Transaction`), with no lookup table and, in the message, the route's
+ * compute-unit limit and the 64 MiB account-data limit a v0 transaction gets by default (v1 gives 0 for either when left out);
+ * returns its size and address count too. `dryRun` only measures: signatures are blank.
  */
 async function sendSwap(env, ixs, route, { dryRun = false } = {}) {
   const accounts = new Set([executor.address, ...ixs.flatMap((i) => [i.programAddress, ...i.accounts.map((a) => a.address)])]).size;
@@ -222,7 +223,8 @@ async function sendSwap(env, ixs, route, { dryRun = false } = {}) {
   const signers = dryRun ? [...new Set(ixs.flatMap((ix) => ix.accounts.filter((a) => a.signer).map((a) => a.address)))].map(blank) : [];
   let tx;
   try {
-    tx = buildV1Transaction({ payer: dryRun ? blank(executor.address) : executorKey, signers, instructions: ixs, blockhash, computeUnitLimit: route.computeUnitLimit });
+    tx = buildV1Transaction({ payer: dryRun ? blank(executor.address) : executorKey, signers, instructions: ixs, blockhash,
+      computeUnitLimit: route.computeUnitLimit, loadedAccountsDataSize: MAX_LOADED_ACCOUNTS_DATA_SIZE });
   } catch (e) {
     if (!/at most 64 addresses|larger than 4096 bytes/.test(e.message)) throw e;
     return { ok: false, err: `does not fit v1 (${e.message}; ${accounts} addresses)`, accounts };
