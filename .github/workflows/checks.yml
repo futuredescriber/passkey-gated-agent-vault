@@ -161,6 +161,56 @@ jobs:
           persist-credentials: false
       - run: cargo test --release --locked
 
+  vault-litesvm:
+    # The instruction-level tests: the compiled program in LiteSVM with the
+    # real secp256r1 precompile and SPL Token, Token-2022 and ATA programs,
+    # the attacker program in test/evil, and the 10,000-step stateful fuzzer
+    # (programs/vault/README.md, step 4). They cover the instruction wrappers
+    # in src/ix, which the Lean proofs assume rather than prove. Then a second
+    # fuzzer run on a fresh seed; a failure prints the seed, and
+    # FUZZ_SEED=<seed> node fuzz.mjs replays it exactly.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: programs/vault
+    env:
+      # The pins of Dockerfile.reproducible.
+      RUST_VERSION: "1.100.1"
+      AGAVE_VERSION: "4.4.2"
+      AGAVE_INSTALL_SHA256: f64981b307e3c02f3e1b555624beebce0d9c0475d145e451c6dc0a3ca6a494bd
+      PLATFORM_TOOLS_VERSION: v1.57
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install Rust and the Agave tools (cargo-build-sbf)
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 3 \
+            "https://release.anza.xyz/v${AGAVE_VERSION}/install" -o "$RUNNER_TEMP/agave-install.sh"
+          echo "${AGAVE_INSTALL_SHA256}  $RUNNER_TEMP/agave-install.sh" | sha256sum --check --strict
+          sh "$RUNNER_TEMP/agave-install.sh" "v${AGAVE_VERSION}" --data-dir "$HOME/.local/share/solana/install" --no-modify-path
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Build the program and the attacker program
+        run: |
+          cargo-build-sbf --version
+          cargo-build-sbf --manifest-path Cargo.toml --sbf-out-dir target/deploy --tools-version "$PLATFORM_TOOLS_VERSION" -- --locked
+          test -s target/deploy/vault.so
+          (cd test/evil && cargo-build-sbf --tools-version "$PLATFORM_TOOLS_VERSION")
+      - name: LiteSVM tests and the fuzzer
+        working-directory: programs/vault/test
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Fuzzer on a fresh seed
+        working-directory: programs/vault/test
+        run: FUZZ_SEED=random FUZZ_STEPS=20000 node fuzz.mjs
+
   formal-extracted:
     # The Rust-to-Lean extraction (formal-extracted/README.md), with the
     # one command an outsider runs: builds the pinned container, then, with no
