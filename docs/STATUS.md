@@ -328,10 +328,18 @@ Run on Linux (Node 22):
 | `node --test integrations/hermes/test/*.test.mjs` | 85 pass, 1 skipped, 1 fails when run as root (as before) |
 | Plugin Python tests | 41 of 41 |
 
-Not run: `fork.mjs` with v1 swaps (needs Agave 4.5 and the public mainnet
-RPC), the LiteSVM suite, and any v1 swap on a validator, so whether
-`begin_swap` and `finish_swap` behave the same in a v1 transaction is not yet
-shown. Whether mainnet RPC providers accept v1 transactions is not known.
+Then at `4ad7245`, on macOS with Agave 4.5.0-alpha.4, local fork only:
+
+| Check | Result |
+|---|---|
+| `node fork/fork.mjs classic-buy-sell` | PASS on the second attempt. The first was INCONCLUSIVE: the vault swap failed with custom error 507 and the plain-wallet baseline with 6024, so the fork state was stale |
+| Buy (wrapped SOL to JUP), one v1 transaction | 3 hops, 1,786 bytes, 47 addresses |
+| Sell (JUP to wrapped SOL), one v1 transaction | 4 hops, 2,078 bytes, 56 addresses |
+
+So `begin_swap`, a Jupiter route and `finish_swap` ran in one v1 transaction
+on a fork of mainnet. Not run: the other fork cases, the LiteSVM suite, and
+any v1 swap on devnet or mainnet. Whether mainnet RPC providers accept v1
+transactions is not known.
 
 ## Pre-publish audit cleanup (`main`)
 
