@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-14. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-20. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -187,6 +187,159 @@ and spending money each require the project owner's approval.
 ---
 
 # Recorded test runs (chronological log)
+
+## Mainnet opt-in, v0 and Jupiter route, local page hosting (`feat/mainnet-small-size`)
+
+**Unaudited prototype. Nothing here has run on mainnet, on a mainnet fork or
+with Tailscale; on macOS only the checks at the end of this section.** Merged into `main` on 2026-12-20; before that
+`main` refused mainnet everywhere. This branch adds, all off by default:
+
+- **Kit:** mainnet only with `--allow-mainnet` or `AGENT_VAULT_ALLOW_MAINNET=1`
+  (`requireTestNetwork(network, urls, { allowMainnet })`); testnet always
+  refused. `buildV0Transaction` and `getLookupTables`
+  (`packages/kit/src/transaction.js`), and `packages/kit/src/jupiter.js`,
+  which refuses a Jupiter build whose mints, amount, guaranteed minimum,
+  destination, program or signers differ from the approved terms.
+- **Plugin:** the `allow_mainnet` setting, and `agent_vault_execute_trade`
+  with `route: "jupiter"` or instructions with lookup tables and a compute
+  limit. Jupiter is a third party; the approved `min_out` is the only
+  protection against its route.
+- **Pages:** a mainnet build only by the pinned genesis hash
+  (`tools/pin.mjs --allow-mainnet`), with one fixed warning.
+- **Local hosting:** `apps/approval-page/tools/host-local.mjs` and
+  [HOSTING-LOCAL.md](../apps/approval-page/HOSTING-LOCAL.md).
+- **Lean:** 13 theorems on what the agent key can do alone
+  (`formal/Vault/AgentBounds.lean`), certified in `Blueprint.certified`.
+- **Program tests:** `mainnet-route-agent-key.test.mjs`, four tests of the
+  swap path read as a malicious agent key. The program is unchanged.
+- **Second round, after a read-only audit and a review of the new code:**
+  `agent-vault recover` closes a vault that has no saved kit setup, with the
+  recovery key or the funding wallet's key and an optional separate fee
+  payer (`packages/kit/src/recover.js`); the approval card shows the full
+  token address, units, the worst-case price and a warning when the minimum
+  protects nothing; on mainnet the plugin accepts only `route: "jupiter"`,
+  refuses a proposal whose `min_out` is under a floor against a fresh
+  Jupiter quote (`min_out_floor_bps`, default 9700), and refuses to execute
+  while the agent key holds more than `agent_max_lamports`; every swap is
+  simulated before it is sent and refused if the agent key would lose more
+  than its fee and token-account rent or its input account would be left
+  with a delegate; a swap in flight is recorded so a second call sends
+  nothing new; eight Lean theorems on lock, exit and close
+  (`formal/Vault/Lockdown.lean`, 43 certified in all). These guards stop a
+  mistaken or prompt-injected agent that uses the tools. They do not stop
+  whoever holds the agent key and writes transactions directly.
+
+Run on the branch head on Linux (Node 22, Lean 4.36.0, Agave 4.3.0 tools):
+
+| Check | Result |
+|---|---|
+| `packages/kit` `npm test` | 216 of 216 |
+| `packages/vault-client` `npm test` | 27 of 27 |
+| `node --test integrations/hermes/test/*.test.mjs` | 87 tests: 85 pass, 1 skipped, 1 fails when run as root (it relies on a read-only folder; the same on `main`) |
+| Plugin Python tests | 41 of 41 |
+| `apps/approval-page` unit tests, `page.mjs check`, verifier copy check | 120 of 120; both checks pass |
+| `programs/vault/test` `npm test` (LiteSVM) | 199 of 199 |
+| `formal`: `lake build`, `AxiomsCheck.lean`, placeholder scan | pass |
+
+The kit's v0 builder (`buildV0Transaction`, `getLookupTables`) has executed a
+full swap in LiteSVM with one lookup table and with none, cross-checked
+against `@solana/kit`'s decoder and compiler
+(`programs/vault/test/v0-kit-builder.test.mjs`). The route there is the test
+relay program with one token transfer, not a Jupiter route.
+
+Not run: the mainnet-fork test (`programs/vault/test/fork/fork.mjs`, rewritten
+to use the new kit modules and only syntax-checked); the real Jupiter API (the
+`outAmount` field the price floor reads is assumed, not confirmed);
+`simulateTransaction` on a real RPC (the simulation guard has only met the
+tests' simulated network); a real Jupiter route, several lookup tables or
+mainnet limits; `agent-vault recover` against the program (simulated network
+only, 7 tests) or from a terminal; the plugin's local-validator end-to-end;
+Playwright, so the new approval card has not been seen in a browser; a
+mainnet-pinned page in a browser or with a wallet; `host-local.mjs` as root,
+on macOS or with Tailscale.
+
+After a read-only review of the ways out: `tools/pin.mjs --page-rpc` pins the
+pages' endpoint (without it the exit, withdraw and lockdown links stop unless
+each carries `rpc`); the page's sentence for a browser that keeps no fee key
+now says a separate funded key can be pasted and that the refund key is
+refused; `agent-vault recover --dry-run` simulates at `confirmed`, where its
+blockhash was read (at `finalized` a node answers BlockhashNotFound). None of
+the three was run on a real node or in a browser. `recover` does not send
+`sweep_stray`, and close and recover set no priority fee.
+
+Still open for the agent key after these guards: tokens in its other token
+accounts, any difference between the simulation and what lands, and the fee
+of a failed swap. A lying RPC can change which accounts a lookup table loads
+for the route; the program still checks the vault's own accounts.
+
+Shown by the new tests and worth knowing before any real money: an approval
+covers exactly the terms the agent wrote. With a minimum of one unit, ten
+approvals inside one hour take 2.5 SOL at the program's largest wrapped-SOL
+caps (the 24-hour buy cap plus the same again in purchase cost through
+sells). Nothing moves without an approval.
+
+At `2d163eb` the approval page says "this vault" and "Treasury" where it said
+"sleeve" (wording only). Run on it, on macOS 15 (Node 26), with test funds on
+a local validator only:
+
+| Check | Result |
+|---|---|
+| `apps/approval-page/test/e2e/run.sh` (Playwright, headless Chromium, local validator) | 75 of 75; this is the first browser run of the new approval card |
+| `apps/approval-page` unit tests, `page.mjs check` | 120 of 120; pass |
+| `packages/kit` `npm test` (on `cbcf590`; the kit is unchanged since) | 216 of 216 |
+
+The rest of "Not run" above still stands: no mainnet, no fork, no Tailscale,
+no real phone or wallet, and `host-local.mjs` not run as root.
+
+### Vault swaps as v1 transactions (2026-12-19)
+
+**Not yet run on a fork or a validator.** A vault swap through Jupiter needed
+1,312 bytes as a v0 transaction against the 1,232-byte limit, while the same
+route fit from a plain wallet. The kit now builds swaps as v1 transactions
+(SIMD-0385: no lookup tables, at most 64 addresses, up to 4,096 bytes):
+
+- **Client:** the v1 encoder and decoder moved from `packages/kit/src/v1.js`
+  to `packages/vault-client/src/v1.js` unchanged (only its import, and
+  `MAX_V1_ADDRESSES` is now exported), so every copy of the client has it.
+  `packages/kit/src/v1.js` re-exports it, and the opening still uses it.
+- **Kit:** `buildV1Transaction` (the compute-unit limit, the account-data
+  limit and an optional total priority fee go in the message; ComputeBudget
+  instructions are refused; v1 gives 0 units and 0 bytes of account data
+  when a limit is left out, so the fork test sets 1,400,000 and 64 MiB) and
+  `v1RouteAccountBudget` (Jupiter's `maxAccounts`: 64 less the addresses only
+  the vault's own instructions name) in `packages/kit/src/transaction.js`.
+- **Fork test:** `fork.mjs` sends each swap with `buildV1Transaction`, asks
+  Jupiter for each leg with that `maxAccounts`, reads transactions with
+  `maxSupportedTransactionVersion: 1`, and reports each swap's bytes and
+  addresses. It now needs a validator that takes v1 transactions (Agave 4.5;
+  4.4.2's RPC refuses them).
+- **Pages and plugin:** the pages' client copies and `setup/kit/v1.js`
+  re-copied, both `PAGE_HASHES` refreshed; the plugin's verifier copy
+  re-copied. The plugin's own route objects (`bridge.mjs`) still send v0.
+
+Run on Linux (Node 22):
+
+| Check | Result |
+|---|---|
+| `packages/kit` `node --test test/*.test.mjs`, without `npm ci` | 216 of 220; the 4 IC certificate tests need `@noble/curves`, which was not installed. New: `transaction-v1.test.mjs`, 4 of 4 |
+| `packages/vault-client` `npm test` | 27 of 27 |
+| `apps/approval-page` `page.mjs check`, unit tests | pass; 120 of 120 (the shipped-file test now allows digits in client file names, for `v1.js`) |
+| `verifier.mjs check` | pass (33 files) |
+| `node --test integrations/hermes/test/*.test.mjs` | 85 pass, 1 skipped, 1 fails when run as root (as before) |
+| Plugin Python tests | 41 of 41 |
+
+Then at `4ad7245`, on macOS with Agave 4.5.0-alpha.4, local fork only:
+
+| Check | Result |
+|---|---|
+| `node fork/fork.mjs classic-buy-sell` | PASS on the second attempt. The first was INCONCLUSIVE: the vault swap failed with custom error 507 and the plain-wallet baseline with 6024, so the fork state was stale |
+| Buy (wrapped SOL to JUP), one v1 transaction | 3 hops, 1,786 bytes, 47 addresses |
+| Sell (JUP to wrapped SOL), one v1 transaction | 4 hops, 2,078 bytes, 56 addresses |
+
+So `begin_swap`, a Jupiter route and `finish_swap` ran in one v1 transaction
+on a fork of mainnet. Not run: the other fork cases, the LiteSVM suite, and
+any v1 swap on devnet or mainnet. Whether mainnet RPC providers accept v1
+transactions is not known.
 
 ## Extraction for the SBF target description (`sbf-target-extraction`)
 

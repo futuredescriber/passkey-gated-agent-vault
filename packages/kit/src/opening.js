@@ -88,7 +88,7 @@ function cleanupTableState(stateDir, table, network) {
   return removed;
 }
 
-export async function closeTable({ settings, lookupTable, agent, rpc, url, stateDir = path.join(kitHome(), 'tables'), pollMs }) {
+export async function closeTable({ settings, lookupTable, agent, rpc, url, stateDir = path.join(kitHome(), 'tables'), pollMs, allowMainnet = false }) {
   if (settings === undefined && lookupTable === undefined) {
     throw new Error('Pass --invitation FILE or --lookup-table ADDRESS');
   }
@@ -96,7 +96,7 @@ export async function closeTable({ settings, lookupTable, agent, rpc, url, state
   let network;
   if (settings !== undefined) {
     const s = invitationSetup(settings);
-    requireTestNetwork(s.network, [url]);
+    requireTestNetwork(s.network, [url], { allowMainnet });
     await checkNetwork(rpc, s.network);
     expect('Lookup table authority', s.agent, agent.address);
     network = s.network;
@@ -110,7 +110,7 @@ export async function closeTable({ settings, lookupTable, agent, rpc, url, state
     V.addressBytes(table);
     network = await rpc('getGenesisHash');
     V.addressBytes(network);
-    requireTestNetwork(network, [url]);
+    requireTestNetwork(network, [url], { allowMainnet });
   }
   const { accounts: [account], slot } = await getAccounts(rpc, [table]);
   if (!account) {
@@ -174,9 +174,9 @@ export async function closeTable({ settings, lookupTable, agent, rpc, url, state
   };
 }
 
-export async function prepareTable({ settings, lookupTable, agent, rpc, url, stateDir = path.join(kitHome(), 'tables') }) {
+export async function prepareTable({ settings, lookupTable, agent, rpc, url, stateDir = path.join(kitHome(), 'tables'), allowMainnet = false }) {
   const s = invitationSetup(settings);
-  requireTestNetwork(s.network, [url]);
+  requireTestNetwork(s.network, [url], { allowMainnet });
   await checkNetwork(rpc, s.network);
   expect('Table payer', s.agent, agent.address);
   const addresses = [...fixedAccounts(s), ...s.config.sleeves[0].tokens];

@@ -42,3 +42,18 @@ config_schema:
     default: 2000000
     label: Refund-key top-up (lamports)
     description: How much the agent sends to a new vault's refund key to pay approval fees (default 2,000,000 = 0.002 SOL). Sent once when a found vault matches an invitation, and again when the refund key runs low (under its rent-exempt minimum plus 30,000 lamports, at most once a day). Must be at least that sum (about 920,880 lamports).
+  allow_mainnet:
+    type: bool
+    default: false
+    label: Allow mainnet
+    description: Off by default. Only when exactly true may the tools work on Solana mainnet, with real funds, and each result then carries the kit's mainnet warning. The program is unaudited.
+  min_out_floor_bps:
+    type: int
+    default: 9700
+    label: Mainnet price floor (basis points)
+    description: On mainnet only. A proposal is made only when its min_out is at least this share of the output a fresh Jupiter quote expects (default 9700 = 97%), and at most what that quote guarantees after slippage. 9000 to 10000. With no quote, no proposal.
+  agent_max_lamports:
+    type: int
+    default: 50000000
+    label: Mainnet agent-key ceiling (lamports)
+    description: On mainnet only. A trade is refused while the agent key holds more than this (default 50,000,000 = 0.05 SOL), since the agent key signs the whole swap and a route can spend its SOL. Move fee money above it off the key. At least 20,000,000.

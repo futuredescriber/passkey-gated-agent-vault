@@ -12,7 +12,7 @@ import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
 import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
-import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showWhere, stop } from './ui.js';
+import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
 const hex = V.hexEncode;
 
@@ -241,9 +241,11 @@ function askEndpoint() {
 async function main() {
   if (window.top !== window.self) {
     document.body.replaceChildren(el('p', { role: 'alert', class: 'big' }, 'This page refuses to run inside a frame. Open it directly in your browser.'));
+    showMainnetWarning();
     setState('framed');
     return;
   }
+  showMainnetWarning(); // a mainnet build only (config.js): before the link is read
   if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();

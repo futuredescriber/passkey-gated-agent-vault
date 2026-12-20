@@ -41,14 +41,19 @@ export const refundKeyFile = (home, setupBytes) =>
 /** The key in a private file, as `{ address, sign }`. */
 export const readKeyFile = (file) => parseKeyFile(readPrivate(file), file);
 
-/** The same, from the text of `file`. */
+/** The same, from the text of `file`: a JSON list of 64 bytes, or the same bytes as base58. */
 export function parseKeyFile(text, file) {
   const bad = new Error(`${file} is not a valid key file`);
   let bytes;
   try {
     bytes = JSON.parse(text);
   } catch {
-    throw bad;
+    // The setup page shows a phone-kept refund key as base58 of the same 64 bytes.
+    try {
+      bytes = [...V.base58Decode(String(text).trim())];
+    } catch {
+      throw bad;
+    }
   }
   if (!Array.isArray(bytes) || bytes.length !== 64 || !bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) throw bad;
   const key = signer(Uint8Array.from(bytes.slice(0, 32)));

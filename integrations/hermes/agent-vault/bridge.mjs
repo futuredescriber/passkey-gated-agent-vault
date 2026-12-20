@@ -24,13 +24,27 @@ import { closeTable, invitationSetup, prepareTable } from './verifier/packages/k
 import { setupBytesFromOpening } from './verifier/packages/kit/src/opening-rules.js';
 import { isSignature } from './verifier/packages/kit/src/receipts.js';
 import { canonical, hash, verifyRelease } from './verifier/packages/kit/src/release.js';
+import { fetchJupiterBuild, routeFromJupiterBuild } from './verifier/packages/kit/src/jupiter.js';
 import { checkUrl, createRpc, getAccounts, getRent, plain, requireTestNetwork } from './verifier/packages/kit/src/rpc.js';
+// The kit's mainnet opt-in (MAINNET, MAINNET_WARNING, mainnetAllowed), read by name so that a kit copy without it still loads.
+import * as NETWORKS from './verifier/packages/kit/src/rpc.js';
 import { readSetup } from './verifier/packages/kit/src/setup-rules.js';
-import { buildTransaction, getBlockhash, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
+import { COMPUTE_BUDGET_PROGRAM, MAX_COMPUTE_UNIT_LIMIT, MAX_LOOKUP_TABLES, buildTransaction, buildV0Transaction, getBlockhash, getLookupTables, sendAndFinalize } from './verifier/packages/kit/src/transaction.js';
 import * as V from './verifier/packages/vault-client/src/index.js';
 
 const I = V.instructions;
 const KEY_VARIABLE = 'AGENT_VAULT_AGENT_KEY';
+const JUPITER_KEY_VARIABLE = 'JUPITER_API_KEY';
+const DEFAULT_SLIPPAGE_BPS = 50;
+const MIN_SLIPPAGE_BPS = 1;
+const MAX_SLIPPAGE_BPS = 300;
+// The mainnet guards in the tool layer (see "What the tool guards do" in README.md).
+const DEFAULT_FLOOR_BPS = 9_700n; // min_out at least 97% of Jupiter's quoted output
+const MIN_FLOOR_BPS = 9_000n;
+const MAX_FLOOR_BPS = 10_000n;
+const DEFAULT_AGENT_MAX_LAMPORTS = 50_000_000n; // 0.05 SOL
+const MIN_AGENT_MAX_LAMPORTS = 20_000_000n; // above one opening's agent fee (at most 0.01 SOL) with room for its fees
+const PRICE_PLACES = 12;
 const MAX_ROUTE_INSTRUCTIONS = 16;
 const MAX_STARTER_MINTS = 8;
 const INVITATION_SECONDS = 86_400;
@@ -43,6 +57,11 @@ const DEFAULT_TOPUP = 2_000_000n;
 // minimum (for 0 bytes) plus this: the page stops paying from it below rent
 // plus one fee, so this leaves a few approvals' worth of spendable lamports.
 const REFILL_SPENDABLE = 30_000n;
+// The simulation guard on every swap: what the agent key may lose in one swap transaction.
+const SIGNATURE_FEE = 5_000n; // lamports per signature
+const DEFAULT_UNITS_PER_INSTRUCTION = 200_000; // the chain's default limit, per instruction, when none is set
+const MAX_SWAP_CREATES = 3; // token accounts one swap may create: the agent's input and output accounts and the sleeve's output account
+const TOKEN_ACCOUNT_RENT_BOUND = 2_500_000n; // lamports per created token account (165 bytes needs 2,039,280; a Token-2022 account with a few extensions stays under)
 const FIND_EVERY_SECONDS = 60; // the other vault tools run the finder at most this often
 const REFILL_SECONDS = 86_400; // at most one refill per vault in this time
 const LOCK_STALE_MS = 600_000; // twice the Python side's timeout for one bridge run
@@ -85,7 +104,36 @@ export function pinnedRelease(releaseDir) {
 }
 
 /** How a URL becomes an RPC. Unit tests replace it with a simulated network; nothing else does. */
-export const connect = { rpc: (url) => createRpc(url), prepareTable };
+export const connect = { rpc: (url) => createRpc(url), prepareTable, fetch: (...a) => fetch(...a), quoteOffMainnet: false };
+
+/** True when this run may work on mainnet and the pinned release is there: the mainnet guards apply. */
+function onMainnet(allowMainnet, manifest) {
+  return allowMainnet === true && typeof NETWORKS.MAINNET === 'string' && manifest.network === NETWORKS.MAINNET;
+}
+
+/** A plugin setting in base units or basis points, from Hermes's config (a string or a whole number), or `fallback` when unset. */
+function setting(config, name, fallback, least, most) {
+  const raw = config[name];
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const text = typeof raw === 'number' && Number.isSafeInteger(raw) ? String(raw) : raw;
+  const value = typeof text === 'string' && /^[0-9]{1,20}$/.test(text) ? BigInt(text) : null;
+  if (value === null || value < least || (most !== undefined && value > most)) fail(`The plugin setting ${name} must be a whole number from ${least}${most === undefined ? ' up' : ` to ${most}`}`);
+  return value;
+}
+
+/**
+ * Whether this run may work on mainnet: the plugin's `allow_mainnet` setting,
+ * as the kit's own `mainnetAllowed` judges it. Off unless the setting is
+ * exactly true, and refused outright by a kit copy that has no mainnet opt-in.
+ */
+function mainnetOptIn(config, env) {
+  const flag = config.allow_mainnet === true;
+  if (typeof NETWORKS.mainnetAllowed !== 'function') {
+    if (flag) fail('allow_mainnet is set, but this plugin\'s copy of the kit has no mainnet opt-in');
+    return false;
+  }
+  return NETWORKS.mainnetAllowed({ flag, env }) === true;
+}
 
 function rpcOf(config) {
   if (typeof config.rpc !== 'string' || !config.rpc) fail('The plugin has no RPC URL. Set rpc in the plugin settings (devnet, or a local validator on this computer)');
@@ -107,9 +155,9 @@ function amount(value, name) {
 }
 
 /** A setup from its settings code, on the pinned release's program and network. */
-function setupOf(settings, release) {
+function setupOf(settings, release, allowMainnet = false) {
   let s;
-  try { s = invitationSetup(text(settings, 'settings')); } catch (e) { if (e instanceof ToolError) throw e; fail(`The settings code is not valid: ${plain(e.message)}`); }
+  try { s = invitationSetup(text(settings, 'settings'), { allowMainnet }); } catch (e) { if (e instanceof ToolError) throw e; fail(`The settings code is not valid: ${plain(e.message)}`); }
   const { manifest } = release;
   if (s.programId !== manifest.programId) fail(`The settings name program ${s.programId}, but the pinned release is program ${manifest.programId}`);
   if (s.network !== manifest.network) fail(`The settings are for network ${s.network}, but the pinned release is on ${manifest.network}`);
@@ -130,8 +178,8 @@ function dataDirOf(config) {
 }
 
 /** The kit's release check of the pinned release, with this plugin's page and Internet Computer settings. */
-const releaseReport = (config, { manifest, fingerprint }, url, rpc) =>
-  verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined });
+const releaseReport = (config, { manifest, fingerprint }, url, rpc, allowMainnet = false) =>
+  verifyRelease({ manifest, fingerprint, rpc, url, pageUrl: `${manifest.origin}/`, icUrl: config.ic_url || undefined, icRootKey: config.ic_root_key || undefined, allowMainnet });
 
 const pageLink = (origin, route, params) => `${origin}${route}#${new URLSearchParams(params)}`;
 
@@ -154,22 +202,22 @@ function info({ releaseDir, env }) {
  * table (paid by the agent key) and returns the invitation. Any failed check
  * returns its reason and no invitation.
  */
-async function prepare({ args, config, releaseDir, env }) {
+async function prepare({ args, config, releaseDir, env, allowMainnet }) {
   const release = pinnedRelease(releaseDir);
   const { manifest, fingerprint } = release;
   const agent = agentKey(env);
-  const s = setupOf(args.settings, release);
+  const s = setupOf(args.settings, release, allowMainnet);
   if (s.agent !== agent.address) fail(`The settings name agent ${s.agent}, not this agent (${agent.address})`);
   checkOrigin(s, manifest);
   const { url, rpc } = rpcOf(config);
-  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc, allowMainnet);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) {
     return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
   }
   let lookupTable;
   try {
-    lookupTable = await connect.prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir });
+    lookupTable = await connect.prepareTable({ settings: args.settings.trim(), lookupTable: args.lookup_table || undefined, agent, rpc, url, stateDir: config.state_dir, allowMainnet });
   } catch (e) {
     fail(`The lookup table could not be prepared: ${plain(e.message)}`);
   }
@@ -230,7 +278,7 @@ function agentNameOf(value) {
  * these. Public values only, in the plugin's data folder. Any failed check
  * returns its reason and no link.
  */
-async function invite({ args, config, releaseDir, env }) {
+async function invite({ args, config, releaseDir, env, allowMainnet }) {
   const { manifest, fingerprint } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const lamports = lamportsOf(args.amount_sol);
@@ -241,7 +289,7 @@ async function invite({ args, config, releaseDir, env }) {
   if (typeof manifest.origin !== 'string') fail('The pinned manifest has no page origin');
   dataDirOf(config);
   const { url, rpc } = rpcOf(config);
-  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc);
+  const report = await releaseReport(config, { manifest, fingerprint }, url, rpc, allowMainnet);
   if (report.checks.some((c) => c.status !== 'passed')) {
     return { invitation: null, link: null, withheld: 'The release check did not pass, so no invitation was made', report };
   }
@@ -267,14 +315,14 @@ async function readBack(s, openSignature, rpc) {
   return checkVault({ rpc, setup: { network: s.network, programId: s.programId, bytes: s.bytes, openSignature: openSignature || undefined } });
 }
 
-async function status({ args, config, releaseDir }) {
+async function status({ args, config, releaseDir, allowMainnet }) {
   const release = pinnedRelease(releaseDir);
   if (args.release !== undefined && args.release !== release.fingerprint) {
     fail(`The invitation names release ${plain(String(args.release))}, but this plugin pins ${release.fingerprint}`);
   }
-  const s = setupOf(args.settings, release);
+  const s = setupOf(args.settings, release, allowMainnet);
   const { url, rpc } = rpcOf(config);
-  requireTestNetwork(s.network, [url]);
+  requireTestNetwork(s.network, [url], { allowMainnet });
   const result = await readBack(s, args.open_signature, rpc);
   return {
     state: result.state,
@@ -291,28 +339,28 @@ async function status({ args, config, releaseDir }) {
   };
 }
 
-async function closeTableTool({ args, config, env }) {
+async function closeTableTool({ args, config, env, allowMainnet }) {
   const agent = agentKey(env);
   const { url, rpc } = rpcOf(config);
   const settings = args.settings ? text(args.settings, 'settings') : undefined;
   const lookupTable = args.lookup_table ? text(args.lookup_table, 'lookup_table') : undefined;
   if (!settings && !lookupTable) fail('Pass settings or lookup_table');
   try {
-    return await closeTable({ settings, lookupTable, agent, rpc, url, stateDir: config.state_dir });
+    return await closeTable({ settings, lookupTable, agent, rpc, url, stateDir: config.state_dir, allowMainnet });
   } catch (e) {
     fail(`The lookup table could not be closed: ${plain(e.message)}`);
   }
 }
 
 /** A confirmed vault for this agent, or an error saying why not. */
-async function confirmedVault({ args, config, releaseDir, env }, beforeReading = () => {}) {
+async function confirmedVault({ args, config, releaseDir, env, allowMainnet }, beforeReading = () => {}) {
   const release = pinnedRelease(releaseDir);
   const agent = agentKey(env);
-  const s = setupOf(args.settings, release);
+  const s = setupOf(args.settings, release, allowMainnet);
   if (s.agent !== agent.address) fail(`The settings name agent ${s.agent}, not this agent (${agent.address})`);
   beforeReading(s, agent);
   const { url, rpc } = rpcOf(config);
-  requireTestNetwork(s.network, [url]);
+  requireTestNetwork(s.network, [url], { allowMainnet });
   const checked = await readBack(s, text(args.open_signature, 'open_signature'), rpc);
   if (checked.state !== 'confirmed') fail(`The vault is not confirmed (${checked.state}): ${checked.reasons.join('; ')}`);
   if (checked.exits.length) fail('The vault is closing, so it cannot trade');
@@ -344,9 +392,10 @@ async function chainTime(rpc) {
   return Number(V.readI64(clock.data, 32));
 }
 
-async function send(rpc, agent, instructions) {
+async function send(rpc, agent, instructions, check) {
   const lifetime = await getBlockhash(rpc);
   const tx = buildTransaction({ payer: agent, instructions, ...lifetime });
+  if (check) await check(tx, lifetime);
   const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight });
   if (result.state !== 'finalized') fail(`Transaction ${tx.signature} ${result.state}${result.error ? `: ${result.error}` : ''}`);
   return tx.signature;
@@ -368,8 +417,11 @@ async function propose(ctx) {
       fail(`approve_within_seconds must be from 60 to ${V.MAX_APPROVE_BY_SECS}`);
     }
   });
+  // On mainnet, min_out is checked against a fresh Jupiter quote before anything is sent.
+  const mainnet = onMainnet(ctx.allowMainnet, release.manifest);
+  const priceCheck = mainnet || connect.quoteOffMainnet === true ? await quoteGuard(ctx, { agent, s, rpc, terms }) : undefined;
   // The owner's link points at the served page: no proposal is made unless that page passes the release check now.
-  const report = await releaseReport(config, release, url, rpc);
+  const report = await releaseReport(config, release, url, rpc, ctx.allowMainnet);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) fail(`The release check did not pass, so no proposal was made: ${failed.map((c) => `${c.name}: ${c.reason}`).join('; ')}`);
   const refundTopUp = await refill(config, agent, s, rpc);
@@ -400,6 +452,7 @@ async function propose(ctx) {
   return {
     signature,
     proposal,
+    ...(priceCheck && { priceCheck }),
     refundTopUp,
     watch,
     ...(!watch && { watchMissing }),
@@ -447,29 +500,271 @@ function routeInstruction(r, agent, programId) {
     if (a.signer === true && address !== agent.address) fail(`A route instruction needs ${address} to sign; only the agent key can sign here`);
     return { address, signer: a.signer === true, writable: a.writable === true };
   });
+  if (program === COMPUTE_BUDGET_PROGRAM) fail('A route instruction cannot call the compute-budget program: the plugin sets the compute budget itself. Nothing was sent');
   const data = typeof r.data === 'string' ? Buffer.from(r.data, 'base64') : fail('Each route instruction needs data (base64)');
   return { programAddress: program, accounts, data: new Uint8Array(data) };
 }
 
+/** The route's instructions, each checked by `routeInstruction`: at least one, at most 16. */
+function routeInstructions(list, agent, programId) {
+  if (!Array.isArray(list) || list.length === 0) {
+    fail('A route is needed: the instructions that turn the input into the output. Pass the route instructions from a router, or "jupiter" to ask Jupiter\'s hosted API for one');
+  }
+  if (list.length > MAX_ROUTE_INSTRUCTIONS) fail(`At most ${MAX_ROUTE_INSTRUCTIONS} route instructions`);
+  return list.map((r) => routeInstruction(r, agent, programId));
+}
+
 /**
- * Carries out the approved proposal in one transaction: SyncNative for
- * wrapped-SOL sleeve accounts, begin_swap, the route given, finish_swap. The
- * plugin has no router: the route instructions come from the caller.
+ * A route in its object form, { instructions, lookupTables, computeUnitLimit }:
+ * the same instruction checks as the list form, at most 16 distinct lookup
+ * tables (addresses only: their contents are read from the chain), and a
+ * compute-unit limit of at most 1,400,000. `v0` says whether it needs a v0
+ * transaction.
+ */
+function routeObject(r, agent, programId) {
+  const unknown = Object.keys(r).filter((k) => !['instructions', 'lookupTables', 'computeUnitLimit'].includes(k));
+  if (unknown.length) fail(`A route object has only instructions, lookupTables and computeUnitLimit (found ${plain(unknown[0])})`);
+  const instructions = routeInstructions(r.instructions, agent, programId);
+  const tables = r.lookupTables ?? [];
+  if (!Array.isArray(tables) || tables.length > MAX_LOOKUP_TABLES) fail(`lookupTables must be a list of at most ${MAX_LOOKUP_TABLES} table addresses`);
+  const lookupTables = tables.map((t) => {
+    const table = text(t, 'A lookup table address');
+    try { if (V.toAddress(V.addressBytes(table)) !== table) throw new Error(); } catch { fail('A lookup table address is not an address'); }
+    return table;
+  });
+  if (new Set(lookupTables).size !== lookupTables.length) fail('A lookup table is listed twice');
+  const computeUnitLimit = r.computeUnitLimit ?? undefined;
+  if (computeUnitLimit !== undefined && (!Number.isSafeInteger(computeUnitLimit) || computeUnitLimit < 1 || computeUnitLimit > MAX_COMPUTE_UNIT_LIMIT)) {
+    fail(`computeUnitLimit must be a whole number from 1 to ${MAX_COMPUTE_UNIT_LIMIT}`);
+  }
+  return { instructions, lookupTables, computeUnitLimit, v0: lookupTables.length > 0 || computeUnitLimit !== undefined };
+}
+
+/** One v0 transaction with the route's lookup tables (read from the chain here) and compute-unit limit. Built and signed once. */
+async function sendV0(rpc, agent, instructions, { lookupTables, computeUnitLimit }, check) {
+  let tables;
+  try { tables = await getLookupTables(rpc, lookupTables); } catch (e) { fail(`A lookup table could not be used: ${plain(e.message)}`); }
+  const lifetime = await getBlockhash(rpc);
+  let tx;
+  try {
+    tx = buildV0Transaction({ payer: agent, instructions, ...lifetime, lookupTables: tables, computeUnitLimit });
+  } catch (e) {
+    fail(`The trade's transaction could not be built: ${plain(e.message)}`);
+  }
+  if (check) await check(tx, lifetime);
+  const result = await sendAndFinalize(rpc, { ...tx, lastValidBlockHeight: lifetime.lastValidBlockHeight });
+  if (result.state !== 'finalized') fail(`Transaction ${tx.signature} ${result.state}${result.error ? `: ${result.error}` : ''}`);
+  return tx.signature;
+}
+
+/** Jupiter's API key, from the JUPITER_API_KEY environment variable only. */
+const jupiterKey = (env) => (typeof env[JUPITER_KEY_VARIABLE] === 'string' && env[JUPITER_KEY_VARIABLE].trim() ? env[JUPITER_KEY_VARIABLE].trim() : undefined);
+
+/** num / den as a decimal string, rounded down to `places` decimal places. */
+export function decimal(num, den, places = PRICE_PLACES) {
+  const scaled = (num * 10n ** BigInt(places)) / den;
+  const digits = scaled.toString().padStart(places + 1, '0');
+  return places ? `${digits.slice(0, -places)}.${digits.slice(-places)}` : digits;
+}
+
+/**
+ * The price guard's arithmetic, all in BigInt: refuses `minOut` below
+ * ceil(expectedOut * floorBps / 10000) or above `guaranteedOut`, and
+ * returns what the proposal result reports. Prices are output tokens per
+ * input token (whole tokens, by the mints' decimals), rounded down.
+ */
+export function priceFloor({ amount: inAmount, minOut, expectedOut, guaranteedOut, floorBps, slippageBps, inputDecimals, outputDecimals }) {
+  if (expectedOut <= 0n || guaranteedOut > expectedOut) fail('Jupiter\'s quote is not usable (no output, or a guaranteed output above the expected one), so no proposal was made');
+  const floor = (expectedOut * floorBps + 9_999n) / 10_000n;
+  const percent = decimal(floorBps, 100n, 2);
+  if (minOut < floor) {
+    fail(`min_out ${minOut} is below the price floor of ${floor} (${percent}% of the ${expectedOut} Jupiter quotes now), so no proposal was made. Propose a min_out from ${floor} to ${guaranteedOut}`);
+  }
+  if (minOut > guaranteedOut) {
+    fail(`min_out ${minOut} is above the ${guaranteedOut} Jupiter guarantees now after ${slippageBps} bps of slippage, so the trade could not be carried out and no proposal was made. Propose a min_out from ${floor} to ${guaranteedOut}`);
+  }
+  // Output tokens per input token: (out / 10^od) / (in / 10^id).
+  const price = (out) => decimal(out * 10n ** BigInt(inputDecimals), inAmount * 10n ** BigInt(outputDecimals));
+  return {
+    source: 'Jupiter\'s hosted API, a third party, asked just before this proposal',
+    amount: String(inAmount), expectedOut: String(expectedOut), guaranteedOut: String(guaranteedOut), slippageBps: Number(slippageBps),
+    floorBps: Number(floorBps), floor: String(floor), minOut: String(minOut), inputDecimals, outputDecimals,
+    quotedPrice: price(expectedOut), minOutPrice: price(minOut),
+    priceUnit: `output tokens per input token, rounded down to ${PRICE_PLACES} decimal places`,
+  };
+}
+
+/**
+ * The mainnet price guard of `propose`: a fresh Jupiter build for the same
+ * mints and amount (the route is never used), checked with the kit's
+ * `routeFromJupiterBuild`, then `priceFloor` against its `outAmount` (the
+ * expected output) and `otherAmountThreshold` (the least after slippage).
+ * Fails closed: no quote, no proposal.
+ */
+async function quoteGuard({ config, env }, { agent, s, rpc, terms }) {
+  const floorBps = setting(config, 'min_out_floor_bps', DEFAULT_FLOOR_BPS, MIN_FLOOR_BPS, MAX_FLOOR_BPS);
+  const { accounts: mints } = await getAccounts(rpc, [terms.input_mint, terms.output_mint]);
+  const [input, output] = mints.map((m, i) => {
+    if (!m || ![V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].includes(m.owner) || m.data.length < 45) fail(`The ${i ? 'output' : 'input'} mint could not be read, so no proposal was made`);
+    return { program: m.owner, decimals: m.data[44] };
+  });
+  const common = { programId: s.programId, vault: s.vault, sleeveIndex: 0, inputMint: terms.input_mint, outputMint: terms.output_mint, inputTokenProgram: input.program, outputTokenProgram: output.program };
+  const destinationTokenAccount = I.sleeveAccounts(common).output;
+  const executorInputAccount = V.associatedTokenAddress(agent.address, terms.input_mint, input.program);
+  const apiKey = jupiterKey(env);
+  const want = { inputMint: terms.input_mint, outputMint: terms.output_mint, amount: terms.amount, destinationTokenAccount };
+  let expectedOut, guaranteedOut;
+  try {
+    const build = await fetchJupiterBuild({ fetch: connect.fetch, apiKey, ...want, taker: agent.address, slippageBps: DEFAULT_SLIPPAGE_BPS });
+    routeFromJupiterBuild(build, { ...want, minOut: 0n, executor: agent.address, executorInputAccount, vaultProgramId: s.programId });
+    if (typeof build.outAmount !== 'string' || !/^[0-9]{1,20}$/.test(build.outAmount)) throw new Error('Jupiter gave no usable outAmount');
+    expectedOut = BigInt(build.outAmount);
+    guaranteedOut = BigInt(build.otherAmountThreshold);
+  } catch (e) {
+    const why = plain(e.message);
+    fail(`No price quote could be had from Jupiter, so no proposal was made (on mainnet every proposal is checked against a fresh quote): ${apiKey ? why.replaceAll(apiKey, '[key]') : why}`);
+  }
+  return priceFloor({ amount: terms.amount, minOut: terms.minOut, expectedOut, guaranteedOut, floorBps, slippageBps: DEFAULT_SLIPPAGE_BPS, inputDecimals: input.decimals, outputDecimals: output.decimals });
+}
+
+/**
+ * Asks Jupiter's hosted API for a route for exactly the approved terms, and
+ * checks its answer with the kit's `routeFromJupiterBuild`. The API key (optional)
+ * comes only from the JUPITER_API_KEY environment variable.
+ */
+async function jupiterRoute({ args, env }, { p, agent, programId, executorInputAccount, destinationTokenAccount }) {
+  const slippageBps = args.slippage_bps === undefined ? DEFAULT_SLIPPAGE_BPS : args.slippage_bps;
+  if (!Number.isSafeInteger(slippageBps) || slippageBps < MIN_SLIPPAGE_BPS || slippageBps > MAX_SLIPPAGE_BPS) {
+    fail(`slippage_bps must be a whole number from ${MIN_SLIPPAGE_BPS} to ${MAX_SLIPPAGE_BPS}`);
+  }
+  const apiKey = jupiterKey(env);
+  const terms = { inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, destinationTokenAccount };
+  let route;
+  try {
+    const build = await fetchJupiterBuild({ fetch: connect.fetch, apiKey, ...terms, taker: agent.address, slippageBps });
+    route = routeFromJupiterBuild(build, { ...terms, minOut: p.minOut, executor: agent.address, executorInputAccount, vaultProgramId: programId });
+  } catch (e) {
+    const why = plain(e.message);
+    fail(`No Jupiter route was used, and nothing was sent: ${apiKey ? why.replaceAll(apiKey, '[key]') : why}`);
+  }
+  // The same checks as a route the caller passes. The kit's notes on anything unusual are reported, not sent.
+  const { notes, ...checked } = route;
+  return { ...routeObject(checked, agent, programId), ...(Array.isArray(notes) && notes.length && { notes: notes.map((n) => plain(String(n))) }) };
+}
+
+/** The most lamports one transaction can cost its one fee payer: the signature fees and, with a price, limit × price / 1,000,000. */
+function feeBound(bytes, instructions, computeUnitLimit) {
+  let limit = computeUnitLimit;
+  let price = 0n;
+  for (const ix of instructions) {
+    if (ix.programAddress !== COMPUTE_BUDGET_PROGRAM) continue;
+    const d = ix.data;
+    if (d[0] === 2 && d.length === 5) limit = new DataView(d.buffer, d.byteOffset, 5).getUint32(1, true);
+    else if (d[0] === 3 && d.length === 9) price = new DataView(d.buffer, d.byteOffset, 9).getBigUint64(1, true);
+    else fail('The trade\'s transaction has a compute-budget instruction the plugin cannot read, so nothing was sent');
+  }
+  const others = instructions.filter((ix) => ix.programAddress !== COMPUTE_BUDGET_PROGRAM).length;
+  limit ??= Math.min(MAX_COMPUTE_UNIT_LIMIT, DEFAULT_UNITS_PER_INSTRUCTION * others);
+  return SIGNATURE_FEE * BigInt(bytes[0]) + (BigInt(limit) * price + 999_999n) / 1_000_000n;
+}
+
+/** One account of a simulation answer, as getAccounts reads it, or null. */
+function simulatedAccount(a) {
+  if (a === null) return null;
+  if (typeof a?.owner !== 'string' || !Array.isArray(a.data) || a.data[1] !== 'base64' || typeof a.data[0] !== 'string'
+    || !(Number.isSafeInteger(a.lamports) || typeof a.lamports === 'bigint') || a.lamports < 0) throw new Error('an unreadable account');
+  return { owner: a.owner, lamports: BigInt(a.lamports), data: new Uint8Array(Buffer.from(a.data[0], 'base64')) };
+}
+
+/**
+ * The simulation guard, run on the exact signed bytes just before a swap is
+ * sent. The agent key signs and pays for the whole swap, so every program the
+ * route calls can spend what it holds. The vault bounds its own loss on chain;
+ * this bounds the agent's, for two accounts only: its SOL may fall by no more
+ * than the fee the message implies plus rent for at most three new token
+ * accounts, and its input token account must end with no less than it held,
+ * no delegate, no close authority, and the same mint and owner. Fails closed:
+ * no usable simulation, nothing sent.
+ */
+function simulationGuard(rpc, { agent, executorInputAccount, instructions, computeUnitLimit }) {
+  const refuse = (why) => fail(`The trade's transaction was simulated and refused, so nothing was sent: ${why}`);
+  return async (tx) => {
+    const watched = [agent.address, executorInputAccount];
+    let before, answer, after;
+    try {
+      ({ accounts: before } = await getAccounts(rpc, watched, { commitment: 'confirmed' }));
+      answer = await rpc('simulateTransaction', [Buffer.from(tx.bytes).toString('base64'), {
+        encoding: 'base64', sigVerify: true, replaceRecentBlockhash: false, commitment: 'confirmed', accounts: { encoding: 'base64', addresses: watched },
+      }]);
+    } catch (e) {
+      refuse(`the simulation could not be run (${plain(e.message)})`);
+    }
+    const value = answer?.value;
+    if (!value || !Array.isArray(value.accounts) || value.accounts.length !== 2 || value.err === undefined) refuse('the simulation gave no usable answer');
+    if (value.err !== null) refuse(`it fails (${plain(JSON.stringify(value.err))})`);
+    try { after = value.accounts.map(simulatedAccount); } catch { refuse('the simulation gave an unreadable account'); }
+    const creates = Math.min(MAX_SWAP_CREATES, instructions.filter((ix) => ix.programAddress === V.ATA_PROGRAM).length);
+    const bound = feeBound(tx.bytes, instructions, computeUnitLimit) + BigInt(creates) * TOKEN_ACCOUNT_RENT_BOUND;
+    const lost = (before[0]?.lamports ?? 0n) - (after[0]?.lamports ?? 0n);
+    if (lost > bound) refuse(`the agent key would lose ${lost} lamports, more than the ${bound} its fee and new token accounts can cost`);
+    const [was, is] = [before[1], after[1]];
+    if (!was || was.data.length < 165) refuse('the agent\'s input token account could not be read');
+    if (!is || is.owner !== was.owner || is.data.length < 165) refuse('the agent\'s input token account would be closed or changed');
+    const view = (a) => new DataView(a.data.buffer, a.data.byteOffset, 165);
+    if (!V.concat(is.data.subarray(0, 64)).every((b, i) => b === was.data[i])) refuse('the agent\'s input token account would change its mint or owner');
+    if (view(is).getBigUint64(64, true) < view(was).getBigUint64(64, true)) refuse('the agent\'s input token account would end with less than it holds now');
+    if (view(is).getUint32(72, true) !== 0) refuse('the agent\'s input token account would be left with a delegate');
+    if (view(is).getUint32(129, true) !== 0) refuse('the agent\'s input token account would be left with a close authority');
+  };
+}
+
+/**
+ * Carries out the approved proposal in one transaction: a compute-unit limit
+ * when the route sets one, SyncNative for wrapped-SOL sleeve accounts,
+ * begin_swap, the route, finish_swap. The route is a list of instructions
+ * (a legacy transaction, as before), an object { instructions, lookupTables,
+ * computeUnitLimit } (a v0 transaction when it names tables or a limit), or
+ * "jupiter": a route asked of Jupiter's hosted API for exactly the approved
+ * terms. The trade's transaction is built and signed once: when it fails or
+ * expires, nothing new is sent.
  */
 async function execute(ctx) {
-  const { args } = ctx;
+  const { args, config } = ctx;
   let route;
+  const jupiter = args.route === 'jupiter';
+  const mainnet = onMainnet(ctx.allowMainnet, pinnedRelease(ctx.releaseDir).manifest);
+  if (mainnet && !jupiter) fail('On mainnet only route "jupiter" is accepted: the plugin asks Jupiter for the route and checks it itself. Routes written as instructions are refused there. Nothing was sent');
+  const ceiling = mainnet ? setting(config, 'agent_max_lamports', DEFAULT_AGENT_MAX_LAMPORTS, MIN_AGENT_MAX_LAMPORTS) : undefined;
   const { agent, s, rpc } = await confirmedVault(ctx, (setup, key) => {
-    if (!Array.isArray(args.route) || args.route.length === 0) {
-      fail('A route is needed: the instructions that turn the input into the output. This plugin has no router; pass the route instructions from one');
-    }
-    if (args.route.length > MAX_ROUTE_INSTRUCTIONS) fail(`At most ${MAX_ROUTE_INSTRUCTIONS} route instructions`);
-    route = args.route.map((r) => routeInstruction(r, key, setup.programId));
+    if (jupiter) return;
+    if (typeof args.route === 'string') fail('route must be a list of instructions, a route object, or "jupiter"');
+    route = args.route && typeof args.route === 'object' && !Array.isArray(args.route)
+      ? routeObject(args.route, key, setup.programId)
+      : { instructions: routeInstructions(args.route, key, setup.programId), lookupTables: [], computeUnitLimit: undefined, v0: false };
   });
   const [v, now] = [await readVault(rpc, s), await chainTime(rpc)];
   const p = describeProposal(v, now);
   if (p.state !== 'approved') fail(`There is no approved proposal to carry out (the proposal is ${p.state})`);
   if (p.expired) fail('The approved proposal is past its execution window');
+  // A swap sent earlier for this proposal that may still land: nothing new is built while it can.
+  const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'vaults', `${s.vault}.json`) : null;
+  const pending = recordFile ? readJson(recordFile, null)?.pendingSwap : undefined;
+  if (pending && pending.seq === p.seq) {
+    const { value: [status] } = await rpc('getSignatureStatuses', [[pending.signature], { searchTransactionHistory: true }]);
+    const { blockHeight } = await rpc('getEpochInfo', [{ commitment: 'finalized' }]);
+    if ((status && status.err === null) || (!status && !(blockHeight > pending.lastValidBlockHeight))) {
+      return { pending: true, signature: pending.signature, message: `The swap sent earlier for proposal ${p.seq} is still pending and may land, so nothing new was sent. Check the trade's state with agent_vault_trade_status before trying again` };
+    }
+  }
+  const remember = (pendingSwap) => {
+    if (!recordFile) return;
+    const record = readJson(recordFile, null);
+    if (!record) return; // only an existing vault record carries it
+    if (pendingSwap) record.pendingSwap = pendingSwap;
+    else delete record.pendingSwap;
+    writeJson(recordFile, record);
+  };
+  if (pending) remember(null); // its blockhash has expired or it failed: it can no longer land
   // Each mint's token program is the one that owns it.
   const { accounts: mints } = await getAccounts(rpc, [p.inputMint, p.outputMint]);
   const [inputTokenProgram, outputTokenProgram] = mints.map((m, i) => {
@@ -479,17 +774,44 @@ async function execute(ctx) {
   const common = { programId: s.programId, vault: s.vault, sleeveIndex: 0, inputMint: p.inputMint, outputMint: p.outputMint, inputTokenProgram, outputTokenProgram };
   const { sleeve, input, output } = I.sleeveAccounts(common);
   const executorInputAccount = V.associatedTokenAddress(agent.address, p.inputMint, inputTokenProgram);
+  // The agent key signs the whole swap, so a route can spend its SOL: on mainnet it may hold at most the ceiling.
+  if (mainnet) {
+    const { accounts: [own] } = await getAccounts(rpc, [agent.address]);
+    const held = own?.lamports ?? 0n;
+    if (held > ceiling) {
+      fail(`The agent key holds ${held} lamports, above its ceiling of ${ceiling} (agent_max_lamports). It signs the whole swap, so a bad route could spend what it holds: move the fee money above the ceiling off the agent key, then try again. Nothing was sent`);
+    }
+  }
   // The agent's input account and the sleeve's output account must exist first; the agent pays their rent.
   const needed = [[agent.address, p.inputMint, inputTokenProgram, executorInputAccount], [sleeve, p.outputMint, outputTokenProgram, output]];
   const { accounts: existing } = await getAccounts(rpc, needed.map(([, , , a]) => a));
   const create = needed.filter((_, i) => existing[i] === null)
     .map(([owner, mint, tokenProgram]) => I.createTokenAccountIdempotent({ payer: agent.address, owner, mint, tokenProgram }));
   const prepared = create.length ? await send(rpc, agent, create) : null;
+  // Asked only once any account creation has finalized, just before the swap is built, so the route is fresh.
+  if (jupiter) route = await jupiterRoute(ctx, { p, agent, programId: s.programId, executorInputAccount, destinationTokenAccount: output });
   const sync = [[p.inputMint, input], [p.outputMint, output]].filter(([m]) => m === V.WSOL_MINT).map(([, a]) => I.syncNative(a));
-  const instructions = [...sync, I.beginSwap({ ...common, executor: agent.address, executorInputAccount }), ...route, I.finishSwap(common)];
-  const signature = await send(rpc, agent, instructions);
+  const instructions = [...sync, I.beginSwap({ ...common, executor: agent.address, executorInputAccount }), ...route.instructions, I.finishSwap(common)];
+  const guard = simulationGuard(rpc, { agent, executorInputAccount, instructions, computeUnitLimit: route.v0 ? route.computeUnitLimit : undefined });
+  // Recorded before it is sent (never a key): a later call finds it while it may still land.
+  const check = async (tx, lifetime) => {
+    await guard(tx);
+    remember({ signature: tx.signature, seq: p.seq, lastValidBlockHeight: lifetime.lastValidBlockHeight });
+  };
+  let signature;
+  try {
+    signature = route.v0 ? await sendV0(rpc, agent, instructions, route, check) : await send(rpc, agent, instructions, check);
+  } catch (e) {
+    // Finalized as failed, or expired: it can no longer land. An unclear answer keeps the record.
+    if (/^Transaction \S+ (failed|expired)/.test(e.message)) remember(null);
+    throw e;
+  }
+  remember(null);
   const after = describeProposal(await readVault(rpc, s), now);
-  return { signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state };
+  return {
+    signature, accountsCreated: prepared, executed: { seq: p.seq, inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, minOut: p.minOut }, proposalAfter: after.state,
+    transaction: route.v0 ? 'v0' : 'legacy', ...(route.notes && { routeNotes: route.notes }), ...(jupiter && { router: 'Jupiter\'s hosted API (a third party; the approved min_out is the only protection against its route)' }),
+  };
 }
 
 
@@ -685,13 +1007,13 @@ async function newSignatures(rpc, agent, known, since) {
  * `refund_topup_lamports` once; a top-up that did not land is tried again on
  * the next call. `busy` says what to do when another run holds the lock.
  */
-async function findPass({ config, releaseDir, env }, busy) {
+async function findPass({ config, releaseDir, env, allowMainnet }, busy) {
   const { manifest } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const dir = dataDirOf(config);
   const defaults = releaseDefaults(manifest);
   const { url, rpc } = rpcOf(config);
-  requireTestNetwork(manifest.network, [url]);
+  requireTestNetwork(manifest.network, [url], { allowMainnet });
   const lamports = topUpAmount(config, await getRent(rpc, 0));
   return locked(dir, busy, async () => {
     writeJson(path.join(dir, 'finder.json'), { lastRunAt: now() });
@@ -832,11 +1154,15 @@ export async function handle(request, env = process.env) {
   if (tool === 'new_key') return newAgentKey();
   if (!Object.hasOwn(TOOLS, tool ?? '')) fail(`Unknown tool ${plain(String(tool))}`);
   if (typeof releaseDir !== 'string') fail('No release directory');
-  const ctx = { args, config, releaseDir, env };
+  // Decided once per run, and passed to every network check.
+  const allowMainnet = mainnetOptIn(config, env);
+  const ctx = { args, config, releaseDir, env, allowMainnet };
   const result = await TOOLS[tool](ctx);
   // After the tool succeeds, so a vault found here is always reported.
   const finder = FINDS_TOO.has(tool) ? await quietFind(ctx) : null;
-  return finder && result && typeof result === 'object' ? { ...result, finder } : result;
+  const out = finder && result && typeof result === 'object' ? { ...result, finder } : result;
+  // Said once per result, whenever this run was allowed onto mainnet and the pinned release is there.
+  return onMainnet(allowMainnet, pinnedRelease(releaseDir).manifest) && out && typeof out === 'object' ? { ...out, warning: NETWORKS.MAINNET_WARNING } : out;
 }
 
 // The fingerprint a manifest file has: checked by pinnedRelease, and used by tests.

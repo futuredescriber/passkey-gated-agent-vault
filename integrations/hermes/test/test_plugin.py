@@ -269,7 +269,7 @@ class Tools(unittest.TestCase):
         for answer, message in (
             ("not json", "no answer"),
             ({"ok": False, "error": "The settings code is not valid"}, "The settings code is not valid"),
-            (subprocess.TimeoutExpired("node", 1), "resumes safely"),
+            (subprocess.TimeoutExpired("node", 1), "check the vault or trade state first"),
             (RuntimeError("boom"), "the tool failed"),
         ):
             vault_tools, restore = make(Bridge(answer))

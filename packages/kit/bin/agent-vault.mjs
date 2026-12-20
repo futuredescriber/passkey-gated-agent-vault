@@ -15,13 +15,14 @@ import * as V from '../../vault-client/src/index.js';
 import { isSignature } from '../src/receipts.js';
 import { checkVault } from '../src/check.js';
 import { verifyRelease } from '../src/release.js';
-import { checkOpening, closeTable, prepareTable } from '../src/opening.js';
+import { checkOpening, closeTable, invitationSetup, prepareTable } from '../src/opening.js';
 import { signOpeningInBrowser } from '../src/wallet-handoff.js';
 import { closeVault, readConfirmedVault, readStrictVault } from '../src/close.js';
+import { findSetup, keyRole, readRecoverable, recoverVault } from '../src/recover.js';
 import { NOT_CONFIRMED, sweepStray } from '../src/stray.js';
 import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
 import { createKeyFile, newKey, parseKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
-import { DEVNET, checkNetwork, checkUrl, createRpc, getAccounts, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
+import { DEVNET, MAINNET, MAINNET_WARNING, checkNetwork, checkUrl, createRpc, getAccounts, mainnetAllowed, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
 import {
   DEFAULTS, OlderSetup, SOL_ONLY, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
 } from '../src/setup.js';
@@ -56,6 +57,11 @@ const USAGE = `Usage: agent-vault <command> [options]
   close       close a vault for good, and move everything in it to its source wallet.
               Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]   (FILE: your own copy of the refund key)
+  recover     close a vault that has no saved setup here (such as one opened from the phone),
+              and move everything to its source wallet. Never do this if that is not your own wallet.
+                --rpc URL --key-file FILE (the refund key, or the source wallet's key)
+                (--settings CODE | --open-signature SIG | --vault ADDRESS) [--program-id ID]
+                [--fee-payer-file FILE] [--dry-run]
   sweep-stray move tokens sent to a vault's deposit address or its own address to its
               source wallet. Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]
@@ -65,7 +71,12 @@ const USAGE = `Usage: agent-vault <command> [options]
 
 Every other command takes --json. Files are kept in ~/.config/agent-vault/devnet,
 or in AGENT_VAULT_HOME. Its config.json can hold programId, network and rpc.
-An option given here is used instead of the one there.`;
+An option given here is used instead of the one there.
+
+Mainnet is refused unless you pass --allow-mainnet to a command that uses an RPC,
+or set AGENT_VAULT_ALLOW_MAINNET=1. It is off by default. This is an unaudited
+prototype and mainnet means real funds: turning it on is your own decision.
+Testnet is always refused.`;
 
 const HOME = kitHome();
 const FROM_CONFIG = ['programId', 'network', 'rpc'];
@@ -91,6 +102,26 @@ function required(options, name) {
   const value = setting(options, name);
   if (!value) throw new Error(`${flagOf(name)} is missing. Pass it${FROM_CONFIG.includes(name) ? `, or put ${name} in ${path.join(HOME, 'config.json')}` : ''}`);
   return value;
+}
+
+// ---------------------------------------------------------------- mainnet, only if the owner opts in
+
+/** The owner's opt-in: --allow-mainnet, or AGENT_VAULT_ALLOW_MAINNET=1. Nothing else turns it on: not config.json, a file, a link or an RPC. */
+const allowsMainnet = (options) => mainnetAllowed({ flag: options['allow-mainnet'] === true });
+
+let warned = false;
+/** Says once per run, on standard error, that the opt-in is on and this run's network is mainnet. It decides nothing: the checks do. */
+function warnIfMainnet(options, network) {
+  if (warned || network !== MAINNET || !allowsMainnet(options)) return;
+  warned = true;
+  console.error(MAINNET_WARNING);
+}
+
+/** The network check of a command that names its network itself. */
+function requireNetwork(options, network, urls) {
+  const kind = requireTestNetwork(network, urls, { allowMainnet: allowsMainnet(options) });
+  warnIfMainnet(options, network);
+  return kind;
 }
 
 // ---------------------------------------------------------------- the terminal
@@ -248,7 +279,7 @@ async function setup(options) {
   const name = required(options, 'network');
   const url = required(options, 'rpc');
   const network = name === 'devnet' ? DEVNET : name;
-  requireTestNetwork(network, [url]);
+  requireNetwork(options, network, [url]);
 
   const agent = signingAddress(options['agent-pubkey'], 'the agent\'s public key (--agent-pubkey)');
   const passkeyCode = required(options, 'passkeyCode').trim();
@@ -363,7 +394,7 @@ function loadSetup(options) {
   }
   const record = readRecord(file);
   const url = required(options, 'rpc');
-  requireTestNetwork(record.network, [url]);
+  requireNetwork(options, record.network, [url]);
   const s = readSetup(record);
   s.openSignature = receiptHint(file, 'openSignature', options, 'open-signature');
   return { file, record, s, rpc: createRpc(url) };
@@ -476,7 +507,7 @@ async function close(options) {
   const unasked = options['confirm-close'];
   if (unasked && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--confirm-close works only in tests. Run this yourself in a terminal window');
   const terminal = unasked ? null : openTerminal();
-  const { s, rpc } = loadSetup(options); // only for devnet or a local network
+  const { s, rpc } = loadSetup(options); // only for devnet or a local network (or mainnet, if the owner opted in)
   const { vault, exiting } = await readConfirmedVault(rpc, s);
   const destination = vault.creatorWallet;
   const { key } = loadRefundKey(s, options['key-file'], '. If you have your own copy of the key, pass it with --key-file FILE');
@@ -516,13 +547,71 @@ async function close(options) {
   };
 }
 
+/** Closes a vault from offline backups alone. Like `close`, it asks at the terminal first, unless it is a dry run. */
+async function recover(options) {
+  const unasked = options['confirm-recover'];
+  if (unasked && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--confirm-recover works only in tests. Run this yourself in a terminal window');
+  const dryRun = options['dry-run'] === true;
+  const terminal = unasked || dryRun ? null : openTerminal();
+  const url = required(options, 'rpc');
+  const rpc = createRpc(url);
+  const s = await findSetup(rpc, {
+    programId: setting(options, 'programId'), settings: options.settings, openSignature: options['open-signature'], vault: options.vault,
+    urls: [url], allowMainnet: allowsMainnet(options),
+  });
+  warnIfMainnet(options, s.network);
+  const { vault, exiting } = await readRecoverable(rpc, s);
+  const destination = vault.creatorWallet;
+  if (!options['key-file']) throw new Error('--key-file is missing: the refund key, or the source wallet\'s key');
+  const key = readKeyFile(options['key-file']);
+  const role = keyRole(s, vault, key);
+  const feePayer = options['fee-payer-file'] ? readKeyFile(options['fee-payer-file']) : undefined;
+  if (terminal) {
+    terminal.show([
+      '',
+      exiting ? `The vault ${s.vault} is already closed, for good. This only finishes moving its money.`
+        : `This closes the vault ${s.vault}. All trading stops for good. This cannot be undone.`,
+      'Everything in the vault goes to this wallet, read from the vault itself, and it cannot go anywhere else:',
+      `  ${destination}`,
+      'If that is not your own wallet, stop now: do not type close. This command cannot check whose it is.',
+      `Signing with the ${role} ${key.address}. ${feePayer ? `The fee payer ${feePayer.address}` : 'It'} pays the network fees, and the rent of any new accounts.`,
+      ...(s.openSignature ? [] : ['The opening transaction was not checked (no --open-signature): only the vault account was.']),
+      '',
+    ].join('\n'));
+    if (terminal.ask('Type close if that is your own wallet and you want this: ') !== 'close') throw new Error('you did not type close, so nothing was sent');
+    terminal.show('This can take several minutes.');
+  }
+  const notes = [];
+  const r = await recoverVault({ rpc, setup: s, key, feePayer }, { dryRun, agreed: { destination, exiting }, notes });
+  const done = !dryRun && r.closed && r.left.length === 0;
+  process.exitCode = dryRun || done ? 0 : 1;
+  const meaning = () => {
+    if (dryRun) return `DRY RUN: nothing was sent. Everything would go only to ${destination}.`;
+    if (!r.closed) return 'NOT CLOSED: nothing was sent, so this did not close the vault or move any money.';
+    if (!done) return `NOT FINISHED: the vault is closed, but something could not be moved to ${destination}. See below.`;
+    return `CLOSED: the vault is closed. Its money goes only to ${destination}, and a last check found none left to move.`;
+  };
+  return {
+    ...r,
+    notes,
+    text: () => [
+      meaning(),
+      `Vault: ${r.vault}. Signer: ${r.role} ${r.signer}. Fee payer: ${r.feePayer}.`,
+      ...(r.steps ?? []).map((x) => `Step ${x.step} (${x.accounts.join(', ')}): ${x.simulated === true ? 'simulated, would succeed' : x.simulated === false ? `simulated, would FAIL: ${x.error}` : x.error}`),
+      ...(r.swept ?? []).map((a) => `Moved: ${a}`),
+      ...(r.left ?? []).map(({ account, reason }) => `Left: ${account}: ${reason}`),
+      ...notes.map((x) => `Note: ${x}`),
+    ].join('\n'),
+  };
+}
+
 /** Moves stray tokens to the source wallet. Like `close`, it asks at the terminal first. */
 async function strays(options) {
   // For tests only: no question. This comes before anything else is read or done.
   const unasked = options['confirm-sweep'];
   if (unasked && process.env.AGENT_VAULT_TEST !== '1') throw new Error('--confirm-sweep works only in tests. Run this yourself in a terminal window');
   const terminal = unasked ? null : openTerminal();
-  const { s, rpc } = loadSetup(options); // only for devnet or a local network
+  const { s, rpc } = loadSetup(options); // only for devnet or a local network (or mainnet, if the owner opted in)
   const { vault, confirmed } = await readStrictVault(rpc, s);
   if (!confirmed) throw new Error(NOT_CONFIRMED);
   const destination = vault.creatorWallet;
@@ -556,7 +645,7 @@ async function strays(options) {
 }
 
 async function sweepIn(options) {
-  const { s, rpc } = loadSetup(options); // only for devnet or a local network
+  const { s, rpc } = loadSetup(options); // only for devnet or a local network (or mainnet, if the owner opted in)
   await readRunningVault(rpc, s); // refuse closed/wrong vaults before reading any key
   const keyPath = options['key-file'] ?? path.join(HOME, 'agent.json');
   if (!options['key-file'] && !fs.existsSync(keyPath)) {
@@ -655,8 +744,10 @@ async function releaseCommand(options) {
   const fingerprint = required(options, 'fingerprint');
   let manifest, readError;
   try { manifest = jsonFile(file); } catch (e) { readError = e; }
+  const allowMainnet = allowsMainnet(options);
+  warnIfMainnet(options, manifest?.network);
   const report = await verifyRelease({ manifest, readError, fingerprint, url, rpc, pageUrl: options['page-url'],
-    icUrl: options['ic-url'], icRootKey: options['ic-root-key'] });
+    icUrl: options['ic-url'], icRootKey: options['ic-root-key'], allowMainnet });
   if ((name === 'check-opening' || name === 'sign-opening') && report.checks.every(c => c.status === 'passed')) {
     try {
       const amount = required(options, 'amount');
@@ -685,6 +776,7 @@ async function releaseCommand(options) {
       network: manifest.network,
       rpc,
       port,
+      allowMainnet,
       onListening: ({ url: handoffUrl }) => {
         console.error(`Open in your desktop browser with Phantom/Solflare/Backpack:\n  ${handoffUrl}`);
         if (!options['no-open'] && process.env.AGENT_VAULT_TEST !== '1') openBrowser(handoffUrl);
@@ -710,9 +802,11 @@ async function releaseCommand(options) {
 async function tableCommand(options) {
   const url = required(options, 'rpc');
   const invitation = jsonFile(required(options, 'invitation'));
+  const allowMainnet = allowsMainnet(options);
+  if (allowMainnet) warnIfMainnet(options, invitationSetup(invitation.settings).network);
   const lookupTable = await prepareTable({ rpc: createRpc(url), url, settings: invitation.settings, lookupTable: invitation.lookupTable,
     agent: readKeyFile(path.join(HOME, 'agent.json')),
-    stateDir: options['state-dir'] });
+    stateDir: options['state-dir'], allowMainnet });
   return { lookupTable, text: r => r.lookupTable };
 }
 
@@ -723,13 +817,23 @@ async function closeTableCommand(options) {
     throw new Error(`Lookup table flag ${options['lookup-table']} disagrees with invitation lookupTable ${invitation.lookupTable}`);
   }
   const agentFile = options['agent-key'] ?? path.join(HOME, 'agent.json');
+  const rpc = createRpc(url);
+  const allowMainnet = allowsMainnet(options);
+  if (allowMainnet) {
+    if (invitation?.settings !== undefined) warnIfMainnet(options, invitationSetup(invitation.settings).network);
+    else {
+      // No invitation names the network, so ask the RPC, only to say the warning before anything is sent. closeTable decides for itself.
+      try { warnIfMainnet(options, await rpc('getGenesisHash')); } catch { /* closeTable reports it */ }
+    }
+  }
   const result = await closeTable({
-    rpc: createRpc(url),
+    rpc,
     url,
     settings: invitation?.settings,
     lookupTable: options['lookup-table'] ?? invitation?.lookupTable,
     agent: readKeyFile(agentFile),
     stateDir: options['state-dir'],
+    allowMainnet,
   });
   return {
     ...result,
@@ -748,20 +852,23 @@ async function closeTableCommand(options) {
   };
 }
 
+/** The switch of every command that reaches a network check. */
+const MAINNET_SWITCH = 'allow-mainnet';
 const COMMANDS = {
-  'verify-release': [releaseCommand, RELEASE_FLAGS],
-  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction']],
-  'sign-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction', 'port'], ['no-open']],
-  'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir']],
-  'close-table': [closeTableCommand, ['invitation', 'lookup-table', 'state-dir', 'agent-key', 'rpc']],
+  'verify-release': [releaseCommand, RELEASE_FLAGS, [MAINNET_SWITCH]],
+  'check-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction'], [MAINNET_SWITCH]],
+  'sign-opening': [releaseCommand, [...RELEASE_FLAGS, 'invitation', 'wallet', 'amount', 'max-network-fee', 'passkey-code', 'proof', 'transaction', 'port'], ['no-open', MAINNET_SWITCH]],
+  'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir'], [MAINNET_SWITCH]],
+  'close-table': [closeTableCommand, ['invitation', 'lookup-table', 'state-dir', 'agent-key', 'rpc'], [MAINNET_SWITCH]],
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended']],
-  status: [status, ['setup', 'rpc', 'open-signature']],
-  links: [links, ['setup', 'rpc', 'page', 'open-signature']],
-  'refund-key': [refundKey, ['setup', 'rpc', 'open-signature']],
-  close: [close, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-close']],
-  'sweep-stray': [strays, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-sweep']],
-  'sweep-in': [sweepIn, ['setup', 'rpc', 'key-file', 'open-signature']],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended', MAINNET_SWITCH]],
+  status: [status, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],
+  links: [links, ['setup', 'rpc', 'page', 'open-signature'], [MAINNET_SWITCH]],
+  'refund-key': [refundKey, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],
+  close: [close, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-close', MAINNET_SWITCH]],
+  recover: [recover, ['rpc', 'program-id', 'settings', 'open-signature', 'vault', 'key-file', 'fee-payer-file'], ['dry-run', 'confirm-recover', MAINNET_SWITCH]],
+  'sweep-stray': [strays, ['setup', 'rpc', 'key-file', 'open-signature'], ['confirm-sweep', MAINNET_SWITCH]],
+  'sweep-in': [sweepIn, ['setup', 'rpc', 'key-file', 'open-signature'], [MAINNET_SWITCH]],
   demo: [demo, ['starter-pairs', 'token-list']],
 };
 

@@ -4,7 +4,7 @@
 
 import * as V from './vault-client/index.js';
 import * as N from './chain.js';
-import { DEPLOYMENTS, NETWORKS, PROGRAM_ID, VERSION } from './config.js';
+import { DEPLOYMENTS, MAINNET_BUILD, MAINNET_WARNING, NETWORKS, PROGRAM_ID, TESTNET_BUILD, VERSION } from './config.js';
 import { FEE_LINE, OLDER_VAULT, REFUND_KEY, clean, groupDigits, rpcOrigin, text, utcTime } from './text.js';
 import { browserLink, inAppBrowser, inAppText, otherBrowser, passkeyBlocked, phoneOs } from './inapp.js';
 
@@ -36,7 +36,19 @@ export function el(tag, attrs = {}, ...children) {
   e.append(...children.flat());
   return e;
 }
-export const partNodes = (parts) => parts.map((p) => (typeof p === 'string' || p instanceof Node ? p : el('span', { class: 'label' }, p.label)));
+
+let mainnetNote = null;
+/**
+ * A mainnet build's warning, first on the page and kept on screen while it
+ * scrolls. Called before a link is read; takes nothing, so a link cannot
+ * word it, move it or leave it out. Other builds show nothing.
+ */
+export function showMainnetWarning() {
+  if (!MAINNET_BUILD || mainnetNote?.isConnected) return;
+  mainnetNote = el('p', { class: 'mainnet-warning', role: 'note' }, MAINNET_WARNING);
+  document.body.prepend(mainnetNote);
+}
+export const partNodes = (parts) => parts.map((p) => (typeof p === 'string' || p instanceof Node ? p : p.addr ? el('span', { class: 'addr' }, p.addr) : el('span', { class: 'label' }, p.label)));
 export const li = (parts, attrs = {}) => el('li', attrs, ...partNodes(Array.isArray(parts) ? parts : [parts]));
 export const status = (msg) => {
   $('status').replaceChildren(...(typeof msg === 'string' ? [msg] : msg));
@@ -278,6 +290,7 @@ export async function loadVault(rpc, address) {
 /** Stops unless the endpoint serves the one network this page's program id is pinned to. */
 export function checkNetwork(genesis) {
   const pinned = DEPLOYMENTS[PROGRAM_ID];
+  if (TESTNET_BUILD) throw new Stop('This page is pinned to Solana testnet, which it does not support. Nothing was read or sent.', 'wrong-network');
   if (genesis !== pinned) {
     throw new Stop(`This network endpoint is not the network this vault lives on. It serves genesis hash ${genesis}; this page's vault program lives only on ${NETWORKS[pinned] ?? 'the network with genesis hash'} ${pinned}. Use an endpoint of that network.`, 'wrong-network');
   }
@@ -408,7 +421,7 @@ export async function renderFee(box, rpc, wallet, update, v, { stored = null, li
   });
   box.replaceChildren(
     ...say(note),
-    ...(note === FEE_LINE.none ? [el('p', { class: 'small' }, "Advanced, if you can't open the link in that browser: another key can pay the network fee instead.")] : []),
+    ...(note === FEE_LINE.none ? [el('p', { class: 'small' }, "A fee key is any separate Solana key that holds a little SOL. It only pays the network fee. The vault's own refund key is refused here.")] : []),
     el('label', { for: 'fee-key' }, 'Paste a Solana key that holds a little SOL (base58, or a JSON array of 64 numbers).'),
     ...(v?.opened ? [el('p', { class: 'warn' }, 'Never paste your refund key here.')] : []),
     input, use, msg, el('p', { class: 'small' }, `The key is not stored or sent anywhere except as the fee payer's signature. ${grants}`),
@@ -492,6 +505,10 @@ export async function runAction({ rpc, fee }, spec) {
     $('sentence').replaceChildren(...partNodes(short ?? d.sentence));
     $('full').hidden = !short;
     $('full').replaceChildren(...(short ? partNodes(d.sentence) : []));
+    // A trade's terms, on the card: built from the signed proposal (and the page's own list), never from the link.
+    const terms = spec.terms?.(state, d) ?? null;
+    $('terms').hidden = !terms;
+    $('terms').replaceChildren(...(terms ?? []).map((l) => el('p', l.warn ? { class: 'warn' } : {}, ...partNodes(l.parts))));
     $('consequence').hidden = !d.consequence;
     if (d.consequence) $('consequence').replaceChildren(...partNodes(d.consequence));
     $('config').hidden = !d.lines;

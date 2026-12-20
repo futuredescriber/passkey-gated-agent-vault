@@ -6,8 +6,10 @@
 import * as V from './vault-client/index.js';
 import { NETWORKS, TOKENS } from './config.js';
 
-export const text = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.label)).join('');
+export const text = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.label ?? p.addr)).join('');
 export const label = (s) => ({ label: s });
+/** A full address, signed, shown in groups of four so it wraps on a phone and is easy to compare. */
+export const addr = (a) => ({ addr: a.match(/.{1,4}/g).join(' ') });
 
 // ---------------------------------------------------------------- text from outside
 
@@ -159,10 +161,10 @@ export function formatAmount(units, decimals) {
   return `${groupDigits(s.slice(0, s.length - decimals))}.${frac}`;
 }
 
-/** num/den as a decimal rounded half up to `sig` significant digits. */
-export function ratio(num, den, sig = 6) {
+/** num/den as a decimal rounded to `sig` significant digits: half up, or `up` / `down` (`mode`). */
+export function ratio(num, den, sig = 6, mode = 'half') {
   if (num === 0n) return '0';
-  const round = (a, b) => (2n * a + b) / (2n * b);
+  const round = mode === 'up' ? (a, b) => (a + b - 1n) / b : mode === 'down' ? (a, b) => a / b : (a, b) => (2n * a + b) / (2n * b);
   const intDigits = (num / den).toString().length;
   if (num >= den && intDigits >= sig) {
     const scale = 10n ** BigInt(intDigits - sig);
@@ -205,7 +207,7 @@ export function duration(secs) {
 
 // ---------------------------------------------------------------- names
 
-export const sleeveName = (i) => (i === 0 ? 'Treasury (sleeve 0)' : `Sleeve ${i}`);
+export const sleeveName = (i) => (i === 0 ? 'Treasury' : `Sleeve ${i}`);
 
 /** "25.00 USDC" with USDC a label, for an amount whose decimals are known. */
 export function amountParts(units, decimals, mint) {
@@ -256,11 +258,57 @@ export function tradeLine(p, reserveMint) {
   return null;
 }
 
+/** Significant digits of the worst-case price on the approval card. */
+export const PRICE_DIGITS = 6;
+
+export const UNLISTED_MINT = "This token is not on this page's list. Check the full address yourself before approving.";
+export const NO_PRICE_FEED = 'This page cannot see market prices. Compare this price with a price source you opened yourself, not one the agent sent.';
+export const MIN_IS_NOTHING = 'WARNING: the minimum is 1 base unit or less, so it gives no protection: approving lets this trade return almost nothing.';
+
+/**
+ * The terms of a trade on the main card, from the signed proposal only: the
+ * full address of each token not on this page's list (and of the token
+ * traded), both amounts with their units, and the worst-case price the
+ * minimum implies, rounded against the owner (a buy's price up, a sell's
+ * down). The decimals are signed, and the program checks them against the
+ * mints when the trade runs. `reserveMint` (read from Solana) only says
+ * which side is the buy. Null when neither side is `reserveMint`.
+ * Returns lines: `{ parts, warn }`.
+ */
+export function tradeTerms(p, reserveMint) {
+  const buy = p.inputMint === reserveMint;
+  if (!buy && p.outputMint !== reserveMint) return null;
+  const token = buy ? p.outputMint : p.inputMint;
+  const unit = (m) => (TOKENS[m] ? [label(TOKENS[m].symbol)] : [m === token ? 'token' : 'reserve token']);
+  const amt = (units, dec, m) => [`${formatAmount(units, dec)} `, ...(TOKENS[m] ? unit(m) : [`of the ${unit(m)[0]} above (${dec} decimals)`])];
+  const lines = [];
+  const mintLine = (m, what) => {
+    lines.push({ parts: [`${what}: `, ...(TOKENS[m] ? [label(TOKENS[m].symbol), ', '] : []), addr(m)] });
+    if (!TOKENS[m]) lines.push({ parts: [UNLISTED_MINT], warn: true });
+  };
+  mintLine(token, buy ? 'Token you buy' : 'Token you sell');
+  if (!TOKENS[reserveMint]) mintLine(reserveMint, buy ? 'Token you pay with' : 'Token you receive');
+  lines.push({ parts: [buy ? 'You pay exactly ' : 'You sell exactly ', ...amt(p.amount, p.inputDecimals, p.inputMint), ' and get at least ', ...amt(p.minOut, p.outputDecimals, p.outputMint), '.'] });
+  // Display units: in = amount / 10^inDec, out = minOut / 10^outDec.
+  const inScaled = p.amount * 10n ** BigInt(p.outputDecimals);
+  const outScaled = p.minOut * 10n ** BigInt(p.inputDecimals);
+  if (buy) {
+    lines.push({ parts: p.minOut === 0n ? ['There is no minimum: you could get nothing for what you pay.']
+      : ['At worst you pay ', ratio(inScaled, outScaled, PRICE_DIGITS, 'up'), ' ', ...unit(p.inputMint), ' per ', ...unit(p.outputMint), '.'], warn: p.minOut === 0n });
+  } else {
+    lines.push({ parts: p.amount === 0n ? ['This sells nothing.']
+      : ['At worst you receive ', ratio(outScaled, inScaled, PRICE_DIGITS, 'down'), ' ', ...unit(p.outputMint), ' per ', ...unit(p.inputMint), '.'] });
+  }
+  if (p.minOut <= 1n) lines.push({ parts: [MIN_IS_NOTHING], warn: true });
+  lines.push({ parts: [NO_PRICE_FEED] });
+  return lines;
+}
+
 export const APPROVE_BUTTON = 'Approve with Face ID';
 
 /** The fee key, in one sentence where the owner must do something. */
 export const FEE_LINE = Object.freeze({
-  none: "This browser doesn't have this vault's key. Open the link in the browser you set the vault up in.",
+  none: "This browser keeps no key to pay the network fee. If the vault was set up in a browser on this device, open the link there; if it was set up from a computer, paste a fee key under Details.",
   low: 'The refund key this phone keeps holds too little SOL to pay the network fee. Paste a fee key under Details.',
   lowLink: 'The refund key this phone keeps holds too little SOL to pay the network fee, so the fee key in the link pays.',
 });

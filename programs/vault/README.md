@@ -186,7 +186,12 @@ fee-recipient addresses.
 7. Real Jupiter routes on a local mainnet fork (about 3 minutes per case;
    reads mainnet over the public RPC and Jupiter's keyless API; each case
    fetches a fresh route and clones its accounts just before running, ending
-   PASS, FAIL, or INCONCLUSIVE; results written to `test/fork/results/`):
+   PASS, FAIL, or INCONCLUSIVE; results written to `test/fork/results/`).
+   Each swap is one v1 transaction (SIMD-0385: no lookup tables, at most 64
+   addresses, up to 4,096 bytes) built by the kit's `buildV1Transaction`,
+   with Jupiter's `maxAccounts` set so the route fits, so
+   `solana-test-validator` must be Agave 4.5 or later (4.4.2's RPC refuses
+   v1 transactions; the v1 runs so far used 4.5.0-alpha.4):
 
    ```bash
    (cd test && npm run test:fork)                     # every case
@@ -446,9 +451,17 @@ A swap transaction is: `SyncNative` on any wrapped-SOL sleeve account of the
 swap (`instructions.syncNative`; unsynced accounts are refused), `begin_swap`,
 the external route (normally a Jupiter instruction with the executor as taker
 and the sleeve's ATA as destination, `wrapAndUnwrapSol=false`), and
-`finish_swap`. Ask Jupiter for `maxAccounts` of about 40 so the transaction
-fits in 1,232 bytes; approval and execution together usually need two
-transactions.
+`finish_swap`. The kit sends it as one v1 transaction (SIMD-0385,
+`buildV1Transaction`: no lookup tables, at most 64 addresses, up to 4,096
+bytes), with Jupiter's `maxAccounts` set by `v1RouteAccountBudget` to 64 less
+the addresses only the vault's own instructions name. The compute-unit limit
+and the account-data limit go in the message; v1 gives 0 for either when it
+is left out, so the fork test sets 1,400,000 units and 64 MiB
+(`MAX_LOADED_ACCOUNTS_DATA_SIZE`, what a v0 transaction gets by default). Jupiter treats
+`maxAccounts` as an estimate, so the encoder still refuses a route that comes
+back too large. A v0 transaction with lookup tables
+(`buildV0Transaction`) is limited to 1,232 bytes, and the Hermes plugin's
+own route objects still use it.
 
 An exit is one `exit` (passkey) or `close_to_source` (source wallet or refund
 key), followed by one `sweep` per token account (anyone; send separately so a

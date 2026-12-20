@@ -11,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
-import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showWhere, stop } from './ui.js';
+import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -74,6 +74,21 @@ function priceParts(p) {
   return ['Implied price at the minimum: you receive at least ', r.outPerIn, ' ', ...sym(p.outputMint), ' per ', ...sym(p.inputMint), ...(r.inPerOut ? [', that is, you pay at most ', r.inPerOut, ' ', ...sym(p.inputMint), ' per ', ...sym(p.outputMint)] : []), '. This page has no price feed: compare this with the market price yourself.'];
 }
 
+/**
+ * A swap's terms on the card (text.js `tradeTerms`, signed values only), and
+ * for a sell whose minimum is under half its recorded cost, a warning that
+ * says where that cost came from.
+ */
+function termsLines(s, p) {
+  const r = s.v.sleeves[p.sleeve]?.reserveMint;
+  if (p.kind !== V.PROPOSAL_KIND.swap) return null;
+  const lines = T.tradeTerms(p, r);
+  if (!lines || p.outputMint !== r) return lines;
+  const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
+  if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this vault far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
+  return lines;
+}
+
 /** Caps, windows and purchase cost for a swap, from Solana. */
 function swapFacts(s, p) {
   const sl = s.v.sleeves[p.sleeve];
@@ -81,10 +96,10 @@ function swapFacts(s, p) {
   const r = sl.reserveMint;
   if (p.inputMint === r) {
     const used = C.windowUsed({ hour: sl.windowHour, spent: sl.window }, s.now);
-    return [['This is a buy. It spends ', ...reserveAmt(p.amount, r), " of the sleeve's per-trade cap of ", ...reserveAmt(sl.perTradeCap, r), '. Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), '.']];
+    return [['This is a buy. It spends ', ...reserveAmt(p.amount, r), " of this vault's per-trade cap of ", ...reserveAmt(sl.perTradeCap, r), '. Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), '.']];
   }
   const pos = sl.positions.find((x) => x.mint === p.inputMint);
-  if (!pos) return [['This is a sell of a token this sleeve has no recorded purchase of; the program will refuse it.']];
+  if (!pos) return [['This is a sell of a token this vault has no recorded purchase of; the program will refuse it.']];
   const counted = (pos.cost * p.amount + pos.held - 1n) / pos.held;
   const sold = C.windowUsed(sl.sellWindow, s.now);
   return [
@@ -113,6 +128,7 @@ const SCREENS = {
     return runAction({ rpc, fee }, {
       verb: T.APPROVE_BUTTON,
       line: (s, d) => T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint),
+      terms: (s, d) => termsLines(s, d.proposal),
       load,
       payload: (s) => s.v.proposal.signedBytes,
       describe: (s, payload) => C.describeApprove(payload, { now: s.now }),
@@ -305,7 +321,7 @@ const SCREENS = {
         [`The spending caps and payout wallet are fixed. Approved proposals must be carried out within ${T.duration(v.executionWindow)}.`],
         ...v.passkeys.map((k, i) => [`Passkey ${i + 1}: ${V.hexEncode(k.pubkey)} on page address ${T.originText(k.origin)}`]),
         ...v.destinations.map((d) => [`Source wallet: ${d}. ${T.SOURCE_LIMITS}`]),
-        ...v.reserveWindows.map((w) => ['Bought across all sleeves in the last 24 hours: ', ...reserveAmt(C.windowUsed(w, now), w.mint)]),
+        ...v.reserveWindows.map((w) => ['Bought by this vault in the last 24 hours: ', ...reserveAmt(C.windowUsed(w, now), w.mint)]),
         [`Passkey actions so far: ${T.groupDigits(String(v.actionCounter))}`],
       ], { id: 'ov-keys' }),
     );
@@ -489,9 +505,11 @@ function allowOnly(rpc) {
 async function main() {
   if (window.top !== window.self) {
     document.body.replaceChildren(el('p', { role: 'alert', class: 'big' }, 'This page refuses to run inside a frame. Open it directly in your browser.'));
+    showMainnetWarning();
     setState('framed');
     return;
   }
+  showMainnetWarning(); // a mainnet build only (config.js): before the link is read
   if (leaveInAppBrowser()) return; // a chat app's own browser: before anything renders
   addEventListener('hashchange', () => location.reload());
   showWhere();

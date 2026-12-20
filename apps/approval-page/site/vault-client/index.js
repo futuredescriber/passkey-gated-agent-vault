@@ -1,5 +1,6 @@
 // Client library for the vault program: addresses, instruction builders,
-// the passkey message, and account decoding. No dependencies.
+// the passkey message, account decoding, and the v1 transaction format
+// (SIMD-0385). No dependencies.
 
 import { addressBytes, base58Encode, equalBytes, sha256, utf8 } from './bytes.js';
 import { BPF_UPGRADEABLE_LOADER, programDataAddress } from './addresses.js';
@@ -13,6 +14,7 @@ export * from './bytes.js';
 export * from './layout.js';
 export * from './message.js';
 export * from './webauthn.js';
+export * from './v1.js';
 export { instructions };
 
 /** SHA-256 of a relying-party id, as authenticatorData carries it. */

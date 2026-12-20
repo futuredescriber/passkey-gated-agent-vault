@@ -74,6 +74,10 @@ plugin settings in the desktop app):
 | `rpc` | required | An `https://` devnet RPC, or a local validator at `http://127.0.0.1` |
 | `page_rpc` | optional | An RPC URL that may appear in the owner's approval links. Without it, `agent_vault_propose_trade` gives the link's parts but no link |
 | `refund_topup_lamports` | optional, default 2000000 | How much the agent sends to a vault's refund key for approval fees (0.002 SOL): once when `agent_vault_find_vault` matches the vault to an invitation, and as a refill in `agent_vault_propose_trade` |
+| `allow_mainnet` | optional, default false | Only when exactly `true` do the tools pass the kit's mainnet opt-in to every network check; each result on mainnet then carries the kit's warning. Needs a kit copy that has the opt-in; without one the tools refuse the setting |
+| `min_out_floor_bps` | optional, default 9700 | Mainnet only: the price floor of `agent_vault_propose_trade`, as a share of the output a fresh Jupiter quote expects (9000 to 10000). See "What the tool guards do" |
+| `agent_max_lamports` | optional, default 50000000 | Mainnet only: `agent_vault_execute_trade` refuses while the agent key holds more than this (at least 20000000). See "What the tool guards do" |
+| `JUPITER_API_KEY` | secret, optional | Jupiter's API key, used only by `agent_vault_execute_trade` with `route: "jupiter"` and by the mainnet price check of `agent_vault_propose_trade`. Read through Hermes's secret settings, passed only to the bridge's environment and sent only in Jupiter's `x-api-key` header; never read from a file, logged, or put in an error. Without it Jupiter's keyless, slower limit applies |
 | `ic_url`, `ic_root_key` | optional | Where the page canister is read (default `https://icp-api.io`), and a local replica's root key (local-validator releases only) |
 
 The canister checks need `@noble/curves` 2.4.0: run `npm ci` once in
@@ -225,16 +229,108 @@ key's public address, in its result.
 - **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
   `wait_seconds`): the current proposal: `none`, `pending` (with its
   approve-by time), or `approved` (with its execute-by time).
-- **`agent_vault_execute_trade`** (`settings`, `open_signature`, `route`):
-  carries out the approved proposal in one legacy transaction: `SyncNative`
-  for wrapped-SOL sleeve accounts, `begin_swap`, the route, `finish_swap`.
-  First, if missing, it creates the agent's input token account and the
-  sleeve's output token account (the agent pays their rent). The program
-  cancels the whole transaction unless the vault receives at least the
-  approved minimum. `route` is a list of instructions
-  (`{programId, accounts: [{address, signer, writable}], data}` with base64
-  data); a route may not call the vault program, and only the agent key can
-  sign.
+- **`agent_vault_execute_trade`** (`settings`, `open_signature`, `route`,
+  optional `slippage_bps`): carries out the approved proposal in one
+  transaction: a compute-unit limit when the route sets one, `SyncNative` for
+  wrapped-SOL sleeve accounts, `begin_swap`, the route, `finish_swap`. First,
+  if missing, it creates the agent's input token account and the sleeve's
+  output token account (the agent pays their rent). The program cancels the
+  whole transaction unless the vault receives at least the approved minimum.
+  The trade's transaction is built and signed once; if it fails or expires,
+  nothing new is sent. `route` has three forms; in each, at most 16
+  instructions, none may call the vault program, and only the agent key can
+  sign:
+  - a list of instructions
+    (`{programId, accounts: [{address, signer, writable}], data}` with base64
+    data): a legacy transaction, as before;
+  - an object `{instructions, lookupTables, computeUnitLimit}`: a v0
+    transaction that loads accounts from up to 16 address lookup tables
+    (given as addresses; their contents are read from the chain, and a table
+    that is not an active table of the lookup-table program is refused) with
+    a compute-unit limit of at most 1,400,000;
+  - the string `"jupiter"`: the plugin asks Jupiter's hosted API
+    (`https://api.jup.ag/swap/v2/build`) for a route for exactly the approved
+    mints and amount, with the agent key as taker and the sleeve's output
+    account as destination. The answer is refused unless its amount and
+    mints are the approved ones, its guaranteed minimum after slippage is at
+    least the approved `min_out`, its swap instruction calls Jupiter's
+    aggregator program and names the sleeve's output account, and nothing in
+    it calls the vault program or needs another signer, and it echoes no
+    platform fee. Only Jupiter's swap instruction (and, if any, idempotent
+    creates, paid by the agent, of the agent's own token accounts for the
+    input or output mint or of the sleeve's output account, each once) is
+    sent, as v0 with Jupiter's lookup tables and a 1,400,000-unit limit; no
+    priority fee is set. The build is asked only after any account-creation
+    transaction has finalized. Anything unusual that was not refused (such
+    as no swap mode) is reported in the result's `routeNotes`.
+
+  In the list and object forms no instruction may call the compute-budget
+  program; the plugin sets the budget itself.
+
+  **Simulation before sending (every form, every network).** The exact
+  signed swap is simulated first (signatures checked, blockhash kept), and
+  nothing is sent unless the simulation has no error, the agent key's SOL
+  falls by no more than the fee the transaction implies (5,000 lamports a
+  signature plus limit × price / 1,000,000 when a price is set) plus
+  2,500,000 lamports of rent for each token account it may create (at most
+  three), and the agent's input token account ends with no less than it held,
+  no delegate, no close authority, and the same mint and owner. When the
+  simulation cannot be run or read, nothing is sent. This watches only those
+  two accounts: tokens in the agent's other token accounts, and a simulation
+  that differs from what lands, are not covered.
+
+  **A swap still in flight.** Before a swap is sent, its signature, the
+  proposal's number and its last valid block height are written to the
+  vault's record in the data folder (never a key). A later execute for the
+  same proposal that finds it checks that signature: while it may still land,
+  the result is `{pending: true, signature, message}` and nothing new is sent;
+  once its block height has passed with no landing, or it failed, the record
+  is cleared and a new swap is built.
+
+  **The router is Jupiter's hosted API, a third party. The owner's approved
+  `min_out` is the only protection against its route:** the checks above read
+  what Jupiter's answer says, not what its instructions do. The agent key
+  signs the route, so the programs it calls can spend the agent key's own SOL
+  and the token accounts of the agent that the route names. The vault itself
+  gives up exactly the approved amount and must receive at least `min_out`,
+  or the whole transaction is undone. This path has unit tests of the exact
+  bytes sent; see the repository's status page for what has run on a chain.
+
+**What the tool guards do.** The tools are called by a model, which can be
+wrong or misled by what it reads. When the pinned release is on mainnet and
+`allow_mainnet` is on, the tool layer adds these checks:
+
+- `agent_vault_propose_trade` first asks Jupiter's hosted API to build a
+  swap of the same mints and amount (50 bps of slippage; the route is never
+  used) and reads its `outAmount` (the expected output) and
+  `otherAmountThreshold` (the least after slippage). It makes no proposal
+  when `min_out` is below `min_out_floor_bps` of the expected output (rounded
+  up; default 9700, so 97%), or above the guaranteed output, which could
+  never be carried out. When no quote can be had, it makes no proposal. The
+  result's `priceCheck` holds the quote used: `amount`, `expectedOut`,
+  `guaranteedOut`, `slippageBps`, `floorBps`, `floor`, `minOut`, the mints'
+  decimals, and `quotedPrice` and `minOutPrice` (output tokens per input
+  token, rounded down to 12 decimal places), all as exact strings, for the
+  agent's message to the owner. Off mainnet there is no quote.
+- `agent_vault_execute_trade` accepts only `route: "jupiter"`; routes given
+  as instructions are refused. Off mainnet all three forms stay.
+- `agent_vault_execute_trade` refuses, before it sends anything, while the
+  agent key holds more than `agent_max_lamports` (default 50,000,000, 0.05
+  SOL). The agent key signs the whole swap, so a bad route can spend its
+  SOL; the ceiling bounds that loss. An opening pays the agent at most 0.01
+  SOL and top-ups move SOL off the key, so normal use stays under it; fee
+  money above it should be moved off the key.
+- On every network, `slippage_bps` for the jupiter route is 1 to 300.
+
+The Jupiter key comes only from `JUPITER_API_KEY`, passed only to the
+bridge for a proposal or a jupiter route; no other environment variable of
+the Hermes process reaches the bridge. These guards stop a mistaken or
+misled agent that uses these tools. They do not stop anyone who holds the
+agent key and writes transactions themselves, and they read Jupiter's
+answer, a third party's, not what its route will do. The owner's own check
+of the approval card remains the control, and the approved `min_out` is
+what the program enforces. The guards have unit tests against a simulated
+network only.
 
 **Carrying out an approved trade.** `agent_vault_propose_trade` writes
 `<data_dir>/watches/<vault>-<seq>.json` (mode 0600) holding the RPC URL, the
@@ -313,10 +409,9 @@ cannot tell).
 
 ## Not built
 
-- **No router.** Nothing here finds a route or a price; `agent_vault_execute_trade`
-  needs the route instructions from elsewhere, and the plugin adds no
-  DEX aggregator. The trade must fit one legacy transaction (1,232 bytes):
-  routes that need address lookup tables are not supported.
+- **No router of its own.** Nothing here finds a route or a price. A route
+  comes from the caller, or from Jupiter's hosted API with `route: "jupiter"`.
+  The trade must fit one transaction (1,232 bytes). No priority fee is set.
 - **The settings never come from the plugin:** for the kit path
   (`agent_vault_prepare_invitation`), the owner's kit builds them; for the
   phone path (`agent_vault_invite`), the owner's phone setup page (`#do=open`)

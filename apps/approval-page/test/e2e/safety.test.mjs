@@ -145,7 +145,7 @@ test('RPC lies about a token\'s decimals: the page shows the lie, the program re
   try {
     const page = A.page;
     assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: PROXY, vault: S.vault, mint, amount: 500_000, to, fee: fee.b58 })), 'ready');
-    assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 5,000.00 of an unlisted token (500,000 base units at 2 decimals) from the treasury (sleeve 0) to wallet ${to}. Token: ${mint}.`);
+    assert.equal(await textOf(page, '#sentence'), `Withdraw exactly 5,000.00 of an unlisted token (500,000 base units at 2 decimals) from the treasury to wallet ${to}. Token: ${mint}.`);
     assert.equal(await confirmAndGo(page, 'WITHDRAW'), 'unknown');
     assert.match(await page.locator('#outcome').textContent(), /\(ClientDataRejected, error 19\), but Solana does not show this action yet/);
   } finally {

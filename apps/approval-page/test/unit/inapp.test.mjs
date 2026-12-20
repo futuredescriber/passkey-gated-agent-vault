@@ -161,7 +161,7 @@ test('iOS browsers: Safari, Chrome, Edge, other; null off iOS', () => {
 });
 
 test('no key in this browser: one sentence; on iOS, Safari from another browser (primary), Chrome from Safari (quiet)', () => {
-  assert.equal(FEE_LINE.none, "This browser doesn't have this vault's key. Open the link in the browser you set the vault up in.");
+  assert.equal(FEE_LINE.none, "This browser keeps no key to pay the network fee. If the vault was set up in a browser on this device, open the link there; if it was set up from a computer, paste a fee key under Details.");
   const loc = { protocol: 'https:', host: 'pages.example:8443', pathname: '/', search: '', hash: '#do=exit&vault=V111111111111&rpc=https%3A%2F%2Frpc.example', href: 'https://elsewhere.example/' };
   const same = 'pages.example:8443/#do=exit&vault=V111111111111&rpc=https%3A%2F%2Frpc.example';
   assert.deepEqual(otherBrowser(loc, CHROME_IOS), { name: 'Safari', href: `x-safari-https://${same}`, primary: true });

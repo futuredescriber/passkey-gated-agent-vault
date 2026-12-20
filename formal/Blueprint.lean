@@ -181,6 +181,30 @@ structure Claims : Prop where
             { Vault.Example.request with amount }
             to t)
             z
+  -- What the agent key can do alone, and two traces that mark the model's limits.
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/AgentBounds.lean.
+  passkey_events_signed : Vault.Claim.passkey_events_signed
+  passkey_events_need_signature : Vault.Claim.passkey_events_need_signature
+  unsigned_step_keeps_routing : Vault.Claim.unsigned_step_keeps_routing
+  agent_key_distinct : Vault.Claim.agent_key_distinct
+  begun_proposals_unique : Vault.Claim.begun_proposals_unique
+  begins_bounded_by_approvals : Vault.Claim.begins_bounded_by_approvals
+  begin_within_window : Vault.Claim.begin_within_window
+  swap_round_trip : Vault.Claim.swap_round_trip
+  treasury_debit_classified : Vault.Claim.treasury_debit_classified
+  custody_lamport_debit_classified : Vault.Claim.custody_lamport_debit_classified
+  agent_only_segment : Vault.Claim.agent_only_segment
+  deposit_source_unchecked : Vault.Claim.deposit_source_unchecked
+  swap_output_from_custody : Vault.Claim.swap_output_from_custody
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/Lockdown.lean.
+  lock_effective : Vault.Claim.lock_effective
+  lock_permanent : Vault.Claim.lock_permanent
+  lock_keeps_exits_open : Vault.Claim.lock_keeps_exits_open
+  exit_effective : Vault.Claim.exit_effective
+  exit_pays_target : Vault.Claim.exit_pays_target
+  close_always_available : Vault.Claim.close_always_available
+  close_waits_for_open_swap : Vault.Claim.close_waits_for_open_swap
+  exit_sweeps_unsigned : Vault.Claim.exit_sweeps_unsigned
 
 theorem certified : Claims where
   net_all := @Spec.net_all
@@ -205,5 +229,26 @@ theorem certified : Claims where
   wallet_enrollment_reachable := Vault.wallet_enrollment_reachable
   positive_reachability := @Vault.positive_reachability
   overdraw_rejected := @Vault.overdraw_rejected
+  passkey_events_signed := Vault.passkey_events_signed
+  passkey_events_need_signature := Vault.passkey_events_need_signature
+  unsigned_step_keeps_routing := Vault.unsigned_step_keeps_routing
+  agent_key_distinct := Vault.agent_key_distinct
+  begun_proposals_unique := Vault.begun_proposals_unique
+  begins_bounded_by_approvals := Vault.begins_bounded_by_approvals
+  begin_within_window := Vault.begin_within_window
+  swap_round_trip := Vault.swap_round_trip
+  treasury_debit_classified := Vault.treasury_debit_classified
+  custody_lamport_debit_classified := Vault.custody_lamport_debit_classified
+  agent_only_segment := Vault.agent_only_segment
+  deposit_source_unchecked := Vault.deposit_source_unchecked
+  swap_output_from_custody := Vault.swap_output_from_custody
+  lock_effective := Vault.lock_effective
+  lock_permanent := Vault.lock_permanent
+  lock_keeps_exits_open := Vault.lock_keeps_exits_open
+  exit_effective := Vault.exit_effective
+  exit_pays_target := Vault.exit_pays_target
+  close_always_available := Vault.close_always_available
+  close_waits_for_open_swap := Vault.close_waits_for_open_swap
+  exit_sweeps_unsigned := Vault.exit_sweeps_unsigned
 
 end Blueprint
