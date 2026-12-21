@@ -485,18 +485,34 @@ New:
                   env.deployment.wrappedAt i, n⟩]
 ```
 
-## Observations
+## Second round (owner's go-ahead after the six stages)
 
-- Swap compute rose from about 20,000 to 35,000 units in `npm run measure`
-  (still far under 200,000). Not investigated yet.
-- `execute_move` is not in the measurement table yet.
+Results and commands are in `docs/STATUS.md` ("Second round at `38859b6`").
+
+- `treasury_debit_classified` not tightened: not provable as stated, nothing
+  loosened. Missing: a fact that a finished swap's route source is never a
+  vault sleeve account. The program does not check it (`finish_swap`,
+  `src/ix/swap.rs`, never sees the route's source; `trade::check_finish`
+  and `trade::finish` check only the two snapshot accounts and their
+  balances); the token program's owner-signature rule is what protects the
+  other sleeves. Making it provable means adding that fact to the model's
+  finish guard as an assumption about the token program, and a matching
+  assumption in `formal-extracted`: an owner decision, not taken.
+- SBF target check and 14 mutation checks passed; local validator run with
+  moves and treasury withdrawals added and passing; `execute_move` measured;
+  page browser and phone suites passing (phone test fixed, the fault was
+  also on `main`).
+- Not run: canister suite (download), suite fork run (mainnet and Jupiter).
 
 ## Open
 
-- Stage 4 choices for the owner: `Keys` now also maps the program's USDC
+- Stage 4 assumptions for the owner: `Keys` now also maps the program's USDC
   mint to the model's; `Exec.executeMove` assumes its two sleeve token
   accounts are different accounts (`Chain` is not assumed injective) and
   that the move's transfer withholds no fee (reserve assets only).
+- Whether to add "a swap route's source is not a vault account" to the
+  model as a token-program assumption, so `treasury_debit_classified` can
+  be tightened.
 - `scripts/expected-build.json` refreshed at `2313096` with
   `node scripts/reviewer-demo.mjs --record-build --skip-extracted`: verified
   build, `vault.so` 97,176 bytes; the demo's opening, closing, changed

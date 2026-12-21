@@ -208,8 +208,35 @@ takes the two sleeve token accounts to be different accounts.
 | Hand-written model (host) | `lake build` in `formal` | **Build completed** (26 jobs) |
 | Suppressions | `rg -n 'set_option' formal/ formal-extracted/Proofs/ formal-extracted/AxiomsCheck.lean` | **0 matches** |
 
-Not run for this change: the opt-in SBF target check (`extract-target.sh`),
-`--from-source`, `cargo test` (no Rust changed), and any mutation check.
+Not run for this change: `--from-source` and `cargo test` (no Rust changed).
+
+### Second round at `38859b6` (no Rust or Lean changed)
+
+| Check | Command | Result |
+|---|---|---|
+| Extraction and proofs again | `scripts/check-extracted.sh` | **Passed**, same counts (26 claims, 851 theorems) |
+| SBF target check | `extract-target.sh` in a throwaway container (network on only to add `rust-src` inside it) | **Passed**: `Generated files match for sbpfv3-solana-solana.` |
+| Mutation checks (throwaway container, never committed) | drop one check, `extract.sh`, `lake build <module>`, restore | **All 14 caught**: `account.rs` 4 (owner, signer, sleeve key, delegate), `moves.rs` 4 (same sleeve, approved state, sleeve count, open swap), `proposal.rs` 6 (reserve mint, same sleeve, `min_out`, two mints, stored `to_sleeve`, `to_sleeve` range); restored tree passed `extract.sh --check` and `check.sh` |
+| Local validator (Agave 4.4.2) | `npm run test:validator -- --preload` in `programs/vault/test` | **6/6** (358 s), including a new run: treasury plus a SOL and a USDC sleeve, three passkey-approved moves (SOL and USDC), refusals before approval and on replay, withdrawals from the treasury, a withdrawal from a trading sleeve refused |
+| LiteSVM | `npm test` in `programs/vault/test` | **224/224** |
+| Compute (LiteSVM, highest of 25) | `npm run measure` | `execute_move` 19,077 (SOL), 31,074 (USDC); approve and execute in one transaction 24,108; on the validator 10,077 to 17,574; the earlier swap "rise" is address-dependent bump search, seen on `main` too (20,210 to 26,210 over six runs) |
+| Page browser suite (Agave 4.5.0-alpha.4) | `npm run test:e2e` in `apps/approval-page` | **75/75** (302 s) |
+| Page phone suite | `npm run test:phone` | **1 pass, 1 skipped** (screenshots only); its mainnet-refusal loop had turned the test's own page into a mainnet build, also on `main`, now fixed |
+| Page unit, kit, kit e2e, plugin e2e | `npm test`; `npm test`; `packages/kit/test/e2e/run.sh`; `integrations/hermes/test/e2e/run.sh` | **122/122**, **222/222**, **2/2**, **2/2** |
+
+Not run: the page canister suite (would download the 0.48 MB asset canister
+Wasm), the mainnet-fork tests and the trading suite on a fork (both read
+mainnet and Jupiter's API), `--from-source`, Lean-model mutations. The
+browser suite has no case that drives a move or several sleeves.
+
+`treasury_debit_classified` could not be tightened to "a swap debits only
+its own sleeve's account": the model's `finishSwap` takes tokens from its
+route source and checks only that the source is not the swap's output
+account, so a route naming another sleeve's account is allowed. The program
+has no check of its own here either; other sleeves are protected by the
+token program (a transfer needs the account owner's signature, and only the
+vault signs for a sleeve, never through a delegate or `Approve`). Nothing
+was loosened or changed.
 
 ## Mainnet opt-in, v0 and Jupiter route, local page hosting (`feat/mainnet-small-size`)
 
