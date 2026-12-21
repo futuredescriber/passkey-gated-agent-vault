@@ -332,6 +332,6 @@ theorem withdraw_refines_model
   intro r h payout hr account fee
   obtain ⟨h1, h2, h3⟩ := h payout hr account fee
   exact ⟨h1, h2, h3, hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12,
-    hl.13, hl.14, hl.15, hl.16⟩
+    hl.13, hl.14, hl.15, hl.16, hl.17⟩
 
 end Proofs

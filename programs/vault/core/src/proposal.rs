@@ -192,7 +192,7 @@ pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
     p.recorded_at.set(now);
     p.approve_by.set(t.approve_by);
     p.approved_at.set(0);
-    v.sales.state = PROPOSAL_NONE;
+    v.sales.status = PROPOSAL_NONE;
     Ok(())
 }
 
@@ -203,11 +203,11 @@ pub fn cancel(v: &mut Vault, signer: &Key) -> Result<(), Error> {
     if signer != &v.proposer {
         return Err(Error::WrongSigner);
     }
-    if v.proposal.state == PROPOSAL_NONE && v.sales.state == PROPOSAL_NONE {
+    if v.proposal.state == PROPOSAL_NONE && v.sales.status == PROPOSAL_NONE {
         return Err(Error::WrongProposalState);
     }
     v.proposal.state = PROPOSAL_NONE;
-    v.sales.state = PROPOSAL_NONE;
+    v.sales.status = PROPOSAL_NONE;
     Ok(())
 }
 

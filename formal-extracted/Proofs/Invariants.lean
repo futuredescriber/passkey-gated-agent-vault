@@ -9,6 +9,7 @@ import Proofs.BeginSwap
 import Proofs.FinishSwap
 import Proofs.Open
 import Proofs.Move
+import Proofs.Sales
 
 /-!
 # The account invariants over a run of the program
@@ -31,8 +32,8 @@ are then restated for reachable accounts (the `*_reach` corollaries).
   changes only `action_counter` and a passkey's `proven` byte; here any
   values of the two fields;
 - `cancel`, `approve`, `lock`, `begin_exit` (`exit`), `close_to_source`,
-  `record`, `charge`, `open`, `finish` and `execute` (`execute_move`),
-  which return the account;
+  `record`, `charge`, `open`, `finish` and `execute` (`execute_move`), and
+  the sale list's `record`, `approve` and `load`, which return the account;
 - `take` (`sweep`), which returns sleeve `i`'s positions, stored in sleeve
   `i` (`sleeve_mut(index)` in `ix/exit.rs`);
 - `add_token`, which returns sleeve `i` (`sleeve_mut(sleeve)` in
@@ -43,8 +44,9 @@ the sleeve count, so those steps name a sleeve below the count. Instructions
 that only check (`withdraw`, `check_*`, `sleeve_bump`, `sweep_sol`, `sweep_stray`,
 `wrap_sol`, `sweep_in`) leave the account as it was, so they are no step. A
 step is a successful call: on an error the wrapper returns it and the
-transaction is discarded. No other step requires the checks that the
-wrapper runs before it.
+transaction is discarded. Only the sale list's
+`approve` and `load` require the checks that the wrapper runs before them
+(`check_approve`, a pending list; `check_load`, an entry not loaded before).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -105,11 +107,11 @@ theorem frame_setSleeve {v : state.Vault} {i : Nat} (hi : i < 4) {sl : state.Sle
 /-- A change that keeps those fields and leaves `exiting` and the proposal
     state in range keeps `Inv`. -/
 theorem inv_of_frame {v v' : state.Vault} (hi : Inv v) (hf : Frame v v')
-    (he : v'.exiting.val ≤ 1) (hs : v'.proposal.state.val ≤ 2) : Inv v' := by
+    (he : v'.exiting.val ≤ 1) (hs : v'.proposal.state.val ≤ 2) (hl : SalesOK v'.sales) : Inv v' := by
   obtain ⟨⟨o1, o2, o3⟩, ⟨s1, s2, s3, s4, s5⟩, -, hd, hS⟩ := hi
   have hk := hf.sleeves
   obtain ⟨c1, c2⟩ := s5
-  refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_⟩, ⟨he, hs⟩, ?_, ?_⟩
+  refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_⟩, ⟨he, hs, hl⟩, ?_, ?_⟩
   · rw [hf.opened, o1]
   · rw [hf.confirmed, o2]
   · rw [hf.active, o3]
@@ -159,11 +161,19 @@ inductive Step : state.Vault → state.Vault → Prop
       (h : trade.finish v ia oa = ok (.Ok (), v')) : Step v v'
   | move (v v' : state.Vault)
       (h : moves.execute v = ok (.Ok (), v')) : Step v v'
+  | recordSales (v v' : state.Vault) (now approve_by : I64) (terms : Array proposal.Terms 8#usize)
+      (count : U8) (h : sales.record v now approve_by terms count = ok (.Ok (), v')) : Step v v'
+  | approveSales (v v' : state.Vault) (now : I64)
+      (hc : sales.check_approve v now = ok (.Ok ()))
+      (h : sales.approve v now = ok v') : Step v v'
+  | loadSale (v v' : state.Vault) (executor : Bytes32) (now : I64) (index : U8)
+      (hc : sales.check_load v executor now index = ok (.Ok ()))
+      (h : sales.load v index = ok (.Ok (), v')) : Step v v'
 
 /-- Every step keeps `Inv`. -/
 theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := by
   cases hs with
-  | passkey c ps => exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2
+  | passkey c ps => exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2.1 hi.wf.2.2
   | cancel _ signer h =>
     have hc := cancel_spec v signer
     rw [h, WP.spec_ok] at hc
@@ -173,12 +183,13 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc
       exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp)
+        (salesOK_none _)
   | approve _ now h =>
     have hc := approve_spec v now
     rw [h, WP.spec_ok] at hc
     obtain ⟨-, hv⟩ := hc
     rw [hv]
-    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp)
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp) hi.wf.2.2
   | lock _ h =>
     have hc := lock_spec v
     rw [h, WP.spec_ok] at hc
@@ -187,12 +198,14 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp only [c1, not_true_eq_false, ↓reduceIte] at hc
       obtain ⟨-, rfl⟩ := hc
       exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp)
+        (salesOK_none _)
     · simp [c1] at hc
   | exit _ dest h =>
     have hc := begin_exit_spec v dest
     rw [h, WP.spec_ok] at hc
     subst hc
     exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) (by simp) (by simp)
+      (salesOK_none _)
   | close _ authority h =>
     have hc := close_to_source_spec v authority
     rw [h, WP.spec_ok] at hc
@@ -204,16 +217,17 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc
       exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) (by simp) (by simp)
+        (salesOK_none _)
   | sweep i hix a sleeve mint program close plan ps' h =>
     have := hi.bound; unfold SleeveBound at this
-    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨rfl, rfl, id⟩) hi.wf.1 hi.wf.2
+    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨rfl, rfl, id⟩) hi.wf.1 hi.wf.2.1 hi.wf.2.2
   | addToken i hix mint sl' h =>
     have := hi.bound; unfold SleeveBound at this
     have hc := add_token_spec (sleeveAt v i) mint
     rw [h, WP.spec_ok] at hc
     have hk := listedOK_add_token (sleeveAt v i) mint (.Ok ()) sl' hc
     have hfr := add_token_frame (sleeveAt v i) mint (.Ok ()) sl' hc
-    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨hk.1, by rw [hfr], hk.2⟩) hi.wf.1 hi.wf.2
+    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨hk.1, by rw [hfr], hk.2⟩) hi.wf.1 hi.wf.2.1 hi.wf.2.2
   | record _ now t h =>
     have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc
@@ -230,7 +244,7 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
         obtain ⟨-, hrec⟩ := hlt hlt'
         obtain ⟨hv', -, hst, -⟩ := hrec
         rw [hv']
-        refine inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 ?_
+        refine inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 ?_ (salesOK_none _)
         simp [hst]
     · obtain ⟨hr', -⟩ := hne hr
       exact absurd hr'.symm hr
@@ -241,12 +255,12 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     obtain ⟨-, ⟨sl, rw, hv', hsame⟩, -⟩ := hc
     subst hv'
     exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      fun j hj => keeps_of_same (hsame j hj).1 (hsame j hj).2, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2
+      fun j hj => keeps_of_same (hsame j hj).1 (hsame j hj).2, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2.1 hi.wf.2.2
   | openSwap _ ia oa ib ob h =>
     have hc := open_spec v ia oa ib ob
     rw [h, WP.spec_ok] at hc
     obtain ⟨sw, rfl, -⟩ := hc
-    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2.1 hi.wf.2.2
   | finish _ ia oa h =>
     have hc := finish_spec v ia oa hi.bound
     rw [h, WP.spec_ok] at hc
@@ -258,7 +272,7 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
       obtain ⟨ps', -, hcl⟩ := hc
       obtain ⟨sl, -, -, hsl, rfl⟩ := hcl (by simp)
       exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-        fun j hj => keeps_of_same (hsl j hj).1 (hsl j hj).2, rfl, rfl, rfl⟩ hi.wf.1 (by simp)
+        fun j hj => keeps_of_same (hsl j hj).1 (hsl j hj).2, rfl, rfl, rfl⟩ hi.wf.1 (by simp) hi.wf.2.2
   | move _ h =>
     have hc := execute_spec v hi.bound
     rw [h, WP.spec_ok] at hc
@@ -267,8 +281,38 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · rw [itePos hok] at hc
       obtain ⟨-, ps', sl, -, -, -, hsame, rfl⟩ := hc
       exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-        fun j hj => keeps_of_same (hsame j hj).1 (hsame j hj).2, rfl, rfl, rfl⟩ hi.wf.1 (by simp)
+        fun j hj => keeps_of_same (hsame j hj).1 (hsame j hj).2, rfl, rfl, rfl⟩ hi.wf.1 (by simp) hi.wf.2.2
     · rw [iteNeg hok] at hc; simp at hc
+  | recordSales _ now ab terms count h =>
+    have hc := sales_record_spec v now ab terms count hi.bound
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    obtain ⟨-, hc8, -, -, hR⟩ := hc.2 trivial
+    have hsl := salesOK_recorded hR hc8
+    rw [hR.frame] at hsl ⊢
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp) hsl
+  | approveSales _ now hc1 h =>
+    have c1 := sales_check_approve_spec v now
+    rw [hc1] at c1; simp only [WP.spec_ok] at c1
+    split_ifs at c1 with b1 b2 b3 b4 b5
+    have hc := sales_approve_spec v now
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨-, hv⟩ := hc
+    rw [hv]
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2.1
+      ⟨by simp, fun _ => hi.wf.2.2.2 (by rw [not_not.mp b4]; decide)⟩
+  | loadSale _ executor now index hc1 h =>
+    have c1 := check_load_spec v executor now index
+    rw [hc1] at c1
+    obtain ⟨-, -, -, -, hst, -, -, hic, hi8, hun, -⟩ := (WP.spec_ok _).mp c1 rfl
+    have hc := load_spec v index hi8
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    have hL := hc.2 trivial
+    have hsl := salesOK_loaded hL hi.wf.2.2 (by rw [hst]; decide) (mem_unusedOf.mpr ⟨hic, hun⟩)
+    have hps : v'.proposal.state.val ≤ 2 := by rw [hL.state]; simp
+    rw [hL.frame] at hsl hps ⊢
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hps hsl
 
 /-- The account written by a successful `wallet_open` (the hypotheses of
     `wallet_open_refines_model` that concern the account) satisfies `Inv`. -/
@@ -495,5 +539,47 @@ theorem execute_move_refines_model_reach
       Links addr v' (Vault.controlAfter now.val s (.executeMove (proposalOf addr v.proposal))) ∧
       v'.action_counter = v.action_counter ⦄ :=
   execute_move_refines_model addr d sig now s v hl (reachable_inv hr).setup h1
+
+theorem record_sales_refines_model_reach
+    (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now approve_by : I64)
+    (s : Vault.State) (v : state.Vault) (signer : Bytes32) (terms : Array proposal.Terms 8#usize) (count : U8)
+    (hl : Links addr v s) (hr : Reachable v) (hinj : Function.Injective addr)
+    (h1 : proposal.check_record v signer now = ok (.Ok ())) :
+    sales.record v now approve_by terms count ⦃ r v' => r = .Ok () →
+      let ps := (List.range count.val).map (saleOf addr v'.sales)
+      (∀ k, k < count.val → EntryIs (entryAt v'.sales k) (termAt terms k)) ∧
+      i64 v'.sales.approve_by = approve_by.val ∧
+      Vault.Allowed d sig now.val s (.recordSales (addr signer) ps) ∧
+      Links addr v' (Vault.controlAfter now.val s (.recordSales (addr signer) ps)) ∧
+      v'.action_counter = v.action_counter ⦄ :=
+  record_sales_refines_model addr d sig now approve_by s v signer terms count hl (reachable_inv hr).opened
+    (reachable_inv hr).setup hinj h1
+
+theorem approve_sales_refines_model_reach
+    (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
+    (s : Vault.State) (t : Vault.Ticket) (v : state.Vault)
+    (hl : Links addr v s) (hr : Reachable v) :
+    sales.check_approve v now ⦃ r => r = .Ok () →
+      let ps := (unusedOf v.sales).map (saleOf addr v.sales)
+      s.sales = .pending ps ∧
+      (Vault.verify d sig s now.val 15 t (.approveSales ps) →
+        Vault.Allowed d sig now.val s (.approveSales ps t)) ∧
+      sales.approve v now ⦃ v' =>
+        Links addr v' (Vault.controlAfter now.val s (.approveSales ps t)) ∧
+        v'.action_counter = v.action_counter ⦄ ⦄ :=
+  approve_sales_refines_model addr d sig now s t v hl (reachable_inv hr).opened
+
+theorem load_sale_refines_model_reach
+    (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
+    (s : Vault.State) (v : state.Vault) (executor : Bytes32) (index : U8)
+    (hl : Links addr v s) (hr : Reachable v)
+    (h1 : sales.check_load v executor now index = ok (.Ok ())) :
+    sales.load v index ⦃ r v' => r = .Ok () →
+      let p := saleOf addr v.sales index.val
+      proposalOf addr v'.proposal = p ∧ v'.proposal.state = 2#u8 ∧
+      Vault.Allowed d sig now.val s (.loadSale (addr executor) p) ∧
+      Links addr v' (Vault.controlAfter now.val s (.loadSale (addr executor) p)) ∧
+      v'.action_counter = v.action_counter ⦄ :=
+  load_sale_refines_model addr d sig now s v executor index hl (reachable_inv hr).setup (reachable_inv hr).wf.2.2 h1
 
 end Proofs

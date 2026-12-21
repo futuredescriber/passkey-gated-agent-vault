@@ -95,7 +95,7 @@ fn eight_full_size_sales_run_once_each_from_one_approval() {
         assert_eq!(again, Err(Error::WrongProposalState));
     }
     // All eight fit in one day although the day cap is five trades.
-    assert_eq!((v.sales.state, v.proposal.state), (PROPOSAL_NONE, PROPOSAL_NONE));
+    assert_eq!((v.sales.status, v.proposal.state), (PROPOSAL_NONE, PROPOSAL_NONE));
     assert_eq!(proposal::check_record(v, &AGENT, 270), Ok(()));
 }
 
@@ -183,13 +183,13 @@ fn the_vault_holds_one_live_thing_at_a_time() {
     assert_eq!(sales::check_approve(v, 201), Err(Error::ProposalExpired));
     assert_eq!(proposal::check_record(v, &AGENT, 201), Ok(()));
     proposal::record(v, 201, &Terms { approve_by: 300, ..sale(0) }).unwrap();
-    assert_eq!((v.sales.state, v.proposal.state, v.proposal_seq.get()), (PROPOSAL_NONE, PROPOSAL_PENDING, 44));
+    assert_eq!((v.sales.status, v.proposal.state, v.proposal_seq.get()), (PROPOSAL_NONE, PROPOSAL_PENDING, 44));
     assert_eq!(sales::check_approve(v, 201), Err(Error::WrongProposalState));
     // And a list clears an expired proposal.
     assert_eq!(proposal::check_record(v, &AGENT, 300), Err(Error::ProposalSlotBusy));
     assert_eq!(proposal::check_record(v, &AGENT, 301), Ok(()));
     sales::record(v, 301, 400, &eight(), 2).unwrap();
-    assert_eq!((v.sales.state, v.proposal.state), (PROPOSAL_PENDING, PROPOSAL_NONE));
+    assert_eq!((v.sales.status, v.proposal.state), (PROPOSAL_PENDING, PROPOSAL_NONE));
     assert_eq!(proposal::check_approve(v, 301), Err(Error::WrongProposalState));
 }
 
@@ -234,7 +234,7 @@ fn cancel_lock_down_and_exit_stop_what_is_left() {
         let v = vault_from_bytes_mut(&mut data).unwrap();
         sell(v, 200, 0).unwrap();
         stop(v);
-        assert_eq!((v.sales.state, v.proposal.state), (PROPOSAL_NONE, PROPOSAL_NONE));
+        assert_eq!((v.sales.status, v.proposal.state), (PROPOSAL_NONE, PROPOSAL_NONE));
         assert!(sales::check_load(v, &AGENT, 200, 2).is_err());
         assert!(trade::check_begin(v, &AGENT, 200).is_err());
     }
@@ -270,7 +270,7 @@ fn the_signed_bytes_fix_every_entry() {
     }
     assert!(differs(&|m| m.count ^= 1) && differs(&|m| m.base_seq.0[0] ^= 1));
     assert!(differs(&|m| m.recorded_at.0[0] ^= 1) && differs(&|m| m.approve_by.0[0] ^= 1));
-    assert!(!differs(&|m| { m.state ^= 1; m.left ^= 1; m.approved_at.0[0] ^= 1 }));
+    assert!(!differs(&|m| { m.status ^= 1; m.left ^= 1; m.approved_at.0[0] ^= 1 }));
 }
 
 #[test]

@@ -99,12 +99,44 @@ theorem check_begin_spec (v : state.Vault) (executor : Bytes32) (now : I64) :
 
 /-! ## Counting the swap against the caps -/
 
+/-- What `sell_cap` returns: the larger of the sleeve's 24-hour cap and
+    `MAX_SALES` = 8 times its per-trade cap; `Overflow` if that product does
+    not fit in 64 bits. -/
+def SellCapResult (sl : state.Sleeve) (r : core.result.Result U64 vault_core.Error) : Prop :=
+  if 2^64 ≤ u64 sl.per_trade_cap * 8 then r = .Err .Overflow
+  else ∃ c, r = .Ok c ∧ c.val = max (u64 sl.day_cap) (u64 sl.per_trade_cap * 8)
+
+/-- `sell_cap` never fails and returns `SellCapResult`. -/
+@[step]
+theorem sell_cap_spec (sl : state.Sleeve) : trade.sell_cap sl ⦃ r => SellCapResult sl r ⦄ := by
+  unfold trade.sell_cap SellCapResult
+  simp only [LeU64.get, bind_ok, lift, state.MAX_SALES, u64]
+  have h8 : (UScalar.cast UScalarTy.U64 8#usize).val = 8 := by
+    rw [UScalar.cast_val_eq]; simp [UScalarTy.numBits]
+  generalize UScalar.cast UScalarTy.U64 8#usize = e at h8 ⊢
+  have hm := U64.checked_mul_bv_spec (core.num.U64.from_le_bytes sl.per_trade_cap) e
+  cases ho : U64.checked_mul (core.num.U64.from_le_bytes sl.per_trade_cap) e with
+  | none =>
+    rw [ho] at hm; rw [h8] at hm
+    have : 2^64 ≤ (core.num.U64.from_le_bytes sl.per_trade_cap).val * 8 := by
+      simp [U64.max, U64.numBits] at hm; omega
+    simp only [this, ↓reduceIte, WP.spec_ok]
+  | some n =>
+    rw [ho] at hm; rw [h8] at hm
+    obtain ⟨hle, hn, -⟩ := hm
+    have hlt : ¬ 2^64 ≤ (core.num.U64.from_le_bytes sl.per_trade_cap).val * 8 := by
+      simp [U64.max, U64.numBits] at hle; omega
+    simp only [hlt, ↓reduceIte]
+    split
+    · simp only [WP.spec_ok]; exact ⟨_, rfl, by rw [hn]; scalar_tac⟩
+    · simp only [WP.spec_ok]; exact ⟨_, rfl, by scalar_tac⟩
+
 /-- What `charge` returns, in order. An out-of-range sleeve index is
     `InvalidInstruction`. A buy (the input is the sleeve's reserve): over the
     per-trade cap, no room for the output, over the sleeve's 24-hour cap,
     the reserve without a ceiling (`BadConfig`), over the reserve's ceiling.
-    A sell: `check_sell`'s error, else over the sleeve's 24-hour cap on the
-    sell window with the cost. The sleeve is the proposal's. -/
+    A sell: `check_sell`'s error, else `sell_cap`'s, else over that cap on
+    the sleeve's 24-hour sell window with the cost. The sleeve is the proposal's. -/
 noncomputable def ChargeResult (v : state.Vault) (now : I64)
     (r : core.result.Result Unit vault_core.Error) : Prop :=
   open Classical in
@@ -128,7 +160,10 @@ noncomputable def ChargeResult (v : state.Vault) (now : I64)
   else ∃ r0, SellResult sl.positions cap p.input_mint amount r0 ∧
     match r0 with
     | .Err e => r = .Err e
-    | .Ok c => r = if Fits sl.sell_window now c day then .Ok () else .Err .WindowCap
+    | .Ok c => ∃ rc, SellCapResult sl rc ∧
+      match rc with
+      | .Err e => r = .Err e
+      | .Ok most => r = if Fits sl.sell_window now c most then .Ok () else .Err .WindowCap
 
 /-- `charge` never fails on a vault with at most four sleeves and returns
     `ChargeResult`. Whatever it returns, it changes only the sleeves'
@@ -291,10 +326,20 @@ theorem charge_spec (v : state.Vault) (now : I64) (hb : SleeveBound v) :
           hsame _ ⟨rfl, rfl, rfl⟩ rfl⟩, by simp⟩
       | Ok c =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
+        step as ⟨ rc, hrc ⟩
+        cases rc with
+        | Err e =>
+          simp only [bind_ok,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+            core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+          exact ⟨⟨_, hr0, _, hrc, rfl⟩, ⟨back (sleeveAt v I), v.reserve_windows, rfl,
+            hsame _ ⟨rfl, rfl, rfl⟩ rfl⟩, by simp⟩
+        | Ok most =>
+        simp only [bind_ok]
         step as ⟨ r1, w, f1, f2, f3, _f4 ⟩
-        refine ⟨⟨_, hr0, ?_⟩, ⟨back { sleeveAt v I with sell_window := w }, v.reserve_windows, rfl,
+        refine ⟨⟨_, hr0, _, hrc, ?_⟩, ⟨back { sleeveAt v I with sell_window := w }, v.reserve_windows, rfl,
           hsame _ ⟨rfl, rfl, rfl⟩ rfl⟩, fun h => ⟨fun j hj hne => hbo _ j hj hne, ?_⟩⟩
-        · by_cases hf : Fits (sleeveAt v I).sell_window now c (core.num.U64.from_le_bytes (sleeveAt v I).day_cap)
+        · by_cases hf : Fits (sleeveAt v I).sell_window now c most
           · simp only [hf, ↓reduceIte]; exact f1.mpr hf
           · simp only [hf, ↓reduceIte]
             rcases f2 with e | e

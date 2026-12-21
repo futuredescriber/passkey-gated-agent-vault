@@ -671,6 +671,7 @@ structure Zeroed (v : state.Vault) : Prop where
   proposal : v.proposal.state = 0#u8
   seq : u64 v.proposal_seq = 0
   swap : v.swap.open = 0#u8
+  sales : v.sales.status = 0#u8
 
 /-- The model's configuration is the one the account holds (the model's
     `cfg` is abstract; the setup hash commits to these bytes). -/
@@ -751,7 +752,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   obtain ⟨net, pr, ex, rc, hrc, sd, rd, ew, u1, uc, ds, dc, sls, sc, hv1⟩ := hca.frame
   have hfr : v1.passkey_count = 0#u8 ∧ v1.locked_down = 0#u8 ∧ v1.exiting = 0#u8 ∧
       v1.proposal = v0.proposal ∧ v1.proposal_seq = v0.proposal_seq ∧ v1.swap = v0.swap ∧
-      v1.action_counter = v0.action_counter ∧ v1.active = v0.active := by
+      v1.action_counter = v0.action_counter ∧ v1.active = v0.active ∧ v1.sales = v0.sales := by
     rw [hv1]; simp [headerOf, hz.passkeys, hz.locked, hz.exiting]
   -- check_creator
   have hc := check_creator_spec v1 wallet intake vk sl
@@ -780,7 +781,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   obtain ⟨-, hv4⟩ := ha
   subst hv4
   have hdl : v1.destinations.val.length = 1 := by simp
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, hca.sleeves,
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, hca.sleeves,
     hag, rfl, by simp [Aeneas.Std.Array.set_val_eq], ?_⟩
   · simp [Vault.controlAfter]
   · simp [Vault.controlAfter]
@@ -800,10 +801,11 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   · simp [Vault.controlAfter, SwapLinked, hfr.2.2.2.2.2.1, hz.swap]
   · simpa [Vault.controlAfter] using hcfg.count
   · simpa [Vault.controlAfter] using hcfg.reserve
+  · simp [Vault.controlAfter, salesOf, hfr.2.2.2.2.2.2.2.2, hz.sales]
   · simp [Vault.controlAfter, CounterLinked, hctr]
   · simp [Opened]
   · exact ⟨hs7.1, hs8.symm, hs6, by have := hca.windowLo; simp only at this ⊢; omega, ⟨hs4, hs5⟩⟩
-  · simp [WellFormed, hfr.2.2.1, hfr.2.2.2.1, hz.proposal]
+  · simp [WellFormed, SalesOK, hfr.2.2.1, hfr.2.2.2.1, hz.proposal, hfr.2.2.2.2.2.2.2.2, hz.sales]
   · simp only [destinationsOf, show (1#u8).val = 1 from rfl, Nat.min_self, Aeneas.Std.Array.set_val_eq]
     rw [List.take_one_of_length_one (by simp)]; simp
   · intro setup mode fee hrs hfl hinj hzero hwsol husdc hint hvk hsl ho

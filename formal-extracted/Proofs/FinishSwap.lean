@@ -424,8 +424,8 @@ theorem finish_swap_refines_model
   · simp only [proposalOf]; rw [hob, hwob]; simp only [u64] at hout ⊢; omega
   · have hl' := links_sleeves' (rw := v.reserve_windows) sl
       (fun j hj => hsl j (by unfold SleeveBound at hb; omega)) hl
-    obtain ⟨l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, -, l15, l16⟩ := hl'
+    obtain ⟨l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, -, l15, l16, l17⟩ := hl'
     exact ⟨l1, l2, l3, l4, by simp [slotOf, Vault.controlAfter], l6, l7, l8, l9, l10, l11, l12, l13,
-      by simp [SwapLinked, Vault.controlAfter], l15, l16⟩
+      by simp [SwapLinked, Vault.controlAfter], l15, l16, l17⟩
 
 end Proofs

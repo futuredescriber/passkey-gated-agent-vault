@@ -414,6 +414,25 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
       · subst e; show (sleeveAt { v with sleeves := sl } _).bump = _; rw [hI]
       · exact congrArg state.Sleeve.bump (hoth j hj e)
     · rw [iteNeg hok] at hc; simp at hc
+  | recordSales _ now ab terms count h =>
+    have hc := sales_record_spec v now ab terms count hi.bound
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    obtain ⟨-, -, -, -, hR⟩ := hc.2 trivial
+    rw [hR.frame]; rfl
+  | approveSales _ now _ h =>
+    have hc := sales_approve_spec v now
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨-, hv⟩ := hc
+    rw [hv]; rfl
+  | loadSale _ executor now index hc1 h =>
+    have c1 := check_load_spec v executor now index
+    rw [hc1] at c1
+    obtain ⟨-, -, -, -, -, -, -, -, hi8, -⟩ := (WP.spec_ok _).mp c1 rfl
+    have hc := load_spec v index hi8
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    rw [(hc.2 trivial).frame]; rfl
 
 /-! ## Per instruction
 

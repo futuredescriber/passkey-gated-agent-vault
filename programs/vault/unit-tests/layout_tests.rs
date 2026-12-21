@@ -57,7 +57,7 @@ pub fn layout() -> serde_json::Value {
     layout["vault"]["sales"] = offset_of!(Vault, sales).into();
     layout["salesLen"] = size_of::<SaleList>().into();
     layout["sales"] = serde_json::json!({
-        "state": offset_of!(SaleList, state), "count": offset_of!(SaleList, count), "left": offset_of!(SaleList, left),
+        "state": offset_of!(SaleList, status), "count": offset_of!(SaleList, count), "left": offset_of!(SaleList, left),
         "baseSeq": offset_of!(SaleList, base_seq), "recordedAt": offset_of!(SaleList, recorded_at),
         "approveBy": offset_of!(SaleList, approve_by), "approvedAt": offset_of!(SaleList, approved_at),
         "entries": offset_of!(SaleList, entries),

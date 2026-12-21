@@ -142,7 +142,7 @@ def account.check_vault_owner
       Unit (core.convert.FromSame Error) residual
 
 /-- [vault_core::state::VAULT_TAG]
-    Source: 'core/src/state.rs', lines 41:0-41:44
+    Source: 'core/src/state.rs', lines 44:0-44:44
     Visibility: public -/
 @[global_simps, irreducible]
 def state.VAULT_TAG : Array Std.U8 8#usize :=
@@ -851,7 +851,7 @@ def bytes.Reader.finish
 @[global_simps, irreducible] def state.MAX_DESTINATIONS : Std.Usize := 1#usize
 
 /-- [vault_core::state::{vault_core::state::Vault}::destinations]:
-    Source: 'core/src/state.rs', lines 266:4-268:5
+    Source: 'core/src/state.rs', lines 349:4-351:5
     Visibility: public -/
 def state.Vault.impl.destinations
   (self : state.Vault) : Result (Slice (Array Std.U8 32#usize)) := do
@@ -907,7 +907,7 @@ def payout.is_enrolled
   payout.is_enrolled_loop destinations wallet 0#usize
 
 /-- [vault_core::state::{vault_core::state::Vault}::is_destination]:
-    Source: 'core/src/state.rs', lines 272:4-274:5
+    Source: 'core/src/state.rs', lines 355:4-357:5
     Visibility: public -/
 def state.Vault.is_destination
   (self : state.Vault) (wallet : Array Std.U8 32#usize) : Result Bool := do
@@ -930,12 +930,12 @@ def exit.check_exit
   else ok (core.result.Result.Err Error.DestinationNotEnrolled)
 
 /-- [vault_core::state::PROPOSAL_NONE]
-    Source: 'core/src/state.rs', lines 123:0-123:32
+    Source: 'core/src/state.rs', lines 126:0-126:32
     Visibility: public -/
 @[global_simps, irreducible] def state.PROPOSAL_NONE : Std.U8 := 0#u8
 
 /-- [vault_core::state::{vault_core::state::Vault}::begin_exit]:
-    Source: 'core/src/state.rs', lines 286:4-290:5
+    Source: 'core/src/state.rs', lines 369:4-374:5
     Visibility: public -/
 def state.Vault.begin_exit
   (self : state.Vault) (destination : Array Std.U8 32#usize) :
@@ -947,7 +947,8 @@ def state.Vault.begin_exit
         with
         exiting := 1#u8,
         exit_destination := destination,
-        proposal := { self.proposal with state := state.PROPOSAL_NONE }
+        proposal := { self.proposal with state := state.PROPOSAL_NONE },
+        sales := { self.sales with status := state.PROPOSAL_NONE }
     }
 
 /-- [vault_core::exit::close_to_source]:
@@ -984,53 +985,53 @@ def exit.close_to_source
           else ok (core.result.Result.Err Error.WrongSigner, v)
 
 /-- [vault_core::{impl core::clone::Clone for vault_core::LeU64}::clone]:
-    Source: 'core/src/lib.rs', lines 51:9-51:14
+    Source: 'core/src/lib.rs', lines 54:9-54:14
     Visibility: public -/
 def LeU64.Insts.CoreCloneClone.clone (self : LeU64) : Result LeU64 := do
   ok self
 
 /-- Trait implementation: [vault_core::{impl core::clone::Clone for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 51:9-51:14 -/
+    Source: 'core/src/lib.rs', lines 54:9-54:14 -/
 @[reducible]
 def LeU64.Insts.CoreCloneClone : core.clone.Clone LeU64 := {
   clone := LeU64.Insts.CoreCloneClone.clone
 }
 
 /-- [vault_core::{impl core::default::Default for vault_core::LeU64}::default]:
-    Source: 'core/src/lib.rs', lines 51:22-51:29
+    Source: 'core/src/lib.rs', lines 54:22-54:29
     Visibility: public -/
 def LeU64.Insts.CoreDefaultDefault.default : Result LeU64 := do
   let a ← core.default.DefaultArray.default 8#usize core.default.DefaultU8
   ok a
 
 /-- Trait implementation: [vault_core::{impl core::default::Default for vault_core::LeU64}]
-    Source: 'core/src/lib.rs', lines 51:22-51:29 -/
+    Source: 'core/src/lib.rs', lines 54:22-54:29 -/
 @[reducible]
 def LeU64.Insts.CoreDefaultDefault : core.default.Default LeU64 := {
   default := LeU64.Insts.CoreDefaultDefault.default
 }
 
 /-- [vault_core::{vault_core::LeU64}::get]:
-    Source: 'core/src/lib.rs', lines 54:4-56:5
+    Source: 'core/src/lib.rs', lines 57:4-59:5
     Visibility: public -/
 def LeU64.get (self : LeU64) : Result Std.U64 := do
   ok (core.num.U64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeU64}::set]:
-    Source: 'core/src/lib.rs', lines 57:4-59:5
+    Source: 'core/src/lib.rs', lines 60:4-62:5
     Visibility: public -/
 def LeU64.set (self : LeU64) (v : Std.U64) : Result LeU64 := do
   let a ← lift (core.num.U64.to_le_bytes v)
   ok a
 
 /-- [vault_core::{vault_core::LeI64}::get]:
-    Source: 'core/src/lib.rs', lines 67:4-69:5
+    Source: 'core/src/lib.rs', lines 70:4-72:5
     Visibility: public -/
 def LeI64.get (self : LeI64) : Result Std.I64 := do
   ok (core.num.I64.from_le_bytes self)
 
 /-- [vault_core::{vault_core::LeI64}::set]:
-    Source: 'core/src/lib.rs', lines 70:4-72:5
+    Source: 'core/src/lib.rs', lines 73:4-75:5
     Visibility: public -/
 def LeI64.set (self : LeI64) (v : Std.I64) : Result LeI64 := do
   let a ← lift (core.num.I64.to_le_bytes v)
@@ -1068,7 +1069,7 @@ def listing.check_add_token
 def state.MAX_TOKENS_PER_SLEEVE : Std.Usize := 8#usize
 
 /-- [vault_core::state::{vault_core::state::Sleeve}::listed_tokens]:
-    Source: 'core/src/state.rs', lines 113:4-115:5
+    Source: 'core/src/state.rs', lines 116:4-118:5
     Visibility: public -/
 def state.Sleeve.listed_tokens
   (self : state.Sleeve) : Result (Slice (Array Std.U8 32#usize)) := do
@@ -1122,7 +1123,7 @@ def lock.check_lock_down
   else ok (core.result.Result.Ok ())
 
 /-- [vault_core::lock::lock]:
-    Source: 'core/src/lock.rs', lines 23:0-30:1
+    Source: 'core/src/lock.rs', lines 23:0-31:1
     Visibility: public -/
 def lock.lock
   (v : state.Vault) :
@@ -1135,7 +1136,8 @@ def lock.lock
         v
           with
           locked_down := 1#u8,
-          proposal := { v.proposal with state := state.PROPOSAL_NONE }
+          proposal := { v.proposal with state := state.PROPOSAL_NONE },
+          sales := { v.sales with status := state.PROPOSAL_NONE }
       })
   else
     if v.creator_confirmed = 1#u8
@@ -1145,7 +1147,8 @@ def lock.lock
           v
             with
             locked_down := 1#u8,
-            proposal := { v.proposal with state := state.PROPOSAL_NONE }
+            proposal := { v.proposal with state := state.PROPOSAL_NONE },
+            sales := { v.sales with status := state.PROPOSAL_NONE }
         })
     else ok (core.result.Result.Err Error.CreatorNotConfirmed, v)
 
@@ -1160,7 +1163,7 @@ def message.DOMAIN : Array Std.U8 16#usize :=
     ]
 
 /-- [vault_core::message::put]: loop body 0:
-    Source: 'core/src/message.rs', lines 48:4-51:5 -/
+    Source: 'core/src/message.rs', lines 50:4-53:5 -/
 @[rust_loop_body]
 def message.put_loop.body
   («at» : Std.Usize) (bytes : Slice Std.U8) (out : Array Std.U8 129#usize)
@@ -1179,7 +1182,7 @@ def message.put_loop.body
   else ok (done out)
 
 /-- [vault_core::message::put]: loop 0:
-    Source: 'core/src/message.rs', lines 48:4-51:5 -/
+    Source: 'core/src/message.rs', lines 50:4-53:5 -/
 @[rust_loop]
 def message.put_loop
   (out : Array Std.U8 129#usize) («at» : Std.Usize) (bytes : Slice Std.U8)
@@ -1191,7 +1194,7 @@ def message.put_loop
     (out, i)
 
 /-- [vault_core::message::put]:
-    Source: 'core/src/message.rs', lines 46:0-53:1 -/
+    Source: 'core/src/message.rs', lines 48:0-55:1 -/
 def message.put
   (out : Array Std.U8 129#usize) («at» : Std.Usize) (bytes : Slice Std.U8) :
   Result (Std.Usize × (Array Std.U8 129#usize))
@@ -1202,7 +1205,7 @@ def message.put
   ok (i1, out1)
 
 /-- [vault_core::message::header]:
-    Source: 'core/src/message.rs', lines 56:0-73:1
+    Source: 'core/src/message.rs', lines 58:0-75:1
     Visibility: public -/
 def message.header
   (network : Array Std.U8 32#usize) (program_id : Array Std.U8 32#usize)
@@ -1230,12 +1233,12 @@ def message.header
   ok out7
 
 /-- [vault_core::state::KIND_MOVE]
-    Source: 'core/src/state.rs', lines 131:0-131:28
+    Source: 'core/src/state.rs', lines 134:0-134:28
     Visibility: public -/
 @[global_simps, irreducible] def state.KIND_MOVE : Std.U8 := 3#u8
 
 /-- [vault_core::state::PROPOSAL_APPROVED]
-    Source: 'core/src/state.rs', lines 125:0-125:36
+    Source: 'core/src/state.rs', lines 128:0-128:36
     Visibility: public -/
 @[global_simps, irreducible] def state.PROPOSAL_APPROVED : Std.U8 := 2#u8
 
@@ -1773,7 +1776,7 @@ def trade.reserve_index
 @[global_simps, irreducible] def state.MAX_SLEEVES : Std.Usize := 4#usize
 
 /-- [vault_core::state::{vault_core::state::Vault}::sleeves]:
-    Source: 'core/src/state.rs', lines 269:4-271:5
+    Source: 'core/src/state.rs', lines 352:4-354:5
     Visibility: public -/
 def state.Vault.impl.sleeves
   (self : state.Vault) : Result (Slice state.Sleeve) := do
@@ -2772,7 +2775,7 @@ def opening.check_creator
 @[global_simps, irreducible] def state.MAX_ORIGIN_LEN : Std.Usize := 96#usize
 
 /-- [vault_core::state::{vault_core::state::Passkey}::origin]:
-    Source: 'core/src/state.rs', lines 67:4-69:5
+    Source: 'core/src/state.rs', lines 70:4-72:5
     Visibility: public -/
 def state.Passkey.impl.origin
   (self : state.Passkey) : Result (Slice Std.U8) := do
@@ -2783,7 +2786,7 @@ def state.Passkey.impl.origin
     { «end» := i1 }
 
 /-- [vault_core::state::{vault_core::state::Passkey}::same]:
-    Source: 'core/src/state.rs', lines 81:4-83:5
+    Source: 'core/src/state.rs', lines 84:4-86:5
     Visibility: public -/
 def state.Passkey.same
   (self : state.Passkey) (other : state.Passkey) : Result Bool := do
@@ -2834,7 +2837,7 @@ def opening.has_same
   opening.has_same_loop keys p 0#usize
 
 /-- [vault_core::state::{vault_core::state::Vault}::passkeys]:
-    Source: 'core/src/state.rs', lines 263:4-265:5
+    Source: 'core/src/state.rs', lines 346:4-348:5
     Visibility: public -/
 def state.Vault.impl.passkeys
   (self : state.Vault) : Result (Slice state.Passkey) := do
@@ -3388,13 +3391,13 @@ def position.record_buy
       ok (r1, positions1)
 
 /-- [vault_core::proposal::MAX_APPROVE_BY_SECS]
-    Source: 'core/src/proposal.rs', lines 19:0-19:45
+    Source: 'core/src/proposal.rs', lines 20:0-20:45
     Visibility: public -/
 @[global_simps, irreducible]
 def proposal.MAX_APPROVE_BY_SECS : Result Std.I64 := 30#i64 * 60#i64
 
 /-- [vault_core::proposal::slot_free]:
-    Source: 'core/src/proposal.rs', lines 23:0-30:1
+    Source: 'core/src/proposal.rs', lines 24:0-31:1
     Visibility: public -/
 def proposal.slot_free (v : state.Vault) (now : Std.I64) : Result Bool := do
   match v.proposal.state with
@@ -3407,8 +3410,22 @@ def proposal.slot_free (v : state.Vault) (now : Std.I64) : Result Bool := do
     ok (now > i2)
   | _ => ok true
 
+/-- [vault_core::sales::list_free]:
+    Source: 'core/src/sales.rs', lines 28:0-35:1
+    Visibility: public -/
+def sales.list_free (v : state.Vault) (now : Std.I64) : Result Bool := do
+  match v.sales.status with
+  | 1#uscalar => let i ← LeI64.get v.sales.approve_by
+                 ok (now > i)
+  | 2#uscalar =>
+    let i ← LeI64.get v.sales.approved_at
+    let i1 ← LeI64.get v.execution_window
+    let i2 ← lift (core.num.I64.saturating_add i i1)
+    ok (now > i2)
+  | _ => ok true
+
 /-- [vault_core::proposal::check_record]:
-    Source: 'core/src/proposal.rs', lines 35:0-52:1
+    Source: 'core/src/proposal.rs', lines 37:0-54:1
     Visibility: public -/
 def proposal.check_record
   (v : state.Vault) (signer : Array Std.U8 32#usize) (now : Std.I64) :
@@ -3431,11 +3448,15 @@ def proposal.check_record
         else
           let b1 ← proposal.slot_free v now
           if b1
-          then ok (core.result.Result.Ok ())
+          then
+            let b2 ← sales.list_free v now
+            if b2
+            then ok (core.result.Result.Ok ())
+            else ok (core.result.Result.Err Error.ProposalSlotBusy)
           else ok (core.result.Result.Err Error.ProposalSlotBusy)
 
 /-- [vault_core::proposal::check_terms]:
-    Source: 'core/src/proposal.rs', lines 57:0-75:1
+    Source: 'core/src/proposal.rs', lines 59:0-77:1
     Visibility: public -/
 def proposal.check_terms
   (v : state.Vault) (now : Std.I64) (sleeve : Std.U8) (to_sleeve : Std.U8)
@@ -3464,12 +3485,12 @@ def proposal.check_terms
           else ok (core.result.Result.Err Error.InvalidInstruction)
 
 /-- [vault_core::state::KIND_SWAP]
-    Source: 'core/src/state.rs', lines 127:0-127:28
+    Source: 'core/src/state.rs', lines 130:0-130:28
     Visibility: public -/
 @[global_simps, irreducible] def state.KIND_SWAP : Std.U8 := 1#u8
 
 /-- [vault_core::state::{vault_core::state::Sleeve}::lists]:
-    Source: 'core/src/state.rs', lines 118:4-120:5
+    Source: 'core/src/state.rs', lines 121:4-123:5
     Visibility: public -/
 def state.Sleeve.lists
   (self : state.Sleeve) (mint : Array Std.U8 32#usize) : Result Bool := do
@@ -3485,7 +3506,7 @@ def state.Sleeve.lists
          payout.is_enrolled s mint
 
 /-- [vault_core::proposal::check_swap]:
-    Source: 'core/src/proposal.rs', lines 100:0-138:1
+    Source: 'core/src/proposal.rs', lines 102:0-140:1
     Visibility: public -/
 def proposal.check_swap
   (s : state.Sleeve) (t : proposal.Terms) :
@@ -3573,7 +3594,7 @@ def proposal.check_swap
               else ok (core.result.Result.Err Error.ReserveNotOnOneSide)
 
 /-- [vault_core::proposal::check_move]:
-    Source: 'core/src/proposal.rs', lines 143:0-160:1
+    Source: 'core/src/proposal.rs', lines 145:0-162:1
     Visibility: public -/
 def proposal.check_move
   (t : proposal.Terms) : Result (core.result.Result Unit Error) := do
@@ -3599,12 +3620,12 @@ def proposal.check_move
           else ok (core.result.Result.Ok ())
 
 /-- [vault_core::state::PROPOSAL_PENDING]
-    Source: 'core/src/state.rs', lines 124:0-124:35
+    Source: 'core/src/state.rs', lines 127:0-127:35
     Visibility: public -/
 @[global_simps, irreducible] def state.PROPOSAL_PENDING : Std.U8 := 1#u8
 
 /-- [vault_core::proposal::record]:
-    Source: 'core/src/proposal.rs', lines 165:0-193:1
+    Source: 'core/src/proposal.rs', lines 168:0-197:1
     Visibility: public -/
 def proposal.record
   (v : state.Vault) (now : Std.I64) (t : proposal.Terms) :
@@ -3649,7 +3670,8 @@ def proposal.record
                   recorded_at := li,
                   approve_by := li1,
                   approved_at := li2
-                }
+                },
+              sales := { v.sales with status := state.PROPOSAL_NONE }
           })
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
@@ -3696,7 +3718,8 @@ def proposal.record
                   recorded_at := li,
                   approve_by := li1,
                   approved_at := li2
-                }
+                },
+              sales := { v.sales with status := state.PROPOSAL_NONE }
           })
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
@@ -3705,7 +3728,7 @@ def proposal.record
       ok (r1, v)
 
 /-- [vault_core::proposal::cancel]:
-    Source: 'core/src/proposal.rs', lines 197:0-206:1
+    Source: 'core/src/proposal.rs', lines 202:0-212:1
     Visibility: public -/
 def proposal.cancel
   (v : state.Vault) (signer : Array Std.U8 32#usize) :
@@ -3718,13 +3741,28 @@ def proposal.cancel
   then ok (core.result.Result.Err Error.WrongSigner, v)
   else
     if v.proposal.state = state.PROPOSAL_NONE
-    then ok (core.result.Result.Err Error.WrongProposalState, v)
+    then
+      if v.sales.status = state.PROPOSAL_NONE
+      then ok (core.result.Result.Err Error.WrongProposalState, v)
+      else
+        ok (core.result.Result.Ok (),
+          {
+            v
+              with
+              proposal := { v.proposal with state := state.PROPOSAL_NONE },
+              sales := { v.sales with status := state.PROPOSAL_NONE }
+          })
     else
       ok (core.result.Result.Ok (),
-        { v with proposal := { v.proposal with state := state.PROPOSAL_NONE } })
+        {
+          v
+            with
+            proposal := { v.proposal with state := state.PROPOSAL_NONE },
+            sales := { v.sales with status := state.PROPOSAL_NONE }
+        })
 
 /-- [vault_core::proposal::check_approve]:
-    Source: 'core/src/proposal.rs', lines 211:0-228:1
+    Source: 'core/src/proposal.rs', lines 217:0-234:1
     Visibility: public -/
 def proposal.check_approve
   (v : state.Vault) (now : Std.I64) :
@@ -3748,7 +3786,7 @@ def proposal.check_approve
           else ok (core.result.Result.Ok ())
 
 /-- [vault_core::proposal::approve]:
-    Source: 'core/src/proposal.rs', lines 232:0-235:1
+    Source: 'core/src/proposal.rs', lines 238:0-241:1
     Visibility: public -/
 def proposal.approve
   (v : state.Vault) (now : Std.I64) : Result state.Vault := do
@@ -3761,6 +3799,335 @@ def proposal.approve
           { v.proposal with state := state.PROPOSAL_APPROVED, approved_at := li
           }
     }
+
+/-- [vault_core::sales::check_entry]:
+    Source: 'core/src/sales.rs', lines 40:0-47:1
+    Visibility: public -/
+def sales.check_entry
+  (v : state.Vault) (now : Std.I64) (t : proposal.Terms) (approve_by : Std.I64)
+  :
+  Result (core.result.Result Unit Error)
+  := do
+  let r ← proposal.check_terms v now t.sleeve t.to_sleeve t.amount approve_by
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let i ← lift (UScalar.cast .Usize t.sleeve)
+    let s ← Array.index_usize v.sleeves i
+    let b ←
+      core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 t.output_mint
+        s.reserve_mint
+    if b
+    then ok (core.result.Result.Err Error.ReserveNotOnOneSide)
+    else proposal.check_swap s t
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Unit (core.convert.FromSame Error) residual
+
+/-- [vault_core::state::{vault_core::state::SaleEntry}::EMPTY]
+    Source: 'core/src/state.rs', lines 202:4-211:6
+    Visibility: public -/
+@[global_simps, irreducible]
+def state.SaleEntry.EMPTY : state.SaleEntry :=
+  let a := Array.repeat 32#usize 0#u8
+  let a1 := Array.repeat 32#usize 0#u8
+  let a2 := Array.repeat 8#usize 0#u8
+  let a3 := Array.repeat 8#usize 0#u8
+  {
+    used := 0#u8,
+    sleeve := 0#u8,
+    input_decimals := 0#u8,
+    output_decimals := 0#u8,
+    input_mint := a,
+    output_mint := a1,
+    amount := a2,
+    min_out := a3
+  }
+
+/-- [vault_core::state::MAX_SALES]
+    Source: 'core/src/state.rs', lines 41:0-41:31
+    Visibility: public -/
+@[global_simps, irreducible] def state.MAX_SALES : Std.Usize := 8#usize
+
+/-- [vault_core::sales::entry]:
+    Source: 'core/src/sales.rs', lines 88:0-99:1 -/
+def sales.entry (t : proposal.Terms) : Result state.SaleEntry := do
+  let a ← lift (core.num.U64.to_le_bytes t.amount)
+  let a1 ← lift (core.num.U64.to_le_bytes t.min_out)
+  ok
+    {
+      used := 0#u8,
+      sleeve := t.sleeve,
+      input_decimals := t.input_decimals,
+      output_decimals := t.output_decimals,
+      input_mint := t.input_mint,
+      output_mint := t.output_mint,
+      amount := a,
+      min_out := a1
+    }
+
+/-- [vault_core::sales::record]: loop body 1:
+    Source: 'core/src/sales.rs', lines 72:4-75:5
+    Visibility: public -/
+@[rust_loop_body]
+def sales.record_loop0_loop0.body
+  (terms : Array proposal.Terms 8#usize) (count : Std.U8) (l : state.SaleList)
+  (i : Std.Usize) :
+  Result (ControlFlow (state.SaleList × Std.Usize) state.SaleList)
+  := do
+  if i < state.MAX_SALES
+  then
+    let i1 ← lift (UScalar.cast .Usize count)
+    let se ←
+      if i < i1
+      then do
+           let t ← Array.index_usize terms i
+           sales.entry t
+      else ok state.SaleEntry.EMPTY
+    let a ← Array.update l.entries i se
+    let i2 ← i + 1#usize
+    ok (cont ({ l with entries := a }, i2))
+  else ok (done l)
+
+/-- [vault_core::sales::record]: loop 1:
+    Source: 'core/src/sales.rs', lines 72:4-75:5
+    Visibility: public -/
+@[rust_loop]
+def sales.record_loop0_loop0
+  (terms : Array proposal.Terms 8#usize) (count : Std.U8) (l : state.SaleList)
+  (i : Std.Usize) :
+  Result state.SaleList
+  := do
+  loop
+    (fun (l1, i1) => sales.record_loop0_loop0.body terms count l1 i1)
+    (l, i)
+
+/-- [vault_core::sales::record]: loop body 0:
+    Source: 'core/src/sales.rs', lines 59:4-85:1
+    Visibility: public -/
+@[rust_loop_body]
+def sales.record_loop0.body
+  (v : state.Vault) (now : Std.I64) (approve_by : Std.I64)
+  (terms : Array proposal.Terms 8#usize) (count : Std.U8) (i : Std.Usize) :
+  Result (ControlFlow Std.Usize ((core.result.Result Unit Error) ×
+    state.Vault))
+  := do
+  let i1 ← lift (UScalar.cast .Usize count)
+  if i < i1
+  then
+    let t ← Array.index_usize terms i
+    let r ← sales.check_entry v now t approve_by
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let i2 ← i + 1#usize
+      ok (cont i2)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame Error) residual
+      ok (done (r1, v))
+  else
+    let base ← LeU64.get v.proposal_seq
+    let i2 ← lift (UScalar.cast .U64 count)
+    let o ← lift (U64.checked_add base i2)
+    match o with
+    | none => ok (done (core.result.Result.Err Error.Overflow, v))
+    | some n =>
+      let lu ← LeU64.set v.proposal_seq n
+      let l ← sales.record_loop0_loop0 terms count v.sales 0#usize
+      let lu1 ← LeU64.set l.base_seq base
+      let li ← LeI64.set l.recorded_at now
+      let li1 ← LeI64.set l.approve_by approve_by
+      let li2 ← LeI64.set l.approved_at 0#i64
+      ok (done (core.result.Result.Ok (),
+        {
+          v
+            with
+            proposal_seq := lu,
+            proposal := { v.proposal with state := state.PROPOSAL_NONE },
+            sales :=
+              {
+                l
+                  with
+                  status := state.PROPOSAL_PENDING,
+                  count,
+                  left := count,
+                  base_seq := lu1,
+                  recorded_at := li,
+                  approve_by := li1,
+                  approved_at := li2
+              }
+        }))
+
+/-- [vault_core::sales::record]: loop 0:
+    Source: 'core/src/sales.rs', lines 59:4-85:1
+    Visibility: public -/
+@[rust_loop]
+def sales.record_loop0
+  (v : state.Vault) (now : Std.I64) (approve_by : Std.I64)
+  (terms : Array proposal.Terms 8#usize) (count : Std.U8) (i : Std.Usize) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  loop
+    (fun i1 => sales.record_loop0.body v now approve_by terms count i1)
+    i
+
+/-- [vault_core::sales::record]:
+    Source: 'core/src/sales.rs', lines 54:0-85:1
+    Visibility: public -/
+def sales.record
+  (v : state.Vault) (now : Std.I64) (approve_by : Std.I64)
+  (terms : Array proposal.Terms 8#usize) (count : Std.U8) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  if count = 0#u8
+  then ok (core.result.Result.Err Error.InvalidInstruction, v)
+  else
+    let i ← lift (UScalar.cast .Usize count)
+    if i > state.MAX_SALES
+    then ok (core.result.Result.Err Error.InvalidInstruction, v)
+    else sales.record_loop0 v now approve_by terms count 0#usize
+
+/-- [vault_core::sales::check_approve]:
+    Source: 'core/src/sales.rs', lines 104:0-121:1
+    Visibility: public -/
+def sales.check_approve
+  (v : state.Vault) (now : Std.I64) :
+  Result (core.result.Result Unit Error)
+  := do
+  if v.locked_down != 0#u8
+  then ok (core.result.Result.Err Error.LockedDown)
+  else
+    if v.active != 1#u8
+    then ok (core.result.Result.Err Error.Inactive)
+    else
+      if v.exiting != 0#u8
+      then ok (core.result.Result.Err Error.Exiting)
+      else
+        if v.sales.status != state.PROPOSAL_PENDING
+        then ok (core.result.Result.Err Error.WrongProposalState)
+        else
+          let i ← LeI64.get v.sales.approve_by
+          if now > i
+          then ok (core.result.Result.Err Error.ProposalExpired)
+          else ok (core.result.Result.Ok ())
+
+/-- [vault_core::sales::approve]:
+    Source: 'core/src/sales.rs', lines 126:0-129:1
+    Visibility: public -/
+def sales.approve (v : state.Vault) (now : Std.I64) : Result state.Vault := do
+  let li ← LeI64.set v.sales.approved_at now
+  ok
+    {
+      v
+        with
+        sales :=
+          { v.sales with status := state.PROPOSAL_APPROVED, approved_at := li }
+    }
+
+/-- [vault_core::sales::check_load]:
+    Source: 'core/src/sales.rs', lines 135:0-169:1
+    Visibility: public -/
+def sales.check_load
+  (v : state.Vault) (executor : Array Std.U8 32#usize) (now : Std.I64)
+  (index : Std.U8) :
+  Result (core.result.Result Unit Error)
+  := do
+  if v.locked_down != 0#u8
+  then ok (core.result.Result.Err Error.LockedDown)
+  else
+    if v.exiting != 0#u8
+    then ok (core.result.Result.Err Error.Exiting)
+    else
+      let b ←
+        core.cmp.impls.PartialEqShared.ne (Array.Insts.CoreCmpPartialEqArray
+          32#usize core.cmp.PartialEqU8) executor v.executor
+      if b
+      then ok (core.result.Result.Err Error.WrongSigner)
+      else
+        if v.swap.open != 0#u8
+        then ok (core.result.Result.Err Error.SwapSequence)
+        else
+          if v.sales.status != state.PROPOSAL_APPROVED
+          then ok (core.result.Result.Err Error.WrongProposalState)
+          else
+            let i ← LeI64.get v.sales.approved_at
+            let i1 ← LeI64.get v.execution_window
+            let o ← lift (I64.checked_add i i1)
+            match o with
+            | none => ok (core.result.Result.Err Error.Overflow)
+            | some d =>
+              if now > d
+              then ok (core.result.Result.Err Error.ApprovalLapsed)
+              else
+                if index >= v.sales.count
+                then ok (core.result.Result.Err Error.InvalidInstruction)
+                else
+                  let i2 ← lift (UScalar.cast .Usize index)
+                  if i2 >= state.MAX_SALES
+                  then ok (core.result.Result.Err Error.InvalidInstruction)
+                  else
+                    let i3 ← lift (UScalar.cast .Usize index)
+                    let se ← Array.index_usize v.sales.entries i3
+                    if se.used != 0#u8
+                    then ok (core.result.Result.Err Error.WrongProposalState)
+                    else
+                      if v.proposal.state != state.PROPOSAL_NONE
+                      then ok (core.result.Result.Err Error.ProposalSlotBusy)
+                      else ok (core.result.Result.Ok ())
+
+/-- [vault_core::sales::load]:
+    Source: 'core/src/sales.rs', lines 175:0-207:1
+    Visibility: public -/
+def sales.load
+  (v : state.Vault) (index : Std.U8) :
+  Result ((core.result.Result Unit Error) × state.Vault)
+  := do
+  let i ← lift (UScalar.cast .Usize index)
+  let e ← Array.index_usize v.sales.entries i
+  let i1 ← LeU64.get v.sales.base_seq
+  let i2 ← lift (UScalar.cast .U64 index)
+  let i3 ← i2 + 1#u64
+  let o ← lift (U64.checked_add i1 i3)
+  match o with
+  | none => ok (core.result.Result.Err Error.Overflow, v)
+  | some n =>
+    let o1 ← lift (U8.checked_sub v.sales.left 1#u8)
+    match o1 with
+    | none => ok (core.result.Result.Err Error.WrongProposalState, v)
+    | some n1 =>
+      let i4 ← lift (UScalar.cast .Usize index)
+      let (se, index_mut_back) ← Array.index_mut_usize v.sales.entries i4
+      let i5 ←
+        if n1 = 0#u8
+        then ok state.PROPOSAL_NONE
+        else ok v.sales.status
+      let lu ← LeU64.set v.proposal.seq n
+      let a := index_mut_back { se with used := 1#u8 }
+      ok (core.result.Result.Ok (),
+        {
+          v
+            with
+            proposal :=
+              {
+                state := state.PROPOSAL_APPROVED,
+                kind := state.KIND_SWAP,
+                sleeve := e.sleeve,
+                to_sleeve := e.sleeve,
+                input_decimals := e.input_decimals,
+                output_decimals := e.output_decimals,
+                seq := lu,
+                input_mint := e.input_mint,
+                output_mint := e.output_mint,
+                amount := e.amount,
+                min_out := e.min_out,
+                recorded_at := v.sales.recorded_at,
+                approve_by := v.sales.approve_by,
+                approved_at := v.sales.approved_at
+              },
+            sales := { v.sales with status := i5, left := n1, entries := a }
+        })
 
 /-- [vault_core::spend_window::BUCKETS]
     Source: 'core/src/spend_window.rs', lines 12:0-12:30
@@ -3904,7 +4271,7 @@ def spend_window.Window.try_spend
           ok (true, { self1 with spent := a })
 
 /-- [vault_core::state::{vault_core::state::Vault}::sleeve_bump]:
-    Source: 'core/src/state.rs', lines 278:4-283:5
+    Source: 'core/src/state.rs', lines 361:4-366:5
     Visibility: public -/
 def state.Vault.sleeve_bump
   (self : state.Vault) (index : Std.U8) :
@@ -4134,8 +4501,24 @@ def trade.spend
   then ok (core.result.Result.Ok (), window1)
   else ok (core.result.Result.Err Error.WindowCap, window1)
 
+/-- [vault_core::trade::sell_cap]:
+    Source: 'core/src/trade.rs', lines 103:0-114:1
+    Visibility: public -/
+def trade.sell_cap
+  (s : state.Sleeve) : Result (core.result.Result Std.U64 Error) := do
+  let day ← LeU64.get s.day_cap
+  let i ← LeU64.get s.per_trade_cap
+  let i1 ← lift (UScalar.cast .U64 state.MAX_SALES)
+  let o ← lift (U64.checked_mul i i1)
+  match o with
+  | none => ok (core.result.Result.Err Error.Overflow)
+  | some n =>
+    if n > day
+    then ok (core.result.Result.Ok n)
+    else ok (core.result.Result.Ok day)
+
 /-- [vault_core::trade::charge]:
-    Source: 'core/src/trade.rs', lines 106:0-133:1
+    Source: 'core/src/trade.rs', lines 122:0-149:1
     Visibility: public -/
 def trade.charge
   (v : state.Vault) (now : Std.I64) :
@@ -4195,10 +4578,19 @@ def trade.charge
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
       | core.ops.control_flow.ControlFlow.Continue val =>
-        let cap ← LeU64.get s.day_cap
-        let (r1, w) ← trade.spend s.sell_window now val cap
-        let a := index_mut_back { s with sell_window := w }
-        ok (r1, { v with sleeves := a })
+        let r1 ← trade.sell_cap s
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let (r2, w) ← trade.spend s.sell_window now val val1
+          let a := index_mut_back { s with sell_window := w }
+          ok (r2, { v with sleeves := a })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame Error) residual
+          let a := index_mut_back s
+          ok (r2, { v with sleeves := a })
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -4207,7 +4599,7 @@ def trade.charge
         ok (r1, { v with sleeves := a })
 
 /-- [vault_core::trade::open]:
-    Source: 'core/src/trade.rs', lines 137:0-143:1
+    Source: 'core/src/trade.rs', lines 153:0-159:1
     Visibility: public -/
 def trade.open
   (v : state.Vault) (input_account : Array Std.U8 32#usize)
@@ -4232,7 +4624,7 @@ def trade.open
     }
 
 /-- [vault_core::trade::check_finish]:
-    Source: 'core/src/trade.rs', lines 151:0-166:1
+    Source: 'core/src/trade.rs', lines 167:0-182:1
     Visibility: public -/
 def trade.check_finish
   (v : state.Vault) (input_account : Array Std.U8 32#usize)
@@ -4262,7 +4654,7 @@ def trade.check_finish
         else ok (core.result.Result.Err Error.WrongProposalState)
 
 /-- [vault_core::trade::finish]:
-    Source: 'core/src/trade.rs', lines 175:0-204:1
+    Source: 'core/src/trade.rs', lines 191:0-220:1
     Visibility: public -/
 def trade.finish
   (v : state.Vault) (input_after : Std.U64) (output_after : Std.U64) :

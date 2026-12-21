@@ -38,22 +38,25 @@ theorem lei_set_spec (x : LeI64) (v : I64) :
 /-! ## `cancel_proposal` -/
 
 /-- `cancel` never fails. In order: a signer other than the proposer gets
-    `WrongSigner`, an empty slot `WrongProposalState`, both leaving the vault
-    unchanged; otherwise it returns `Ok` and only the proposal state becomes
-    0 (none). -/
+    `WrongSigner`, an empty slot and an empty sale list together
+    `WrongProposalState`, both leaving the vault unchanged; otherwise it
+    returns `Ok` and only the states of the proposal and the list become 0
+    (none). -/
 @[step]
 theorem cancel_spec (v : state.Vault) (signer : Bytes32) :
     proposal.cancel v signer ⦃ r v' =>
       if signer ≠ v.proposer then r = .Err .WrongSigner ∧ v' = v
-      else if v.proposal.state = 0#u8 then r = .Err .WrongProposalState ∧ v' = v
-      else r = .Ok () ∧ v' = { v with proposal := { v.proposal with state := 0#u8 } } ⦄ := by
+      else if v.proposal.state = 0#u8 ∧ v.sales.status = 0#u8 then r = .Err .WrongProposalState ∧ v' = v
+      else r = .Ok () ∧ v' = { v with proposal := { v.proposal with state := 0#u8 },
+                                      sales := { v.sales with status := 0#u8 } } ⦄ := by
   unfold proposal.cancel
   step as ⟨ b, hb ⟩
   simp only [state.PROPOSAL_NONE]
   by_cases hs : signer = v.proposer
   · have : b = false := by simp [hb, hs]
     subst this
-    by_cases h0 : v.proposal.state = 0#u8 <;> simp [hs, h0]
+    by_cases h0 : v.proposal.state = 0#u8 <;> by_cases h1 : v.sales.status = 0#u8 <;>
+      simp [hs, h0, h1]
   · have : b = true := by simp [hb, hs]
     subst this
     simp [hs]
@@ -77,13 +80,25 @@ theorem cancel_refines_model
   simp only [WP.uncurry'] at h
   subst hr
   by_cases hs : signer = v.proposer
-  · by_cases h0 : v.proposal.state = 0#u8
+  · by_cases h0 : v.proposal.state = 0#u8 ∧ v.sales.status = 0#u8
     · simp [hs, h0] at h
     · simp only [hs, ne_eq, not_true_eq_false, ↓reduceIte, h0, true_and] at h
       subst h
-      have hne : s.slot ≠ .empty := by
+      have hne : s.slot ≠ .empty ∨ s.sales ≠ .empty := by
+        rcases not_and_or.mp h0 with h0 | h0
+        rotate_left
+        · right
+          rw [hl.sales, salesOf]
+          have h2 := hwf.2.2.1
+          have : v.sales.status = 1#u8 ∨ v.sales.status = 2#u8 := by
+            have : v.sales.status.val ≠ 0 := fun e => h0 (by scalar_tac)
+            rcases (show v.sales.status.val = 1 ∨ v.sales.status.val = 2 by omega) with e | e
+            · left; scalar_tac
+            · right; scalar_tac
+          rcases this with e | e <;> simp [e]
+        left
         rw [hl.slot, slotOf]
-        have h2 := hwf.2
+        have h2 := hwf.2.1
         have : v.proposal.state = 1#u8 ∨ v.proposal.state = 2#u8 := by
           have : v.proposal.state.val ≠ 0 := fun e => h0 (by scalar_tac)
           rcases (show v.proposal.state.val = 1 ∨ v.proposal.state.val = 2 by omega) with e | e
@@ -93,10 +108,11 @@ theorem cancel_refines_model
       refine ⟨⟨?_, ?_, hne⟩, ?_, ?_, ?_⟩
       · simp [hl.opened, hopen]
       · rw [hl.agent, hs]
-      · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩ := hl
-        exact ⟨h1, h2, h3, h4, by simp [slotOf, Vault.controlAfter], h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16⟩
+      · obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17⟩ := hl
+        exact ⟨h1, h2, h3, h4, by simp [slotOf, Vault.controlAfter], h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16,
+          by simp [Vault.controlAfter]⟩
       · exact hc
-      · exact ⟨hwf.1, by simp⟩
+      · exact ⟨hwf.1, by simp, salesOK_none _⟩
   · simp [hs] at h
 
 /-! ## `approve` -/
@@ -185,9 +201,9 @@ theorem approve_refines_model
   · apply WP.spec_mono (approve_spec v now)
     rintro v' ⟨hat, hv'⟩
     refine ⟨?_, by rw [hv']⟩
-    obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16⟩ := hl
+    obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl
     rw [hv']
-    refine ⟨g1, g2, g3, g4, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16⟩
+    refine ⟨g1, g2, g3, g4, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩
     simp only [Vault.controlAfter, slotOf]
     simp [hat, proposalOf]
 

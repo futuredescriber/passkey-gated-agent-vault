@@ -31,7 +31,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 29 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 32 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -130,7 +130,7 @@ structure Claims : Prop where
       Keys addr env.deployment →
         ProgramTrace env C addr VS hist v s W →
           ProgramStep env C addr VS now v s (.executeMove p) v' W W1 →
-            Vault.ApprovedBy env s.cfg p hist ∧ p.isMove = true ∧ v.locked_down = 0#u8 ∧
+            (∃ t, Vault.ApprovedAlone env s.cfg p t hist) ∧ p.isMove = true ∧ v.locked_down = 0#u8 ∧
               v.exiting ≠ 1#u8 ∧ v.swap.open ≠ 1#u8 ∧
               (Vault.after env.deployment now s (.executeMove p)).slot = .empty
 
@@ -199,6 +199,38 @@ structure Claims : Prop where
                   z.tokens m treasury = s.tokens m treasury - p.amount) ∨
                 (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
                   ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet)
+
+  -- Sale lists: up to eight sales on one passkey approval
+
+  program_sales_only_sell :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ∀ ps, ((∃ signer, Vault.Event.recordSales signer ps ∈ hist) ∨
+              ∃ t, Vault.Event.approveSales ps t ∈ hist) →
+            ps ≠ [] ∧ ps.length ≤ 8 ∧ (ps.map (·.seq)).Nodup ∧ ∀ p ∈ ps, Vault.SaleOnly s.cfg p
+
+  program_loaded_sale_authorized :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {signer : Spec.Address} {p : Vault.Proposal},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.loadSale signer p) v' W W1 →
+            signer = addr v.proposer ∧ v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8 ∧ v.swap.open ≠ 1#u8 ∧
+              (∃ t, Vault.ApprovedInList env s.cfg p t hist) ∧
+              proposalOf addr v'.proposal = p ∧ v'.proposal.state = 2#u8 ∧
+              v'.proposal.approved_at = v.sales.approved_at ∧
+              (∀ q ∈ (salesOf addr v'.sales).held,
+                q.seq ≠ p.seq ∧ q ∈ (salesOf addr v.sales).held) ∧ W1 = W
+
+  program_sales_loaded_once :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          (hist.filterMap Vault.Event.loaded).Nodup
 
   -- Flags and settings
 
@@ -357,6 +389,9 @@ theorem certified : Claims where
   record_refuses_treasury_swap := @Proofs.record_refuses_treasury_swap
   program_treasury_never_trades := @Proofs.program_treasury_never_trades
   program_treasury_spent_by_owner := @Proofs.program_treasury_spent_by_owner
+  program_sales_only_sell := @Proofs.program_sales_only_sell
+  program_loaded_sale_authorized := @Proofs.program_loaded_sale_authorized
+  program_sales_loaded_once := @Proofs.program_sales_loaded_once
   program_final_flags := @Proofs.program_final_flags
   program_step_balances := @Proofs.program_step_balances
   program_lamports_conserved := @Proofs.program_lamports_conserved

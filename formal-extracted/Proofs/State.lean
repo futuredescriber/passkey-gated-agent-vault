@@ -89,6 +89,48 @@ def slotOf (addr : Bytes32 → Spec.Address) (p : state.Proposal) : Vault.Slot :
   else if p.state = 2#u8 then .approved (proposalOf addr p) (i64 p.approved_at)
   else .empty
 
+/-- Entry `k` of the account's sale list, which has room for `MAX_SALES` = 8
+    entries. Only indices below 8 are meant; a larger one reads entry 7. -/
+def entryAt (l : state.SaleList) (k : Nat) : state.SaleEntry :=
+  l.entries.val[min k 7]'(by simp)
+
+theorem entryAt_eq (l : state.SaleList) {k : Nat} (h : k < 8) :
+    l.entries.val[k]'(by simp; omega) = entryAt l k := by
+  simp [entryAt, Nat.min_eq_left (show k ≤ 7 by omega)]
+
+/-- Entry `k` as the model's `Proposal`: a swap inside its own sleeve with
+    the sequence number `base_seq + k + 1` and the list's own times. This is
+    also what `load` writes into the proposal slot (`load_spec`). -/
+def saleOf (addr : Bytes32 → Spec.Address) (l : state.SaleList) (k : Nat) : Vault.Proposal where
+  seq := u64 l.base_seq + k + 1
+  input := addr (entryAt l k).input_mint
+  output := addr (entryAt l k).output_mint
+  inputDecimals := (entryAt l k).input_decimals.val
+  outputDecimals := (entryAt l k).output_decimals.val
+  amount := u64 (entryAt l k).amount
+  minOut := u64 (entryAt l k).min_out
+  recordedAt := i64 l.recorded_at
+  approveBy := i64 l.approve_by
+  sleeve := (entryAt l k).sleeve.val
+  toSleeve := (entryAt l k).sleeve.val
+  isMove := false
+
+/-- The indices of the entries of the list not loaded yet. -/
+def unusedOf (l : state.SaleList) : List Nat :=
+  (List.range l.count.val).filter fun k => (entryAt l k).used = 0#u8
+
+/-- The sale list: state 1 is pending, 2 approved (at `approved_at`), 0
+    empty. Other state bytes are excluded by `WellFormed`. -/
+def salesOf (addr : Bytes32 → Spec.Address) (l : state.SaleList) : Vault.SaleList :=
+  if l.status = 1#u8 then .pending ((unusedOf l).map (saleOf addr l))
+  else if l.status = 2#u8 then .approved ((unusedOf l).map (saleOf addr l)) (i64 l.approved_at)
+  else .empty
+
+/-- A list with state 0 reads as the empty list. -/
+@[simp]
+theorem salesOf_none (addr : Bytes32 → Spec.Address) (l : state.SaleList) :
+    salesOf addr { l with status := 0#u8 } = .empty := by simp [salesOf]
+
 /-- The exit in effect: `exiting` 1 with its destination, 0 none. Other
     values are excluded by `WellFormed`. -/
 def exitToOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Option Spec.Address :=
@@ -163,15 +205,29 @@ structure Links (addr : Bytes32 → Spec.Address) (v : state.Vault) (s : Vault.S
   swap : SwapLinked addr v s.swap
   count : s.cfg.count = v.sleeve_count.val
   reserve : ∀ i, i < v.sleeve_count.val → (s.cfg.sleeve i).reserve = addr (sleeveAt v i).reserve_mint
+  sales : s.sales = salesOf addr v.sales
 
 /-- The model's passkey counter is the account's `action_counter`. -/
 def CounterLinked (v : state.Vault) (s : Vault.State) : Prop := s.counter = u64 v.action_counter
 
+/-- The sale list's bookkeeping: its state byte is 0, 1 or 2, and while it
+    is not empty it has at most eight entries and `left` counts the ones not
+    loaded yet. -/
+def SalesOK (l : state.SaleList) : Prop :=
+  l.status.val ≤ 2 ∧ (l.status ≠ 0#u8 → l.count.val ≤ 8 ∧ l.left.val = (unusedOf l).length)
+
+/-- Emptying the list keeps `SalesOK`. -/
+@[simp]
+theorem salesOK_none (l : state.SaleList) : SalesOK { l with status := 0#u8 } := by
+  simp [SalesOK]
+
 /-- The flag and state bytes hold only the values the program writes:
-    `exiting` 0 or 1, and the proposal state 0, 1 or 2. Holds for every
+    `exiting` 0 or 1, and the proposal state 0, 1 or 2; and the sale list is
+    `SalesOK`. Holds for every
     account `wallet_open` and the later steps can produce (`reachable_inv`
     in `Invariants.lean`). -/
-def WellFormed (v : state.Vault) : Prop := v.exiting.val ≤ 1 ∧ v.proposal.state.val ≤ 2
+def WellFormed (v : state.Vault) : Prop :=
+  v.exiting.val ≤ 1 ∧ v.proposal.state.val ≤ 2 ∧ SalesOK v.sales
 
 /-- The vault was made by `wallet_open`, which sets `opened`,
     `creator_confirmed` and `active` to 1 in the transaction that creates
@@ -216,7 +272,7 @@ theorem links_sleeves' {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : 
         (sleeveAt { v with sleeves := sl } i).reserve_mint = (sleeveAt v i).reserve_mint)
     (hl : Links addr v s) :
     Links addr { v with sleeves := sl, reserve_windows := rw } s := by
-  refine ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, ?_, ?_, hl.14, hl.15, ?_⟩
+  refine ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, ?_, ?_, hl.14, hl.15, ?_, hl.17⟩
   · intro i hi
     obtain ⟨⟨-, -, hs⟩, -⟩ := hsl i hi
     rw [hl.12 i hi]; simp only [sleeveAt] at hs ⊢; rw [hs]
@@ -282,7 +338,7 @@ theorem same_arrset (v : state.Vault) (i : Usize) (x : state.Sleeve)
     changes only the counter (`withdraw`, whose passkey check adds 1). -/
 theorem links_counter {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State} (c : Nat)
     (hl : Links addr v s) : Links addr v { s with counter := c } :=
-  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14, hl.15, hl.16⟩
+  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14, hl.15, hl.16, hl.17⟩
 
 /-- `Links` and `CounterLinked` read the swap fields only through
     `SwapLinked`, so writing the swap fields keeps both, with the model's
@@ -294,7 +350,7 @@ theorem links_swap {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vaul
     (hl : Links addr v s) (hc : CounterLinked v s) :
     Links addr { v with swap := sw } { s with swap := w } ∧
       CounterLinked { v with swap := sw } { s with swap := w } :=
-  ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hsw, hl.15, hl.16⟩, hc⟩
+  ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hsw, hl.15, hl.16, hl.17⟩, hc⟩
 
 /-- `Vault::sleeve_bump` never fails on a vault with at most four sleeves:
     `InvalidInstruction` unless `index < sleeve_count`; otherwise the result
@@ -339,6 +395,7 @@ def stateOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Vault.State wh
   locked := decide (v.locked_down ≠ 0#u8)
   exitTo := exitToOf addr v
   slot := slotOf addr v.proposal
+  sales := salesOf addr v.sales
   seq := u64 v.proposal_seq
   creator := addr v.creator_wallet
   cfg := { agent := addr v.proposer, recovery := addr v.recovery,
@@ -357,7 +414,7 @@ theorem stateOf_links (addr : Bytes32 → Spec.Address) (v : state.Vault) :
   have hs : ∀ i, i < v.sleeve_count.val → (stateOf addr v).cfg.sleeve i =
       { reserve := addr (sleeveAt v i).reserve_mint, expandable := decide ((sleeveAt v i).strict = 2#u8) } :=
     fun i hi => sleevesOf_sleeve addr v hi
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun _ _ => rfl, ?_, ?_, ?_⟩, rfl⟩
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun _ _ => rfl, ?_, ?_, ?_, rfl⟩, rfl⟩
   · intro i hi; rw [hs i hi]; simp
   · simp only [stateOf]
     by_cases h : v.swap.open = 1#u8 <;> simp [h, SwapLinked]

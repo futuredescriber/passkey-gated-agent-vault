@@ -217,9 +217,9 @@ theorem add_token_refines_model
           refine ⟨fun e => hnz (hinj (e.trans hzero.symm)), fun e => ?_⟩
           rw [hl.reserve _ hlt, hS] at e
           exact hnr (hinj e)
-        · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16⟩ := hl
+        · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl
           have hcnt : (setSleeve v sleeve.val sl').sleeve_count = v.sleeve_count := rfl
-          refine ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, ?_, ?_, g14, g15, ?_⟩
+          refine ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, ?_, ?_, g14, g15, ?_, g17⟩
           · intro j hj
             rw [hcnt] at hj
             simp only [Vault.controlAfter]

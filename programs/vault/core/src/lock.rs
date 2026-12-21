@@ -26,6 +26,6 @@ pub fn lock(v: &mut Vault) -> Result<(), Error> {
     }
     v.locked_down = 1;
     v.proposal.state = PROPOSAL_NONE;
-    v.sales.state = PROPOSAL_NONE;
+    v.sales.status = PROPOSAL_NONE;
     Ok(())
 }

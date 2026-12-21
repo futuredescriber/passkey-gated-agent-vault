@@ -3,6 +3,7 @@ import Proofs.Ledger
 import Vault.Safety
 import Vault.Replay
 import Vault.Moves
+import Vault.Sales
 
 /-!
 # A run of the program is a run of the model
@@ -25,8 +26,8 @@ instruction is one model event: the instructions that only check
 it was, and their model events change only the ledgers, which `Links` does
 not read.
 
-The passkey instructions (`add_token`, `approve`, `withdraw`, `exit`,
-`lock_down`) take the passkey check's hypotheses: that `passkey::verify`
+The passkey instructions (`add_token`, `approve`, `approve_sales`,
+`withdraw`, `exit`, `lock_down`) take the passkey check's hypotheses: that `passkey::verify`
 succeeding means the model's `Vault.verify` for the instruction's kind,
 ticket and payload on the model state before the instruction, and that it
 writes only `action_counter` (one more) and the passkeys (`passkeyWrite`),
@@ -56,14 +57,14 @@ abbrev passkeyWrite (v : state.Vault) (c : LeU64) (ps : Array state.Passkey 1#us
 theorem links_passkey {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
     (c : LeU64) (ps : Array state.Passkey 1#usize) (hl : Links addr v s) :
     Links addr (passkeyWrite v c ps) s :=
-  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14, hl.15, hl.16⟩
+  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14, hl.15, hl.16, hl.17⟩
 
 /-- `Links` does not read the model's ledgers, so a link to the model's
     control state after an event is a link to its full state after it. -/
 theorem links_after {addr : Bytes32 → Spec.Address} {v : state.Vault} {d : Vault.Deployment}
     {now : Int} {s : Vault.State} {e : Vault.Event}
     (hl : Links addr v (Vault.controlAfter now s e)) : Links addr v (Vault.after d now s e) :=
-  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14, hl.15, hl.16⟩
+  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14, hl.15, hl.16, hl.17⟩
 
 /-- The address facts every run uses (item 7 of the README's list): `addr`
     is injective, maps the zero key to the model's 0, and the program's
@@ -125,6 +126,32 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (hctr : u64 c = u64 v.action_counter + 1)
       (h2 : proposal.approve (passkeyWrite v c ps) now = ok v') (W : Bal) :
       Exec env C addr VS now.val v s (.approve (proposalOf addr v.proposal) t) v' W W
+  /-- `record_sales` (31): `check_record`, then the sale list's `record` with
+      the instruction's `count` entries. The model event holds the list now
+      in the account. -/
+  | recordSales (now : I64) (v : state.Vault) (s : Vault.State) (signer : Bytes32) (approve_by : I64)
+      (terms : Array proposal.Terms 8#usize) (count : U8) (v' : state.Vault)
+      (h1 : proposal.check_record v signer now = ok (.Ok ()))
+      (h2 : sales.record v now approve_by terms count = ok (.Ok (), v')) (W : Bal) :
+      Exec env C addr VS now.val v s
+        (.recordSales (addr signer) ((List.range count.val).map (saleOf addr v'.sales))) v' W W
+  /-- `approve_sales` (32): the list's `check_approve`, the passkey check
+      (kind 15, over the whole pending list), its `approve`. -/
+  | approveSales (now : I64) (v : state.Vault) (s : Vault.State) (t : Vault.Ticket)
+      (c : LeU64) (ps : Array state.Passkey 1#usize) (v' : state.Vault)
+      (h1 : sales.check_approve v now = ok (.Ok ()))
+      (passkey : Vault.verify env.deployment env.signed s now.val 15 t
+        (.approveSales ((unusedOf v.sales).map (saleOf addr v.sales))))
+      (hctr : u64 c = u64 v.action_counter + 1)
+      (h2 : sales.approve (passkeyWrite v c ps) now = ok v') (W : Bal) :
+      Exec env C addr VS now.val v s
+        (.approveSales ((unusedOf v.sales).map (saleOf addr v.sales)) t) v' W W
+  /-- `load_sale` (33): `check_load`, `load`. -/
+  | loadSale (now : I64) (v : state.Vault) (s : Vault.State) (executor : Bytes32) (index : U8)
+      (v' : state.Vault)
+      (h1 : sales.check_load v executor now index = ok (.Ok ()))
+      (h2 : sales.load v index = ok (.Ok (), v')) (W : Bal) :
+      Exec env C addr VS now.val v s (.loadSale (addr executor) (saleOf addr v.sales index.val)) v' W W
   /-- `begin_swap` (4): `check_begin`, the account checks
       (`BeginSwapAccounts`; each mint account owned by `C.mintOwner` of its
       address; the two sleeve accounts different, both in `VS` and read from
@@ -464,6 +491,36 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
       (seeds_step hrp (.approve _ v' now h2)).trans (seeds_step hr (.passkey v c ps))⟩
     show s.counter + 1 = u64 v'.action_counter
     rw [hac, hc, hctr]
+  | recordSales now v s signer ab terms count v' h1 h2 =>
+    have h := record_sales_refines_model_reach addr env.deployment env.signed now ab s v signer terms count hl hr
+      hk.inj h1
+    rw [h2, WP.spec_ok] at h
+    obtain ⟨-, -, ha, hl', hac⟩ := h rfl
+    refine ⟨ha, hl', ?_, .step hr (.recordSales v v' now ab terms count h2),
+      seeds_step hr (.recordSales v v' now ab terms count h2)⟩
+    show s.counter = u64 v'.action_counter
+    rw [hac, hc]
+  | approveSales now v s t c ps v' h1 pk hctr h2 =>
+    have hrp : Reachable (passkeyWrite v c ps) := .step hr (.passkey v c ps)
+    have h := approve_sales_refines_model_reach addr env.deployment env.signed now s t (passkeyWrite v c ps)
+      (links_passkey c ps hl) hrp
+    have h1' : sales.check_approve (passkeyWrite v c ps) now = ok (.Ok ()) := h1
+    rw [h1', WP.spec_ok] at h
+    obtain ⟨-, ha, hw⟩ := h rfl
+    rw [h2, WP.spec_ok] at hw
+    obtain ⟨hl', hac⟩ := hw
+    refine ⟨ha pk, hl', ?_, .step hrp (.approveSales _ v' now h1' h2),
+      (seeds_step hrp (.approveSales _ v' now h1' h2)).trans (seeds_step hr (.passkey v c ps))⟩
+    show s.counter + 1 = u64 v'.action_counter
+    rw [hac, hc, hctr]
+  | loadSale now v s executor index v' h1 h2 =>
+    have h := load_sale_refines_model_reach addr env.deployment env.signed now s v executor index hl hr h1
+    rw [h2, WP.spec_ok] at h
+    obtain ⟨-, -, ha, hl', hac⟩ := h rfl
+    refine ⟨ha, hl', ?_, .step hr (.loadSale v v' executor now index h1 h2),
+      seeds_step hr (.loadSale v v' executor now index h1 h2)⟩
+    show s.counter = u64 v'.action_counter
+    rw [hac, hc]
   | beginSwap now v s executor vault sleeve sin sout ein imint omint tprog ixs bump di dout tin tout te
       following v1 v' h1 accts hmi hmo hne h2 hnext h3 W W' rin rout vin vout nein fee =>
     obtain ⟨hin, hout⟩ := begin_swap_holding accts hb hd hmi hmo
@@ -628,6 +685,9 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
   | record => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | cancel => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | approve => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
+  | recordSales => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
+  | approveSales => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
+  | loadSale => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | exit => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | close => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | lock => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
@@ -925,15 +985,16 @@ theorem program_swap_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 �
   · exact not_exiting_of_links hl hex
 
 /-- `move_authorized`: a further `execute_move` carries out a move the
-    passkey approved in the run (`ApprovedBy`), on an account neither
-    locked down nor exiting and with no swap open, and empties the model's
+    passkey approved in the run on its own, never in a sale list
+    (`ApprovedAlone`), on an account neither locked down nor exiting and
+    with no swap open, and empties the model's
     proposal slot. -/
 theorem program_move_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {p : Vault.Proposal}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
     (st : ProgramStep env C addr VS now v s (.executeMove p) v' W W1) :
-    Vault.ApprovedBy env s.cfg p hist ∧ p.isMove = true ∧ v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8 ∧
+    (∃ t, Vault.ApprovedAlone env s.cfg p t hist) ∧ p.isMove = true ∧ v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8 ∧
       v.swap.open ≠ 1#u8 ∧ (Vault.after env.deployment now s (.executeMove p)).slot = .empty := by
   obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
   obtain ⟨hs, -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st
@@ -975,6 +1036,67 @@ theorem program_moves_once {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spe
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W) :
     (hist.filterMap Vault.Event.moved).Nodup :=
   Vault.moves_once (program_reach hk tr)
+
+/-! ## Sale lists -/
+
+/-- `sales_only_sell`: every sale list the agent recorded or the passkey
+    approved in the run holds one to eight entries with different sequence
+    numbers, each a sale (`SaleOnly`): not a move, in a trading sleeve of
+    the vault and never the treasury, into that sleeve's own reserve, for a
+    positive amount and minimum. -/
+theorem program_sales_only_sell {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
+    {VS : Bytes32 → Prop} {W : Bal}
+    {hist : List Vault.Event} {v : state.Vault} {s : Vault.State}
+    (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W) :
+    ∀ ps, ((∃ signer, Vault.Event.recordSales signer ps ∈ hist) ∨ ∃ t, Vault.Event.approveSales ps t ∈ hist) →
+      ps ≠ [] ∧ ps.length ≤ 8 ∧ (ps.map (·.seq)).Nodup ∧ ∀ p ∈ ps, Vault.SaleOnly s.cfg p :=
+  Vault.sales_only_sell (program_reach hk tr)
+
+/-- `loaded_sale_authorized`: a further `load_sale` is the agent's, on an
+    account neither locked down nor exiting, with the proposal slot empty
+    and no swap open, and puts in the slot one sale of a list the passkey
+    signed whole in the run (`ApprovedInList`), approved when the list was.
+    That sale is then no longer in the list, and no real balance changes. -/
+theorem program_loaded_sale_authorized {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
+    {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int}
+    {signer : Spec.Address} {p : Vault.Proposal}
+    (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
+    (st : ProgramStep env C addr VS now v s (.loadSale signer p) v' W W1) :
+    signer = addr v.proposer ∧ v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8 ∧ v.swap.open ≠ 1#u8 ∧
+      (∃ t, Vault.ApprovedInList env s.cfg p t hist) ∧
+      proposalOf addr v'.proposal = p ∧ v'.proposal.state = 2#u8 ∧
+      v'.proposal.approved_at = v.sales.approved_at ∧
+      (∀ q ∈ (salesOf addr v'.sales).held, q.seq ≠ p.seq ∧ q ∈ (salesOf addr v.sales).held) ∧ W1 = W := by
+  obtain ⟨hreach, hl, hc, hr, hd, inv⟩ := program_trace_sim hk tr
+  obtain ⟨hs, hl', -⟩ := program_step_sim hk hr hl hc (swap_clean_reach hreach) hd inv st
+  obtain ⟨hsig, hlock, hex, -, hsw, happ, -, hleft, -⟩ := Vault.loaded_sale_authorized hreach hs
+  have hsl := hl.swap
+  rw [hsw] at hsl
+  rw [hl'.sales, hl.sales] at hleft
+  have hslot : proposalOf addr v'.proposal = p ∧ v'.proposal.state = 2#u8 ∧
+      v'.proposal.approved_at = v.sales.approved_at ∧ W1 = W := by
+    cases st.exec with
+    | loadSale now _ _ executor index _ h1 h2 =>
+      have c1 := check_load_spec v executor now index
+      rw [h1] at c1
+      obtain ⟨-, -, -, -, -, -, -, -, hi8, -⟩ := (WP.spec_ok _).mp c1 rfl
+      have h := load_spec v index hi8
+      rw [h2, WP.spec_ok] at h
+      simp only [WP.uncurry'_pair] at h
+      have hL := h.2 trivial
+      exact ⟨hL.terms addr, hL.state, hL.approved, rfl⟩
+  exact ⟨hl.agent ▸ hsig, unlocked_of_links hl hlock, not_exiting_of_links hl hex, hsl, happ,
+    hslot.1, hslot.2.1, hslot.2.2.1, hleft, hslot.2.2.2⟩
+
+/-- `sales_loaded_once`: no sale of a list is loaded twice in the run. With
+    `program_executed_proposals_unique`, each is carried out at most once. -/
+theorem program_sales_loaded_once {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
+    {VS : Bytes32 → Prop} {W : Bal}
+    {hist : List Vault.Event} {v : state.Vault} {s : Vault.State}
+    (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W) :
+    (hist.filterMap Vault.Event.loaded).Nodup :=
+  Vault.sales_loaded_once (program_reach hk tr)
 
 /-- `final_flags` and `settings_fixed`: a further instruction keeps a lock
     down and an exit in effect, runs a trade (`Trades`) only on an account
@@ -1302,6 +1424,26 @@ private def zeroSwapState : state.SwapState where
   input_before := zeroLe64
   output_before := zeroLe64
 
+private def zeroSaleEntry : state.SaleEntry where
+  used := 0#u8
+  sleeve := 0#u8
+  input_decimals := 0#u8
+  output_decimals := 0#u8
+  input_mint := zeroKey
+  output_mint := zeroKey
+  amount := zeroLe64
+  min_out := zeroLe64
+
+private def zeroSaleList : state.SaleList where
+  status := 0#u8
+  count := 0#u8
+  left := 0#u8
+  base_seq := zeroLe64
+  recorded_at := zeroLe64
+  approve_by := zeroLe64
+  approved_at := zeroLe64
+  entries := Array.repeat 8#usize zeroSaleEntry
+
 private def zeroVault : state.Vault where
   tag := zeroLe64
   bump := 0#u8
@@ -1335,6 +1477,7 @@ private def zeroVault : state.Vault where
   opened := 0#u8
   creator_wallet := zeroKey
   creator_confirmed := 0#u8
+  sales := zeroSaleList
 
 private def witnessConfigList : List U8 :=
   zeroKey.val ++
@@ -1823,7 +1966,7 @@ private theorem witness_initialize (cfg : Slice U8) (hcfg_val : cfg.val = witnes
   exact ⟨v1, hok, rest⟩
 
 private theorem witness_zeroed : Zeroed zeroVault :=
-  ⟨rfl, rfl, rfl, rfl, rfl, by simp [u64, zeroVault, zeroLe64, from_to_le], rfl⟩
+  ⟨rfl, rfl, rfl, rfl, rfl, by simp [u64, zeroVault, zeroLe64, from_to_le], rfl, rfl⟩
 
 private def witnessCfg : Vault.Config := {
   hash := 0, network := 0, credential := 0,

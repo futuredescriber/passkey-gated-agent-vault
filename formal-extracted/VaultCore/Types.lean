@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 78:0-123:1
+    Source: 'core/src/lib.rs', lines 81:0-126:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -71,13 +71,13 @@ inductive Error where
 | ClientDataRejected : Error
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 52:0-52:30
+    Source: 'core/src/lib.rs', lines 55:0-55:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
 
 /-- [vault_core::state::SwapState]
-    Source: 'core/src/state.rs', lines 184:0-191:1
+    Source: 'core/src/state.rs', lines 265:0-272:1
     Visibility: public -/
 structure state.SwapState where
   «open» : Std.U8
@@ -86,14 +86,40 @@ structure state.SwapState where
   input_before : LeU64
   output_before : LeU64
 
+/-- [vault_core::state::SaleEntry]
+    Source: 'core/src/state.rs', lines 189:0-199:1
+    Visibility: public -/
+structure state.SaleEntry where
+  used : Std.U8
+  sleeve : Std.U8
+  input_decimals : Std.U8
+  output_decimals : Std.U8
+  input_mint : Array Std.U8 32#usize
+  output_mint : Array Std.U8 32#usize
+  amount : LeU64
+  min_out : LeU64
+
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 65:0-65:30
+    Source: 'core/src/lib.rs', lines 68:0-68:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
 
+/-- [vault_core::state::SaleList]
+    Source: 'core/src/state.rs', lines 219:0-232:1
+    Visibility: public -/
+structure state.SaleList where
+  status : Std.U8
+  count : Std.U8
+  left : Std.U8
+  base_seq : LeU64
+  recorded_at : LeI64
+  approve_by : LeI64
+  approved_at : LeI64
+  entries : Array state.SaleEntry 8#usize
+
 /-- [vault_core::state::Proposal]
-    Source: 'core/src/state.rs', lines 137:0-159:1
+    Source: 'core/src/state.rs', lines 140:0-162:1
     Visibility: public -/
 structure state.Proposal where
   state : Std.U8
@@ -127,7 +153,7 @@ structure position.Position where
   cost : LeU64
 
 /-- [vault_core::state::Sleeve]
-    Source: 'core/src/state.rs', lines 89:0-109:1
+    Source: 'core/src/state.rs', lines 92:0-112:1
     Visibility: public -/
 structure state.Sleeve where
   reserve_mint : Array Std.U8 32#usize
@@ -142,7 +168,7 @@ structure state.Sleeve where
   positions : Array position.Position 8#usize
 
 /-- [vault_core::state::Passkey]
-    Source: 'core/src/state.rs', lines 46:0-60:1
+    Source: 'core/src/state.rs', lines 49:0-63:1
     Visibility: public -/
 structure state.Passkey where
   pubkey : Array Std.U8 33#usize
@@ -153,7 +179,7 @@ structure state.Passkey where
   enrolled_seq : LeU64
 
 /-- [vault_core::state::Vault]
-    Source: 'core/src/state.rs', lines 194:0-255:1
+    Source: 'core/src/state.rs', lines 275:0-338:1
     Visibility: public -/
 structure state.Vault where
   tag : Array Std.U8 8#usize
@@ -188,6 +214,7 @@ structure state.Vault where
   opened : Std.U8
   creator_wallet : Array Std.U8 32#usize
   creator_confirmed : Std.U8
+  sales : state.SaleList
 
 /-- [vault_core::account::TokenAccount]
     Source: 'core/src/account.rs', lines 239:0-250:1
@@ -243,7 +270,7 @@ structure trade.Ceiling where
   max_day_total : Std.U64
 
 /-- [vault_core::proposal::Terms]
-    Source: 'core/src/proposal.rs', lines 80:0-91:1
+    Source: 'core/src/proposal.rs', lines 82:0-93:1
     Visibility: public -/
 structure proposal.Terms where
   kind : Std.U8

@@ -212,12 +212,12 @@ impl SaleEntry {
 }
 
 /// The one sale list a vault can hold (`sales.rs`), in the same states as a
-/// proposal. Every field except `state`, `left`, `approved_at` and the
+/// proposal. Every field except `status`, `left`, `approved_at` and the
 /// entries' `used` is part of what the owner's passkey signs.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SaleList {
-    pub state: u8,
+    pub status: u8,
     /// Entries in the list; the slots after them are empty.
     pub count: u8,
     /// Entries not loaded yet. The list is emptied when it reaches 0.
@@ -370,7 +370,7 @@ impl Vault {
         self.exiting = 1;
         self.exit_destination = destination;
         self.proposal.state = PROPOSAL_NONE;
-        self.sales.state = PROPOSAL_NONE;
+        self.sales.status = PROPOSAL_NONE;
     }
 }
 

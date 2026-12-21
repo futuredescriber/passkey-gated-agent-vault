@@ -27,7 +27,7 @@ use crate::{Error, Key, LeU64};
 /// pending past its approve-by time, or approved past its execution window.
 pub fn list_free(v: &Vault, now: i64) -> bool {
     let l = &v.sales;
-    match l.state {
+    match l.status {
         PROPOSAL_PENDING => now > l.approve_by.get(),
         PROPOSAL_APPROVED => now > l.approved_at.get().saturating_add(v.execution_window.get()),
         _ => true,
@@ -73,7 +73,7 @@ pub fn record(v: &mut Vault, now: i64, approve_by: i64, terms: &[Terms; MAX_SALE
         l.entries[i] = if i < count as usize { entry(&terms[i]) } else { SaleEntry::EMPTY };
         i += 1;
     }
-    l.state = PROPOSAL_PENDING;
+    l.status = PROPOSAL_PENDING;
     l.count = count;
     l.left = count;
     l.base_seq.set(base);
@@ -111,7 +111,7 @@ pub fn check_approve(v: &Vault, now: i64) -> Result<(), Error> {
     if v.exiting != 0 {
         return Err(Error::Exiting);
     }
-    if v.sales.state != PROPOSAL_PENDING {
+    if v.sales.status != PROPOSAL_PENDING {
         return Err(Error::WrongProposalState);
     }
     if now > v.sales.approve_by.get() {
@@ -124,7 +124,7 @@ pub fn check_approve(v: &Vault, now: i64) -> Result<(), Error> {
 /// list is approved at `now`, which starts one execution window for all of
 /// its entries.
 pub fn approve(v: &mut Vault, now: i64) {
-    v.sales.state = PROPOSAL_APPROVED;
+    v.sales.status = PROPOSAL_APPROVED;
     v.sales.approved_at.set(now);
 }
 
@@ -146,7 +146,7 @@ pub fn check_load(v: &Vault, executor: &Key, now: i64, index: u8) -> Result<(), 
         return Err(Error::SwapSequence);
     }
     let l = &v.sales;
-    if l.state != PROPOSAL_APPROVED {
+    if l.status != PROPOSAL_APPROVED {
         return Err(Error::WrongProposalState);
     }
     let deadline = match l.approved_at.get().checked_add(v.execution_window.get()) {
@@ -186,7 +186,7 @@ pub fn load(v: &mut Vault, index: u8) -> Result<(), Error> {
     l.entries[index as usize].used = 1;
     l.left = left;
     if left == 0 {
-        l.state = PROPOSAL_NONE;
+        l.status = PROPOSAL_NONE;
     }
     let p = &mut v.proposal;
     p.state = PROPOSAL_APPROVED;
