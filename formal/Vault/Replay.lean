@@ -58,6 +58,9 @@ theorem executed_proposals_unique (r : Reach env hist s) : (hist.filterMap Event
       | obtain ⟨_, _, ⟨tm, hs⟩, _⟩ := g
         rw [current, hs] at seq
         simp [hs, seq]
+      | obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+        rw [current, hs] at seq
+        simp [hs, seq]
       | simp [g.1.2.2.1]; split <;> decide
       | simp [g.1] <;> done
       | by_cases empty : a.slot = .empty <;> simp_all <;> omega

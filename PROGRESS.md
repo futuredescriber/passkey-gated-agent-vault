@@ -7,8 +7,8 @@ Branch `feat/treasury-sleeves` (local only, not pushed). Design:
 |---|---|
 | 1. Design note | Done |
 | 2. Program, program tests, fuzzer | Done |
-| 3. Hand-written Lean model (`formal/`) | Open |
-| 4. Extraction and its proofs (`formal-extracted/`) | Open |
+| 3. Hand-written Lean model (`formal/`) | Done |
+| 4. Extraction and its proofs (`formal-extracted/`) | Blocked: needs the pinned container (owner's yes) |
 | 5. Approval page and kit | Open |
 | 6. Suite side (`solana-trading-suite`, its own local branch) | Open |
 
@@ -47,6 +47,73 @@ See "Choices taken" in [docs/SLEEVES.md](docs/SLEEVES.md). In short:
   1 skipped; Hermes Python 41/41; approval page 120/120 with `page.mjs check`
   passing (page copies and hashes refreshed); verifier copy check passes.
 
+## Stage 3: what passed
+
+`formal/`: `lake clean && lake build` passes; the placeholder scan finds no
+`sorry`, `admit` or `sorryAx`; `AxiomsCheck.lean` reports only `propext`,
+`Classical.choice` and `Quot.sound`. `Blueprint.certified` now holds **49**
+theorems (43 before, none removed).
+
+How the model changed: the setup lists one to four sleeves (reserve,
+expandable, starter tokens); sleeve `i` has its own authority, wrapped-SOL
+account and token accounts (`holding d i m`); listed tokens are per sleeve;
+a trade stays in one sleeve with that sleeve's reserve on one side; exit
+sweeps and SOL sweeps name their sleeve; `wrap` works for any sleeve;
+proposals carry `sleeve`, `toSleeve` and `isMove`; `executeMove` (tag 30) is
+new. Withdraw still pays from the treasury (sleeve 0) only.
+
+Re-proved with the move as one more case, statements unchanged:
+`enrolled_origin`, `exit_target`, `payout_to_confirmed_wallet`,
+`unopened_no_outflow`, `withdrawal_authorized`, `settings_fixed`,
+`final_flags`, `deposit_only_balances`, `lamports_conserved`, `stray_scope`,
+`sweep_in_scope`, `wallet_allocations`, `swap_authorized`,
+`action_counters_unique`, `executed_proposals_unique` (now also counts
+moves), `positive_reachability`, `overdraw_rejected`, `swap_round_trip`,
+`begun_proposals_unique`, `begins_bounded_by_approvals`,
+`begin_within_window`, the passkey and routing claims, both model-limit
+traces, and the eight lock, exit and close claims.
+
+Restated per sleeve (each a strengthening or the one-sleeve claim with the
+sleeve as a parameter):
+
+- `enrollment_no_spend`: names the sleeve, and other sleeves' lists stay.
+- `wrap_scope`: the move is from some sleeve's authority to that sleeve's
+  wrapped account.
+- `wallet_enrollment_reachable`: enrolls into sleeve 0.
+- `begin_authorized`: also says the proposal is not a move and the snapshot
+  accounts are the proposal's sleeve's accounts.
+- `exit_sweeps_unsigned`: sweeps from any sleeve of the vault.
+- `agent_only_segment`: also covers moves (only the one already approved).
+- `treasury_debit_classified`: for every sleeve `i`; adds two cases that
+  only exist with several sleeves: an approved move out of the sleeve, and a
+  finish of an approved swap whose route source is that sleeve's account
+  (a model limit; see below).
+- `custody_lamport_debit_classified`: custody now covers every sleeve's
+  authority and wrapped account; adds the approved-move case; internal moves
+  end at some sleeve's wrapped account.
+
+New (in `formal/Vault/Moves.lean`): `move_authorized` (a move carries out
+exactly the proposal an earlier passkey signature approved, whole),
+`moves_once`, `move_effect` (two balances inside the vault, sum unchanged,
+nothing else but the slot, no beneficiary), `tokens_leave_only_approved`,
+`agent_cannot_move` (no signatures, no move, ever), and `move_reachable` (a
+concrete two-sleeve trace, so none of the move theorems is vacuous).
+
+Not proved, or proved with a caveat:
+
+- Case 4 of `treasury_debit_classified`: the model's `finishSwap` keeps the
+  route source apart only from the output account, so a swap in one sleeve
+  can name another sleeve's token account as the route source. The program
+  cannot do that (only the vault signs for sleeve accounts), but the model
+  has no notion of who signs for an account. It is listed as a case rather
+  than hidden; the same gap was already recorded for lamports
+  (`swap_output_from_custody`).
+- The phrase "wrapped SOL is one side of every trade" was a guard, not a
+  named theorem; the guard now says "the sleeve's reserve".
+- Positions, caps and windows are still not in this model (they were not
+  before either), so "moves retire source positions" is tested in Rust and
+  LiteSVM only.
+
 ## Observations
 
 - Swap compute rose from about 20,000 to 35,000 units in `npm run measure`
@@ -58,4 +125,11 @@ See "Choices taken" in [docs/SLEEVES.md](docs/SLEEVES.md). In short:
 - `scripts/check-extracted.sh` could not run: the Docker daemon does not
   answer (`docker info` shows only the client). Starting Docker Desktop is
   needed for stage 4; the image itself is built from the repo's Dockerfile.
-- Stages 3 to 6.
+- Stage 4 is blocked. `formal-extracted` uses `formal/` as a path
+  dependency, so after stage 3 it will not build until it is redone: its
+  proofs name the old one-sleeve fields. Rebuilding it needs the pinned
+  container (Charon, Aeneas, Mathlib); neither the container nor those
+  tools are on this Mac, and the Docker daemon does not answer.
+- `scripts/expected-build.json` is stale after stage 2 (recorded at
+  `870550c`); refreshing it needs Docker and `solana-verify` too.
+- Stages 5 and 6.

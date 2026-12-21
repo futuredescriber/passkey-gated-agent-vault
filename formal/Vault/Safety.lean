@@ -78,7 +78,7 @@ private theorem payout_wallet (r : Reach env hist s) (step : Step env s e z)
     cases e <;> simp_all [Event.wallet, Allowed]
     case withdraw => exact enrolled_origin r _ g.1
     case sweep => exact exit_target r g.1
-    case sweepSol => exact exit_target r g
+    case sweepSol => exact exit_target r g.1
     case stray => exact (enrolled_origin r _ (creator_enrolled r g.2.1)).2
 
 private theorem sweep_beneficiary (h : tokenTarget d w) (paid : a ∈ sweepBeneficiaries d w) :
@@ -98,7 +98,7 @@ theorem payout_to_confirmed_wallet (r : Reach env hist s) (step : Step env s e z
   cases step with | commit _ g runtime =>
     cases e <;> simp only [beneficiaries, Event.wallet] at paid ⊢ <;> try contradiction
     case withdraw => simp_all [Allowed]
-    case sweep => exact congrArg some (sweep_beneficiary g.2.2.2 paid)
+    case sweep => exact congrArg some (sweep_beneficiary g.2.2.2.2 paid)
     case stray => exact congrArg some (sweep_beneficiary g.2.2.2.2.2.2 paid)
     case sweepSol => split at paid <;> simp_all
 
@@ -134,12 +134,15 @@ theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
     · unfold wrapAmount; omega
     · unfold wrapAmount; omega
 
-theorem enrollment_no_spend (step : Step env s (.enroll m t) z) :
-    ∃ now, Active s ∧ s.cfg.expandable = true ∧ verify env.deployment env.signed s now 13 t (.addMint m) ∧
-      z.listed = s.listed ++ [m] ∧ z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
+theorem enrollment_no_spend (step : Step env s (.enroll i m t) z) :
+    ∃ now, Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable = true ∧
+      verify env.deployment env.signed s now 13 t (.addMint m i) ∧
+      z.listed i = s.listed i ++ [m] ∧ (∀ j, j ≠ i → z.listed j = s.listed j) ∧
+      z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
       z.slot = s.slot ∧ z.destinations = s.destinations ∧ z.cfg = s.cfg := by
   cases step with | commit now g _ _ _ =>
-    exact ⟨now, g.1, g.2.1, g.2.2.2.2.2, rfl, by funext k; simp [after, moves, applyMoves, net],
+    exact ⟨now, g.1, g.2.1, g.2.2.1, g.2.2.2.2.2.2, by simp [after, controlAfter],
+      fun j hj => by simp [after, controlAfter, hj], by funext k; simp [after, moves, applyMoves, net],
       rfl, rfl, rfl, rfl⟩
 
 theorem withdrawal_authorized (r : Reach env hist s) (step : Step env s (.withdraw w to t) z) :
@@ -172,10 +175,12 @@ private theorem approval_origin (r : Reach env hist s) :
 theorem begin_authorized (r : Reach env hist s)
     (step : Step env s (.beginSwap signer p a following to) z) :
     ApprovedBy env s.cfg p hist ∧ signer = s.cfg.agent ∧ s.locked = false ∧ s.exitTo = none ∧
-    following = some (5, a) ∧ z.swap = some (snapshot s p a) := by
+    following = some (5, a) ∧ z.swap = some (snapshot s p a) ∧ p.isMove = false ∧
+    a.input = holding env.deployment p.sleeve p.input ∧
+    a.output = holding env.deployment p.sleeve p.output := by
   cases step with | commit _ g _ _ _ =>
-    obtain ⟨agent, lock, ex, ⟨tm, hs, _⟩, nextIx, _⟩ := g
-    exact ⟨approval_origin r _ _ hs, agent, by simpa using lock, ex, nextIx, rfl⟩
+    obtain ⟨agent, lock, ex, ⟨tm, hs, _⟩, nextIx, _, hin, hout, _, hmv⟩ := g
+    exact ⟨approval_origin r _ _ hs, agent, by simpa using lock, ex, nextIx, rfl, hmv, hin, hout⟩
 
 theorem swap_authorized (r : Reach env hist s) (step : Step env s (.finishSwap p a route n) z) :
     ApprovedBy env s.cfg p hist ∧ Settles s p a n ∧ s.locked = false ∧ s.exitTo = none ∧
@@ -236,10 +241,11 @@ theorem stray_scope (step : Step env s (.stray kind w) z) :
     exact ⟨g.2.1, g.2.2.1, g.2.2.2.1, g.2.2.2.2.1, g.2.2.2.2.2.2⟩
 
 theorem wrap_scope (step : Step env s (.wrap a b n) z) :
-    s.opened ∧ moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeve, env.deployment.wrapped, n⟩] := by
+    s.opened ∧ ∃ i, i < s.cfg.count ∧
+      moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeveAt i, env.deployment.wrappedAt i, n⟩] := by
   cases step with | commit _ g _ _ _ =>
-    obtain ⟨opened, rfl, rfl⟩ := g
-    exact ⟨opened, rfl⟩
+    obtain ⟨opened, i, hi, rfl, rfl⟩ := g
+    exact ⟨opened, i, hi, rfl⟩
 
 theorem sweep_in_scope (step : Step env s (.sweepIn a b n) z) :
     s.opened ∧ z.lamports = applyMoves s.lamports [⟨a, b, n⟩] ∧ moves env.deployment (.sweepIn a b n) =
