@@ -13,12 +13,12 @@ use solana_address::{address, Address};
 // The account layout (`vault-core`, `core/src/state.rs`) uses its own copies
 // of these sizes, checked equal here.
 
-/// One of each: a vault's setup names one passkey and one sleeve, and the
-/// opening wallet is its only destination (`ix/open.rs`).
+/// One of each: a vault's setup names one passkey, and the opening wallet is
+/// its only destination (`ix/open.rs`).
 pub const MAX_PASSKEYS: usize = 1;
 pub const MAX_DESTINATIONS: usize = 1;
-/// Sleeve 0 is the treasury.
-pub const MAX_SLEEVES: usize = 1;
+/// Sleeve 0 is the treasury; up to three trading sleeves follow it.
+pub const MAX_SLEEVES: usize = 4;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 /// Tokens a sleeve can hold bought positions in at the same time.
 pub const MAX_POSITIONS_PER_SLEEVE: usize = 8;

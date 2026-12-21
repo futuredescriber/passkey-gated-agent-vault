@@ -179,7 +179,7 @@ export async function prepareTable({ settings, lookupTable, agent, rpc, url, sta
   requireTestNetwork(s.network, [url], { allowMainnet });
   await checkNetwork(rpc, s.network);
   expect('Table payer', s.agent, agent.address);
-  const addresses = [...fixedAccounts(s), ...s.config.sleeves[0].tokens];
+  const addresses = [...new Set([...fixedAccounts(s), ...s.config.sleeves.flatMap((x) => x.tokens)])];
   const setupHash = hash(s.bytes);
   const dir = privateDir(stateDir);
   async function existing(table, minContextSlot) {

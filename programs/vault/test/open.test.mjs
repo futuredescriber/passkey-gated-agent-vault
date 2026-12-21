@@ -98,26 +98,26 @@ for (const [name, amount] of [['exactly X', V.X], ['well above X', 25n * V.X]]) 
   });
 }
 
-test('an opened vault pays rent for 2,272 bytes', async () => {
+test('an opened vault pays rent for 5,593 bytes', async () => {
   const env = await Env.create();
   const ctx = await newSetup(env);
   const amount = 3n * V.X;
   assert.equal((await sendWalletOpen(ctx, {}, [], { amount })).err, null);
-  const vaultRent = env.svm.minimumBalanceForRentExemption(2272n);
-  assert.equal(env.account(ctx.vault).data.length, 2272);
+  const vaultRent = env.svm.minimumBalanceForRentExemption(5593n);
+  assert.equal(env.account(ctx.vault).data.length, 5593);
   assert.equal(env.lamports(ctx.vault), vaultRent);
   const costs = vaultRent + env.svm.minimumBalanceForRentExemption(BigInt(TOKEN_LEN)) + ctx.agentFee;
   assert.equal(env.balance(ctx.wsol), amount - costs, 'the wrapped SOL is the deposit minus the costs');
 });
 
-test('setups with extra slots are refused: two passkeys, two sleeves or a starting destination, and nothing moves but the fee', async () => {
+test('setups with extra slots are refused: two passkeys, five sleeves or a starting destination, and nothing moves but the fee', async () => {
   const env = await Env.create();
   const wsol = { reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [] };
   const entry = (p) => ({ pubkey: p.pubkey, rpIdHash: p.rpIdHash, origin: p.origin });
   const stranger = (await env.keypair(0)).address;
   const cases = {
     'two passkeys': { settings: { passkeys: [entry(newPasskey(ORIGIN)), entry(newPasskey('http://localhost:5173'))] } },
-    'two sleeves': { settings: { sleeves: [wsol, wsol] } },
+    'five sleeves': { settings: { sleeves: [wsol, wsol, wsol, wsol, wsol] } },
     'a starting destination': { settings: { destinations: [stranger] } },
   };
   const errors = {};
@@ -131,7 +131,7 @@ test('setups with extra slots are refused: two passkeys, two sleeves or a starti
     assert.equal(env.lamports(ctx.agent.address), agentBefore, name);
     assert.equal(env.account(ctx.vault), null, name);
   }
-  assert.deepEqual(errors, { 'two passkeys': 'BadConfig', 'two sleeves': 'BadConfig', 'a starting destination': 'BadConfig' });
+  assert.deepEqual(errors, { 'two passkeys': 'BadConfig', 'five sleeves': 'BadConfig', 'a starting destination': 'BadConfig' });
 });
 
 test('wallet_open refuses an old-size (7,062-byte) account at the vault address, as it refuses any existing vault', async () => {
@@ -157,8 +157,8 @@ test('wallet_open one lamport below X is refused and changes nothing; X makes it
 
 test('wallet_open is refused when nothing would be left to wrap; with one lamport left it opens', async () => {
   const env = await Env.create();
-  env.svm.setRent(new Rent(20_000n, 1, 50));
-  assert.equal(env.rent(V.VAULT_LEN), 20_000n * BigInt(128 + V.VAULT_LEN));
+  env.svm.setRent(new Rent(8_500n, 1, 50));
+  assert.equal(env.rent(V.VAULT_LEN), 8_500n * BigInt(128 + V.VAULT_LEN));
   const agentFee = V.X - fixedCosts(env);
   assert.ok(agentFee - 1n >= V.MIN_AGENT_FEE && agentFee <= V.AGENT_FEE_CAP, `the test needs an allowed fee, got ${agentFee}`);
   const none = await newSetup(env, { agentFee });
@@ -170,7 +170,7 @@ test('wallet_open is refused when nothing would be left to wrap; with one lampor
   assert.equal(env.balance(one.wsol), 1n);
 
   // Rent alone above X: still refused, and more SOL makes it open.
-  env.svm.setRent(new Rent(30_000n, 1, 50));
+  env.svm.setRent(new Rent(12_000n, 1, 50));
   assert.ok(env.rent(V.VAULT_LEN) > V.X);
   const costly = await newSetup(env);
   assert.notEqual((await sendWalletOpen(costly)).err, null);
@@ -295,9 +295,12 @@ test('wallet_open refuses every wrong setup shape, and nothing leaves the wallet
     'another destination': { settings: { destinations: [stranger] } },
     'two destinations': { settings: { destinations: [refundKey.address, stranger] } },
     'a single destination not accepted': { settings: { singleDestinationOk: false } },
-    'two sleeves': { settings: { sleeves: [wsol, wsol] } },
-    'a USDC reserve': { settings: { sleeves: [usdc] } },
+    'five sleeves': { settings: { sleeves: [wsol, wsol, wsol, wsol, wsol] } },
+    'a USDC treasury': { settings: { sleeves: [usdc] } },
+    'a USDC treasury before a wrapped-SOL sleeve': { settings: { sleeves: [usdc, wsol] } },
+    'a trading sleeve with another reserve': { settings: { sleeves: [wsol, { ...wsol, reserveMint: stranger }] } },
     'a sleeve that is not strict': { settings: { sleeves: [{ ...wsol, strict: false }] } },
+    'a trading sleeve that is not strict': { settings: { sleeves: [wsol, wsol, { ...wsol, strict: false }] } },
     'a proposer that is not the executor': { settings: { proposer: stranger } },
     'the agent key as the refund key': { agent: refundKey },
     'no agent fee': { agentFee: 0n },

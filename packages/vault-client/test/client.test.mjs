@@ -51,16 +51,16 @@ test('the account layout matches the program\'s', () => {
     [L.passkeyLen, L.sleeveLen, L.windowLen, L.proposalLen, L.positionLen]);
 });
 
-test('the vault is 2,272 bytes, with one passkey, destination and sleeve, and no settings-change or recovery-exit fields', () => {
-  assert.equal(V.VAULT_LEN, 2272);
-  assert.deepEqual([V.MAX_PASSKEYS, V.MAX_DESTINATIONS, V.MAX_SLEEVES], [1, 1, 1]);
+test('the vault is 5,593 bytes, with one passkey and destination, room for four sleeves, and no settings-change or recovery-exit fields', () => {
+  assert.equal(V.VAULT_LEN, 5593);
+  assert.deepEqual([V.MAX_PASSKEYS, V.MAX_DESTINATIONS, V.MAX_SLEEVES], [1, 1, 4]);
   // The table in the small-vault plan (Task 4), typed in by hand, not read from the fixture.
   const table = {
     tag: 0, bump: 8, lockedDown: 9, exiting: 10, passkeyCount: 11, destinationCount: 12, sleeveCount: 13, hasRecovery: 14,
     active: 15, unprovenCount: 16, unproven: 17, configHash: 49, creator: 81, network: 113, proposer: 145, executor: 177,
     recovery: 209, settingsDelay: 241, recoveryDelay: 249, executionWindow: 257, actionCounter: 265, proposalSeq: 273,
-    exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516, proposal: 1623, swap: 1741, reserveWindows: 1822,
-    opened: 2238, creatorWallet: 2239, creatorConfirmed: 2271,
+    exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516, proposal: 4944, swap: 5062, reserveWindows: 5143,
+    opened: 5559, creatorWallet: 5560, creatorConfirmed: 5592,
   };
   assert.deepEqual(V.OFFSETS.vault, table);
   for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(V.OFFSETS.vault[gone], undefined, gone);
@@ -68,27 +68,45 @@ test('the vault is 2,272 bytes, with one passkey, destination and sleeve, and no
   assert.equal(V.OFFSETS.pendingChange, undefined);
   assert.equal(V.SIZES.pendingChange, undefined);
 
-  const d = new Uint8Array(2272);
+  const d = new Uint8Array(5593);
   d.set(V.utf8(V.VAULT_TAG));
   const v = V.decodeVault(d);
   for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(gone in v, false, gone);
   // An account of the old size, 7,062 bytes, with the right tag: refused.
   const old = new Uint8Array(7062);
   old.set(d);
-  assert.throws(() => V.decodeVault(old), /7062 bytes, expected 2272/);
-  assert.throws(() => V.decodeVault(d.subarray(0, 2271)), /2271 bytes/);
+  assert.throws(() => V.decodeVault(old), /7062 bytes, expected 5593/);
+  // An account of the one-sleeve size, 2,272 bytes: refused.
+  assert.throws(() => V.decodeVault(d.subarray(0, 2272)), /2272 bytes, expected 5593/);
+  assert.throws(() => V.decodeVault(d.subarray(0, 5592)), /5592 bytes/);
 });
 
-test('decodeVault refuses a passkey, destination, sleeve or unproven count above 1', () => {
+test('decodeVault refuses a passkey, destination or unproven count above 1, and a sleeve count above 4', () => {
   const O = V.OFFSETS.vault;
-  for (const [name, at] of [['passkey', O.passkeyCount], ['destination', O.destinationCount], ['sleeve', O.sleeveCount], ['unproven', O.unprovenCount]]) {
+  for (const [name, at, max] of [['passkey', O.passkeyCount, 1], ['destination', O.destinationCount, 1], ['sleeve', O.sleeveCount, 4],
+    ['unproven', O.unprovenCount, 1]]) {
     const d = new Uint8Array(V.VAULT_LEN);
     d.set(V.utf8(V.VAULT_TAG));
-    d[at] = 1;
+    d[at] = max;
     V.decodeVault(d);
-    d[at] = 2;
-    assert.throws(() => V.decodeVault(d), new RegExp(`vault ${name} count is 2, at most 1`), name);
+    d[at] = max + 1;
+    assert.throws(() => V.decodeVault(d), new RegExp(`vault ${name} count is ${max + 1}, at most ${max}`), name);
   }
+});
+
+test('decodeVault reads each of four sleeves at its own offset', () => {
+  const d = new Uint8Array(V.VAULT_LEN);
+  d.set(V.utf8(V.VAULT_TAG));
+  d[V.OFFSETS.vault.sleeveCount] = 4;
+  for (let i = 0; i < 4; i++) {
+    const o = V.OFFSETS.vault.sleeves + i * V.SIZES.sleeve;
+    d.set(V.addressBytes(i === 3 ? V.USDC_MINT : V.WSOL_MINT), o);
+    d[o + V.OFFSETS.sleeve.strict] = 1 + (i % 2);
+    d[o + V.OFFSETS.sleeve.bump] = 250 - i;
+  }
+  const v = V.decodeVault(d);
+  assert.deepEqual(v.sleeves.map((s) => [s.index, s.reserveMint, s.expandable === true, s.bump]),
+    [[0, V.WSOL_MINT, false, 250], [1, V.WSOL_MINT, true, 249], [2, V.WSOL_MINT, false, 248], [3, V.USDC_MINT, true, 247]]);
 });
 
 test('DER to low-S: real Chromium signatures (one high-S) verify after conversion; malformed DER is refused', () => {
@@ -175,10 +193,12 @@ test('removed instruction numbers, message kinds and proposal kinds are gone, an
   const removedTags = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
   const tags = Object.values(V.TAG);
   assert.deepEqual(tags.filter((t) => removedTags.includes(t)), []);
-  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29]);
+  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29, 30]);
   assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14]);
-  assert.deepEqual(V.PROPOSAL_KIND, { swap: 1 });
-  for (const name of ['createVault', 'activate', 'executeMove', 'startRecoveryExit', 'cancelRecoveryExit', 'startChange', 'cancelChange',
+  // Kind 2, the earlier move, is not reused: the move is kind 3, carried out by tag 30.
+  assert.deepEqual(V.PROPOSAL_KIND, { swap: 1, move: 3 });
+  assert.equal(V.TAG.executeMove, 30);
+  for (const name of ['createVault', 'activate', 'startRecoveryExit', 'cancelRecoveryExit', 'startChange', 'cancelChange',
     'applyChange', 'recoveryLockDown', 'recoveryCancelChange', 'changeData', 'CHANGE', 'creationTransactionBytes', 'open', 'confirmCreator']) {
     assert.equal(V.instructions[name], undefined, name);
   }
@@ -230,4 +250,28 @@ test('decodeConfig inverts encodeConfig; configMatchesVault and slotMatches; the
   // Without a recovery key the passkeys must be on two different page addresses.
   assert.throws(() => V.instructions.encodeConfig({ ...c, passkeys: [p1, pk(p1.origin, 'vault.example')] }), /two different page addresses/);
   V.instructions.encodeConfig({ ...c, recovery: key(), passkeys: [p1] });
+});
+
+test('a move proposal, its execution and add_token name their sleeves', () => {
+  const programId = V.TOKEN_PROGRAM, vault = V.WSOL_MINT, proposer = V.USDC_MINT;
+  const p = V.instructions.recordMove({ programId, proposer, vault, from: 0, to: 2, mint: V.USDC_MINT, amount: 9n, approveBy: 7 });
+  // kind 3, from 0, to 2, amount 9, minimum 0, approve-by 7; the mint twice.
+  assert.deepEqual(p.data, V.concat(Uint8Array.of(1, 3, 0, 2), V.u64(9n), V.u64(0n), V.i64(7)));
+  assert.deepEqual(p.accounts.map((x) => x.address), [proposer, vault, V.USDC_MINT, V.USDC_MINT]);
+
+  const m = V.instructions.executeMove({ programId, vault, from: 0, to: 2, mint: V.USDC_MINT });
+  const [a] = V.sleeveAddress(programId, vault, 0);
+  const [b] = V.sleeveAddress(programId, vault, 2);
+  assert.deepEqual(m.data, Uint8Array.of(30));
+  assert.deepEqual(m.accounts.map((x) => [x.address, x.signer, x.writable]), [
+    [vault, false, true], [a, false, false], [b, false, false],
+    [V.associatedTokenAddress(a, V.USDC_MINT), false, true], [V.associatedTokenAddress(b, V.USDC_MINT), false, true],
+    [V.USDC_MINT, false, false], [V.TOKEN_PROGRAM, false, false],
+  ]);
+
+  const approval = { signer: 0, expiresAt: 5, clientDataJSON: V.utf8('{}') };
+  const add = V.instructions.addToken({ programId, vault, mint: V.USDC_MINT, sleeve: 3, approval });
+  assert.deepEqual(add.data, V.concat(Uint8Array.of(28, 0), V.i64(5), Uint8Array.of(3), V.utf8('{}')));
+  assert.deepEqual(V.payloads.addToken({ mint: V.USDC_MINT, sleeve: 3 }), V.concat(V.addressBytes(V.USDC_MINT), Uint8Array.of(3)));
+  assert.throws(() => V.payloads.addToken({ mint: V.USDC_MINT }), /sleeve number/);
 });

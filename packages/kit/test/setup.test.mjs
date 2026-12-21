@@ -98,8 +98,11 @@ test('each rule the program enforces is checked on the exact bytes', () => {
     'wrapped SOL as a token': [config({}, { tokens: [V.WSOL_MINT] }), /token/],
     'a zero token': [config({}, { tokens: [SYSTEM] }), /token/],
     'another reserve': [config({}, { reserveMint: V.USDC_MINT }), /wrapped SOL/],
-    'not strict': [config({}, { strict: false }), /strict/],
-    'two sleeves': [config({ sleeves: [0, 1].map(() => ({ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true })) }), /one sleeve/],
+    'not strict': [config({}, { strict: false }), /fixed or expandable/],
+    'five sleeves': [config({ sleeves: [0, 1, 2, 3, 4].map(() => ({ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [] })) }), /one to 4 sleeves/],
+    'a trading sleeve on another reserve': [config({ sleeves: [V.WSOL_MINT, V.SYSTEM_PROGRAM].map((reserveMint) => ({ reserveMint, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [] })) }), /wrapped SOL or USDC/],
+    'SOL sleeves over the ceiling together': [config({ sleeves: [0, 1].map(() => ({ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: L.MAX_DAY / 2n + 1n, strict: true, tokens: [] })) }), /together/],
+    'a USDC sleeve listing USDC': [config({ sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [] }, { reserveMint: V.USDC_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [V.USDC_MINT] }] }), /reserve cannot be listed/],
     'no refund key': [config({ recovery: null }), /refund key/],
     'two destinations': [config({ destinations: [REFUND, AGENT] }), /no destination/],
     'the single destination was not accepted': [config({ singleDestinationOk: false }), /accepted/],
@@ -247,17 +250,17 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
 });
 
 test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
-  // At 20,000 lamports a byte, vaultRent + tokenRent = 20,000 * (2,400 + 293) = 53,860,000.
-  // So X - 53,860,000 = 6,140,000 is the exact agentFee that leaves 0.
+  // At 8,500 lamports a byte, vaultRent + tokenRent = 8,500 * (5,721 + 293) = 51,119,000.
+  // So X - 51,119,000 = 8,881,000 is the exact agentFee that leaves 0.
   const fee = (agentFee) => {
     const r = ready({ bytes: buildSetup({ ...input, agentFee }) });
-    r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 20_000;
+    r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 8_500;
     return r.check();
   };
-  assert.equal((await fee(6_139_999n)).left, 1n);
+  assert.equal((await fee(8_880_999n)).left, 1n);
   // Someone may already have sent to it, so waiting comes before any new setup.
   const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
-  await assert.rejects(fee(6_140_000n), waitFirst(/nothing/));
+  await assert.rejects(fee(8_881_000n), waitFirst(/nothing/));
   const { fake, check } = ready();
   fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 10_000_001 : 1);
   await assert.rejects(check(), waitFirst(/agent/));

@@ -68,10 +68,10 @@ fn layout_matches_the_published_offsets() {
 }
 
 #[test]
-fn the_vault_is_2272_bytes() {
+fn the_vault_is_5593_bytes() {
     use crate::limits::{MAX_DESTINATIONS, MAX_PASSKEYS, MAX_SLEEVES};
-    assert_eq!(VAULT_LEN, 2272);
-    assert_eq!((MAX_PASSKEYS, MAX_DESTINATIONS, MAX_SLEEVES), (1, 1, 1));
+    assert_eq!(VAULT_LEN, 5593);
+    assert_eq!((MAX_PASSKEYS, MAX_DESTINATIONS, MAX_SLEEVES), (1, 1, 4));
 }
 
 /// The one `unsafe` cast (`vault_from_bytes_mut`): refused at any other

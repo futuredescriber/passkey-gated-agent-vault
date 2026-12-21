@@ -10,7 +10,8 @@
 //! outside this crate.
 
 use crate::position;
-use crate::state::{Sleeve, Vault, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
+use crate::state::{Sleeve, Vault, KIND_MOVE, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
+use crate::trade::reserve_index;
 use crate::{Error, Key};
 
 /// A proposal's approve-by time is at most this far after it is recorded
@@ -131,11 +132,37 @@ pub fn check_swap(s: &Sleeve, t: &Terms) -> Result<(), Error> {
     }
 }
 
+/// The checks of a move proposal, in order: a move between two different
+/// sleeves (both in range, checked by `check_terms`), a minimum of zero, one
+/// mint on both sides, and that mint a reserve asset (wrapped SOL or USDC).
+pub fn check_move(t: &Terms) -> Result<(), Error> {
+    if t.kind != KIND_MOVE {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.to_sleeve == t.sleeve {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.min_out != 0 {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.input_mint != t.output_mint {
+        return Err(Error::WrongMint);
+    }
+    if reserve_index(&t.input_mint).is_none() {
+        return Err(Error::WrongMint);
+    }
+    Ok(())
+}
+
 /// The rest of `record_proposal`, after `check_terms` and the mint reads:
-/// `check_swap` on the proposal's sleeve, then the proposal is recorded as
-/// pending with the next sequence number.
+/// `check_move` for a move, else `check_swap` on the proposal's sleeve; then
+/// the proposal is recorded as pending with the next sequence number.
 pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
-    check_swap(&v.sleeves[t.sleeve as usize], t)?;
+    if t.kind == KIND_MOVE {
+        check_move(t)?;
+    } else {
+        check_swap(&v.sleeves[t.sleeve as usize], t)?;
+    }
 
     let seq = match v.proposal_seq.get().checked_add(1) {
         Some(n) => n,

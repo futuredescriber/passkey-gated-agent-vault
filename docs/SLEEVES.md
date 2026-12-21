@@ -39,7 +39,7 @@ kind 3.
 
 | Tag | Instruction | Change |
 |---|---|---|
-| 29 | `wallet_open` | The setup may name 1–4 sleeves. Sleeve 0's reserve must be wrapped SOL; the others wrapped SOL or USDC. Each sleeve is fixed or expandable and carries its own starter token list (at most 8 each), passed as mint accounts in sleeve order. The opening funds land in sleeve 0 |
+| 29 | `wallet_open` | The setup may name 1–4 sleeves. Sleeve 0's reserve must be wrapped SOL; the others wrapped SOL or USDC. Each sleeve is fixed or expandable and carries its own starter token list (at most 8 each), passed as mint accounts in sleeve order. In the instruction data each sleeve's reserve is a one-byte code (0 wrapped SOL, 1 USDC) that the program writes back as the mint before hashing, so the opening fits in one transaction with four sleeves. The opening funds land in sleeve 0 |
 | 1 | `record_proposal` | Also records a move (kind 3): from sleeve, to sleeve (different, both opened), one mint that is a reserve asset (wrapped SOL or USDC), amount above zero, minimum 0 |
 | 2, 3 | `cancel_proposal`, `approve` | Unchanged. The passkey signs the move's exact terms: kind, from sleeve, to sleeve, mint (twice), decimals, sequence, amount, times |
 | 30 | `execute_move` (new) | Anyone carries out an approved move once, inside the execution window: exactly the approved amount, from the from-sleeve's token account to the to-sleeve's, both the sleeves' associated accounts for the approved mint. Clears the proposal |
@@ -86,3 +86,8 @@ only ever shifts one reserve asset between two sleeves of the same vault.
 7. **Message kinds:** `add_token` keeps kind 13 with the sleeve byte added to
    its payload (nothing is released, and the longer payload cannot match an
    old signature).
+8. **Opening size:** to keep a four-sleeve opening under 1,232 bytes (with
+   Chrome's extra field and two compute-budget instructions, 32 starter mints
+   take 1,179 bytes), the opening sends each sleeve's reserve as a one-byte
+   code instead of its 32-byte mint. The setup that is hashed and signed is
+   unchanged. Without this, four sleeves did not fit (up to 1,279 bytes).

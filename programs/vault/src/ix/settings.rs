@@ -15,27 +15,31 @@ use crate::passkey;
 use crate::state::*;
 use pinocchio::{AccountView, Address, ProgramResult};
 
-/// `add_token` (passkey): appends one mint to sleeve 0 if it is expandable
+/// `add_token` (passkey): appends one mint to a sleeve if it is expandable
 /// (`strict` 2), while not locked down or exiting. The vault checks are
 /// `vault_core::listing::check_add_token`, the list checks
 /// `vault_core::listing::add_token`.
 ///
 /// Accounts: vault (writable), mint, instructions sysvar.
-/// Data: signer (u8) | expires_at (i64) | clientDataJSON. Signed payload:
-/// the mint (32), as kind 13.
+/// Data: signer (u8) | expires_at (i64) | sleeve (u8) | clientDataJSON.
+/// Signed payload: the mint (32) | the sleeve (1), as kind 13.
 pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [vault_acc, mint_acc, instructions] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
     };
     let mut r = Reader::new(data);
     let header = read_approval_header(&mut r)?;
+    let sleeve = r.u8()?;
     let vault_key = key(vault_acc);
     let mint = key(mint_acc);
     let mut v = load_vault(program_id, vault_acc)?;
-    vault_core::listing::check_add_token(&v).map_err(VaultError::from)?;
+    vault_core::listing::check_add_token(&v, sleeve).map_err(VaultError::from)?;
     crate::token::read_mint(mint_acc, &mint)?;
-    passkey::verify(program_id, &vault_key, &mut v, instructions, now()?, crate::message::KIND_ADD_TOKEN, &approval(header, r.rest()), &mint)?;
-    vault_core::listing::add_token(&mut v.sleeves[0], &mint).map_err(VaultError::from)?;
+    let mut payload = [0u8; 33];
+    payload[..32].copy_from_slice(&mint);
+    payload[32] = sleeve;
+    passkey::verify(program_id, &vault_key, &mut v, instructions, now()?, crate::message::KIND_ADD_TOKEN, &approval(header, r.rest()), &payload)?;
+    vault_core::listing::add_token(v.sleeve_mut(sleeve)?, &mint).map_err(VaultError::from)?;
     Ok(())
 }
 

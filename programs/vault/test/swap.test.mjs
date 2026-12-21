@@ -256,10 +256,10 @@ test('all 8 listed tokens can be held at once', async () => {
   };
   const start = fixed();
   assert.deepEqual(start, { tokens, opened: true, creator: ctx.creator.address, confirmed: true });
-  // The sleeve's last position slot ends where the proposal starts: there is
-  // no gap. What follows it (the proposal, the swap state and the reserve
-  // windows) must hold exactly what each trade leaves there.
-  assert.equal(V.OFFSETS.vault.sleeves + V.SIZES.sleeve, V.OFFSETS.vault.proposal);
+  // The last sleeve's last position slot ends where the proposal starts:
+  // there is no gap. What follows the sleeves (the proposal, the swap state
+  // and the reserve windows) must hold exactly what each trade leaves there.
+  assert.equal(V.OFFSETS.vault.sleeves + V.MAX_SLEEVES * V.SIZES.sleeve, V.OFFSETS.vault.proposal);
   const wsolWindow = V.RESERVE_ORDER.indexOf(V.WSOL_MINT);
   const afterSleeve = (seq, spent) => {
     const v = env.vault(ctx.vault);

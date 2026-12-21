@@ -228,7 +228,7 @@ test('wallet opening, enrollment, approved swap, withdrawal and close pay the fu
   assert.deepEqual(v.configHash, V.sha256(ctx.setup));
   assert.equal(env.lamports(ctx.agent.address) - agentBefore, ctx.agentFee);
   assert.equal(env.balance(ctx.wsol), V.X - ctx.agentFee - env.rent(V.VAULT_LEN) - env.rent(165));
-  const add = passkeyAction(ctx, { kind: V.MESSAGE.addToken, payload: V.addressBytes(mint),
+  const add = passkeyAction(ctx, { kind: V.MESSAGE.addToken, payload: V.payloads.addToken({ mint, sleeve: 0 }),
     build: approval => I.addToken({ programId: PROGRAM_ID, vault: ctx.vault, mint, approval }) });
   await env.ok(add);
   const bought = await fundSleeve(ctx, 0, mint, 0n);
@@ -258,7 +258,7 @@ test('eight starter mints fit at the page origin with Chrome fields and budget, 
   assert.equal(PAGE_ORIGIN.length, 43);
   const r = await sendWalletOpen(ctx, chrome, budget);
   assert.equal(r.err, null, r.logs.join('\n'));
-  assert.equal(r.bytes, 1105);
+  assert.equal(r.bytes, 1074);
   assert.deepEqual(env.vault(ctx.vault).sleeves[0].tokens, tokens);
   const wallet = ctx.creator.address;
   await env.ok([I.closeToSource({ programId: PROGRAM_ID, vault: ctx.vault, authority: wallet })], [ctx.creator]);
@@ -286,4 +286,39 @@ test('eight starter mints fit at the page origin with Chrome fields and budget, 
   assert.throws(() => decodeV0Message(V.concat(message, V.u8(0))), /Trailing/);
   const [longProof, oversized] = walletProof(ctx, { assertion: { tail: ',"extra":"' + 'a'.repeat(400) + '"}' } });
   assert.throws(() => V.walletOpenTransaction(kit, { precompile: longProof, opening: oversized, tables, lifetime }), /limit 1232/);
+});
+
+test('a treasury and three trading sleeves with eight starter mints each fit at the page origin with Chrome fields and budget', async () => {
+  const env = await Env.create();
+  const mints = [];
+  while (mints.length < 32) mints.push(await env.createMint());
+  const sleeve = (reserveMint, tokens) => ({ reserveMint, perTradeCap: 1_000_000n, dayCap: 1_000_000n, strict: true, tokens });
+  const sleeves = [0, 1, 2, 3].map((i) => sleeve(i === 3 ? V.USDC_MINT : V.WSOL_MINT, mints.slice(8 * i, 8 * i + 8)));
+  const ctx = await newSetup(env, { settings: { sleeves }, passkey: newPasskey(PAGE_ORIGIN) });
+  const r = await sendWalletOpen(ctx, chrome, budget);
+  assert.equal(r.err, null, r.logs.join('\n'));
+  // Each reserve travels as a one-byte code and each mint as a lookup-table index.
+  assert.equal(r.bytes, 1179);
+  assert.ok(r.bytes <= 1232);
+  assert.deepEqual(env.vault(ctx.vault).sleeves.map((s) => s.tokens), sleeves.map((s) => s.tokens));
+  assert.deepEqual(env.vault(ctx.vault).sleeves.map((s) => s.reserveMint), sleeves.map((s) => s.reserveMint));
+});
+
+test('wallet_open refuses an unknown reserve code in the compact setup', async () => {
+  const env = await Env.create();
+  const ctx = await newSetup(env, { tokens: [await env.createMint()] });
+  const [precompile, opening] = walletProof({ ...ctx, env });
+  // Data: tag | amount (8) | length (2) | compact setup: 219 config bytes, the sleeve count, then sleeve 0's reserve code.
+  const data = Uint8Array.from(opening.data);
+  assert.equal(data[1 + 8 + 2 + 219], 1, 'one sleeve');
+  assert.equal(data[1 + 8 + 2 + 220], 0, 'wrapped SOL');
+  for (const code of [1, 2, 255]) {
+    data[1 + 8 + 2 + 220] = code;
+    const ixs = [precompile, { ...opening, data: Uint8Array.from(data) }];
+    const tables = await lookupTable(env, ixs);
+    const res = await env.send(ixs, [], { feePayer: ctx.creator, tables });
+    // Code 1 (USDC) is a valid code, but the setup then hashes differently from what the passkey signed.
+    assert.notEqual(res.err, null, `code ${code}`);
+    if (code !== 1) assert.equal(res.code, V.ERROR_CODE.BadConfig, `code ${code}`);
+  }
 });

@@ -4,11 +4,12 @@
 
 import { base58Encode, readI64, readU64 } from './bytes.js';
 
-export const VAULT_LEN = 2272;
+export const VAULT_LEN = 5593;
 export const VAULT_TAG = 'vault/v1';
 export const MAX_PASSKEYS = 1;
 export const MAX_DESTINATIONS = 1;
-export const MAX_SLEEVES = 1;
+/** Sleeve 0 is the treasury; up to three trading sleeves follow it. */
+export const MAX_SLEEVES = 4;
 export const MAX_TOKENS_PER_SLEEVE = 8;
 export const MAX_POSITIONS_PER_SLEEVE = 8;
 export const MAX_ORIGIN_LEN = 96;
@@ -36,19 +37,20 @@ export const DEFAULT_AGENT_FEE = 10_000_000n;
 export const MIN_HELLO = 1_000_000n;
 
 // Never reuse 0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24 or 25: they were
-// removed (`create_vault`, `execute_move`, the recovery-key actions, settings
-// changes, `activate`, `open`, `refund`, `confirm_creator` and `reject_creator`).
+// removed (`create_vault`, an earlier `execute_move`, the recovery-key actions,
+// settings changes, `activate`, `open`, `refund`, `confirm_creator` and
+// `reject_creator`).
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
-  sweepSol: 12, lockDown: 13, wrapSol: 17, sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29,
+  sweepSol: 12, lockDown: 13, wrapSol: 17, sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29, executeMove: 30,
 };
 
 /** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9, 11 or 12: they were removed. */
 export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, addToken: 13, walletOpen: 14 };
 
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
-/** Never reuse kind 2: it was a move between sleeves, which was removed. */
-export const PROPOSAL_KIND = { swap: 1 };
+/** Never reuse kind 2: it was an earlier move between sleeves, which was removed. */
+export const PROPOSAL_KIND = { swap: 1, move: 3 };
 
 export const ERRORS = {
   1: 'InvalidInstruction', 2: 'WrongAccountCount', 3: 'NotTopLevel', 4: 'WrongVaultAccount', 5: 'NotWritable',
@@ -73,7 +75,7 @@ export const OFFSETS = {
     hasRecovery: 14, active: 15, unprovenCount: 16, unproven: 17, configHash: 49, creator: 81, network: 113,
     proposer: 145, executor: 177, recovery: 209, settingsDelay: 241, recoveryDelay: 249, executionWindow: 257,
     actionCounter: 265, proposalSeq: 273, exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516,
-    proposal: 1623, swap: 1741, reserveWindows: 1822, opened: 2238, creatorWallet: 2239, creatorConfirmed: 2271,
+    proposal: 4944, swap: 5062, reserveWindows: 5143, opened: 5559, creatorWallet: 5560, creatorConfirmed: 5592,
   },
   passkey: { pubkey: 0, rpIdHash: 33, originLen: 65, origin: 66, proven: 162, enrolledSeq: 163 },
   sleeve: {

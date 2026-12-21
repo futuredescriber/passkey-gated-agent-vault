@@ -28,7 +28,12 @@
 //       every account the fuzzer knows, apart from the network fee;
 //   (f) `sweep_in` only wraps the deposit address into the vault, and
 //       `sweep_stray` only pays the source (opening) wallet, never touching
-//       the sleeve's accounts or the deposit address's SOL.
+//       the sleeves' accounts or the deposit address's SOL;
+//   (g) vaults have one to four sleeves (sleeve 0 the treasury, a USDC
+//       sleeve among them); a move between sleeves needs the agent's record
+//       and a passkey approval, runs once, exactly as approved, and changes
+//       only its two sleeve balances, by the same amount, paying no one;
+//       withdrawals come only from the treasury.
 //
 // This is a test of the rules above against random sequences, not a proof:
 // it explores what the generator can produce, and nothing else.
@@ -133,25 +138,29 @@ const head = (a) => concat(u8(a.signer), V.i64(a.expiresAt));
 
 const B = {
   sweepIn: (vr) => ix([rw(vr.vault), rw(vr.intake), ro(vr.sleeve), rw(vr.wsol), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM)], u8(TAG.sweepIn)),
-  beginSwap: (vr, { executor, executorIn, input, output, inputMint, outputMint, inputProgram = TOKEN_PROGRAM }) => ix(
-    [sg(executor), rw(vr.vault), ro(vr.sleeve), rw(input), ro(output), rw(executorIn), ro(inputMint), ro(outputMint), ro(inputProgram), ro(INSTRUCTIONS_SYSVAR)],
+  beginSwap: (vr, { sleeve = vr.sleeve, executor, executorIn, input, output, inputMint, outputMint, inputProgram = TOKEN_PROGRAM }) => ix(
+    [sg(executor), rw(vr.vault), ro(sleeve), rw(input), ro(output), rw(executorIn), ro(inputMint), ro(outputMint), ro(inputProgram), ro(INSTRUCTIONS_SYSVAR)],
     u8(TAG.beginSwap),
   ),
   finishSwap: (vr, { input, output }) => ix([rw(vr.vault), ro(input), ro(output)], u8(TAG.finishSwap)),
-  withdraw: (vr, w, { mint, program = TOKEN_PROGRAM, destination, amount, approval }) => ix(
-    [rw(vr.vault), ro(vr.sleeve), rw(w.ata(vr.sleeve, mint, program)), rw(w.ata(destination, mint, program)), ro(mint), ro(program), ro(INSTRUCTIONS_SYSVAR)],
+  withdraw: (vr, w, { authority = vr.sleeve, mint, program = TOKEN_PROGRAM, destination, amount, approval }) => ix(
+    [rw(vr.vault), ro(authority), rw(w.ata(authority, mint, program)), rw(w.ata(destination, mint, program)), ro(mint), ro(program), ro(INSTRUCTIONS_SYSVAR)],
     u8(TAG.withdraw), head(approval), addressBytes(destination), u64(amount), approval.clientDataJSON,
   ),
-  sweep: (vr, w, { account, mint, program = TOKEN_PROGRAM, destination, close }) => ix(
-    [rw(vr.vault), ro(vr.sleeve), rw(account), ro(mint), rw(destination), rw(w.ata(destination, mint, program)), ro(program)],
-    u8(TAG.sweep), u8(0), u8(close ? 1 : 0),
+  sweep: (vr, w, { sleeve = vr.sl[0], index = sleeve.index, account, mint, program = TOKEN_PROGRAM, destination, close }) => ix(
+    [rw(vr.vault), ro(sleeve.address), rw(account), ro(mint), rw(destination), rw(w.ata(destination, mint, program)), ro(program)],
+    u8(TAG.sweep), u8(index), u8(close ? 1 : 0),
   ),
   sweepStray: (vr, w, { kind, owner, account, mint, program, wallet, close }) => ix(
     [rw(vr.vault), ro(owner), rw(account), ro(mint), rw(wallet), rw(w.ata(wallet, mint, program)), ro(program)],
     u8(TAG.sweepStray), u8(kind), u8(close ? 1 : 0),
   ),
-  sweepSol: (vr, destination) => ix([rw(vr.vault), rw(vr.sleeve), rw(destination), ro(SYSTEM_PROGRAM)], u8(TAG.sweepSol), u8(0)),
-  wrapSol: (vr) => ix([rw(vr.vault), rw(vr.sleeve), rw(vr.wsol), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM)], u8(TAG.wrapSol), u8(0)),
+  sweepSol: (vr, destination, sleeve = vr.sl[0]) => ix([rw(vr.vault), rw(sleeve.address), rw(destination), ro(SYSTEM_PROGRAM)], u8(TAG.sweepSol), u8(sleeve.index)),
+  wrapSol: (vr, sleeve = vr.sl[0]) => ix([rw(vr.vault), rw(sleeve.address), rw(sleeve.wsol), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM)], u8(TAG.wrapSol), u8(sleeve.index)),
+  executeMove: (vr, { fromAuthority, toAuthority, fromAccount, toAccount, mint, program = TOKEN_PROGRAM }) => ix(
+    [rw(vr.vault), ro(fromAuthority), ro(toAuthority), rw(fromAccount), rw(toAccount), ro(mint), ro(program)],
+    u8(TAG.executeMove),
+  ),
 };
 
 /** The fast builders above must equal the client's, account for account and byte for byte. */
@@ -174,6 +183,12 @@ function selfCheck(w, vr) {
   same(B.sweepStray(vr, w, { kind: 0, owner: vr.intake, account, mint: w.T22, program: TOKEN_2022_PROGRAM, wallet: creator, close: false }), I.sweepStray({ programId: PROGRAM_ID, vault: vr.vault, setup: vr.setup, authority: 'deposit', account, mint: w.T22, tokenProgram: TOKEN_2022_PROGRAM, sourceWallet: creator, close: false }), 'sweepStray');
   same(B.sweepSol(vr, creator), I.sweepSol({ programId: PROGRAM_ID, vault: vr.vault, sleeveIndex: 0, destination: creator }), 'sweepSol');
   same(B.wrapSol(vr), I.wrapSol({ programId: PROGRAM_ID, vault: vr.vault, sleeveIndex: 0 }), 'wrapSol');
+  const last = vr.sl[vr.sl.length - 1];
+  same(B.sweep(vr, w, { sleeve: last, account: last.usdcAta, mint: USDC_MINT, destination: creator, close: false }), I.sweep({ programId: PROGRAM_ID, vault: vr.vault, sleeveIndex: last.index, account: last.usdcAta, mint: USDC_MINT, destination: creator, close: false }), 'sweep from the last sleeve');
+  same(B.sweepSol(vr, creator, last), I.sweepSol({ programId: PROGRAM_ID, vault: vr.vault, sleeveIndex: last.index, destination: creator }), 'sweepSol from the last sleeve');
+  same(B.wrapSol(vr, last), I.wrapSol({ programId: PROGRAM_ID, vault: vr.vault, sleeveIndex: last.index }), 'wrapSol in the last sleeve');
+  same(B.executeMove(vr, { fromAuthority: last.address, toAuthority: vr.sleeve, fromAccount: last.usdcAta, toAccount: vr.usdcAta, mint: USDC_MINT }), I.executeMove({ programId: PROGRAM_ID, vault: vr.vault, from: last.index, to: 0, mint: USDC_MINT }), 'executeMove');
+  for (const x of vr.sl) if (x.address !== V.sleeveAddress(PROGRAM_ID, vr.vault, x.index)[0] || x.wsol !== V.associatedTokenAddress(x.address, WSOL_MINT)) throw new Error('fuzz sleeve addresses differ from the client\'s');
   if (vr.sleeve !== V.sleeveAddress(PROGRAM_ID, vr.vault, 0)[0] || vr.wsol !== V.associatedTokenAddress(vr.sleeve, WSOL_MINT)) throw new Error('fuzz addresses differ from the client\'s');
 }
 
@@ -233,6 +248,15 @@ export function checkVaultFlow({ kind, confirmedBefore, dv, dc, swap, open }) {
 }
 
 // ---------------------------------------------------------------- the world
+
+/** The sleeves a fuzz vault opens with, in order (sleeve 0 is the treasury). */
+const SLEEVE_PLAN = [
+  { reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 400_000_000n },
+  { reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 400_000_000n },
+  { reserveMint: USDC_MINT, perTradeCap: 20_000_000n, dayCap: 100_000_000n },
+  { reserveMint: WSOL_MINT, perTradeCap: 50_000_000n, dayCap: 400_000_000n },
+];
+const w_hold = (w, a) => `${w.lam(a)}/${w.tokenAmount(a)}`;
 
 class World {
   constructor(seed, steps, log) {
@@ -348,12 +372,17 @@ class World {
     vr.badSetup = r.weighted([[null, 30], ['agent fee too low', 1], ['agent fee too high', 1], ['zero salt', 1]]);
     const agentFee = vr.badSetup === 'agent fee too low' ? V.MIN_AGENT_FEE - 1n : vr.badSetup === 'agent fee too high' ? V.AGENT_FEE_CAP + 1n : r.big(V.MIN_AGENT_FEE, V.AGENT_FEE_CAP);
     const salt = vr.badSetup === 'zero salt' ? new Uint8Array(32) : seedBytes(this.seed, `vault ${n} salt`);
-    vr.expectedTokens = [this.TOK];
-    const settings = { sleeves: [{ reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n,
-      strict: true, expandable: n % 2 === 0, tokens: vr.expectedTokens }] };
+    // One to four sleeves: the treasury, then trading sleeves, one of them on USDC.
+    const plan = SLEEVE_PLAN.slice(0, [4, 1, 2, 3][n % 4]);
+    vr.expectedTokens = plan.map(() => [this.TOK]);
+    const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: true, expandable: (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
     Object.assign(vr, setupOf({ settings, agentFee, salt, passkey: vr.passkey, agent: vr.agent, refundKey: vr.refundKey }));
-    vr.tokAta = this.ata(vr.sleeve, this.TOK);
-    vr.usdcAta = this.ata(vr.sleeve, USDC_MINT);
+    vr.sl = plan.map((x, i) => {
+      const a = i === 0 ? vr.sleeve : V.sleeveAddress(PROGRAM_ID, vr.vault, i)[0];
+      return { index: i, address: a, reserve: x.reserveMint, wsol: this.ata(a, WSOL_MINT), tokAta: this.ata(a, this.TOK), usdcAta: this.ata(a, USDC_MINT) };
+    });
+    vr.tokAta = vr.sl[0].tokAta;
+    vr.usdcAta = vr.sl[0].usdcAta;
     vr.strays = []; // { kind: 0|1, owner, account, mint }
     vr.stage = 'setup';
     vr.opened = false;
@@ -378,11 +407,19 @@ class World {
 
   // ---- what is measured ----
 
+  /** Every account a sleeve may hold value in. */
+  sleeveAccounts(vr) {
+    return vr.sl.flatMap((x) => [x.address, x.wsol, x.tokAta, x.usdcAta]);
+  }
   vaultLamportAccounts(vr) {
-    return [vr.intake, vr.vault, vr.sleeve, vr.wsol, vr.tokAta, vr.usdcAta, ...vr.strays.map((x) => x.account)];
+    return [vr.intake, vr.vault, ...this.sleeveAccounts(vr), ...vr.strays.map((x) => x.account)];
   }
   vaultTokenAccounts(vr) {
-    return [[vr.tokAta, this.TOK], [vr.usdcAta, USDC_MINT], ...vr.strays.filter((x) => x.mint !== WSOL_MINT).map((x) => [x.account, x.mint])];
+    return [...vr.sl.flatMap((x) => [[x.tokAta, this.TOK], [x.usdcAta, USDC_MINT]]), ...vr.strays.filter((x) => x.mint !== WSOL_MINT).map((x) => [x.account, x.mint])];
+  }
+  /** Lamports plus token units of each sleeve account, to see which ones a step changed. */
+  sleeveHoldings(vr) {
+    return this.sleeveAccounts(vr).map((a) => w_hold(this, a));
   }
   creatorLamportAccounts(vr) {
     return [vr.creator.address, ...Object.values(vr.creatorAtas)];
@@ -543,7 +580,10 @@ function checkVaultState(w, vr, before, after) {
   if (acc.lamports() < w.vaultRent) fail('(e)', `vault ${vr.id} holds ${acc.lamports()}, below its rent ${w.vaultRent}`);
   const v = after.vaults.get(vr.id);
   const p = before.vaults.get(vr.id);
-  if (s(v.sleeves[0].tokens) !== s(vr.expectedTokens)) fail('(d)', 'token list differs from initial list plus approved additions');
+  if (v.sleeves.length !== vr.sl.length) fail('(d)', `vault ${vr.id} has ${v.sleeves.length} sleeves, opened with ${vr.sl.length}`);
+  v.sleeves.forEach((x, i) => {
+    if (s(x.tokens) !== s(vr.expectedTokens[i])) fail('(d)', `sleeve ${i}'s token list differs from its initial list plus approved additions`);
+  });
   // (d) Their settings, passkey and destination never change after open.
   if (frozenAtOpen(v) !== vr.frozenOpen) fail('(d)', `vault ${vr.id}'s settings changed after open`);
   // `wallet_open` creates, confirms and activates a vault in one transaction:
@@ -555,10 +595,12 @@ function checkVaultState(w, vr, before, after) {
   if (v.exiting && v.exitDestination !== v.creatorWallet) fail('(b)', `vault ${vr.id} exits to ${v.exitDestination}, not its creator`);
   if ((v.exiting || v.lockedDown) && v.proposal.state !== V.PROPOSAL_STATE.none) fail('(e)', `vault ${vr.id} holds a proposal while exiting or locked down`);
   if (v.swap.open) fail('(c)', `vault ${vr.id}'s swap flag is set between transactions`);
-  for (const pos of v.sleeves[0].positions) {
-    const held = pos.mint === w.TOK ? w.tokenAmount(vr.tokAta) : null;
-    if (held !== null && pos.held > held) fail('(b)', `vault ${vr.id}'s position says ${pos.held} held, the account has ${held}`);
-  }
+  v.sleeves.forEach((x, i) => {
+    for (const pos of x.positions) {
+      const held = pos.mint === w.TOK ? w.tokenAmount(vr.sl[i].tokAta) : null;
+      if (held !== null && pos.held > held) fail('(b)', `vault ${vr.id}'s sleeve ${i} position says ${pos.held} held, the account has ${held}`);
+    }
+  });
   if (p) {
     // (e) these never go back.
     for (const f of ['lockedDown', 'exiting', 'creatorConfirmed', 'active', 'opened']) if (p[f] && !v[f]) fail('(e)', `vault ${vr.id}'s ${f} went back`);
@@ -656,14 +698,19 @@ const ACTIONS = {
 
   async enroll(w, vr) {
     if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const r = w.r;
     const v = w.vaultOf(vr);
     const mint = w.T22;
-    const variant = w.r.chance(0.8) ? 'valid' : 'expired';
-    const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.addToken, payload: addressBytes(mint), variant,
-      build: approval => I.addToken({ programId: PROGRAM_ID, vault: vr.vault, mint, approval }) });
-    const allowed = v.creatorConfirmed && !v.lockedDown && !v.exiting && v.sleeves[0].expandable && !vr.expectedTokens.includes(mint);
-    const result = await passkeyStep(w, vr, 'add_token', variant, ixs, { mustFail: allowed ? null : 'list cannot be extended' });
-    if (result?.r.ok) vr.expectedTokens.push(mint);
+    const variant = r.weighted([['valid', 8], ['expired', 1], ['signed for another sleeve', 1], ['no such sleeve', 1]]);
+    const sleeve = variant === 'no such sleeve' ? vr.sl.length + r.int(2) : r.int(vr.sl.length);
+    // The instruction names `sleeve`; the passkey signed `signed`.
+    const signed = variant === 'signed for another sleeve' ? (sleeve + 1 + r.int(3)) % 4 : sleeve;
+    const pv = variant === 'expired' ? 'expired' : 'valid';
+    const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.addToken, payload: V.payloads.addToken({ mint, sleeve: signed }), variant: pv,
+      build: (approval) => I.addToken({ programId: PROGRAM_ID, vault: vr.vault, mint, sleeve, approval }) });
+    const allowed = sleeve < vr.sl.length && signed === sleeve && v.creatorConfirmed && !v.lockedDown && !v.exiting && v.sleeves[sleeve].expandable && !vr.expectedTokens[sleeve].includes(mint);
+    const result = await passkeyStep(w, vr, `add_token/${variant === 'expired' ? 'valid' : variant}`, pv, ixs, { mustFail: allowed ? null : variant === 'valid' || variant === 'expired' ? 'list cannot be extended' : variant });
+    if (result?.r.ok) vr.expectedTokens[sleeve].push(mint);
   },
 
   async deposit(w, vr) {
@@ -686,9 +733,10 @@ const ACTIONS = {
     // or a token the sleeve never bought straight to the sleeve (withdrawable and sweepable, not a stray).
     const r = w.r;
     if (r.chance(0.2)) {
-      const amount = r.big(1n, 5_000_000n);
-      const create = I.createTokenAccountIdempotent({ payer: w.env.payer.address, owner: vr.sleeve, mint: USDC_MINT, tokenProgram: TOKEN_PROGRAM });
-      const fund = { programAddress: TOKEN_PROGRAM, accounts: [rw(USDC_MINT), rw(vr.usdcAta), sg(w.env.mintAuthority.address)], data: concat(u8(7), u64(amount)) };
+      const sl = r.pick(vr.sl);
+      const amount = r.big(1n, sl.reserve === USDC_MINT ? 40_000_000n : 5_000_000n);
+      const create = I.createTokenAccountIdempotent({ payer: w.env.payer.address, owner: sl.address, mint: USDC_MINT, tokenProgram: TOKEN_PROGRAM });
+      const fund = { programAddress: TOKEN_PROGRAM, accounts: [rw(USDC_MINT), rw(sl.usdcAta), sg(w.env.mintAuthority.address)], data: concat(u8(7), u64(amount)) };
       return w.step(vr, 'tokens to the sleeve', { kind: 'external', ixs: [create, fund], signers: [w.env.mintAuthority] });
     }
     const kind = r.int(2);
@@ -707,15 +755,15 @@ const ACTIONS = {
   async straySol(w, vr) {
     // SOL sent straight to the vault's address or the sleeve's address.
     // An empty address only takes at least the rent minimum for no data.
-    const to = w.r.pick([vr.vault, vr.sleeve]);
+    const to = w.r.pick([vr.vault, ...vr.sl.map((x) => x.address)]);
     const least = w.lam(to) === 0n ? w.env.rent(0) : 1n;
     await w.step(vr, 'stray SOL in', { kind: 'external', airdrop: { to, amount: w.r.big(least, 50_000_000n) } });
   },
 
-  async wrapSol(w, vr) {
-    const sleeveBefore = w.lam(vr.sleeve);
-    const res = await w.step(vr, 'wrap_sol', { ixs: [B.wrapSol(vr)], mustFail: vr.opened ? null : 'the vault is not opened' });
-    if (res.r.ok && w.lam(vr.sleeve) !== 0n && sleeveBefore > 0n) fail('(f)', 'wrap_sol left SOL at the sleeve address');
+  async wrapSol(w, vr, sl = w.r.pick(vr.sl)) {
+    const sleeveBefore = w.lam(sl.address);
+    const res = await w.step(vr, 'wrap_sol', { ixs: [B.wrapSol(vr, sl)], mustFail: vr.opened ? null : 'the vault is not opened' });
+    if (res.r.ok && w.lam(sl.address) !== 0n && sleeveBefore > 0n) fail('(f)', 'wrap_sol left SOL at the sleeve address');
   },
 
   async propose(w, vr) {
@@ -723,19 +771,21 @@ const ACTIONS = {
     const signerVariant = r.weighted([['agent', 10], ['adversary', 1], ['refund key', 1], ['creator', 1]]);
     const signer = { agent: vr.agent, adversary: r.pick(w.adversaries), 'refund key': vr.refundKey, creator: vr.creator }[signerVariant];
     const v = vr.opened ? w.vaultOf(vr) : null;
-    const held = v?.sleeves[0].positions.find((p) => p.mint === w.TOK)?.held ?? 0n;
-    const side = r.weighted([['buy', 6], ['sell', held > 0n ? 4 : 1], ['unlisted', 1], ['no reserve', 1]]);
+    const index = r.chance(0.05) ? vr.sl.length : r.int(vr.sl.length);
+    const sl = vr.sl[index] ?? vr.sl[0];
+    const usd = sl.reserve === USDC_MINT;
+    const held = v?.sleeves[index]?.positions.find((p) => p.mint === w.TOK)?.held ?? 0n;
+    const side = index >= vr.sl.length ? 'no such sleeve' : r.weighted([['buy', 6], ['sell', held > 0n ? 4 : 1], ['unlisted', 1], ['no reserve', 1]]);
     const now = w.now();
-    let inputMint = WSOL_MINT, outputMint = w.TOK, amount, minOut;
-    if (side === 'buy') (amount = r.big(1n, 130_000_000n)), (minOut = r.big(1n, 2_000_000n));
-    if (side === 'sell') (inputMint = w.TOK), (outputMint = WSOL_MINT), (amount = r.big(1n, held + held / 5n + 1n)), (minOut = r.big(1n, 30_000_000n));
-    if (side === 'unlisted') (outputMint = w.TOK2), (amount = r.big(1n, 50_000_000n)), (minOut = 1n);
-    if (side === 'no reserve') (inputMint = USDC_MINT), (amount = 1_000n), (minOut = 1n);
+    let inputMint = sl.reserve, outputMint = w.TOK, amount = r.big(1n, usd ? 25_000_000n : 130_000_000n), minOut = r.big(1n, 2_000_000n);
+    if (side === 'sell') (inputMint = w.TOK), (outputMint = sl.reserve), (amount = r.big(1n, held + held / 5n + 1n)), (minOut = r.big(1n, usd ? 5_000_000n : 30_000_000n));
+    if (side === 'unlisted') (outputMint = w.TOK2), (amount = r.big(1n, 10_000_000n)), (minOut = 1n);
+    if (side === 'no reserve') (inputMint = usd ? WSOL_MINT : USDC_MINT), (amount = 1_000n), (minOut = 1n);
     const approveBy = r.weighted([[now + 1 + r.int(V.MAX_APPROVE_BY_SECS), 10], [now, 1], [now + V.MAX_APPROVE_BY_SECS + 1, 1]]);
-    const ix_ = I.recordProposal({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 0, inputMint, outputMint, amount, minOut, approveBy });
+    const ix_ = I.recordProposal({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, kind: V.PROPOSAL_KIND.swap, sleeve: index, inputMint, outputMint, amount, minOut, approveBy });
     const mustFail = signerVariant !== 'agent' ? 'only the agent proposes' : !vr.opened ? 'not opened'
       : !v.creatorConfirmed ? 'not active' : v.lockedDown ? 'locked down' : v.exiting ? 'exiting'
-        : side === 'unlisted' ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
+        : side === 'no such sleeve' ? 'no such sleeve' : side === 'unlisted' ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
     const res = await w.step(vr, `record_proposal/${side}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
     if (res.r.ok) vr.m.approval = null; // a new proposal replaces any approval
   },
@@ -775,26 +825,37 @@ const ACTIONS = {
     const v = w.vaultOf(vr);
     const p = v.proposal;
     if (p.state === V.PROPOSAL_STATE.none) return ACTIONS.propose(w, vr);
+    if (p.kind === V.PROPOSAL_KIND.move) return ACTIONS.moveFunds(w, vr);
     if (p.state === V.PROPOSAL_STATE.pending && r.chance(0.5)) return ACTIONS.approve(w, vr);
+    const sl = vr.sl[p.sleeve];
     const inputMint = p.inputMint, outputMint = p.outputMint;
-    const known = (m) => m === WSOL_MINT || m === w.TOK;
+    const known = (m) => m === sl.reserve || m === w.TOK;
     if (!known(inputMint) || !known(outputMint)) return ACTIONS.cancel(w, vr);
     // A swap only tests the rules if the sleeve holds the input; otherwise the
     // token program refuses it first. Wrap the sleeve's SOL, or drop the proposal.
-    const input0 = w.ata(vr.sleeve, inputMint);
+    const input0 = w.ata(sl.address, inputMint);
     const avail = inputMint === WSOL_MINT ? (w.raw(input0) ? w.lam(input0) - w.env.rent(165) : 0n) : w.tokenAmount(input0);
-    if (avail < p.amount) return inputMint === WSOL_MINT && w.lam(vr.sleeve) > 0n ? ACTIONS.wrapSol(w, vr) : ACTIONS.cancel(w, vr);
+    if (avail < p.amount && inputMint === sl.reserve && sl.index > 0 && r.chance(0.6)) {
+      // A trading sleeve is funded by moves; sometimes someone sends it the reserve from outside instead.
+      await w.createAta(sl.address, inputMint);
+      const need = p.amount - avail;
+      const fund = inputMint === WSOL_MINT
+        ? [systemTransfer(w.env.payer.address, input0, need), I.syncNative(input0)]
+        : [{ programAddress: TOKEN_PROGRAM, accounts: [rw(inputMint), rw(input0), sg(w.env.mintAuthority.address)], data: concat(u8(7), u64(need)) }];
+      return w.step(vr, 'top up a trading sleeve', { kind: 'external', ixs: fund, signers: inputMint === WSOL_MINT ? [] : [w.env.mintAuthority] });
+    }
+    if (avail < p.amount) return inputMint === WSOL_MINT && w.lam(sl.address) > 0n ? ACTIONS.wrapSol(w, vr, sl) : ACTIONS.cancel(w, vr);
     const variant = r.weighted([['valid', 10], ['short delivery', 2], ['not the executor', 1], ['no finish', 1], ['with approval', 2]]);
     const executor = variant === 'not the executor' ? r.pick(w.adversaries) : vr.agent;
     // Preparation: the sleeve's output account exists, and the executor holds what it will deliver.
-    await w.createAta(vr.sleeve, outputMint);
-    vr.agentAtas = [await w.createAta(vr.agent.address, WSOL_MINT), await w.createAta(vr.agent.address, w.TOK)];
+    await w.createAta(sl.address, outputMint);
+    vr.agentAtas = [await w.createAta(vr.agent.address, WSOL_MINT), await w.createAta(vr.agent.address, w.TOK), await w.createAta(vr.agent.address, USDC_MINT)];
     const deliver = variant === 'short delivery' ? (p.minOut > 0n ? p.minOut - 1n : 0n) : p.minOut + r.big(0n, 1_000n);
     const executorOut = w.ata(executor.address, outputMint);
     if (w.tokenAmount(executorOut) < deliver) await w.mintTo(outputMint, executorOut, deliver + 10_000_000n);
-    const input = w.ata(vr.sleeve, inputMint), output = w.ata(vr.sleeve, outputMint);
+    const input = w.ata(sl.address, inputMint), output = w.ata(sl.address, outputMint);
     const sync = [[inputMint, input], [outputMint, output]].filter(([m]) => m === WSOL_MINT).map(([, a]) => I.syncNative(a));
-    const begin = B.beginSwap(vr, { executor: executor.address, executorIn: w.ata(executor.address, inputMint), input, output, inputMint, outputMint });
+    const begin = B.beginSwap(vr, { sleeve: sl.address, executor: executor.address, executorIn: w.ata(executor.address, inputMint), input, output, inputMint, outputMint });
     const route = deliver > 0n ? [tokenTransfer(executorOut, output, executor.address, deliver)] : [];
     const finish = variant === 'no finish' ? [] : [B.finishSwap(vr, { input, output })];
     let approveIxs = [];
@@ -813,7 +874,8 @@ const ACTIONS = {
     const mustFail = variant === 'not the executor' ? 'only the executor swaps' : variant === 'short delivery' ? 'below the approved minimum'
       : variant === 'no finish' ? 'begin_swap without finish_swap' : !live ? 'no live approval from a valid passkey' : null;
     const swapOf = { input: inputMint === WSOL_MINT ? 'lamports' : inputMint, output: outputMint === WSOL_MINT ? 'lamports' : outputMint, amount: p.amount, minOut: p.minOut };
-    const res = await w.step(vr, `swap/${variant}/${inputMint === WSOL_MINT ? 'buy' : 'sell'}`, { ixs: [...approveIxs, ...sync, begin, ...route, ...finish], signers: [executor], mustFail, swapOf });
+    const side = inputMint === sl.reserve ? 'buy' : 'sell';
+    const res = await w.step(vr, `swap/${variant}/${side}${sl.index ? ` in sleeve ${sl.index}` : ''}`, { ixs: [...approveIxs, ...sync, begin, ...route, ...finish], signers: [executor], mustFail, swapOf });
     if (res.r.ok) {
       vr.m.approval = null;
       // Replay: the same swap again (a slightly larger delivery, so the
@@ -821,7 +883,7 @@ const ACTIONS = {
       if (r.chance(0.35) && finish.length) {
         const again = deliver + 1n;
         if (w.tokenAmount(executorOut) < again) await w.mintTo(outputMint, executorOut, again + 10_000_000n);
-        await w.step(vr, `swap/replay/${inputMint === WSOL_MINT ? 'buy' : 'sell'}`, { ixs: [...sync, begin, tokenTransfer(executorOut, output, executor.address, again), ...finish], signers: [executor], mustFail: 'the approval was used by the swap before', swapOf });
+        await w.step(vr, `swap/replay/${side}`, { ixs: [...sync, begin, tokenTransfer(executorOut, output, executor.address, again), ...finish], signers: [executor], mustFail: 'the approval was used by the swap before', swapOf });
       }
     }
   },
@@ -829,9 +891,10 @@ const ACTIONS = {
   async withdraw(w, vr) {
     if (!vr.opened) return ACTIONS.walletOpen(w, vr);
     const r = w.r;
-    const variant = r.weighted([...PASSKEY_VARIANTS, ['to an adversary', 2]]);
+    const variant = r.weighted([...PASSKEY_VARIANTS, ['to an adversary', 2], ['from a trading sleeve', vr.sl.length > 1 ? 2 : 0]]);
     const mint = r.pick([WSOL_MINT, WSOL_MINT, w.TOK, USDC_MINT]);
-    const treasury = w.ata(vr.sleeve, mint);
+    const authority = variant === 'from a trading sleeve' ? vr.sl[1 + r.int(vr.sl.length - 1)].address : vr.sleeve;
+    const treasury = w.ata(authority, mint);
     const balance = w.tokenAmount(treasury);
     const amount = r.weighted([[r.big(1n, balance > 0n ? balance : 1n), 6], [balance + 1n, 1], [1n, 1]]);
     const destination = variant === 'to an adversary' ? r.pick(w.adversaries).address : vr.creator.address;
@@ -840,9 +903,9 @@ const ACTIONS = {
     const tamper = () => r.chance(0.5)
       ? { kind: V.MESSAGE.withdraw, payload: V.payloads.withdraw({ mint, amount: amount + 1n, destination, decimals }) }
       : { kind: V.MESSAGE.withdraw, payload: V.payloads.withdraw({ mint, amount, destination: r.pick(w.adversaries).address, decimals }) };
-    const pv = variant === 'to an adversary' ? 'valid' : variant;
-    const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.withdraw, payload, tamper, build: (approval) => B.withdraw(vr, w, { mint, destination, amount, approval }), variant: pv });
-    const mustFail = variant === 'to an adversary' ? 'withdrawals only pay the source wallet' : null;
+    const pv = variant === 'to an adversary' || variant === 'from a trading sleeve' ? 'valid' : variant;
+    const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.withdraw, payload, tamper, build: (approval) => B.withdraw(vr, w, { authority, mint, destination, amount, approval }), variant: pv });
+    const mustFail = variant === 'to an adversary' ? 'withdrawals only pay the source wallet' : variant === 'from a trading sleeve' ? 'withdrawals come only from the treasury' : null;
     await passkeyStep(w, vr, `withdraw/${mint === WSOL_MINT ? 'wsol' : mint === w.TOK ? 'token' : 'usdc'}`, variant, ixs, { mustFail });
   },
 
@@ -884,20 +947,20 @@ const ACTIONS = {
 
   async sweep(w, vr) {
     const r = w.r;
-    const variant = r.weighted([['valid', 8], ['to an adversary', 1], ['a stray account', 1]]);
+    const variant = r.weighted([['valid', 8], ['to an adversary', 1], ['a stray account', 1], ['another sleeve\'s account', vr.sl.length > 1 ? 1 : 0]]);
     const v = vr.opened ? w.vaultOf(vr) : null;
-    let account, mint;
+    const all = vr.sl.flatMap((x) => [[x, x.wsol, WSOL_MINT], [x, x.tokAta, w.TOK], [x, x.usdcAta, USDC_MINT]]);
+    const existing = all.filter(([, a]) => w.raw(a));
+    let [sl, account, mint] = r.pick(existing.length && r.chance(0.9) ? existing : all);
     if (variant === 'a stray account' && vr.strays.length) ({ account, mint } = r.pick(vr.strays));
-    else {
-      const all = [[vr.wsol, WSOL_MINT], [vr.tokAta, w.TOK], [vr.usdcAta, USDC_MINT]];
-      const existing = all.filter(([a]) => w.raw(a));
-      [account, mint] = r.pick(existing.length && r.chance(0.9) ? existing : all);
-    }
+    // The instruction names another sleeve than the one owning the account.
+    const named = variant === 'another sleeve\'s account' ? vr.sl[(sl.index + 1 + r.int(vr.sl.length - 1)) % vr.sl.length] : sl;
     const destination = variant === 'to an adversary' ? r.pick(w.adversaries).address : vr.creator.address;
     const close = r.chance(0.6);
     const mustFail = !vr.opened ? 'not opened' : !v.exiting ? 'not exiting' : variant === 'to an adversary' ? 'sweeps only pay the source wallet'
-      : variant === 'a stray account' && vr.strays.length ? 'a stray account is not the sleeve\'s' : null;
-    await w.step(vr, `sweep/${variant}`, { ixs: [B.sweep(vr, w, { account, mint, destination, close })], mustFail });
+      : variant === 'a stray account' && vr.strays.length ? 'a stray account is not the sleeve\'s'
+        : variant === 'another sleeve\'s account' ? 'the account is not the named sleeve\'s' : null;
+    await w.step(vr, `sweep/${variant}`, { ixs: [B.sweep(vr, w, { sleeve: named, account, mint, destination, close })], mustFail });
   },
 
   async sweepSol(w, vr) {
@@ -905,7 +968,7 @@ const ACTIONS = {
     const destination = variant === 'valid' ? vr.creator.address : w.r.pick(w.adversaries).address;
     const v = vr.opened ? w.vaultOf(vr) : null;
     const mustFail = !vr.opened ? 'not opened' : !v.exiting ? 'not exiting' : variant !== 'valid' ? 'sweeps only pay the source wallet' : null;
-    await w.step(vr, `sweep_sol/${variant}`, { ixs: [B.sweepSol(vr, destination)], mustFail });
+    await w.step(vr, `sweep_sol/${variant}`, { ixs: [B.sweepSol(vr, destination, w.r.pick(vr.sl))], mustFail });
   },
 
   async sweepStray(w, vr) {
@@ -920,13 +983,120 @@ const ACTIONS = {
     const v = vr.opened ? w.vaultOf(vr) : null;
     const mustFail = !vr.opened ? 'not opened' : !v.creatorConfirmed ? 'the creator is not confirmed' : variant === 'to an adversary' ? 'stray tokens only go to the source wallet'
       : variant === 'wrong authority' ? 'the account is not owned by that authority' : null;
-    const sleeveBefore = [vr.wsol, vr.tokAta, vr.usdcAta].map((a) => w.lam(a) + w.tokenAmount(a));
+    const sleeveBefore = w.sleeveHoldings(vr);
     const intakeBefore = w.lam(vr.intake);
     const res = await w.step(vr, `sweep_stray/${variant}`, { ixs: [B.sweepStray(vr, w, { kind, owner, account: st.account, mint: st.mint, program: w.program[st.mint], wallet, close })], mustFail });
     // (f) it never touches the sleeve's accounts or the deposit address's SOL.
     if (res.r.ok) {
-      const sleeveAfter = [vr.wsol, vr.tokAta, vr.usdcAta].map((a) => w.lam(a) + w.tokenAmount(a));
+      const sleeveAfter = w.sleeveHoldings(vr);
       if (s(sleeveAfter) !== s(sleeveBefore) || w.lam(vr.intake) !== intakeBefore) fail('(f)', 'sweep_stray touched the sleeve or the deposit address\'s SOL');
+    }
+  },
+
+  /** A move between sleeves: record one, approve it, or carry it out. */
+  async moveFunds(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const p = w.vaultOf(vr).proposal;
+    const isMove = p.kind === V.PROPOSAL_KIND.move;
+    if (isMove && p.state === V.PROPOSAL_STATE.pending && w.r.chance(0.7)) return ACTIONS.approve(w, vr);
+    if (isMove && p.state === V.PROPOSAL_STATE.approved && w.r.chance(0.85)) return ACTIONS.executeMove(w, vr);
+    return ACTIONS.recordMove(w, vr);
+  },
+
+  async recordMove(w, vr) {
+    const r = w.r;
+    const signerVariant = r.weighted([['agent', 10], ['adversary', 1], ['creator', 1]]);
+    const signer = { agent: vr.agent, adversary: r.pick(w.adversaries), creator: vr.creator }[signerVariant];
+    const v = vr.opened ? w.vaultOf(vr) : null;
+    const count = vr.sl.length;
+    let shape = r.weighted([['valid', 10], ['same sleeve', 1], ['no such sleeve', 1], ['not a reserve', 1], ['zero', 1]]);
+    let from = r.int(count), to = r.int(count);
+    if (count > 1) while (to === from) to = r.int(count);
+    if (shape === 'same sleeve' || count === 1) (to = from), shape === 'valid' && (shape = 'same sleeve');
+    if (shape === 'no such sleeve') r.chance(0.5) ? (to = count) : (from = count);
+    const mint = shape === 'not a reserve' ? w.TOK : r.pick([WSOL_MINT, WSOL_MINT, USDC_MINT]);
+    // Mostly an amount the source sleeve holds, so the move can be carried out.
+    const src = vr.sl[from];
+    const held = src ? w.tokenAmount(mint === WSOL_MINT ? src.wsol : src.usdcAta) : 0n;
+    const amount = shape === 'zero' ? 0n : r.weighted([[r.big(1n, held > 1n ? held / 2n : 1n), 6], [r.big(1n, 1_000_000_000n), 1]]);
+    const now = w.now();
+    const approveBy = r.weighted([[now + 1 + r.int(V.MAX_APPROVE_BY_SECS), 10], [now, 1]]);
+    const ix_ = I.recordMove({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, from, to, mint, amount, approveBy });
+    const mustFail = signerVariant !== 'agent' ? 'only the agent proposes' : !vr.opened ? 'not opened'
+      : v.lockedDown ? 'locked down' : v.exiting ? 'exiting' : shape !== 'valid' ? shape : approveBy <= now ? 'approve-by out of range' : null;
+    const res = await w.step(vr, `record_move/${shape}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
+    if (res.r.ok) {
+      vr.m.approval = null;
+      const p = w.vaultOf(vr).proposal;
+      // (g) what was recorded is exactly what the agent asked for.
+      if (p.kind !== V.PROPOSAL_KIND.move || p.sleeve !== from || p.toSleeve !== to || p.inputMint !== mint || p.outputMint !== mint || p.amount !== amount || p.minOut !== 0n)
+        fail('(g)', 'the recorded move differs from the agent\'s terms');
+    }
+  },
+
+  async executeMove(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const r = w.r;
+    const v = w.vaultOf(vr);
+    const p = v.proposal;
+    const isMove = p.kind === V.PROPOSAL_KIND.move && p.state !== V.PROPOSAL_STATE.none;
+    const count = vr.sl.length;
+    // The recorded move's terms, or made-up ones when no move is recorded.
+    const from = isMove ? p.sleeve : 0;
+    const to = isMove ? p.toSleeve : count > 1 ? 1 : 0;
+    const mint = isMove ? p.inputMint : WSOL_MINT;
+    const a = vr.sl[from], b = vr.sl[to];
+    const fromAccount = w.ata(a.address, mint), toAccount = w.ata(b.address, mint);
+    await w.createAta(a.address, mint);
+    await w.createAta(b.address, mint);
+    const now = BigInt(w.now());
+    const ap = vr.m.approval;
+    const live = isMove && p.state === V.PROPOSAL_STATE.approved && ap && ap.seq === p.seq && now <= ap.approvedAt + v.executionWindow && !v.lockedDown && !v.exiting;
+    // A carried-out move only tests the rules if the source holds the amount: sometimes top it up from outside.
+    if (live && w.tokenAmount(fromAccount) < p.amount && r.chance(0.7)) {
+      const need = p.amount - w.tokenAmount(fromAccount);
+      const fund = mint === WSOL_MINT
+        ? [systemTransfer(w.env.payer.address, fromAccount, need), I.syncNative(fromAccount)]
+        : [{ programAddress: TOKEN_PROGRAM, accounts: [rw(mint), rw(fromAccount), sg(w.env.mintAuthority.address)], data: concat(u8(7), u64(need)) }];
+      await w.step(vr, 'top up for a move', { kind: 'external', ixs: fund, signers: mint === WSOL_MINT ? [] : [w.env.mintAuthority] });
+    }
+    const variant = r.weighted([['valid', 10], ['by an adversary', 2], ['to another account', 1], ['swapped sleeves', count > 1 ? 1 : 0], ['as a swap', 1]]);
+    const adversary = r.pick(w.adversaries);
+    let ixs;
+    if (variant === 'as a swap') {
+      ixs = [B.beginSwap(vr, { sleeve: a.address, executor: vr.agent.address, executorIn: w.ata(vr.agent.address, mint), input: fromAccount, output: toAccount, inputMint: mint, outputMint: mint }),
+        B.finishSwap(vr, { input: fromAccount, output: toAccount })];
+    } else if (variant === 'swapped sleeves') {
+      ixs = [B.executeMove(vr, { fromAuthority: b.address, toAuthority: a.address, fromAccount: toAccount, toAccount: fromAccount, mint })];
+    } else {
+      const dest = variant === 'to another account' ? w.ata(adversary.address, mint) : toAccount;
+      ixs = [B.executeMove(vr, { fromAuthority: a.address, toAuthority: b.address, fromAccount, toAccount: dest, mint })];
+    }
+    const mustFail = variant === 'to another account' ? 'a move pays only the approved sleeve'
+      : variant === 'swapped sleeves' ? 'a move runs only from and to the approved sleeves'
+        : variant === 'as a swap' ? 'a move is not a swap' : !live ? 'no live approval of this move' : null;
+    const signers = variant === 'as a swap' ? [vr.agent] : variant === 'by an adversary' ? [adversary] : [];
+    const feePayer = variant === 'by an adversary' ? adversary : w.env.payer;
+    const holdings = w.sleeveHoldings(vr);
+    const accounts = w.sleeveAccounts(vr);
+    const fromBefore = w.tokenAmount(fromAccount), toBefore = w.tokenAmount(toAccount);
+    const res = await w.step(vr, `execute_move/${variant}`, { ixs, signers, feePayer, mustFail });
+    if (!res.r.ok) return;
+    if (variant === 'as a swap') return; // must have failed above
+    // (g) exactly the approved amount went from one sleeve's account to the other's, and nothing else in the vault changed.
+    if (w.tokenAmount(fromAccount) !== fromBefore - p.amount || w.tokenAmount(toAccount) !== toBefore + p.amount)
+      fail('(g)', `a move changed its sleeves by ${w.tokenAmount(fromAccount) - fromBefore} and ${w.tokenAmount(toAccount) - toBefore}, approved ${p.amount}`);
+    const after = w.sleeveHoldings(vr);
+    accounts.forEach((acc, i) => {
+      if (acc !== fromAccount && acc !== toAccount && after[i] !== holdings[i]) fail('(g)', `a move changed another sleeve account (${i})`);
+    });
+    if (w.vaultOf(vr).proposal.state !== V.PROPOSAL_STATE.none) fail('(g)', 'a carried-out move left its proposal in the slot');
+    vr.m.approval = null;
+    w.stats.moves = (w.stats.moves ?? 0) + 1;
+    // (g) it runs once: the same move again (another fee payer, so the transaction differs) is refused.
+    if (r.chance(0.4)) {
+      const again = r.pick(w.adversaries);
+      await w.step(vr, 'execute_move/replay', { ixs, signers: [again], feePayer: again, mustFail: 'the approved move was carried out before' });
     }
   },
 
@@ -944,11 +1114,11 @@ function choose(w, vr) {
   if (r.chance(0.12)) return r.pick(Object.keys(ACTIONS));
   const v = vr.opened ? w.vaultOf(vr) : null;
   if (!vr.opened) return r.weighted([['walletOpen', 8], ['deposit', 1], ['strayIn', 1], ['straySol', 1], ['sweepIn', 1], ['wait', 1]]);
-  if (v.lockedDown && !v.exiting) return r.weighted([['withdraw', 3], ['exit', 2], ['closeToSource', 2], ['propose', 1], ['approve', 1], ['swap', 1], ['sweepStray', 1], ['lockDown', 1], ['wait', 1]]);
-  const sweepable = [vr.wsol, vr.tokAta, vr.usdcAta].some((a) => w.raw(a));
-  if (v.exiting) return r.weighted([['sweep', sweepable ? 6 : 0.5], ['sweepSol', 2], ['sweepStray', 2], ['sweepIn', 1], ['withdraw', 1], ['exit', 1], ['swap', 1], ['propose', 1], ['strayIn', 1], ['wait', 1]]);
+  if (v.lockedDown && !v.exiting) return r.weighted([['withdraw', 3], ['exit', 2], ['closeToSource', 2], ['propose', 1], ['approve', 1], ['swap', 1], ['moveFunds', 1], ['executeMove', 1], ['sweepStray', 1], ['lockDown', 1], ['wait', 1]]);
+  const sweepable = vr.sl.some((x) => [x.wsol, x.tokAta, x.usdcAta].some((a) => w.raw(a)));
+  if (v.exiting) return r.weighted([['sweep', sweepable ? 6 : 0.5], ['sweepSol', 2], ['sweepStray', 2], ['sweepIn', 1], ['withdraw', 1], ['exit', 1], ['swap', 1], ['propose', 1], ['executeMove', 1], ['strayIn', 1], ['wait', 1]]);
   return r.weighted([
-    ['propose', 6], ['approve', 6], ['swap', 7], ['cancel', 1], ['withdraw', 3], ['wait', 3], ['sweepIn', 1], ['strayIn', 1], ['straySol', 1],
+    ['propose', 6], ['approve', 6], ['swap', 7], ['moveFunds', vr.sl.length > 1 ? 6 : 1], ['cancel', 1], ['withdraw', 3], ['wait', 3], ['sweepIn', 1], ['strayIn', 1], ['straySol', 1],
     ['enroll', 2], ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
   ]);
 }
@@ -1015,7 +1185,7 @@ export const traceHash = (trace) => crypto.createHash('sha256').update(trace.joi
 export function summary(res) {
   const tags = Object.entries(res.stats.tags).sort().map(([k, t]) => `${k} ${t.ok}/${t.tries}`).join(', ');
   return `seed ${res.seed}: ${res.steps} steps in ${res.seconds.toFixed(1)} s, ${res.stats.checks} vault checks, 0 violations\n` +
-    `vaults: ${s(res.stats.vaults)}\ninstructions (ok/tries): ${tags}\n` +
+    `vaults: ${s(res.stats.vaults)}, moves carried out: ${res.stats.moves ?? 0}\ninstructions (ok/tries): ${tags}\n` +
     (res.missing.length ? `not both accepted and refused at least once: ${res.missing.join(', ')}` : `all ${Object.keys(TAG).length} instructions were both accepted and refused`);
 }
 

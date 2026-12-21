@@ -1,5 +1,6 @@
-//! Withdrawing to an enrolled destination. (`execute_move`, which moved tokens
-//! between sleeves, was removed: never reuse its number, 6.)
+//! Moving a reserve asset between two sleeves of the vault, and withdrawing
+//! to an enrolled destination. (An earlier `execute_move`, tag 6, was
+//! removed: never reuse its number.)
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -8,8 +9,47 @@ use crate::error::VaultError;
 use crate::message::KIND_WITHDRAW;
 use crate::passkey;
 use crate::state::*;
-use crate::token::{read_destination_account, read_mint_base, read_sleeve_account};
+use crate::token::{read_destination_account, read_mint, read_mint_base, read_sleeve_account};
+use crate::require;
 use pinocchio::{AccountView, Address, ProgramResult};
+
+/// `execute_move` (anyone): carries out the approved move between two sleeves
+/// of the vault once, inside the execution window: exactly the approved
+/// amount of the approved reserve asset, from the first sleeve's associated
+/// token account to the second's. The checks on the vault are
+/// `vault_core::moves::check_execute`, the effect on it
+/// `vault_core::moves::execute` (the moved units leave the source sleeve's
+/// position, and the proposal is cleared).
+///
+/// Accounts: vault (writable), from-sleeve authority, to-sleeve authority,
+/// from account (writable), to account (writable), mint, token program.
+/// Data: none.
+pub fn execute_move(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let [vault_acc, from_sleeve, to_sleeve, from_account, to_account, mint, token_program] = accounts else {
+        return Err(VaultError::WrongAccountCount.into());
+    };
+    require!(data.is_empty(), VaultError::InvalidInstruction);
+    require_writable(from_account)?;
+    require_writable(to_account)?;
+    let vault_key = key(vault_acc);
+    let mut v = load_vault(program_id, vault_acc)?;
+    let now = now()?;
+    // Not locked down or exiting, no swap open, an approved move within its
+    // execution window.
+    vault_core::moves::check_execute(&v, now).map_err(VaultError::from)?;
+
+    let p = v.proposal;
+    let seeds = sleeve_authority(program_id, &vault_key, &v, p.sleeve, from_sleeve)?;
+    sleeve_authority(program_id, &vault_key, &v, p.to_sleeve, to_sleeve)?;
+    let (decimals, program) = read_mint(mint, &p.input_mint)?;
+    require_key(token_program, &program)?;
+    read_sleeve_account(from_account, &key(from_sleeve), &p.input_mint, &program)?;
+    read_sleeve_account(to_account, &key(to_sleeve), &p.input_mint, &program)?;
+
+    vault_core::moves::execute(&mut v).map_err(VaultError::from)?;
+    drop(v);
+    transfer_checked(token_program, from_account, mint, to_account, from_sleeve, &seeds, p.amount.get(), decimals)
+}
 
 /// `withdraw` (passkey): sends tokens from the treasury (sleeve 0) to the
 /// associated token account of an enrolled destination. Works in every

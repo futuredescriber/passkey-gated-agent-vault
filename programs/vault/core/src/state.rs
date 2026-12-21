@@ -22,12 +22,12 @@ use core::mem::size_of;
 // ---- sizes of the fixed lists inside a vault account (the program's
 // `limits.rs` defines the same values and checks they are equal) ----
 
-/// One of each: a vault's setup names one passkey and one sleeve, and the
-/// opening wallet is its only destination (`ix/open.rs`).
+/// One of each: a vault's setup names one passkey, and the opening wallet is
+/// its only destination (`ix/open.rs`).
 pub const MAX_PASSKEYS: usize = 1;
 pub const MAX_DESTINATIONS: usize = 1;
-/// Sleeve 0 is the treasury.
-pub const MAX_SLEEVES: usize = 1;
+/// Sleeve 0 is the treasury; up to three trading sleeves follow it.
+pub const MAX_SLEEVES: usize = 4;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 /// Tokens a sleeve can hold bought positions in at the same time.
 pub const MAX_POSITIONS_PER_SLEEVE: usize = MAX_POSITIONS;
@@ -125,7 +125,10 @@ pub const PROPOSAL_PENDING: u8 = 1;
 pub const PROPOSAL_APPROVED: u8 = 2;
 
 pub const KIND_SWAP: u8 = 1;
-// Never reuse proposal kind 2 (a move between sleeves), which was removed.
+// Never reuse proposal kind 2 (an earlier move between sleeves), which was removed.
+/// A move of one reserve asset between two sleeves of the vault
+/// (`moves.rs`): `input_mint` and `output_mint` are that asset, `min_out` is 0.
+pub const KIND_MOVE: u8 = 3;
 
 /// The one proposal a vault can hold. Every field except `state` and
 /// `approved_at` is part of what the owner's passkey signs.
@@ -134,20 +137,21 @@ pub const KIND_SWAP: u8 = 1;
 pub struct Proposal {
     pub state: u8,
     pub kind: u8,
+    /// The swap's sleeve, or the sleeve a move takes from.
     pub sleeve: u8,
-    /// Equal to `sleeve` (it named the destination sleeve of a move, which
-    /// was removed). Signed, so it stays.
+    /// Equal to `sleeve` for a swap; the sleeve a move pays into.
     pub to_sleeve: u8,
     /// Decimals of each mint, read from the mint accounts when recorded.
     pub input_decimals: u8,
     pub output_decimals: u8,
     /// Unique per vault: the vault's proposal counter when recorded.
     pub seq: LeU64,
+    /// The mint moved, for a move (`output_mint` is the same).
     pub input_mint: Key,
     pub output_mint: Key,
-    /// Exact input of the swap.
+    /// Exact input of the swap, or the units a move moves.
     pub amount: LeU64,
-    /// Smallest output the sleeve must receive.
+    /// Smallest output the sleeve must receive; 0 for a move.
     pub min_out: LeU64,
     pub recorded_at: LeI64,
     pub approve_by: LeI64,

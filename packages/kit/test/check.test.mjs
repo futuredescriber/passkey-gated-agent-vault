@@ -240,7 +240,7 @@ test('stop: any byte of the vault that differs from the setup', async () => {
 test('stop: a vault account of the old size, 7,062 bytes, with the right tag and bump', async () => {
   for (const options of [{}, { closed: true }]) {
     const good = vaultData(options);
-    assert.equal(good.length, 2272);
+    assert.equal(good.length, 5593);
     assert.equal(vaultProblem(good, s), null);
     const old = new Uint8Array(7062);
     old.set(good.subarray(0, 7062));

@@ -18,7 +18,7 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
   const other = await env.createMint();
   const fixed = await confirmedVault(env);
   const add = (ctx, signed = mint, actual = mint) => passkeyAction(ctx, {
-    kind: V.MESSAGE.addToken, payload: V.addressBytes(signed),
+    kind: V.MESSAGE.addToken, payload: V.payloads.addToken({ mint: signed, sleeve: 0 }),
     build: (approval) => V.instructions.addToken({ programId: PROGRAM_ID, vault: ctx.vault, mint: actual, approval }),
   });
   await env.fails(add(fixed), [], 'BadConfig');

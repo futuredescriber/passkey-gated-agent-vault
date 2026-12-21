@@ -288,7 +288,7 @@ test('account validation: sweep_stray, from the deposit address and from the vau
 test('instruction data: unknown tags, empty data and trailing bytes are refused (opened vault)', async () => {
   const w = await openedWorld();
   const ix = I.wrapSol({ programId: PROGRAM_ID, vault: w.ctx.vault, sleeveIndex: 0 });
-  for (const data of [new Uint8Array(0), Uint8Array.of(21), Uint8Array.of(22), Uint8Array.of(24), Uint8Array.of(25), Uint8Array.of(30), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 1), Uint8Array.of(ix.data[0], 1)]) {
+  for (const data of [new Uint8Array(0), Uint8Array.of(21), Uint8Array.of(22), Uint8Array.of(24), Uint8Array.of(25), Uint8Array.of(31), Uint8Array.of(255), V.concat(ix.data, Uint8Array.of(0)), ix.data.subarray(0, 1), Uint8Array.of(ix.data[0], 1)]) {
     const r = await w.env.send([{ ...ix, data }]);
     assert.equal(r.code, V.ERROR_CODE.InvalidInstruction, `${V.hexEncode(data)}: ${r.err}`);
   }
@@ -296,6 +296,8 @@ test('instruction data: unknown tags, empty data and trailing bytes are refused 
   const add = I.addToken({ programId: PROGRAM_ID, vault: w.ctx.vault, mint: w.meme,
     approval: { signer: 0, expiresAt: 0, clientDataJSON: new Uint8Array() } });
   await w.env.fails([{ ...add, data: V.u8(V.TAG.addToken) }], [], 'InvalidInstruction');
+  // Tag 30 (execute_move) is live: with wrap_sol's five accounts it is refused for the count.
+  await w.env.fails([{ ...ix, data: V.u8(V.TAG.executeMove) }], [], 'WrongAccountCount');
   await w.env.ok([ix]);
 });
 

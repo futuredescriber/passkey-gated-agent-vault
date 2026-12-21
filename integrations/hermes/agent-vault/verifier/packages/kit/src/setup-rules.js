@@ -17,6 +17,15 @@ export const LIMITS = Object.freeze({
   MAX_EXECUTION_WINDOW_SECS: 600n,
   MAX_PER_TRADE: 250_000_000n,
   MAX_DAY: 1_250_000_000n,
+  // USDC, the other reserve a trading sleeve can have.
+  MAX_PER_TRADE_USDC: 50_000_000n,
+  MAX_DAY_USDC: 250_000_000n,
+});
+
+/** Each reserve's hard ceilings: per trade, and the 24-hour caps of all sleeves with that reserve together. */
+export const CEILINGS = Object.freeze({
+  [V.WSOL_MINT]: Object.freeze({ perTrade: LIMITS.MAX_PER_TRADE, day: LIMITS.MAX_DAY, name: 'SOL' }),
+  [V.USDC_MINT]: Object.freeze({ perTrade: LIMITS.MAX_PER_TRADE_USDC, day: LIMITS.MAX_DAY_USDC, name: 'USDC' }),
 });
 
 /** Defaults for devnet and local tests, all in one place. Amounts are in lamports, times in seconds. */
@@ -77,16 +86,21 @@ export function readSetup({ programId, bytes }) {
   V.addressBytes(programId);
   const { config: encoded, agentFee, openingMode } = I.decodeSetup(bytes); // the setup's shape, as the program checks it
   const config = I.decodeConfig(encoded);
-  const [sleeve] = config.sleeves;
   const within = (value, name) => value >= LIMITS[`MIN_${name}`] && value <= LIMITS[`MAX_${name}`];
   rule(within(config.settingsDelay, 'SETTINGS_DELAY_SECS'), 'the settings delay is out of range');
   rule(within(config.recoveryDelay, 'RECOVERY_DELAY_SECS'), 'the recovery delay is out of range');
   rule(within(config.executionWindow, 'EXECUTION_WINDOW_SECS'), 'the execution window is out of range');
-  rule(sleeve.perTradeCap <= sleeve.dayCap && sleeve.perTradeCap <= LIMITS.MAX_PER_TRADE, 'the per-trade cap is too high');
-  rule(sleeve.dayCap <= LIMITS.MAX_DAY, 'the 24-hour cap is too high');
-  rule(sleeve.tokens.length <= V.MAX_TOKENS_PER_SLEEVE, `at most ${V.MAX_TOKENS_PER_SLEEVE} tokens can be listed`);
-  rule(!sleeve.tokens.some((t) => t === V.WSOL_MINT || t === V.SYSTEM_PROGRAM), 'SOL cannot be listed as a token to trade');
-  rule(new Set(sleeve.tokens).size === sleeve.tokens.length, 'a token is listed twice');
+  const dayTotals = new Map();
+  for (const [i, sleeve] of config.sleeves.entries()) {
+    const ceiling = CEILINGS[sleeve.reserveMint]; // decodeSetup refused any other reserve
+    const name = i === 0 ? 'the treasury' : `sleeve ${i}`;
+    rule(sleeve.perTradeCap <= sleeve.dayCap && sleeve.perTradeCap <= ceiling.perTrade, `${name}'s per-trade cap is too high`);
+    dayTotals.set(sleeve.reserveMint, (dayTotals.get(sleeve.reserveMint) ?? 0n) + sleeve.dayCap);
+    rule(dayTotals.get(sleeve.reserveMint) <= ceiling.day, `the 24-hour caps of the ${ceiling.name} sleeves are too high together`);
+    rule(sleeve.tokens.length <= V.MAX_TOKENS_PER_SLEEVE, `at most ${V.MAX_TOKENS_PER_SLEEVE} tokens can be listed in ${name}`);
+    rule(!sleeve.tokens.some((t) => t === sleeve.reserveMint || t === V.SYSTEM_PROGRAM), `${name}'s reserve cannot be listed as a token to trade`);
+    rule(new Set(sleeve.tokens).size === sleeve.tokens.length, `a token is listed twice in ${name}`);
+  }
   // Not a program rule, but such a slot matches no passkey, so the vault could never be turned on.
   const zeros = (b) => b.every((x) => x === 0);
   rule(!config.passkeys.some((p) => zeros(p.originHash) || zeros(p.wireHash)), 'the passkey\'s hashes are all zeros, so no passkey could ever turn the vault on');
@@ -95,10 +109,14 @@ export function readSetup({ programId, bytes }) {
 
   const [vault, vaultBump] = V.setupVaultAddress(programId, bytes);
   const [deposit] = V.intakeAddress(programId, bytes);
-  const [sleeveAddress, sleeveBump] = V.sleeveAddress(programId, vault, 0);
+  // Every sleeve's address and bump; sleeve 0, the treasury, is also `sleeve`.
+  const sleeves = config.sleeves.map((_, i) => {
+    const [address, bump] = V.sleeveAddress(programId, vault, i);
+    return { index: i, address, bump };
+  });
   return {
-    programId, bytes, config, agentFee, openingMode, vault, vaultBump, deposit, sleeve: sleeveAddress, sleeveBump,
-    network: V.toAddress(config.network), agent: config.proposer, refundKey: config.recovery,
+    programId, bytes, config, agentFee, openingMode, vault, vaultBump, deposit, sleeve: sleeves[0].address,
+    sleeveBump: sleeves[0].bump, sleeves, network: V.toAddress(config.network), agent: config.proposer, refundKey: config.recovery,
   };
 }
 

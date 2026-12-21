@@ -33,7 +33,6 @@ export function vaultProblem(data, s) {
     return problem;
   }
   const [slot] = s.config.passkeys;
-  const [sleeve] = s.config.sleeves;
   if (!v.opened || !v.creatorConfirmed || v.actionCounter === 0n || Math.max(data[AT.exiting], data[AT.lockedDown]) > 1) return problem;
   if (forbiddenCreators(s).includes(v.creatorWallet)) return problem;
   const passkey = data.subarray(AT.passkeys, AT.passkeys + PASSKEY.proven);
@@ -44,28 +43,31 @@ export function vaultProblem(data, s) {
   const put = (at, ...parts) => want.set(V.concat(...parts), at);
   const keep = (from, to) => want.set(data.subarray(from, to), from);
   put(AT.tag, V.utf8(V.VAULT_TAG), V.u8(s.vaultBump));
-  put(AT.passkeyCount, ...[1, 1, 1, 1, 1, 0].map(V.u8)); // passkeyCount..unprovenCount
+  put(AT.passkeyCount, ...[1, 1, s.config.sleeves.length, 1, 1, 0].map(V.u8)); // passkeyCount..unprovenCount
   put(AT.configHash, V.setupHash(s.bytes), creator, s.config.network, ...[s.agent, s.agent, s.refundKey].map(V.addressBytes));
   put(AT.settingsDelay, V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
   put(AT.passkeys, passkey, V.u8(1), V.u64(0));
   put(AT.destinations, creator);
   if (v.exiting) put(AT.exitDestination, creator);
-  put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
-  if (v.sleeves.length !== 1) return problem;
-  const tokens = sleeve.expandable ? v.sleeves[0].tokens : sleeve.tokens;
-  if (tokens.length > 8 || new Set(tokens).size !== tokens.length ||
-      tokens.includes(V.WSOL_MINT) || tokens.includes(V.SYSTEM_PROGRAM) ||
-      sleeve.tokens.some((mint, i) => tokens[i] !== mint)) return problem;
-  put(AT.sleeves + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(tokens.length), V.u8(s.sleeveBump));
-  put(AT.sleeves + SLEEVE.tokens, ...tokens.map(V.addressBytes));
+  if (v.sleeves.length !== s.config.sleeves.length) return problem;
+  for (const [i, sleeve] of s.config.sleeves.entries()) {
+    const at = AT.sleeves + i * V.SIZES.sleeve;
+    put(at, V.addressBytes(sleeve.reserveMint), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
+    const tokens = sleeve.expandable ? v.sleeves[i].tokens : sleeve.tokens;
+    if (tokens.length > 8 || new Set(tokens).size !== tokens.length ||
+        tokens.includes(sleeve.reserveMint) || tokens.includes(V.SYSTEM_PROGRAM) ||
+        sleeve.tokens.some((mint, j) => tokens[j] !== mint)) return problem;
+    put(at + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(tokens.length), V.u8(s.sleeves[i].bump));
+    put(at + SLEEVE.tokens, ...tokens.map(V.addressBytes));
+    keep(at + SLEEVE.window, at + SLEEVE.strict);
+    keep(at + SLEEVE.positions, at + V.SIZES.sleeve);
+  }
   put(AT.opened, V.u8(1));
   put(AT.creatorConfirmed, V.u8(1));
   keep(AT.creatorWallet, AT.creatorConfirmed);
 
   for (const flag of [AT.lockedDown, AT.exiting]) keep(flag, flag + 1);
   keep(AT.actionCounter, AT.exitDestination);
-  keep(AT.sleeves + SLEEVE.window, AT.sleeves + SLEEVE.strict);
-  keep(AT.sleeves + SLEEVE.positions, AT.sleeves + V.SIZES.sleeve);
   keep(AT.proposal, AT.opened); // the proposal, the swap and the reserve windows
   return V.equalBytes(data, want) ? null : problem;
 }

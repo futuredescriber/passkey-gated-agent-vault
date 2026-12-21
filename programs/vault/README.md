@@ -6,16 +6,22 @@ executor carries out a swap by "hand over, then check": the program sends
 exactly the approved input to the executor, any route runs, and the
 transaction is cancelled unless the sleeve received at least the approved
 minimum. The owner's passkey alone can withdraw to the vault's one payout
-wallet, exit to it, enroll a mint (on an expandable vault), and lock down.
+wallet, exit to it, enroll a mint (on an expandable sleeve), approve a move
+between sleeves, and lock down.
 
 Every vault is opened directly by `wallet_open` (tag 29): the funding wallet
 and the owner's passkey open, fund, and activate it in one transaction. There
 is no helper key, no protocol fee, no compile-time address configuration, and
-no unconfirmed intermediate state. Each vault holds one passkey, one
-wrapped-SOL sleeve, up to eight listed tokens, and eight held positions. Only
-the funding wallet enrolled at opening can receive withdrawals and closing
-proceeds. The vault account is 2,272 bytes. Earlier instructions (`create_vault`,
-settings changes, recovery exits, moves between sleeves, helper `open` tag 21,
+no unconfirmed intermediate state. Each vault holds one passkey and one to
+four sleeves: sleeve 0, the treasury (wrapped-SOL reserve), and up to three
+trading sleeves (wrapped-SOL or USDC reserve), each with up to eight listed
+tokens and eight held positions ([sleeves design](../../docs/SLEEVES.md)). A
+move between two sleeves (`record_proposal` kind 3, then `execute_move`, tag
+30) needs the passkey's approval of its exact terms. Only the funding wallet
+enrolled at opening can receive withdrawals (from the treasury) and closing
+proceeds. The vault account is 5,593 bytes. Earlier instructions (`create_vault`,
+settings changes, recovery exits, the first move between sleeves (tag 6, kind
+2), helper `open` tag 21,
 `refund` tag 22, `confirm_creator` tag 24, and `reject_creator` tag 25) were
 removed; their tags and message kinds are listed in `src/lib.rs` and
 `core/src/message.rs` and are never reused.
@@ -29,15 +35,16 @@ been exercised in throwaway Solana devnet test runs (recorded in
 
 - `src/` the program (Pinocchio, 1,461 non-blank/non-comment lines of Rust at
   `870550c`, no other runtime dependencies than its address and SHA-256 crates
-  and `core/`). `lib.rs` dispatches 16 instructions; `src/ix/` holds one file
+  and `core/`). `lib.rs` dispatches 17 instructions; `src/ix/` holds one file
   per group of instructions; `state.rs` loads the only account type (its layout
   is in `core/src/state.rs`); `limits.rs` holds every hard limit.
 - `core/` the `vault-core` crate: the vault account's layout and the rules
   that need only plain data (positions, the payout checks, the rolling
-  window, the sleeve index check, the rules of all 16 instructions—`withdraw`,
+  window, the sleeve index check, the rules of all 17 instructions—`withdraw`,
   `cancel_proposal`, `approve`, `lock_down`, `exit`, `close_to_source`,
   `sweep`, `sweep_sol`, `sweep_stray`, `wrap_sol`, `sweep_in`, `add_token`,
-  `record_proposal`, `begin_swap`, `finish_swap`, and `wallet_open`—the account
+  `record_proposal`, `begin_swap`, `finish_swap`, `execute_move`, and
+  `wallet_open`—the account
   checks in `account.rs`: flags, owners, derived addresses, token accounts
   and mints, and the byte checks of every passkey approval in
   `webauthn.rs` and the signed message's header in `message.rs`), with no
@@ -48,7 +55,8 @@ been exercised in throwaway Solana devnet test runs (recorded in
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn
   parsing (real Chromium fixtures and a property test), the rolling window
-  (property test), positions (property test), token checks, account layout.
+  (property test), positions (property test), token checks, account layout,
+  moves, per-sleeve token lists and the opening's sleeve shape.
 - `test/` instruction-level tests in LiteSVM (`*.test.mjs`), the shared
   harness, the attacker program (`test/evil/`), the validator tests
   (`test/validator/`), the mainnet-fork tests (`test/fork/`), and the
@@ -150,12 +158,19 @@ fee-recipient addresses.
      and keeps its rent; lamports are conserved across every account the
      fuzzer knows, apart from the network fee;
    - (f) `sweep_in` moves exactly the deposit address's SOL into sleeve 0, and
-     `sweep_stray` pays only the funding wallet, never touching the sleeve's
-     accounts or the deposit address's SOL.
+     `sweep_stray` pays only the funding wallet, never touching the sleeves'
+     accounts or the deposit address's SOL;
+   - (g) vaults open with one to four sleeves (one of them on USDC); swaps,
+     sweeps, `wrap_sol` and `add_token` run on any of them. A move needs the
+     agent's record and a passkey approval, runs once and exactly as approved
+     (a replay, another destination account, the sleeves swapped, or the move
+     sent as a swap are refused by the vault), and changes only its two sleeve
+     balances, by the same amount; a withdrawal naming a trading sleeve is
+     refused.
 
    A run is deterministic for its seed. On a failure it prints the seed, the
    rule broken, and the last steps, and writes the whole trace to
-   `target/fuzz/`. A full run must also accept and refuse all 16 instructions
+   `target/fuzz/`. A full run must also accept and refuse all 17 instructions
    at least once.
 
    ```bash
@@ -359,9 +374,9 @@ These are devnet placeholders. Rent is read at opening via `Rent::get()` and
 differs by network:
 
 - At 5,080 lamports per byte (LiteSVM, and mainnet on 2026-12-01), the
-  2,272-byte vault needs (2,272 + 128) × 5,080 = 12,192,000 lamports
-  (0.012192 SOL), and the two accounts together need 13,680,440.
-- At 6,960 (`solana-test-validator`), they need 18,743,280.
+  5,593-byte vault needs (5,593 + 128) × 5,080 = 29,062,680 lamports
+  (0.029062680 SOL), and the two accounts together need 30,551,120.
+- At 6,960 (`solana-test-validator`), they need 41,857,440.
 
 In both, `X` always leaves a positive remainder to wrap even at the highest
 `agent_fee`. **The vault account's rent is never returned:** vault accounts
@@ -427,9 +442,17 @@ Solana network fee is separate and still applies if the transaction fails.
   non-transferable) stay; accounts holding withheld transfer fees can be
   emptied with `close = 0`. Never touches sleeve accounts, vault data, or
   `intake` SOL.
-- **`add_token`** (passkey, tag 28, kind 13) appends one validated mint when
-  the creation-time strict byte is 2 (`expandable`), while the vault is active
-  and has fewer than 8 listed tokens.
+- **`add_token`** (passkey, tag 28, kind 13; data: approval header | sleeve:u8
+  | clientDataJSON; signed payload: mint | sleeve) appends one validated mint
+  to that sleeve when its creation-time strict byte is 2 (`expandable`), while
+  the vault is active and the sleeve has fewer than 8 listed tokens.
+- **`execute_move`** (anyone, tag 30, no data; accounts: vault, from-sleeve
+  authority, to-sleeve authority, both sleeves' associated token accounts for
+  the moved mint, mint, token program) carries out the approved move once,
+  inside the execution window, unless the vault is locked down or exiting.
+  The move is recorded by the agent key (`record_proposal` kind 3: two
+  different sleeves of the vault, one mint that is wrapped SOL or USDC on both
+  sides, minimum 0) and approved by the passkey like a swap.
 
 ## Using the program
 
@@ -464,7 +487,7 @@ back too large. A v0 transaction with lookup tables
 own route objects still use it.
 
 An exit is one `exit` (passkey) or `close_to_source` (source wallet or refund
-key), followed by one `sweep` per token account (anyone; send separately so a
-frozen or paused account fails alone) and `sweep_sol` for the sleeve and vault
-excess SOL. The destination's associated token accounts must exist (anyone can
+key), followed by one `sweep` per token account of each sleeve (anyone; data names
+the sleeve; send separately so a frozen or paused account fails alone) and
+`sweep_sol` for each sleeve and the vault's excess SOL. The destination's associated token accounts must exist (anyone can
 create them).
