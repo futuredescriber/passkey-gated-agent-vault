@@ -191,8 +191,10 @@ fee-recipient addresses.
 
 6. Main flows on a real `solana-test-validator`, including 8-starter
    `wallet_open` with a freshly created lookup table, kit verification,
-   closing, and making the program final (about a minute; uses ports
-   48899–48950):
+   closing, making the program final, and a vault with a treasury and two
+   trading sleeves (one on USDC) that moves wrapped SOL and USDC between
+   sleeves with passkey approvals and withdraws from the treasury (about
+   four to six minutes, most of it the kit case; uses ports 48899–48950):
 
    ```bash
    (cd test && npm run test:validator -- --preload)
