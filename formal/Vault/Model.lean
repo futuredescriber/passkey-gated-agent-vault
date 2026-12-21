@@ -289,6 +289,27 @@ def Settles (s : State) (p : Proposal) (a : SwapAccounts) (received : Nat) : Pro
     saved.inputBefore = s.tokens p.input a.input + p.amount ∧
     saved.outputBefore + p.minOut ≤ s.tokens p.output a.output + received
 
+/-- **Assumed, not proved: a fact about the token program, which the vault
+    program does not check.** A finished swap's route source is never an
+    account where a sleeve of this deployment (any index) holds the swap's
+    output mint. Why it is assumed to hold: the token program moves tokens
+    out of an account only with its owner's (or a delegate's) signature; a
+    sleeve's token accounts are owned by that sleeve's authority, an address
+    derived from the vault program that only the vault program can sign for;
+    the program signs for a sleeve only inside its own instructions, makes
+    only `TransferChecked`, `CloseAccount` and `SyncNative` token calls
+    (never `Approve` or `SetAuthority`), and rejects a sleeve account that
+    has a delegate or close authority (`check_sleeve_fields`). The route runs
+    between `begin_swap` and `finish_swap` as another program's
+    instructions, so it has no sleeve signature. The model does not type its
+    addresses, so it states this as a guard of `finishSwap`. Only the output
+    mint's sleeve accounts are named, as only that mint's ledger is debited
+    by the finish; other addresses of the vault (the vault account, the
+    intake and the sleeve authorities, which are not token accounts) are not
+    excluded (see `swap_output_from_custody`). -/
+def RouteOutsideSleeves (d : Deployment) (p : Proposal) (route : Address) : Prop :=
+  ∀ j, route ≠ holding d j p.output
+
 /-- A mint a sleeve with reserve `reserve` can list. -/
 def canListMint (d : Deployment) (reserve mint : Address) : Bool :=
   mint != 0 && mint != reserve && d.supportedMint mint
@@ -323,7 +344,8 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
       a.vault = d.vault ∧ a.input = holding d p.sleeve p.input ∧ a.output = holding d p.sleeve p.output ∧
       a.input ≠ a.output ∧ p.isMove = false
   | .finishSwap p a route n => !s.locked ∧ s.exitTo = none ∧
-      (∃ tm, s.slot = .approved p tm) ∧ route ≠ a.output ∧ Settles s p a n
+      (∃ tm, s.slot = .approved p tm) ∧ route ≠ a.output ∧
+      RouteOutsideSleeves d p route ∧ Settles s p a n
   | .withdraw w to t => w.wallet ∈ s.destinations ∧ to.owner = w.wallet ∧ w.amount > 0 ∧ w.amount ≤ max64 ∧
       verify d sig s now 3 t (.withdraw w)
   | .exit w t => w ∈ s.destinations ∧

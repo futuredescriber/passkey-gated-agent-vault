@@ -158,12 +158,16 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       `begin_swap` ended, `W'` those after the route, which delivered `n`
       into the output account (`RouteSpec`); both accounts are in `VS`,
       hold their proposal mints, and the route's model source is no account
-      of `VS`. -/
+      of `VS`. `hsleeves` is assumed, not proved: the token-program fact
+      `Vault.RouteOutsideSleeves` (the route's source is no sleeve's
+      account for the output mint, as only the vault program can sign for
+      a sleeve's accounts), which the model's finish guard states. -/
   | finishSwap (now : Int) (v : state.Vault) (s : Vault.State) (ia oa : Bytes32)
       (ib ob : U64) (route : Spec.Address) (n : Nat) (v' : state.Vault)
       (h1 : trade.check_finish v ia oa = ok (.Ok ()))
       (h2 : trade.finish v ib ob = ok (.Ok (), v'))
       (W W' : Bal) (vin : VS ia) (vout : VS oa) (hsource : ∀ k, VS k → addr k ≠ route)
+      (hsleeves : Vault.RouteOutsideSleeves env.deployment (proposalOf addr v.proposal) route)
       (hsim : W.mint ia = v.proposal.input_mint) (hsm : W.mint oa = v.proposal.output_mint)
       (hib : W.amt ia = ib.val) (hob : W'.amt oa = ob.val)
       (rt : RouteSpec VS (decide (v.proposal.output_mint = sweep.WSOL_MINT)) oa n W W') :
@@ -482,7 +486,7 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     have hr1 : Reachable v1 := .step hr (.charge v v1 now h2)
     exact ⟨ha, hl', hc', .step hr1 (.openSwap v1 v' _ _ _ _ h3),
       (seeds_step hr1 (.openSwap v1 v' _ _ _ _ h3)).trans (seeds_step hr (.charge v v1 now h2))⟩
-  | finishSwap now v s ia oa ib ob route n v' h1 h2 W W' vin vout hsource hsim hsm hib hob rt =>
+  | finishSwap now v s ia oa ib ob route n v' h1 h2 W W' vin vout hsource hsleeves hsim hsm hib hob rt =>
     have hroute : route ≠ addr oa := Ne.symm (hsource oa vout)
     have hibi : s.tokens (addr v.proposal.input_mint) (addr ia) = (ib.val : Int) := by
       have := (inv ia vin).2 v.proposal.input_mint
@@ -493,7 +497,7 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
       simp only [hsm, ↓reduceIte] at this
       rw [this, ← hob, rt.amt]; push_cast; rfl
     have h := finish_swap_refines_model_reach addr env.deployment env.signed now s v ia oa ib ob route n
-      hl hc hr hclean h1 hroute hibi hobi
+      hl hc hr hclean h1 hroute hsleeves hibi hobi
     rw [h2, WP.spec_ok] at h
     obtain ⟨ha, hl', hc'⟩ := h rfl
     exact ⟨ha, hl', hc', .step hr (.finish v v' ib ob h2), seeds_step hr (.finish v v' ib ob h2)⟩
@@ -638,7 +642,7 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
     obtain ⟨bal, link, -, -⟩ := begin_ledger (p := proposalOf addr v.proposal) hk.inj hk.wsol now.val
       rfl rfl rfl rfl rfl (u64_le _) vin vout nein hsm inv ops out
     exact ⟨bal, link⟩
-  | finishSwap now v s ia oa ib ob route n v' h1 h2 W W' vin vout hsource hsim hsm hib hob rt =>
+  | finishSwap now v s ia oa ib ob route n v' h1 h2 W W' vin vout hsource hsleeves hsim hsm hib hob rt =>
     exact finish_ledger (p := proposalOf addr v.proposal) hk.inj hk.wsol now rfl rfl vout hsource hsm inv rt out
   | withdraw now v s t ds dest amount p ps' c ps W W'
       vault treasury src dst mintA tprog ixs b2 dec ts td accts hds h1 pk hctr hmo rsrc vsrc ndst fee ops =>

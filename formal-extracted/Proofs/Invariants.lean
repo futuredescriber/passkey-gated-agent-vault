@@ -480,7 +480,7 @@ theorem finish_swap_refines_model_reach
     (s : Vault.State) (v : state.Vault) (ia oa : Bytes32) (ib ob : U64) (route : Spec.Address) (n : Nat)
     (hl : Links addr v s) (hc : CounterLinked v s) (hr : Reachable v) (hclean : SwapClean d s)
     (h1 : trade.check_finish v ia oa = ok (.Ok ()))
-    (hroute : route ≠ addr oa)
+    (hroute : route ≠ addr oa) (hsleeves : Vault.RouteOutsideSleeves d (proposalOf addr v.proposal) route)
     (hib : s.tokens (addr v.proposal.input_mint) (addr ia) = (ib.val : Int))
     (hob : s.tokens (addr v.proposal.output_mint) (addr oa) + n = (ob.val : Int)) :
     trade.finish v ib ob ⦃ r v' => r = .Ok () →
@@ -491,7 +491,7 @@ theorem finish_swap_refines_model_reach
       CounterLinked v' (Vault.controlAfter now s
         (.finishSwap (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ route n)) ⦄ :=
   finish_swap_refines_model addr d sig now s v ia oa ib ob route n hl hc (reachable_inv hr).bound hclean
-    h1 hroute hib hob
+    h1 hroute hsleeves hib hob
 
 theorem execute_move_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)

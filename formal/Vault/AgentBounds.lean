@@ -367,7 +367,7 @@ theorem begun_proposals_unique : Claim.begun_proposals_unique := by
     case walletOpen o t => simp [g.1.2.2.1]; split <;> omega
     case record signer p => simp [g.2.2.2.1]; split <;> split <;> omega
     case finishSwap p acc route n =>
-      obtain ⟨saved, hsw, _⟩ := g.2.2.2.2
+      obtain ⟨saved, hsw, _⟩ := g.2.2.2.2.2
       simp [hsw]
     case approve p t => simp [g.2.1]
     all_goals
@@ -417,7 +417,7 @@ theorem swap_round_trip : Claim.swap_round_trip := by
     have mints : p.input ≠ p.output := (distinct (.inr ⟨tm, hs⟩)).1 apart.2
     obtain ⟨sw, sl, deps, mono, same⟩ := open_segment run (snapshot s₀ p a) rfl nofin
     cases finish with | commit now₂ g₂ _ funds₂ _ =>
-      obtain ⟨_, _, ⟨tm', hs'⟩, away, saved, hsaved, hacc, hinput, houtput⟩ := g₂
+      obtain ⟨_, _, ⟨tm', hs'⟩, away, _, saved, hsaved, hacc, hinput, houtput⟩ := g₂
       have slot : Slot.approved p' tm' = Slot.approved p tm := by
         rw [← hs', sl]; exact hs
       cases slot
@@ -464,22 +464,18 @@ namespace Claim
        that holds `m` in this account, into another sleeve of this vault,
        approved by an earlier passkey signature with exactly these terms;
        the balance falls by exactly the approved amount;
-    4. a `finishSwap` of a proposal an earlier passkey signature approved,
-       with output mint `m`, whose route source is this account and which
-       credits a different account (the swapping sleeve's);
-    5. a `sweep` or `stray` with at least one beneficiary, all of whose
+    4. a `sweep` or `stray` with at least one beneficiary, all of whose
        beneficiaries are the funding wallet.
 
-    In cases 2 and 5 the funding wallet is the signer of an earlier
+    In cases 2 and 4 the funding wallet is the signer of an earlier
     passkey-signed opening (`ConfirmedBy`). For the treasury of a vault with
-    one sleeve, cases 3 and 4 cannot occur and this is the one-sleeve claim.
+    one sleeve, case 3 cannot occur and this is the one-sleeve claim.
 
-    Case 4 is a limit of the model, not of the program: the model's
-    `finishSwap` keeps the route source apart only from the output account,
-    so a swap in one sleeve may name another sleeve's account as its route
-    source (compare `swap_output_from_custody`). In the program the route
-    cannot debit a sleeve account, which only the vault program can sign
-    for; the model does not represent that signature.
+    A `finishSwap` never lowers a sleeve's balance. This rests on an
+    assumption about the token program, not on a proof: the model's finish
+    guard `RouteOutsideSleeves` states that a route's source is never a
+    sleeve's account for the swap's output mint (in the program only the
+    vault program can sign for a sleeve's accounts).
 
     Not claimed: token accounts under the vault's or intake's authority at
     other addresses (the model does not tie an address to its owner; a sweep
@@ -504,8 +500,6 @@ def treasury_debit_classified : Prop :=
         p.sleeve < s.cfg.count ∧ p.toSleeve < s.cfg.count ∧ ApprovedBy env s.cfg p hist ∧
         z.tokens m (holding env.deployment i m) =
           s.tokens m (holding env.deployment i m) - p.amount) ∨
-      (∃ p a n, e = .finishSwap p a (holding env.deployment i m) n ∧ p.output = m ∧
-        a.output ≠ holding env.deployment i m ∧ ApprovedBy env s.cfg p hist) ∨
       (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
         beneficiaries env.deployment e ≠ [] ∧
         (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
@@ -530,15 +524,20 @@ def treasury_debit_classified : Prop :=
        amount, into another sleeve of this vault;
     4. a `sweep`, `sweepSol` or `stray` with at least one beneficiary, all of
        whose beneficiaries are the funding wallet;
-    5. an internal move: a `finishSwap`, `wrap` or `sweepIn`, every lamport
-       move of which ends at the wrapped-SOL account of a sleeve of this
-       vault.
+    5. a `finishSwap` of a proposal an earlier passkey signature approved,
+       every lamport move of which ends at the wrapped-SOL account of the
+       proposal's own sleeve (a sleeve of this vault); the account debited
+       is not the wrapped-SOL account of any sleeve;
+    6. an internal move: a `wrap` or `sweepIn`, every lamport move of which
+       ends at the wrapped-SOL account of a sleeve of this vault.
 
     The `OutsideFunded` premise is needed: see `deposit_source_unchecked`.
-    Case 5 includes a `finishSwap` whose route source is one of the vault's
-    own accounts, which the model does not exclude (see
-    `swap_output_from_custody`). Network fees and rent collection are not
-    modeled. -/
+    Case 5 includes a `finishSwap` whose route source is the vault account,
+    the intake or a sleeve authority, which the model does not exclude (see
+    `swap_output_from_custody`). That the account debited in case 5 is no
+    sleeve's wrapped-SOL account rests on the token-program assumption
+    `RouteOutsideSleeves` in the model's finish guard, not on a proof.
+    Network fees and rent collection are not modeled. -/
 def custody_lamport_debit_classified : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {k : Address},
     Reach env hist s → Step env s e z →
@@ -559,8 +558,10 @@ def custody_lamport_debit_classified : Prop :=
         beneficiaries env.deployment e ≠ [] ∧
         (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
         ConfirmedBy env s.cfg s.creator hist) ∨
-      (((∃ p a route n, e = .finishSwap p a route n) ∨ (∃ a b n, e = .wrap a b n) ∨
-          ∃ a b n, e = .sweepIn a b n) ∧
+      (∃ p a route n, e = .finishSwap p a route n ∧ ApprovedBy env s.cfg p hist ∧
+        p.sleeve < s.cfg.count ∧ (∀ j, k ≠ env.deployment.wrappedAt j) ∧
+        ∀ mv ∈ moves env.deployment e, mv.dst = env.deployment.wrappedAt p.sleeve) ∨
+      (((∃ a b n, e = .wrap a b n) ∨ ∃ a b n, e = .sweepIn a b n) ∧
         ∀ mv ∈ moves env.deployment e, ∃ j, j < s.cfg.count ∧ mv.dst = env.deployment.wrappedAt j)
 
 /-- **A limit of the model: a deposit's source is not checked.** The model's
@@ -605,7 +606,7 @@ theorem deposit_source_unchecked : Claim.deposit_source_unchecked := by
 private theorem swap_output (r : Reach env hist s)
     (g : Allowed env.deployment env.signed now s (.finishSwap p a route n)) :
     a.output = holding env.deployment p.sleeve p.output := by
-  obtain ⟨_, _, ⟨tm, hs⟩, _, saved, hsaved, hacc, _⟩ := g
+  obtain ⟨_, _, ⟨tm, hs⟩, _, _, saved, hsaved, hacc, _⟩ := g
   obtain ⟨q, tm', hq, _, hout, _⟩ := open_swap r saved hsaved
   rw [hs] at hq
   cases hq
@@ -729,29 +730,27 @@ theorem treasury_debit_classified : Claim.treasury_debit_classified := by
         exact .inr (.inr (.inl ⟨p, rfl, mvk, rfl, src, sl, tsl, approved_by r hs, amt⟩))
       case finishSwap p a route n =>
         cases ht
-        dsimp only at src apart
-        subst src
-        obtain ⟨tm, hs⟩ := g.2.2.1
-        exact .inr (.inr (.inr (.inl ⟨p, a, n, rfl, rfl, Ne.symm apart, approved_by r hs⟩)))
+        dsimp only at src
+        exact absurd src (g.2.2.2.2.1 i)
       case sweep w =>
         split at ht
         · contradiction
         · cases ht
           have pos : w.tokens > 0 := by dsimp only at amt; omega
-          exact .inr (.inr (.inr (.inr (sweepCase w (.inl ⟨w, rfl⟩) rfl
-            (sweep_nonempty _ w (.inr pos))))))
+          exact .inr (.inr (.inr (sweepCase w (.inl ⟨w, rfl⟩) rfl
+            (sweep_nonempty _ w (.inr pos)))))
       case stray kind w =>
         split at ht
         · contradiction
         · cases ht
           have pos : w.tokens > 0 := by dsimp only at amt; omega
-          exact .inr (.inr (.inr (.inr (sweepCase w (.inr ⟨kind, w, rfl⟩) rfl
-            (sweep_nonempty _ w (.inr pos))))))
+          exact .inr (.inr (.inr (sweepCase w (.inr ⟨kind, w, rfl⟩) rfl
+            (sweep_nonempty _ w (.inr pos)))))
   · rcases which with rfl | ⟨kind, rfl⟩
-    · exact .inr (.inr (.inr (.inr (sweepCase w (.inl ⟨w, rfl⟩) rfl
-        (sweep_nonempty _ w (.inl cn))))))
-    · exact .inr (.inr (.inr (.inr (sweepCase w (.inr ⟨kind, w, rfl⟩) rfl
-        (sweep_nonempty _ w (.inl cn))))))
+    · exact .inr (.inr (.inr (sweepCase w (.inl ⟨w, rfl⟩) rfl
+        (sweep_nonempty _ w (.inl cn)))))
+    · exact .inr (.inr (.inr (sweepCase w (.inr ⟨kind, w, rfl⟩) rfl
+        (sweep_nonempty _ w (.inl cn)))))
 
 private theorem sweep_lamports_pay (d : Deployment) (l : Ledger) (w : Sweep) (k : Address)
     (dec : applyMoves l (sweepMoves d w) k < l k) : sweepBeneficiaries d w ≠ [] := by
@@ -824,27 +823,36 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
           split at dec <;> omega
       · simp [native, applyMoves, net] at dec
     case finishSwap p a route n =>
-      refine .inr (.inr (.inr (.inr ⟨.inl ⟨p, a, route, n, rfl⟩, ?_⟩)))
       have hout := swap_output r g
+      have outside := g.2.2.2.2.1
       obtain ⟨tm, hs⟩ := g.2.2.1
       have sl := ((slot_terms r p) (.inr ⟨tm, hs⟩)).2.2.1
-      intro mv hmv
-      simp only [moves] at hmv
-      split at hmv
-      · rename_i native
-        simp at hmv
+      have native : p.output = env.deployment.nativeMint := by
+        apply Classical.byContradiction
+        intro hn
+        simp [after, moves, hn, applyMoves, net] at dec
+      have hk : k = route := by
+        apply Classical.byContradiction
+        intro hk
+        simp [after, moves, native, applyMoves, net, Ne.symm hk] at dec
+        split at dec <;> omega
+      refine .inr (.inr (.inr (.inr (.inl ⟨p, a, route, n, rfl, approved_by r hs, sl, ?_, ?_⟩))))
+      · intro j hj
+        apply outside j
+        rw [← hk, hj]; simp [holding, native]
+      · intro mv hmv
+        simp only [moves, native, ite_true, List.mem_singleton] at hmv
         subst hmv
-        exact ⟨p.sleeve, sl, by simp [hout, holding, native]⟩
-      · simp at hmv
+        simp [hout, holding, native]
     case wrap a b n =>
       obtain ⟨_, j, hj, rfl, rfl⟩ := g
-      exact .inr (.inr (.inr (.inr ⟨.inr (.inl ⟨_, _, _, rfl⟩),
-        by simp only [moves, List.mem_singleton]; intro mv h; exact ⟨j, hj, by rw [h]⟩⟩)))
+      exact .inr (.inr (.inr (.inr (.inr ⟨.inl ⟨_, _, _, rfl⟩,
+        by simp only [moves, List.mem_singleton]; intro mv h; exact ⟨j, hj, by rw [h]⟩⟩))))
     case sweepIn a b n =>
       obtain ⟨opened, rfl, rfl⟩ := g
       have one := opened_count r opened
-      exact .inr (.inr (.inr (.inr ⟨.inr (.inr ⟨_, _, _, rfl⟩),
-        by simp only [moves, List.mem_singleton]; intro mv h; exact ⟨0, one, by rw [h]; rfl⟩⟩)))
+      exact .inr (.inr (.inr (.inr (.inr ⟨.inr ⟨_, _, _, rfl⟩,
+        by simp only [moves, List.mem_singleton]; intro mv h; exact ⟨0, one, by rw [h]; rfl⟩⟩))))
     case deposit src b n m u =>
       exfalso
       by_cases hs : src = k
@@ -1270,7 +1278,9 @@ theorem swap_output_from_custody : Claim.swap_output_from_custody := by
         · decide)
       (.inl rfl)
   have c₇ : Step world s₆ finishSale s₇ :=
-    .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, snapshot s₅ sale swapAccounts,
+    .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide,
+      fun j => by by_cases hj : j = 0 <;> simp [holding, world, Example.env, deployment, sale, hj] <;> exact fun h => absurd (h.trans (Nat.add_comm 200 j)) (Nat.ne_of_lt (Nat.lt_add_left j (by decide))),
+      snapshot s₅ sale swapAccounts,
       rfl, rfl, by decide, by decide⟩ trivial
       (by
         unfold balancesOK finishSale

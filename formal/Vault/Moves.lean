@@ -98,8 +98,9 @@ def move_effect : Prop :=
        wallet.
 
     This is a reading of `treasury_debit_classified` and `move_effect`; the
-    limits stated there apply (case 2 includes a finish whose route source is
-    a sleeve account, a limit of the model). -/
+    limits stated there apply. Case 2 names `finishSwap` as on `main`; under
+    the model's token-program assumption (`RouteOutsideSleeves`) a finish
+    never lowers a sleeve's balance, so only its `beginSwap` part arises. -/
 def tokens_leave_only_approved : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address} {i : Nat},
     Reach env hist s → Step env s e z →
@@ -208,14 +209,12 @@ theorem tokens_leave_only_approved : Claim.tokens_leave_only_approved := by
     ⟨signer, p, a, following, to, rfl, _, _, _, auth, _⟩ |
     ⟨w, to, t, rfl, _, tre, owner, conf, _⟩ |
     ⟨p, rfl, _, hm, _, _, tsl, auth, _⟩ |
-    ⟨p, a, n, rfl, _, _, auth⟩ |
     ⟨which, _, pays, _⟩
   · exact .inr (.inl ⟨p, .inl ⟨signer, a, following, to, rfl⟩, auth⟩)
   · exact .inr (.inr (.inl ⟨w, to, t, rfl, rfl, tre, owner, conf⟩))
   · subst hm
     have eff := move_effect r step
     exact .inl ⟨p, rfl, auth, rfl, tsl, eff.2.2.2.2.2.2.1⟩
-  · exact .inr (.inl ⟨p, .inr ⟨a, _, n, rfl⟩, auth⟩)
   · exact .inr (.inr (.inr ⟨which, pays⟩))
 
 theorem agent_cannot_move : Claim.agent_cannot_move := by

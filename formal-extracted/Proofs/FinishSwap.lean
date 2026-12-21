@@ -366,13 +366,15 @@ theorem swap_clean_reach {env : Vault.Env} {hist : List Vault.Event} {s : Vault.
     model's bookkeeping: `hib`, the input balance the wrapper read is the
     model's ledger entry; `hob`, the output balance it read is the model's
     entry plus `n`, what the model's route delivers in the step; `hroute`,
-    the route's source is not the output account. -/
+    the route's source is not the output account; `hsleeves`, the
+    token-program assumption `Vault.RouteOutsideSleeves` of the model's
+    finish guard (assumed, not proved). -/
 theorem finish_swap_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (v : state.Vault) (ia oa : Bytes32) (ib ob : U64) (route : Spec.Address) (n : Nat)
     (hl : Links addr v s) (hc : CounterLinked v s) (hb : SleeveBound v) (hclean : SwapClean d s)
     (h1 : trade.check_finish v ia oa = ok (.Ok ()))
-    (hroute : route ≠ addr oa)
+    (hroute : route ≠ addr oa) (hsleeves : Vault.RouteOutsideSleeves d (proposalOf addr v.proposal) route)
     (hib : s.tokens (addr v.proposal.input_mint) (addr ia) = (ib.val : Int))
     (hob : s.tokens (addr v.proposal.output_mint) (addr oa) + n = (ob.val : Int)) :
     trade.finish v ib ob ⦃ r v' => r = .Ok () →
@@ -413,7 +415,7 @@ theorem finish_swap_refines_model
   split_ifs at hfe with f1 f2 f3
   have hin : u64 v.swap.input_before = ib.val + u64 v.proposal.amount := by omega
   have hout : u64 v.swap.output_before + u64 v.proposal.min_out ≤ ob.val := by omega
-  refine ⟨⟨by simp [hlk], hex, ⟨i64 v.proposal.approved_at, ?_⟩, hroute, w, hs, ?_, ?_, ?_⟩, ?_, hc⟩
+  refine ⟨⟨by simp [hlk], hex, ⟨i64 v.proposal.approved_at, ?_⟩, hroute, hsleeves, w, hs, ?_, ?_, ?_⟩, ?_, hc⟩
   · rw [hl.slot, slotOf]; simp [hst]
   · obtain ⟨⟨wv, wi, wo⟩, _, _⟩ := w
     simp only at hwi hwo hwv ⊢

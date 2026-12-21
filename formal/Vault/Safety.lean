@@ -187,7 +187,7 @@ theorem swap_authorized (r : Reach env hist s) (step : Step env s (.finishSwap p
     z.slot = .empty ∧ z.swap = none ∧
     z.tokens p.output a.output = s.tokens p.output a.output + n := by
   cases step with | commit _ g _ _ _ =>
-    obtain ⟨lock, ex, ⟨tm, hs⟩, distinct, settled⟩ := g
+    obtain ⟨lock, ex, ⟨tm, hs⟩, distinct, -, settled⟩ := g
     refine ⟨approval_origin r _ _ hs, settled, by simpa using lock, ex, rfl, rfl, ?_⟩
     simp [after, tokenAfter, tokenTransfer, withheld, applyMoves, net, distinct]
 

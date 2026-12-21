@@ -73,7 +73,9 @@ theorem positive_reachability :
       refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
       trivial (by funded_step) (.inl rfl)
   have c₄ : Step env begun finishTrade settled :=
-    .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, snapshot approved proposal accounts,
+    .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide,
+      fun j => by by_cases hj : j = 0 <;> simp [holding, env, deployment, proposal, hj] <;> omega,
+      snapshot approved proposal accounts,
       rfl, rfl, by decide, by decide⟩ trivial (by funded_step) (.inr (.inl ⟨_, _, _, _, rfl⟩))
   have c₅ : Step env settled (.withdraw request walletAccount t2) withdrawn :=
     .commit 4 (by unfold Allowed verify env; decide) trivial (by funded_step) (.inl rfl)
