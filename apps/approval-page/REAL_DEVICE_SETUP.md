@@ -151,14 +151,18 @@ test mint that can be adapted for devnet using the deployed program ID,
 confirmed vault, enrolled agent, and listed test mint (`agent-vault demo`
 itself uses a local validator and virtual passkey).
 
-1. Prepare the agent's wrapped-SOL and test-token accounts and the sleeve's
-   test-token account. Mint 2.5 test tokens to the agent. Check the sleeve
+1. Fund the trading sleeve: the opening money is in the treasury (sleeve 0),
+   which never trades. With the agent key, submit `recordProposal` for a
+   move (kind 3) of at least 5,000,000 lamports of wrapped SOL from sleeve 0 to
+   sleeve 1, approve it on the phone as in step 4, and submit `executeMove`.
+2. Prepare the agent's wrapped-SOL and test-token accounts and sleeve 1's
+   test-token account. Mint 2.5 test tokens to the agent. Check sleeve 1
    holds at least 0.005 wrapped SOL and the setup's limits allow that spend.
-2. With the agent key, submit `recordProposal` for sleeve 0, input wrapped
+3. With the agent key, submit `recordProposal` for sleeve 1, input wrapped
    SOL, output the listed mint, amount 5,000,000 lamports, minimum output
    2,000,000 base units, and a future approval deadline. Read the recorded
    proposal's sequence number from the vault.
-3. From `apps/approval-page`, build the link with the vault address, sequence,
+4. From `apps/approval-page`, build the link with the vault address, sequence,
    and the page's RPC. On the phone, verify the displayed mints, input, and
    minimum, enter the page fee key, and approve with the enrolled passkey:
 
@@ -167,10 +171,10 @@ itself uses a local validator and virtual passkey).
      --do approve --vault "$VAULT" --seq "$SEQ"
    ```
 
-4. Within the execution window, sign and send one transaction with the agent
+5. Within the execution window, sign and send one transaction with the agent
    key following [`swapIxs`](../../programs/vault/test/harness.mjs): sync the
    sleeve's wrapped-SOL account, call `beginSwap`, transfer 2,500,000
-   test-token base units from the agent to the sleeve, then call `finishSwap`.
+   test-token base units from the agent to sleeve 1, then call `finishSwap`.
    Check the finalized sleeve balances (0.005 wrapped SOL spent, 2.5 test
    tokens received) and that the proposal cleared. Record the result in
    [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md).

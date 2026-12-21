@@ -129,7 +129,7 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs and v1 code
   assert.match(summary, new RegExp(KEYS.owner));
   assert.match(summary, new RegExp(KEYS.agent));
   assert.match(summary, new RegExp(KEYS.refundKey));
-  assert.match(summary, /expandable by passkey/);
+  assert.match(summary, /can grow to eight, each added by your passkey/);
   assert.match(summary, new RegExp(token));
   assert.match(summary, /Funding amount \(your wallet signs this, not the passkey\): /);
 
@@ -200,7 +200,7 @@ const goodLink = (over = {}) => new URLSearchParams({
 
 test('parseOpenLink reads a good link', () => {
   const l = S.parseOpenLink(goodLink(), { programId: PROGRAM });
-  assert.deepEqual({ ...l, salt: [...l.salt] }, { agent: KEYS.agent, salt: [...SALT], amount: 100_000_000n, mints: MINTS, mode: 'fixed', name: null, sleeves: [] });
+  assert.deepEqual({ ...l, salt: [...l.salt] }, { agent: KEYS.agent, salt: [...SALT], amount: 100_000_000n, mints: MINTS, mode: 'fixed', name: null, sleeves: ['sol'] });
   const open = S.parseOpenLink(goodLink({ mints: '', mode: 'expandable' }), { programId: PROGRAM });
   assert.deepEqual([open.mints, open.mode], [[], 'expandable']);
 });
@@ -222,7 +222,7 @@ test('parseOpenLink refuses an invalid name with a plain message, never echoing 
 });
 
 test('walletOpenSummary shows the agent row with the name when given, as today without', () => {
-  const s = { agent: KEYS.agent, refundKey: KEYS.refundKey, network: 'net', programId: PROGRAM, vault: 'v', agentFee: 1_000_000n, config: { sleeves: [{ tokens: [], expandable: false, perTradeCap: 1n, dayCap: 1n }], executionWindow: 60 } };
+  const s = { agent: KEYS.agent, refundKey: KEYS.refundKey, network: 'net', programId: PROGRAM, vault: 'v', agentFee: 1_000_000n, config: { sleeves: [V.instructions.TREASURY], executionWindow: 60 } };
   assert.ok(S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).includes(`Agent: ${KEYS.agent}`));
   assert.ok(S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0, agentName: 'Robin' }).includes(`Agent: Robin (name from the link, not checked) — ${KEYS.agent}`));
 });
@@ -258,7 +258,9 @@ test('buildOpenSetup: the link\'s salt, agent, mints and mode, the refund addres
   const network = address('a local network');
   const bytes = S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.refundKey, network });
   const s = readPageSetup({ programId: PROGRAM, bytes });
-  const [sleeve] = s.config.sleeves;
+  const [treasury, sleeve] = s.config.sleeves;
+  assert.equal(s.config.sleeves.length, 2);
+  assert.deepEqual([treasury.perTradeCap, treasury.dayCap, treasury.expandable, treasury.tokens], [0n, 0n, undefined, []], 'the treasury never trades');
   assert.deepEqual(V.instructions.decodeSetup(bytes).salt, SALT);
   assert.deepEqual(bytes.subarray(-32), SALT);
   assert.equal(s.agent, KEYS.agent);
@@ -277,7 +279,7 @@ test('buildOpenSetup: the link\'s salt, agent, mints and mode, the refund addres
   // The same bytes as the kit's buildSetup with this salt.
   const kit = buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(PASSKEY), tokens: MINTS, expandable: true });
   assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
-  assert.equal(readPageSetup({ programId: PROGRAM, bytes: S.buildOpenSetup({ link: { ...link, mode: 'fixed' }, passkey: PASSKEY, refundAddress: KEYS.refundKey, network }) }).config.sleeves[0].expandable ?? false, false);
+  assert.equal(readPageSetup({ programId: PROGRAM, bytes: S.buildOpenSetup({ link: { ...link, mode: 'fixed' }, passkey: PASSKEY, refundAddress: KEYS.refundKey, network }) }).config.sleeves[1].expandable ?? false, false);
   assert.throws(() => S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.agent, network }), /different/);
 });
 
@@ -291,12 +293,15 @@ test('the open link may name trading sleeves: the same bytes as the kit, each na
   const s = readPageSetup({ programId: PROGRAM, bytes });
   assert.deepEqual(s.config.sleeves.map((x) => x.reserveMint), [V.WSOL_MINT, V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT]);
   const summary = S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).join('\n');
-  assert.match(summary, /The caps and tokens above are the treasury's\./);
-  assert.match(summary, /Sleeve 1: trades against SOL, at most 0\.01 SOL a trade and 0\.05 SOL in 24 hours; token list expandable by passkey, starting empty\./);
+  assert.match(summary, /^Treasury: .*It never trades\.$/m);
+  assert.match(summary, /Sleeve 1: trades against SOL, at most 0\.01 SOL a trade and 0\.05 SOL in 24 hours\. Its token list can grow to eight, each added by your passkey\. Tokens now: /);
+  assert.match(summary, /Sleeve 2: .*No tokens yet\./);
   assert.match(summary, /Sleeve 3: trades against USDC, at most 5\.00 USDC a trade and 25\.00 USDC in 24 hours/);
   assert.match(summary, /only when your passkey approves each move/);
+  assert.throws(() => S.parseOpenLink(goodLink({ sleeves: 'usdc', mints: V.USDC_MINT }), { programId: PROGRAM }), /trades against/);
   for (const sleeves of ['', 'btc', 'sol,sol,sol,sol', 'SOL', 'sol,', ',usdc']) {
     assert.throws(() => S.parseOpenLink(goodLink({ sleeves }), { programId: PROGRAM }), (e) => e instanceof T.LinkError && /sleeves/.test(e.message), sleeves);
   }
-  assert.deepEqual(S.walletOpenSummary({ setup: readPageSetup({ programId: PROGRAM, bytes: S.buildOpenSetup({ link: { ...link, sleeves: [] }, passkey: PASSKEY, refundAddress: KEYS.refundKey, network }) }), wallet: 'w', amount: 1n, now: 0 }).filter((l) => /Sleeve|treasury/.test(l)), []);
+  // No `sleeves` in the link: one trading sleeve, on SOL.
+  assert.deepEqual(S.parseOpenLink(goodLink(), { programId: PROGRAM }).sleeves, ['sol']);
 });

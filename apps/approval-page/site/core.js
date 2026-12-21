@@ -3,7 +3,7 @@
 
 import * as V from './vault-client/index.js';
 import { TOKENS } from './config.js';
-import { amountParts, formatAmount, ratio, sleeveName, utcTime } from './text.js';
+import { amountParts, formatAmount, ratio, utcTime } from './text.js';
 
 const M = V.MESSAGE;
 const isZero = (b) => b.every((x) => x === 0);
@@ -13,12 +13,12 @@ export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.
 
 /** The approval page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
-  approve: [['vault', 'seq'], ['rpc', 'fee', 'name']],
+  approve: [['vault', 'seq'], ['rpc', 'fee', 'name', 'names']],
   withdraw: [['vault', 'mint', 'amount', 'to'], ['rpc', 'fee']],
   exit: [['vault'], ['rpc', 'fee', 'to']],
-  addtoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve']],
+  addtoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve', 'names']],
   lockdown: [['vault'], ['rpc', 'fee']],
-  overview: [['vault'], ['rpc', 'fee']],
+  overview: [['vault'], ['rpc', 'fee', 'names']],
 };
 
 /** Links this page had for the older vault type: settings changes and recovery actions. They are refused (text.js `OLDER_VAULT`). */
@@ -57,7 +57,7 @@ export function describeApprove(bytes, { now }) {
   const by = `Approve by ${utcTime(p.approveBy, now)}.`;
   if (p.kind === V.PROPOSAL_KIND.swap) {
     return action(M.approve, 'TRADE APPROVAL', null, [
-      `${sleeveName(p.sleeve)}: sell exactly `, ...amountParts(p.amount, p.inputDecimals, p.inputMint),
+      `${V.sleeveName(p.sleeve)}: sell exactly `, ...amountParts(p.amount, p.inputDecimals, p.inputMint),
       ' for at least ', ...amountParts(p.minOut, p.outputDecimals, p.outputMint),
       `. Sell token: ${p.inputMint}. Receive token: ${p.outputMint}. ${by}`,
     ], null, { proposal: p, warnings: decimalsWarnings(p) });
@@ -65,7 +65,7 @@ export function describeApprove(bytes, { now }) {
   if (p.kind === V.PROPOSAL_KIND.move) {
     return action(M.approve, 'MOVE BETWEEN SLEEVES', null, [
       'Move exactly ', ...amountParts(p.amount, p.inputDecimals, p.inputMint),
-      ` from ${sleeveName(p.sleeve)} to ${sleeveName(p.toSleeve)}, inside this vault. Token: ${p.inputMint}. ${by}`,
+      ` from ${V.sleeveName(p.sleeve)} to ${V.sleeveName(p.toSleeve)}, inside this vault. Token: ${p.inputMint}. ${by}`,
     ], ['A move sends nothing out of the vault. It can be carried out once, exactly as approved.'], { proposal: p, warnings: decimalsWarnings(p) });
   }
   throw new Error(`unknown proposal kind ${p.kind}`);
@@ -158,7 +158,7 @@ export function describeExit(kind, payload) {
 export function describeAddToken(payload) {
   if (payload.length !== 33) throw new Error('bad add-token payload');
   return action(M.addToken, 'ADD TRADE TOKEN', 'ADD',
-    [`Permanently add mint ${V.toAddress(payload.subarray(0, 32))} to the trade list of ${sleeveName(payload[32])}.`],
+    [`Permanently add mint ${V.toAddress(payload.subarray(0, 32))} to the trade list of ${V.sleeveName(payload[32])}.`],
     ['Future trades in this mint require their own approval. This action moves no funds.']);
 }
 

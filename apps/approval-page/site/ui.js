@@ -505,7 +505,7 @@ export async function runAction({ rpc, fee }, spec) {
     $('sentence').replaceChildren(...partNodes(short ?? d.sentence));
     $('full').hidden = !short;
     $('full').replaceChildren(...(short ? partNodes(d.sentence) : []));
-    // A trade's terms, on the card: built from the signed proposal (and the page's own list), never from the link.
+    // A trade's terms, on the card: built from the signed proposal (and the page's own list). Only sleeve names come from the link, marked as labels and said to be unchecked.
     const terms = spec.terms?.(state, d) ?? null;
     $('terms').hidden = !terms;
     $('terms').replaceChildren(...(terms ?? []).map((l) => el('p', l.warn ? { class: 'warn' } : {}, ...partNodes(l.parts))));

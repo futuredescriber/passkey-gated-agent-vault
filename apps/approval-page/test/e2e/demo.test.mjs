@@ -86,7 +86,7 @@ test('demo: from a new passkey to an approved practice swap (direct wallet openi
   );
   const setupBytes = V.base64urlDecode(made.invitationSettings.split('.').at(-1));
   const s = readSetup({ programId: PROGRAM_ID, bytes: setupBytes });
-  const [sleeve] = s.config.sleeves;
+  const [, sleeve] = s.config.sleeves; // the first trading sleeve; the treasury (sleeve 0) never trades
   const [token] = sleeve.tokens;
   const symbols = starterPairs.split(',').map((symbol) => symbol.trim().toUpperCase());
   assert.equal(sleeve.tokens.length, symbols.length);
@@ -150,12 +150,23 @@ test('demo: from a new passkey to an approved practice swap (direct wallet openi
   const swept = cli('sweep-in', ...savedFlags);
   assert.equal(swept.swept, true);
 
-  step('8. The agent proposes a swap, and the owner approves it on the approval page.');
+  step('8. The agent proposes a move from the treasury to the trading sleeve, then a swap there; the owner approves each on the approval page.');
   const agent = await keyFile(path.join(home, 'agent.json'));
   const vault = { env, vault: s.vault, proposer: agent, executor: agent };
+  const I = V.instructions;
+  const [trading] = V.sleeveAddress(PROGRAM_ID, s.vault, 1);
+  const wsol = await env.ata(trading, V.WSOL_MINT);
+  const moved = 10_000_000n; // 0.01 SOL
+  const fee = await feeKey(0.2);
+  const terms = { programId: PROGRAM_ID, vault: s.vault, from: 0, to: 1, mint: V.WSOL_MINT };
+  await env.ok([I.recordMove({ ...terms, proposer: agent.address, amount: moved, approveBy: env.now() + 600 })], [agent]);
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: s.vault, seq: env.vault(s.vault).proposal.seq, fee: fee.b58 })), 'ready', await textOf(page, 'main'));
+  assert.equal(await textOf(page, '#sentence'), 'Move 0.01 SOL from Treasury to Sleeve 1? It stays in this vault.');
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  await env.ok([I.executeMove(terms)], [agent], { feePayer: agent });
+  assert.equal(env.balance(wsol), moved);
   const spend = 5_000_000n; // 0.005 SOL
   const proposal = await propose(vault, { inputMint: V.WSOL_MINT, outputMint: token, amount: spend, minOut: 2_000_000n });
-  const fee = await feeKey(0.2);
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: s.vault, seq: proposal.seq, fee: fee.b58 })), 'ready', await textOf(page, 'main'));
   assert.equal(await textOf(page, '#sentence'), `Buy ${symbols[0]} with 0.005 SOL? You get at least 2.00.`);
   await openDetails(page);
@@ -163,8 +174,7 @@ test('demo: from a new passkey to an approved practice swap (direct wallet openi
   assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
 
   step('9. The agent carries out the approved swap.');
-  const wsol = V.associatedTokenAddress(s.sleeve, V.WSOL_MINT);
-  const tokens = await H.fundSleeve(vault, 0, token, 0n);
+  const tokens = await H.fundSleeve(vault, 1, token, 0n);
   const before = env.balance(wsol);
   await env.ata(agent.address, V.WSOL_MINT);
   await env.mintTo(token, await env.ata(agent.address, token), 2_500_000n);
@@ -173,7 +183,7 @@ test('demo: from a new passkey to an approved practice swap (direct wallet openi
   assert.equal(env.balance(wsol), before - spend);
   const after = env.vault(s.vault);
   assert.equal(after.proposal.state, V.PROPOSAL_STATE.none);
-  assert.deepEqual(after.sleeves[0].positions.map((p) => [p.mint, p.held, p.cost]), [[token, 2_500_000n, spend]]);
+  assert.deepEqual(after.sleeves[1].positions.map((p) => [p.mint, p.held, p.cost]), [[token, 2_500_000n, spend]]);
 
   step('10. The kit and the page still accept the vault.');
   assert.equal(cli('status', ...savedFlags).state, 'confirmed');

@@ -37,7 +37,7 @@ test('verify-release canister checks on a local replica', { timeout: 300_000 }, 
   await t.test('passes when the module hash, controllers, permissions and every page file match', async () => {
     const r = await check();
     assert.deepEqual(statuses(r), ALL);
-    assert.match(reason(r, 'canister permissions'), new RegExp(`Commit: ${testController} \\(the canister has controllers`));
+    assert.match(reason(r, 'canister permissions'), new RegExp(`Commit: ${testController} \\(all are listed controllers\\)`));
     // The same through verifyRelease, with the replica's root key given as a local-only key.
     const manifest = { bundle: 'local-validator', origin: 'http://localhost:8080', pages, canister };
     const report = await verifyRelease({ manifest, fingerprint: hash(canonical(manifest)), url: 'http://localhost:1',

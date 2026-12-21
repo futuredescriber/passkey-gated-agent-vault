@@ -292,8 +292,8 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     const token = await env.createMint({ decimals: 6 });
     const refund = await E.feeKey(0.05);
     const vault = await E.confirmedVault(pk, { tokens: [token], refundKey: refund });
-    await H.fundSleeve(vault, 0, token, 0n);
-    await env.mintTo(token, V.associatedTokenAddress(H.sleeveOf(vault, 0), token), 3_000_000n);
+    await H.fundSleeve(vault, 1, token, 0n);
+    await env.mintTo(token, V.associatedTokenAddress(H.sleeveOf(vault, 1), token), 3_000_000n);
     const p = await E.propose(vault, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
     await E.open(P.page, `${ORIGIN_A}/`);
     await shot(P.page, '10-approval-start');
@@ -345,7 +345,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     const other = await E.confirmedVault(pk, { tokens: [token] });
     await E.open(P.page, link(PORT_A, { do: 'approve', vault: other.vault, seq: 1 }));
     await shot(P.page, '13b-error-nothing-to-approve');
-    await H.fundSleeve(other, 0, token, 0n);
+    await H.fundSleeve(other, 1, token, 0n);
     const by = env.now() + 10;
     const late = await E.propose(other, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: by });
     while (env.now() <= by) await sleep(500);
@@ -443,7 +443,7 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
 
     const K = await phone();
     const third = await E.confirmedVault(pk, { tokens: [token] });
-    await H.fundSleeve(third, 0, token, 0n);
+    await H.fundSleeve(third, 1, token, 0n);
     const q = await E.propose(third, { inputMint: V.WSOL_MINT, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
     await E.open(K.page, link(PORT_A, { do: 'approve', vault: third.vault, seq: q.seq }));
     await E.openDetails(K.page);

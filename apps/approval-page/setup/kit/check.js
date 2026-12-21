@@ -59,6 +59,7 @@ export function vaultProblem(data, s) {
         sleeve.tokens.some((mint, j) => tokens[j] !== mint)) return problem;
     put(at + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(tokens.length), V.u8(s.sleeves[i].bump));
     put(at + SLEEVE.tokens, ...tokens.map(V.addressBytes));
+    if (i === 0) continue; // the treasury never trades, so its windows and positions stay zero
     keep(at + SLEEVE.window, at + SLEEVE.strict);
     keep(at + SLEEVE.positions, at + V.SIZES.sleeve);
   }

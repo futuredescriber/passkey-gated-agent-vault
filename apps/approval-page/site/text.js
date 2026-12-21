@@ -109,13 +109,13 @@ function openingSignature(v) {
   return v;
 }
 
-/** A sleeve number: 0 (the treasury) to 3. */
+/** A trading sleeve's number: 1 to 3 (the treasury has no token list to add to). */
 const SLEEVE = (v) => {
-  if (!/^[0-3]$/.test(v)) throw new LinkError('a sleeve is a number from 0 to 3');
+  if (!/^[1-3]$/.test(v)) throw new LinkError('a trading sleeve is a number from 1 to 3');
   return Number(v);
 };
 
-export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature, name: V.checkAgentName, sleeve: SLEEVE };
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature, name: V.checkAgentName, sleeve: SLEEVE, names: V.parseSleeveNames };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).
@@ -213,7 +213,14 @@ export function duration(secs) {
 
 // ---------------------------------------------------------------- names
 
-export const sleeveName = (i) => (i === 0 ? 'Treasury' : `Sleeve ${i}`);
+/**
+ * A sleeve in words: always the number, which is what the passkey signs, then
+ * the owner's own name for it when the link carries one (a label, never checked).
+ */
+export const sleeveParts = (i, names) => (names?.[i] ? [`${V.sleeveName(i)} (`, label(`"${names[i]}"`), ')'] : [V.sleeveName(i)]);
+
+/** Shown on the card whenever a link names sleeves. */
+export const NAMES_NOT_CHECKED = 'Names in quotes come from the link and are not checked. You sign the sleeve number.';
 
 /** "25.00 USDC" with USDC a label, for an amount whose decimals are known. */
 export function amountParts(units, decimals, mint) {
@@ -249,15 +256,16 @@ export const openedRecoveryPowers = (v) =>
 /** A token in the one sentence: its name from this page's list (a label), else its shortened address. */
 const tokenName = (mint) => (TOKENS[mint] ? [label(TOKENS[mint].symbol)] : [`token ${shortAddress(mint)}`]);
 
+/** A move between two sleeves of the vault, in one sentence. */
+export function moveLine(p, names) {
+  return ['Move ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), ' from ', ...sleeveParts(p.sleeve, names), ' to ', ...sleeveParts(p.toSleeve, names), '? It stays in this vault.'];
+}
+
 /**
  * A trade approval in one sentence: `<Buy|Sell> <token> with <amount>? You get at least <min>.`
  * The token is named once; the sleeve's reserve carries its unit. `p` is a decoded proposal.
  * Null when neither side is `reserveMint` (the page then shows the full sentence).
  */
-/** A move between two sleeves of the vault, in one sentence. */
-export function moveLine(p) {
-  return ['Move ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), ` from ${sleeveName(p.sleeve)} to ${sleeveName(p.toSleeve)}? It stays in this vault.`];
-}
 
 export function tradeLine(p, reserveMint) {
   if (p.inputMint === reserveMint) {

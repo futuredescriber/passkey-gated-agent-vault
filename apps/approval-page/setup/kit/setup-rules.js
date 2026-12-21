@@ -28,55 +28,65 @@ export const CEILINGS = Object.freeze({
   [V.USDC_MINT]: Object.freeze({ perTrade: LIMITS.MAX_PER_TRADE_USDC, day: LIMITS.MAX_DAY_USDC, name: 'USDC' }),
 });
 
-/** Defaults for devnet and local tests, all in one place. Amounts are in lamports, times in seconds. */
-export const DEFAULTS = Object.freeze({
-  perTradeCap: 10_000_000n, // 0.01 SOL
-  dayCap: 50_000_000n, // 0.05 SOL
-  agentFee: V.DEFAULT_AGENT_FEE,
-  settingsDelay: DAY, // required wire field
-  recoveryDelay: 3n * DAY,
-  executionWindow: 120n,
-  expandable: false,
-  tokens: Object.freeze([]), // fixed vaults need a starting mint to trade
-});
-
 /**
- * A trading sleeve with the default caps for its reserve, `sol` or `usdc`:
- * the token list starts empty and the passkey adds tokens to it by tap.
- * Four sleeves of either reserve stay within the shared 24-hour ceilings.
+ * The default caps of a trading sleeve, by its reserve. Three sleeves of
+ * either reserve stay within the shared 24-hour ceilings.
  */
 export const TRADING_RESERVES = Object.freeze({
   sol: Object.freeze({ reserveMint: V.WSOL_MINT, perTradeCap: 10_000_000n, dayCap: 50_000_000n }), // 0.01 and 0.05 SOL
   usdc: Object.freeze({ reserveMint: V.USDC_MINT, perTradeCap: 5_000_000n, dayCap: 25_000_000n }), // 5 and 25 USDC
 });
-export function tradingSleeve(reserve, { expandable = true, tokens = [] } = {}) {
-  const r = TRADING_RESERVES[reserve];
+
+/** Defaults for devnet and local tests, all in one place. Amounts are in lamports, times in seconds. */
+export const DEFAULTS = Object.freeze({
+  // The first trading sleeve, on wrapped SOL.
+  perTradeCap: TRADING_RESERVES.sol.perTradeCap,
+  dayCap: TRADING_RESERVES.sol.dayCap,
+  expandable: false,
+  tokens: Object.freeze([]), // a fixed sleeve needs a starting mint to trade
+  agentFee: V.DEFAULT_AGENT_FEE,
+  settingsDelay: DAY, // required wire field
+  recoveryDelay: 3n * DAY,
+  executionWindow: 120n,
+});
+
+/** A trading sleeve on `reserve` (`sol` or `usdc`) with that reserve's default caps. By default its list starts empty and the passkey adds tokens by tap. */
+function tradingSleeve({ reserve, perTradeCap, dayCap, expandable = true, tokens = [] }) {
+  const r = Object.hasOwn(TRADING_RESERVES, reserve) ? TRADING_RESERVES[reserve] : undefined;
   rule(r !== undefined, `a trading sleeve's reserve must be sol or usdc, not ${String(reserve).slice(0, 10)}`);
-  return { ...r, strict: true, expandable, tokens: [...tokens] };
+  return { reserveMint: r.reserveMint, perTradeCap: perTradeCap ?? r.perTradeCap, dayCap: dayCap ?? r.dayCap, strict: true, expandable, tokens: [...tokens] };
 }
 
-/** A sleeve's name, as the pages and the kit show it. */
-export const sleeveName = (i) => (i === 0 ? 'Treasury' : `Sleeve ${i}`);
+/**
+ * A setup's sleeves: the treasury, then the trading sleeves, each `sol`,
+ * `usdc` or `{ reserve, ... }` (tradingSleeve). `first` holds the first
+ * trading sleeve's own caps, mode and tokens.
+ */
+export function setupSleeves(sleeves = ['sol'], first = {}) {
+  rule(Array.isArray(sleeves) && sleeves.length <= V.MAX_SLEEVES - 1, `at most ${V.MAX_SLEEVES - 1} trading sleeves`);
+  return [V.instructions.TREASURY, ...sleeves.map((x, i) => tradingSleeve({ ...(i === 0 && first), ...(typeof x === 'string' ? { reserve: x } : x) }))];
+}
 
 /** USDC base units in words. */
 export const usdc = (n) => `${n / 1_000_000n}.${String(n % 1_000_000n).padStart(6, '0').replace(/0+$/, '').padEnd(2, '0')} USDC`;
 
-/**
- * One line for each trading sleeve after the treasury, and what a move is.
- * The caps and token list above are the treasury's when there are sleeves.
- */
-export function sleeveLines(s) {
-  if (s.config.sleeves.length === 1) return [];
+/** What each of a setup's sleeves is for, in one line each, and what a move is. `token(mint)` names a mint. */
+export function sleeveLines([, ...trading], token = (mint) => mint) {
   return [
-    'The caps and tokens above are the treasury\'s. The opening and every deposit land in the treasury, and every withdrawal leaves from it.',
-    ...s.config.sleeves.slice(1).map((x, i) => {
+    `${V.sleeveName(0)}: the opening and every deposit land here, and every withdrawal leaves from here. It never trades.`,
+    ...trading.map((x, i) => {
       const unit = CEILINGS[x.reserveMint].name;
       const amount = unit === 'SOL' ? sol : usdc;
-      return `${sleeveName(i + 1)}: trades against ${unit}, at most ${amount(x.perTradeCap)} a trade and ${amount(x.dayCap)} in 24 hours; token list ${x.expandable ? 'expandable by passkey' : 'fixed'}${x.tokens.length ? `, starting with ${x.tokens.join(', ')}` : ', starting empty'}.`;
+      const list = x.expandable ? 'can grow to eight, each added by your passkey' : 'is fixed for good';
+      return `${V.sleeveName(i + 1)}: trades against ${unit}, at most ${amount(x.perTradeCap)} a trade and ${amount(x.dayCap)} in 24 hours. Its token list ${list}. ${x.tokens.length ? `Tokens now: ${x.tokens.map(token).join(', ')}.` : 'No tokens yet.'}`;
     }),
-    'Money moves between the treasury and the sleeves only when your passkey approves each move. A move never leaves the vault.',
+    ...(trading.length ? ['Money moves between sleeves only when your passkey approves each move, of any amount. A move never leaves the vault.'] : []),
+    ...(trading.some((x) => x.expandable || x.tokens.length) ? [] : [NEVER_TRADES]),
   ];
 }
+
+/** For a setup in which no sleeve lists a token or can ever get one. */
+export const NEVER_TRADES = 'THIS VAULT CAN NEVER TRADE: no sleeve lists a token, and none can be added later. It can only hold SOL and pay it out.';
 
 export const WAIT = 'If you already sent, wait and do not send again. A transaction can take a while to finalize, so not seeing one proves nothing.';
 
@@ -131,7 +141,7 @@ export function readSetup({ programId, bytes }) {
   const dayTotals = new Map();
   for (const [i, sleeve] of config.sleeves.entries()) {
     const ceiling = CEILINGS[sleeve.reserveMint]; // decodeSetup refused any other reserve
-    const name = i === 0 ? 'the treasury' : `sleeve ${i}`;
+    const name = `sleeve ${i}`; // decodeSetup refused a treasury (sleeve 0) with caps or tokens
     rule(sleeve.perTradeCap <= sleeve.dayCap && sleeve.perTradeCap <= ceiling.perTrade, `${name}'s per-trade cap is too high`);
     dayTotals.set(sleeve.reserveMint, (dayTotals.get(sleeve.reserveMint) ?? 0n) + sleeve.dayCap);
     rule(dayTotals.get(sleeve.reserveMint) <= ceiling.day, `the 24-hour caps of the ${ceiling.name} sleeves are too high together`);

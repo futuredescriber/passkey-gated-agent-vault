@@ -3,7 +3,7 @@
 import * as V from './vault-client/index.js';
 import { verifyP256 } from './chain.js';
 import { MAINNET_BUILD, MAINNET_GENESIS, TESTNET_GENESIS } from './config.js';
-import { DEFAULTS, forbiddenCreators, readSetup, rule, signingAddress, sleeveLines, sol, tradingSleeve } from './kit/setup-rules.js';
+import { DEFAULTS, forbiddenCreators, readSetup, rule, setupSleeves, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
 import { recoverP256 } from './recover-key.js';
 import { LinkError, clean, duration, isCanonicalOrigin, utcTime } from './text.js';
 
@@ -163,9 +163,6 @@ export const agentRow = (name, key) => (name ? `Agent: ${name} (name from the li
 
 /** Human-readable review lines for a wallet-opening proof. */
 export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, networks = {}, tokens = {}, agentName = null }) {
-  const [sleeve] = s.config.sleeves;
-  const mintList = sleeve.tokens.map((mint) => (tokens[mint] ? `${tokens[mint].symbol} (${mint})` : mint)).join(', ')
-    || (sleeve.expandable ? 'none yet' : 'none (this vault can never trade)');
   return [
     `Funding wallet (sole payout wallet): ${wallet}`,
     // The passkey signs the settings and the funding wallet; the amount is what the wallet itself signs.
@@ -177,12 +174,8 @@ export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, ne
     agentRow(agentName, s.agent),
     `Refund key: ${s.refundKey}`,
     `Agent fee: ${sol(s.agentFee)}`,
-    `Per trade cap: ${sol(sleeve.perTradeCap)}`,
-    `Per 24 hours cap: ${sol(sleeve.dayCap)}`,
     `Execution window: ${duration(s.config.executionWindow)}`,
-    `Token list: ${sleeve.expandable ? 'expandable by passkey' : 'fixed permanently'}`,
-    `Starter mints: ${mintList}`,
-    ...sleeveLines(s),
+    ...sleeveLines(s.config.sleeves, (mint) => (tokens[mint] ? `${tokens[mint].symbol} (${mint})` : mint)),
   ];
 }
 
@@ -236,8 +229,8 @@ const MAX_STARTER_MINTS = 8;
 /**
  * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`, then an optional `&name`
  * (a label, never checked) and an optional `&sleeves` (the trading sleeves after
- * the treasury, each `sol` or `usdc`, comma-separated, at most three). It
- * carries public values only (no endpoint, no caps); the page shows them all
+ * the treasury, each `sol` or `usdc`, comma-separated, at most three; `sol`
+ * when absent). `mints` and `mode` are the first trading sleeve's. It carries public values only (no endpoint, no caps); the page shows them all
  * before anything is signed. Throws a LinkError, never echoing a value.
  */
 export function parseOpenLink(params, { programId }) {
@@ -286,15 +279,19 @@ export function parseOpenLink(params, { programId }) {
       throw new LinkError(`${e.message}. Refusing the link.`);
     }
   }
-  let sleeves = [];
+  let sleeves = ['sol'];
   if (seen.has('sleeves')) {
     sleeves = seen.get('sleeves').split(',');
     if (sleeves.length < 1 || sleeves.length > V.MAX_SLEEVES - 1 || !sleeves.every((r) => r === 'sol' || r === 'usdc')) {
       bad(`sleeves is not one to ${V.MAX_SLEEVES - 1} of sol or usdc`);
     }
   }
+  if (mints.includes(setupSleeves(sleeves)[1].reserveMint)) bad('mints list what the first trading sleeve trades against');
   return { agent, salt, amount, mints, mode, name, sleeves };
 }
+
+/** The sleeves a phone link asks for: the treasury, then its trading sleeves. */
+export const linkSleeves = (link) => setupSleeves(link.sleeves, { tokens: link.mints, expandable: link.mode === 'expandable' });
 
 /**
  * The setup for a phone opening: as the kit's `buildSetup` with the release
@@ -316,8 +313,7 @@ export function buildOpenSetup({ link, passkey, refundAddress, network }) {
     passkeys: [{ pubkey: passkey.pubkey, rpIdHash: passkey.rpIdHash, origin: passkey.origin }],
     destinations: [], // the opening wallet becomes the only destination
     singleDestinationOk: true,
-    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: DEFAULTS.perTradeCap, dayCap: DEFAULTS.dayCap, strict: true, expandable: link.mode === 'expandable', tokens: link.mints },
-      ...(link.sleeves ?? []).map((reserve) => tradingSleeve(reserve))],
+    sleeves: linkSleeves(link),
   });
   return V.instructions.encodeSetup({ config, agentFee: DEFAULTS.agentFee, salt: link.salt });
 }

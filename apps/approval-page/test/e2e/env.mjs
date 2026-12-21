@@ -356,11 +356,12 @@ export async function createLookupTable(addresses) {
 
 /**
  * A vault that is on, opened directly from its funding wallet via `wallet_open`
- * (tag 29 + ALT): active and confirmed in one transaction, with one strict
- * wrapped-SOL sleeve listing `tokens`, the program's default limits, and the
- * funding wallet (`ctx.creator`) as its sole destination.
+ * (tag 29 + ALT): active and confirmed in one transaction, with the treasury,
+ * one strict wrapped-SOL trading sleeve (1) listing `tokens`, the harness's
+ * limits, and the funding wallet (`ctx.creator`) as its sole destination. The
+ * payer then gives sleeve 1 `trading` lamports of wrapped SOL to trade with.
  */
-export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n, refundKey } = {}) {
+export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n, trading = 1_000_000_000n, refundKey } = {}) {
   const ctx = await H.newSetup(env, {
     tokens,
     passkey,
@@ -397,6 +398,7 @@ export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1
   ctx.openResult = await env.ok([proof.precompile, opening], [ctx.creator], { feePayer: ctx.creator, tables });
   ctx.openSignature = env.rpc('getSignaturesForAddress', [ctx.vault, { commitment: 'confirmed', limit: 1 }])[0]?.signature ?? null;
   assert.equal(env.vault(ctx.vault).creatorConfirmed, true);
+  if (trading > 0n) await H.fundSleeve(ctx, 1, V.WSOL_MINT, trading);
   return ctx;
 }
 

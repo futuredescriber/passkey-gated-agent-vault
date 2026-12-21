@@ -135,7 +135,7 @@ test('opens a vault in five steps', async () => {
   const { readSetup } = await import('../../setup/kit/setup-rules.js');
   const s = readSetup({ programId: PROGRAM_ID, bytes: setupBytes });
   assert.ok(env.account(s.vault), 'the vault exists');
-  assert.deepEqual(s.config.sleeves[0].tokens, [mint]);
+  assert.deepEqual(s.config.sleeves[1].tokens, [mint]);
   assert.equal(s.agent, link.agent);
   await waitFinalized(s.vault);
   let r;

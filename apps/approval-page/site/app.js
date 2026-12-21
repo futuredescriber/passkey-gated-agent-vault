@@ -11,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
-import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
+import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, partNodes, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -79,20 +79,23 @@ function priceParts(p) {
  * for a sell whose minimum is under half its recorded cost, a warning that
  * says where that cost came from.
  */
-function termsLines(s, p) {
+function termsLines(s, p, names) {
   const r = s.v.sleeves[p.sleeve]?.reserveMint;
-  if (p.kind === V.PROPOSAL_KIND.move) return moveTerms(s, p);
+  const unchecked = names ? [{ parts: [T.NAMES_NOT_CHECKED] }] : [];
+  if (p.kind === V.PROPOSAL_KIND.move) return [...moveTerms(s, p, names), ...unchecked];
   if (p.kind !== V.PROPOSAL_KIND.swap) return null;
   const lines = T.tradeTerms(p, r);
-  if (!lines || p.outputMint !== r) return lines;
+  if (!lines) return lines;
+  lines.splice(lines.length - 1, 0, { parts: ['Sleeve: ', ...T.sleeveParts(p.sleeve, names)] }, ...unchecked);
+  if (p.outputMint !== r) return lines;
   const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
   if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this vault far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
   return lines;
 }
 
 /** A move's terms on the card: the token's full address and both sleeves (signed values; sleeve reserves read from Solana). */
-function moveTerms(s, p) {
-  const name = (i) => [T.sleeveName(i), ...(s.v.sleeves[i] ? [' (reserve ', ...symbolParts(s.v.sleeves[i].reserveMint), ')'] : [' (no such sleeve: the program will refuse it)'])];
+function moveTerms(s, p, names) {
+  const name = (i) => [...T.sleeveParts(i, names), ...(s.v.sleeves[i] ? [' (reserve ', ...symbolParts(s.v.sleeves[i].reserveMint), ')'] : [' (no such sleeve: the program will refuse it)'])];
   return [
     { parts: ['Token: ', ...symbolParts(p.inputMint), ` ${p.inputMint}`] },
     { parts: ['From: ', ...name(p.sleeve)] },
@@ -138,8 +141,8 @@ const SCREENS = {
     };
     return runAction({ rpc, fee }, {
       verb: T.APPROVE_BUTTON,
-      line: (s, d) => (d.proposal.kind === V.PROPOSAL_KIND.move ? T.moveLine(d.proposal) : T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint)),
-      terms: (s, d) => termsLines(s, d.proposal),
+      line: (s, d) => (d.proposal.kind === V.PROPOSAL_KIND.move ? T.moveLine(d.proposal, link.names) : T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint)),
+      terms: (s, d) => termsLines(s, d.proposal, link.names),
       load,
       payload: (s) => s.v.proposal.signedBytes,
       describe: (s, payload) => C.describeApprove(payload, { now: s.now }),
@@ -238,25 +241,27 @@ const SCREENS = {
   },
 
   async addtoken({ link, rpc, fee }) {
+    const index = link.sleeve ?? 1;
     return runAction({ rpc, fee }, {
       verb: 'Add token with passkey',
       load: async () => {
         const s = await loadForAction(rpc, link.vault);
         refuseIfStopped(s.v, 'adding tokens');
-        const sleeve = s.v.sleeves[link.sleeve ?? 0];
-        if (!sleeve) throw new Stop(`This vault has no ${T.sleeveName(link.sleeve)}.`);
-        if (!sleeve.expandable) throw new Stop(`${T.sleeveName(link.sleeve ?? 0)} has a fixed token list.`);
+        const sleeve = s.v.sleeves[index];
+        if (!sleeve) throw new Stop(`This vault has no ${V.sleeveName(index)}.`);
+        if (!sleeve.expandable) throw new Stop(`${V.sleeveName(index)} has a fixed token list.`);
         if (sleeve.tokens.includes(link.mint) || sleeve.reserveMint === link.mint) throw new Stop('This token is already included.');
         if (sleeve.tokens.length >= 8) throw new Stop('All eight token slots are filled.');
         return s;
       },
-      payload: () => V.payloads.addToken({ mint: link.mint, sleeve: link.sleeve ?? 0 }),
+      payload: () => V.payloads.addToken({ mint: link.mint, sleeve: index }),
       describe: (s, payload) => C.describeAddToken(payload),
+      terms: () => (link.names ? [{ parts: ['Sleeve: ', ...T.sleeveParts(index, link.names)] }, { parts: [T.NAMES_NOT_CHECKED] }] : null),
       signed: (s) => signedFacts(s),
       facts: commonFacts,
       passkeys: vaultPasskeys,
-      build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, sleeve: link.sleeve ?? 0, approval }) }),
-      landed: (a) => a.v.sleeves[link.sleeve ?? 0].tokens.includes(link.mint),
+      build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, sleeve: index, approval }) }),
+      landed: (a) => a.v.sleeves[index].tokens.includes(link.mint),
       after: async () => 'the token is listed. Each trade still requires approval.',
       done: () => 'Token added. Each trade still needs your approval.',
     });
@@ -304,15 +309,17 @@ const SCREENS = {
       const left = sl.dayCap > used ? sl.dayCap - used : 0n;
       const r = sl.reserveMint;
       return el('section', { class: 'sleeve', 'data-sleeve': String(i) },
-        el('h3', {}, T.sleeveName(i)),
+        el('h3', {}, ...partNodes(T.sleeveParts(i, link.names))),
         el('ul', {},
           li(['Reserve: ', ...symbolParts(r), ` (${r})`]),
-          li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' per 24 hours']),
-          li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
-          li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(sl.dayCap, r)], { 'data-k': 'sell-window' }),
-          li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
-          li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
-          ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),
+          ...(i === 0 ? [li(['It never trades. Deposits land here, withdrawals leave from here, and approved moves fund the other sleeves.'])] : [
+            li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' per 24 hours']),
+            li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
+            li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(sl.dayCap, r)], { 'data-k': 'sell-window' }),
+            li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
+            li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
+            ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),
+          ]),
           ...holdings[i].map((h) => li(['Holds ', ...amountOf(h.amount, decimals[h.mint], h.mint), ` (${h.mint}) in account ${h.address}${h.frozen ? ' (FROZEN by its issuer)' : ''}`], { 'data-k': 'balance', 'data-mint': h.mint })),
           ...(holdings[i].length ? [] : [li(['Holds no token accounts.'])]),
         ));
@@ -381,14 +388,14 @@ function sweepBox(rpc, s, getFee, known, warn = true) {
           // Sent or not is read back from Solana: the account is gone or empty.
           const [left] = await N.getAccounts(rpc, [a.address]).catch(() => [undefined]);
           const sent = left === null || (left && left.data.length >= 72 && V.readU64(left.data, 64) === 0n);
-          out.append(li([`${T.sleeveName(i)}: `, ...symbolParts(a.mint), sent ? ' sent (confirmed).' : ' not sent: it still holds tokens (frozen by its issuer, or the endpoint failed). Try again later.'], { 'data-result': sent ? 'sent' : 'failed', 'data-account': a.address }));
+          out.append(li([`${V.sleeveName(i)}: `, ...symbolParts(a.mint), sent ? ' sent (confirmed).' : ' not sent: it still holds tokens (frozen by its issuer, or the endpoint failed). Try again later.'], { 'data-result': sent ? 'sent' : 'failed', 'data-account': a.address }));
         }
         const [sleeveAcc] = await N.getAccounts(rpc, [owner]);
         if (i === 0 || (sleeveAcc && sleeveAcc.lamports > 0n)) {
           await N.submit(rpc, fee, [I.sweepSol({ programId: PROGRAM_ID, vault: s.address, sleeveIndex: i, destination: dest })]).catch(() => null);
           const [after] = await N.getAccounts(rpc, [owner]).catch(() => [undefined]);
           const sent = after === null || (after && after.lamports === 0n) || (i === 0 && !(sleeveAcc && sleeveAcc.lamports > 0n));
-          out.append(li([`${T.sleeveName(i)}: loose SOL ${sent ? 'sent (confirmed).' : 'not sent yet. Try again later.'}`], { 'data-result': sent ? 'sent' : 'failed' }));
+          out.append(li([`${V.sleeveName(i)}: loose SOL ${sent ? 'sent (confirmed).' : 'not sent yet. Try again later.'}`], { 'data-result': sent ? 'sent' : 'failed' }));
         }
       }
     } catch (e) {
@@ -423,13 +430,14 @@ function showStart() {
     const adding = $('manual-do').value === 'addtoken';
     $('manual-mint').hidden = !adding;
     $('manual-mint').required = adding;
-    document.querySelector('label[for="manual-mint"]').hidden = !adding;
+    for (const id of ['manual-mint', 'manual-sleeve']) document.querySelector(`label[for="${id}"]`).hidden = !adding;
+    $('manual-sleeve').hidden = !adding;
   });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
     const typed = $('manual-rpc').value.trim();
     if (PAGE_RPC) setOwnRpc(typed && typed !== PAGE_RPC ? typed : null);
-    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim(), sleeve: $('manual-sleeve').value }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
 }

@@ -160,8 +160,8 @@ test('swap: the exact sentence, from the signed bytes only', () => {
 });
 
 test('swap: unlisted tokens by address; decimals that disagree with the list are used as signed, with a warning', () => {
-  const d = C.describeApprove(proposalBytes({ sleeve: 0, toSleeve: 0, inMint: OTHER, inDec: 3, amount: 1_000_500n, outMint: USDC, outDec: 6, minOut: 3_000_000n }), { now: T0 });
-  assert.match(T.text(d.sentence), /^Treasury: sell exactly 1,000.50 of an unlisted token for at least 3.00 USDC\./);
+  const d = C.describeApprove(proposalBytes({ sleeve: 1, toSleeve: 1, inMint: OTHER, inDec: 3, amount: 1_000_500n, outMint: USDC, outDec: 6, minOut: 3_000_000n }), { now: T0 });
+  assert.match(T.text(d.sentence), /^Sleeve 1: sell exactly 1,000.50 of an unlisted token for at least 3.00 USDC\./);
   const w = C.describeApprove(proposalBytes({ inDec: 9 }), { now: T0 });
   assert.match(T.text(w.sentence), /sell exactly 0\.025 USDC/);
   assert.equal(w.warnings.length, 1);
@@ -181,7 +181,23 @@ test('a move between sleeves: one plain sentence from the signed bytes; the reti
   assert.throws(() => C.describeApprove(proposalBytes().subarray(1), { now: T0 }));
 });
 
-test('add token: the signed payload names the sleeve; a sleeve in the link is 0 to 3', () => {
+test('sleeve names come from the link: labels beside the number, never in the signed sentence, and never able to pass for another sleeve', () => {
+  const link = (names) => parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', names }));
+  const { names } = link('0:Home base,2:Blue chip');
+  assert.deepEqual(names, { 0: 'Home base', 2: 'Blue chip' });
+  const d = C.describeApprove(proposalBytes({ kind: 3, sleeve: 0, toSleeve: 2, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 });
+  assert.doesNotMatch(T.text(d.sentence), /Home base|Blue chip/);
+  const line = T.moveLine(d.proposal, names);
+  assert.equal(T.text(line), 'Move 10.00 USDC from Treasury ("Home base") to Sleeve 2 ("Blue chip")? It stays in this vault.');
+  assert.deepEqual(labels(line), ['USDC', '"Home base"', '"Blue chip"'], 'marked as not signed');
+  assert.deepEqual(T.sleeveParts(1, names), ['Sleeve 1']);
+  for (const bad of ['1:Treasury', '1:Sleeve 2', '1:sleeve2', '1:M\u0435me', '1:<b>', '4:Meme', '1:Meme,1:Alt', '1:Meme,2:meme', 'Meme', '1:', '1:Meme,', '1:a  b', `1:${'a'.repeat(25)}`]) {
+    assert.throws(() => link(bad), T.LinkError, bad);
+  }
+  assert.throws(() => parse('', hash({ do: 'withdraw', rpc: RPC, vault: VAULT, mint: OTHER, amount: '1', to: VAULT, names: '1:Meme' })), T.LinkError, 'a withdrawal names no sleeve');
+});
+
+test('add token: the signed payload names the sleeve; a sleeve in the link is 1 to 3', () => {
   const d = C.describeAddToken(V.payloads.addToken({ mint: OTHER, sleeve: 1 }));
   assert.equal(T.text(d.sentence), `Permanently add mint ${OTHER} to the trade list of Sleeve 1.`);
   assert.equal(d.confirmWord, 'ADD');
@@ -189,7 +205,7 @@ test('add token: the signed payload names the sleeve; a sleeve in the link is 0 
   assert.throws(() => C.describeAddToken(V.addressBytes(OTHER)), /bad add-token payload/);
   assert.equal(parse('', hash({ do: 'addtoken', rpc: RPC, vault: VAULT, mint: OTHER, sleeve: '2' })).sleeve, 2);
   assert.equal(parse('', hash({ do: 'addtoken', rpc: RPC, vault: VAULT, mint: OTHER })).sleeve, undefined);
-  for (const sleeve of ['4', '-1', '01', 'x', '1.0']) {
+  for (const sleeve of ['0', '4', '-1', '01', 'x', '1.0']) {
     assert.throws(() => parse('', hash({ do: 'addtoken', rpc: RPC, vault: VAULT, mint: OTHER, sleeve })), T.LinkError, sleeve);
   }
   assert.throws(() => parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', sleeve: '1' })), T.LinkError, 'only addtoken takes a sleeve');
