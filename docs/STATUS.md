@@ -228,6 +228,26 @@ reach), the pages' Playwright and phone suites and the kit's and plugin's
 end-to-end runs (they need a browser; their tests were edited and only parsed),
 the mainnet-fork tests, `--from-source`.
 
+### Those checks on a Mac at `ee20572`, and a fix to route choice (2026-12-21)
+
+| Check | Result |
+|---|---|
+| `scripts/check-extracted.sh` (pinned container) | **Passed**: generated files match, 860 theorems on the three standard axioms, 29 claims |
+| `npm run test:e2e`, `npm run test:phone` in `apps/approval-page` | **76/76**; **1 pass, 1 skipped** (by design) |
+| Kit e2e, plugin e2e | **2/2**, **2/2** |
+| `npm run test:fork` in `programs/vault/test` | **2 of 4**: `multi-hop` and `refused-extension` passed. In `classic-buy-sell` the opening, the move and the buy worked and the sell's route was refused; in `token2022-buy-sell` the buy's was |
+
+The kit refused both routes, before anything was signed: they needed the agent
+to open an account for a token between the two traded. The vault program was
+not involved. The Hermes plugin uses the same check, before a proposal and
+again after the approval, so a real trade through it could have been refused
+too. The rule is unchanged. `findJupiterRoute` (`packages/kit/src/jupiter.js`)
+now asks again for a smaller route when that is the only thing wrong, and the
+plugin and the fork test use it. Kit **225/225**, plugin Node **90 pass, 1
+skipped**, plugin Python **41/41** (Linux, Node 22). **Not run since this fix:**
+the mainnet-fork tests, so whether Jupiter offers a usable smaller route has
+only been tested with made-up answers.
+
 ## Rust-to-Lean extraction redone for sleeves and moves (`feat/treasury-sleeves`)
 
 **Unaudited prototype.** Proofs at `cd0debd`; no Rust changed.

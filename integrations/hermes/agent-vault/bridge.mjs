@@ -24,7 +24,7 @@ import { closeTable, invitationSetup, prepareTable } from './verifier/packages/k
 import { setupBytesFromOpening } from './verifier/packages/kit/src/opening-rules.js';
 import { isSignature } from './verifier/packages/kit/src/receipts.js';
 import { canonical, hash, verifyRelease } from './verifier/packages/kit/src/release.js';
-import { fetchJupiterBuild, routeFromJupiterBuild } from './verifier/packages/kit/src/jupiter.js';
+import { findJupiterRoute } from './verifier/packages/kit/src/jupiter.js';
 import { checkUrl, createRpc, getAccounts, getRent, plain, requireTestNetwork } from './verifier/packages/kit/src/rpc.js';
 // The kit's mainnet opt-in (MAINNET, MAINNET_WARNING, mainnetAllowed), read by name so that a kit copy without it still loads.
 import * as NETWORKS from './verifier/packages/kit/src/rpc.js';
@@ -104,7 +104,7 @@ export function pinnedRelease(releaseDir) {
 }
 
 /** How a URL becomes an RPC. Unit tests replace it with a simulated network; nothing else does. */
-export const connect = { rpc: (url) => createRpc(url), prepareTable, fetch: (...a) => fetch(...a), quoteOffMainnet: false };
+export const connect = { rpc: (url) => createRpc(url), prepareTable, fetch: (...a) => fetch(...a), quoteOffMainnet: false, jupiterPauseMs: undefined };
 
 /** True when this run may work on mainnet and the pinned release is there: the mainnet guards apply. */
 function onMainnet(allowMainnet, manifest) {
@@ -643,8 +643,9 @@ export function priceFloor({ amount: inAmount, minOut, expectedOut, guaranteedOu
 /**
  * The mainnet price guard of `propose`: a fresh Jupiter build for the same
  * mints and amount (the route is never used), checked with the kit's
- * `routeFromJupiterBuild`, then `priceFloor` against its `outAmount` (the
- * expected output) and `otherAmountThreshold` (the least after slippage).
+ * `findJupiterRoute`, then `priceFloor` against the best `outAmount` Jupiter
+ * gave (the expected output) and the usable route's `otherAmountThreshold` (the
+ * least after slippage), so a smaller route never lowers the floor.
  * Fails closed: no quote, no proposal.
  */
 async function quoteGuard({ config, env }, { agent, s, rpc, terms }) {
@@ -659,23 +660,27 @@ async function quoteGuard({ config, env }, { agent, s, rpc, terms }) {
   const executorInputAccount = V.associatedTokenAddress(agent.address, terms.input_mint, input.program);
   const apiKey = jupiterKey(env);
   const want = { inputMint: terms.input_mint, outputMint: terms.output_mint, amount: terms.amount, destinationTokenAccount };
-  let expectedOut, guaranteedOut;
+  let expectedOut, routeOut, guaranteedOut;
   try {
-    const build = await fetchJupiterBuild({ fetch: connect.fetch, apiKey, ...want, taker: agent.address, slippageBps: DEFAULT_SLIPPAGE_BPS });
-    routeFromJupiterBuild(build, { ...want, minOut: 0n, executor: agent.address, executorInputAccount, vaultProgramId: s.programId });
+    const { build, bestOut } = await findJupiterRoute({
+      fetch: connect.fetch, pauseMs: connect.jupiterPauseMs, apiKey, ...want, minOut: 0n, executor: agent.address, executorInputAccount, vaultProgramId: s.programId, slippageBps: DEFAULT_SLIPPAGE_BPS,
+    });
     if (typeof build.outAmount !== 'string' || !/^[0-9]{1,20}$/.test(build.outAmount)) throw new Error('Jupiter gave no usable outAmount');
-    expectedOut = BigInt(build.outAmount);
+    [expectedOut, routeOut] = [bestOut, BigInt(build.outAmount)];
     guaranteedOut = BigInt(build.otherAmountThreshold);
   } catch (e) {
     const why = plain(e.message);
     fail(`No price quote could be had from Jupiter, so no proposal was made (on mainnet every proposal is checked against a fresh quote): ${apiKey ? why.replaceAll(apiKey, '[key]') : why}`);
+  }
+  if (guaranteedOut * 10_000n < expectedOut * floorBps && guaranteedOut * 10_000n >= routeOut * floorBps) {
+    fail(`Jupiter's best route pays ${expectedOut} but passes through a token the agent has no account for, and the best route that can be used guarantees only ${guaranteedOut}, under the price floor, so no proposal was made. Try a smaller amount, or later`);
   }
   return priceFloor({ amount: terms.amount, minOut: terms.minOut, expectedOut, guaranteedOut, floorBps, slippageBps: DEFAULT_SLIPPAGE_BPS, inputDecimals: input.decimals, outputDecimals: output.decimals });
 }
 
 /**
  * Asks Jupiter's hosted API for a route for exactly the approved terms, and
- * checks its answer with the kit's `routeFromJupiterBuild`. The API key (optional)
+ * checks its answer, with the kit's `findJupiterRoute`. The API key (optional)
  * comes only from the JUPITER_API_KEY environment variable.
  */
 async function jupiterRoute({ args, env }, { p, agent, programId, executorInputAccount, destinationTokenAccount }) {
@@ -687,8 +692,9 @@ async function jupiterRoute({ args, env }, { p, agent, programId, executorInputA
   const terms = { inputMint: p.inputMint, outputMint: p.outputMint, amount: p.amount, destinationTokenAccount };
   let route;
   try {
-    const build = await fetchJupiterBuild({ fetch: connect.fetch, apiKey, ...terms, taker: agent.address, slippageBps });
-    route = routeFromJupiterBuild(build, { ...terms, minOut: p.minOut, executor: agent.address, executorInputAccount, vaultProgramId: programId });
+    ({ route } = await findJupiterRoute({
+      fetch: connect.fetch, pauseMs: connect.jupiterPauseMs, apiKey, ...terms, minOut: p.minOut, executor: agent.address, executorInputAccount, vaultProgramId: programId, slippageBps,
+    }));
   } catch (e) {
     const why = plain(e.message);
     fail(`No Jupiter route was used, and nothing was sent: ${apiKey ? why.replaceAll(apiKey, '[key]') : why}`);

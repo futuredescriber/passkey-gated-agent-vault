@@ -20,6 +20,9 @@ const MAX_DATA_BYTES = 1232;
 const MAX_SETUP = 4;
 const MAX_TABLES = 16;
 const MAX_U64 = (1n << 64n) - 1n;
+// Asked in turn when a route needs an account for an in-between token: a route with room for fewer accounts tends to have fewer hops.
+const SMALLER_ROUTES = [30, 20];
+const IN_BETWEEN = 'IN_BETWEEN_ACCOUNT';
 const EXTRA = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
 // What the request itself sets. An extra parameter can never replace one of them.
 const FIXED = ['inputMint', 'outputMint', 'amount', 'taker', 'destinationTokenAccount', 'slippageBps', 'wrapAndUnwrapSol'];
@@ -119,14 +122,21 @@ const TOKEN_PROGRAMS = [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM];
  * for the output mint. Undefined for anything else.
  */
 function allowedCreate(ix, { executor, inputMint, outputMint, destination }) {
+  const made = plainCreate(ix, executor);
+  if (!made) return undefined;
+  const { account, owner, mint } = made;
+  if (owner === executor && (mint === inputMint || mint === outputMint)) return { account, mint };
+  if (account === destination && mint === outputMint) return { account, mint };
+  return undefined;
+}
+
+/** The account, owner and mint of an idempotent associated-token-account create paid by the executor; undefined for anything else. */
+function plainCreate(ix, executor) {
   const [payer, account, owner, mint, system, tokenProgram] = ix.accounts.map((a) => a.address);
   const shaped = ix.programId === V.ATA_PROGRAM && ix.accounts.length === 6 && ix.bytes.length === 1 && ix.bytes[0] === 1
     && payer === executor && system === V.SYSTEM_PROGRAM && TOKEN_PROGRAMS.includes(tokenProgram)
     && account === V.associatedTokenAddress(owner, mint, tokenProgram);
-  if (!shaped) return undefined;
-  if (owner === executor && (mint === inputMint || mint === outputMint)) return { account, mint };
-  if (account === destination && mint === outputMint) return { account, mint };
-  return undefined;
+  return shaped ? { account, owner, mint } : undefined;
 }
 
 /** True for an echoed fee field that is present and not zero. */
@@ -161,7 +171,8 @@ const feeCharged = (value) => {
  *   the executor's own associated token account for the input or output mint,
  *   or of the approved destination for the output mint, paid by the executor
  *   (at most 4, no account or owner-and-mint twice). Any other setup
- *   instruction, another mint included, refuses the whole build:
+ *   instruction, another mint included, refuses the whole build
+ *   (`findJupiterRoute` then asks for a smaller route):
  *   the swap was built to run after it, and nothing else of Jupiter's is given
  *   the executor's signature.
  * - Jupiter's compute-budget instructions are dropped. The limit is always
@@ -222,7 +233,12 @@ export function routeFromJupiterBuild(build, {
   const setup = setupList.map((j) => {
     const ix = instruction(j, 'setup instruction', rules);
     const made = allowedCreate(ix, { executor: want.executor, inputMint: want.inputMint, outputMint: want.outputMint, destination: want.destination });
-    if (!made) throw new Error('Jupiter\'s build needs a setup instruction other than creating the executor\'s own token account for the trade\'s mints, or the destination; it is not sent');
+    if (!made) {
+      const refusal = new Error('Jupiter\'s build needs a setup instruction other than creating the executor\'s own token account for the trade\'s mints, or the destination; it is not sent');
+      // Only the route is at fault here, not the answer: another route may do without (`findJupiterRoute`).
+      if (plainCreate(ix, want.executor)?.owner === want.executor) refusal.code = IN_BETWEEN;
+      throw refusal;
+    }
     for (const key of [made.account, `${made.mint}:${ix.accounts[2].address}`]) {
       if (created.has(key)) throw new Error('Jupiter\'s build creates the same token account twice; it is not sent');
       created.add(key);
@@ -242,4 +258,34 @@ export function routeFromJupiterBuild(build, {
     computeUnitLimit: JUPITER_COMPUTE_UNIT_LIMIT,
     notes,
   };
+}
+
+/**
+ * Asks Jupiter for a swap (`fetchJupiterBuild`) and checks its answer
+ * (`routeFromJupiterBuild`), with the options of both; `executor` is the taker.
+ * Returns `{ build, route, bestOut }`.
+ *
+ * Some routes pass through another token and need the executor to open an
+ * account for it, which the check refuses. For that refusal alone it asks again
+ * for a route of at most 30, then 20 accounts, waiting `pauseMs` in between
+ * (Jupiter allows about one keyless request every two seconds). Any other
+ * refusal is final. A smaller route can pay less, so `bestOut` is the highest
+ * `outAmount` of any answer, refused ones included: a caller that judges the
+ * price must judge it by that, not by the route it got.
+ */
+export async function findJupiterRoute({ params = {}, pauseMs = 2_200, ...options }) {
+  const asked = params.maxAccounts === undefined ? Infinity : Number(params.maxAccounts);
+  const sizes = SMALLER_ROUTES.filter((n) => n < asked);
+  let bestOut = 0n;
+  for (let i = 0; ; i++) {
+    const build = await fetchJupiterBuild({ ...options, taker: options.executor, params: i ? { ...params, maxAccounts: String(sizes[i - 1]) } : params });
+    if (typeof build.outAmount === 'string' && /^[0-9]{1,20}$/.test(build.outAmount) && BigInt(build.outAmount) > bestOut) bestOut = BigInt(build.outAmount);
+    try {
+      return { build, route: routeFromJupiterBuild(build, options), bestOut };
+    } catch (e) {
+      if (e.code !== IN_BETWEEN) throw e;
+      if (i === sizes.length) throw new Error(`every route Jupiter offered passes through a token the executor has no account for (asked ${i + 1} times)`);
+    }
+    await new Promise((resolve) => { setTimeout(resolve, pauseMs); });
+  }
 }
