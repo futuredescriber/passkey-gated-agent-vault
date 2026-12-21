@@ -70,7 +70,7 @@ names; details and untested items in [Status](docs/STATUS.md)):
 | Pages (`apps/approval-page`): copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed and 90 of 90 unit (at `c424386`); 75 of 75 E2E (at `1131206`); 1 offline phone test (at `a56b9a1`) | Virtual passkey + local validator across `#do=open`, setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
 | One-command reviewer check (`node scripts/reviewer-demo.mjs`) | 8 passed, 5 links not checked, in 2.8 min warm, at `b09a5a4`; `--check-build-inputs` passed (matches `870550c`) at `fd33c63` | Verified rebuild against the recorded hashes, open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal on the rebuilt binary, live Lean certificate, Rust-to-Lean proofs, manifest offline |
 | Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 20 jobs, 22 public theorems, at `f742bf5` | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
-| Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 26 certified claims, 851 theorems, at `cd0debd` | Passkey approval byte checks (precompile layout, clientDataJSON, base64url challenge, signed message header), plain-data rules and account-check decisions of all 17 instructions (up to four sleeves), whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour rolling window cap (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
+| Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 29 certified claims, 860 theorems, at `b843dc9` (run outside the container) | Passkey approval byte checks (precompile layout, clientDataJSON, base64url challenge, signed message header), plain-data rules and account-check decisions of all 17 instructions (up to four sleeves), whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour rolling window cap (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
 | Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, at `c424386` | Working-tree `scripts/leak-gate.sh` and `--history` across all published remote refs also passed with the private patterns loaded |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
@@ -115,12 +115,16 @@ are outside both. This prototype remains unaudited.
   permanently enrolls the funding wallet as the sole destination for all
   withdrawals and closing proceeds. There is no backup wallet.
 - **Later plain-SOL top-ups:** After opening, sending plain SOL to the vault's
-  deposit (`intake`) address lets anyone wrap it into sleeve 0 via `sweep_in`
+  deposit (`intake`) address lets anyone wrap it into the treasury via `sweep_in`
   (tag 23) or `agent-vault sweep-in`.
-- **Passkey-approved trading:** An agent can propose trades and execute
-  approved ones within fixed per-trade and rolling 24-hour caps, and cannot
-  approve trades or withdraw. Expandable vaults also allow passkey-approved
-  mint additions (`add_token`, tag 28).
+- **A treasury that never trades:** Sleeve 0 only receives, holds, moves and
+  pays out money; the program refuses any swap in it. Trading happens in up to
+  three other sleeves, each with its own token list and caps, funded by moves
+  that the passkey approves one by one ([design](docs/SLEEVES.md)).
+- **Passkey-approved trading:** An agent can propose trades in a trading
+  sleeve and execute approved ones within fixed per-trade and rolling 24-hour
+  caps, and cannot approve trades or withdraw. Expandable sleeves also allow
+  passkey-approved mint additions (`add_token`, tag 28).
 - **Immediate exit to source wallet:** The passkey (`exit`), the source
   wallet, or the per-vault refund key created by the kit (`close_to_source` /
   `agent-vault close`) can close the vault immediately and sweep all tokens

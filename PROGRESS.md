@@ -1,6 +1,6 @@
 # Progress: treasury and trading sleeves
 
-Branch `feat/treasury-sleeves` (local only, not pushed). Design:
+Branch `feat/treasury-sleeves`. Not published or merged. Design:
 [docs/SLEEVES.md](docs/SLEEVES.md).
 
 | Stage | State |
@@ -10,13 +10,14 @@ Branch `feat/treasury-sleeves` (local only, not pushed). Design:
 | 3. Hand-written Lean model (`formal/`) | Done |
 | 4. Extraction and its proofs (`formal-extracted/`) | Done (`cd0debd`) |
 | 5. Approval page and kit | Done |
-| 6. Suite side (`solana-trading-suite`, its own local branch) | Done, tested against fakes only |
+| 6. Suite side (`solana-trading-suite`, its own branch) | Done, tested against fakes only |
+| 7. The owner's three decisions: the treasury never trades, moves uncapped, default names | Done (`b184065`, `b843dc9`, `43a33cf`) |
 
 ## Baseline before any change (`main` at `e46517e`)
 
 - `formal`: `lake build` passes in about 20 s.
 
-## Decisions taken, for the owner to confirm
+## Decisions taken (5, 6 and 10 decided by the owner, the others to confirm)
 
 See "Choices taken" in [docs/SLEEVES.md](docs/SLEEVES.md). In short:
 
@@ -24,8 +25,10 @@ See "Choices taken" in [docs/SLEEVES.md](docs/SLEEVES.md). In short:
 2. Per-reserve hard ceilings unchanged and shared across all sleeves.
 3. The account always has room for four sleeves: 5,593 bytes.
 4. Anyone may carry out an approved move.
-5. The treasury trades like any sleeve if given caps and tokens.
-6. Moves retire source positions, arrive unpositioned, and are not capped.
+5. The treasury never trades: the program refuses it (was: it trades like any
+   sleeve if given caps and tokens).
+6. Moves retire source positions, arrive unpositioned, need only the passkey
+   and are not capped.
 7. `add_token` keeps kind 13; its payload gains the sleeve byte.
 8. The opening sends each sleeve's reserve as a one-byte code (found in stage
    2: four sleeves otherwise exceed 1,232 bytes).
@@ -137,8 +140,9 @@ Not proved, or proved with a caveat:
 Decision 9: trading sleeves made by the setup page or `--sleeves` open with
 an empty expandable list and default caps: 0.01/0.05 SOL for a SOL sleeve,
 5/25 USDC for a USDC sleeve (four sleeves stay within the shared ceilings).
-Decision 10: sleeves are shown as "Treasury" and "Sleeve N"; desk names
-(meme, alt, blue chip) live in the suite, not on chain.
+Decision 10: sleeves are shown as "Treasury" and "Sleeve N". An owner can give
+trading sleeves names of their own; those are labels in an approval link or in
+the suite's settings, never on chain (stage 7).
 
 ## Stage 4: what passed (`cd0debd`)
 
@@ -190,9 +194,10 @@ the treasury's own balance is not read in the status view.
 
 ## Claim statements changed since `main`
 
-Every other claim in `formal/Blueprint.lean` (49, was 43) and
-`formal-extracted/Proofs/Blueprint.lean` (26, was 23) has the same text as
-on `main`, though the model definitions they use (`Step`, `Config`,
+This section compares `main` with `1ef13db`; stage 7's changes are listed in
+its own section at the end. Every other claim in `formal/Blueprint.lean` (49,
+was 43) and `formal-extracted/Proofs/Blueprint.lean` (26, was 23) has the
+same text as on `main`, though the model definitions they use (`Step`, `Config`,
 `Deployment`, `holding`) now cover several sleeves. New claims: the six move
 claims in `formal/Vault/Moves.lean` and `program_move_authorized`,
 `program_move_effect`, `program_moves_once` in `formal-extracted`.
@@ -548,5 +553,386 @@ Results and commands are in `docs/STATUS.md` ("Second round at `38859b6`").
   build, `vault.so` 97,176 bytes; the demo's opening, closing, changed
   invitation and cited-theorem rows passed (the extraction row was run
   separately: `scripts/check-extracted.sh` exit 0, 26 claims, 851 theorems).
-- The Hermes plugin in this repository (`integrations/hermes`) still proposes
-  swaps in sleeve 0 only and has no move tool (the suite has its own).
+
+## Stage 7: the owner's decisions
+
+What the owner decided: the treasury never trades, blocked in the program and
+not only in the tools; moves between sleeves stay uncapped and each needs the
+passkey; sleeves come with default names that the owner can change.
+
+- **Program (`b184065`).** `check_swap` refuses a swap whose sleeve is 0
+  (`InvalidInstruction`). It is the only place a swap's sleeve is chosen, so
+  nothing in the treasury can be approved, begun or finished either. The
+  opening refuses a treasury with caps, tokens or an expandable list
+  (`is_treasury`, `BadConfig`). What only a trading treasury needed is gone:
+  `withdraw` no longer touches positions. `vault.so` 96,824 bytes (97,176
+  before); same account layout, same wire formats.
+- **Consequences.** Opening money lands in the treasury, so a first trade needs
+  one approved move first. A token bought in a trading sleeve leaves it only by
+  a sale or by closing the vault.
+- **Names (`43a33cf`).** A name is a label in an approval link
+  (`names=1:Meme`), never on chain. The approval page shows the default and the
+  number first and the name after it in quotes, says that names are not
+  checked, leaves names out of the sentence the passkey signs, and refuses a
+  name that starts with "Treasury" or "Sleeve", repeats another, or holds
+  anything but letters, digits, single spaces, `-` and `_`.
+- **Client, kit, plugin (`b184065`).** The kit's token and cap options
+  describe the first trading sleeve; a setup has one unless asked for more. The
+  Hermes plugin has a tool for proposing a move and trades in the sleeve asked
+  for, 1 by default.
+- **Proofs (`b843dc9`).** `formal` certifies 51 claims (49 before),
+  `formal-extracted` 29 (26 before) over 860 theorems (851 before). No claim
+  was removed. Every changed statement is below; none is weaker, and the five
+  that only changed their example did so because the old examples traded, or
+  listed tokens, in the treasury.
+
+Checks, and what was not run, are in `docs/STATUS.md` ("The treasury never
+trades").
+
+### Claim statements changed in stage 7 (`1ef13db` to `b843dc9`)
+
+#### `tokens_leave_only_approved` (`formal/Vault/Moves.lean`)
+
+Stronger. The swap case is now one event, an approved begin, and says that the
+swap is not in the treasury; a finish is no longer listed because it never
+lowers a sleeve's balance.
+
+Old:
+```lean
+def tokens_leave_only_approved : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address} {i : Nat},
+    Reach env hist s → Step env s e z →
+    z.tokens m (holding env.deployment i m) < s.tokens m (holding env.deployment i m) →
+      (∃ p, e = .executeMove p ∧ ApprovedBy env s.cfg p hist ∧ p.input = m ∧
+        p.toSleeve < s.cfg.count ∧
+        z.tokens m (holding env.deployment p.toSleeve m) =
+          s.tokens m (holding env.deployment p.toSleeve m) + p.amount) ∨
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧ p.sleeve ≠ 0 ∧
+        ApprovedBy env s.cfg p hist) ∨
+      (∃ w to t, e = .withdraw w to t ∧ e.passkeySigned = true ∧
+        treasury env.deployment m = holding env.deployment i m ∧
+        to.owner = s.creator ∧ ConfirmedBy env s.cfg s.creator hist) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        ∀ b ∈ beneficiaries env.deployment e, b = s.creator)
+```
+
+New:
+```lean
+def tokens_leave_only_approved : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address} {i : Nat},
+    Reach env hist s → Step env s e z →
+    z.tokens m (holding env.deployment i m) < s.tokens m (holding env.deployment i m) →
+      (∃ p, e = .executeMove p ∧ ApprovedBy env s.cfg p hist ∧ p.input = m ∧
+        p.toSleeve < s.cfg.count ∧
+        z.tokens m (holding env.deployment p.toSleeve m) =
+          s.tokens m (holding env.deployment p.toSleeve m) + p.amount) ∨
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧ p.sleeve ≠ 0 ∧
+        ApprovedBy env s.cfg p hist) ∨
+      (∃ w to t, e = .withdraw w to t ∧ e.passkeySigned = true ∧
+        treasury env.deployment m = holding env.deployment i m ∧
+        to.owner = s.creator ∧ ConfirmedBy env s.cfg s.creator hist) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        ∀ b ∈ beneficiaries env.deployment e, b = s.creator)
+```
+
+#### `positive_reachability` (`formal/Blueprint.lean`)
+
+A concrete trace. The old one traded in the treasury, which can no longer
+happen; the new one moves money to sleeve 1, trades there and withdraws
+wrapped SOL from the treasury.
+
+Old:
+```lean
+  positive_reachability :
+    ∃ z,
+      Vault.Reach Vault.Example.env Vault.Example.events.reverse z ∧
+        List.flatMap Vault.Event.tags Vault.Example.events = [29, 1, 3, 30, 1, 3, 4, 5, 7, 26] ∧
+          z.confirmed = true ∧
+            z.exitTo = some 11 ∧
+            z.counter = 4 ∧
+            z.seq = 2 ∧
+            z.tokens 8 5 = 51199980 ∧ z.tokens 8 201 = 999000 ∧
+            z.tokens 12 322 = 65 ∧ z.tokens 8 15 = 20 ∧ z.lamports 11 = 0 ∧ z.lamports 5 = 51999980
+```
+
+New:
+```lean
+  positive_reachability :
+    ∃ z,
+      Vault.Reach Vault.Example.env Vault.Example.events.reverse z ∧
+        List.flatMap Vault.Event.tags Vault.Example.events = [29, 1, 3, 30, 1, 3, 4, 5, 7, 26] ∧
+          z.confirmed = true ∧
+            z.exitTo = some 11 ∧
+            z.counter = 4 ∧
+            z.seq = 2 ∧
+            z.tokens 8 5 = 51199980 ∧ z.tokens 8 201 = 999000 ∧
+            z.tokens 12 322 = 65 ∧ z.tokens 8 15 = 20 ∧ z.lamports 11 = 0 ∧ z.lamports 5 = 51999980
+```
+
+#### `overdraw_rejected` (`formal/Blueprint.lean`)
+
+The same rule on the new trace: the bound is the treasury's balance just
+before the withdrawal, now wrapped SOL.
+
+Old:
+```lean
+  overdraw_rejected :
+    ∀ (amount : Nat),
+      51200000 < amount →
+        ∀ (sig : Vault.Signatures) (to : Vault.Payee) (t : Vault.Ticket) (z : Vault.State),
+          ¬Vault.Step
+            { Vault.Example.env with signed := sig }
+            Vault.Example.settled
+            (Vault.Event.withdraw
+            { Vault.Example.request with amount }
+            to t)
+            z
+  -- What the agent key can do alone, and two traces that mark the model's limits.
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/AgentBounds.lean.
+  passkey_events_signed : Vault.Claim.passkey_events_signed
+  passkey_events_need_signature : Vault.Claim.passkey_events_need_signature
+  unsigned_step_keeps_routing : Vault.Claim.unsigned_step_keeps_routing
+  agent_key_distinct : Vault.Claim.agent_key_distinct
+  begun_proposals_unique : Vault.Claim.begun_proposals_unique
+  begins_bounded_by_approvals : Vault.Claim.begins_bounded_by_approvals
+  begin_within_window : Vault.Claim.begin_within_window
+  swap_round_trip : Vault.Claim.swap_round_trip
+  treasury_debit_classified : Vault.Claim.treasury_debit_classified
+  custody_lamport_debit_classified : Vault.Claim.custody_lamport_debit_classified
+  agent_only_segment : Vault.Claim.agent_only_segment
+  deposit_source_unchecked : Vault.Claim.deposit_source_unchecked
+  swap_output_from_custody : Vault.Claim.swap_output_from_custody
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/Lockdown.lean.
+  lock_effective : Vault.Claim.lock_effective
+  lock_permanent : Vault.Claim.lock_permanent
+  lock_keeps_exits_open : Vault.Claim.lock_keeps_exits_open
+  exit_effective : Vault.Claim.exit_effective
+  exit_pays_target : Vault.Claim.exit_pays_target
+  close_always_available : Vault.Claim.close_always_available
+  close_waits_for_open_swap : Vault.Claim.close_waits_for_open_swap
+  exit_sweeps_unsigned : Vault.Claim.exit_sweeps_unsigned
+  -- Moves between sleeves. Each proposition is the `Vault.Claim` definition of the
+  -- same name in Vault/Moves.lean.
+  move_authorized : Vault.Claim.move_authorized
+  moves_once : Vault.Claim.moves_once
+  move_effect : Vault.Claim.move_effect
+  tokens_leave_only_approved : Vault.Claim.tokens_leave_only_approved
+  treasury_never_trades : Vault.Claim.treasury_never_trades
+  treasury_spent_by_owner : Vault.Claim.treasury_spent_by_owner
+  agent_cannot_move : Vault.Claim.agent_cannot_move
+  move_reachable : Vault.Claim.move_reachable
+```
+
+New:
+```lean
+  overdraw_rejected :
+    ∀ (amount : Nat),
+      51200000 < amount →
+        ∀ (sig : Vault.Signatures) (to : Vault.Payee) (t : Vault.Ticket) (z : Vault.State),
+          ¬Vault.Step
+            { Vault.Example.env with signed := sig }
+            Vault.Example.settled
+            (Vault.Event.withdraw
+            { Vault.Example.request with amount }
+            to t)
+            z
+  -- What the agent key can do alone, and two traces that mark the model's limits.
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/AgentBounds.lean.
+  passkey_events_signed : Vault.Claim.passkey_events_signed
+  passkey_events_need_signature : Vault.Claim.passkey_events_need_signature
+  unsigned_step_keeps_routing : Vault.Claim.unsigned_step_keeps_routing
+  agent_key_distinct : Vault.Claim.agent_key_distinct
+  begun_proposals_unique : Vault.Claim.begun_proposals_unique
+  begins_bounded_by_approvals : Vault.Claim.begins_bounded_by_approvals
+  begin_within_window : Vault.Claim.begin_within_window
+  swap_round_trip : Vault.Claim.swap_round_trip
+  treasury_debit_classified : Vault.Claim.treasury_debit_classified
+  custody_lamport_debit_classified : Vault.Claim.custody_lamport_debit_classified
+  agent_only_segment : Vault.Claim.agent_only_segment
+  deposit_source_unchecked : Vault.Claim.deposit_source_unchecked
+  swap_output_from_custody : Vault.Claim.swap_output_from_custody
+  -- Each proposition is the `Vault.Claim` definition of the same name in Vault/Lockdown.lean.
+  lock_effective : Vault.Claim.lock_effective
+  lock_permanent : Vault.Claim.lock_permanent
+  lock_keeps_exits_open : Vault.Claim.lock_keeps_exits_open
+  exit_effective : Vault.Claim.exit_effective
+  exit_pays_target : Vault.Claim.exit_pays_target
+  close_always_available : Vault.Claim.close_always_available
+  close_waits_for_open_swap : Vault.Claim.close_waits_for_open_swap
+  exit_sweeps_unsigned : Vault.Claim.exit_sweeps_unsigned
+  -- Moves between sleeves. Each proposition is the `Vault.Claim` definition of the
+  -- same name in Vault/Moves.lean.
+  move_authorized : Vault.Claim.move_authorized
+  moves_once : Vault.Claim.moves_once
+  move_effect : Vault.Claim.move_effect
+  tokens_leave_only_approved : Vault.Claim.tokens_leave_only_approved
+  treasury_never_trades : Vault.Claim.treasury_never_trades
+  treasury_spent_by_owner : Vault.Claim.treasury_spent_by_owner
+  agent_cannot_move : Vault.Claim.agent_cannot_move
+  move_reachable : Vault.Claim.move_reachable
+```
+
+#### `wallet_enrollment_reachable` (`formal/Blueprint.lean`)
+
+The token is added to sleeve 1, since the treasury has no list; it also says
+that the treasury's list stays empty.
+
+Old:
+```lean
+  wallet_enrollment_reachable :
+    ∃ (world : Vault.Env) (o : Vault.Opening) (z : Vault.State),
+      Vault.Reach world [.close o.signer, .enroll 1 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
+      z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed 0 = [] ∧ z.listed 1 = [12,13] ∧ z.counter = 2
+```
+
+New:
+```lean
+  wallet_enrollment_reachable :
+    ∃ (world : Vault.Env) (o : Vault.Opening) (z : Vault.State),
+      Vault.Reach world [.close o.signer, .enroll 1 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
+      z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed 0 = [] ∧ z.listed 1 = [12,13] ∧ z.counter = 2
+```
+
+#### `swap_output_from_custody` (`formal/Vault/AgentBounds.lean`)
+
+A model limit shown by a trace. The same trace in sleeve 1.
+
+Old:
+```lean
+def swap_output_from_custody : Prop :=
+  ∃ z, Reach SelfFunded.world
+      [.finishSwap SelfFunded.sale ⟨2, 322, 201⟩ 101 1000,
+       .beginSwap 9 SelfFunded.sale ⟨2, 322, 201⟩ (some (5, ⟨2, 322, 201⟩)) ⟨16, 9, {}⟩,
+       .approve SelfFunded.sale Example.t1, .record 9 SelfFunded.sale,
+       .deposit 99 101 1000 8 1000, .deposit 99 322 0 12 50,
+       .walletOpen Example.opening Example.t0] z ∧
+    Example.deployment.sleeveAt 1 = 101 ∧ Example.deployment.wrappedAt 1 = 201 ∧
+    z.tokens 12 322 = 0 ∧ z.tokens 12 16 = 50 ∧
+    z.lamports 101 = 0 ∧ z.lamports 201 = 1000 ∧ z.tokens 8 201 = 1000
+```
+
+New:
+```lean
+def swap_output_from_custody : Prop :=
+  ∃ z, Reach SelfFunded.world
+      [.finishSwap SelfFunded.sale ⟨2, 322, 201⟩ 101 1000,
+       .beginSwap 9 SelfFunded.sale ⟨2, 322, 201⟩ (some (5, ⟨2, 322, 201⟩)) ⟨16, 9, {}⟩,
+       .approve SelfFunded.sale Example.t1, .record 9 SelfFunded.sale,
+       .deposit 99 101 1000 8 1000, .deposit 99 322 0 12 50,
+       .walletOpen Example.opening Example.t0] z ∧
+    Example.deployment.sleeveAt 1 = 101 ∧ Example.deployment.wrappedAt 1 = 201 ∧
+    z.tokens 12 322 = 0 ∧ z.tokens 12 16 = 50 ∧
+    z.lamports 101 = 0 ∧ z.lamports 201 = 1000 ∧ z.tokens 8 201 = 1000
+```
+
+#### `move_reachable` (`formal/Vault/Moves.lean`)
+
+The same trace and numbers, read from the shared example instead of a
+separate two-sleeve one.
+
+Old:
+```lean
+def move_reachable : Prop :=
+  ∃ z, Reach Example.env
+      [.executeMove Example.move, .approve Example.move Example.t1,
+       .record 9 Example.move, .walletOpen Example.opening Example.t0] z ∧
+    Example.deployment.wrappedAt 0 = 5 ∧ Example.deployment.wrappedAt 1 = 201 ∧
+    z.tokens 8 5 = 51200000 ∧ z.tokens 8 201 = 1000000 ∧
+    z.lamports 5 = 52000000 ∧ z.lamports 201 = 1000000 ∧ z.slot = .empty
+```
+
+New:
+```lean
+def move_reachable : Prop :=
+  ∃ z, Reach Example.env
+      [.executeMove Example.move, .approve Example.move Example.t1,
+       .record 9 Example.move, .walletOpen Example.opening Example.t0] z ∧
+    Example.deployment.wrappedAt 0 = 5 ∧ Example.deployment.wrappedAt 1 = 201 ∧
+    z.tokens 8 5 = 51200000 ∧ z.tokens 8 201 = 1000000 ∧
+    z.lamports 5 = 52000000 ∧ z.lamports 201 = 1000000 ∧ z.slot = .empty
+```
+
+### New claims in stage 7
+
+#### `treasury_never_trades` (`formal/Vault/Moves.lean`)
+
+```lean
+def treasury_never_trades : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s →
+    s.listed 0 = [] ∧
+    (∀ m t, Event.enroll 0 m t ∉ hist) ∧
+    (∀ p, (s.slot = .pending p ∨ ∃ tm, s.slot = .approved p tm) → p.isMove = false → p.sleeve ≠ 0) ∧
+    (∀ signer p, Event.record signer p ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+    (∀ p t, Event.approve p t ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+    (∀ signer p a following to, Event.beginSwap signer p a following to ∈ hist → p.sleeve ≠ 0) ∧
+    (∀ p a route n, Event.finishSwap p a route n ∈ hist → p.sleeve ≠ 0)
+```
+
+#### `treasury_spent_by_owner` (`formal/Vault/Moves.lean`)
+
+```lean
+def treasury_spent_by_owner : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address},
+    Reach env hist s → Step env s e z →
+    (∀ j, j ≠ 0 → holding env.deployment j m ≠ treasury env.deployment m) →
+    z.tokens m (treasury env.deployment m) < s.tokens m (treasury env.deployment m) →
+      (∃ w to t, e = .withdraw w to t ∧ e.passkeySigned = true ∧ w.mint = m ∧ to.owner = s.creator ∧
+        z.tokens m (treasury env.deployment m) = s.tokens m (treasury env.deployment m) - w.amount) ∨
+      (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧ p.toSleeve < s.cfg.count ∧
+        ApprovedBy env s.cfg p hist ∧
+        z.tokens m (treasury env.deployment m) = s.tokens m (treasury env.deployment m) - p.amount) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        ∀ b ∈ beneficiaries env.deployment e, b = s.creator)
+```
+
+#### `record_refuses_treasury_swap` (`formal-extracted/Proofs/Blueprint.lean`)
+
+```lean
+  record_refuses_treasury_swap :
+    ∀ (v : state.Vault) (now : I64) (t : proposal.Terms),
+      t.sleeve = 0#u8 → t.kind ≠ 3#u8 →
+        proposal.record v now t = ok (.Err .InvalidInstruction, v)
+```
+
+#### `program_treasury_never_trades` (`formal-extracted/Proofs/Blueprint.lean`)
+
+```lean
+  program_treasury_never_trades :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          listedOf v 0 = [] ∧
+            (v.proposal.state = 1#u8 ∨ v.proposal.state = 2#u8 → v.proposal.kind ≠ 3#u8 →
+              v.proposal.sleeve ≠ 0#u8) ∧
+            (∀ m t, Vault.Event.enroll 0 m t ∉ hist) ∧
+            (∀ signer p, Vault.Event.record signer p ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+            (∀ p t, Vault.Event.approve p t ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+            (∀ signer p a following payee,
+              Vault.Event.beginSwap signer p a following payee ∈ hist → p.sleeve ≠ 0) ∧
+            (∀ p a route n, Vault.Event.finishSwap p a route n ∈ hist → p.sleeve ≠ 0)
+```
+
+#### `program_treasury_spent_by_owner` (`formal-extracted/Proofs/Blueprint.lean`)
+
+```lean
+  program_treasury_spent_by_owner :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {e : Vault.Event} {m : Spec.Address},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s e v' W W1 →
+            let treasury := Vault.treasury env.deployment m
+            let z := Vault.after env.deployment now s e
+            (∀ j, j ≠ 0 → Vault.holding env.deployment j m ≠ treasury) →
+              z.tokens m treasury < s.tokens m treasury →
+                (∃ w payee t, e = .withdraw w payee t ∧ e.passkeySigned = true ∧ w.mint = m ∧
+                  payee.owner = addr v.creator_wallet ∧
+                  z.tokens m treasury = s.tokens m treasury - w.amount) ∨
+                (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧
+                  p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                  z.tokens m treasury = s.tokens m treasury - p.amount) ∨
+                (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+                  ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet)
+```

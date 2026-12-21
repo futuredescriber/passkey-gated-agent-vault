@@ -21,8 +21,8 @@ checks that approval itself.**
 
 A vault does not exist on-chain until the owner opens and funds it directly
 (`wallet_open`, tag 29) in one transaction signed by both the funding wallet
-and the owner's passkey. Each vault has one passkey, one trading sleeve and
-one payout wallet. Opening fixes the spending caps and token-list mode. Only
+and the owner's passkey. Each vault has one passkey, one payout wallet, a
+treasury and up to three trading sleeves. Opening fixes the spending caps and token-list mode. Only
 an expandable vault permits later passkey-approved mint additions.
 **The funding wallet that signs `wallet_open` is the only wallet that
 withdrawals and closing can pay.** Opening pays only Solana account rent
@@ -196,15 +196,22 @@ reads; carrying the trade out is still the agent's own step 3.
 
 Each vault has one to four sleeves, fixed at opening
 ([sleeves design](SLEEVES.md)). Sleeve 0 is the treasury: its reserve is
-wrapped SOL, and the opening, later deposits and withdrawals all use it. The
-other sleeves are trading sleeves whose reserve is wrapped SOL or USDC. Each
+wrapped SOL, and the opening, later deposits and withdrawals all use it. It
+never trades: the program refuses a swap proposal that names it, and refuses
+to open a vault whose treasury has caps or a token list. The other sleeves are
+trading sleeves whose reserve is wrapped SOL or USDC. Each trading
 sleeve has its own caps and a list of up to 8 tokens it can trade; the hard
 ceilings per reserve asset are shared by all sleeves with that reserve. Money
 moves between sleeves of one vault only by a move (`record_proposal` kind 3):
 the agent records it, the passkey approves its exact terms (from, to, mint,
 amount), and anyone may carry it out once with `execute_move` (tag 30) inside
-the execution window. Only wrapped SOL and USDC can be moved. At creation the
-owner chooses a permanent list mode for each sleeve.
+the execution window. Only wrapped SOL and USDC can be moved. A move needs only
+that approval: it has no size cap, counts against no trading cap, and stays
+inside the vault. The first trade therefore needs one approved move out of the
+treasury first. Sleeves are numbers on chain; pages show "Treasury" and
+"Sleeve 1" to "Sleeve 3", with an owner's own name beside the number only as an
+unchecked label. At creation the owner chooses a permanent list mode for each
+trading sleeve.
 `fixed` is the default. `expandable` lets the owner approve one additional mint
 at a time for that sleeve with the passkey (`add_token`, tag 28, kind 13,
 which signs the sleeve number). Enrollment checks
@@ -327,8 +334,8 @@ code: deploy each incompatible version under a new program ID.
   the source wallet itself to sign `close_to_source` and sweep funds back if
   both the passkey and refund key are lost.
 - **Sweeping `intake` SOL and stray tokens from the pages.** Vault accounts are
-  never closed and their rent (0.012192 SOL at mainnet's 2026-12-01 rate;
-  0.00618 SOL on devnet) is never returned, even by `agent-vault close`.
+  never closed and their rent (0.029063 SOL at mainnet's 2026-12-01 rate;
+  0.014732 SOL on devnet) is never returned, even by `agent-vault close`.
   However, after an exit and `Send everything` on the approval page, any plain
   SOL still sitting at the deposit (`intake`) address or stray tokens on
   `intake`/`vault` remain unswept; today only the kit's `agent-vault close` and
@@ -376,7 +383,7 @@ code: deploy each incompatible version under a new program ID.
   covering direct wallet opening, mint enrollment, payout beneficiaries, and
   debit bounds. The plain-data rules of all 17 instructions, the account-check
   decisions, and the passkey approval byte checks are extracted from the Rust
-  and proven against that model (26 certified claims, 851 theorems); the
+  and proven against that model (29 certified claims, 860 theorems); the
   wrappers' account handling, CPIs, syscalls (including SHA-256 and the
   secp256r1 precompile), and the cast from account bytes are assumed, and
   compiler/binary verification and an independent human audit remain open.

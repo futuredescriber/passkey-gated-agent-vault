@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-20. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-21. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -18,12 +18,12 @@ keys.
 
 | Part | State |
 |---|---|
-| Vault program (`programs/vault`) | Built locally (zero-config binary, 17 instructions: `execute_move` (tag 30) added with the treasury and trading sleeves, [SLEEVES.md](SLEEVES.md); line counts below are of 3,320 Rust LOC at `870550c`: 1,461 in `src/` and 1,859 in `core/` for account layout, account checks, plain-data rules, and passkey byte checks, counted as the non-blank lines not starting with `//` in `.rs` files of `src/` and `core/src/`, without `#[cfg(test)] mod tests` blocks; `vault.so` = 97,176 bytes; 5,593-byte account with room for four sleeves; `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
+| Vault program (`programs/vault`) | Built locally (zero-config binary, 17 instructions: `execute_move` (tag 30) added with the treasury and trading sleeves, [SLEEVES.md](SLEEVES.md); 3,513 Rust LOC at `b184065`: 1,578 in `src/` and 1,935 in `core/` for account layout, account checks, plain-data rules, and passkey byte checks, counted as the non-blank lines not starting with `//` in `.rs` files of `src/` and `core/src/`, without `#[cfg(test)] mod tests` blocks; `vault.so` = 96,824 bytes; 5,593-byte account with room for four sleeves, of which sleeve 0, the treasury, never trades; `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `sign-opening` (desktop Wallet Standard handoff), `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo`, plus browser-safe v1 opening rules (`v1.js`, `opening-rules.js`). One dependency, `@noble/curves`, for IC certificate signatures |
-| Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). On `feat/treasury-sleeves`: a move between sleeves on `approve`, `addtoken` by sleeve, and an open link with optional trading sleeves (unit tests 122/122, `page.mjs check` passed; Playwright, phone and canister suites not run for it). Deployed and locked on a local PocketIC replica in tests; not hosted |
-| Hermes plugin (`integrations/hermes/agent-vault`) | Built and tested locally: 9 tools (`agent_vault_info`, `agent_vault_invite`, `agent_vault_find_vault`, `agent_vault_prepare_invitation`, `agent_vault_status`, `agent_vault_close_table`, `agent_vault_propose_trade`, `agent_vault_trade_status`, `agent_vault_execute_trade`), generated agent key, background approval watcher (`watch.mjs`), and exact verifier copy of kit/client. Not in the Hermes catalog, no release pinned, and no trade router |
-| Lean 4 formal model & extraction (`formal/`, `formal-extracted/`) | Built and checked locally and in CI on Lean 4.36.0: `formal/Blueprint.lean` certifies 49 theorems on the `feat/treasury-sleeves` branch, covering several sleeves and moves (43 on `main`). The Charon/Aeneas extraction of `programs/vault/core` (all 17 instructions' plain-data rules, account checks, and passkey approval byte checks), redone for up to four sleeves and `execute_move` on `feat/treasury-sleeves` at `cd0debd`: 26 claims in `Proofs.Blueprint.certified` (23 on `main`) and 851 theorems (796 on `main`) on the three standard axioms |
+| Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). On `feat/treasury-sleeves`: a move between sleeves on `approve`, the owner's own sleeve names as unchecked labels, `addtoken` by sleeve, and an open link with optional trading sleeves (unit tests 123/123, `page.mjs check` and the canister suite 9/9 passed; the Playwright and phone suites were last run at `38859b6`, before the treasury stopped trading, and their edited tests have not run). Deployed and locked on a local PocketIC replica in tests; not hosted |
+| Hermes plugin (`integrations/hermes/agent-vault`) | Built and tested locally: 10 tools (`agent_vault_propose_move`, `agent_vault_info`, `agent_vault_invite`, `agent_vault_find_vault`, `agent_vault_prepare_invitation`, `agent_vault_status`, `agent_vault_close_table`, `agent_vault_propose_trade`, `agent_vault_trade_status`, `agent_vault_execute_trade`), generated agent key, background approval watcher (`watch.mjs`), and exact verifier copy of kit/client. Not in the Hermes catalog, no release pinned, and no trade router |
+| Lean 4 formal model & extraction (`formal/`, `formal-extracted/`) | Built and checked locally and in CI on Lean 4.36.0: `formal/Blueprint.lean` certifies 51 theorems on the `feat/treasury-sleeves` branch, covering several sleeves, moves and a treasury that never trades (43 on `main`). The Charon/Aeneas extraction of `programs/vault/core` (all 17 instructions' plain-data rules, account checks, and passkey approval byte checks), redone for up to four sleeves and `execute_move` on `feat/treasury-sleeves`: 29 claims in `Proofs.Blueprint.certified` (23 on `main`) and 860 theorems (796 on `main`) on the three standard axioms |
 | Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (8 checks + `--ic-local`). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see below) |
 | CI workflow (`.github/workflows/checks.yml`) | 9 jobs: `formal-lean`, `formal-extracted` (extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `hermes-plugin`, `approval-page` (`page.mjs check` + unit), `expected-build`, and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
 | Devnet / real-device runs | Throwaway devnet runs recorded below (`devnet-test-1`, `rehearsal-1`, `phone-run-1`, `phone-run-2` with iPhone Safari + Face ID + Phantom); nothing released, full cross-device checklist open |
@@ -79,13 +79,13 @@ verification remain unproved.
 and what must be trusted. Highlights:
 
 - **Vault rent is never returned.** Vault accounts are never closed, leaving
-  the 2,272-byte rent minimum behind (12,192,000 lamports = 0.012192 SOL at
+  the 5,593-byte rent minimum behind (29,062,680 lamports = 0.029063 SOL at
   mainnet's 2026-12-01 rate; rent can change).
 - **Pre-opening plain SOL at `intake`:** `wallet_open` does not draw from
   `intake`. SOL sent there before opening stays stuck unless the vault is
   later opened and `sweep_in` is called.
 - **Older setups and layouts are refused without migration:** legacy
-  backup-wallet setups, 7,062-byte vaults, `vault-settings-v1` codes, setup
+  backup-wallet setups, 7,062-byte and 2,272-byte vaults, `vault-settings-v1` codes, setup
   record versions 1–2, and receipt-path tags (21, 24) are refused with clear
   errors.
 - **Missing standalone tools:** closing directly with the source wallet,
@@ -114,8 +114,8 @@ and what must be trusted. Highlights:
   with throwaway keys and free devnet SOL.
 
 Read-only devnet reference checks from 2026-12-01 (re-check before deploying):
-- Rent was `(bytes + 128) × 2,575` lamports (6,180,000 lamports for 2,272
-  bytes).
+- Rent was `(bytes + 128) × 2,575` lamports (6,180,000 lamports for the
+  2,272-byte account of that day).
 - SPL Token and ATA programs were immutable; Token-2022 was upgradeable.
 - Note on Lighthouse: mainnet deployment was verified immutable (upgrade
   authority `None`); devnet deployment was upgradeable.
@@ -187,6 +187,46 @@ and spending money each require the project owner's approval.
 ---
 
 # Recorded test runs (chronological log)
+
+## The treasury never trades (`feat/treasury-sleeves`)
+
+**Unaudited prototype.** Program, clients and kit at `b184065`, proofs at
+`b843dc9`, pages at `43a33cf`. The owner decided that the treasury (sleeve 0)
+only holds and moves money, that moves stay uncapped and need only the
+passkey, and that sleeves keep default names an owner can change
+([SLEEVES.md](SLEEVES.md)). `check_swap` refuses a swap in sleeve 0, the
+opening refuses a treasury with caps, a token list or an expandable list, and
+`withdraw` no longer touches positions. Five claims are new, six claim
+statements changed (one tightened, five for their example); old and new texts
+are in `PROGRESS.md`.
+
+These ran on Linux x86_64 with the tool versions this repository pins (Agave
+4.4.2, Node 22, Lean 4.36.0, the pinned Charon, Aeneas and Mathlib),
+installed on the host and not in the proof container.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust | `cargo test --release --locked --workspace` in `programs/vault` | **46 and 5 passed** |
+| LiteSVM and fuzzer | `npm test` in `programs/vault/test` | **232/232**; 10,000 steps with no violation, now also checking that no swap is ever recorded in sleeve 0 and that the treasury holds only wrapped SOL and USDC |
+| Local validator | `npm run test:validator` in `programs/vault/test` | **6/6** |
+| Client, kit | `npm test` in each | **31/31**, **222/222** |
+| Hermes plugin | the two commands of the CI job, and `verifier.mjs check` | Node **88 passed, 1 skipped**; Python **41/41**; verifier copy matches (34 files). One test needs a user other than root: it was run as one |
+| Pages | `npm test` and `page.mjs check` in `apps/approval-page` | **123/123**, passed |
+| Page canister suite | `npm run test:canister` in `apps/approval-page` | **9/9**, its first run on this branch. The upload had to be split into batches (one call was over the replica's limit) and one expected message updated; both faults are also on `main` |
+| Hand-written model | `lake build Blueprint`, `AxiomsCheck.lean` in `formal` | **26 jobs**, 51 claims, on `[propext, Classical.choice, Quot.sound]` |
+| Extraction and proofs | `formal-extracted/extract.sh --check`, `formal-extracted/check.sh` | "Generated files match.", 3,648 jobs, 29 claims, all **860** theorems on the same three axioms |
+| SBF target check | `formal-extracted/extract-target.sh` | **Passed**: `Generated files match for sbpfv3-solana-solana.` |
+| Mutations of the model | change one guard or effect in `formal/Vault/Model.lean`, `lake build`, restore | **14 of 14 stop the build**: treasury swap, treasury list and mode, approval, counter, sequence, move source, destination and mint, exit target and others. One (adding a token to one sleeve changes every list) is stopped only by the unused-variable check |
+| Mutations of the Rust | drop one check, `extract.sh`, `lake build <module>` | **6 of 6 caught**: the treasury refusal, the treasury's reserve, cap, mode and list, and the payout account's owner |
+| Verified build | `node scripts/reviewer-demo.mjs --record-build --skip-extracted` | 4 passed, 0 failed; `vault.so` 96,824 bytes, recorded in `scripts/expected-build.json` |
+| Leak gate | `scripts/leak-gate.sh`, and `--history` over every published branch and this one | no findings |
+| Compute (LiteSVM) | `npm run measure` | `execute_move` 17,577 (SOL) and 23,574 (USDC); table in the [review guide](../programs/vault/REVIEW_GUIDE.md#transaction-sizes-and-compute-measurements) |
+
+Not run for this change: `scripts/check-extracted.sh` (the pinned container
+could not be built where these ran: its package snapshot server was out of
+reach), the pages' Playwright and phone suites and the kit's and plugin's
+end-to-end runs (they need a browser; their tests were edited and only parsed),
+the mainnet-fork tests, `--from-source`.
 
 ## Rust-to-Lean extraction redone for sleeves and moves (`feat/treasury-sleeves`)
 
