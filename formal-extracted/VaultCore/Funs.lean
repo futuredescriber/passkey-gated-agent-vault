@@ -2634,8 +2634,24 @@ def opening.modes_ok_loop (v : state.Vault) (i : Std.Usize) : Result Bool := do
 def opening.modes_ok (v : state.Vault) : Result Bool := do
   opening.modes_ok_loop v 0#usize
 
+/-- [vault_core::opening::is_treasury]:
+    Source: 'core/src/opening.rs', lines 384:0-386:1 -/
+def opening.is_treasury (s : state.Sleeve) : Result Bool := do
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 s.reserve_mint
+      sweep.WSOL_MINT
+  if b
+  then
+    let i ← LeU64.get s.day_cap
+    if i = 0#u64
+    then if s.strict = 1#u8
+         then ok (s.token_count = 0#u8)
+         else ok false
+    else ok false
+  else ok false
+
 /-- [vault_core::opening::check_setup_shape]:
-    Source: 'core/src/opening.rs', lines 386:0-406:1
+    Source: 'core/src/opening.rs', lines 394:0-414:1
     Visibility: public -/
 def opening.check_setup_shape
   (v : state.Vault) : Result (core.result.Result Unit Error) := do
@@ -2655,12 +2671,9 @@ def opening.check_setup_shape
             if b
             then
               let s ← Array.index_usize v.sleeves 0#usize
-              let b1 ←
-                core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
-                  s.reserve_mint sweep.WSOL_MINT
+              let b1 ← opening.is_treasury s
               if b1
-              then ok (core.result.Result.Err Error.BadConfig)
-              else
+              then
                 let b2 ←
                   core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
                     v.proposer v.executor
@@ -2680,6 +2693,7 @@ def opening.check_setup_shape
                     else ok (core.result.Result.Ok ())
                   else ok (core.result.Result.Err Error.BadConfig)
                 else ok (core.result.Result.Err Error.BadConfig)
+              else ok (core.result.Result.Err Error.BadConfig)
             else ok (core.result.Result.Err Error.BadConfig)
           else ok (core.result.Result.Err Error.BadConfig)
         else ok (core.result.Result.Err Error.BadConfig)
@@ -2687,7 +2701,7 @@ def opening.check_setup_shape
     else ok (core.result.Result.Err Error.BadConfig)
 
 /-- [vault_core::opening::initialize]:
-    Source: 'core/src/opening.rs', lines 413:0-432:1
+    Source: 'core/src/opening.rs', lines 421:0-440:1
     Visibility: public -/
 def opening.initialize
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
@@ -2731,7 +2745,7 @@ def opening.initialize
     ok (r1, v1)
 
 /-- [vault_core::opening::check_creator]:
-    Source: 'core/src/opening.rs', lines 439:0-447:1
+    Source: 'core/src/opening.rs', lines 447:0-455:1
     Visibility: public -/
 def opening.check_creator
   (v : state.Vault) (wallet : Array Std.U8 32#usize)
@@ -2784,7 +2798,7 @@ def state.Passkey.same
   else ok false
 
 /-- [vault_core::opening::has_same]: loop body 0:
-    Source: 'core/src/opening.rs', lines 452:4-459:1 -/
+    Source: 'core/src/opening.rs', lines 460:4-467:1 -/
 @[rust_loop_body]
 def opening.has_same_loop.body
   (keys : Slice state.Passkey) (p : state.Passkey) (i : Std.Usize) :
@@ -2802,7 +2816,7 @@ def opening.has_same_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::has_same]: loop 0:
-    Source: 'core/src/opening.rs', lines 452:4-459:1 -/
+    Source: 'core/src/opening.rs', lines 460:4-467:1 -/
 @[rust_loop]
 def opening.has_same_loop
   (keys : Slice state.Passkey) (p : state.Passkey) (i : Std.Usize) :
@@ -2813,7 +2827,7 @@ def opening.has_same_loop
     i
 
 /-- [vault_core::opening::has_same]:
-    Source: 'core/src/opening.rs', lines 450:0-459:1 -/
+    Source: 'core/src/opening.rs', lines 458:0-467:1 -/
 @[reducible]
 def opening.has_same
   (keys : Slice state.Passkey) (p : state.Passkey) : Result Bool := do
@@ -2831,7 +2845,7 @@ def state.Vault.impl.passkeys
     { «end» := i1 }
 
 /-- [vault_core::opening::add_passkey]:
-    Source: 'core/src/opening.rs', lines 463:0-477:1 -/
+    Source: 'core/src/opening.rs', lines 471:0-485:1 -/
 def opening.add_passkey
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
   (p : state.Passkey) :
@@ -2856,7 +2870,7 @@ def opening.add_passkey
   else ok (core.result.Result.Err Error.BadConfig, v)
 
 /-- [vault_core::opening::slot_index]: loop body 0:
-    Source: 'core/src/opening.rs', lines 482:4-489:1 -/
+    Source: 'core/src/opening.rs', lines 490:4-497:1 -/
 @[rust_loop_body]
 def opening.slot_index_loop.body
   (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize)
@@ -2875,7 +2889,7 @@ def opening.slot_index_loop.body
   else ok (done none)
 
 /-- [vault_core::opening::slot_index]: loop 0:
-    Source: 'core/src/opening.rs', lines 482:4-489:1 -/
+    Source: 'core/src/opening.rs', lines 490:4-497:1 -/
 @[rust_loop]
 def opening.slot_index_loop
   (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize)
@@ -2887,7 +2901,7 @@ def opening.slot_index_loop
     i
 
 /-- [vault_core::opening::slot_index]:
-    Source: 'core/src/opening.rs', lines 480:0-489:1 -/
+    Source: 'core/src/opening.rs', lines 488:0-497:1 -/
 @[reducible]
 def opening.slot_index
   (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize) :
@@ -2896,7 +2910,7 @@ def opening.slot_index
   opening.slot_index_loop slots hash 0#usize
 
 /-- [vault_core::opening::enrol_starting_passkey]: loop body 0:
-    Source: 'core/src/opening.rs', lines 504:4-507:5 -/
+    Source: 'core/src/opening.rs', lines 512:4-515:5 -/
 @[rust_loop_body]
 def opening.enrol_starting_passkey_loop.body
   (n : Std.Usize) (a : Array (Array Std.U8 32#usize) 1#usize) (j : Std.Usize) :
@@ -2912,7 +2926,7 @@ def opening.enrol_starting_passkey_loop.body
   else ok (done a)
 
 /-- [vault_core::opening::enrol_starting_passkey]: loop 0:
-    Source: 'core/src/opening.rs', lines 504:4-507:5 -/
+    Source: 'core/src/opening.rs', lines 512:4-515:5 -/
 @[rust_loop]
 def opening.enrol_starting_passkey_loop
   (a : Array (Array Std.U8 32#usize) 1#usize) (n : Std.Usize) (j : Std.Usize) :
@@ -2923,7 +2937,7 @@ def opening.enrol_starting_passkey_loop
     (a, j)
 
 /-- [vault_core::opening::enrol_starting_passkey]:
-    Source: 'core/src/opening.rs', lines 495:0-513:1 -/
+    Source: 'core/src/opening.rs', lines 503:0-521:1 -/
 def opening.enrol_starting_passkey
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
   (passkey : state.Passkey) :
@@ -2959,7 +2973,7 @@ def opening.enrol_starting_passkey
       ok (r1, v1)
 
 /-- [vault_core::opening::other_page]: loop body 0:
-    Source: 'core/src/opening.rs', lines 518:4-525:1 -/
+    Source: 'core/src/opening.rs', lines 526:4-533:1 -/
 @[rust_loop_body]
 def opening.other_page_loop.body
   (keys : Slice state.Passkey) (a : state.Passkey) (b : Std.Usize) :
@@ -2985,7 +2999,7 @@ def opening.other_page_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::other_page]: loop 0:
-    Source: 'core/src/opening.rs', lines 518:4-525:1 -/
+    Source: 'core/src/opening.rs', lines 526:4-533:1 -/
 @[rust_loop]
 def opening.other_page_loop
   (keys : Slice state.Passkey) (a : state.Passkey) (b : Std.Usize) :
@@ -2996,14 +3010,14 @@ def opening.other_page_loop
     b
 
 /-- [vault_core::opening::other_page]:
-    Source: 'core/src/opening.rs', lines 516:0-525:1 -/
+    Source: 'core/src/opening.rs', lines 524:0-533:1 -/
 @[reducible]
 def opening.other_page
   (keys : Slice state.Passkey) (a : state.Passkey) : Result Bool := do
   opening.other_page_loop keys a 0#usize
 
 /-- [vault_core::opening::two_pages]: loop body 0:
-    Source: 'core/src/opening.rs', lines 530:4-537:1 -/
+    Source: 'core/src/opening.rs', lines 538:4-545:1 -/
 @[rust_loop_body]
 def opening.two_pages_loop.body
   (keys : Slice state.Passkey) (a : Std.Usize) :
@@ -3025,7 +3039,7 @@ def opening.two_pages_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::two_pages]: loop 0:
-    Source: 'core/src/opening.rs', lines 530:4-537:1 -/
+    Source: 'core/src/opening.rs', lines 538:4-545:1 -/
 @[rust_loop]
 def opening.two_pages_loop
   (keys : Slice state.Passkey) (a : Std.Usize) : Result Bool := do
@@ -3034,13 +3048,13 @@ def opening.two_pages_loop
     a
 
 /-- [vault_core::opening::two_pages]:
-    Source: 'core/src/opening.rs', lines 528:0-537:1 -/
+    Source: 'core/src/opening.rs', lines 536:0-545:1 -/
 @[reducible]
 def opening.two_pages (keys : Slice state.Passkey) : Result Bool := do
   opening.two_pages_loop keys 0#usize
 
 /-- [vault_core::opening::any_proven]: loop body 0:
-    Source: 'core/src/opening.rs', lines 542:4-549:1 -/
+    Source: 'core/src/opening.rs', lines 550:4-557:1 -/
 @[rust_loop_body]
 def opening.any_proven_loop.body
   (keys : Slice state.Passkey) (i : Std.Usize) :
@@ -3057,7 +3071,7 @@ def opening.any_proven_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::any_proven]: loop 0:
-    Source: 'core/src/opening.rs', lines 542:4-549:1 -/
+    Source: 'core/src/opening.rs', lines 550:4-557:1 -/
 @[rust_loop]
 def opening.any_proven_loop
   (keys : Slice state.Passkey) (i : Std.Usize) : Result Bool := do
@@ -3066,13 +3080,13 @@ def opening.any_proven_loop
     i
 
 /-- [vault_core::opening::any_proven]:
-    Source: 'core/src/opening.rs', lines 540:0-549:1 -/
+    Source: 'core/src/opening.rs', lines 548:0-557:1 -/
 @[reducible]
 def opening.any_proven (keys : Slice state.Passkey) : Result Bool := do
   opening.any_proven_loop keys 0#usize
 
 /-- [vault_core::opening::check_way_out]:
-    Source: 'core/src/opening.rs', lines 556:0-568:1 -/
+    Source: 'core/src/opening.rs', lines 564:0-576:1 -/
 def opening.check_way_out
   (v : state.Vault) : Result (core.result.Result Unit Error) := do
   if v.destination_count < 1#u8
@@ -3092,7 +3106,7 @@ def opening.check_way_out
     else ok (core.result.Result.Err Error.WouldStrand)
 
 /-- [vault_core::opening::activate]:
-    Source: 'core/src/opening.rs', lines 574:0-584:1
+    Source: 'core/src/opening.rs', lines 582:0-592:1
     Visibility: public -/
 def opening.activate
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
@@ -3133,7 +3147,7 @@ def opening.activate
     ok (r1, v1)
 
 /-- [vault_core::opening::check_precompile]:
-    Source: 'core/src/opening.rs', lines 588:0-596:1
+    Source: 'core/src/opening.rs', lines 596:0-604:1
     Visibility: public -/
 def opening.check_precompile
   (program : Array Std.U8 32#usize) (account_metas : Std.Usize) :
@@ -3150,7 +3164,7 @@ def opening.check_precompile
     else ok (core.result.Result.Ok ())
 
 /-- [vault_core::opening::is_opening_pair]:
-    Source: 'core/src/opening.rs', lines 600:0-602:1
+    Source: 'core/src/opening.rs', lines 608:0-610:1
     Visibility: public -/
 def opening.is_opening_pair
   (index : Std.Usize) (current : Std.Usize) : Result Bool := do
@@ -3160,7 +3174,7 @@ def opening.is_opening_pair
        ok (i = current)
 
 /-- [vault_core::opening::check_sibling]:
-    Source: 'core/src/opening.rs', lines 606:0-611:1
+    Source: 'core/src/opening.rs', lines 614:0-619:1
     Visibility: public -/
 def opening.check_sibling
   (program : Array Std.U8 32#usize) :
@@ -3471,7 +3485,7 @@ def state.Sleeve.lists
          payout.is_enrolled s mint
 
 /-- [vault_core::proposal::check_swap]:
-    Source: 'core/src/proposal.rs', lines 98:0-133:1
+    Source: 'core/src/proposal.rs', lines 100:0-138:1
     Visibility: public -/
 def proposal.check_swap
   (s : state.Sleeve) (t : proposal.Terms) :
@@ -3480,59 +3494,32 @@ def proposal.check_swap
   if t.kind != state.KIND_SWAP
   then ok (core.result.Result.Err Error.InvalidInstruction)
   else
-    if t.to_sleeve != t.sleeve
+    if t.sleeve = 0#u8
     then ok (core.result.Result.Err Error.InvalidInstruction)
     else
-      if t.min_out = 0#u64
+      if t.to_sleeve != t.sleeve
       then ok (core.result.Result.Err Error.InvalidInstruction)
       else
-        let b ←
-          core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
-            t.input_mint t.output_mint
-        if b
-        then ok (core.result.Result.Err Error.WrongMint)
+        if t.min_out = 0#u64
+        then ok (core.result.Result.Err Error.InvalidInstruction)
         else
-          let is_buy ←
+          let b ←
             core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
-              t.input_mint s.reserve_mint
-          if is_buy
-          then
-            let other ← if is_buy
-                          then ok t.output_mint
-                          else ok t.input_mint
-            let b1 ← state.Sleeve.lists s other
-            if b1
-            then
-              if is_buy
-              then
-                let i ← LeU64.get s.per_trade_cap
-                if t.amount > i
-                then ok (core.result.Result.Err Error.TradeCap)
-                else
-                  let b2 ← position.has_room s.positions t.output_mint
-                  if b2
-                  then ok (core.result.Result.Ok ())
-                  else ok (core.result.Result.Err Error.ListFull)
-              else
-                let i ← LeU64.get s.per_trade_cap
-                let r ←
-                  position.check_sell s.positions i t.input_mint t.amount
-                match r with
-                | core.result.Result.Ok _ => ok (core.result.Result.Ok ())
-                | core.result.Result.Err e => ok (core.result.Result.Err e)
-            else ok (core.result.Result.Err Error.TokenNotListed)
+              t.input_mint t.output_mint
+          if b
+          then ok (core.result.Result.Err Error.WrongMint)
           else
-            let b1 ←
+            let is_buy ←
               core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
-                t.output_mint s.reserve_mint
-            if b1
+                t.input_mint s.reserve_mint
+            if is_buy
             then
               let other ←
                 if is_buy
                 then ok t.output_mint
                 else ok t.input_mint
-              let b2 ← state.Sleeve.lists s other
-              if b2
+              let b1 ← state.Sleeve.lists s other
+              if b1
               then
                 if is_buy
                 then
@@ -3540,8 +3527,8 @@ def proposal.check_swap
                   if t.amount > i
                   then ok (core.result.Result.Err Error.TradeCap)
                   else
-                    let b3 ← position.has_room s.positions t.output_mint
-                    if b3
+                    let b2 ← position.has_room s.positions t.output_mint
+                    if b2
                     then ok (core.result.Result.Ok ())
                     else ok (core.result.Result.Err Error.ListFull)
                 else
@@ -3552,10 +3539,41 @@ def proposal.check_swap
                   | core.result.Result.Ok _ => ok (core.result.Result.Ok ())
                   | core.result.Result.Err e => ok (core.result.Result.Err e)
               else ok (core.result.Result.Err Error.TokenNotListed)
-            else ok (core.result.Result.Err Error.ReserveNotOnOneSide)
+            else
+              let b1 ←
+                core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+                  t.output_mint s.reserve_mint
+              if b1
+              then
+                let other ←
+                  if is_buy
+                  then ok t.output_mint
+                  else ok t.input_mint
+                let b2 ← state.Sleeve.lists s other
+                if b2
+                then
+                  if is_buy
+                  then
+                    let i ← LeU64.get s.per_trade_cap
+                    if t.amount > i
+                    then ok (core.result.Result.Err Error.TradeCap)
+                    else
+                      let b3 ← position.has_room s.positions t.output_mint
+                      if b3
+                      then ok (core.result.Result.Ok ())
+                      else ok (core.result.Result.Err Error.ListFull)
+                  else
+                    let i ← LeU64.get s.per_trade_cap
+                    let r ←
+                      position.check_sell s.positions i t.input_mint t.amount
+                    match r with
+                    | core.result.Result.Ok _ => ok (core.result.Result.Ok ())
+                    | core.result.Result.Err e => ok (core.result.Result.Err e)
+                else ok (core.result.Result.Err Error.TokenNotListed)
+              else ok (core.result.Result.Err Error.ReserveNotOnOneSide)
 
 /-- [vault_core::proposal::check_move]:
-    Source: 'core/src/proposal.rs', lines 138:0-155:1
+    Source: 'core/src/proposal.rs', lines 143:0-160:1
     Visibility: public -/
 def proposal.check_move
   (t : proposal.Terms) : Result (core.result.Result Unit Error) := do
@@ -3586,7 +3604,7 @@ def proposal.check_move
 @[global_simps, irreducible] def state.PROPOSAL_PENDING : Std.U8 := 1#u8
 
 /-- [vault_core::proposal::record]:
-    Source: 'core/src/proposal.rs', lines 160:0-188:1
+    Source: 'core/src/proposal.rs', lines 165:0-193:1
     Visibility: public -/
 def proposal.record
   (v : state.Vault) (now : Std.I64) (t : proposal.Terms) :
@@ -3687,7 +3705,7 @@ def proposal.record
       ok (r1, v)
 
 /-- [vault_core::proposal::cancel]:
-    Source: 'core/src/proposal.rs', lines 192:0-201:1
+    Source: 'core/src/proposal.rs', lines 197:0-206:1
     Visibility: public -/
 def proposal.cancel
   (v : state.Vault) (signer : Array Std.U8 32#usize) :
@@ -3706,7 +3724,7 @@ def proposal.cancel
         { v with proposal := { v.proposal with state := state.PROPOSAL_NONE } })
 
 /-- [vault_core::proposal::check_approve]:
-    Source: 'core/src/proposal.rs', lines 206:0-223:1
+    Source: 'core/src/proposal.rs', lines 211:0-228:1
     Visibility: public -/
 def proposal.check_approve
   (v : state.Vault) (now : Std.I64) :
@@ -3730,7 +3748,7 @@ def proposal.check_approve
           else ok (core.result.Result.Ok ())
 
 /-- [vault_core::proposal::approve]:
-    Source: 'core/src/proposal.rs', lines 227:0-230:1
+    Source: 'core/src/proposal.rs', lines 232:0-235:1
     Visibility: public -/
 def proposal.approve
   (v : state.Vault) (now : Std.I64) : Result state.Vault := do
@@ -4940,18 +4958,16 @@ def webauthn.check_client_data
   else ok false
 
 /-- [vault_core::withdraw::withdraw]:
-    Source: 'core/src/withdraw.rs', lines 28:0-46:1
+    Source: 'core/src/withdraw.rs', lines 26:0-41:1
     Visibility: public -/
 def withdraw.withdraw
   (destinations : Slice (Array Std.U8 32#usize))
   (destination : Array Std.U8 32#usize) (account : payout.DestinationAccount)
-  (mint : Array Std.U8 32#usize) (amount : Std.U64)
-  (positions : Array position.Position 8#usize) :
-  Result ((core.result.Result withdraw.Payout Error) × (Array
-    position.Position 8#usize))
+  (mint : Array Std.U8 32#usize) (amount : Std.U64) :
+  Result (core.result.Result withdraw.Payout Error)
   := do
   if amount = 0#u64
-  then ok (core.result.Result.Err Error.InvalidInstruction, positions)
+  then ok (core.result.Result.Err Error.InvalidInstruction)
   else
     let b ← payout.is_enrolled destinations destination
     if b
@@ -4960,22 +4976,10 @@ def withdraw.withdraw
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
       | core.ops.control_flow.ControlFlow.Continue _ =>
-        let (r1, positions1) ← position.remove positions mint amount
-        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-        match cf1 with
-        | core.ops.control_flow.ControlFlow.Continue _ =>
-          ok (core.result.Result.Ok { beneficiary := account.owner, amount },
-            positions1)
-        | core.ops.control_flow.ControlFlow.Break residual =>
-          let r2 ←
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              withdraw.Payout (core.convert.FromSame Error) residual
-          ok (r2, positions1)
+        ok (core.result.Result.Ok { beneficiary := account.owner, amount })
       | core.ops.control_flow.ControlFlow.Break residual =>
-        let r1 ←
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            withdraw.Payout (core.convert.FromSame Error) residual
-        ok (r1, positions)
-    else ok (core.result.Result.Err Error.DestinationNotEnrolled, positions)
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          withdraw.Payout (core.convert.FromSame Error) residual
+    else ok (core.result.Result.Err Error.DestinationNotEnrolled)
 
 end vault_core

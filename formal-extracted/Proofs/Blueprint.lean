@@ -31,7 +31,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 26 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 29 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -157,6 +157,50 @@ structure Claims : Prop where
       Keys addr env.deployment →
         ProgramTrace env C addr VS hist v s W →
           (hist.filterMap Vault.Event.moved).Nodup
+
+  -- The treasury (sleeve 0) never trades
+
+  record_refuses_treasury_swap :
+    ∀ (v : state.Vault) (now : I64) (t : proposal.Terms),
+      t.sleeve = 0#u8 → t.kind ≠ 3#u8 →
+        proposal.record v now t = ok (.Err .InvalidInstruction, v)
+
+  program_treasury_never_trades :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          listedOf v 0 = [] ∧
+            (v.proposal.state = 1#u8 ∨ v.proposal.state = 2#u8 → v.proposal.kind ≠ 3#u8 →
+              v.proposal.sleeve ≠ 0#u8) ∧
+            (∀ m t, Vault.Event.enroll 0 m t ∉ hist) ∧
+            (∀ signer p, Vault.Event.record signer p ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+            (∀ p t, Vault.Event.approve p t ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+            (∀ signer p a following payee,
+              Vault.Event.beginSwap signer p a following payee ∈ hist → p.sleeve ≠ 0) ∧
+            (∀ p a route n, Vault.Event.finishSwap p a route n ∈ hist → p.sleeve ≠ 0)
+
+  program_treasury_spent_by_owner :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {e : Vault.Event} {m : Spec.Address},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s e v' W W1 →
+            let treasury := Vault.treasury env.deployment m
+            let z := Vault.after env.deployment now s e
+            (∀ j, j ≠ 0 → Vault.holding env.deployment j m ≠ treasury) →
+              z.tokens m treasury < s.tokens m treasury →
+                (∃ w payee t, e = .withdraw w payee t ∧ e.passkeySigned = true ∧ w.mint = m ∧
+                  payee.owner = addr v.creator_wallet ∧
+                  z.tokens m treasury = s.tokens m treasury - w.amount) ∨
+                (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧
+                  p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                  z.tokens m treasury = s.tokens m treasury - p.amount) ∨
+                (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+                  ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet)
+
+  -- Flags and settings
 
   program_final_flags :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
@@ -310,6 +354,9 @@ theorem certified : Claims where
   program_move_authorized := @Proofs.program_move_authorized
   program_move_effect := @Proofs.program_move_effect
   program_moves_once := @Proofs.program_moves_once
+  record_refuses_treasury_swap := @Proofs.record_refuses_treasury_swap
+  program_treasury_never_trades := @Proofs.program_treasury_never_trades
+  program_treasury_spent_by_owner := @Proofs.program_treasury_spent_by_owner
   program_final_flags := @Proofs.program_final_flags
   program_step_balances := @Proofs.program_step_balances
   program_lamports_conserved := @Proofs.program_lamports_conserved

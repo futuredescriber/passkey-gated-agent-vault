@@ -266,7 +266,7 @@ structure sweep.Plan where
   close : Bool
 
 /-- [vault_core::withdraw::Payout]
-    Source: 'core/src/withdraw.rs', lines 18:0-21:1
+    Source: 'core/src/withdraw.rs', lines 17:0-20:1
     Visibility: public -/
 structure withdraw.Payout where
   beneficiary : Array Std.U8 32#usize

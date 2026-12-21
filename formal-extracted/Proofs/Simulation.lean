@@ -175,20 +175,19 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
         (.finishSwap (proposalOf addr v.proposal) ⟨env.deployment.vault, addr ia, addr oa⟩ route n) v' W W'
   /-- `withdraw` (7): the account checks (`WithdrawAccounts`, including
       `sleeve_bump` and the destination token account `td`), `destinations`,
-      `withdraw` on the treasury's (sleeve 0's) positions with `td`'s
-      fields, the passkey check, the positions stored in sleeve 0; then the transfer of the
-      payout's amount from the treasury account (read as `ts`, in `VS`) to
+      `withdraw` with `td`'s fields, the passkey check; then the transfer
+      of the payout's amount from the treasury account (read as `ts`, in `VS`) to
       the destination token account (outside `VS`), with the mint's
       transfer fee `fee`. -/
   | withdraw (now : Int) (v : state.Vault) (s : Vault.State) (t : Vault.Ticket)
       (ds : Slice Bytes32) (dest : Bytes32) (amount : U64)
-      (p : withdraw.Payout) (ps' : Array position.Position 8#usize)
+      (p : withdraw.Payout)
       (c : LeU64) (ps : Array state.Passkey 1#usize)
       (W W' : Bal) (vault treasury src dst mintA tprog ixs : Acct) (b2 dec : U8) (ts td : account.TokenAccount)
       (accts : WithdrawAccounts C v vault treasury src dst mintA tprog ixs dest b2 dec ts td)
       (hds : state.Vault.impl.destinations v = ok ds)
       (h1 : withdraw.withdraw ds dest { owner := td.owner, mint := td.mint, state := td.state } mintA.key amount
-        (sleeveAt v 0).positions = ok (.Ok p, ps'))
+        = ok (.Ok p))
       (passkey : Vault.verify env.deployment env.signed s now 3 t
         (.withdraw { wallet := addr dest, mint := addr mintA.key, decimals := dec.val, amount := amount.val }))
       (hctr : u64 c = u64 v.action_counter + 1)
@@ -198,7 +197,7 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       Exec env C addr VS now v s
         (.withdraw { wallet := addr dest, mint := addr mintA.key, decimals := dec.val, amount := amount.val }
           ⟨addr dst.key, addr p.beneficiary, fee⟩ t)
-        (setSleeve (passkeyWrite v c ps) 0 { sleeveAt v 0 with positions := ps' }) W W'
+        (passkeyWrite v c ps) W W'
   /-- `exit` (8): `check_exit`, the passkey check (kind 10 when an exit is
       in effect, else 4, with the exit in effect in the payload),
       `begin_exit`. -/
@@ -501,16 +500,13 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     rw [h2, WP.spec_ok] at h
     obtain ⟨ha, hl', hc'⟩ := h rfl
     exact ⟨ha, hl', hc', .step hr (.finish v v' ib ob h2), seeds_step hr (.finish v v' ib ob h2)⟩
-  | withdraw now v s t ds dest amount p ps' c ps W W'
+  | withdraw now v s t ds dest amount p c ps W W'
       vault treasury src dst mintA tprog ixs b2 dec ts td accts hds h1 pk hctr hmo rsrc vsrc ndst fee =>
     let acct : payout.DestinationAccount := { owner := td.owner, mint := td.mint, state := td.state }
-    have h := withdraw_refines_model addr env.deployment env.signed now s t dec.val v hl hb dest acct mintA.key amount
-      (sleeveAt v 0).positions
+    have h := withdraw_refines_model addr env.deployment env.signed now s t dec.val v hl dest acct mintA.key amount
     rw [hds, bind_ok, h1, WP.spec_ok] at h
-    obtain ⟨ha, -, -, -, hl'⟩ := h p rfl (addr dst.key) fee
-    have hrp : Reachable (passkeyWrite v c ps) := .step hr (.passkey v c ps)
-    refine ⟨ha pk, links_passkey c ps hl', ?_, .step hrp (.withdraw _ ds dest acct mintA.key amount p ps' h1),
-      (seeds_step hrp (.withdraw _ ds dest acct mintA.key amount p ps' h1)).trans (seeds_step hr (.passkey v c ps))⟩
+    obtain ⟨ha, -, -, hl'⟩ := h p rfl (addr dst.key) fee
+    refine ⟨ha pk, links_passkey c ps hl', ?_, .step hr (.passkey v c ps), seeds_step hr (.passkey v c ps)⟩
     show s.counter + 1 = u64 c
     rw [hc, hctr]
   | exit now v s t dest cur c ps v' h1 pk hctr h2 =>
@@ -644,12 +640,11 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
     exact ⟨bal, link⟩
   | finishSwap now v s ia oa ib ob route n v' h1 h2 W W' vin vout hsource hsleeves hsim hsm hib hob rt =>
     exact finish_ledger (p := proposalOf addr v.proposal) hk.inj hk.wsol now rfl rfl vout hsource hsm inv rt out
-  | withdraw now v s t ds dest amount p ps' c ps W W'
+  | withdraw now v s t ds dest amount p c ps W W'
       vault treasury src dst mintA tprog ixs b2 dec ts td accts hds h1 pk hctr hmo rsrc vsrc ndst fee ops =>
     have hw := withdraw_spec ds dest { owner := td.owner, mint := td.mint, state := td.state } mintA.key amount
-      (sleeveAt v 0).positions
     rw [h1, WP.spec_ok] at hw
-    obtain ⟨-, hp, -⟩ := hw
+    obtain ⟨-, hp⟩ := hw
     subst hp
     have htr := withdraw_treasury accts hb hd hmo
     have hsf := (accts.source.right).2.2.2.2
@@ -1057,6 +1052,66 @@ theorem program_lamports_conserved {env : Vault.Env} {C : Chain} {addr : Bytes32
     List.map_congr_left fun k hk' => ((inv0 k (hvs k hk')).1).symm
   rw [h1, h0]; exact hcon
 
+/-- `treasury_never_trades`: in the account and history of any run, the
+    treasury (sleeve 0) lists no token and none was ever added, no waiting
+    or approved swap proposal names it, no swap proposal for it was ever
+    recorded or approved, and no swap ever began or finished in it. -/
+theorem program_treasury_never_trades {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
+    {VS : Bytes32 → Prop} {W : Bal}
+    {hist : List Vault.Event} {v : state.Vault} {s : Vault.State}
+    (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W) :
+    listedOf v 0 = [] ∧
+      (v.proposal.state = 1#u8 ∨ v.proposal.state = 2#u8 → v.proposal.kind ≠ 3#u8 →
+        v.proposal.sleeve ≠ 0#u8) ∧
+      (∀ m t, Vault.Event.enroll 0 m t ∉ hist) ∧
+      (∀ signer p, Vault.Event.record signer p ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+      (∀ p t, Vault.Event.approve p t ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+      (∀ signer p a following payee, Vault.Event.beginSwap signer p a following payee ∈ hist → p.sleeve ≠ 0) ∧
+      (∀ p a route n, Vault.Event.finishSwap p a route n ∈ hist → p.sleeve ≠ 0) := by
+  obtain ⟨hreach, hl, -, hr, -⟩ := program_trace_sim hk tr
+  obtain ⟨hlist, henroll, hslot, hrec, happ, hbegin, hfin⟩ := Vault.treasury_never_trades hreach
+  refine ⟨?_, fun hst hkd h0 => ?_, henroll, hrec, happ, hbegin, hfin⟩
+  · have h := hl.listed 0 (by have := (reachable_inv hr).setup.count.1; omega)
+    rw [hlist] at h
+    exact List.map_eq_nil_iff.mp h.symm
+  · refine hslot (proposalOf addr v.proposal) ?_ (by simp [proposalOf, hkd]) (by simp [proposalOf, h0])
+    rw [hl.slot, slotOf]
+    rcases hst with e | e
+    · left; simp [e]
+    · right; exact ⟨i64 v.proposal.approved_at, by simp [e]⟩
+
+/-- `treasury_spent_by_owner`: where the treasury's account for a mint is no
+    other sleeve's (true on chain: associated token accounts of different
+    authorities), a further instruction that lowers its balance is a
+    passkey-signed `withdraw` to the creator wallet's own account, a move
+    the passkey approved in the run, or a sweep that pays only the creator
+    wallet. The model's ledgers are the real balances on `VS`
+    (`program_step_balances`). -/
+theorem program_treasury_spent_by_owner {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
+    {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}
+    {m : Spec.Address}
+    (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
+    (st : ProgramStep env C addr VS now v s e v' W W1)
+    (apart : ∀ j, j ≠ 0 → Vault.holding env.deployment j m ≠ Vault.treasury env.deployment m)
+    (less : (Vault.after env.deployment now s e).tokens m (Vault.treasury env.deployment m) <
+      s.tokens m (Vault.treasury env.deployment m)) :
+    (∃ w payee t, e = .withdraw w payee t ∧ e.passkeySigned = true ∧ w.mint = m ∧
+        payee.owner = addr v.creator_wallet ∧
+        (Vault.after env.deployment now s e).tokens m (Vault.treasury env.deployment m) =
+          s.tokens m (Vault.treasury env.deployment m) - w.amount) ∨
+      (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧ p.toSleeve < v.sleeve_count.val ∧
+        Vault.ApprovedBy env s.cfg p hist ∧
+        (Vault.after env.deployment now s e).tokens m (Vault.treasury env.deployment m) =
+          s.tokens m (Vault.treasury env.deployment m) - p.amount) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet) := by
+  obtain ⟨hreach, hl, -⟩ := program_trace_sim hk tr
+  obtain ⟨hs, -⟩ := program_step_balances hk tr st
+  have h := Vault.treasury_spent_by_owner hreach hs apart less
+  rw [hl.creator, hl.count] at h
+  exact h
+
 /-- `wrap_scope` and `sweep_in_scope` for real lamports: a further
     `wrap_sol` or `sweep_in` changes the lamports of the accounts of `VS`
     only by the one move from a sleeve `i` of the vault (`wrap_sol`) to its
@@ -1293,8 +1348,8 @@ private def witnessConfigList : List U8 :=
   zeroKey.val ++ zeroKey.val ++
   [0#u8, 1#u8] ++
   sweep.WSOL_MINT.val ++
-  (core.num.U64.to_le_bytes 1000000#u64).val ++
-  (core.num.U64.to_le_bytes 1000000#u64).val ++
+  (core.num.U64.to_le_bytes 0#u64).val ++
+  (core.num.U64.to_le_bytes 0#u64).val ++
   [1#u8, 0#u8]
 
 private def witnessFeeArr : Array U8 8#usize :=
@@ -1457,6 +1512,7 @@ private structure WitnessSleeveDone (up1 : Array Bytes32 1#usize) (ew : LeI64) (
   reserve_mint : (sleeveAt v_sl 0).reserve_mint = sweep.WSOL_MINT
   strict : (sleeveAt v_sl 0).strict = 1#u8
   token_count : (sleeveAt v_sl 0).token_count = 0#u8
+  day_cap : u64 (sleeveAt v_sl 0).day_cap = 0
   sleeve_bump : (sleeveAt v_sl 0).bump = 0#u8
   unproven_count : v_sl.unproven_count = 1#u8
   passkey_count : v_sl.passkey_count = 0#u8
@@ -1481,7 +1537,7 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
         v'.recovery = witnessKey 3#u8 ∧ v'.proposer = witnessKey 2#u8 ∧ v'.executor = witnessKey 2#u8 ∧
         v'.config_hash = witnessKey 8#u8 ∧ v'.bump = 0#u8 ∧
         (sleeveAt v' 0).bump = 0#u8 ∧ (sleeveAt v' 0).strict = 1#u8 ∧ (sleeveAt v' 0).reserve_mint = sweep.WSOL_MINT ∧
-        (sleeveAt v' 0).token_count = 0#u8 ∧ i64 v'.execution_window = 30 ⦄ := by
+        (sleeveAt v' 0).token_count = 0#u8 ∧ i64 v'.execution_window = 30 ∧ u64 (sleeveAt v' 0).day_cap = 0 ⦄ := by
   unfold opening.apply_starting_config
   simp only [bytes.Reader.new, bind_ok]
   have h0 : (bytes.Reader.mk cfg).data.val =
@@ -1489,8 +1545,8 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
       ((core.num.I64.to_le_bytes 86400#i64).val ++ ((core.num.I64.to_le_bytes 259200#i64).val ++
       ((core.num.I64.to_le_bytes 30#i64).val ++
       (1#u8 :: 1#u8 :: (zeroKey.val ++ (zeroKey.val ++
-      (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 1000000#u64).val ++
-      ((core.num.U64.to_le_bytes 1000000#u64).val ++ [1#u8, 0#u8]))))))))))))) := by
+      (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 0#u64).val ++
+      ((core.num.U64.to_le_bytes 0#u64).val ++ [1#u8, 0#u8]))))))))))))) := by
     simp [hcfg_val, witnessConfigList, List.append_assoc]
   step with reader_array_append zeroKey _ _ h0 as ⟨ res, r1, hres, hr1 ⟩; subst hres; qsimp
   step with reader_array_append (witnessKey 2#u8) _ _ hr1 as ⟨ res, r2, hres, hr2 ⟩; subst hres; qsimp
@@ -1535,13 +1591,13 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
       settings_delay := sd, recovery_delay := rd, execution_window := ew }
   have hpk_loop : opening.read_passkey_slots witnessHost () r9 v_pre_pk (UScalar.cast UScalarTy.Usize 1#u8)
       ⦃ res r' v' => res = .Ok false ∧ r'.data.val =
-        (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 1000000#u64).val ++
-          ((core.num.U64.to_le_bytes 1000000#u64).val ++ [1#u8, 0#u8])))) ∧
+        (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 0#u64).val ++
+          ((core.num.U64.to_le_bytes 0#u64).val ++ [1#u8, 0#u8])))) ∧
         ∃ up1, v' = { v_pre_pk with unproven := up1 } ∧ up1.val[0]'(by simp) = zeroKey ⦄ := by
     have hslot : opening.read_passkey_slot witnessHost () ⟨r9.data⟩ v_pre_pk 0#usize
         ⦃ res r' v' => res = .Ok zeroKey ∧ r'.data.val =
-          (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 1000000#u64).val ++
-            ((core.num.U64.to_le_bytes 1000000#u64).val ++ [1#u8, 0#u8])))) ∧
+          (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 0#u64).val ++
+            ((core.num.U64.to_le_bytes 0#u64).val ++ [1#u8, 0#u8])))) ∧
           ∃ up1, v' = { v_pre_pk with unproven := up1 } ∧ up1.val[0]'(by simp) = zeroKey ⦄ := by
       unfold opening.read_passkey_slot
       step with reader_array_append zeroKey _ ⟨r9.data⟩ hr9 as ⟨ res, r10, hres, hr10 ⟩; subst hres; qsimp
@@ -1559,16 +1615,16 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
     have hloop : opening.read_passkey_slots_loop witnessHost () r9.data v_pre_pk (UScalar.cast UScalarTy.Usize 1#u8)
         (Array.repeat 32#usize 0#u8) false 0#usize
         ⦃ r' v' tp res => res = .Ok () ∧ tp = false ∧ r'.data.val =
-          (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 1000000#u64).val ++
-            ((core.num.U64.to_le_bytes 1000000#u64).val ++ [1#u8, 0#u8])))) ∧
+          (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 0#u64).val ++
+            ((core.num.U64.to_le_bytes 0#u64).val ++ [1#u8, 0#u8])))) ∧
           ∃ up1, v' = { v_pre_pk with unproven := up1 } ∧ up1.val[0]'(by simp) = zeroKey ⦄ := by
       unfold opening.read_passkey_slots_loop
       apply loop.spec_decr_nat
         (fun (x : Slice U8 × state.Vault × Bytes32 × Bool × Usize) => 1 - x.2.2.2.2.val)
         (fun x =>
           (x.1 = r9.data ∧ x.2.1 = v_pre_pk ∧ x.2.2.2.1 = false ∧ x.2.2.2.2 = 0#usize) ∨
-          (x.1.val = (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 1000000#u64).val ++
-              ((core.num.U64.to_le_bytes 1000000#u64).val ++ [1#u8, 0#u8])))) ∧
+          (x.1.val = (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 0#u64).val ++
+              ((core.num.U64.to_le_bytes 0#u64).val ++ [1#u8, 0#u8])))) ∧
             (∃ up1, x.2.1 = { v_pre_pk with unproven := up1 } ∧ up1.val[0]'(by simp) = zeroKey) ∧
             x.2.2.2.1 = false ∧ x.2.2.2.2.val = 1))
       · rintro ⟨ss, vv, fo, tp, i⟩ (⟨rfl, rfl, rfl, rfl⟩ | ⟨hss, ⟨up1, rfl, hup0⟩, rfl, hi1⟩)
@@ -1605,11 +1661,11 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
   simp only [hcast_back]
   -- read_destinations (count = 0)
   have hdest_zero : ∀ (r : bytes.Reader) (v : state.Vault),
-      r.data.val = (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 1000000#u64).val ++
-        ((core.num.U64.to_le_bytes 1000000#u64).val ++ [1#u8, 0#u8])))) →
+      r.data.val = (0#u8 :: 1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 0#u64).val ++
+        ((core.num.U64.to_le_bytes 0#u64).val ++ [1#u8, 0#u8])))) →
       opening.read_destinations r v ⦃ res r' v' => res = .Ok () ∧ v' = v ∧ r'.data.val =
-        (1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 1000000#u64).val ++
-          ((core.num.U64.to_le_bytes 1000000#u64).val ++ [1#u8, 0#u8])))) ⦄ := by
+        (1#u8 :: (sweep.WSOL_MINT.val ++ ((core.num.U64.to_le_bytes 0#u64).val ++
+          ((core.num.U64.to_le_bytes 0#u64).val ++ [1#u8, 0#u8])))) ⦄ := by
     intro r v hr
     unfold opening.read_destinations
     step with reader_u8_cons 0#u8 _ _ hr as ⟨ res, r12, hres, hr12 ⟩; subst hres; qsimp
@@ -1646,10 +1702,10 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
         ⦃ res r' v_sl => res = .Ok () ∧ r'.data.val = [] ∧ WitnessSleeveDone up1 ew v_sl ⦄ := by
       unfold opening.read_sleeve
       step with reader_array_append sweep.WSOL_MINT _ _ hr13 as ⟨ res, r14, hres, hr14 ⟩; subst hres; qsimp
-      step with reader_u64_append 1000000#u64 _ _ hr14 as ⟨ res, r15, hres, hr15 ⟩; subst hres; qsimp
-      step with reader_u64_append 1000000#u64 _ _ hr15 as ⟨ res, r16, hres, hr16 ⟩; subst hres; qsimp
+      step with reader_u64_append 0#u64 _ _ hr14 as ⟨ res, r15, hres, hr15 ⟩; subst hres; qsimp
+      step with reader_u64_append 0#u64 _ _ hr15 as ⟨ res, r16, hres, hr16 ⟩; subst hres; qsimp
       step with reader_u8_cons 1#u8 _ _ hr16 as ⟨ res, r17, hres, hr17 ⟩; subst hres; qsimp
-      have hadd : opening.add_sleeve witnessHost () v_pre_sl sweep.WSOL_MINT 1000000#u64 1000000#u64 1#u8
+      have hadd : opening.add_sleeve witnessHost () v_pre_sl sweep.WSOL_MINT 0#u64 0#u64 1#u8
           ⦃ res v_sl => res = .Ok () ∧ WitnessSleeveDone up1 ew v_sl ⦄ := by
         unfold opening.add_sleeve
         have hsc0 : v_pre_sl.sleeve_count = 0#u8 := rfl
@@ -1660,7 +1716,7 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
         step as ⟨ r_caps, hcaps ⟩
         have hcaps_ok : r_caps = .Ok () := by
           have hdt : dayTotal (List.take (min v_pre_sl.sleeve_count.val 4) v_pre_sl.sleeves.val)
-              sweep.WSOL_MINT (1000000#u64).val = 1000000 := by
+              sweep.WSOL_MINT (0#u64).val = 0 := by
             simp [hsc0, dayTotal]
           simp only [CapsResult, reserveOf, hdt, opening.MAX_PER_TRADE, trade.CEILINGS] at hcaps
           split at hcaps
@@ -1678,8 +1734,8 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
         step as ⟨ c, hc1 ⟩
         have hc_eq : c = 1#u8 := UScalar.eq_of_val_eq (by scalar_tac)
         subst hc_eq
-        refine ⟨rfl, ?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ <;>
-          simp [sleeveAt, hback]
+        refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ <;>
+          simp [sleeveAt, hback, u64, hl2]
       step with hadd as ⟨ res, v_sl, hres, hdone ⟩
       subst hres; qsimp
       step with reader_u8_cons 0#u8 _ _ hr17 as ⟨ res, r18, hres, hr18 ⟩; subst hres; qsimp
@@ -1722,7 +1778,7 @@ private theorem witness_apply_config (cfg : Slice U8) (hcfg_val : cfg.val = witn
   exact ⟨trivial, trivial, hdone.unproven_count, hdone.passkey_count, hdone.destination_count,
     trivial, by rw [hdone.unproven]; exact hup1, hdone.recovery, hdone.proposer, hdone.executor,
     hdone.config_hash, hdone.bump, hdone.sleeve_bump, hdone.strict, hdone.reserve_mint, hdone.token_count,
-    by rw [hdone.execution_window]; simp [i64, hew]⟩
+    by rw [hdone.execution_window]; simp [i64, hew], hdone.day_cap⟩
 
 private theorem witness_initialize (cfg : Slice U8) (hcfg_val : cfg.val = witnessConfigList) :
     ∃ v1, opening.initialize witnessHost () zeroVault 0#u8 (witnessKey 8#u8) cfg
@@ -1747,11 +1803,11 @@ private theorem witness_initialize (cfg : Slice U8) (hcfg_val : cfg.val = witnes
     unfold opening.initialize
     have hcfg := witness_apply_config cfg hcfg_val
     unfold headerOf at hcfg
-    step with hcfg as ⟨ res, v1, hres, hsc, huc, hpc, hdc, hhr, hup, hrec, hpr, hex, hch, hbm, hsb, hst, hrm, htc, hew ⟩
+    step with hcfg as ⟨ res, v1, hres, hsc, huc, hpc, hdc, hhr, hup, hrec, hpr, hex, hch, hbm, hsb, hst, hrm, htc, hew, hdc0 ⟩
     subst hres; qsimp
     step as ⟨ r2, hr2 ⟩
     have hshape : ShapeOK v1 := by
-      refine ⟨huc, hdc, hhr, by simp [hsc], by simp [hsc], fun j hj => ?_, hrm, hpr.trans hex.symm, ?_, ?_⟩
+      refine ⟨huc, hdc, hhr, by simp [hsc], by simp [hsc], fun j hj => ?_, ⟨hrm, hdc0, hst, htc⟩, hpr.trans hex.symm, ?_, ?_⟩
       · have hj0 : j = 0 := by simp [hsc] at hj; omega
         subst hj0; exact Or.inl hst
       · rw [hpr]; exact witnessKey_ne (by decide)

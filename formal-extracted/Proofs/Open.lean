@@ -70,12 +70,33 @@ theorem modes_ok_spec (v : state.Vault) (hb : v.sleeve_count.val ≤ 4) :
       intro j hj; exact hprev j (by scalar_tac)
   · simp
 
+/-- The treasury's settings (`is_treasury`): wrapped SOL as its reserve, a
+    zero 24-hour cap (so a zero per-trade cap, `check_caps`), and a fixed,
+    empty token list. -/
+def TreasuryOK (s : state.Sleeve) : Prop :=
+  s.reserve_mint = sweep.WSOL_MINT ∧ u64 s.day_cap = 0 ∧ s.strict = 1#u8 ∧ s.token_count = 0#u8
+
+instance (s : state.Sleeve) : Decidable (TreasuryOK s) := by unfold TreasuryOK; infer_instance
+
+@[step]
+theorem is_treasury_spec (s : state.Sleeve) :
+    opening.is_treasury s ⦃ b => b = true ↔ TreasuryOK s ⦄ := by
+  unfold opening.is_treasury TreasuryOK
+  simp only [bytes_eq, bind_ok, LeU64.get]
+  by_cases h1 : s.reserve_mint = sweep.WSOL_MINT <;> simp only [h1, decide_true, decide_false,
+    Bool.false_eq_true, ↓reduceIte, WP.spec_ok, true_and, false_and]
+  by_cases h2 : core.num.U64.from_le_bytes s.day_cap = 0#u64
+  · have : u64 s.day_cap = 0 := by simp [u64, h2]
+    by_cases h3 : s.strict = 1#u8 <;> simp [h2, h3, this]
+  · have : u64 s.day_cap ≠ 0 := by simp only [u64]; intro e; exact h2 (UScalar.eq_of_val_eq (by simpa using e))
+    simp [h2, this]
+
 /-- The rules `check_setup_shape` checks. -/
 def ShapeOK (v : state.Vault) : Prop :=
   v.unproven_count = 1#u8 ∧ v.destination_count = 0#u8 ∧ v.has_recovery = 1#u8 ∧
     1 ≤ v.sleeve_count.val ∧ v.sleeve_count.val ≤ 4 ∧
     (∀ j, j < v.sleeve_count.val → ModeOK (sleeveAt v j)) ∧
-    (sleeveAt v 0).reserve_mint = sweep.WSOL_MINT ∧ v.proposer = v.executor ∧
+    TreasuryOK (sleeveAt v 0) ∧ v.proposer = v.executor ∧
     v.proposer ≠ zeroKey ∧ v.proposer ≠ v.recovery
 
 instance (v : state.Vault) : Decidable (ShapeOK v) := by unfold ShapeOK ModeOK; infer_instance
@@ -124,8 +145,15 @@ theorem check_setup_shape_spec (v : state.Vault) :
     simp only [this, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
     rw [iteNeg (fun h => hm h.2.2.2.2.2.1)]
   have : b = true := hb.mpr hm
-  simp only [this, ↓reduceIte, index_sleeveAt0, bind_ok,
-    core.array.equality.PartialEqArray.ne, bytes_eq, bind_tc_ok]
+  simp only [this, ↓reduceIte, index_sleeveAt0, bind_ok]
+  step as ⟨ b1, hb1 ⟩
+  by_cases ht : TreasuryOK (sleeveAt v 0)
+  swap
+  · have : b1 = false := Bool.eq_false_iff.mpr (fun e => ht (hb1.mp e))
+    simp only [this, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+    rw [iteNeg (fun h => ht h.2.2.2.2.2.2.1)]
+  have : b1 = true := hb1.mpr ht
+  simp only [this, ↓reduceIte, core.array.equality.PartialEqArray.ne, bytes_eq, bind_tc_ok, bind_ok]
   unfold ShapeOK
   split_ifs <;> simp_all [zeroKey]
 
@@ -774,7 +802,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   · simpa [Vault.controlAfter] using hcfg.reserve
   · simp [Vault.controlAfter, CounterLinked, hctr]
   · simp [Opened]
-  · exact ⟨hs7, hs8.symm, hs6, by have := hca.windowLo; simp only at this ⊢; omega, ⟨hs4, hs5⟩⟩
+  · exact ⟨hs7.1, hs8.symm, hs6, by have := hca.windowLo; simp only at this ⊢; omega, ⟨hs4, hs5⟩⟩
   · simp [WellFormed, hfr.2.2.1, hfr.2.2.2.1, hz.proposal]
   · simp only [destinationsOf, show (1#u8).val = 1 from rfl, Nat.min_self, Aeneas.Std.Array.set_val_eq]
     rw [List.take_one_of_length_one (by simp)]; simp
@@ -800,13 +828,19 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
       refine ⟨i, by rw [← hcC]; exact hi, ?_⟩
       simp [Vault.Config.sleeve, hi]
     refine ⟨by simp, ⟨?_, by omega, by omega, ho.threshold, ho.heldBound, ho.enough, ho.setup,
-      ho.agentFloat, ?_, ?_, ⟨by omega, by omega⟩, ?_, ?_, ?_⟩, ?_, ho.verify⟩
+      ho.agentFloat, ?_, ?_, ⟨by omega, by omega⟩, ?_, ?_, ?_, ?_⟩, ?_, ho.verify⟩
     · have := hnot wallet _ hw
       simpa [hsigner, hcR, hcA, hzero, hint, hvk, hsl] using this
     · have := hnot v1.proposer [zeroKey, v1.recovery] (by simp [hs9, hs10])
       simpa [hcR, hcA, hzero] using this
     · rw [hcR, ← hzero]; exact fun e => hrec (hinj e)
-    · rw [hcRes 0 (by omega), hs7, hwsol]
+    · rw [hcRes 0 (by omega), hs7.1, hwsol]
+    · refine ⟨by rw [hT 0 (by omega)]; simp [listedOf, hs7.2.2.2], ?_⟩
+      have := hcfg.expandable 0 (by simp only; omega)
+      rw [Bool.eq_false_iff]; intro e
+      have h2 := this.mp e
+      simp only [sleeveAt] at h2 hs7
+      rw [hs7.2.2.1] at h2; exact absurd h2 (by decide)
     · intro c hc
       obtain ⟨i, hi, rfl⟩ := hmem c hc
       rw [hcRes i hi]

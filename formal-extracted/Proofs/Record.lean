@@ -510,12 +510,13 @@ def otherOf (sl : state.Sleeve) (t : proposal.Terms) : Bytes32 :=
 
 open Classical in
 /-- What `check_swap` returns: in order, `InvalidInstruction` (kind not
-    swap, `to_sleeve` not `sleeve`, zero minimum), `WrongMint` (same
+    swap, the treasury's sleeve 0, `to_sleeve` not `sleeve`, zero minimum), `WrongMint` (same
     mints), `ReserveNotOnOneSide`, `TokenNotListed` (the token other than
     the reserve); then for a buy `TradeCap` above the per-trade cap and
     `ListFull` without a position slot; for a sell, `check_sell`'s result. -/
 noncomputable def SwapResult (sl : state.Sleeve) (t : proposal.Terms) (r : core.result.Result Unit vault_core.Error) : Prop :=
   if t.kind ≠ 1#u8 then r = .Err .InvalidInstruction
+  else if t.sleeve = 0#u8 then r = .Err .InvalidInstruction
   else if t.to_sleeve ≠ t.sleeve then r = .Err .InvalidInstruction
   else if t.min_out.val = 0 then r = .Err .InvalidInstruction
   else if t.input_mint = t.output_mint then r = .Err .WrongMint
@@ -537,6 +538,7 @@ theorem check_swap_spec (sl : state.Sleeve) (t : proposal.Terms) :
   simp only [state.KIND_SWAP, bytes_eq, bind_ok, LeU64.get]
   by_cases h1 : t.kind = 1#u8 <;> simp only [h1, bne_self_eq_false, bne_iff_ne, ne_eq,
     not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h0 : t.sleeve = 0#u8 <;> simp only [h0, ↓reduceIte, WP.spec_ok]
   by_cases h2 : t.to_sleeve = t.sleeve <;> simp only [h2, 
     not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
   by_cases h3 : t.min_out = 0#u64
@@ -716,9 +718,27 @@ theorem record_spec (v : state.Vault) (now : I64) (t : proposal.Terms)
       · simp only [u64, i64, hlu, hlu1, hlu2, hlu3, hli, hli1, hli2, hn, state.PROPOSAL_PENDING]
         simp
 
+/-- `record` refuses every swap proposal that names the treasury (sleeve 0)
+    with `InvalidInstruction` and changes nothing, whatever the account holds
+    and whatever the other terms are. -/
+theorem record_refuses_treasury_swap (v : state.Vault) (now : I64) (t : proposal.Terms)
+    (h0 : t.sleeve = 0#u8) (hk : t.kind ≠ 3#u8) :
+    proposal.record v now t = ok (.Err .InvalidInstruction, v) := by
+  have h : proposal.record v now t ⦃ x => x = (.Err .InvalidInstruction, v) ⦄ := by
+    apply WP.spec_mono (record_spec v now t (.inr (by simp [h0])))
+    rintro ⟨r, v'⟩ ⟨rs, hc, he, -⟩
+    have hrs : rs = .Err .InvalidInstruction := by
+      simp only [RecordCheck, hk, ↓reduceIte, SwapResult, h0] at hc
+      split at hc <;> exact hc
+    obtain ⟨hr, hv⟩ := he (by simp [hrs])
+    rw [hr, hv, hrs]
+  cases hr : proposal.record v now t <;> rw [hr] at h
+  case ret x => simp only [WP.spec_ok] at h; rw [h]
+  all_goals simp at h
+
 /-- The facts a successful `check_swap` gives the model. -/
 theorem swap_ok_facts {sl : state.Sleeve} {t : proposal.Terms} (h : SwapResult sl t (.Ok ())) :
-    t.kind = 1#u8 ∧ t.to_sleeve = t.sleeve ∧ t.min_out.val ≠ 0 ∧ t.input_mint ≠ t.output_mint ∧
+    t.kind = 1#u8 ∧ t.sleeve ≠ 0#u8 ∧ t.to_sleeve = t.sleeve ∧ t.min_out.val ≠ 0 ∧ t.input_mint ≠ t.output_mint ∧
     (t.input_mint = sl.reserve_mint ∨ t.output_mint = sl.reserve_mint) ∧
     (sl.strict = 0#u8 ∨ sl.reserve_mint = otherOf sl t ∨
       otherOf sl t ∈ sl.tokens.val.take (min sl.token_count.val 8)) := by
@@ -726,6 +746,9 @@ theorem swap_ok_facts {sl : state.Sleeve} {t : proposal.Terms} (h : SwapResult s
   by_cases a1 : t.kind ≠ 1#u8
   · simp [a1] at h
   simp only [a1, ↓reduceIte] at h
+  by_cases a0 : t.sleeve = 0#u8
+  · simp [a0] at h
+  simp only [a0, ↓reduceIte] at h
   by_cases a2 : t.to_sleeve ≠ t.sleeve
   · simp [a2] at h
   simp only [a2, ↓reduceIte] at h
@@ -741,7 +764,7 @@ theorem swap_ok_facts {sl : state.Sleeve} {t : proposal.Terms} (h : SwapResult s
   by_cases a6 : ¬ (sl.strict = 0#u8 ∨ sl.reserve_mint = otherOf sl t ∨
       otherOf sl t ∈ sl.tokens.val.take (min sl.token_count.val 8))
   · simp only [a6] at h; cases h
-  exact ⟨not_not.mp a1, not_not.mp a2, a3, a4, not_not.mp a5, not_not.mp a6⟩
+  exact ⟨not_not.mp a1, a0, not_not.mp a2, a3, a4, not_not.mp a5, not_not.mp a6⟩
 
 /-- The facts a successful `check_move` gives the model. -/
 theorem move_ok_facts {t : proposal.Terms} (h : MoveResult t = .Ok ()) :
@@ -845,7 +868,7 @@ theorem record_refines_model
     have hkindG : if p.isMove then
           p.toSleeve ≠ p.sleeve ∧ p.minOut = 0 ∧ p.input = p.output ∧ Vault.isReserve d p.input
         else
-          p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
+          p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
           (p.input = Vault.reserveOf s p.sleeve ∨ p.output = Vault.reserveOf s p.sleeve) ∧
           (if p.input = Vault.reserveOf s p.sleeve then p.output else p.input) ∈ s.listed p.sleeve := by
       unfold RecordCheck at hrs
@@ -862,13 +885,14 @@ theorem record_refines_model
           · right; rw [e, hu]
           · left; rw [e, hw]
       · simp only [hk, ↓reduceIte] at hrs
-        obtain ⟨-, hts, hmo, hne, hres, hlist⟩ := swap_ok_facts hrs
+        obtain ⟨-, hnt, hts, hmo, hne, hres, hlist⟩ := swap_ok_facts hrs
         rw [hkind]; simp only [hk, decide_false, Bool.false_eq_true, ↓reduceIte]
         have hR : Vault.reserveOf s p.sleeve = addr (sleeveAt v t.sleeve.val).reserve_mint := by
           rw [hpsl]; exact hl.reserve _ hsl
         have hstrict : (sleeveAt v t.sleeve.val).strict ≠ 0#u8 := by
           rcases hset.strict _ hsl with e | e <;> rw [e] <;> decide
-        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+        · rw [hpsl]; intro e; exact hnt (UScalar.eq_of_val_eq e)
         · rw [hptl, hpsl, hts]
         · simp only [p, proposalOf, hmin]; omega
         · simp only [p, proposalOf, him, hom]; exact fun e => hne (hinj e)

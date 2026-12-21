@@ -239,7 +239,7 @@ theorem links_sleeves {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : V
 
 /-- Storing in sleeve `i` a sleeve with the same listing and reserve keeps
     `Links` and `CounterLinked` (the wrapper's `sleeve_mut(i)` writes of
-    positions after `withdraw` and `take`). -/
+    positions after `take`). -/
 theorem links_setSleeve {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
     {i : Nat} (hi : i < 4) (hb : SleeveBound v) (sl : state.Sleeve)
     (hsl : SameListing sl (sleeveAt v i)) (hres : sl.reserve_mint = (sleeveAt v i).reserve_mint)

@@ -200,7 +200,7 @@ theorem slot_terms (r : Reach env hist s) :
         obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hs, ht, hite⟩ := g
         refine ⟨fun hm => ?_, rfl, hs, ht, fun hm => ?_⟩
         · simp only [hm] at hite
-          exact hite.2.2.1
+          exact hite.2.2.2.1
         · simp only [hm, ite_true] at hite
           exact ⟨hite.1, hite.2.2.1, hite.2.2.2⟩
       case approve q t =>
@@ -233,7 +233,7 @@ private theorem approval_window (r : Reach env hist s) :
 
 /-- While a swap is open the slot holds its approved proposal and the saved
     accounts are the sleeve's accounts for the proposal's two mints. -/
-private theorem open_swap (r : Reach env hist s) :
+theorem open_swap (r : Reach env hist s) :
     ∀ saved, s.swap = some saved →
       ∃ p tm, s.slot = .approved p tm ∧
         saved.accounts.input = holding env.deployment p.sleeve p.input ∧
@@ -1186,17 +1186,17 @@ open Example
 
 /-- Sell 50 units of the listed token (mint 12) for at least 1,000 lamports
     of wrapped SOL (mint 8). -/
-def sale : Proposal := ⟨1, 12, 8, 6, 9, 50, 1000, 1, 50, 0, 0, false⟩
-def swapAccounts : SwapAccounts := ⟨2, 13, 5⟩
+def sale : Proposal := ⟨1, 12, 8, 6, 9, 50, 1000, 1, 50, 1, 1, false⟩
+def swapAccounts : SwapAccounts := ⟨2, 322, 201⟩
 def world : Env := { Example.env with
   initialTokens := fun _ _ => 0
   signed := fun k m => k = 42 ∧ m ∈
     [⟨1, 1, 2, 14, t0, .confirm 100 11⟩, ⟨1, 1, 2, 2, t1, .approve sale⟩] }
 
-def tokensIn := Event.deposit 99 13 0 12 50
-def solAtSleeve := Event.deposit 99 4 1000 8 1000
+def tokensIn := Event.deposit 99 322 0 12 50
+def solAtSleeve := Event.deposit 99 101 1000 8 1000
 def beginSale := Event.beginSwap 9 sale swapAccounts (some (5, swapAccounts)) executorAccount
-def finishSale := Event.finishSwap sale swapAccounts 4 1000
+def finishSale := Event.finishSwap sale swapAccounts 101 1000
 
 def s₁ := after deployment 0 (initial world) (.walletOpen opening t0)
 def s₂ := after deployment 0 s₁ tokensIn
@@ -1212,13 +1212,13 @@ namespace Claim
 /-- **A limit of the model: the route source is not kept away from the
     vault's own accounts.** `finishSwap` only requires the route source to
     differ from the output account, and `deposit` can credit wrapped-SOL
-    units at any address. In this trace of the model the sleeve authority
-    (address 4) holds 1,000 lamports and is credited 1,000 wrapped units by a
+    units at any address. In this trace of the model sleeve 1's authority
+    (address 101) holds 1,000 lamports and is credited 1,000 wrapped units by a
     `deposit`; the agent begins an approved sale of 50 token units, which
-    leave the sleeve's token account (13) for the executor's account (16);
+    leave the sleeve's token account (322) for the executor's account (16);
     the finish names the sleeve authority as the route source and is
     accepted, moving the sleeve's own 1,000 lamports into the wrapped
-    account (5). The approved minimum is met, yet nothing arrived from
+    account (201). The approved minimum is met, yet nothing arrived from
     outside after the begin.
 
     So in the model `swap_round_trip`'s "output rose by at least the
@@ -1230,14 +1230,14 @@ namespace Claim
     model, not about the program. -/
 def swap_output_from_custody : Prop :=
   ∃ z, Reach SelfFunded.world
-      [.finishSwap SelfFunded.sale ⟨2, 13, 5⟩ 4 1000,
-       .beginSwap 9 SelfFunded.sale ⟨2, 13, 5⟩ (some (5, ⟨2, 13, 5⟩)) ⟨16, 9, {}⟩,
+      [.finishSwap SelfFunded.sale ⟨2, 322, 201⟩ 101 1000,
+       .beginSwap 9 SelfFunded.sale ⟨2, 322, 201⟩ (some (5, ⟨2, 322, 201⟩)) ⟨16, 9, {}⟩,
        .approve SelfFunded.sale Example.t1, .record 9 SelfFunded.sale,
-       .deposit 99 4 1000 8 1000, .deposit 99 13 0 12 50,
+       .deposit 99 101 1000 8 1000, .deposit 99 322 0 12 50,
        .walletOpen Example.opening Example.t0] z ∧
-    Example.deployment.sleeve = 4 ∧ Example.deployment.wrapped = 5 ∧
-    z.tokens 12 13 = 0 ∧ z.tokens 12 16 = 50 ∧
-    z.lamports 4 = 0 ∧ z.lamports 5 = 53001000 ∧ z.tokens 8 5 = 52201000
+    Example.deployment.sleeveAt 1 = 101 ∧ Example.deployment.wrappedAt 1 = 201 ∧
+    z.tokens 12 322 = 0 ∧ z.tokens 12 16 = 50 ∧
+    z.lamports 101 = 0 ∧ z.lamports 201 = 1000 ∧ z.tokens 8 201 = 1000
 
 end Claim
 
@@ -1279,13 +1279,13 @@ theorem swap_output_from_custody : Claim.swap_output_from_custody := by
       (.inl rfl)
   have c₇ : Step world s₆ finishSale s₇ :=
     .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide,
-      fun j => by by_cases hj : j = 0 <;> simp [holding, world, Example.env, deployment, sale, hj] <;> exact fun h => absurd (h.trans (Nat.add_comm 200 j)) (Nat.ne_of_lt (Nat.lt_add_left j (by decide))),
+      fun j => by by_cases hj : j = 0 <;> simp [holding, world, Example.env, deployment, sale, hj] <;> exact Nat.ne_of_lt (Nat.lt_of_lt_of_le (by decide) (Nat.le_add_right 200 j)),
       snapshot s₅ sale swapAccounts,
       rfl, rfl, by decide, by decide⟩ trivial
       (by
         unfold balancesOK finishSale
         refine ⟨?_, ?_, ?_, ?_⟩
-        · show funded s₆.lamports [⟨4, 5, 1000⟩]
+        · show funded s₆.lamports [⟨101, 201, 1000⟩]
           dsimp [funded]; decide
         · dsimp [tokenTransfer, funded]; decide
         · trivial

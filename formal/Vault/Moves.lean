@@ -90,17 +90,16 @@ def move_effect : Prop :=
     1. an `executeMove` approved by an earlier passkey signature with
        exactly its terms, which puts the amount into another sleeve of this
        vault;
-    2. a `beginSwap` or `finishSwap` of a proposal an earlier passkey
-       signature approved with exactly its terms;
+    2. a `beginSwap`, in a trading sleeve (never the treasury), of a proposal
+       an earlier passkey signature approved with exactly its terms;
     3. a passkey-signed `withdraw` from the treasury to a token account owned
        by the funding wallet, the signer of the vault's opening;
     4. a `sweep` or `stray` all of whose beneficiaries are the funding
        wallet.
 
     This is a reading of `treasury_debit_classified` and `move_effect`; the
-    limits stated there apply. Case 2 names `finishSwap` as on `main`; under
-    the model's token-program assumption (`RouteOutsideSleeves`) a finish
-    never lowers a sleeve's balance, so only its `beginSwap` part arises. -/
+    limits stated there apply: a `finishSwap` lowers no sleeve's balance
+    under the model's token-program assumption (`RouteOutsideSleeves`). -/
 def tokens_leave_only_approved : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address} {i : Nat},
     Reach env hist s → Step env s e z →
@@ -109,11 +108,60 @@ def tokens_leave_only_approved : Prop :=
         p.toSleeve < s.cfg.count ∧
         z.tokens m (holding env.deployment p.toSleeve m) =
           s.tokens m (holding env.deployment p.toSleeve m) + p.amount) ∨
-      (∃ p, ((∃ signer a following to, e = .beginSwap signer p a following to) ∨
-            (∃ a route n, e = .finishSwap p a route n)) ∧ ApprovedBy env s.cfg p hist) ∨
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧ p.sleeve ≠ 0 ∧
+        ApprovedBy env s.cfg p hist) ∨
       (∃ w to t, e = .withdraw w to t ∧ e.passkeySigned = true ∧
         treasury env.deployment m = holding env.deployment i m ∧
         to.owner = s.creator ∧ ConfirmedBy env s.cfg s.creator hist) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        ∀ b ∈ beneficiaries env.deployment e, b = s.creator)
+
+/-- **The treasury never trades.** In every reachable history:
+
+    * the treasury (sleeve 0) has no listed token, and no token is ever
+      added to its list;
+    * no recorded or approved swap proposal names the treasury, whether it
+      is still in the slot or anywhere in the history;
+    * no swap ever began or finished in the treasury.
+
+    So the treasury only holds money, moves it to another sleeve with the
+    passkey's approval, and pays the opening wallet
+    (`treasury_spent_by_owner`). The program refuses such a proposal when it
+    is recorded and opens no vault whose treasury has a token list. -/
+def treasury_never_trades : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s →
+    s.listed 0 = [] ∧
+    (∀ m t, Event.enroll 0 m t ∉ hist) ∧
+    (∀ p, (s.slot = .pending p ∨ ∃ tm, s.slot = .approved p tm) → p.isMove = false → p.sleeve ≠ 0) ∧
+    (∀ signer p, Event.record signer p ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+    (∀ p t, Event.approve p t ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+    (∀ signer p a following to, Event.beginSwap signer p a following to ∈ hist → p.sleeve ≠ 0) ∧
+    (∀ p a route n, Event.finishSwap p a route n ∈ hist → p.sleeve ≠ 0)
+
+/-- **Only the owner's passkey, or a payout to the opening wallet, lowers
+    the treasury.** Where the treasury's account for a mint `m` is no other
+    sleeve's account (true on chain: each is an associated token account of a
+    different authority), an accepted step in a reachable history that
+    lowers its balance is one of:
+
+    1. a passkey-signed `withdraw` to a token account owned by the opening
+       wallet, for exactly its amount;
+    2. an `executeMove` out of the treasury into another sleeve of this
+       vault, approved by an earlier passkey signature with exactly its
+       terms, for exactly its amount;
+    3. a `sweep` or `stray` all of whose beneficiaries are the opening wallet.
+
+    No swap is among them. The limits of `treasury_debit_classified` apply. -/
+def treasury_spent_by_owner : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address},
+    Reach env hist s → Step env s e z →
+    (∀ j, j ≠ 0 → holding env.deployment j m ≠ treasury env.deployment m) →
+    z.tokens m (treasury env.deployment m) < s.tokens m (treasury env.deployment m) →
+      (∃ w to t, e = .withdraw w to t ∧ e.passkeySigned = true ∧ w.mint = m ∧ to.owner = s.creator ∧
+        z.tokens m (treasury env.deployment m) = s.tokens m (treasury env.deployment m) - w.amount) ∨
+      (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧ p.toSleeve < s.cfg.count ∧
+        ApprovedBy env s.cfg p hist ∧
+        z.tokens m (treasury env.deployment m) = s.tokens m (treasury env.deployment m) - p.amount) ∨
       (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
         ∀ b ∈ beneficiaries env.deployment e, b = s.creator)
 
@@ -203,6 +251,94 @@ theorem move_effect : Claim.move_effect := by
         simp [applyMoves, net, wapart, Ne.symm wapart] <;> omega
       · simp [applyMoves, net]
 
+/-- While the treasury's list is empty and fixed, no swap proposal names it. -/
+private theorem treasury_quiet (r : Reach env hist s) :
+    (s.cfg.sleeve 0).expandable = false ∧ s.listed 0 = [] ∧
+    ∀ p, (s.slot = .pending p ∨ ∃ tm, s.slot = .approved p tm) → p.isMove = false → p.sleeve ≠ 0 := by
+  induction r with
+  | nil => exact ⟨rfl, rfl, by simp [initial]⟩
+  | @next hist s e z prev step ih =>
+    obtain ⟨fixed, none, swaps⟩ := ih
+    cases step with | commit now g runtime funds seq =>
+      cases e
+      case walletOpen o t =>
+        exact ⟨g.2.1.treasuryTokens.2, g.2.1.treasuryTokens.1, by simp [after, controlAfter]⟩
+      case enroll i m t =>
+        have apart : (0 : Nat) ≠ i := by
+          rintro rfl
+          have := g.2.2.1
+          rw [fixed] at this; cases this
+        exact ⟨fixed, by simp [after, controlAfter, apart, none], swaps⟩
+      case record signer q =>
+        refine ⟨fixed, none, fun p h hm => ?_⟩
+        have : q = p := by simpa [after, controlAfter] using h
+        subst this
+        obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, terms⟩ := g
+        simp only [hm] at terms
+        exact terms.1
+      case approve q t =>
+        refine ⟨fixed, none, fun p h hm => ?_⟩
+        have : q = p := by simpa [after, controlAfter] using h
+        subst this
+        exact swaps q (.inl g.2.1) hm
+      all_goals first
+        | exact ⟨fixed, none, swaps⟩
+        | exact ⟨fixed, none, by simp [after, controlAfter]⟩
+
+private theorem begin_outside_treasury (r : Reach env hist s)
+    (step : Step env s (.beginSwap signer p a following to) z) : p.sleeve ≠ 0 := by
+  cases step with | commit _ g _ _ _ =>
+    obtain ⟨_, _, _, ⟨tm, hs, _⟩, _, _, _, _, _, hmv⟩ := g
+    exact (treasury_quiet r).2.2 p (.inr ⟨tm, hs⟩) hmv
+
+private theorem finish_outside_treasury (r : Reach env hist s)
+    (step : Step env s (.finishSwap p a route n) z) : p.sleeve ≠ 0 := by
+  cases step with | commit _ g _ _ _ =>
+    obtain ⟨_, _, ⟨tm, hs⟩, _, _, saved, hsaved, _⟩ := g
+    obtain ⟨q, _, hq, _, _, hmv⟩ := open_swap r saved hsaved
+    rw [hs] at hq; cases hq
+    exact (treasury_quiet r).2.2 p (.inr ⟨tm, hs⟩) hmv
+
+/-- Every event of a history was accepted from a state reached earlier. -/
+private theorem accepted (r : Reach env hist s) :
+    ∀ e ∈ hist, ∃ past a b, Reach env past a ∧ Step env a e b := by
+  induction r with
+  | nil => simp
+  | next prev step ih =>
+    intro e mem
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact ⟨_, _, _, prev, step⟩
+    · exact ih e old
+
+theorem treasury_never_trades : Claim.treasury_never_trades := by
+  intro env hist s r
+  refine ⟨(treasury_quiet r).2.1, ?_⟩
+  have h := accepted r
+  refine ⟨fun m t mem => ?_, (treasury_quiet r).2.2, fun signer p mem hm => ?_, fun p t mem hm => ?_,
+    fun signer p a following to mem => ?_, fun p a route n mem => ?_⟩
+  all_goals obtain ⟨past, a, b, prev, step⟩ := h _ mem
+  · cases step with | commit _ g _ _ _ =>
+      have := g.2.2.1
+      rw [(treasury_quiet prev).1] at this; cases this
+  · exact (treasury_quiet (prev.next step)).2.2 p (.inl (by cases step; rfl)) hm
+  · cases step with | commit _ g _ _ _ => exact (treasury_quiet prev).2.2 p (.inl g.2.1) hm
+  · exact begin_outside_treasury prev step
+  · exact finish_outside_treasury prev step
+
+theorem treasury_spent_by_owner : Claim.treasury_spent_by_owner := by
+  intro env hist s e z m r step apart dec
+  rcases treasury_debit_classified r step dec with
+    ⟨signer, p, a, following, to, rfl, _, same, _⟩ |
+    ⟨w, to, t, rfl, mint, _, owner, _, amt⟩ |
+    ⟨p, rfl, _, hm, same, _, tsl, auth, amt⟩ |
+    ⟨which, _, pays, _⟩
+  · exact absurd same (apart _ (begin_outside_treasury r step))
+  · exact .inl ⟨w, to, t, rfl, rfl, mint, owner, amt⟩
+  · refine .inr (.inl ⟨p, rfl, ?_, hm, tsl, auth, amt⟩)
+    apply Classical.byContradiction
+    exact fun hs => apart _ hs same
+  · exact .inr (.inr ⟨which, pays⟩)
+
 theorem tokens_leave_only_approved : Claim.tokens_leave_only_approved := by
   intro env hist s e z m i r step dec
   rcases treasury_debit_classified r step dec with
@@ -210,7 +346,7 @@ theorem tokens_leave_only_approved : Claim.tokens_leave_only_approved := by
     ⟨w, to, t, rfl, _, tre, owner, conf, _⟩ |
     ⟨p, rfl, _, hm, _, _, tsl, auth, _⟩ |
     ⟨which, _, pays, _⟩
-  · exact .inr (.inl ⟨p, .inl ⟨signer, a, following, to, rfl⟩, auth⟩)
+  · exact .inr (.inl ⟨signer, p, a, following, to, rfl, begin_outside_treasury r step, auth⟩)
   · exact .inr (.inr (.inl ⟨w, to, t, rfl, rfl, tre, owner, conf⟩))
   · subst hm
     have eff := move_effect r step
@@ -242,69 +378,27 @@ theorem agent_cannot_move : Claim.agent_cannot_move := by
 
 /-! ## A move the model accepts -/
 
-namespace TwoSleeves
-open Example
-
-/-- A vault with a treasury and one trading sleeve, both on wrapped SOL. -/
-def cfg : Config :=
-  ⟨102, 1, 42, 9, 10, 60, [{ reserve := 8, starterTokens := [12] }, { reserve := 8, starterTokens := [12] }]⟩
-def deployment : Deployment := { Example.deployment with committedSetup := cfg }
-def opening : Opening := { Example.opening with cfg := cfg }
-/-- Move 1,000,000 units of wrapped SOL from the treasury to sleeve 1. -/
-def move : Proposal := ⟨1, 8, 8, 9, 9, 1000000, 0, 1, 50, 0, 1, true⟩
-def world : Env := { Example.env with
-  deployment
-  initialTokens := fun _ _ => 0
-  signed := fun k m => k = 42 ∧ m ∈
-    [⟨1, 1, 2, 14, t0, .confirm 102 11⟩, ⟨1, 1, 2, 2, t1, .approve move⟩] }
-
-def s₁ := after deployment 0 (initial world) (.walletOpen TwoSleeves.opening Example.t0)
-def s₂ := after deployment 1 s₁ (.record 9 move)
-def s₃ := after deployment 2 s₂ (.approve move t1)
-def s₄ := after deployment 3 s₃ (.executeMove move)
-end TwoSleeves
-
 namespace Claim
 
-/-- **A move is reachable.** In a two-sleeve vault the model accepts the
-    signed opening, the agent's record of a move from the treasury to
-    sleeve 1, the passkey's approval and the move itself (tags
-    `29, 1, 3, 30`). The treasury's wrapped-SOL account (address 5) ends
-    with 51,200,000 units and sleeve 1's (address 201) with 1,000,000, and
-    the slot is empty. This shows the move theorems are not vacuous. -/
+/-- **A move is reachable.** In the witness vault, with a treasury and one
+    trading sleeve, the model accepts the signed opening, the agent's record
+    of a move from the treasury to sleeve 1, the passkey's approval and the
+    move itself (tags `29, 1, 3, 30`). The treasury's wrapped-SOL account
+    (address 5) ends with 51,200,000 units and sleeve 1's (address 201) with
+    1,000,000, and the slot is empty. This shows the move theorems are not
+    vacuous; `positive_reachability` continues this trace to a swap. -/
 def move_reachable : Prop :=
-  ∃ z, Reach TwoSleeves.world
-      [.executeMove TwoSleeves.move, .approve TwoSleeves.move Example.t1,
-       .record 9 TwoSleeves.move, .walletOpen TwoSleeves.opening Example.t0] z ∧
-    TwoSleeves.deployment.wrappedAt 0 = 5 ∧ TwoSleeves.deployment.wrappedAt 1 = 201 ∧
+  ∃ z, Reach Example.env
+      [.executeMove Example.move, .approve Example.move Example.t1,
+       .record 9 Example.move, .walletOpen Example.opening Example.t0] z ∧
+    Example.deployment.wrappedAt 0 = 5 ∧ Example.deployment.wrappedAt 1 = 201 ∧
     z.tokens 8 5 = 51200000 ∧ z.tokens 8 201 = 1000000 ∧
     z.lamports 5 = 52000000 ∧ z.lamports 201 = 1000000 ∧ z.slot = .empty
 
 end Claim
 
-open TwoSleeves in
-theorem move_reachable : Claim.move_reachable := by
-  have c₁ : Step world (initial world) (.walletOpen TwoSleeves.opening Example.t0) s₁ :=
-    .commit 0 (by
-      refine ⟨by decide, ?_, by decide, ?_⟩
-      · constructor <;> decide
-      · unfold verify world; decide) trivial
-      (by unfold balancesOK; dsimp [moves, funded, tokenTransfer, wrappedCredit]; decide)
-      (.inl rfl)
-  have c₂ : Step world s₁ (.record 9 move) s₂ :=
-    .commit 1 (by simp only [Allowed, Active, free, s₁, after, controlAfter]; decide)
-      trivial (by trivial) (.inl rfl)
-  have c₃ : Step world s₂ (.approve move Example.t1) s₃ :=
-    .commit 2 (by unfold Allowed Active verify world; decide) trivial (by trivial) (.inl rfl)
-  have c₄ : Step world s₃ (.executeMove move) s₄ :=
-    .commit 3 ⟨rfl, rfl, rfl, ⟨2, rfl, by decide, by decide⟩, by decide, by decide, by decide⟩
-      trivial
-      (by
-        simp +decide only [balancesOK, world, moves, tokenTransfer, wrappedCredit, funded, move,
-          deployment, Example.deployment, holding, ↓reduceIte]
-        try decide)
-      (.inl rfl)
-  exact ⟨s₄, (((Run.nil.next c₁).next c₂).next c₃).next c₄,
+theorem move_reachable : Claim.move_reachable :=
+  ⟨Example.moved, Example.reach_moved,
     rfl, rfl, by decide, by decide, by decide, by decide, rfl⟩
 
 end Vault

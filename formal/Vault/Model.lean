@@ -12,7 +12,8 @@ structure SleeveCfg where
   deriving DecidableEq, Repr, Inhabited
 
 /-- Addresses are symbolic. Blob ids denote exact byte strings modulo
-    equality. Sleeve 0 is the treasury; the others are trading sleeves. -/
+    equality. Sleeve 0 is the treasury, which holds and pays out but never
+    trades; the others are trading sleeves. -/
 structure Config where
   hash : Nat := 0
   network : Nat := 0
@@ -117,7 +118,8 @@ structure Opening where
   ataRentCharge : Nat
   deriving DecidableEq, Repr
 
-/-- A proposal: a swap in sleeve `sleeve` (`toSleeve = sleeve`), or a move
+/-- A proposal: a swap in trading sleeve `sleeve` (`toSleeve = sleeve`,
+    never the treasury), or a move
     of `amount` of the reserve asset `input` (= `output`) from sleeve
     `sleeve` to sleeve `toSleeve` (`isMove`). Approval signs all of it. -/
 structure Proposal where
@@ -274,6 +276,7 @@ structure openingOK (d : Deployment) (o : Opening) : Prop where
   recovery : o.cfg.recovery ≠ 0
   sleeveCount : 1 ≤ o.cfg.count ∧ o.cfg.count ≤ 4
   treasuryReserve : (o.cfg.sleeve 0).reserve = d.nativeMint
+  treasuryTokens : (o.cfg.sleeve 0).starterTokens = [] ∧ (o.cfg.sleeve 0).expandable = false
   reserves : ∀ c ∈ o.cfg.sleeves, isReserve d c.reserve
   listBound : ∀ c ∈ o.cfg.sleeves, c.starterTokens.length ≤ 8
 
@@ -332,7 +335,7 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
       if p.isMove then
         p.toSleeve ≠ p.sleeve ∧ p.minOut = 0 ∧ p.input = p.output ∧ isReserve d p.input
       else
-        p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
+        p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
         (p.input = reserveOf s p.sleeve ∨ p.output = reserveOf s p.sleeve) ∧
         (if p.input = reserveOf s p.sleeve then p.output else p.input) ∈ s.listed p.sleeve
   | .cancel signer => s.opened ∧ signer = s.cfg.agent ∧ s.slot ≠ .empty

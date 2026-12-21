@@ -161,23 +161,23 @@ structure Claims : Prop where
 
   wallet_enrollment_reachable :
     ∃ (world : Vault.Env) (o : Vault.Opening) (z : Vault.State),
-      Vault.Reach world [.close o.signer, .enroll 0 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
-      z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed 0 = [12,13] ∧ z.counter = 2
+      Vault.Reach world [.close o.signer, .enroll 1 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
+      z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed 0 = [] ∧ z.listed 1 = [12,13] ∧ z.counter = 2
 
   positive_reachability :
     ∃ z,
       Vault.Reach Vault.Example.env Vault.Example.events.reverse z ∧
-        List.flatMap Vault.Event.tags Vault.Example.events = [29, 1, 3, 4, 5, 7, 26] ∧
+        List.flatMap Vault.Event.tags Vault.Example.events = [29, 1, 3, 30, 1, 3, 4, 5, 7, 26] ∧
           z.confirmed = true ∧
             z.exitTo = some 11 ∧
-            z.counter = 3 ∧
-            z.seq = 1 ∧
-            z.tokens 8 5 = 52199000 ∧
-            z.tokens 12 13 = 45 ∧ z.tokens 12 15 = 20 ∧ z.lamports 11 = 0 ∧ z.lamports 5 = 52999000
+            z.counter = 4 ∧
+            z.seq = 2 ∧
+            z.tokens 8 5 = 51199980 ∧ z.tokens 8 201 = 999000 ∧
+            z.tokens 12 322 = 65 ∧ z.tokens 8 15 = 20 ∧ z.lamports 11 = 0 ∧ z.lamports 5 = 51999980
 
   overdraw_rejected :
     ∀ (amount : Nat),
-      65 < amount →
+      51200000 < amount →
         ∀ (sig : Vault.Signatures) (to : Vault.Payee) (t : Vault.Ticket) (z : Vault.State),
           ¬Vault.Step
             { Vault.Example.env with signed := sig }
@@ -216,6 +216,8 @@ structure Claims : Prop where
   moves_once : Vault.Claim.moves_once
   move_effect : Vault.Claim.move_effect
   tokens_leave_only_approved : Vault.Claim.tokens_leave_only_approved
+  treasury_never_trades : Vault.Claim.treasury_never_trades
+  treasury_spent_by_owner : Vault.Claim.treasury_spent_by_owner
   agent_cannot_move : Vault.Claim.agent_cannot_move
   move_reachable : Vault.Claim.move_reachable
 
@@ -267,6 +269,8 @@ theorem certified : Claims where
   moves_once := Vault.moves_once
   move_effect := Vault.move_effect
   tokens_leave_only_approved := Vault.tokens_leave_only_approved
+  treasury_never_trades := Vault.treasury_never_trades
+  treasury_spent_by_owner := Vault.treasury_spent_by_owner
   agent_cannot_move := Vault.agent_cannot_move
   move_reachable := Vault.move_reachable
 

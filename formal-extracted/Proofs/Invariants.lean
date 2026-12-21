@@ -33,8 +33,6 @@ are then restated for reachable accounts (the `*_reach` corollaries).
 - `cancel`, `approve`, `lock`, `begin_exit` (`exit`), `close_to_source`,
   `record`, `charge`, `open`, `finish` and `execute` (`execute_move`),
   which return the account;
-- `withdraw`, which returns the treasury's (sleeve 0's) positions, which
-  the wrapper stores in sleeve 0 (`sleeve_mut(0)` in `ix/transfer.rs`);
 - `take` (`sweep`), which returns sleeve `i`'s positions, stored in sleeve
   `i` (`sleeve_mut(index)` in `ix/exit.rs`);
 - `add_token`, which returns sleeve `i` (`sleeve_mut(sleeve)` in
@@ -42,7 +40,7 @@ are then restated for reachable accounts (the `*_reach` corollaries).
 
 `sleeve_mut(i)` (`programs/vault/src/state.rs`) refuses an index at or past
 the sleeve count, so those steps name a sleeve below the count. Instructions
-that only check (`check_*`, `sleeve_bump`, `sweep_sol`, `sweep_stray`,
+that only check (`withdraw`, `check_*`, `sleeve_bump`, `sweep_sol`, `sweep_stray`,
 `wrap_sol`, `sweep_in`) leave the account as it was, so they are no step. A
 step is a successful call: on an error the wrapper returns it and the
 transaction is discarded. No other step requires the checks that the
@@ -143,10 +141,6 @@ inductive Step : state.Vault → state.Vault → Prop
       (h : state.Vault.begin_exit v dest = ok v') : Step v v'
   | close (v v' : state.Vault) (authority : Bytes32)
       (h : exit.close_to_source v authority = ok (.Ok (), v')) : Step v v'
-  | withdraw (v : state.Vault) (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.DestinationAccount)
-      (mint : Bytes32) (amount : U64) (p : withdraw.Payout) (ps' : Array position.Position 8#usize)
-      (h : withdraw.withdraw ds dest acct mint amount (sleeveAt v 0).positions = ok (.Ok p, ps')) :
-      Step v (setSleeve v 0 { sleeveAt v 0 with positions := ps' })
   | sweep (v : state.Vault) (i : Nat) (hi : i < v.sleeve_count.val) (a : sweep.HeldAccount)
       (sleeve mint program : Bytes32) (close : Bool)
       (plan : sweep.Plan) (ps' : Array position.Position 8#usize)
@@ -210,8 +204,6 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc
       exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) (by simp) (by simp)
-  | withdraw ds dest acct mint amount p ps' h =>
-    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨rfl, rfl, id⟩) hi.wf.1 hi.wf.2
   | sweep i hix a sleeve mint program close plan ps' h =>
     have := hi.bound; unfold SleeveBound at this
     exact inv_of_frame hi (frame_setSleeve (by omega) ⟨rfl, rfl, id⟩) hi.wf.1 hi.wf.2

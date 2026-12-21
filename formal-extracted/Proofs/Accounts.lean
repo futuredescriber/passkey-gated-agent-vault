@@ -341,7 +341,6 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     · simp at hc
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc; rfl
-  | withdraw ds dest acct mint amount p ps' h => exact seeds_setSleeve (by omega) rfl
   | sweep i hix a sleeve mint program close plan ps' h =>
     have := hi.bound; unfold SleeveBound at this
     exact seeds_setSleeve (by omega) rfl

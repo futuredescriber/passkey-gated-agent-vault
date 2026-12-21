@@ -208,26 +208,26 @@ def Accepts (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.DestinationAcco
 /-- The extracted `withdraw` rules never fail (no panic, overflow or
     out-of-bounds access) for any input. They return `Ok` exactly when
     `Accepts` holds, and then pay `amount` to the destination wallet (the
-    token account's checked owner) and retire the withdrawn units as
-    `Removed` says. Otherwise they return the error of the first failed
-    check, in order, and leave the positions unchanged. -/
+    token account's checked owner). Otherwise they return the error of the
+    first failed check, in order. They read and change no position: the
+    treasury, the only sleeve withdrawals leave, never trades. -/
 @[step]
 theorem withdraw_spec (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.DestinationAccount)
-    (mint : Bytes32) (amount : U64) (ps : Array position.Position 8#usize) :
-    withdraw.withdraw ds dest acct mint amount ps ⦃ r ps' =>
+    (mint : Bytes32) (amount : U64) :
+    withdraw.withdraw ds dest acct mint amount ⦃ r =>
       match r with
       | .Ok payout =>
         Accepts ds dest acct mint amount ∧
-        payout = { beneficiary := dest, amount := amount } ∧ Removed ps mint amount ps'
+        payout = { beneficiary := dest, amount := amount }
       | .Err e =>
-        ¬ Accepts ds dest acct mint amount ∧ ps' = ps ∧
+        ¬ Accepts ds dest acct mint amount ∧
         (if amount.val = 0 then e = .InvalidInstruction
          else if dest ∉ ds.val then e = .DestinationNotEnrolled
          else e = .WrongTokenAccount) ⦄ := by
   unfold withdraw.withdraw
   split
   · rename_i h0
-    simp only [WP.spec_ok, WP.uncurry', Accepts]
+    simp only [WP.spec_ok, Accepts]
     have : amount.val = 0 := by simp [h0]
     simp [this]
   · rename_i h0
@@ -242,10 +242,8 @@ theorem withdraw_spec (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.Desti
       simp only [core.result.Result.Insts.CoreOpsTry.branch]
       rcases hr' with hok | herr
       · have hf := hr.mp hok
-        simp only [hok, bind_ok]
-        step as ⟨ r1, ps1, hr1, hrem ⟩
-        simp only [hr1, bind_ok, WP.spec_ok, WP.uncurry']
-        refine ⟨⟨hpos, hmem, hf⟩, ?_, hrem⟩
+        simp only [hok, bind_ok, WP.spec_ok]
+        refine ⟨⟨hpos, hmem, hf⟩, ?_⟩
         rw [hf.1]
       · have hf : ¬ (acct.owner = dest ∧ acct.mint = mint ∧ acct.state = 1#u8) := by
           intro h; have := hr.mpr h; rw [herr] at this; cases this
@@ -259,12 +257,11 @@ theorem withdraw_spec (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.Desti
 /-- `Ok` exactly when the checks hold: the rules refuse nothing the guard
     allows and allow nothing it refuses. -/
 theorem withdraw_ok_iff (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.DestinationAccount)
-    (mint : Bytes32) (amount : U64) (ps : Array position.Position 8#usize) :
-    withdraw.withdraw ds dest acct mint amount ps ⦃ r _ =>
+    (mint : Bytes32) (amount : U64) :
+    withdraw.withdraw ds dest acct mint amount ⦃ r =>
       (∃ payout, r = .Ok payout) ↔ Accepts ds dest acct mint amount ⦄ := by
-  apply WP.spec_mono (withdraw_spec ds dest acct mint amount ps)
-  rintro ⟨r, ps'⟩ h
-  simp only [WP.uncurry'] at h ⊢
+  apply WP.spec_mono (withdraw_spec ds dest acct mint amount)
+  intro r h
   cases r with
   | Ok payout => exact ⟨fun _ => h.1, fun _ => ⟨payout, rfl⟩⟩
   | Err e => simp only [reduceCtorEq, exists_false, false_iff]; exact h.1
@@ -288,57 +285,53 @@ theorem withdraw_refines_model_guard
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (t : Vault.Ticket) (decimals : Nat)
     (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.DestinationAccount) (mint : Bytes32)
-    (amount : U64) (ps : Array position.Position 8#usize)
+    (amount : U64)
     (hdest : s.destinations = ds.val.map addr) :
-    withdraw.withdraw ds dest acct mint amount ps ⦃ r ps' =>
+    withdraw.withdraw ds dest acct mint amount ⦃ r =>
       ∀ payout, r = .Ok payout → ∀ (account : Spec.Address) (fee : Vault.TransferFee),
         let w : Vault.Withdrawal :=
           { wallet := addr dest, mint := addr mint, decimals, amount := amount.val }
         (Vault.verify d sig s now 3 t (.withdraw w) →
           Vault.Allowed d sig now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ∧
         Vault.beneficiaries d (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t) = [addr dest] ∧
-        payout.amount.val = w.amount ∧ Removed ps mint amount ps' ⦄ := by
-  apply WP.spec_mono (withdraw_spec ds dest acct mint amount ps)
-  rintro ⟨r, ps'⟩ h payout hr account fee
+        payout.amount.val = w.amount ⦄ := by
+  apply WP.spec_mono (withdraw_spec ds dest acct mint amount)
+  intro r h payout hr account fee
   subst hr
-  simp only [WP.uncurry'] at h
-  obtain ⟨⟨hpos, hmem, -, -, -⟩, hpay, hrem⟩ := h
+  obtain ⟨⟨hpos, hmem, -, -, -⟩, hpay⟩ := h
   subst hpay
-  refine ⟨fun hsig => ⟨?_, rfl, hpos, ?_, hsig⟩, rfl, rfl, hrem⟩
+  refine ⟨fun hsig => ⟨?_, rfl, hpos, ?_, hsig⟩, rfl, rfl⟩
   · rw [hdest]; exact List.mem_map_of_mem hmem
   · have := UScalar.hBounds amount; simp [Spec.max64] at *; omega
 
 /-- `withdraw_refines_model_guard` with the destinations read from the vault
     account, as the program does: the wrapper passes `v.destinations()`
     (extracted) to `withdraw`. The hypothesis on the model's destinations is
-    now `Links` (`State.lean`) instead of a list given directly. The account
-    after the wrapper stores the returned positions in sleeve 0 (the
-    treasury; the vault has at most four sleeves) is linked to
-    the model's state after the withdrawal (whose counter step is the
-    wrapper's passkey check). -/
+    now `Links` (`State.lean`) instead of a list given directly. The account,
+    which a withdrawal changes only in its action counter (the wrapper's
+    passkey check), stays linked to the model's state after the withdrawal. -/
 theorem withdraw_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (t : Vault.Ticket) (decimals : Nat) (v : state.Vault)
-    (hl : Links addr v s) (hb : SleeveBound v) (dest : Bytes32) (acct : payout.DestinationAccount) (mint : Bytes32)
-    (amount : U64) (ps : Array position.Position 8#usize) :
+    (hl : Links addr v s) (dest : Bytes32) (acct : payout.DestinationAccount) (mint : Bytes32)
+    (amount : U64) :
     (do let ds ← state.Vault.impl.destinations v
-        withdraw.withdraw ds dest acct mint amount ps) ⦃ r ps' =>
+        withdraw.withdraw ds dest acct mint amount) ⦃ r =>
       ∀ payout, r = .Ok payout → ∀ (account : Spec.Address) (fee : Vault.TransferFee),
         let w : Vault.Withdrawal :=
           { wallet := addr dest, mint := addr mint, decimals, amount := amount.val }
         (Vault.verify d sig s now 3 t (.withdraw w) →
           Vault.Allowed d sig now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ∧
         Vault.beneficiaries d (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t) = [addr dest] ∧
-        payout.amount.val = w.amount ∧ Removed ps mint amount ps' ∧
-        Links addr (setSleeve v 0 { sleeveAt v 0 with positions := ps' })
+        payout.amount.val = w.amount ∧
+        Links addr v
           (Vault.controlAfter now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ⦄ := by
   step as ⟨ ds, hds ⟩
-  apply WP.spec_mono (withdraw_refines_model_guard addr d sig now s t decimals ds dest acct mint amount ps
+  apply WP.spec_mono (withdraw_refines_model_guard addr d sig now s t decimals ds dest acct mint amount
     (by rw [hl.destinations, hds]))
-  rintro ⟨r, ps'⟩ h payout hr account fee
-  obtain ⟨h1, h2, h3, h4⟩ := h payout hr account fee
-  have hl' := links_setSleeve (by omega) hb { sleeveAt v 0 with positions := ps' } ⟨rfl, rfl, rfl⟩ rfl hl
-  exact ⟨h1, h2, h3, h4, hl'.1, hl'.2, hl'.3, hl'.4, hl'.5, hl'.6, hl'.7, hl'.8, hl'.9, hl'.10, hl'.11, hl'.12,
-    hl'.13, hl'.14, hl'.15, hl'.16⟩
+  intro r h payout hr account fee
+  obtain ⟨h1, h2, h3⟩ := h payout hr account fee
+  exact ⟨h1, h2, h3, hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12,
+    hl.13, hl.14, hl.15, hl.16⟩
 
 end Proofs
