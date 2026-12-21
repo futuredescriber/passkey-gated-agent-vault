@@ -91,12 +91,17 @@ pub struct Terms {
 }
 
 /// The checks of a swap proposal on its sleeve `s`, in order: a swap (the
-/// only kind) that keeps its sleeve, a positive minimum, two different
-/// mints with the sleeve's reserve on one side, and the other token listed;
-/// a buy (reserve in) is within the per-trade cap and has a position slot,
-/// a sell sells bought units whose cost is within the cap.
+/// only kind) in a trading sleeve, never the treasury (sleeve 0), that keeps
+/// its sleeve, a positive minimum, two different mints with the sleeve's
+/// reserve on one side, and the other token listed; a buy (reserve in) is
+/// within the per-trade cap and has a position slot, a sell sells bought
+/// units whose cost is within the cap. This is the only place a swap's
+/// sleeve is chosen, so no swap in the treasury is ever approved or begun.
 pub fn check_swap(s: &Sleeve, t: &Terms) -> Result<(), Error> {
     if t.kind != KIND_SWAP {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.sleeve == 0 {
         return Err(Error::InvalidInstruction);
     }
     if t.to_sleeve != t.sleeve {

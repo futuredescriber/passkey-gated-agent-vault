@@ -753,6 +753,38 @@ test('approval link for a vault from an unnamed invitation has no name', async (
   assert.ok(!new URLSearchParams(link.split('#')[1]).has('name'));
 });
 
+test('propose-move: records exactly the move asked for, and only what the sending sleeve holds; a trade is never proposed in the treasury', async (t) => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir));
+  const chain = finder([mine]);
+  const { release } = passingRelease(t, chain);
+  chain.token(V.WSOL_MINT, 60_000n, { owner: mine.sleeve });
+  const recorded = [];
+  const inner = chain.override;
+  chain.override = (method, params, next) => {
+    if (method === 'sendTransaction') recorded.push(...decodeLegacy(new Uint8Array(Buffer.from(params[0], 'base64'))).instructions.filter((ix) => ix.data[0] === V.TAG.recordProposal));
+    return inner(method, params, next);
+  };
+  const vault = { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(mine.bytes)}`, open_signature: mine.openSignature };
+  const move = { ...vault, from_sleeve: 0, to_sleeve: 1, asset: 'SOL', amount: '60000' };
+  const ask = (tool, args) => call(tool, args, { chain, config: { data_dir: dir }, release });
+  for (const [change, error] of [
+    [{ amount: '60001' }, /Treasury holds 60000 base units of SOL, less than 60001/], [{ from_sleeve: 1, to_sleeve: 0 }, /Sleeve 1 holds 0/],
+    [{ to_sleeve: 0 }, /must be different/], [{ to_sleeve: 2 }, /sleeve number from 0 to 1/], [{ from_sleeve: -1 }, /sleeve number/], [{ asset: 'JUP' }, /SOL or USDC/], [{ asset: undefined }, /SOL or USDC/],
+  ]) assert.match((await ask('propose-move', { ...move, ...change })).error, error);
+  const trade = { ...vault, input_mint: V.WSOL_MINT, output_mint: MEME, amount: '1000', min_out: '1' };
+  for (const sleeve of [0, 2]) assert.match((await ask('propose', { ...trade, sleeve })).error, /sleeve must be a sleeve number from 1 to 1/);
+  assert.equal(recorded.length, 0);
+  const { result, error } = await ask('propose-move', move);
+  assert.ok(result, error);
+  assert.ok(result.watch.command);
+  assert.ok((await ask('propose', trade)).result);
+  const [m, swap] = recorded.map((ix) => ix.data);
+  assert.deepEqual([...m.subarray(1, 4), V.readU64(m, 4), V.readU64(m, 12)], [V.PROPOSAL_KIND.move, 0, 1, 60_000n, 0n]);
+  assert.deepEqual(recorded[0].accounts.slice(1), [mine.vault, V.WSOL_MINT, V.WSOL_MINT]);
+  assert.deepEqual([...swap.subarray(1, 4)], [V.PROPOSAL_KIND.swap, 1, 1]);
+});
+
 test('unknown tools and missing release directories are refused', async () => {
   await assert.rejects(handle({ tool: 'withdraw', releaseDir: RELEASE }, env), /Unknown tool/);
   await assert.rejects(handle({ tool: 'info' }, env), /No release directory/);

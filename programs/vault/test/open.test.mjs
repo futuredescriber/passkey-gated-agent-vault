@@ -94,7 +94,7 @@ for (const [name, amount] of [['exactly X', V.X], ['well above X', 25n * V.X]]) 
     assert.deepEqual([v.proposer, v.executor, v.recovery], [ctx.agent.address, ctx.agent.address, ctx.refundKey.address]);
     assert.equal(v.creator, ctx.creator.address);
     assert.equal(v.actionCounter, 1n);
-    assert.deepEqual([v.sleeves.length, v.sleeves[0].reserveMint, v.sleeves[0].strict], [1, V.WSOL_MINT, true]);
+    assert.deepEqual(v.sleeves.map((x) => [x.reserveMint, x.strict, x.perTradeCap]), [[V.WSOL_MINT, true, 0n], [V.WSOL_MINT, true, 100_000_000n]]);
   });
 }
 
@@ -117,7 +117,7 @@ test('setups with extra slots are refused: two passkeys, five sleeves or a start
   const stranger = (await env.keypair(0)).address;
   const cases = {
     'two passkeys': { settings: { passkeys: [entry(newPasskey(ORIGIN)), entry(newPasskey('http://localhost:5173'))] } },
-    'five sleeves': { settings: { sleeves: [wsol, wsol, wsol, wsol, wsol] } },
+    'five sleeves': { settings: { sleeves: [I.TREASURY, wsol, wsol, wsol, wsol] } },
     'a starting destination': { settings: { destinations: [stranger] } },
   };
   const errors = {};
@@ -295,12 +295,13 @@ test('wallet_open refuses every wrong setup shape, and nothing leaves the wallet
     'another destination': { settings: { destinations: [stranger] } },
     'two destinations': { settings: { destinations: [refundKey.address, stranger] } },
     'a single destination not accepted': { settings: { singleDestinationOk: false } },
-    'five sleeves': { settings: { sleeves: [wsol, wsol, wsol, wsol, wsol] } },
-    'a USDC treasury': { settings: { sleeves: [usdc] } },
-    'a USDC treasury before a wrapped-SOL sleeve': { settings: { sleeves: [usdc, wsol] } },
-    'a trading sleeve with another reserve': { settings: { sleeves: [wsol, { ...wsol, reserveMint: stranger }] } },
-    'a sleeve that is not strict': { settings: { sleeves: [{ ...wsol, strict: false }] } },
-    'a trading sleeve that is not strict': { settings: { sleeves: [wsol, wsol, { ...wsol, strict: false }] } },
+    'five sleeves': { settings: { sleeves: [I.TREASURY, wsol, wsol, wsol, wsol] } },
+    'a treasury that could trade': { settings: { sleeves: [wsol, wsol] } },
+    'a USDC treasury': { settings: { sleeves: [{ ...I.TREASURY, reserveMint: V.USDC_MINT }] } },
+    'a USDC treasury before a wrapped-SOL sleeve': { settings: { sleeves: [{ ...I.TREASURY, reserveMint: V.USDC_MINT }, wsol, usdc] } },
+    'a trading sleeve with another reserve': { settings: { sleeves: [I.TREASURY, { ...wsol, reserveMint: stranger }] } },
+    'a sleeve that is not strict': { settings: { sleeves: [I.TREASURY, { ...wsol, strict: false }] } },
+    'a trading sleeve that is not strict': { settings: { sleeves: [I.TREASURY, wsol, { ...wsol, strict: false }] } },
     'a proposer that is not the executor': { settings: { proposer: stranger } },
     'the agent key as the refund key': { agent: refundKey },
     'no agent fee': { agentFee: 0n },
@@ -349,7 +350,7 @@ test('confirmedVault is ready to trade and pays only its creator', async () => {
   assert.equal(v.creatorConfirmed, true);
   assert.deepEqual(v.destinations, [ctx.creator.address]);
   assert.equal(v.passkeys.length, 1);
-  assert.equal(v.sleeves.length, 1);
+  assert.equal(v.sleeves.length, 2);
 });
 
 test('the agent fee\'s minimum and cap both open', async () => {
@@ -438,7 +439,7 @@ test('sweep_in cannot run inside a swap, where it would look like a delivery', a
   const env = await Env.create();
   const token = await env.createMint();
   const ctx = await confirmedVault(env, { tokens: [token] });
-  const bought = await fundSleeve(ctx, 0, token, 0n);
+  const bought = await fundSleeve(ctx, 1, token, 0n);
   await env.ata(ctx.agent.address, V.WSOL_MINT);
   const agentToken = await env.ata(ctx.agent.address, token);
   await env.mintTo(token, agentToken, 1_000n);
@@ -642,7 +643,7 @@ test('close_to_source cannot run inside a swap', async () => {
     const token = await env.createMint();
     const ctx = await confirmedVault(env, { tokens: [token] });
     const by = ctx[role];
-    const bought = await fundSleeve(ctx, 0, token, 0n);
+    const bought = await fundSleeve(ctx, 1, token, 0n);
     const agentWsol = await env.ata(ctx.agent.address, V.WSOL_MINT);
     const agentToken = await env.ata(ctx.agent.address, token);
     await env.mintTo(token, agentToken, 1_000n);

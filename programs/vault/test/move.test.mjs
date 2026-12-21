@@ -26,12 +26,12 @@ async function sleevedVault({ usdc = 0n } = {}) {
   const alt = await env.createMint({ decimals: 6 });
   const blue = await env.createMint({ decimals: 6 });
   const sleeves = [
-    sleeve(V.WSOL_MINT, [], { perTradeCap: 100_000_000n, dayCap: 400_000_000n }),
+    I.TREASURY,
     sleeve(V.WSOL_MINT, [meme], { expandable: true }),
     sleeve(V.WSOL_MINT, [alt]),
     sleeve(V.USDC_MINT, [blue, V.WSOL_MINT], { perTradeCap: 20_000_000n, dayCap: 100_000_000n, expandable: true }),
   ];
-  const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves } });
+  const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves }, trading: 0n });
   assert.equal(ctx.openResult.err, null, 'the four-sleeve vault opens');
   const accounts = [];
   for (let i = 0; i < 4; i++) {
@@ -246,6 +246,31 @@ test('a trade in a trading sleeve uses its own reserve and accounts; a move out 
   assert.equal(env.balance(m.accounts[0].wsol), treasuryBefore + 45_000_000n);
 });
 
+test('the treasury never trades: no swap can be proposed there, with its own money or a token it was sent, so none is approved or begun', async () => {
+  const m = await sleevedVault({ usdc: 1_000_000n });
+  const { env, ctx } = m;
+  await fundSleeve(ctx, 0, m.meme, 1_000_000n);
+  const before = holdings(m);
+  for (const [inputMint, outputMint] of [
+    [V.WSOL_MINT, m.meme], [m.meme, V.WSOL_MINT], [V.WSOL_MINT, V.USDC_MINT], [V.USDC_MINT, V.WSOL_MINT], [V.USDC_MINT, m.blue], [V.WSOL_MINT, V.WSOL_MINT],
+  ]) await env.fails([propose(ctx, { sleeve: 0, inputMint, outputMint, amount: 1n, minOut: 0n })], [ctx.proposer], 'InvalidInstruction');
+  assert.equal(env.vault(ctx.vault).proposal.state, V.PROPOSAL_STATE.none);
+  // A swap approved for sleeve 1 cannot be begun with the treasury's accounts.
+  await env.ok([recordMove(ctx, { from: 0, to: 1, amount: 50_000_000n })], [ctx.proposer]);
+  await env.ok(act.approve(ctx));
+  await env.ok([executeMove(ctx, { from: 0, to: 1 })]);
+  await fundSleeve(ctx, 1, m.meme, 0n);
+  await env.ata(ctx.executor.address, V.WSOL_MINT);
+  await env.mintTo(m.meme, await env.ata(ctx.executor.address, m.meme), 1_000n);
+  await env.ok([propose(ctx, { sleeve: 1, inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 1_000_000n })], [ctx.proposer]);
+  await env.ok(act.approve(ctx));
+  const swap = { inputMint: V.WSOL_MINT, outputMint: m.meme, deliver: 1n };
+  await env.fails(swapIxs(ctx, { ...swap, sleeve: 0 }), [ctx.executor], 'WrongSleeveAuthority', { feePayer: ctx.executor });
+  await env.ok(swapIxs(ctx, { ...swap, sleeve: 1 }), [ctx.executor], { feePayer: ctx.executor });
+  assert.equal(env.balance(m.accounts[0].wsol), before[0][1] - 50_000_000n, 'only the move left the treasury');
+  assert.deepEqual(env.vault(ctx.vault).sleeves[0].positions, []);
+});
+
 test('add_token takes the sleeve number, which the passkey signs', async () => {
   const m = await sleevedVault();
   const { env, ctx } = m;
@@ -256,6 +281,7 @@ test('add_token takes the sleeve number, which the passkey signs', async () => {
   });
   await env.fails(add(2), [], 'BadConfig'); // sleeve 2 is fixed
   await env.fails(add(4), [], 'InvalidInstruction'); // no sleeve 4
+  await env.fails(add(0), [], 'BadConfig'); // the treasury never lists a token
   const r = await env.send(add(1, 3), []);
   assert.notEqual(r.err, null, 'an approval for sleeve 3 does not add to sleeve 1');
   await env.ok(add(1));

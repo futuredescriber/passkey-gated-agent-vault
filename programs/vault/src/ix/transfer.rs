@@ -87,16 +87,13 @@ pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     let t = read_destination_account(destination_account, &destination, &mint_key, &program)?;
 
     // The plain-data rules, checked only here: amount, enrolled destination,
-    // the token account's owner, mint and state, and the treasury's positions
-    // after the withdrawal (stored only once the passkey approval checks out).
-    let mut positions = v.sleeve_mut(0)?.positions;
+    // and the token account's owner, mint and state.
     let payout = vault_core::withdraw::withdraw(
         v.destinations(),
         &destination,
         &t.destination_fields(),
         &mint_key,
         amount,
-        &mut positions,
     )
     .map_err(VaultError::from)?;
 
@@ -107,7 +104,6 @@ pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
     payload[40] = decimals;
     payload[41..].copy_from_slice(&destination);
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_WITHDRAW, &approval(header, client_data), &payload)?;
-    v.sleeve_mut(0)?.positions = positions;
     drop(v);
     transfer_checked(token_program, treasury_account, mint, destination_account, treasury, &seeds, payout.amount, decimals)
 }

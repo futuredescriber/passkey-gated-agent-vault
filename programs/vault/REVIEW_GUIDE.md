@@ -34,8 +34,8 @@ there is no unconfirmed state.
 
 Every vault has one passkey, one destination (the funding wallet), and one to
 four sleeves ([sleeves design](../../docs/SLEEVES.md)): sleeve 0, the treasury
-(wrapped-SOL reserve), and trading sleeves (wrapped-SOL or USDC reserve), each
-with up to 8 listed tokens and 8 held positions. Each sleeve's creation-time
+(wrapped-SOL reserve, never trades), and trading sleeves (wrapped-SOL or USDC
+reserve), each with up to 8 listed tokens and 8 held positions. Each sleeve's creation-time
 mode (`strict = 1` fixed or `strict = 2` expandable) fixes its starting list
 or permits passkey-authorized appends (`add_token`, tag 28, which signs the
 sleeve number). Value moves between sleeves only by an approved move
@@ -50,7 +50,7 @@ were removed and are never reused (`lib.rs`, `message.rs`).
 | Top-level execution only (`stack_height() == 1`); CPI calls are rejected | `lib.rs::process_instruction`, `ix/open.rs::wallet_transaction` |
 | Only `wallet_open`, its immediately preceding zero-meta `secp256r1` precompile instruction, and allowlisted siblings (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`) may appear in the opening transaction | `ix/open.rs::wallet_transaction` |
 | Each setup opens at most once; vault accounts are never closed | `ix/open.rs::require_not_created` |
-| A setup has `fee[7] == TAG_WALLET_OPEN (29)`, nonzero salt, `agent_fee` in `[MIN_AGENT_FEE, AGENT_FEE_CAP]`, one passkey slot, zero starting destinations, one to four sleeves, each mode 1 or 2, sleeve 0 on wrapped SOL and the others on wrapped SOL or USDC, one agent key (`proposer == executor != 0`), and a distinct refund key (`recovery`) | `ix/open.rs::read_setup`, `check_setup_shape`, `config.rs::apply_starting_config` |
+| A setup has `fee[7] == TAG_WALLET_OPEN (29)`, nonzero salt, `agent_fee` in `[MIN_AGENT_FEE, AGENT_FEE_CAP]`, one passkey slot, zero starting destinations, one to four sleeves, each mode 1 or 2, sleeve 0 the treasury (wrapped SOL, zero caps, mode 1, no token; `is_treasury`) and the others on wrapped SOL or USDC, one agent key (`proposer == executor != 0`), and a distinct refund key (`recovery`) | `ix/open.rs::read_setup`, `check_setup_shape`, `config.rs::apply_starting_config` |
 | Each sleeve's reserve travels as a one-byte code (0 wrapped SOL, 1 USDC, else `BadConfig`) and is written back before hashing; starter mint accounts (0..8 per sleeve, sleeve by sleeve) are non-zero, not that sleeve's reserve, deduplicated within the sleeve, and validated by `token::read_mint` before reconstructing the full setup and hashing `setup_hash` | `ix/open.rs::wallet_open`, `token.rs::read_mint` |
 | Only a 5,593-byte account with the vault tag at its derived address loads as a vault; 2,272-byte and 7,062-byte accounts from earlier versions are refused | `state.rs::load_vault`, `ix/open.rs::require_not_created` |
 | `amount >= X`, `amount > costs` (vault rent shortfall + wSOL ATA rent shortfall + `agent_fee`), and the ATA CPI charges the wallet at most the ATA rent shortfall with every charged lamport landing in `wsol` | `ix/open.rs::wallet_open` |
@@ -62,6 +62,8 @@ were removed and are never reused (`lib.rs`, `message.rs`).
 | `sweep_stray` (tag 27, anyone) moves the full balance of a token account owned by `intake` or `vault` only to `creator_wallet`'s ATA (and unwraps classic wSOL or closes only to `creator_wallet`); never touches sleeve accounts, vault data, or `intake` SOL | `ix/stray.rs::sweep_stray`, `core/src/sweep.rs` (`check_stray`, `check_stray_account`, `plan`), `token.rs::check_destination_account` |
 | List mode, caps, passkey, and payout wallet stay fixed after opening; only a mode-2 sleeve accepts passkey-signed `add_token` (tag 28, kind 13, payload mint and sleeve) on an active vault with a free slot | `ix/settings.rs::add_token`, `core/src/listing.rs` |
 | A move is recorded only by the agent key, between two different opened sleeves, of one mint that is wrapped SOL or USDC, minimum 0; the passkey approves its signed bytes (kind, from, to, mints, amount); `execute_move` (anyone) runs it once inside the execution window, unless locked down or exiting, from the approved sleeve's associated token account to the other's, retiring moved units from the source's positions | `core/src/proposal.rs::check_move`, `core/src/moves.rs`, `ix/transfer.rs::execute_move` |
+| The treasury never trades: a swap proposal in sleeve 0 is refused when it is recorded, the only place a swap's sleeve is chosen; an opened treasury has zero caps and a fixed empty list, so `add_token` never applies to it | `core/src/proposal.rs::check_swap`, `core/src/opening.rs::is_treasury` |
+| A move has no size cap and counts against no trading window; the passkey's approval of its exact terms is its only limit | `core/src/moves.rs` |
 | `withdraw` pays only from the treasury (sleeve 0) | `ix/transfer.rs::withdraw` |
 
 **SOL sent early.** Anyone can send SOL to the vault, sleeve, or wSOL ATA
@@ -157,7 +159,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
      `open.test.mjs`, `wallet-opening.test.mjs`, `swap.test.mjs`,
      `exit.test.mjs`.
 
-5. **Caps.** For each sleeve, its reserve asset spent on buys is capped per trade
+5. **Caps.** For each trading sleeve, its reserve asset spent on buys is capped per trade
    and per rolling 24 hours, and caps never change after opening. Sells are
    limited to units bought and still held (at most 8 positions), capped at
    purchase cost per trade and in a separate rolling 24-hour sell window.
@@ -271,41 +273,46 @@ transaction with a per-setup address lookup table holding the 9 non-signer
 fixed accounts and up to 8 starter mints per sleeve. Each sleeve's header
 travels in 19 bytes (its reserve as a one-byte code).
 
-Signed `wallet_open` wire sizes, one sleeve (`node test/measure-wallet.mjs`):
+Signed `wallet_open` wire sizes, the treasury and one trading sleeve holding
+the starters (`node test/measure-wallet.mjs`):
 
 | Starter tokens | Short legacy | Short v0 + ALT | 43-byte IC origin (v0 + ALT) | IC origin + Chrome extra field + two ComputeBudget ixs |
 |---:|---:|---:|---:|---:|
-| 1 | 1,151 | 877 | 899 | 1,060 |
-| 2 | 1,184 | 879 | 901 | 1,062 |
-| 5 | 1,283 | 885 | 907 | 1,068 |
-| 8 | 1,382 | 891 | 913 | 1,074 |
+| 1 | 1,170 | 896 | 918 | 1,079 |
+| 2 | 1,203 | 898 | 920 | 1,081 |
+| 5 | 1,302 | 904 | 926 | 1,087 |
+| 8 | 1,401 | 910 | 932 | 1,093 |
 
 With a treasury and three trading sleeves holding 8 different starter mints
-each (32 mints), the last column is 1,179 bytes
+each (24 mints), the last column is 1,163 bytes
 (`test/wallet-opening.test.mjs`). Each further sleeve adds 19 bytes and each
 further distinct mint 1.
 
-Latest `npm run measure` snapshot (`test/results/measurements.json`, 22 rows,
-`vault.so` = 97,176 bytes, vault account = 5,593 bytes; `execute_move` is not
-in it yet):
+Latest `npm run measure` snapshot (`test/results/measurements.json`, 28 rows,
+`vault.so` = 96,824 bytes, vault account = 5,593 bytes). The vault it measures
+has a treasury and one trading sleeve unless the note says otherwise:
 
 | Instruction | Bytes | CU (LiteSVM) | Note |
 |---|---:|---:|---|
-| `wallet_open` (1 listed, v0 + ALT) | 877 | 55,216 | highest of 25 setups, short origin |
-| `wallet_open` (8 listed, v0 + ALT) | 891 | 60,234 | highest of 25 setups, short origin |
-| `wallet_open` (8 listed, v0 + ALT, Chrome + two budgets) | 1,052 | 65,901 | short origin, precompile + `wallet_open` + 2 budgets, one setup |
-| `sweep_in` | 370 | 9,143 | |
+| `wallet_open` (1 listed, v0 + ALT) | 896 | 55,615 | highest of 25 setups, short origin |
+| `wallet_open` (8 listed, v0 + ALT) | 910 | 78,626 | highest of 25 setups, short origin |
+| `wallet_open` (8 listed, v0 + ALT, Chrome + two budgets) | 1,071 | 52,791 | short origin, precompile + `wallet_open` + 2 budgets, one setup |
+| `sweep_in` | 370 | 16,643 | |
 | `close_to_source` | 302 | 1,799 | separate fee payer |
-| `record_proposal` / `cancel_proposal` | 395 / 302 | 2,356 / 1,776 | |
-| `approve` | 600 | 5,036 | precompile + `approve` |
-| `sync + begin_swap + route + finish_swap` (buy / sell) | 529 | 35,221 / 35,183 | wSOL synced first |
-| `approve + sync + begin + route + finish` (one tx) | 897 | 40,170 | |
-| `withdraw` (wSOL) | 805 | 16,098 | precompile + `withdraw` |
-| `wrap_sol` / `lock_down` | 338 / 600 | 12,074 / 4,890 | |
-| `exit` / `exit` (switch) | 632 | 5,039 / 5,050 | |
+| `record_proposal` / `cancel_proposal` | 395 / 302 | 2,357 / 1,776 | |
+| `approve` | 600 | 5,025 | precompile + `approve` |
+| `sync + begin_swap + route + finish_swap` (buy / sell) | 529 | 20,221 / 20,183 | wSOL synced first |
+| the same buy, three trading sleeves | 529 | 35,221 | highest of 25 setups |
+| `approve + sync + begin + route + finish` (one tx) | 897 | 25,176 | |
+| `record_proposal` / `approve` (move) | 363 / 600 | 2,291 / 5,043 | highest of 25 setups, three trading sleeves |
+| `execute_move` (wSOL / USDC) | 403 | 17,577 / 23,574 | highest of 25 setups, three trading sleeves |
+| `approve + execute_move` (one tx) | 803 | 22,613 | highest of 25 setups, three trading sleeves |
+| `withdraw` (wSOL) | 805 | 17,490 | precompile + `withdraw` |
+| `wrap_sol` / `lock_down` | 338 / 600 | 9,074 / 4,882 | |
+| `exit` / `exit` (switch) | 632 | 5,039 / 5,040 | |
 | `sweep` (token / wSOL) | 405 | 8,133 / 5,042 | |
 | `sweep_sol` | 305 | 4,764 | |
-| `sweep_stray` (intake token / vault token / intake wSOL) | 405 / 373 / 405 | 19,833 / 16,841 / 12,445 | highest of 25 setups |
+| `sweep_stray` (intake token / vault token / intake wSOL) | 405 / 373 / 405 | 16,833 / 12,341 / 12,445 | highest of 25 setups |
 
 Compute units vary in steps of ~1,500 per PDA bump search; rows not marked
 "highest of 25 setups" come from one random setup and change between runs. All measured rows

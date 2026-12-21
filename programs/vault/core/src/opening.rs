@@ -377,12 +377,20 @@ fn modes_ok(v: &Vault) -> bool {
     true
 }
 
+/// Whether a sleeve has the treasury's settings: wrapped SOL as its reserve,
+/// and nothing to trade with, since the treasury never trades
+/// (`proposal::check_swap`): zero caps (the per-trade cap is at most the
+/// 24-hour cap, `check_caps`) and a fixed, empty token list.
+fn is_treasury(s: &Sleeve) -> bool {
+    s.reserve_mint == WSOL_MINT && s.day_cap.get() == 0 && s.strict == 1 && s.token_count == 0
+}
+
 /// The rules a setup's configuration keeps besides those of every
 /// configuration, in order: one starting passkey; no destination and a
 /// refund key (stored as the recovery key); one to `MAX_SLEEVES` sleeves,
-/// each fixed or expandable; sleeve 0 (the treasury) with wrapped SOL as its
-/// reserve (the others' reserves are known reserve assets, `check_caps`);
-/// one agent key, not zero; and the agent key is not the refund key.
+/// each fixed or expandable; sleeve 0 the treasury (`is_treasury`; the
+/// others' reserves are known reserve assets, `check_caps`); one agent key,
+/// not zero; and the agent key is not the refund key.
 pub fn check_setup_shape(v: &Vault) -> Result<(), Error> {
     if v.unproven_count != 1 {
         return Err(Error::BadConfig);
@@ -393,7 +401,7 @@ pub fn check_setup_shape(v: &Vault) -> Result<(), Error> {
     if !(v.sleeve_count >= 1 && v.sleeve_count as usize <= MAX_SLEEVES && modes_ok(v)) {
         return Err(Error::BadConfig);
     }
-    if v.sleeves[0].reserve_mint != WSOL_MINT {
+    if !is_treasury(&v.sleeves[0]) {
         return Err(Error::BadConfig);
     }
     if !(v.proposer == v.executor && v.proposer != [0; 32]) {

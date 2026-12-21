@@ -43,12 +43,15 @@ with the intended devnet addresses. Choose `--token-list fixed` (default) or
 vault, open the approval page, choose **Add trade token**, and review the full
 mint address before signing.
 
-`--sleeves sol,sol,usdc` adds up to three trading sleeves after the treasury
-(sleeve 0), each trading against wrapped SOL or USDC, each opening with an
-empty expandable token list and the default caps for its reserve
-(`TRADING_RESERVES` in `src/setup-rules.js`). The caps and tokens above are
-the treasury's. The opening and deposits land in the treasury; money reaches
-a sleeve only by a move the passkey approves (`docs/SLEEVES.md`).
+A vault has a treasury (sleeve 0), where the opening and deposits land and
+withdrawals leave, and one to three trading sleeves. The treasury never
+trades: the program refuses a swap there. `--sleeves sol,sol,usdc` says what
+each trading sleeve trades against (wrapped SOL or USDC); without it there is
+one, on SOL. The caps, tokens and list mode above are the first trading
+sleeve's. The others open with an empty expandable list and the default caps
+for their reserve (`TRADING_RESERVES` in `src/setup-rules.js`). Money reaches a
+trading sleeve only by a move the passkey approves, of any amount
+(`docs/SLEEVES.md`).
 
 `node $kit help` lists every option. Every command takes `--json`, except
 `refund-key`, which refuses it. `status` exits with code 2 if the state is

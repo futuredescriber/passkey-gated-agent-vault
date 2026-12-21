@@ -170,8 +170,8 @@ test('[P6] sweep checks: only the exit destination, only accounts the sleeve own
   const s = sweepIx(ctx, 0, acct, V.USDC_MINT);
   await env.fails([{ ...s, accounts: s.accounts.map((a, i) => (i === 5 ? { ...a, address: V.associatedTokenAddress(thief.address, V.USDC_MINT) } : a)) }], [], 'WrongTokenAccount');
   // A sleeve the vault does not have, and its authority named for this account.
-  await env.fails([sweepIx(ctx, 1, acct, V.USDC_MINT)], [], 'InvalidInstruction');
-  await env.fails([{ ...s, accounts: s.accounts.map((a, i) => (i === 1 ? { ...a, address: sleeveOf(ctx, 1) } : a)) }], [], 'WrongSleeveAuthority');
+  await env.fails([sweepIx(ctx, 2, acct, V.USDC_MINT)], [], 'InvalidInstruction');
+  await env.fails([{ ...s, accounts: s.accounts.map((a, i) => (i === 1 ? { ...a, address: sleeveOf(ctx, 2) } : a)) }], [], 'WrongSleeveAuthority');
   // A token account the vault does not own.
   const foreign = await env.ata(thief.address, V.USDC_MINT);
   await env.fails([sweepIx(ctx, 0, foreign, V.USDC_MINT)], [], 'WrongTokenAccount');

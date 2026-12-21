@@ -33,7 +33,9 @@
 //       sleeve among them); a move between sleeves needs the agent's record
 //       and a passkey approval, runs once, exactly as approved, and changes
 //       only its two sleeve balances, by the same amount, paying no one;
-//       withdrawals come only from the treasury.
+//       withdrawals come only from the treasury;
+//   (h) the treasury never trades: no setup opens in which it could, and no
+//       swap is ever recorded in it, so it never has a position.
 //
 // This is a test of the rules above against random sequences, not a proof:
 // it explores what the generator can produce, and nothing else.
@@ -251,7 +253,7 @@ export function checkVaultFlow({ kind, confirmedBefore, dv, dc, swap, open }) {
 
 /** The sleeves a fuzz vault opens with, in order (sleeve 0 is the treasury). */
 const SLEEVE_PLAN = [
-  { reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 400_000_000n },
+  { reserveMint: WSOL_MINT, perTradeCap: 0n, dayCap: 0n },
   { reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 400_000_000n },
   { reserveMint: USDC_MINT, perTradeCap: 20_000_000n, dayCap: 100_000_000n },
   { reserveMint: WSOL_MINT, perTradeCap: 50_000_000n, dayCap: 400_000_000n },
@@ -369,13 +371,16 @@ class World {
     vr.otherPasskey = passkeyFrom(this.seed, `vault ${n} other passkey`);
     const r = this.r;
     // Mostly valid setups; some that `open` must refuse.
-    vr.badSetup = r.weighted([[null, 30], ['agent fee too low', 1], ['agent fee too high', 1], ['zero salt', 1]]);
+    vr.badSetup = r.weighted([[null, 30], ['agent fee too low', 1], ['agent fee too high', 1], ['zero salt', 1], ['treasury with caps', 1], ['treasury with a token', 1], ['treasury with a growing list', 1]]);
     const agentFee = vr.badSetup === 'agent fee too low' ? V.MIN_AGENT_FEE - 1n : vr.badSetup === 'agent fee too high' ? V.AGENT_FEE_CAP + 1n : r.big(V.MIN_AGENT_FEE, V.AGENT_FEE_CAP);
     const salt = vr.badSetup === 'zero salt' ? new Uint8Array(32) : seedBytes(this.seed, `vault ${n} salt`);
     // One to four sleeves: the treasury, then trading sleeves, one of them on USDC.
     const plan = SLEEVE_PLAN.slice(0, [4, 1, 2, 3][n % 4]);
-    vr.expectedTokens = plan.map(() => [this.TOK]);
-    const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: true, expandable: (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
+    vr.expectedTokens = plan.map((_, i) => (i === 0 ? [] : [this.TOK]));
+    const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: true, expandable: i > 0 && (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
+    if (vr.badSetup === 'treasury with caps') Object.assign(settings.sleeves[0], { perTradeCap: 1n, dayCap: 1n });
+    if (vr.badSetup === 'treasury with a token') settings.sleeves[0].tokens = [this.TOK];
+    if (vr.badSetup === 'treasury with a growing list') settings.sleeves[0].expandable = true;
     Object.assign(vr, setupOf({ settings, agentFee, salt, passkey: vr.passkey, agent: vr.agent, refundKey: vr.refundKey }));
     vr.sl = plan.map((x, i) => {
       const a = i === 0 ? vr.sleeve : V.sleeveAddress(PROGRAM_ID, vr.vault, i)[0];
@@ -580,6 +585,7 @@ function checkVaultState(w, vr, before, after) {
   if (acc.lamports() < w.vaultRent) fail('(e)', `vault ${vr.id} holds ${acc.lamports()}, below its rent ${w.vaultRent}`);
   const v = after.vaults.get(vr.id);
   const p = before.vaults.get(vr.id);
+  if (v.sleeves[0].positions.length || (v.proposal.state !== V.PROPOSAL_STATE.none && v.proposal.kind === V.PROPOSAL_KIND.swap && v.proposal.sleeve === 0)) fail('(h)', `vault ${vr.id}'s treasury has a swap or a position`);
   if (v.sleeves.length !== vr.sl.length) fail('(d)', `vault ${vr.id} has ${v.sleeves.length} sleeves, opened with ${vr.sl.length}`);
   v.sleeves.forEach((x, i) => {
     if (s(x.tokens) !== s(vr.expectedTokens[i])) fail('(d)', `sleeve ${i}'s token list differs from its initial list plus approved additions`);
@@ -771,7 +777,8 @@ const ACTIONS = {
     const signerVariant = r.weighted([['agent', 10], ['adversary', 1], ['refund key', 1], ['creator', 1]]);
     const signer = { agent: vr.agent, adversary: r.pick(w.adversaries), 'refund key': vr.refundKey, creator: vr.creator }[signerVariant];
     const v = vr.opened ? w.vaultOf(vr) : null;
-    const index = r.chance(0.05) ? vr.sl.length : r.int(vr.sl.length);
+    // Mostly a trading sleeve; the treasury and a sleeve that does not exist are always refused.
+    const index = r.chance(0.05) ? vr.sl.length : r.chance(0.1) || vr.sl.length === 1 ? 0 : 1 + r.int(vr.sl.length - 1);
     const sl = vr.sl[index] ?? vr.sl[0];
     const usd = sl.reserve === USDC_MINT;
     const held = v?.sleeves[index]?.positions.find((p) => p.mint === w.TOK)?.held ?? 0n;
@@ -785,8 +792,8 @@ const ACTIONS = {
     const ix_ = I.recordProposal({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, kind: V.PROPOSAL_KIND.swap, sleeve: index, inputMint, outputMint, amount, minOut, approveBy });
     const mustFail = signerVariant !== 'agent' ? 'only the agent proposes' : !vr.opened ? 'not opened'
       : !v.creatorConfirmed ? 'not active' : v.lockedDown ? 'locked down' : v.exiting ? 'exiting'
-        : side === 'no such sleeve' ? 'no such sleeve' : side === 'unlisted' ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
-    const res = await w.step(vr, `record_proposal/${side}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
+        : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
+    const res = await w.step(vr, `record_proposal/${index === 0 ? 'treasury ' : ''}${side}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
     if (res.r.ok) vr.m.approval = null; // a new proposal replaces any approval
   },
 
@@ -835,7 +842,7 @@ const ACTIONS = {
     // token program refuses it first. Wrap the sleeve's SOL, or drop the proposal.
     const input0 = w.ata(sl.address, inputMint);
     const avail = inputMint === WSOL_MINT ? (w.raw(input0) ? w.lam(input0) - w.env.rent(165) : 0n) : w.tokenAmount(input0);
-    if (avail < p.amount && inputMint === sl.reserve && sl.index > 0 && r.chance(0.6)) {
+    if (avail < p.amount && inputMint === sl.reserve && sl.index > 0 && r.chance(0.9)) {
       // A trading sleeve is funded by moves; sometimes someone sends it the reserve from outside instead.
       await w.createAta(sl.address, inputMint);
       const need = p.amount - avail;

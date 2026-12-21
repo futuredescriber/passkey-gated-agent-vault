@@ -29,8 +29,9 @@
 // the vault). Results (no addresses) go to fork/results/<case>.json.
 //
 // Each case opens a vault with `wallet_open`, as a real one is (the funding
-// wallet and the passkey sign one transaction), then trades in its one
-// strict wrapped-SOL sleeve, which lists the case's token.
+// wallet and the passkey sign one transaction), moves SOL from the
+// treasury to its one strict wrapped-SOL trading sleeve, which lists the
+// case's token, and trades there.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,15 +71,15 @@ const T22 = V.TOKEN_2022_PROGRAM;
 const KEEPER_AMMS = 'BisonFi,Scorch,HumidiFi,SolFi,SolFi V2,TesseraV,GoonFi V2,ZeroFi,Obric V2,Deriverse,Hadron,AlphaQ,Aquifer';
 
 /**
- * Each case: a buy in the vault's one sleeve (wrapped SOL as reserve, the
+ * Each case: a buy in the vault's trading sleeve (wrapped SOL as reserve, the
  * token listed) and (optionally) the sell of what it bought. Amounts stay
  * inside the program's hard ceilings (0.25 SOL per trade).
  */
 export const CASES = {
-  'classic-buy-sell': { sleeve: 0, reserve: MINT.SOL, token: MINT.JUP, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
-  'token2022-buy-sell': { sleeve: 0, reserve: MINT.SOL, token: MINT.MOONBOY, tokenProgram: T22, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
-  'multi-hop': { sleeve: 0, reserve: MINT.SOL, token: MINT.WIF, amount: 100_000_000n, sell: false, params: { excludeDexes: `${KEEPER_AMMS},Whirlpool,Raydium CLMM,Raydium` }, wantHops: 2 },
-  'refused-extension': { sleeve: 0, reserve: MINT.SOL, token: MINT.PYUSD, tokenProgram: T22, amount: 100_000_000n, refused: true, params: {} },
+  'classic-buy-sell': { sleeve: 1, reserve: MINT.SOL, token: MINT.JUP, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
+  'token2022-buy-sell': { sleeve: 1, reserve: MINT.SOL, token: MINT.MOONBOY, tokenProgram: T22, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
+  'multi-hop': { sleeve: 1, reserve: MINT.SOL, token: MINT.WIF, amount: 100_000_000n, sell: false, params: { excludeDexes: `${KEEPER_AMMS},Whirlpool,Raydium CLMM,Raydium` }, wantHops: 2 },
+  'refused-extension': { sleeve: 1, reserve: MINT.SOL, token: MINT.PYUSD, tokenProgram: T22, amount: 100_000_000n, refused: true, params: {} },
 };
 
 // ------------------------------------------------------------------ keys
@@ -97,7 +98,7 @@ const passkey = H.newPasskey(H.ORIGIN);
 const salt = new Uint8Array(crypto.randomBytes(32));
 const setupOpts = (c) => ({
   passkey, salt, agent: executor, refundKey,
-  settings: { sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: 250_000_000n, dayCap: 1_250_000_000n, strict: true, tokens: [c.token] }] },
+  settings: { sleeves: [V.instructions.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: 250_000_000n, dayCap: 1_250_000_000n, strict: true, tokens: [c.token] }] },
 });
 const setupFor = (c) => H.setupOf(setupOpts(c));
 
@@ -127,7 +128,7 @@ async function jupiter(inputMint, outputMint, amount, destination, params) {
  * maxAccounts can only lower it.
  */
 function legParams(c, params, [inputMint, outputMint, inputProgram, outputProgram]) {
-  const { vault, sleeve } = setupFor(c);
+  const { vault, trading: sleeve } = setupFor(c);
   const own = swapIxs({ vault, executor }, { sleeve: c.sleeve, inputMint, outputMint, inputProgram, outputProgram, route: [], executor });
   const budget = v1RouteAccountBudget({ payer: executor.address, instructions: own,
     shared: [executor.address, V.associatedTokenAddress(executor.address, inputMint, inputProgram), V.associatedTokenAddress(sleeve, outputMint, outputProgram)] });
@@ -139,7 +140,7 @@ async function routes(name, c) {
   const cache = path.join(local, 'routes', `${name}.json`);
   if (fs.existsSync(cache) && process.env.FORK_CACHE) return JSON.parse(fs.readFileSync(cache, 'utf8'));
   const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
-  const s = setupFor(c).sleeve;
+  const s = setupFor(c).trading;
   const out = {};
   const buyParams = legParams(c, c.params, [c.reserve, c.token, V.TOKEN_PROGRAM, tp]);
   out.buy = await jupiter(c.reserve, c.token, c.amount, V.associatedTokenAddress(s, c.token, tp), buyParams);
@@ -171,11 +172,11 @@ async function startFork(name, c, r) {
     route.swapInstruction.accounts.forEach((a) => keys.add(a.pubkey));
     Object.keys(route.addressesByLookupTableAddress ?? {}).forEach((a) => keys.add(a));
   }
-  const { vault, intake, sleeve: s, wsol } = setupFor(c);
-  for (const k of [executor.address, vault, intake, s]) keys.delete(k);
+  const { vault, intake, sleeve: treasury, wsol, trading: s, tradingWsol } = setupFor(c);
+  for (const k of [executor.address, vault, intake, treasury, s]) keys.delete(k);
   const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
-  // Every account of the vault is made here: the opening creates the sleeve's wrapped-SOL account, instructions the others.
-  for (const k of [wsol, V.associatedTokenAddress(s, c.token, tp), V.associatedTokenAddress(executor.address, c.reserve), V.associatedTokenAddress(executor.address, c.token, tp)]) keys.delete(k);
+  // Every account of the vault is made here: the opening creates the treasury's wrapped-SOL account, instructions the others.
+  for (const k of [wsol, tradingWsol, V.associatedTokenAddress(s, c.token, tp), V.associatedTokenAddress(executor.address, c.reserve), V.associatedTokenAddress(executor.address, c.token, tp)]) keys.delete(k);
   for (const b of BUILTIN) keys.delete(b);
   const list = [...keys];
   const infos = [];
@@ -273,11 +274,16 @@ async function runCase(name) {
     if (!opened.ok) throw new Error(`wallet_open failed: ${opened.err}`);
     const vault = ctx.vault;
     const tp = c.tokenProgram ?? V.TOKEN_PROGRAM;
-    const s = ctx.sleeve;
-    // Accounts the route needs: the sleeve's token account and the executor's.
+    const s = ctx.trading;
+    // Accounts the route needs: the trading sleeve's token accounts and the executor's.
+    await env.ata(s, c.reserve);
     await env.ata(s, c.token, tp);
     await env.ata(executor.address, c.reserve);
     await env.ata(executor.address, c.token, tp);
+    // The opening money is in the treasury, which never trades: a move the passkey approves gives the sleeve its money.
+    const move = { programId: PROGRAM_ID, vault, from: 0, to: c.sleeve, mint: c.reserve };
+    await env.ok([V.instructions.recordMove({ ...move, proposer: executor.address, amount: c.amount * 2n, approveBy: env.now() + 600 })], [executor]);
+    step({ name: 'move to the trading sleeve', ...await env.send([...act.approve(ctx), V.instructions.executeMove(move)]), note: `${c.amount * 2n} lamports` });
     for (const leg of ['buy', 'sell']) {
       const build = r[leg];
       if (!build) continue;

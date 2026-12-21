@@ -209,7 +209,7 @@ test('setup: the decision comes only from the terminal, after every setting and 
   n.use({ accounts: { [V.USDC_MINT]: account(V.TOKEN_PROGRAM, mint), [jup]: account(V.TOKEN_PROGRAM, mint) } });
   const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Local demo pairs', 'usdc,jup'], ['Token list mode', 'expandable'], ['Type yes', 'yes']] });
   assert.equal(where.code, 0, where.out + where.err);
-  assert.match(where.out + where.err, /expandable by passkey/);
+  assert.match(where.out + where.err, /can grow to eight, each added by your passkey/);
   assert.match(where.out + where.err, /JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/);
 });
 

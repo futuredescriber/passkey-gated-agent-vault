@@ -17,6 +17,7 @@ provides_tools:
   - agent_vault_status
   - agent_vault_close_table
   - agent_vault_propose_trade
+  - agent_vault_propose_move
   - agent_vault_trade_status
   - agent_vault_execute_trade
 config_schema:

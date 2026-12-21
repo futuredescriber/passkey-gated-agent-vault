@@ -17,11 +17,12 @@ const AGENT = key(0x11);
 const REFUND_KEY = key(0x22);
 const CREATOR = key(0x33);
 const PASSKEY = { pubkey: Uint8Array.of(2, ...fill(0x44)), rpIdHash: V.rpIdHash('vault.example'), origin: 'https://vault.example' };
+// A trading sleeve; every setup starts with the treasury (I.TREASURY).
 const SLEEVE = { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens: [key(0x55)] };
 
 const settings = (over = {}) => ({
   network: fill(1), proposer: AGENT, executor: AGENT, recovery: REFUND_KEY, settingsDelay: 86_400, recoveryDelay: 259_200,
-  executionWindow: 120, singleDestinationOk: true, passkeys: [PASSKEY], destinations: [], sleeves: [SLEEVE], ...over,
+  executionWindow: 120, singleDestinationOk: true, passkeys: [PASSKEY], destinations: [], sleeves: [I.TREASURY, SLEEVE], ...over,
 });
 const config = (over) => I.encodeConfig(settings(over), { check: false });
 const parts = (over = {}) => ({ config: config(), agentFee: V.DEFAULT_AGENT_FEE, salt: fill(0x66), ...over });
@@ -45,8 +46,8 @@ test('a setup is config | agent fee (7 bytes) | opening mode (29) | salt with no
   // Both ends of the agent fee's range, and no or eight listed tokens.
   for (const agentFee of [V.MIN_AGENT_FEE, V.AGENT_FEE_CAP]) assert.equal(I.decodeSetup(I.encodeSetup(parts({ agentFee }))).agentFee, agentFee);
   for (const n of [0, 8]) {
-    const c = config({ sleeves: [{ ...SLEEVE, tokens: Array.from({ length: n }, (_, i) => key(0x80 + i)) }] });
-    assert.equal(I.encodeSetup(parts({ config: c })).length, 270 + 32 * n + 40);
+    const c = config({ sleeves: [I.TREASURY, { ...SLEEVE, tokens: Array.from({ length: n }, (_, i) => key(0x80 + i)) }] });
+    assert.equal(I.encodeSetup(parts({ config: c })).length, 320 + 32 * n + 40);
   }
 });
 
@@ -60,12 +61,15 @@ test('encodeSetup and decodeSetup refuse every wrong shape', () => {
     'two destinations': [{ config: config({ destinations: [REFUND_KEY, CREATOR] }) }, /no destination/],
     'no refund key': [{ config: config({ recovery: null }) }, /refund key/],
     'a single destination not accepted': [{ config: config({ singleDestinationOk: false }) }, /single destination/],
-    'five sleeves': [{ config: config({ sleeves: [SLEEVE, SLEEVE, SLEEVE, SLEEVE, SLEEVE] }) }, /one to 4 sleeves/],
+    'five sleeves': [{ config: config({ sleeves: [I.TREASURY, SLEEVE, SLEEVE, SLEEVE, SLEEVE] }) }, /one to 4 sleeves/],
     'no sleeve': [{ config: config({ sleeves: [] }) }, /one to 4 sleeves/],
-    'a USDC treasury': [{ config: config({ sleeves: [{ ...SLEEVE, reserveMint: V.USDC_MINT }] }) }, /treasury.*wrapped SOL/],
-    'another reserve on a trading sleeve': [{ config: config({ sleeves: [SLEEVE, { ...SLEEVE, reserveMint: CREATOR }] }) }, /wrapped SOL or USDC/],
-    'a sleeve that is not strict': [{ config: config({ sleeves: [{ ...SLEEVE, strict: false }] }) }, /fixed or expandable/],
-    'a trading sleeve that is not strict': [{ config: config({ sleeves: [SLEEVE, { ...SLEEVE, strict: false }] }) }, /fixed or expandable/],
+    'a USDC treasury': [{ config: config({ sleeves: [{ ...I.TREASURY, reserveMint: V.USDC_MINT }, SLEEVE] }) }, /treasury.*wrapped SOL/],
+    'a treasury with a cap': [{ config: config({ sleeves: [{ ...I.TREASURY, dayCap: 1n }, SLEEVE] }) }, /treasury.*never trades/],
+    'an expandable treasury': [{ config: config({ sleeves: [{ ...I.TREASURY, expandable: true }, SLEEVE] }) }, /treasury.*never trades/],
+    'a treasury with a token': [{ config: config({ sleeves: [{ ...I.TREASURY, tokens: [key(0x55)] }, SLEEVE] }) }, /treasury.*never trades/],
+    'another reserve on a trading sleeve': [{ config: config({ sleeves: [I.TREASURY, { ...SLEEVE, reserveMint: CREATOR }] }) }, /wrapped SOL or USDC/],
+    'a treasury that is not strict': [{ config: config({ sleeves: [{ ...I.TREASURY, strict: false }] }) }, /fixed or expandable/],
+    'a trading sleeve that is not strict': [{ config: config({ sleeves: [I.TREASURY, { ...SLEEVE, strict: false }] }) }, /fixed or expandable/],
     'a proposer that is not the executor': [{ config: config({ proposer: CREATOR }) }, /agent/],
     'no agent key': [{ config: config({ proposer: V.SYSTEM_PROGRAM, executor: V.SYSTEM_PROGRAM }) }, /agent/],
     'the agent key as the refund key': [{ config: config({ proposer: REFUND_KEY, executor: REFUND_KEY }) }, /agent/],
@@ -281,14 +285,14 @@ test('wallet opening binds the signer, canonical setup and proof, and checks the
   assert.equal(ix.accounts[9].address, V.INSTRUCTIONS_SYSVAR);
   assert.equal(ix.accounts[9].writable, false);
   assert.deepEqual(ix.accounts.slice(10), [{ address: SLEEVE.tokens[0], signer: false, writable: false }]);
-  // The reserve mint (wrapped SOL) goes as code 0, the rest of the sleeve header as is.
-  const compact = V.concat(setup.slice(0, 220), V.u8(0), setup.slice(252, 270), setup.slice(-40));
+  // Each reserve mint (wrapped SOL) goes as code 0, the rest of the sleeve headers as is.
+  const compact = V.concat(setup.slice(0, 220), V.u8(0), setup.slice(252, 270), V.u8(0), setup.slice(302, 320), setup.slice(-40));
   assert.deepEqual(ix.data, V.concat(V.u8(29), V.u64(V.X), V.u16(compact.length), compact, V.i64(42), args.approval.clientDataJSON));
   assert.throws(() => I.walletOpen({ ...args, amount: V.X - 1n }), /amount/);
   assert.throws(() => I.walletOpen({ ...args, wallet: AGENT }), /wallet/);
   assert.throws(() => I.walletOpen({ ...args, passkey: { ...PASSKEY, origin: 'https://other.example' } }), /passkey/);
   for (const n of [5, 6, 8, 9]) {
-    const c = config({ sleeves: [{ ...SLEEVE, tokens: Array.from({ length: n }, (_, i) => key(100 + i)) }] });
+    const c = config({ sleeves: [I.TREASURY, { ...SLEEVE, tokens: Array.from({ length: n }, (_, i) => key(100 + i)) }] });
     const build = () => I.walletOpen({ ...args, setup: I.encodeSetup(parts({ config: c })) });
     if (n <= 8) assert.equal(build().accounts.length, 10 + n);
     else assert.throws(build, /too many starter tokens/);
@@ -297,25 +301,25 @@ test('wallet opening binds the signer, canonical setup and proof, and checks the
 
 test('wallet opening with four sleeves sends each sleeve\'s header without its mints, and the mints sleeve by sleeve', () => {
   const sleeves = [
+    I.TREASURY,
     { ...SLEEVE, tokens: [key(0x61), key(0x62)] },
     { ...SLEEVE, perTradeCap: 1n, dayCap: 2n, expandable: true, tokens: [] },
-    { ...SLEEVE, tokens: [key(0x63)] },
     { ...SLEEVE, reserveMint: V.USDC_MINT, perTradeCap: 3n, dayCap: 4n, tokens: [key(0x61), V.WSOL_MINT] },
   ];
   const setup = I.encodeSetup(parts({ config: config({ sleeves }) }));
   const ix = I.walletOpen({ programId: PROGRAM, wallet: CREATOR, setup, amount: V.X, passkey: PASSKEY,
     approval: { expiresAt: 42, clientDataJSON: V.utf8('client data') } });
-  const mints = [key(0x61), key(0x62), key(0x63), key(0x61), V.WSOL_MINT];
+  const mints = [key(0x61), key(0x62), key(0x61), V.WSOL_MINT];
   assert.deepEqual(ix.accounts.slice(10).map((a) => a.address), mints);
   // 219 bytes before the sleeve count, then 19 per sleeve (a reserve code
   // instead of its 32-byte mint), then the 40-byte tail.
   const { compact } = I.compactSetup(setup);
   assert.equal(compact.length, 219 + 1 + 4 * 19 + 40);
   assert.equal(compact[219], 4);
-  const head = (i) => setup.slice(220 + [0, 2, 2, 3][i] * 32 + i * 50, 220 + [0, 2, 2, 3][i] * 32 + (i + 1) * 50);
+  const head = (i) => setup.slice(220 + [0, 0, 2, 2][i] * 32 + i * 50, 220 + [0, 0, 2, 2][i] * 32 + (i + 1) * 50);
   assert.deepEqual([0, 1, 2, 3].map((i) => compact[220 + 19 * i]), [0, 0, 0, 1], 'reserve codes');
   assert.deepEqual(compact.slice(220, 296), V.concat(...[0, 1, 2, 3].map((i) => V.concat(V.u8(i === 3 ? 1 : 0), head(i).slice(32)))));
-  assert.deepEqual([0, 1, 2, 3].map((i) => compact[220 + 19 * i + 18]), [2, 0, 1, 2]);
+  assert.deepEqual([0, 1, 2, 3].map((i) => compact[220 + 19 * i + 18]), [0, 2, 0, 2]);
   // Writing the reserves and splicing the mints back gives the setup the vault's address is derived from.
   const rebuilt = [compact.slice(0, 220)];
   let next = 0;

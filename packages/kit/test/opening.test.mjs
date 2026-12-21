@@ -65,14 +65,19 @@ test('a supplied transaction returns its exact message and shows each cap above 
   assert.equal(result.unsignedMessage, b64(Buffer.from(transaction, 'base64').subarray(65)));
   assert.deepEqual(await f.run(), result);
   assert.equal(result.settings.payoutWallet, f.wallet);
-  assert.equal(result.settings.listMode, 'expandable');
   assert.equal(result.settings.networkFee, '10000');
   assert.equal(result.settings.totalDebit, String(V.X + 10000n));
   assert.equal(result.settings.preflightSlot, f.chain.slot);
   assert.equal(result.settings.wrappedRemainder, String(V.X - BigInt(result.settings.agentFee)
     - BigInt(f.chain.getMinimumBalanceForRentExemption(V.VAULT_LEN)) - BigInt(f.chain.getMinimumBalanceForRentExemption(165))));
-  assert.deepEqual(result.settings.starterTokens, tokens);
-  assert.equal(result.warnings.length, 3);
+  assert.equal(result.settings.sleeves.length, 3);
+  assert.match(result.settings.sleeves[1], /^Sleeve 1: .* can grow to eight/);
+  for (const token of tokens) assert.ok(result.settings.sleeves[1].includes(token));
+  assert.deepEqual(result.warnings, [
+    'agentFee is 10000000 lamports. The release default is 0.',
+    'Sleeve 1 perTradeCap is 10000000 lamports. The release default is 1.',
+    'Sleeve 1 dayCap is 50000000 lamports. The release default is 2.',
+  ]);
   assert.equal(f.chain.count('getLatestBlockhash'), 1);
 });
 

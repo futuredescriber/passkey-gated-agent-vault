@@ -44,24 +44,29 @@ const kitAccepts = (ctx) => {
 };
 
 const DAY = H.DAY;
+const T = I.TREASURY;
 const accepted = () => ({
-  'expandable strict list': { settings: { sleeves: sleeve({ expandable: true }) } },
+  'expandable strict list': { settings: { sleeves: [T, ...sleeve({ expandable: true })] } },
   'smallest delays and window': { settings: { settingsDelay: DAY, recoveryDelay: 3 * DAY, executionWindow: 30 } },
   'largest delays and window': { settings: { settingsDelay: 30 * DAY, recoveryDelay: 90 * DAY, executionWindow: 600 } },
-  'largest caps': { settings: { sleeves: sleeve({ perTradeCap: 250_000_000n, dayCap: 1_250_000_000n }) } },
+  'largest caps': { settings: { sleeves: [T, ...sleeve({ perTradeCap: 250_000_000n, dayCap: 1_250_000_000n })] } },
   'no tokens': {},
   'eight tokens': { tokens: mints.slice(0, 8) },
   'a treasury and three trading sleeves, with tokens in each': () => ({ settings: { sleeves: [
-    ...sleeve({ tokens: mints.slice(0, 2) }), ...sleeve({ expandable: true, tokens: mints.slice(2, 4) }),
+    T, ...sleeve({ expandable: true, tokens: mints.slice(2, 4) }),
     ...sleeve({ tokens: [mints[0]] }), ...usdc({ tokens: [mints[4], V.WSOL_MINT] }),
   ] } }),
   'the largest SOL and USDC caps, shared across sleeves': { settings: { sleeves: [
-    ...sleeve({ perTradeCap: 250_000_000n, dayCap: 1_000_000_000n }), ...sleeve({ perTradeCap: 250_000_000n, dayCap: 250_000_000n }),
-    ...usdc({ perTradeCap: 50_000_000n, dayCap: 150_000_000n }), ...usdc({ perTradeCap: 50_000_000n, dayCap: 100_000_000n }),
+    T, ...sleeve({ perTradeCap: 250_000_000n, dayCap: 1_000_000_000n }), ...sleeve({ perTradeCap: 250_000_000n, dayCap: 250_000_000n }),
+    ...usdc({ perTradeCap: 50_000_000n, dayCap: 250_000_000n }),
   ] } },
-  'eight tokens in each of four sleeves': () => ({ settings: { sleeves: [
-    ...sleeve({ tokens: mints.slice(0, 8) }), ...sleeve({ tokens: mints.slice(1, 9) }),
-    ...sleeve({ tokens: mints.slice(0, 8) }), ...usdc({ tokens: [...mints.slice(1, 8), V.WSOL_MINT] }),
+  'the USDC ceiling, shared across sleeves': { settings: { sleeves: [
+    T, ...usdc({ perTradeCap: 50_000_000n, dayCap: 150_000_000n }), ...usdc({ perTradeCap: 50_000_000n, dayCap: 100_000_000n }),
+  ] } },
+  'a treasury alone': { settings: { sleeves: [T] } },
+  'eight tokens in each of three trading sleeves': () => ({ settings: { sleeves: [
+    T, ...sleeve({ tokens: mints.slice(0, 8) }), ...sleeve({ tokens: mints.slice(1, 9) }),
+    ...usdc({ tokens: [...mints.slice(1, 8), V.WSOL_MINT] }),
   ] } }),
   'smallest agent fee': { agentFee: V.MIN_AGENT_FEE },
   'largest agent fee': { agentFee: V.AGENT_FEE_CAP },
@@ -74,28 +79,33 @@ const refused = () => ({
   'execution window too short': { settings: { executionWindow: 29 } },
   'execution window too long': { settings: { executionWindow: 601 } },
   'negative delay': { settings: { recoveryDelay: -1 } },
-  'per-trade cap over its ceiling': { settings: { sleeves: sleeve({ perTradeCap: 250_000_001n, dayCap: 300_000_000n }) } },
-  'per-trade cap over the 24-hour cap': { settings: { sleeves: sleeve({ perTradeCap: 2n }) } },
-  '24-hour cap over its ceiling': { settings: { sleeves: sleeve({ dayCap: 1_250_000_001n }) } },
+  'per-trade cap over its ceiling': { settings: { sleeves: [T, ...sleeve({ perTradeCap: 250_000_001n, dayCap: 300_000_000n })] } },
+  'per-trade cap over the 24-hour cap': { settings: { sleeves: [T, ...sleeve({ perTradeCap: 2n })] } },
+  '24-hour cap over its ceiling': { settings: { sleeves: [T, ...sleeve({ dayCap: 1_250_000_001n })] } },
   'nine tokens': { tokens: mints },
   'a repeated token': { tokens: [mints[0], mints[0]] },
   'wrapped SOL as a token': { tokens: [V.WSOL_MINT] },
   'a zero token': { tokens: [V.SYSTEM_PROGRAM] },
-  'a USDC treasury': { settings: { sleeves: usdc() } },
-  'another reserve on a trading sleeve': { settings: { sleeves: [...sleeve(), ...sleeve({ reserveMint: V.TOKEN_PROGRAM })] } },
-  'a sleeve that is not strict': { settings: { sleeves: sleeve({ strict: false }) } },
-  'a trading sleeve that is not strict': { settings: { sleeves: [...sleeve(), ...usdc({ strict: false })] } },
-  'five sleeves': { settings: { sleeves: [...sleeve(), ...sleeve(), ...sleeve(), ...sleeve(), ...sleeve()] } },
+  'a treasury with caps': { settings: { sleeves: sleeve() } },
+  'a treasury with a 24-hour cap only': { settings: { sleeves: [{ ...T, dayCap: 1n }, ...sleeve()] } },
+  'a treasury that lists a token': () => ({ settings: { sleeves: [{ ...T, tokens: [mints[0]] }, ...sleeve()] } }),
+  'a treasury with an expandable list': { settings: { sleeves: [{ ...T, expandable: true }, ...sleeve()] } },
+  'a treasury that is not strict': { settings: { sleeves: [{ ...T, strict: false }, ...sleeve()] } },
+  'a USDC treasury': { settings: { sleeves: [{ ...T, reserveMint: V.USDC_MINT }] } },
+  'another reserve on a trading sleeve': { settings: { sleeves: [T, ...sleeve({ reserveMint: V.TOKEN_PROGRAM })] } },
+  'a sleeve that is not strict': { settings: { sleeves: [T, ...sleeve({ strict: false })] } },
+  'a trading sleeve that is not strict': { settings: { sleeves: [T, ...usdc({ strict: false })] } },
+  'five sleeves': { settings: { sleeves: [T, ...sleeve(), ...sleeve(), ...sleeve(), ...sleeve()] } },
   'the SOL sleeves\' 24-hour caps over the ceiling together': { settings: { sleeves: [
-    ...sleeve({ dayCap: 1_000_000_000n }), ...sleeve({ dayCap: 250_000_001n }),
+    T, ...sleeve({ dayCap: 1_000_000_000n }), ...sleeve({ dayCap: 250_000_001n }),
   ] } },
   'the USDC sleeves\' 24-hour caps over the ceiling together': { settings: { sleeves: [
-    ...sleeve(), ...usdc({ dayCap: 200_000_000n }), ...usdc({ dayCap: 50_000_001n }),
+    T, ...usdc({ dayCap: 200_000_000n }), ...usdc({ dayCap: 50_000_001n }),
   ] } },
-  'a USDC per-trade cap over its ceiling': { settings: { sleeves: [...sleeve(), ...usdc({ perTradeCap: 50_000_001n, dayCap: 60_000_000n })] } },
-  'a USDC sleeve listing USDC': { settings: { sleeves: [...sleeve(), ...usdc({ tokens: [V.USDC_MINT] })] } },
-  'a repeated token in a trading sleeve': () => ({ settings: { sleeves: [...sleeve(), ...sleeve({ tokens: [mints[1], mints[1]] })] } }),
-  'nine tokens in a trading sleeve': () => ({ settings: { sleeves: [...sleeve(), ...usdc({ tokens: mints })] } }),
+  'a USDC per-trade cap over its ceiling': { settings: { sleeves: [T, ...usdc({ perTradeCap: 50_000_001n, dayCap: 60_000_000n })] } },
+  'a USDC sleeve listing USDC': { settings: { sleeves: [T, ...usdc({ tokens: [V.USDC_MINT] })] } },
+  'a repeated token in a trading sleeve': () => ({ settings: { sleeves: [T, ...sleeve({ tokens: [mints[1], mints[1]] })] } }),
+  'nine tokens in a trading sleeve': () => ({ settings: { sleeves: [T, ...usdc({ tokens: mints })] } }),
   'no sleeve': { settings: { sleeves: [] } },
   'no recovery key': { settings: { recovery: null } },
   'two destinations': { settings: { destinations: [key(), key()] } },
@@ -174,15 +184,14 @@ test('[kit] the byte-for-byte check accepts every real state of an opened vault,
   // A swap changes the proposal, the windows and the positions.
   await env.ata(ctx.executor.address, V.WSOL_MINT);
   await env.mintTo(token, await env.ata(ctx.executor.address, token), 1_000_000n);
-  await H.fundSleeve(ctx, 0, token, 0n);
-  await H.fundSleeve(ctx, 0, V.WSOL_MINT, 0n);
+  await H.fundSleeve(ctx, 1, token, 0n);
   await env.fund(ctx.executor.address, 1_000_000_000n);
   await env.ok([H.propose(ctx, { inputMint: V.WSOL_MINT, outputMint: token, amount: 5_000_000n, minOut: 1_000n })], [ctx.proposer]);
   accepts(ctx, 'with a proposal');
   await env.ok(H.act.approve(ctx));
   accepts(ctx, 'with an approved proposal');
   await env.ok(H.swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: token, deliver: 1_500n }), [ctx.executor], { feePayer: ctx.executor });
-  assert.equal(env.vault(ctx.vault).sleeves[0].positions.length, 1);
+  assert.equal(env.vault(ctx.vault).sleeves[1].positions.length, 1);
   accepts(ctx, 'after a swap');
 
   await env.ok(H.act.lockDown(ctx));
@@ -213,11 +222,11 @@ test('[kit] the kit accepts real vaults in every state, with eight listed tokens
   state('confirmed');
   await env.ata(ctx.executor.address, V.WSOL_MINT);
   await env.mintTo(token, await env.ata(ctx.executor.address, token), 1_000_000n);
-  await H.fundSleeve(ctx, 0, token, 0n);
+  await H.fundSleeve(ctx, 1, token, 0n);
   await env.fund(ctx.executor.address, 1_000_000_000n);
   await H.approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: token, amount: 5_000_000n, minOut: 1_000n });
   await env.ok(H.swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: token, deliver: 1_500n }), [ctx.executor], { feePayer: ctx.executor });
-  assert.equal(env.vault(ctx.vault).sleeves[0].positions.length, 1);
+  assert.equal(env.vault(ctx.vault).sleeves[1].positions.length, 1);
   state('traded');
   await env.ok(H.act.lockDown(ctx));
   state('locked down');

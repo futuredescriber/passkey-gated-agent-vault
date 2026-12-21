@@ -13,11 +13,12 @@ Every vault is opened directly by `wallet_open` (tag 29): the funding wallet
 and the owner's passkey open, fund, and activate it in one transaction. There
 is no helper key, no protocol fee, no compile-time address configuration, and
 no unconfirmed intermediate state. Each vault holds one passkey and one to
-four sleeves: sleeve 0, the treasury (wrapped-SOL reserve), and up to three
-trading sleeves (wrapped-SOL or USDC reserve), each with up to eight listed
+four sleeves: sleeve 0, the treasury (wrapped-SOL reserve; it holds and pays
+out, and never trades), and up to three trading sleeves (wrapped-SOL or USDC reserve), each with up to eight listed
 tokens and eight held positions ([sleeves design](../../docs/SLEEVES.md)). A
 move between two sleeves (`record_proposal` kind 3, then `execute_move`, tag
-30) needs the passkey's approval of its exact terms. Only the funding wallet
+30) needs the passkey's approval of its exact terms, and nothing else limits
+its size. Only the funding wallet
 enrolled at opening can receive withdrawals (from the treasury) and closing
 proceeds. The vault account is 5,593 bytes. Earlier instructions (`create_vault`,
 settings changes, recovery exits, the first move between sleeves (tag 6, kind
@@ -166,7 +167,10 @@ fee-recipient addresses.
      (a replay, another destination account, the sleeves swapped, or the move
      sent as a swap are refused by the vault), and changes only its two sleeve
      balances, by the same amount; a withdrawal naming a trading sleeve is
-     refused.
+     refused;
+   - (h) the treasury never trades: every opened treasury has zero caps and a
+     fixed empty list, an opening with anything else is refused, and every
+     swap proposal that names sleeve 0 is refused by the vault.
 
    A run is deterministic for its seed. On a failure it prints the seed, the
    rule broken, and the last steps, and writes the whole trace to
@@ -361,8 +365,9 @@ program addresses before anything exists on-chain:
 
 The configuration must have exactly one passkey slot, zero starting
 destinations (with `singleDestinationOk` set), a refund key (stored in the
-`recovery` field), and one strict wrapped-SOL sleeve (mode 1 fixed or mode 2
-expandable). The proposer and executor must be the same agent key, which
+`recovery` field), and one to four sleeves: the treasury first (wrapped SOL,
+zero caps, mode 1, no token), then up to three trading sleeves (wrapped SOL or
+USDC, mode 1 fixed or mode 2 expandable). The proposer and executor must be the same agent key, which
 cannot equal the refund key. The salt cannot be all zeros, and `fee[7]` must
 be `TAG_WALLET_OPEN` (`29`). Older backup-wallet setups and legacy receipt-mode
 setups (`fee[7] == 0`) are refused.
@@ -446,7 +451,8 @@ Solana network fee is separate and still applies if the transaction fails.
   `intake` SOL.
 - **`add_token`** (passkey, tag 28, kind 13; data: approval header | sleeve:u8
   | clientDataJSON; signed payload: mint | sleeve) appends one validated mint
-  to that sleeve when its creation-time strict byte is 2 (`expandable`), while
+  to that sleeve when its creation-time strict byte is 2 (`expandable`; the
+  treasury's never is), while
   the vault is active and the sleeve has fewer than 8 listed tokens.
 - **`execute_move`** (anyone, tag 30, no data; accounts: vault, from-sleeve
   authority, to-sleeve authority, both sleeves' associated token accounts for
@@ -454,7 +460,8 @@ Solana network fee is separate and still applies if the transaction fails.
   inside the execution window, unless the vault is locked down or exiting.
   The move is recorded by the agent key (`record_proposal` kind 3: two
   different sleeves of the vault, one mint that is wrapped SOL or USDC on both
-  sides, minimum 0) and approved by the passkey like a swap.
+  sides, minimum 0) and approved by the passkey like a swap. No cap or window
+  applies to it. `record_proposal` refuses a swap (kind 1) in sleeve 0.
 
 ## Using the program
 

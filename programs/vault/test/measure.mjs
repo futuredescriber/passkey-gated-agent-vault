@@ -41,13 +41,13 @@ await env.ok([systemTransfer(env.payer.address, opened.intake, V.X)]);
 add('sweep_in', await env.ok([I.sweepIn({ programId: PROGRAM_ID, setup: opened.setup })]));
 add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, authority: opened.refundKey.address, vault: opened.vault })], [opened.refundKey]), 'the payer also signs, to pay the fee');
 
-// The other instructions, on an opened vault: one strict wrapped-SOL sleeve,
-// the agent as proposer and executor, the creator as the only destination.
+// The other instructions, on an opened vault: the treasury and one strict
+// wrapped-SOL sleeve that trades, the agent as proposer and executor, the creator as the only destination.
 {
   const O = ' (opened vault)';
   const token = await env.createMint();
   const c = await confirmedVault(env, { agent: await env.keypair(), tokens: [token] });
-  const bought = await fundSleeve(c, 0, token, 0n);
+  const bought = await fundSleeve(c, 1, token, 0n);
   const exWsol = await env.ata(c.executor.address, V.WSOL_MINT);
   await env.mintTo(token, await env.ata(c.executor.address, token), 10n ** 9n);
   await env.ata(c.creator.address, V.WSOL_MINT);
@@ -70,7 +70,7 @@ add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, au
   add(`lock_down${O}`, await env.ok(act.lockDown(c)));
   add(`exit${O}`, await env.ok(act.exit(c, { destination: c.creator.address })));
   add(`exit (switch)${O}`, await env.ok(act.exit(c, { destination: c.creator.address })), 'message kind 10');
-  add(`sweep (token account, transfer + close)${O}`, await env.ok([I.sweep({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, account: bought, mint: token, destination: c.creator.address })]));
+  add(`sweep (token account, transfer + close)${O}`, await env.ok([I.sweep({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 1, account: bought, mint: token, destination: c.creator.address })]));
   add(`sweep (wrapped SOL, unwrap by close)${O}`, await env.ok([I.sweep({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, account: c.wsol, mint: V.WSOL_MINT, destination: c.creator.address })]));
   await env.ok([systemTransfer(env.payer.address, c.sleeve, 1_000_000_000n)]);
   add(`sweep_sol${O}`, await env.ok([I.sweepSol({ programId: PROGRAM_ID, vault: c.vault, sleeveIndex: 0, destination: c.creator.address })]));
@@ -106,13 +106,13 @@ add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, au
 // these rows are the highest of OPENS setups.
 {
   const sleeve = (reserveMint, perTradeCap, dayCap) => ({ reserveMint, perTradeCap, dayCap, strict: true, expandable: false, tokens: [] });
-  const sleeves = [sleeve(V.WSOL_MINT, 100_000_000n, 400_000_000n), sleeve(V.WSOL_MINT, 10_000_000n, 50_000_000n), sleeve(V.USDC_MINT, 5_000_000n, 25_000_000n)];
+  const sleeves = [I.TREASURY, sleeve(V.WSOL_MINT, 10_000_000n, 50_000_000n), sleeve(V.USDC_MINT, 5_000_000n, 25_000_000n)];
   const token = await env.createMint();
   const highest = {};
   const keep = (name, r, note) => { if (!highest[name] || r.cu > highest[name].r.cu) highest[name] = { r, note }; };
   const M = ' (three-sleeve vault)';
   for (let i = 0; i < OPENS; i++) {
-    const c = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves: sleeves.map((s, k) => (k === 0 ? { ...s, tokens: [token] } : s)) } });
+    const c = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves: sleeves.map((s, k) => (k === 1 ? { ...s, tokens: [token] } : s)) } });
     const usdc = [];
     for (let k = 0; k < 3; k++) {
       await env.ata(V.sleeveAddress(PROGRAM_ID, c.vault, k)[0], V.WSOL_MINT);
@@ -129,11 +129,11 @@ add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, au
     keep(`execute_move (USDC, treasury to sleeve 2)${M}`, await env.ok(exec(0, 2, V.USDC_MINT)));
     await env.ok([move(1, 0, V.WSOL_MINT, 1_000_000n)], [c.proposer]);
     keep(`approve + execute_move in one transaction${M}`, await env.ok([...act.approve(c), ...exec(1, 0, V.WSOL_MINT)]), 'precompile + approve + execute_move');
-    await fundSleeve(c, 0, token, 0n);
+    await fundSleeve(c, 1, token, 0n);
     await env.ata(c.executor.address, V.WSOL_MINT);
     await env.mintTo(token, await env.ata(c.executor.address, token), 10n ** 9n);
     await approvedSwap(c, { inputMint: V.WSOL_MINT, outputMint: token, amount: 10_000_000n, minOut: 1n });
-    keep(`sync + begin_swap + one token transfer + finish_swap (buy)${M}`, await env.ok(swapIxs(c, { inputMint: V.WSOL_MINT, outputMint: token, deliver: 1000n }), [c.executor], { feePayer: c.executor }), 'the treasury buys; the wrapped-SOL input is synced first');
+    keep(`sync + begin_swap + one token transfer + finish_swap (buy)${M}`, await env.ok(swapIxs(c, { inputMint: V.WSOL_MINT, outputMint: token, deliver: 1000n }), [c.executor], { feePayer: c.executor }), 'sleeve 1 buys; the wrapped-SOL input is synced first');
   }
   for (const [name, { r, note }] of Object.entries(highest)) add(name, r, note ? `highest of ${OPENS} setups; ${note}` : `highest of ${OPENS} setups`);
 }

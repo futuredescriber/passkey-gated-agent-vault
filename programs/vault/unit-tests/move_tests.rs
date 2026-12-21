@@ -1,5 +1,5 @@
-//! Moves between sleeves, the per-sleeve token list, and the opening's
-//! sleeve shape: the pure rules in `vault_core::{proposal, moves, listing,
+//! Moves between sleeves, the treasury that never trades, the per-sleeve
+//! token list, and the opening's sleeve shape: the pure rules in `vault_core::{proposal, moves, listing,
 //! opening}` on a vault built in memory.
 
 use crate::state::*;
@@ -78,6 +78,30 @@ fn record_takes_the_move_terms_and_check_terms_keeps_both_sleeves_in_range() {
     assert_eq!(proposal::record(v, 100, &swap), Err(Error::InvalidInstruction));
 }
 
+/// No settings make the treasury trade: the same buy and sell that sleeve 1
+/// may propose are refused in sleeve 0, even with caps, a listed token and a
+/// position an opening would never give it.
+#[test]
+fn the_treasury_never_trades() {
+    const TOKEN: [u8; 32] = [9; 32];
+    let mut data = vec![0u8; VAULT_LEN];
+    let v = vault(&mut data, 2, 0);
+    v.proposal.state = PROPOSAL_NONE;
+    for s in v.sleeves[..2].iter_mut() {
+        s.per_trade_cap.set(100);
+        s.day_cap.set(100);
+        s.token_count = 1;
+        s.tokens[0] = TOKEN;
+        position::record_buy(&mut s.positions, &TOKEN, 40, 8).unwrap();
+    }
+    for (input_mint, output_mint) in [(WSOL, TOKEN), (TOKEN, WSOL)] {
+        let swap = |sleeve| proposal::Terms { kind: KIND_SWAP, min_out: 1, input_mint, output_mint, ..terms(sleeve, sleeve, WSOL) };
+        assert_eq!(proposal::record(v, 100, &swap(0)), Err(Error::InvalidInstruction));
+        assert_eq!((v.proposal.state, v.proposal_seq.get()), (PROPOSAL_NONE, 0));
+        assert_eq!(proposal::check_swap(&v.sleeves[1], &swap(1)), Ok(()));
+    }
+}
+
 #[test]
 fn execute_needs_an_approved_move_inside_its_window_and_runs_once() {
     let mut data = vec![0u8; VAULT_LEN];
@@ -136,7 +160,7 @@ fn add_token_names_an_expandable_sleeve_of_the_vault() {
 }
 
 #[test]
-fn the_opening_shape_allows_one_to_four_fixed_or_expandable_sleeves_with_a_wsol_treasury() {
+fn the_opening_shape_allows_a_treasury_that_cannot_trade_and_up_to_three_fixed_or_expandable_sleeves() {
     let mut data = vec![0u8; VAULT_LEN];
     let v = vault(&mut data, 4, 0);
     v.unproven_count = 1;
@@ -155,6 +179,14 @@ fn the_opening_shape_allows_one_to_four_fixed_or_expandable_sleeves_with_a_wsol_
     v.sleeve_count = 0;
     assert_eq!(opening::check_setup_shape(v), Err(Error::BadConfig));
     v.sleeve_count = 4;
-    v.sleeves[0].reserve_mint = usdc();
-    assert_eq!(opening::check_setup_shape(v), Err(Error::BadConfig));
+    // The treasury: wrapped SOL, and none of what a sleeve trades with.
+    let treasury = v.sleeves[0];
+    let changes: [fn(&mut Sleeve); 4] =
+        [|s| s.reserve_mint = usdc(), |s| s.day_cap.set(1), |s| s.strict = 2, |s| s.token_count = 1];
+    for change in changes {
+        change(&mut v.sleeves[0]);
+        assert_eq!(opening::check_setup_shape(v), Err(Error::BadConfig));
+        v.sleeves[0] = treasury;
+    }
+    assert_eq!(opening::check_setup_shape(v), Ok(()));
 }

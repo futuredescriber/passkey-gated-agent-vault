@@ -15,7 +15,7 @@ test('a wSOL output account with unsynchronised SOL: a route that delivers nothi
   const env = await Env.create();
   const meme = await env.createMint();
   const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
-  await fundSleeve(ctx, 0, meme, 0n);
+  await fundSleeve(ctx, 1, meme, 0n);
   await env.ata(ctx.executor.address, V.WSOL_MINT);
   await env.mintTo(meme, await env.ata(ctx.executor.address, meme), 1_000n);
   await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 10_000_000n, minOut: 1_000n });

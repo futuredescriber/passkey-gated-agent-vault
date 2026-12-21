@@ -377,7 +377,8 @@ const PROPOSAL_STATES = ['none', 'pending', 'approved'];
 function describeProposal(v, now) {
   const p = v.proposal;
   const state = PROPOSAL_STATES[p.state] ?? 'unknown';
-  const out = { state, seq: String(p.seq), inputMint: p.inputMint, outputMint: p.outputMint, amount: String(p.amount), minOut: String(p.minOut) };
+  const move = p.kind === V.PROPOSAL_KIND.move;
+  const out = { state, kind: move ? 'move' : 'trade', sleeve: p.sleeve, ...(move && { toSleeve: p.toSleeve }), seq: String(p.seq), inputMint: p.inputMint, outputMint: p.outputMint, amount: String(p.amount), minOut: String(p.minOut) };
   if (state === 'pending') Object.assign(out, { approveBy: Number(p.approveBy), expired: now > Number(p.approveBy) });
   if (state === 'approved') {
     const executeBy = Number(p.approvedAt + v.executionWindow);
@@ -401,33 +402,76 @@ async function send(rpc, agent, instructions, check) {
   return tx.signature;
 }
 
-/** Records one swap proposal (record_proposal), signed and paid by the agent key. The owner approves it on the approval page. */
+/** A sleeve number of this setup from `least` up. Sleeve 0, the treasury, never trades. */
+function sleeveOf(s, value, name, least = 0) {
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < least || n >= s.config.sleeves.length) {
+    fail(s.config.sleeves.length > least ? `${name} must be a sleeve number from ${least} to ${s.config.sleeves.length - 1}` : 'This vault has only a treasury, so it can never trade');
+  }
+  return n;
+}
+
+/** How long the owner has to approve, in seconds. */
+function approveSeconds(args) {
+  const seconds = args.approve_within_seconds === undefined ? 600 : Number(args.approve_within_seconds);
+  if (!Number.isSafeInteger(seconds) || seconds < 60 || seconds > V.MAX_APPROVE_BY_SECS) fail(`approve_within_seconds must be from 60 to ${V.MAX_APPROVE_BY_SECS}`);
+  return seconds;
+}
+
+/** Records one swap proposal (record_proposal) in a trading sleeve, signed and paid by the agent key. */
 async function propose(ctx) {
-  const { args, config } = ctx;
+  const { args } = ctx;
   const terms = {};
-  const { release, agent, s, rpc, url } = await confirmedVault(ctx, () => {
+  const vault = await confirmedVault(ctx, (setup) => {
+    terms.sleeve = sleeveOf(setup, args.sleeve ?? 1, 'sleeve', 1);
     for (const name of ['input_mint', 'output_mint']) {
       terms[name] = text(args[name], name);
       try { V.addressBytes(terms[name]); } catch { fail(`${name} is not an address`); }
     }
     terms.amount = amount(args.amount, 'amount');
     terms.minOut = amount(args.min_out, 'min_out');
-    terms.seconds = args.approve_within_seconds === undefined ? 600 : Number(args.approve_within_seconds);
-    if (!Number.isSafeInteger(terms.seconds) || terms.seconds < 60 || terms.seconds > V.MAX_APPROVE_BY_SECS) {
-      fail(`approve_within_seconds must be from 60 to ${V.MAX_APPROVE_BY_SECS}`);
-    }
+    terms.seconds = approveSeconds(args);
   });
+  const { release, agent, s, rpc } = vault;
   // On mainnet, min_out is checked against a fresh Jupiter quote before anything is sent.
   const mainnet = onMainnet(ctx.allowMainnet, release.manifest);
   const priceCheck = mainnet || connect.quoteOffMainnet === true ? await quoteGuard(ctx, { agent, s, rpc, terms }) : undefined;
+  return record(ctx, vault, terms.seconds, { kind: V.PROPOSAL_KIND.swap, sleeve: terms.sleeve, inputMint: terms.input_mint, outputMint: terms.output_mint, amount: terms.amount, minOut: terms.minOut },
+    priceCheck && { priceCheck });
+}
+
+const ASSETS = { SOL: V.WSOL_MINT, USDC: V.USDC_MINT };
+
+/** Records one move of SOL or USDC between two sleeves of the vault, signed and paid by the agent key. Nothing leaves the vault. */
+async function proposeMove(ctx) {
+  const { args } = ctx;
+  const terms = {};
+  const vault = await confirmedVault(ctx, (setup) => {
+    terms.from = sleeveOf(setup, args.from_sleeve, 'from_sleeve');
+    terms.to = sleeveOf(setup, args.to_sleeve, 'to_sleeve');
+    if (terms.from === terms.to) fail('from_sleeve and to_sleeve must be different');
+    if (!Object.hasOwn(ASSETS, args.asset ?? '')) fail('asset must be SOL or USDC');
+    terms.mint = ASSETS[args.asset];
+    terms.amount = amount(args.amount, 'amount');
+    terms.seconds = approveSeconds(args);
+  });
+  const { s, rpc } = vault;
+  const { accounts: [held] } = await getAccounts(rpc, [V.associatedTokenAddress(s.sleeves[terms.from].address, terms.mint)]);
+  const holds = held?.data.length >= 72 ? V.readU64(held.data, 64) : 0n;
+  if (holds < terms.amount) fail(`${V.sleeveName(terms.from)} holds ${holds} base units of ${args.asset}, less than ${terms.amount}, so no proposal was made`);
+  return record(ctx, vault, terms.seconds, { kind: V.PROPOSAL_KIND.move, sleeve: terms.from, toSleeve: terms.to, inputMint: terms.mint, outputMint: terms.mint, amount: terms.amount, minOut: 0n });
+}
+
+/** Records `terms` as the vault's proposal, and says how the owner approves it on the approval page and how to wait for that. */
+async function record(ctx, { release, agent, s, rpc, url }, seconds, terms, extra) {
+  const { config } = ctx;
   // The owner's link points at the served page: no proposal is made unless that page passes the release check now.
   const report = await releaseReport(config, release, url, rpc, ctx.allowMainnet);
   const failed = report.checks.filter((c) => c.status !== 'passed');
   if (failed.length) fail(`The release check did not pass, so no proposal was made: ${failed.map((c) => `${c.name}: ${c.reason}`).join('; ')}`);
   const refundTopUp = await refill(config, agent, s, rpc);
   const now = await chainTime(rpc);
-  const ix = I.recordProposal({ programId: s.programId, proposer: agent.address, vault: s.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 0,
-    inputMint: terms.input_mint, outputMint: terms.output_mint, amount: terms.amount, minOut: terms.minOut, approveBy: BigInt(now + terms.seconds) });
+  const ix = I.recordProposal({ programId: s.programId, proposer: agent.address, vault: s.vault, ...terms, approveBy: BigInt(now + seconds) });
   const signature = await send(rpc, agent, [ix]);
   const v = await readVault(rpc, s);
   const proposal = describeProposal(v, now);
@@ -444,7 +488,7 @@ async function propose(ctx) {
   let watchMissing = 'The plugin has no data folder, so no watch file was written. Ask the owner to say when they have approved';
   if (hasData) {
     try {
-      watch = writeWatch(config.data_dir, { rpc: url, programId: s.programId, vault: s.vault, seq: proposal.seq, approveBy: proposal.approveBy ?? now + terms.seconds }); // the on-chain value; the sum is only for a vault that does not show the proposal pending
+      watch = writeWatch(config.data_dir, { rpc: url, programId: s.programId, vault: s.vault, seq: proposal.seq, approveBy: proposal.approveBy ?? now + seconds }); // the on-chain value; the sum is only for a vault that does not show the proposal pending
     } catch {
       watchMissing = 'The watch file could not be written, so no watcher was made. Ask the owner to say when they have approved';
     }
@@ -452,7 +496,7 @@ async function propose(ctx) {
   return {
     signature,
     proposal,
-    ...(priceCheck && { priceCheck }),
+    ...extra,
     refundTopUp,
     watch,
     ...(!watch && { watchMissing }),
@@ -505,10 +549,12 @@ function routeInstruction(r, agent, programId) {
   return { programAddress: program, accounts, data: new Uint8Array(data) };
 }
 
+const NO_ROUTE = 'A route is needed: the instructions that turn the input into the output. Pass the route instructions from a router, or "jupiter" to ask Jupiter\'s hosted API for one';
+
 /** The route's instructions, each checked by `routeInstruction`: at least one, at most 16. */
 function routeInstructions(list, agent, programId) {
   if (!Array.isArray(list) || list.length === 0) {
-    fail('A route is needed: the instructions that turn the input into the output. Pass the route instructions from a router, or "jupiter" to ask Jupiter\'s hosted API for one');
+    fail(NO_ROUTE);
   }
   if (list.length > MAX_ROUTE_INSTRUCTIONS) fail(`At most ${MAX_ROUTE_INSTRUCTIONS} route instructions`);
   return list.map((r) => routeInstruction(r, agent, programId));
@@ -608,7 +654,7 @@ async function quoteGuard({ config, env }, { agent, s, rpc, terms }) {
     if (!m || ![V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].includes(m.owner) || m.data.length < 45) fail(`The ${i ? 'output' : 'input'} mint could not be read, so no proposal was made`);
     return { program: m.owner, decimals: m.data[44] };
   });
-  const common = { programId: s.programId, vault: s.vault, sleeveIndex: 0, inputMint: terms.input_mint, outputMint: terms.output_mint, inputTokenProgram: input.program, outputTokenProgram: output.program };
+  const common = { programId: s.programId, vault: s.vault, sleeveIndex: terms.sleeve, inputMint: terms.input_mint, outputMint: terms.output_mint, inputTokenProgram: input.program, outputTokenProgram: output.program };
   const destinationTokenAccount = I.sleeveAccounts(common).output;
   const executorInputAccount = V.associatedTokenAddress(agent.address, terms.input_mint, input.program);
   const apiKey = jupiterKey(env);
@@ -726,17 +772,19 @@ function simulationGuard(rpc, { agent, executorInputAccount, instructions, compu
  * computeUnitLimit } (a v0 transaction when it names tables or a limit), or
  * "jupiter": a route asked of Jupiter's hosted API for exactly the approved
  * terms. The trade's transaction is built and signed once: when it fails or
- * expires, nothing new is sent.
+ * expires, nothing new is sent. An approved move takes no route
+ * (`carryOutMove`).
  */
 async function execute(ctx) {
   const { args, config } = ctx;
   let route;
+  const move = args.route === undefined;
   const jupiter = args.route === 'jupiter';
   const mainnet = onMainnet(ctx.allowMainnet, pinnedRelease(ctx.releaseDir).manifest);
-  if (mainnet && !jupiter) fail('On mainnet only route "jupiter" is accepted: the plugin asks Jupiter for the route and checks it itself. Routes written as instructions are refused there. Nothing was sent');
+  if (mainnet && !jupiter && !move) fail('On mainnet only route "jupiter" is accepted: the plugin asks Jupiter for the route and checks it itself. Routes written as instructions are refused there. Nothing was sent');
   const ceiling = mainnet ? setting(config, 'agent_max_lamports', DEFAULT_AGENT_MAX_LAMPORTS, MIN_AGENT_MAX_LAMPORTS) : undefined;
   const { agent, s, rpc } = await confirmedVault(ctx, (setup, key) => {
-    if (jupiter) return;
+    if (jupiter || move) return;
     if (typeof args.route === 'string') fail('route must be a list of instructions, a route object, or "jupiter"');
     route = args.route && typeof args.route === 'object' && !Array.isArray(args.route)
       ? routeObject(args.route, key, setup.programId)
@@ -746,6 +794,9 @@ async function execute(ctx) {
   const p = describeProposal(v, now);
   if (p.state !== 'approved') fail(`There is no approved proposal to carry out (the proposal is ${p.state})`);
   if (p.expired) fail('The approved proposal is past its execution window');
+  if (move && p.kind !== 'move') fail(NO_ROUTE);
+  if (!move && p.kind === 'move') fail('The approved proposal is a move between sleeves, which takes no route. Call again without one');
+  if (move) return carryOutMove({ agent, s, rpc, p, now });
   // A swap sent earlier for this proposal that may still land: nothing new is built while it can.
   const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'vaults', `${s.vault}.json`) : null;
   const pending = recordFile ? readJson(recordFile, null)?.pendingSwap : undefined;
@@ -771,7 +822,7 @@ async function execute(ctx) {
     if (!m || ![V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].includes(m.owner)) fail(`The ${i ? 'output' : 'input'} mint could not be read`);
     return m.owner;
   });
-  const common = { programId: s.programId, vault: s.vault, sleeveIndex: 0, inputMint: p.inputMint, outputMint: p.outputMint, inputTokenProgram, outputTokenProgram };
+  const common = { programId: s.programId, vault: s.vault, sleeveIndex: p.sleeve, inputMint: p.inputMint, outputMint: p.outputMint, inputTokenProgram, outputTokenProgram };
   const { sleeve, input, output } = I.sleeveAccounts(common);
   const executorInputAccount = V.associatedTokenAddress(agent.address, p.inputMint, inputTokenProgram);
   // The agent key signs the whole swap, so a route can spend its SOL: on mainnet it may hold at most the ceiling.
@@ -814,6 +865,18 @@ async function execute(ctx) {
   };
 }
 
+/** Carries out the approved move: the program moves exactly the approved amount, once. The agent pays the rent of the receiving account if there is none yet. */
+async function carryOutMove({ agent, s, rpc, p, now }) {
+  const [from, to] = [p.sleeve, p.toSleeve];
+  const owner = s.sleeves[to].address;
+  const { accounts: [account] } = await getAccounts(rpc, [V.associatedTokenAddress(owner, p.inputMint)]);
+  const signature = await send(rpc, agent, [
+    ...(account ? [] : [I.createTokenAccountIdempotent({ payer: agent.address, owner, mint: p.inputMint, tokenProgram: V.TOKEN_PROGRAM })]),
+    I.executeMove({ programId: s.programId, vault: s.vault, from, to, mint: p.inputMint }),
+  ]);
+  const after = describeProposal(await readVault(rpc, s), now);
+  return { signature, executed: { seq: p.seq, kind: 'move', sleeve: from, toSleeve: to, inputMint: p.inputMint, amount: p.amount }, proposalAfter: after.state };
+}
 
 // ---------------------------------------------------------------- the vault finder and the refund key's fees
 
@@ -908,7 +971,9 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   const file = path.join(dir, 'invitations', `${Buffer.from(salt).toString('hex')}.json`);
   const invitation = readJson(file, null);
   if (!invitation || invitation.used !== false || invitation.agent !== agent.address) return null;
-  const [sleeve] = s.config.sleeves;
+  // The link asks for the treasury and one trading sleeve on SOL (`readSetup` has checked that the treasury never trades).
+  const [, sleeve, ...more] = s.config.sleeves;
+  if (sleeve?.reserveMint !== V.WSOL_MINT || more.length) return null;
   // A passkey made on another page is not adopted, and its invitation stays unused.
   if (typeof manifest.origin !== 'string' || !V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(manifest.origin)))) return null;
   if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
@@ -1129,10 +1194,10 @@ async function refill(config, agent, s, rpc) {
   }
 }
 
-export const TOOLS = { info, prepare, invite, find, status, 'close-table': closeTableTool, propose, 'trade-status': tradeStatus, execute };
+export const TOOLS = { info, prepare, invite, find, status, 'close-table': closeTableTool, propose, 'propose-move': proposeMove, 'trade-status': tradeStatus, execute };
 
 // The tools that also run the finder's pass (spec: "It also checks whenever a vault tool is called").
-const FINDS_TOO = new Set(['status', 'prepare', 'close-table', 'propose', 'trade-status', 'execute']);
+const FINDS_TOO = new Set(['status', 'prepare', 'close-table', 'propose', 'propose-move', 'trade-status', 'execute']);
 
 /**
  * A new agent key, made only when Hermes has none: `{ key, address }`, `key`

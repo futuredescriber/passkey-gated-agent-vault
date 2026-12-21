@@ -50,7 +50,7 @@ function releaseDir(m = manifest) {
 }
 const RELEASE = releaseDir();
 
-const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: MEME };
+const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 1, inputMint: V.WSOL_MINT, outputMint: MEME };
 const { input: sleeveInput, output: sleeveOutput } = I.sleeveAccounts(common);
 const executorInput = V.associatedTokenAddress(agent.address, V.WSOL_MINT);
 const AMOUNT = 100_000_000n;
@@ -65,7 +65,7 @@ function network({ sim = (c, p) => simulation(c, p, { payer: agent.address }), s
   const P = V.OFFSETS.proposal;
   const at = V.OFFSETS.vault.proposal;
   const d = chain.accounts.get(s.vault).data;
-  d[at] = state;
+  d.set([state, V.PROPOSAL_KIND.swap, 1, 1], at);
   d.set(V.u64(7n), at + P.seq);
   d.set(V.addressBytes(V.WSOL_MINT), at + P.inputMint);
   d.set(V.addressBytes(MEME), at + P.outputMint);

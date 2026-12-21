@@ -42,16 +42,16 @@ async function openMarket() {
   env.svm.addProgramFromFile(address(JUPITER), EVIL_SO);
   const meme = await env.createMint();
   const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
-  const vin = ctx.wsol;
-  const vout = await fundSleeve(ctx, 0, meme, 50_000n);
+  const vin = ctx.tradingWsol;
+  const vout = await fundSleeve(ctx, 1, meme, 50_000n);
   const exIn = await env.ata(ctx.executor.address, V.WSOL_MINT);
   const exOut = await env.ata(ctx.executor.address, meme);
   await env.mintTo(meme, exOut, 1_000_000n);
   const attacker = await env.keypair();
   const atkIn = await env.ata(attacker.address, V.WSOL_MINT);
   const atkOut = await env.ata(attacker.address, meme);
-  await env.ok([systemTransfer(env.payer.address, sleeveOf(ctx, 0), 50_000_000n)]);
-  return { env, ctx, meme, vin, vout, exIn, exOut, attacker, atkIn, atkOut, sleeve: sleeveOf(ctx, 0), held: env.balance(vin) };
+  await env.ok([systemTransfer(env.payer.address, sleeveOf(ctx, 1), 50_000_000n)]);
+  return { env, ctx, meme, vin, vout, exIn, exOut, attacker, atkIn, atkOut, sleeve: sleeveOf(ctx, 1), held: env.balance(vin) };
 }
 const buyOf = (m, o = {}) => swapIxs(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, deliver: 0n, ...o });
 
@@ -187,22 +187,24 @@ test('[I3] withdraw is not capped, by design, but needs the passkey and goes onl
   const paid = await m.env.ata(m.ctx.creator.address, V.WSOL_MINT);
   // The proposer cannot start a withdraw at all: there is no proposal kind for it.
   await m.env.fails([propose(m.ctx, { kind: 3, inputMint: V.WSOL_MINT, outputMint: V.WSOL_MINT, amount: 1n })], [m.ctx.proposer], 'InvalidInstruction');
-  await m.env.fails(act.withdraw(m.ctx, { mint: V.WSOL_MINT, amount: m.held, destination: m.attacker.address }), [], 'DestinationNotEnrolled');
-  assert.ok(m.held > m.env.vault(m.ctx.vault).sleeves[0].perTradeCap, 'more than a trade could take');
-  await m.env.ok(act.withdraw(m.ctx, { mint: V.WSOL_MINT, amount: m.held }));
-  assert.equal(m.env.balance(m.vin), 0n);
-  assert.equal(m.env.balance(paid), m.held);
+  const held = m.env.balance(m.ctx.wsol); // the treasury's
+  await m.env.fails(act.withdraw(m.ctx, { mint: V.WSOL_MINT, amount: held, destination: m.attacker.address }), [], 'DestinationNotEnrolled');
+  assert.ok(held > m.env.vault(m.ctx.vault).sleeves[1].perTradeCap, 'more than a trade could take');
+  await m.env.ok(act.withdraw(m.ctx, { mint: V.WSOL_MINT, amount: held }));
+  assert.equal(m.env.balance(m.ctx.wsol), 0n);
+  assert.equal(m.env.balance(paid), held);
+  assert.equal(m.env.balance(m.vin), m.held, 'sleeve 1 keeps its own');
 });
 
 test('[C2] native SOL at a sleeve address is reachable: wrap while open, sweep while exiting (opened vault)', async () => {
   const m = await openMarket();
-  await m.env.ok([I.wrapSol({ programId: PROGRAM_ID, vault: m.ctx.vault, sleeveIndex: 0 })]);
+  await m.env.ok([I.wrapSol({ programId: PROGRAM_ID, vault: m.ctx.vault, sleeveIndex: 1 })]);
   assert.equal(m.env.balance(m.vin), m.held + 50_000_000n);
   assert.equal(m.env.lamports(m.sleeve), 0n);
   // While exiting, SOL sent to the sleeve address goes to the exit destination.
   await m.env.ok(act.exit(m.ctx, { destination: m.ctx.creator.address }));
   await m.env.ok([systemTransfer(m.env.payer.address, m.sleeve, 7_000_000n)]);
   const before = m.env.lamports(m.ctx.creator.address);
-  await m.env.ok([I.sweepSol({ programId: PROGRAM_ID, vault: m.ctx.vault, sleeveIndex: 0, destination: m.ctx.creator.address })]);
+  await m.env.ok([I.sweepSol({ programId: PROGRAM_ID, vault: m.ctx.vault, sleeveIndex: 1, destination: m.ctx.creator.address })]);
   assert.equal(m.env.lamports(m.ctx.creator.address) - before, 7_000_000n);
 });

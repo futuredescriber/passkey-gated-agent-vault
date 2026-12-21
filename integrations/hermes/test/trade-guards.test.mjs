@@ -55,7 +55,7 @@ function world(network = NETWORKS.MAINNET) {
   const release = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-release-'));
   fs.writeFileSync(path.join(release, 'manifest.json'), JSON.stringify(manifest));
   fs.writeFileSync(path.join(release, 'fingerprint'), `${fingerprintOf(manifest)}\n`);
-  const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: MEME };
+  const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 1, inputMint: V.WSOL_MINT, outputMint: MEME };
   const { output: sleeveOutput } = I.sleeveAccounts(common);
   const executorInput = V.associatedTokenAddress(agent.address, V.WSOL_MINT);
 
@@ -67,7 +67,7 @@ function world(network = NETWORKS.MAINNET) {
     const P = V.OFFSETS.proposal;
     const at = V.OFFSETS.vault.proposal;
     const d = c.accounts.get(s.vault).data;
-    d[at] = state;
+    d.set([state, V.PROPOSAL_KIND.swap, 1, 1], at);
     d.set(V.u64(7n), at + P.seq);
     d.set(V.addressBytes(V.WSOL_MINT), at + P.inputMint);
     d.set(V.addressBytes(MEME), at + P.outputMint);

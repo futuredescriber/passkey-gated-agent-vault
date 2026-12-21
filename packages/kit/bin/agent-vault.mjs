@@ -46,8 +46,10 @@ const USAGE = `Usage: agent-vault <command> [options]
                 (same flags as check-opening, plus [--port PORT] [--no-open])
   setup       build a wallet-opening setup and show its invitation settings
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
-                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
-                [--sleeves sol,sol,usdc]  (trading sleeves after the treasury, each with an expandable token list)
+                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]
+                [--sleeves sol,sol,usdc]  (the trading sleeves after the treasury, by what each trades against; sol unless given.
+                The token and cap options are for the first one, N in lamports, or USDC base units if it is usdc.
+                The others start with default caps and an empty expandable token list)
                 --program-id ID --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
                 anything. With --json, pass --i-have-not-sent-anything if you have not.
@@ -288,7 +290,7 @@ async function setup(options) {
   const programId = required(options, 'programId');
   const amount = (flag) => {
     if (options[flag] === undefined) return undefined;
-    if (!/^[0-9]{1,18}$/.test(options[flag])) throw new Error(`--${flag} must be a whole number of lamports`);
+    if (!/^[0-9]{1,18}$/.test(options[flag])) throw new Error(`--${flag} must be a whole number of base units (lamports)`);
     return BigInt(options[flag]);
   };
   const amounts = { perTradeCap: amount('per-trade-cap'), dayCap: amount('day-cap'), agentFee: amount('agent-fee') };
@@ -325,7 +327,7 @@ async function setup(options) {
     ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed'));
 
   const refundKey = newKey(); // only in memory until the owner says yes
-  const sleeves = options.sleeves === undefined ? [] : options.sleeves.split(',');
+  const sleeves = options.sleeves?.split(',');
   const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable', sleeves });
   const s = readSetup({ programId, bytes });
   const costs = await checkBeforeDeposit(rpc, s);

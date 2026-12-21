@@ -275,3 +275,20 @@ test('a move proposal, its execution and add_token name their sleeves', () => {
   assert.deepEqual(V.payloads.addToken({ mint: V.USDC_MINT, sleeve: 3 }), V.concat(V.addressBytes(V.USDC_MINT), Uint8Array.of(3)));
   assert.throws(() => V.payloads.addToken({ mint: V.USDC_MINT }), /sleeve number/);
 });
+
+test('sleeve names are labels beside the number: defaults, what a name may be, and a link\'s list', () => {
+  assert.deepEqual([0, 1, 3].map(V.sleeveName), ['Treasury', 'Sleeve 1', 'Sleeve 3']);
+  assert.equal(V.checkSleeveName(' Blue chip '), 'Blue chip');
+  // Empty, too long, not ASCII (a Cyrillic look-alike), punctuation a list or page could misread, and the default names.
+  for (const bad of [undefined, 7, '', ' ', 'x'.repeat(25), 'Tr\u0435asure', 'a,b', 'a:b', 'a  b', '<b>', '-a', 'Treasury', 'treasury 2', 'Sleeve 1', 'SLEEVE']) {
+    assert.throws(() => V.checkSleeveName(bad), /^Error: A sleeve name/, String(bad));
+  }
+  const names = { 0: 'Home base', 1: 'Meme', 3: 'Blue chip' };
+  assert.equal(V.sleeveNamesText(names), '0:Home base,1:Meme,3:Blue chip');
+  assert.deepEqual(V.parseSleeveNames('0:Home base,1:Meme,3:Blue chip'), names);
+  assert.deepEqual(V.checkSleeveNames([undefined, 'Meme', null, 'Alt']), { 1: 'Meme', 3: 'Alt' });
+  assert.equal(V.sleeveNamesText({}), '');
+  for (const bad of ['', 'Meme', '1:', '4:Meme', '1:Meme,1:Alt', '1:Meme,2:meme', '1:Meme,', '1:Sleeve 2', '1:Meme:2']) {
+    assert.throws(() => V.parseSleeveNames(bad), /^Error: A sleeve name/, bad);
+  }
+});

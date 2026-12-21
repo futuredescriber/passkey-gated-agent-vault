@@ -370,14 +370,15 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
       for (const account of known[i].slice(1)) await sweepToken(account);
     }
 
-    // Then everything else, sleeve by sleeve. Accounts that hold something go first.
+    // Then everything else. Accounts that hold something go first, whichever sleeve they are in.
     const done = new Set(known.flat().map((a) => a.address));
+    const others = [];
     for (const [i, sleeve] of sleeves.entries()) {
       const tokens = lists[i] ?? [];
       const rank = (a) => (a.amount === 0n ? 3 : isWsol(a) ? 0 : tokens.includes(a.mint) ? 1 : 2);
-      const others = (await getTokenAccounts(rpc, sleeve.address)).filter((a) => !done.has(a.address)).sort((a, b) => rank(a) - rank(b));
-      for (const account of others) await sweepToken({ ...account, sleeve });
+      for (const a of await getTokenAccounts(rpc, sleeve.address)) if (!done.has(a.address)) others.push({ ...a, sleeve, rank: rank(a) });
     }
+    for (const account of others.sort((a, b) => a.rank - b.rank)) await sweepToken(account);
     await checkWhatIsLeft();
   } catch (e) {
     if (!sent || e instanceof UnclearResult) throw e;
