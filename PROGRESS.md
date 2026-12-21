@@ -107,7 +107,9 @@ Not proved, or proved with a caveat:
   cannot do that (only the vault signs for sleeve accounts), but the model
   has no notion of who signs for an account. It is listed as a case rather
   than hidden; the same gap was already recorded for lamports
-  (`swap_output_from_custody`).
+  (`swap_output_from_custody`). Later removed (`dfa92fa`): the owner chose
+  to add the route-source assumption, see "Claim statements changed since
+  `main`".
 - The phrase "wrapped SOL is one side of every trade" was a guard, not a
   named theorem; the guard now says "the sleeve's reserve".
 - Positions, caps and windows are still not in this model (they were not
@@ -195,10 +197,17 @@ on `main`, though the model definitions they use (`Step`, `Config`,
 claims in `formal/Vault/Moves.lean` and `program_move_authorized`,
 `program_move_effect`, `program_moves_once` in `formal-extracted`.
 
-One change adds a case rather than only generalising: `treasury_debit_classified`
-now also allows a `finishSwap` whose route source is that sleeve account (the
-model checks the route's source only by address; on `main` this case could not
-arise for the one treasury account the claim named).
+Since `dfa92fa` the model's finish guard carries one assumption about the
+token program, `RouteOutsideSleeves` (`formal/Vault/Model.lean`): a finished
+swap's route source is never the account where a sleeve holds the swap's
+output mint. It is assumed, not proved (the program does not check the
+route's source; the token program debits an account only with its owner's
+signature, and only the vault program signs for a sleeve). In
+`formal-extracted` it is `Exec.finishSwap`'s hypothesis `hsleeves`, passed
+to `finish_swap_refines_model`. With it, `treasury_debit_classified` has no
+`finishSwap` case (on the branch before `dfa92fa` it allowed a finish whose
+route source was that sleeve account), and `custody_lamport_debit_classified`
+names the finish's own sleeve.
 
 ### `enrollment_no_spend` (`formal/Blueprint.lean`)
 
@@ -321,12 +330,16 @@ def treasury_debit_classified : Prop :=
         p.sleeve < s.cfg.count ∧ p.toSleeve < s.cfg.count ∧ ApprovedBy env s.cfg p hist ∧
         z.tokens m (holding env.deployment i m) =
           s.tokens m (holding env.deployment i m) - p.amount) ∨
-      (∃ p a n, e = .finishSwap p a (holding env.deployment i m) n ∧ p.output = m ∧
-        a.output ≠ holding env.deployment i m ∧ ApprovedBy env s.cfg p hist) ∨
       (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
         beneficiaries env.deployment e ≠ [] ∧
         (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
         ConfirmedBy env s.cfg s.creator hist)
+```
+Branch before `dfa92fa` (`177aa83`): as New, with one more case before the
+sweep case:
+```lean
+      (∃ p a n, e = .finishSwap p a (holding env.deployment i m) n ∧ p.output = m ∧
+        a.output ≠ holding env.deployment i m ∧ ApprovedBy env s.cfg p hist) ∨
 ```
 
 ### `custody_lamport_debit_classified` (`formal/Vault/AgentBounds.lean`)
@@ -376,6 +389,14 @@ def custody_lamport_debit_classified : Prop :=
         beneficiaries env.deployment e ≠ [] ∧
         (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
         ConfirmedBy env s.cfg s.creator hist) ∨
+      (∃ p a route n, e = .finishSwap p a route n ∧ ApprovedBy env s.cfg p hist ∧
+        p.sleeve < s.cfg.count ∧ (∀ j, k ≠ env.deployment.wrappedAt j) ∧
+        ∀ mv ∈ moves env.deployment e, mv.dst = env.deployment.wrappedAt p.sleeve) ∨
+      (((∃ a b n, e = .wrap a b n) ∨ ∃ a b n, e = .sweepIn a b n) ∧
+        ∀ mv ∈ moves env.deployment e, ∃ j, j < s.cfg.count ∧ mv.dst = env.deployment.wrappedAt j)
+```
+Branch before `dfa92fa` (`177aa83`): as New, with the last two cases as one:
+```lean
       (((∃ p a route n, e = .finishSwap p a route n) ∨ (∃ a b n, e = .wrap a b n) ∨
           ∃ a b n, e = .sweepIn a b n) ∧
         ∀ mv ∈ moves env.deployment e, ∃ j, j < s.cfg.count ∧ mv.dst = env.deployment.wrappedAt j)
@@ -497,12 +518,24 @@ Results and commands are in `docs/STATUS.md` ("Second round at `38859b6`").
   balances); the token program's owner-signature rule is what protects the
   other sleeves. Making it provable means adding that fact to the model's
   finish guard as an assumption about the token program, and a matching
-  assumption in `formal-extracted`: an owner decision, not taken.
+  assumption in `formal-extracted`: an owner decision, not taken then
+  (the owner later chose to add it, `dfa92fa`).
 - SBF target check and 14 mutation checks passed; local validator run with
   moves and treasury withdrawals added and passing; `execute_move` measured;
   page browser and phone suites passing (phone test fixed, the fault was
   also on `main`).
 - Not run: canister suite (download), suite fork run (mainnet and Jupiter).
+
+## Decided after the second round
+
+- Whether to add "a swap route's source is not a vault account" to the
+  model as a token-program assumption: the owner chose to add it
+  (`dfa92fa`). It is stated as `RouteOutsideSleeves` (the route's source is
+  no sleeve's account for the swap's output mint) in the model's finish
+  guard and as `Exec.finishSwap`'s `hsleeves` in `formal-extracted`; it is
+  assumed, not proved. The vault account, intake and sleeve authorities are
+  not excluded (excluding them would falsify `swap_output_from_custody`).
+  Results in `docs/STATUS.md` ("Route-source assumption").
 
 ## Open
 
@@ -510,9 +543,6 @@ Results and commands are in `docs/STATUS.md` ("Second round at `38859b6`").
   mint to the model's; `Exec.executeMove` assumes its two sleeve token
   accounts are different accounts (`Chain` is not assumed injective) and
   that the move's transfer withholds no fee (reserve assets only).
-- Whether to add "a swap route's source is not a vault account" to the
-  model as a token-program assumption, so `treasury_debit_classified` can
-  be tightened.
 - `scripts/expected-build.json` refreshed at `2313096` with
   `node scripts/reviewer-demo.mjs --record-build --skip-extracted`: verified
   build, `vault.so` 97,176 bytes; the demo's opening, closing, changed

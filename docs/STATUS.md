@@ -238,6 +238,36 @@ token program (a transfer needs the account owner's signature, and only the
 vault signs for a sleeve, never through a delegate or `Approve`). Nothing
 was loosened or changed.
 
+### Route-source assumption (`dfa92fa`)
+
+The owner chose to add one assumption. **It is assumed, not proved:** a
+finished swap's route source is never the account where a sleeve (any
+index) holds the swap's output mint. In the model it is the finish guard's
+`RouteOutsideSleeves` (`formal/Vault/Model.lean`); in `formal-extracted` it
+is `Exec.finishSwap`'s hypothesis `hsleeves`, passed to
+`finish_swap_refines_model`. The program does not check it; the token
+program debits an account only with its owner's signature, and only the
+vault program signs for a sleeve. The vault account, intake and sleeve
+authorities are not excluded as route sources (`swap_output_from_custody`
+still holds as stated).
+
+With it, `treasury_debit_classified` has no `finishSwap` case (a finish
+never lowers a sleeve's balance), and `custody_lamport_debit_classified`
+splits the finish from `wrap`/`sweepIn`: its lamport moves end at its own
+sleeve's wrapped account and it debits no sleeve's wrapped account. Both
+are strengthenings; no other claim statement changed, and every
+reachability witness keeps its statement (texts in `PROGRESS.md`).
+
+| Check | Command | Result |
+|---|---|---|
+| Lean model | `cd formal && lake build`; `lake env lean -DwarningAsError=true AxiomsCheck.lean` | **26 jobs**, 49 claims; `Blueprint.certified` depends on `[propext, Classical.choice, Quot.sound]` |
+| Extraction and proofs | `scripts/check-extracted.sh` | exit 0, "Generated files match.", 3,648 jobs, 26 claims, all 851 theorems on `[propext, Classical.choice, Quot.sound]` (4 min) |
+| Placeholders | `rg -n 'sorry\|admit\|native_decide\|^axiom\|set_option' formal/ formal-extracted/Proofs formal-extracted/AxiomsCheck.lean` | two matches, both prose (a comment in `formal-extracted/AxiomsCheck.lean`, the scan command in `formal/README.md`); none in Lean proofs, same as before |
+| Reviewer demo | `node scripts/reviewer-demo.mjs --skip-rebuild --skip-extracted` | 5 passed, 0 failed, 3 skipped; "The cited theorem" passed (49 public theorems) |
+
+Not run: the Rust, LiteSVM, page and validator suites (no Rust or page
+file changed), `--from-source`.
+
 ## Mainnet opt-in, v0 and Jupiter route, local page hosting (`feat/mainnet-small-size`)
 
 **Unaudited prototype. Nothing here has run on mainnet, on a mainnet fork or
