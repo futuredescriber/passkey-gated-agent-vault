@@ -63,10 +63,10 @@ The vault account's layout and the program's rules that need only plain data
 (positions, the payout checks, the rolling window, the sleeve index check,
 and the rules of `withdraw`, `cancel_proposal`, `approve`, `lock_down`,
 `exit`, `close_to_source`, `sweep`, `sweep_sol`, `sweep_stray`, `sweep_in`,
-`add_token`, `record_proposal`, `begin_swap`, `finish_swap` and
+`add_token`, `record_proposal`, `begin_swap`, `finish_swap`, `execute_move` and
 `wallet_open`) are in a separate crate,
 `programs/vault/core`, with no Solana dependencies, so that Charon and
-Aeneas can translate them to Lean (all 16 instructions,
+Aeneas can translate them to Lean (all 17 instructions,
 [`formal-extracted`](../formal-extracted/README.md), with the assumptions
 listed there; `wrap_sol`'s only such rule is the sleeve index check).
 `wallet_open` reaches SHA-256, the passkey check and the sleeve address
@@ -367,16 +367,16 @@ code: deploy each incompatible version under a new program ID.
   should be checkable by an outsider at low cost, with what is proven, checked,
   and assumed stated separately. The largest open link is Rust-to-model
   correspondence beyond the extracted pure rules: the Charon/Aeneas extraction
-  covers the plain-data rules of all 16 instructions, the account-check
+  covers the plain-data rules of all 17 instructions, the account-check
   decisions, and the passkey approval byte checks (`webauthn.rs`, `message.rs`),
   while assuming the wrappers, syscalls (including SHA-256 and the secp256r1
   precompile), and `unsafe` byte cast. See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks 22 model-level theorems
   covering direct wallet opening, mint enrollment, payout beneficiaries, and
-  debit bounds. The plain-data rules of all 16 instructions, the account-check
+  debit bounds. The plain-data rules of all 17 instructions, the account-check
   decisions, and the passkey approval byte checks are extracted from the Rust
-  and proven against that model (23 certified claims, 796 theorems); the
+  and proven against that model (26 certified claims, 851 theorems); the
   wrappers' account handling, CPIs, syscalls (including SHA-256 and the
   secp256r1 precompile), and the cast from account bytes are assumed, and
   compiler/binary verification and an independent human audit remain open.

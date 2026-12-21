@@ -8,7 +8,7 @@ Branch `feat/treasury-sleeves` (local only, not pushed). Design:
 | 1. Design note | Done |
 | 2. Program, program tests, fuzzer | Done |
 | 3. Hand-written Lean model (`formal/`) | Done |
-| 4. Extraction and its proofs (`formal-extracted/`) | Blocked: needs the pinned container (owner's yes) |
+| 4. Extraction and its proofs (`formal-extracted/`) | Done (`cd0debd`) |
 | 5. Approval page and kit | Done |
 | 6. Suite side (`solana-trading-suite`, its own local branch) | Done, tested against fakes only |
 
@@ -138,6 +138,28 @@ an empty expandable list and default caps: 0.01/0.05 SOL for a SOL sleeve,
 Decision 10: sleeves are shown as "Treasury" and "Sleeve N"; desk names
 (meme, alt, blue chip) live in the suite, not on chain.
 
+## Stage 4: what passed (`cd0debd`)
+
+- No Rust changed. `extract.sh` also extracts `moves::check_execute` and
+  `moves::execute`; the generated Lean was refreshed in the pinned
+  container.
+- `scripts/check-extracted.sh`: exit 0, `Generated files match.`, build
+  completed (3,648 jobs), `Proofs.Blueprint.certified` and all 851 theorems
+  (796 before) on `[propext, Classical.choice, Quot.sound]`; 26 certified
+  claims (23 before). `lake build` in `formal` passes; `formal/` unchanged.
+- The one-sleeve assumption (`OneSleeve`, `sleeve0`, `sleeve_count = 1`) is
+  gone: the account invariant is 1 to 4 sleeves, sleeve 0 the wrapped-SOL
+  treasury, every sleeve below the count well formed with a wrapped-SOL or
+  USDC reserve. Every per-instruction refinement was re-proved per sleeve.
+- New: `Proofs/Move.lean` (`check_execute_spec`, `execute_spec`,
+  `execute_move_refines_model`), `move_ledger`, `Exec.executeMove`,
+  `Step.move`, and claims `program_move_authorized`, `program_move_effect`,
+  `program_moves_once`.
+- Claim statements: only `program_wrap_scope` changed, to name the sleeve
+  `i` a `wrap_sol` moves from (`sleeveAt i` to `wrappedAt i`, `i` below the
+  count), as the model's `wrap_scope` now does. The other 22 read as before.
+- Not run: the opt-in SBF target check, `--from-source`, mutation checks.
+
 ## Stage 6: what passed (suite repository, local branch `feat/treasury-sleeves`)
 
 Commits there: `abc0f33` (client copy), `b4c2dc3` (one vault shared by desks,
@@ -172,14 +194,10 @@ the treasury's own balance is not read in the status view.
 
 ## Open
 
-- `scripts/check-extracted.sh` could not run: the Docker daemon does not
-  answer (`docker info` shows only the client). Starting Docker Desktop is
-  needed for stage 4; the image itself is built from the repo's Dockerfile.
-- Stage 4 is blocked. `formal-extracted` uses `formal/` as a path
-  dependency, so after stage 3 it will not build until it is redone: its
-  proofs name the old one-sleeve fields. Rebuilding it needs the pinned
-  container (Charon, Aeneas, Mathlib); neither the container nor those
-  tools are on this Mac, and the Docker daemon does not answer.
+- Stage 4 choices for the owner: `Keys` now also maps the program's USDC
+  mint to the model's; `Exec.executeMove` assumes its two sleeve token
+  accounts are different accounts (`Chain` is not assumed injective) and
+  that the move's transfer withholds no fee (reserve assets only).
 - `scripts/expected-build.json` is stale after stage 2 (recorded at
   `870550c`); refreshing it needs Docker and `solana-verify` too.
 - The Hermes plugin in this repository (`integrations/hermes`) still proposes
