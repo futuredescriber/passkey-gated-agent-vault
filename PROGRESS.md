@@ -10,7 +10,7 @@ Branch `feat/treasury-sleeves` (local only, not pushed). Design:
 | 3. Hand-written Lean model (`formal/`) | Done |
 | 4. Extraction and its proofs (`formal-extracted/`) | Blocked: needs the pinned container (owner's yes) |
 | 5. Approval page and kit | Done |
-| 6. Suite side (`solana-trading-suite`, its own local branch) | Open |
+| 6. Suite side (`solana-trading-suite`, its own local branch) | Done, tested against fakes only |
 
 ## Baseline before any change (`main` at `e46517e`)
 
@@ -138,6 +138,32 @@ an empty expandable list and default caps: 0.01/0.05 SOL for a SOL sleeve,
 Decision 10: sleeves are shown as "Treasury" and "Sleeve N"; desk names
 (meme, alt, blue chip) live in the suite, not on chain.
 
+## Stage 6: what passed (suite repository, local branch `feat/treasury-sleeves`)
+
+Commits there: `abc0f33` (client copy), `b4c2dc3` (one vault shared by desks,
+moves through the worker), `48cc873` (`desk_vault_propose_move` tool, moves
+in the pending list). Not pushed; `main` untouched.
+
+- Vaults file version 2: one vault, a sleeve number (1 to 3) per desk;
+  version 1 unchanged.
+- One proposal slot per vault, shared by its desks: protective exits, then
+  take-profits, then moves, then buys.
+- A move: the assistant asks through the control method, the worker records
+  it (kind 3), the owner taps the link, the worker sends `execute_move`.
+- The status view lists the treasury and each sleeve for a version 2 file.
+- Trader: build and type checks clean; vitest 1,958/1,958 (141 files;
+  1,936 before); `npm run sim` and `sim:perps` 65 PASS, 0 FAIL. Plugin
+  pytest 669 passed (659 before). Client 30/30. Leak gate exit 0.
+- Not exercised: any run against the real program (validator or devnet);
+  the sims' stand-in vault has no moves or version 2 layout. Risk and
+  balance readers unchanged: a USDC desk in a shared vault is untested
+  there. `scripts/test-demo.sh` and `scripts/suite/test-run-vault-suite.sh`
+  not run.
+
+Suite choices for the owner: moves only with a version 2 file; one move
+waiting at a time; a lapsed move is not put to the owner again by itself;
+the treasury's own balance is not read in the status view.
+
 ## Observations
 
 - Swap compute rose from about 20,000 to 35,000 units in `npm run measure`
@@ -156,5 +182,5 @@ Decision 10: sleeves are shown as "Treasury" and "Sleeve N"; desk names
   tools are on this Mac, and the Docker daemon does not answer.
 - `scripts/expected-build.json` is stale after stage 2 (recorded at
   `870550c`); refreshing it needs Docker and `solana-verify` too.
-- Stage 6. The Hermes plugin still proposes swaps in sleeve 0 only and has
-  no move tool; see stage 6.
+- The Hermes plugin in this repository (`integrations/hermes`) still proposes
+  swaps in sleeve 0 only and has no move tool (the suite has its own).
