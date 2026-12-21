@@ -214,7 +214,7 @@ test('[kit] the kit accepts real vaults in every state, with eight listed tokens
   const seen = {};
   const state = (name) => {
     const data = Uint8Array.from(env.account(ctx.vault).data);
-    assert.equal(data.length, 5593, name);
+    assert.equal(data.length, V.VAULT_LEN, name);
     const old = new Uint8Array(7062);
     old.set(data.subarray(0, 7062));
     seen[name] = [vaultProblem(data, setup), vaultProblem(old, setup) === null ? 'accepted' : 'refused'];

@@ -111,11 +111,12 @@ test('old cheap units no longer dilute new ones: one sell takes at most the per-
   const pos = env.vault(ctx.vault).sleeves[1].positions[0];
   assert.deepEqual([pos.units, pos.cost], [10_001n, 1_000_000_100n]);
   await env.fails([propose(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, amount: 10_001n, minOut: 1n })], [ctx.proposer], 'TradeCap');
-  // A cap's worth goes through; the sell window then bounds repeats within 24 hours (day cap 0.2 SOL).
-  await sell(990n);
-  env.advance(121);
-  await sell(990n);
-  env.advance(121);
+  // A cap's worth goes through; the sell window then bounds repeats within 24 hours (eight
+  // trades at the per-trade cap, since that is more than the 0.2 SOL day cap).
+  for (let i = 0; i < 8; i++) {
+    await sell(990n);
+    env.advance(121);
+  }
   await approvedSwap(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, amount: 990n, minOut: 1n });
   await env.fails(swapIxs(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, deliver: 1n }), [ctx.executor], 'WindowCap', { feePayer: ctx.executor });
 });

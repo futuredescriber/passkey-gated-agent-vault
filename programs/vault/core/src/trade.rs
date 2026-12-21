@@ -18,7 +18,7 @@
 
 use crate::position;
 use crate::spend_window::Window;
-use crate::state::{Vault, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, RESERVE_COUNT};
+use crate::state::{Sleeve, Vault, KIND_SWAP, MAX_SALES, PROPOSAL_APPROVED, PROPOSAL_NONE, RESERVE_COUNT};
 use crate::{Error, Key, LeU64};
 
 /// A reserve asset's mint and the hard ceiling on the buys of all sleeves
@@ -97,12 +97,28 @@ fn spend(window: &mut Window, now: i64, amount: u64, cap: u64) -> Result<(), Err
     }
 }
 
+/// Largest total cost of a sleeve's sells in any 24 hours: its 24-hour cap,
+/// or `MAX_SALES` sells at its per-trade cap if that is more, so that a full
+/// sale list always fits. Buys keep the 24-hour cap.
+pub fn sell_cap(s: &Sleeve) -> Result<u64, Error> {
+    let day = s.day_cap.get();
+    let list = match s.per_trade_cap.get().checked_mul(MAX_SALES as u64) {
+        Some(n) => n,
+        None => return Err(Error::Overflow),
+    };
+    if list > day {
+        Ok(list)
+    } else {
+        Ok(day)
+    }
+}
+
 /// Counts the approved swap against the sleeve's caps, after the account
 /// checks. A buy (the reserve in): in order, within the per-trade cap, a
 /// position slot for the output, within the sleeve's 24-hour cap, and
 /// within the reserve's ceiling across all sleeves. A sell: bought units
 /// whose cost (rounded up) is within the per-trade cap, and that cost within
-/// the sleeve's 24-hour sell window.
+/// the sleeve's 24-hour sell window (`sell_cap`).
 pub fn charge(v: &mut Vault, now: i64) -> Result<(), Error> {
     let p = v.proposal;
     let amount = p.amount.get();
@@ -127,7 +143,7 @@ pub fn charge(v: &mut Vault, now: i64) -> Result<(), Error> {
         spend(&mut v.reserve_windows[r], now, amount, CEILINGS[r].max_day_total)
     } else {
         let cost = position::check_sell(&s.positions, s.per_trade_cap.get(), &p.input_mint, amount)?;
-        let cap = s.day_cap.get();
+        let cap = sell_cap(s)?;
         spend(&mut s.sell_window, now, cost, cap)
     }
 }

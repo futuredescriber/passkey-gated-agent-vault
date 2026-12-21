@@ -9,12 +9,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Env, PROGRAM_ID, V, act, approvedSwap, confirmedVault, fundSleeve, propose, swapIxs, systemTransfer } from './harness.mjs';
+import { Env, PROGRAM_ID, V, act, approvedSwap, confirmedVault, fundSleeve, passkeyAction, propose, swapIxs, systemTransfer } from './harness.mjs';
 
 const SOL = 1_000_000_000n;
 // The largest wrapped-SOL caps the program accepts (`limits.rs`): 0.25 SOL per trade, 1.25 SOL per 24 hours.
 const MAX_PER_TRADE = 250_000_000n;
 const MAX_DAY = 1_250_000_000n;
+/** The most one sleeve's sells may cost in 24 hours at those caps: eight trades (`trade::sell_cap`). */
+const MAX_SELLS = 8n * MAX_PER_TRADE;
 
 const ex = (m) => [[m.ctx.executor], { feePayer: m.ctx.executor }];
 const bytesOf = (env, addr) => Buffer.from(Uint8Array.from(env.account(addr).data)).toString('hex');
@@ -35,18 +37,19 @@ async function market({ amount = 4n * SOL, caps = [MAX_PER_TRADE, MAX_DAY] } = {
 const buy = (m, deliver) => swapIxs(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, deliver });
 const sell = (m, deliver) => swapIxs(m.ctx, { inputMint: m.meme, outputMint: V.WSOL_MINT, deliver });
 
-test('FINDING (malicious agent, owner approves what the agent wrote): with a minimum of 1 unit, ten approvals inside one hour take 2.5 SOL at the largest caps: the 24-hour buy cap plus the same again in purchase cost through sells', async () => {
+test('FINDING (malicious agent, owner approves what the agent wrote): with minimums of 1 unit, six approvals inside one hour take 3.25 SOL at the largest caps: the 24-hour buy cap, plus eight trades\' purchase cost through one sale list', async () => {
   const m = await market();
   const { env, ctx } = m;
   const start = env.balance(m.vWsol);
 
-  // Earlier, honest trading: five buys at the per-trade cap, each filled with 1,000,000 units.
-  for (let i = 0; i < 5; i++) {
+  // Earlier, honest trading: eight buys at the per-trade cap over two days, each filled with 1,000,000 units.
+  for (let i = 0; i < 8; i++) {
+    if (i === 3) env.advance(25 * 3600);
     await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: MAX_PER_TRADE, minOut: 1_000_000n });
     await env.ok(buy(m, 1_000_000n), ...ex(m));
   }
-  assert.deepEqual(env.vault(ctx.vault).sleeves[1].positions.map((p) => [p.units, p.cost]), [[5_000_000n, MAX_DAY]]);
-  // A sixth buy in the same 24 hours is refused: the buy cap itself holds.
+  assert.deepEqual(env.vault(ctx.vault).sleeves[1].positions.map((p) => [p.units, p.cost]), [[8_000_000n, MAX_SELLS]]);
+  // Another buy in the same 24 hours is refused: the buy cap itself holds.
   await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 1n, minOut: 1n });
   await env.fails(buy(m, 1n), [ctx.executor], 'WindowCap', { feePayer: ctx.executor });
   await env.ok([V.instructions.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]);
@@ -59,26 +62,31 @@ test('FINDING (malicious agent, owner approves what the agent wrote): with a min
   const before = env.balance(m.vWsol);
   const t0 = env.now();
 
-  // Five sells of everything the vault bought, each for 1 lamport.
-  for (let i = 0; i < 5; i++) {
-    await approvedSwap(ctx, { inputMint: m.meme, outputMint: V.WSOL_MINT, amount: 1_000_000n, minOut: 1n });
-    await env.ok(sell(m, 1n), ...ex(m));
+  // One list with eight sells of everything the vault bought, each for 1 lamport: one approval.
+  const entries = Array(8).fill({ sleeve: 1, inputMint: m.meme, outputMint: V.WSOL_MINT, amount: 1_000_000n, minOut: 1n });
+  await env.ok([V.instructions.recordSales({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault, entries, approveBy: env.now() + 600 })], [ctx.proposer], { feePayer: ctx.proposer });
+  await env.ok(passkeyAction(ctx, {
+    kind: V.MESSAGE.approveSales, payload: V.payloads.approveSales(env.vault(ctx.vault)),
+    build: (approval) => V.instructions.approveSales({ programId: PROGRAM_ID, vault: ctx.vault, approval }),
+  }));
+  for (let index = 0; index < 8; index++) {
+    await env.ok([V.instructions.loadSale({ programId: PROGRAM_ID, executor: ctx.executor.address, vault: ctx.vault, index }), ...sell(m, 1n)], ...ex(m));
   }
   // Five buys at the per-trade cap, each for 1 unit (0.000001 of the token).
   for (let i = 0; i < 5; i++) {
     await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: MAX_PER_TRADE, minOut: 1n });
     await env.ok(buy(m, 1n), ...ex(m));
   }
-  assert.ok(env.now() - t0 < 3600, 'all ten trades in one hour');
+  assert.ok(env.now() - t0 < 3600, 'all thirteen trades in one hour');
 
-  // The agent holds every unit the vault had bought (cost 1.25 SOL) and 1.25 SOL of its reserve.
-  assert.equal(env.balance(m.exMeme) - agentMeme, 5_000_000n - 5n);
-  assert.equal(env.balance(m.exWsol) - agentWsol, MAX_DAY - 5n);
-  assert.equal(before - env.balance(m.vWsol), MAX_DAY - 5n);
+  // The agent holds every unit the vault had bought (cost 2 SOL) and 1.25 SOL of its reserve.
+  assert.equal(env.balance(m.exMeme) - agentMeme, 8_000_000n - 5n);
+  assert.equal(env.balance(m.exWsol) - agentWsol, MAX_DAY - 8n);
+  assert.equal(before - env.balance(m.vWsol), MAX_DAY - 8n);
   assert.equal(env.balance(m.vMeme), 5n);
-  assert.equal(start - env.balance(m.vWsol), 2n * MAX_DAY - 5n, '2.5 SOL of the opening amount is gone or was spent on units now gone');
+  assert.equal(start - env.balance(m.vWsol), MAX_SELLS + MAX_DAY - 8n, '3.25 SOL of the opening amount is gone or was spent on units now gone');
 
-  // That is the bound: an eleventh trade of either kind is refused until the windows move on.
+  // That is the bound: another trade of either kind is refused until the windows move on.
   await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 1n, minOut: 1n });
   await env.fails(buy(m, 1n), [ctx.executor], 'WindowCap', { feePayer: ctx.executor });
   env.advance(200); // the approval lapses, the slot is free again

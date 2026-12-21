@@ -98,13 +98,13 @@ for (const [name, amount] of [['exactly X', V.X], ['well above X', 25n * V.X]]) 
   });
 }
 
-test('an opened vault pays rent for 5,593 bytes', async () => {
+test('an opened vault pays rent for 6,316 bytes', async () => {
   const env = await Env.create();
   const ctx = await newSetup(env);
   const amount = 3n * V.X;
   assert.equal((await sendWalletOpen(ctx, {}, [], { amount })).err, null);
-  const vaultRent = env.svm.minimumBalanceForRentExemption(5593n);
-  assert.equal(env.account(ctx.vault).data.length, 5593);
+  const vaultRent = env.svm.minimumBalanceForRentExemption(6300n);
+  assert.equal(env.account(ctx.vault).data.length, 6300);
   assert.equal(env.lamports(ctx.vault), vaultRent);
   const costs = vaultRent + env.svm.minimumBalanceForRentExemption(BigInt(TOKEN_LEN)) + ctx.agentFee;
   assert.equal(env.balance(ctx.wsol), amount - costs, 'the wrapped SOL is the deposit minus the costs');

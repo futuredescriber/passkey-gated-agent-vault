@@ -255,17 +255,17 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
 });
 
 test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
-  // At 8,500 lamports a byte, vaultRent + tokenRent = 8,500 * (5,721 + 293) = 51,119,000.
-  // So X - 51,119,000 = 8,881,000 is the exact agentFee that leaves 0.
+  // At 8,000 lamports a byte, vaultRent + tokenRent = 8,000 * (6,428 + 293) = 53,768,000.
+  // So X - 53,768,000 = 6,232,000 is the exact agentFee that leaves 0.
   const fee = (agentFee) => {
     const r = ready({ bytes: buildSetup({ ...input, agentFee }) });
-    r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 8_500;
+    r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 8_000;
     return r.check();
   };
-  assert.equal((await fee(8_880_999n)).left, 1n);
+  assert.equal((await fee(6_231_999n)).left, 1n);
   // Someone may already have sent to it, so waiting comes before any new setup.
   const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
-  await assert.rejects(fee(8_881_000n), waitFirst(/nothing/));
+  await assert.rejects(fee(6_232_000n), waitFirst(/nothing/));
   const { fake, check } = ready();
   fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 10_000_001 : 1);
   await assert.rejects(check(), waitFirst(/agent/));

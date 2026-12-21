@@ -31,6 +31,28 @@
     "toSleeve": 3
   },
   "proposalLen": 118,
+  "sale": {
+    "amount": 68,
+    "inputDecimals": 2,
+    "inputMint": 4,
+    "minOut": 76,
+    "outputDecimals": 3,
+    "outputMint": 36,
+    "sleeve": 1,
+    "used": 0
+  },
+  "saleLen": 84,
+  "sales": {
+    "approveBy": 19,
+    "approvedAt": 27,
+    "baseSeq": 3,
+    "count": 1,
+    "entries": 35,
+    "left": 2,
+    "recordedAt": 11,
+    "state": 0
+  },
+  "salesLen": 707,
   "sleeve": {
     "bump": 466,
     "dayCap": 40,
@@ -77,6 +99,7 @@
     "recovery": 209,
     "recoveryDelay": 249,
     "reserveWindows": 5143,
+    "sales": 5593,
     "settingsDelay": 241,
     "sleeveCount": 13,
     "sleeves": 516,
@@ -85,6 +108,6 @@
     "unproven": 17,
     "unprovenCount": 16
   },
-  "vaultLen": 5593,
+  "vaultLen": 6300,
   "windowLen": 208
 }

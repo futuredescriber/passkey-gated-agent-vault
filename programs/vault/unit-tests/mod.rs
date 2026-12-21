@@ -8,6 +8,7 @@ mod client_data_tails;
 mod client_data_variants;
 mod position_properties;
 mod rng;
+mod sales_tests;
 mod token_tests;
 mod webauthn_fuzz;
 mod webauthn_tests;

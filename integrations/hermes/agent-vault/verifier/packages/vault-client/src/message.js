@@ -27,6 +27,8 @@ export function challenge({ network, programId, vault, kind, actionCounter, expi
 export const payloads = {
   /** The pending proposal's signed bytes, as decoded by `decodeVault`. */
   approve: (vault) => vault.proposal.signedBytes,
+  /** The pending sale list's signed bytes, as decoded by `decodeVault`. */
+  approveSales: (vault) => vault.sales.signedBytes,
   /** `decimals` are the mint's own; the program signs-checks them against the mint. */
   withdraw: ({ mint, amount, decimals, destination }) => {
     if (decimals === undefined) throw new Error('payloads.withdraw needs the mint\'s decimals');

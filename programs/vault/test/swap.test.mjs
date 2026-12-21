@@ -301,8 +301,9 @@ test('all 8 listed tokens can be held at once', async () => {
 
 for (const side of ['buys', 'sells']) {
   test(`buys and sells count for 24 hours, in every bucket: ${side}`, async () => {
-    // Caps: 0.1 SOL per trade, 0.25 SOL per 24 hours: 25 trades of 0.01 SOL fill the window.
-    const m = await openMarket({ caps: [100_000_000n, 250_000_000n], amount: 2_000_000_000n });
+    // Caps: 0.03125 SOL per trade, 0.25 SOL per 24 hours: 25 trades of 0.01 SOL fill the window.
+    // (Eight trades at the per-trade cap are 0.25 SOL too, so sells have the same cap; `trade::sell_cap`.)
+    const m = await openMarket({ caps: [31_250_000n, 250_000_000n], amount: 2_000_000_000n });
     const { env, ctx } = m;
     const HOUR = 3600;
     const step = 10_000_000n;
@@ -324,7 +325,7 @@ for (const side of ['buys', 'sells']) {
     // Sells need a position. Two days of capped buys build one of 500,000 units costing 0.5 SOL (1,000 lamports each).
     if (!buying) {
       for (let day = 0; day < 2; day++) {
-        for (const amount of [100_000_000n, 100_000_000n, 50_000_000n]) {
+        for (const amount of Array(10).fill(25_000_000n)) {
           await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount, minOut: 1n });
           await env.ok(oBuyIxs(m, { deliver: amount / 1_000n }), ...ex);
         }

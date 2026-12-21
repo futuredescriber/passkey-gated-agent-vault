@@ -3,7 +3,7 @@
 //! Everything the program knows about a vault lives in one account at the
 //! address derived from `["vault", config_hash]`: its passkeys,
 //! destinations, roles, delays, sleeves (with their caps and rolling
-//! windows), the one pending proposal, and the
+//! windows), the one pending proposal, the one sale list, and the
 //! state of a swap while it runs. Sleeves own their token accounts through
 //! data-less program addresses derived from `["sleeve", vault, index]`.
 //!
@@ -36,6 +36,9 @@ pub const MAX_ORIGIN_LEN: usize = 96;
 /// Reserve assets (the program's `limits::RESERVES`), each with a rolling
 /// window across all sleeves.
 pub const RESERVE_COUNT: usize = 2;
+
+/// Most sales one passkey approval can cover (`sales.rs`).
+pub const MAX_SALES: usize = 8;
 
 /// First bytes of every vault account.
 pub const VAULT_TAG: [u8; 8] = *b"vault/v1";
@@ -178,6 +181,84 @@ impl Proposal {
     }
 }
 
+/// One entry of a sale list: a sale of `input_mint` out of a trading sleeve
+/// into its reserve, which becomes a `Proposal` of kind `KIND_SWAP`. Every
+/// field except `used` is part of what the owner's passkey signs.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SaleEntry {
+    /// 1 once `load_sale` has put it in the proposal slot: never again.
+    pub used: u8,
+    pub sleeve: u8,
+    pub input_decimals: u8,
+    pub output_decimals: u8,
+    pub input_mint: Key,
+    pub output_mint: Key,
+    pub amount: LeU64,
+    pub min_out: LeU64,
+}
+
+impl SaleEntry {
+    pub const EMPTY: SaleEntry = SaleEntry {
+        used: 0,
+        sleeve: 0,
+        input_decimals: 0,
+        output_decimals: 0,
+        input_mint: [0; 32],
+        output_mint: [0; 32],
+        amount: LeU64([0; 8]),
+        min_out: LeU64([0; 8]),
+    };
+}
+
+/// The one sale list a vault can hold (`sales.rs`), in the same states as a
+/// proposal. Every field except `state`, `left`, `approved_at` and the
+/// entries' `used` is part of what the owner's passkey signs.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SaleList {
+    pub state: u8,
+    /// Entries in the list; the slots after them are empty.
+    pub count: u8,
+    /// Entries not loaded yet. The list is emptied when it reaches 0.
+    pub left: u8,
+    /// The vault's proposal counter before the list: entry `k` becomes the
+    /// proposal `base_seq + k + 1`.
+    pub base_seq: LeU64,
+    pub recorded_at: LeI64,
+    pub approve_by: LeI64,
+    pub approved_at: LeI64,
+    pub entries: [SaleEntry; MAX_SALES],
+}
+
+/// Signed bytes of one entry: every field except `used`, in order.
+pub const SALE_SIGNED_LEN: usize = 3 + 32 + 32 + 8 + 8;
+/// What the owner's passkey signs to approve a list: count | base sequence |
+/// recorded at | approve by | all `MAX_SALES` entry slots (empty ones as zeros).
+pub const SALES_SIGNED_LEN: usize = 1 + 8 + 8 + 8 + MAX_SALES * SALE_SIGNED_LEN;
+impl SaleList {
+    pub fn signed_bytes(&self) -> [u8; SALES_SIGNED_LEN] {
+        let mut out = [0u8; SALES_SIGNED_LEN];
+        let mut w = Writer::new(&mut out);
+        w.put(&[self.count]);
+        w.put(&self.base_seq.0);
+        w.put(&self.recorded_at.0);
+        w.put(&self.approve_by.0);
+        let mut i = 0;
+        while i < MAX_SALES {
+            let e = &self.entries[i];
+            w.put(&[e.sleeve, e.input_decimals, e.output_decimals]);
+            w.put(&e.input_mint);
+            w.put(&e.output_mint);
+            w.put(&e.amount.0);
+            w.put(&e.min_out.0);
+            i += 1;
+        }
+        w.done();
+        out
+    }
+}
+
 /// Set by `begin_swap` and cleared by `finish_swap` in the same transaction.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -252,6 +333,8 @@ pub struct Vault {
     /// `wallet_open` requires. Always 1; instructions still check it as a
     /// backstop. (The name is kept from the removed two-step opening.)
     pub creator_confirmed: u8,
+    /// The sales the owner approves, or approved, with one signature.
+    pub sales: SaleList,
 }
 
 pub const VAULT_LEN: usize = size_of::<Vault>();
@@ -287,6 +370,7 @@ impl Vault {
         self.exiting = 1;
         self.exit_destination = destination;
         self.proposal.state = PROPOSAL_NONE;
+        self.sales.state = PROPOSAL_NONE;
     }
 }
 

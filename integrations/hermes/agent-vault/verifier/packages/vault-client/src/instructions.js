@@ -9,7 +9,7 @@ import {
   intakeAddress, setupVaultAddress, sleeveAddress,
 } from './addresses.js';
 import { addressBytes, concat, equalBytes, i64, readI64, readU64, sha256, toAddress, u16, u64, u8, utf8 } from './bytes.js';
-import { AGENT_FEE_CAP, MIN_AGENT_FEE, MAX_SLEEVES, MAX_TOKENS_PER_SLEEVE, PROPOSAL_KIND, X, TAG } from './layout.js';
+import { AGENT_FEE_CAP, MIN_AGENT_FEE, MAX_SALES, MAX_SLEEVES, MAX_TOKENS_PER_SLEEVE, PROPOSAL_KIND, X, TAG } from './layout.js';
 
 const ro = (address) => ({ address, signer: false, writable: false });
 const rw = (address) => ({ address, signer: false, writable: true });
@@ -309,11 +309,42 @@ export function executeMove({ programId, vault, from, to, mint, tokenProgram = T
   );
 }
 
+/** Empties the proposal slot and the sale list (`proposer`): it also stops what is left of an approved list. */
 export const cancelProposal = ({ programId, proposer, vault }) =>
   ix(programId, [signer(proposer), rw(vault)], u8(TAG.cancelProposal));
 
 export const approve = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.approve), approvalHead(approval), approval.clientDataJSON);
+
+// ---- sale lists ----
+
+/**
+ * `record_sales` (proposer): one to `MAX_SALES` entries for one approval.
+ * Each entry is `{ sleeve, inputMint, outputMint, amount, minOut }`, a sale
+ * into trading sleeve `sleeve`'s reserve.
+ */
+export function recordSales({ programId, proposer, vault, entries, approveBy }) {
+  if (!(entries.length >= 1 && entries.length <= MAX_SALES)) throw new Error(`a sale list has 1 to ${MAX_SALES} entries`);
+  return ix(
+    programId,
+    [signer(proposer), rw(vault), ...entries.flatMap((e) => [ro(e.inputMint), ro(e.outputMint)])],
+    u8(TAG.recordSales), i64(approveBy),
+    ...entries.flatMap((e) => [u8(e.sleeve), u64(e.amount), u64(e.minOut)]),
+  );
+}
+
+/** `approve_sales` (passkey): approves the pending list (signed with `payloads.approveSales`, `MESSAGE.approveSales`). */
+export const approveSales = ({ programId, vault, approval }) =>
+  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.approveSales), approvalHead(approval), approval.clientDataJSON);
+
+/**
+ * `load_sale` (executor): makes entry `index` of the approved list the
+ * vault's approved proposal, once. Put it right before the instructions that
+ * carry it out (`beginSwap`, route, `finishSwap`), in the
+ * same transaction, so a sale that fails is not used up.
+ */
+export const loadSale = ({ programId, executor, vault, index }) =>
+  ix(programId, [signer(executor), rw(vault)], u8(TAG.loadSale), u8(index));
 
 // ---- swaps ----
 

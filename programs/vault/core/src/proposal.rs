@@ -11,6 +11,7 @@
 
 use crate::position;
 use crate::state::{Sleeve, Vault, KIND_MOVE, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
+use crate::sales::list_free;
 use crate::trade::reserve_index;
 use crate::{Error, Key};
 
@@ -31,7 +32,8 @@ pub fn slot_free(v: &Vault, now: i64) -> bool {
 
 /// The checks of `record_proposal` on the vault and the signer, before the
 /// instruction data is read, in order: not locked down, active, not
-/// exiting, signed by the proposer, and the proposal slot free.
+/// exiting, signed by the proposer, and neither a proposal nor a sale list
+/// live. (`record_sales` makes the same checks.)
 pub fn check_record(v: &Vault, signer: &Key, now: i64) -> Result<(), Error> {
     if v.locked_down != 0 {
         return Err(Error::LockedDown);
@@ -45,7 +47,7 @@ pub fn check_record(v: &Vault, signer: &Key, now: i64) -> Result<(), Error> {
     if signer != &v.proposer {
         return Err(Error::WrongSigner);
     }
-    if !slot_free(v, now) {
+    if !(slot_free(v, now) && list_free(v, now)) {
         return Err(Error::ProposalSlotBusy);
     }
     Ok(())
@@ -161,7 +163,8 @@ pub fn check_move(t: &Terms) -> Result<(), Error> {
 
 /// The rest of `record_proposal`, after `check_terms` and the mint reads:
 /// `check_move` for a move, else `check_swap` on the proposal's sleeve; then
-/// the proposal is recorded as pending with the next sequence number.
+/// the proposal is recorded as pending with the next sequence number, and an
+/// expired sale list is cleared.
 pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
     if t.kind == KIND_MOVE {
         check_move(t)?;
@@ -189,19 +192,22 @@ pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
     p.recorded_at.set(now);
     p.approve_by.set(t.approve_by);
     p.approved_at.set(0);
+    v.sales.state = PROPOSAL_NONE;
     Ok(())
 }
 
-/// `cancel_proposal`: the signer is the vault's proposer and the slot holds a
-/// proposal (in any state). Empties the slot.
+/// `cancel_proposal`: the signer is the vault's proposer and there is a
+/// proposal or a sale list (in any state). Empties both, so it also stops
+/// what is left of an approved list.
 pub fn cancel(v: &mut Vault, signer: &Key) -> Result<(), Error> {
     if signer != &v.proposer {
         return Err(Error::WrongSigner);
     }
-    if v.proposal.state == PROPOSAL_NONE {
+    if v.proposal.state == PROPOSAL_NONE && v.sales.state == PROPOSAL_NONE {
         return Err(Error::WrongProposalState);
     }
     v.proposal.state = PROPOSAL_NONE;
+    v.sales.state = PROPOSAL_NONE;
     Ok(())
 }
 

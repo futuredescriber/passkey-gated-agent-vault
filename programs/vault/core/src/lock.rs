@@ -17,7 +17,7 @@ pub fn check_lock_down(v: &Vault) -> Result<(), Error> {
 }
 
 /// Locks the vault down; nothing else sets `locked_down`. Cancels the
-/// proposal. The `creator_confirmed` check is a backstop: `wallet_open` sets
+/// proposal and the sale list. The `creator_confirmed` check is a backstop: `wallet_open` sets
 /// it in the transaction that creates the vault, so no vault reaches here
 /// without it.
 pub fn lock(v: &mut Vault) -> Result<(), Error> {
@@ -26,5 +26,6 @@ pub fn lock(v: &mut Vault) -> Result<(), Error> {
     }
     v.locked_down = 1;
     v.proposal.state = PROPOSAL_NONE;
+    v.sales.state = PROPOSAL_NONE;
     Ok(())
 }

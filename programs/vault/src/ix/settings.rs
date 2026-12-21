@@ -43,7 +43,7 @@ pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     Ok(())
 }
 
-/// `lock_down` (passkey): cancels the pending proposal, and refuses new
+/// `lock_down` (passkey): cancels the proposal and the sale list, and refuses new
 /// proposals, approvals and swaps for good. Withdraw and exit keep working.
 ///
 /// Accounts: vault (writable), instructions sysvar.
@@ -59,7 +59,7 @@ pub fn lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let now = now()?;
     vault_core::lock::check_lock_down(&v).map_err(VaultError::from)?;
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_LOCK_DOWN, &approval(header, r.rest()), &[])?;
-    // Locks it down (nothing else sets `locked_down`) and cancels the proposal.
+    // Locks it down (nothing else sets `locked_down`) and cancels both.
     vault_core::lock::lock(&mut v).map_err(VaultError::from)?;
     Ok(())
 }

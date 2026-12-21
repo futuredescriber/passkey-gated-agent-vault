@@ -22,6 +22,10 @@ pub const MAX_SLEEVES: usize = 4;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 /// Tokens a sleeve can hold bought positions in at the same time.
 pub const MAX_POSITIONS_PER_SLEEVE: usize = 8;
+/// Most sales one passkey approval can cover (`ix/sales.rs`). A sleeve's sells
+/// may total this many times its per-trade cap in 24 hours, or its 24-hour cap
+/// if that is more (`vault_core::trade::sell_cap`).
+pub const MAX_SALES: usize = 8;
 /// Longest page address (WebAuthn origin) a passkey can be enrolled for.
 pub const MAX_ORIGIN_LEN: usize = 96;
 const _: () = {
@@ -31,6 +35,7 @@ const _: () = {
     assert!(MAX_POSITIONS_PER_SLEEVE == layout::MAX_POSITIONS_PER_SLEEVE);
     assert!(MAX_POSITIONS_PER_SLEEVE == vault_core::position::MAX_POSITIONS);
     assert!(MAX_ORIGIN_LEN == layout::MAX_ORIGIN_LEN && RESERVE_COUNT == layout::RESERVE_COUNT);
+    assert!(MAX_SALES == layout::MAX_SALES);
     // The sweep rules' copies of the wrapped-SOL mint and the token program.
     assert!(same_key(WSOL_MINT.as_array(), &vault_core::sweep::WSOL_MINT));
     assert!(same_key(&crate::token::TOKEN_PROGRAM, &vault_core::sweep::TOKEN_PROGRAM));

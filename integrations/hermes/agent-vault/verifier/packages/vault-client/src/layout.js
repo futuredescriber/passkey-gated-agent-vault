@@ -2,9 +2,9 @@
 // `state.rs`, `limits.rs`, `message.rs` and `error.rs`. The tests check the
 // offsets against the program's own (test/fixtures/vault-layout.json).
 
-import { base58Encode, readI64, readU64 } from './bytes.js';
+import { base58Encode, concat, readI64, readU64 } from './bytes.js';
 
-export const VAULT_LEN = 5593;
+export const VAULT_LEN = 6300;
 export const VAULT_TAG = 'vault/v1';
 export const MAX_PASSKEYS = 1;
 export const MAX_DESTINATIONS = 1;
@@ -12,6 +12,8 @@ export const MAX_DESTINATIONS = 1;
 export const MAX_SLEEVES = 4;
 export const MAX_TOKENS_PER_SLEEVE = 8;
 export const MAX_POSITIONS_PER_SLEEVE = 8;
+/** Most sales one passkey approval can cover (a sale list). */
+export const MAX_SALES = 8;
 export const MAX_ORIGIN_LEN = 96;
 /** A passkey as signed and sent in instructions (its stored form adds proven and enrolledSeq). */
 export const PASSKEY_WIRE_LEN = 162;
@@ -43,11 +45,13 @@ export const MIN_HELLO = 1_000_000n;
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
   sweepSol: 12, lockDown: 13, wrapSol: 17, sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29, executeMove: 30,
+  recordSales: 31, approveSales: 32, loadSale: 33,
 };
 
 /** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9, 11 or 12: they were removed. */
-export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, addToken: 13, walletOpen: 14 };
+export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, addToken: 13, walletOpen: 14, approveSales: 15 };
 
+/** The states of a proposal, and of a sale list. */
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
 /** Never reuse kind 2: it was an earlier move between sleeves, which was removed. */
 export const PROPOSAL_KIND = { swap: 1, move: 3 };
@@ -76,6 +80,7 @@ export const OFFSETS = {
     proposer: 145, executor: 177, recovery: 209, settingsDelay: 241, recoveryDelay: 249, executionWindow: 257,
     actionCounter: 265, proposalSeq: 273, exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516,
     proposal: 4944, swap: 5062, reserveWindows: 5143, opened: 5559, creatorWallet: 5560, creatorConfirmed: 5592,
+    sales: 5593,
   },
   passkey: { pubkey: 0, rpIdHash: 33, originLen: 65, origin: 66, proven: 162, enrolledSeq: 163 },
   sleeve: {
@@ -88,13 +93,64 @@ export const OFFSETS = {
     outputMint: 46, amount: 78, minOut: 86, recordedAt: 94, approveBy: 102, approvedAt: 110,
   },
   swap: { open: 0, inputAccount: 1, outputAccount: 33, inputBefore: 65, outputBefore: 73 },
+  sales: { state: 0, count: 1, left: 2, baseSeq: 3, recordedAt: 11, approveBy: 19, approvedAt: 27, entries: 35 },
+  sale: { used: 0, sleeve: 1, inputDecimals: 2, outputDecimals: 3, inputMint: 4, outputMint: 36, amount: 68, minOut: 76 },
 };
-export const SIZES = { passkey: 171, sleeve: 1107, position: 48, window: 208, proposal: 118 };
+export const SIZES = { passkey: 171, sleeve: 1107, position: 48, window: 208, proposal: 118, sales: 707, sale: 84 };
 /** Reserve assets in the program's order (`limits.rs::RESERVES`), for `reserveWindows`. */
 export const RESERVE_ORDER = ['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'So11111111111111111111111111111111111111112'];
 
 const key = (d, o) => base58Encode(d.subarray(o, o + 32));
 const decodeWindow = (d, o) => ({ hour: readU64(d, o), spent: Array.from({ length: WINDOW_BUCKETS }, (_, b) => readU64(d, o + 8 + 8 * b)) });
+
+/**
+ * The most a trading sleeve's sells may cost in any 24 hours (program:
+ * `trade::sell_cap`), in its reserve: its 24-hour cap, or `MAX_SALES` sells at
+ * its per-trade cap if that is more, so a full sale list always fits.
+ */
+export const sellCap = ({ perTradeCap, dayCap }) => {
+  const list = BigInt(MAX_SALES) * BigInt(perTradeCap);
+  return list > BigInt(dayCap) ? list : BigInt(dayCap);
+};
+
+/** Decodes the sale list. `entries` holds the first `count`; `signedBytes` is what the passkey signs. */
+function decodeSales(d, o) {
+  const L = OFFSETS.sales, E = OFFSETS.sale;
+  const count = d[o + L.count], baseSeq = readU64(d, o + L.baseSeq);
+  if (count > MAX_SALES) throw new Error(`vault sale count is ${count}, at most ${MAX_SALES}`);
+  const at = (k) => o + L.entries + k * SIZES.sale;
+  return {
+    state: d[o],
+    count,
+    left: d[o + L.left],
+    baseSeq,
+    recordedAt: readI64(d, o + L.recordedAt),
+    approveBy: readI64(d, o + L.approveBy),
+    approvedAt: readI64(d, o + L.approvedAt),
+    entries: Array.from({ length: count }, (_, k) => {
+      const e = at(k);
+      return {
+        index: k,
+        used: d[e] !== 0,
+        sleeve: d[e + E.sleeve],
+        inputDecimals: d[e + E.inputDecimals],
+        outputDecimals: d[e + E.outputDecimals],
+        // The proposal it becomes once loaded.
+        seq: baseSeq + BigInt(k) + 1n,
+        inputMint: key(d, e + E.inputMint),
+        outputMint: key(d, e + E.outputMint),
+        amount: readU64(d, e + E.amount),
+        minOut: readU64(d, e + E.minOut),
+      };
+    }),
+    // count | base sequence | recorded at | approve by | every entry slot without its `used` byte.
+    signedBytes: concat(
+      d.slice(o + L.count, o + L.count + 1),
+      d.slice(o + L.baseSeq, o + L.approvedAt),
+      ...Array.from({ length: MAX_SALES }, (_, k) => d.slice(at(k) + E.sleeve, at(k) + SIZES.sale)),
+    ),
+  };
+}
 
 /** Decodes a vault account's data into plain values (bigints for u64/i64). */
 export function decodeVault(data) {
@@ -195,6 +251,7 @@ export function decodeVault(data) {
     destinations,
     sleeves,
     proposal,
+    sales: decodeSales(d, V.sales),
     swap: {
       open: d[s] === 1,
       inputAccount: key(d, s + 1),
