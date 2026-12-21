@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 76:0-121:1
+    Source: 'core/src/lib.rs', lines 78:0-123:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -71,13 +71,13 @@ inductive Error where
 | ClientDataRejected : Error
 
 /-- [vault_core::LeU64]
-    Source: 'core/src/lib.rs', lines 50:0-50:30
+    Source: 'core/src/lib.rs', lines 52:0-52:30
     Visibility: public -/
 @[reducible]
 def LeU64 := Array Std.U8 8#usize
 
 /-- [vault_core::state::SwapState]
-    Source: 'core/src/state.rs', lines 180:0-187:1
+    Source: 'core/src/state.rs', lines 184:0-191:1
     Visibility: public -/
 structure state.SwapState where
   «open» : Std.U8
@@ -87,13 +87,13 @@ structure state.SwapState where
   output_before : LeU64
 
 /-- [vault_core::LeI64]
-    Source: 'core/src/lib.rs', lines 63:0-63:30
+    Source: 'core/src/lib.rs', lines 65:0-65:30
     Visibility: public -/
 @[reducible]
 def LeI64 := Array Std.U8 8#usize
 
 /-- [vault_core::state::Proposal]
-    Source: 'core/src/state.rs', lines 134:0-155:1
+    Source: 'core/src/state.rs', lines 137:0-159:1
     Visibility: public -/
 structure state.Proposal where
   state : Std.U8
@@ -153,7 +153,7 @@ structure state.Passkey where
   enrolled_seq : LeU64
 
 /-- [vault_core::state::Vault]
-    Source: 'core/src/state.rs', lines 190:0-251:1
+    Source: 'core/src/state.rs', lines 194:0-255:1
     Visibility: public -/
 structure state.Vault where
   tag : Array Std.U8 8#usize
@@ -181,7 +181,7 @@ structure state.Vault where
   exit_destination : Array Std.U8 32#usize
   passkeys : Array state.Passkey 1#usize
   destinations : Array (Array Std.U8 32#usize) 1#usize
-  sleeves : Array state.Sleeve 1#usize
+  sleeves : Array state.Sleeve 4#usize
   proposal : state.Proposal
   swap : state.SwapState
   reserve_windows : Array spend_window.Window 2#usize
@@ -243,7 +243,7 @@ structure trade.Ceiling where
   max_day_total : Std.U64
 
 /-- [vault_core::proposal::Terms]
-    Source: 'core/src/proposal.rs', lines 79:0-90:1
+    Source: 'core/src/proposal.rs', lines 80:0-91:1
     Visibility: public -/
 structure proposal.Terms where
   kind : Std.U8

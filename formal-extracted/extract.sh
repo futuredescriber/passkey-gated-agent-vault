@@ -42,6 +42,8 @@ START_FROM=(
   vault_core::proposal::check_record
   vault_core::proposal::check_terms
   vault_core::proposal::record
+  vault_core::moves::check_execute
+  vault_core::moves::execute
   vault_core::listing::check_add_token
   vault_core::listing::add_token
   vault_core::trade::check_begin

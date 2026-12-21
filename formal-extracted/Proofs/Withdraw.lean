@@ -312,13 +312,14 @@ theorem withdraw_refines_model_guard
     account, as the program does: the wrapper passes `v.destinations()`
     (extracted) to `withdraw`. The hypothesis on the model's destinations is
     now `Links` (`State.lean`) instead of a list given directly. The account
-    after the wrapper stores the returned positions in sleeve 0 is linked to
+    after the wrapper stores the returned positions in sleeve 0 (the
+    treasury; the vault has at most four sleeves) is linked to
     the model's state after the withdrawal (whose counter step is the
     wrapper's passkey check). -/
 theorem withdraw_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (t : Vault.Ticket) (decimals : Nat) (v : state.Vault)
-    (hl : Links addr v s) (dest : Bytes32) (acct : payout.DestinationAccount) (mint : Bytes32)
+    (hl : Links addr v s) (hb : SleeveBound v) (dest : Bytes32) (acct : payout.DestinationAccount) (mint : Bytes32)
     (amount : U64) (ps : Array position.Position 8#usize) :
     (do let ds ← state.Vault.impl.destinations v
         withdraw.withdraw ds dest acct mint amount ps) ⦃ r ps' =>
@@ -329,14 +330,15 @@ theorem withdraw_refines_model
           Vault.Allowed d sig now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ∧
         Vault.beneficiaries d (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t) = [addr dest] ∧
         payout.amount.val = w.amount ∧ Removed ps mint amount ps' ∧
-        Links addr { v with sleeves := Array.make 1#usize [{ sleeve0 v with positions := ps' }] }
+        Links addr (setSleeve v 0 { sleeveAt v 0 with positions := ps' })
           (Vault.controlAfter now s (.withdraw w ⟨account, addr payout.beneficiary, fee⟩ t)) ⦄ := by
   step as ⟨ ds, hds ⟩
   apply WP.spec_mono (withdraw_refines_model_guard addr d sig now s t decimals ds dest acct mint amount ps
     (by rw [hl.destinations, hds]))
   rintro ⟨r, ps'⟩ h payout hr account fee
   obtain ⟨h1, h2, h3, h4⟩ := h payout hr account fee
-  exact ⟨h1, h2, h3, h4, hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12,
-    hl.13, hl.14⟩
+  have hl' := links_setSleeve (by omega) hb { sleeveAt v 0 with positions := ps' } ⟨rfl, rfl, rfl⟩ rfl hl
+  exact ⟨h1, h2, h3, h4, hl'.1, hl'.2, hl'.3, hl'.4, hl'.5, hl'.6, hl'.7, hl'.8, hl'.9, hl'.10, hl'.11, hl'.12,
+    hl'.13, hl'.14, hl'.15, hl'.16⟩
 
 end Proofs

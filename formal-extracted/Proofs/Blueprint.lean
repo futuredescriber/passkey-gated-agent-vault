@@ -31,7 +31,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 23 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 26 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -123,6 +123,41 @@ structure Claims : Prop where
             Vault.ApprovedBy env s.cfg p hist ∧ Vault.Settles s p a n ∧
               v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8
 
+  program_move_authorized :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {p : Vault.Proposal},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.executeMove p) v' W W1 →
+            Vault.ApprovedBy env s.cfg p hist ∧ p.isMove = true ∧ v.locked_down = 0#u8 ∧
+              v.exiting ≠ 1#u8 ∧ v.swap.open ≠ 1#u8 ∧
+              (Vault.after env.deployment now s (.executeMove p)).slot = .empty
+
+  program_move_effect :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {p : Vault.Proposal},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.executeMove p) v' W W1 →
+            let z := Vault.after env.deployment now s (.executeMove p)
+            let src := Vault.holding env.deployment p.sleeve p.input
+            let dst := Vault.holding env.deployment p.toSleeve p.input
+            p.sleeve < v.sleeve_count.val ∧ p.toSleeve < v.sleeve_count.val ∧ p.sleeve ≠ p.toSleeve ∧
+              Vault.isReserve env.deployment p.input ∧ src ≠ dst ∧
+              z.tokens p.input src = s.tokens p.input src - p.amount ∧
+              z.tokens p.input dst = s.tokens p.input dst + p.amount ∧
+              (∀ m a, (m ≠ p.input ∨ (a ≠ src ∧ a ≠ dst)) → z.tokens m a = s.tokens m a) ∧
+              Vault.beneficiaries env.deployment (.executeMove p) = []
+
+  program_moves_once :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          (hist.filterMap Vault.Event.moved).Nodup
+
   program_final_flags :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
       {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
@@ -170,9 +205,10 @@ structure Claims : Prop where
         ProgramTrace env C addr VS hist v s W →
           ProgramStep env C addr VS now v s e v' W W1 →
             (e = .wrap a b n ∨ e = .sweepIn a b n) →
-              s.opened ∧ ∀ k, VS k → (W1.lam k : Int) = W.lam k + Spec.net (· == addr k)
-                [⟨if e = .wrap a b n then env.deployment.sleeve else env.deployment.intake,
-                  env.deployment.wrapped, n⟩]
+              s.opened ∧ ∃ i, i < s.cfg.count ∧ ∀ k, VS k → (W1.lam k : Int) = W.lam k +
+                Spec.net (· == addr k)
+                [⟨if e = .wrap a b n then env.deployment.sleeveAt i else env.deployment.intake,
+                  env.deployment.wrappedAt i, n⟩]
 
   program_stray_scope :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
@@ -271,6 +307,9 @@ theorem certified : Claims where
   program_withdrawal_authorized := @Proofs.program_withdrawal_authorized
   program_begin_authorized := @Proofs.program_begin_authorized
   program_swap_authorized := @Proofs.program_swap_authorized
+  program_move_authorized := @Proofs.program_move_authorized
+  program_move_effect := @Proofs.program_move_effect
+  program_moves_once := @Proofs.program_moves_once
   program_final_flags := @Proofs.program_final_flags
   program_step_balances := @Proofs.program_step_balances
   program_lamports_conserved := @Proofs.program_lamports_conserved

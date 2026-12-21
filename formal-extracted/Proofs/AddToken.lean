@@ -8,8 +8,8 @@ model's `.enroll` step. The wrapper (`ix/settings.rs`) checks the account
 count, reads the instruction data, loads the vault, calls
 `check_add_token`, reads the mint account (`token::read_mint`: a mint of a
 token program without refused extensions, the model's `supportedMint`),
-checks the passkey approval of the mint (kind 13), and then calls
-`add_token` on sleeve 0 and stores the result there. The passkey check
+checks the passkey approval of the mint and the sleeve (kind 13), and then
+calls `add_token` on that sleeve and stores the result there. The passkey check
 changes only the action counter and the signing passkey's `proven` byte,
 which `Links` does not read; this is checked by reading.
 -/
@@ -44,27 +44,41 @@ theorem listed_tokens_spec (sl : state.Sleeve) :
   rw [hs, ← hi1v]
   simp [Aeneas.Std.Array.to_slice, List.slice]
 
-theorem listedOf_eq (v : state.Vault) :
-    listedOf v = (sleeve0 v).tokens.val.take (min (sleeve0 v).token_count.val 8) := rfl
+theorem listedOf_eq (v : state.Vault) (i : Nat) :
+    listedOf v i = (sleeveAt v i).tokens.val.take (min (sleeveAt v i).token_count.val 8) := rfl
 
-/-- `check_add_token` never fails. In order: `BadConfig` unless the
-    creator is confirmed and sleeve 0 is expandable (strict 2), then
-    `LockedDown` if locked down or exiting; otherwise `Ok`. -/
+/-- `check_add_token` never fails on a vault with at most four sleeves. In
+    order: `InvalidInstruction` unless the vault has sleeve `sleeve`,
+    `BadConfig` unless the creator is confirmed and that sleeve is
+    expandable (strict 2), then `LockedDown` if locked down or exiting;
+    otherwise `Ok`. -/
 @[step]
-theorem check_add_token_spec (v : state.Vault) :
-    listing.check_add_token v ⦃ r =>
-      r = if ¬ (v.creator_confirmed = 1#u8 ∧ (sleeve0 v).strict = 2#u8) then .Err .BadConfig
+theorem check_add_token_spec (v : state.Vault) (sleeve : U8) (hb : SleeveBound v) :
+    listing.check_add_token v sleeve ⦃ r =>
+      r = if ¬ sleeve.val < v.sleeve_count.val then .Err .InvalidInstruction
+          else if ¬ (v.creator_confirmed = 1#u8 ∧ (sleeveAt v sleeve.val).strict = 2#u8) then .Err .BadConfig
           else if ¬ (v.locked_down = 0#u8 ∧ v.exiting = 0#u8) then .Err .LockedDown
           else .Ok () ⦄ := by
   unfold listing.check_add_token
-  by_cases h1 : v.creator_confirmed = 1#u8
-  · simp only [h1, ↓reduceIte]
-    step as ⟨ sl, hsl ⟩
-    have hs : sl = sleeve0 v := by rw [hsl]; rfl
-    subst hs
-    by_cases h2 : (sleeve0 v).strict = 2#u8 <;> by_cases h3 : v.locked_down = 0#u8 <;>
-      by_cases h4 : v.exiting = 0#u8 <;> simp [h2, h3, h4]
-  · simp [h1]
+  unfold SleeveBound at hb
+  split
+  · rename_i h
+    have : ¬ sleeve.val < v.sleeve_count.val := by scalar_tac
+    simp [this]
+  · rename_i h
+    have hlt : sleeve.val < v.sleeve_count.val := by scalar_tac
+    simp only [hlt, not_true_eq_false, ↓reduceIte]
+    by_cases h1 : v.creator_confirmed = 1#u8
+    · simp only [h1, ↓reduceIte, true_and]
+      have hc := cast_u8_usize sleeve
+      step as ⟨ i, hi ⟩
+      step as ⟨ sl, hsl ⟩
+      have hs : sl = sleeveAt v sleeve.val := by
+        rw [hsl, ← sleeveAt_eq v (show sleeve.val < 4 by omega)]; simp [hi, hc]
+      subst hs
+      by_cases h2 : (sleeveAt v sleeve.val).strict = 2#u8 <;> by_cases h3 : v.locked_down = 0#u8 <;>
+        by_cases h4 : v.exiting = 0#u8 <;> simp [h2, h3, h4]
+    · simp [h1]
 
 /-- `add_token` never fails. In order: `BadConfig` if the mint is the
     reserve or zero, `BadConfig` if it is listed already, `ListFull` if 8
@@ -134,75 +148,107 @@ theorem take_set_append (l : List Bytes32) (hl : l.length = 8) (n : Nat) (hn : n
   rw [h1, h2, List.take_succ_eq_append_getElem (by simp [hl]; omega)]
   simp [List.take_set_of_le (Nat.le_refl n)]
 
-/-- Whenever `check_add_token` returned `Ok` for a vault linked to `s` and
-    `add_token` on sleeve 0 returns `Ok`, the passkey approval of the mint
-    implies the model allows `.enroll` of that mint, and the vault with the
-    new sleeve 0 stored is linked to the model's state after it (the
-    model's counter step is the wrapper's passkey check). Assumes `Opened`
-    (the Rust checks `creator_confirmed`, the model also `opened`), `Setup`
-    (sleeve 0's reserve is wrapped SOL, the model's `nativeMint`), that
+/-- Whenever `check_add_token` returned `Ok` for sleeve `sleeve` of a vault
+    linked to `s` and `add_token` on that sleeve returns `Ok`, the passkey
+    approval of the mint and the sleeve implies the model allows `.enroll`
+    of that mint into that sleeve, and the vault with the new sleeve stored
+    there is linked to the model's state after it (the model's counter step
+    is the wrapper's passkey check). Assumes `Opened` (the Rust checks
+    `creator_confirmed`, the model also `opened`), `SleeveBound`, that
     `addr` is injective and maps the zero key to the model's address 0, and
     the wrapper's mint read (`supportedMint`). -/
 theorem add_token_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
-    (s : Vault.State) (t : Vault.Ticket) (v : state.Vault) (mint : Bytes32)
-    (hl : Links addr v s) (ho : Opened v) (hset : Setup v)
+    (s : Vault.State) (t : Vault.Ticket) (v : state.Vault) (sleeve : U8) (mint : Bytes32)
+    (hl : Links addr v s) (ho : Opened v) (hb : SleeveBound v)
     (hinj : Function.Injective addr) (hzero : addr zeroKey = 0)
-    (hw : addr sweep.WSOL_MINT = d.nativeMint) (hsup : d.supportedMint (addr mint) = true)
-    (h1 : listing.check_add_token v = ok (.Ok ())) :
-    listing.add_token (sleeve0 v) mint ⦃ r sl' => r = .Ok () →
-      (Vault.verify d sig s now 13 t (.addMint (addr mint)) →
-        Vault.Allowed d sig now s (.enroll (addr mint) t)) ∧
-      Links addr { v with sleeves := Array.make 1#usize [sl'] }
-        (Vault.controlAfter now s (.enroll (addr mint) t)) ⦄ := by
-  have hc := check_add_token_spec v
+    (hsup : d.supportedMint (addr mint) = true)
+    (h1 : listing.check_add_token v sleeve = ok (.Ok ())) :
+    listing.add_token (sleeveAt v sleeve.val) mint ⦃ r sl' => r = .Ok () →
+      (Vault.verify d sig s now 13 t (.addMint (addr mint) sleeve.val) →
+        Vault.Allowed d sig now s (.enroll sleeve.val (addr mint) t)) ∧
+      Links addr (setSleeve v sleeve.val sl')
+        (Vault.controlAfter now s (.enroll sleeve.val (addr mint) t)) ⦄ := by
+  have hc := check_add_token_spec v sleeve hb
   rw [h1] at hc
   simp only [WP.spec_ok] at hc
-  have hconf : v.creator_confirmed = 1#u8 ∧ (sleeve0 v).strict = 2#u8 := by
+  have hlt : sleeve.val < v.sleeve_count.val := by
     by_contra h; simp [h] at hc
+  have h4 : sleeve.val < 4 := by unfold SleeveBound at hb; omega
+  have hconf : v.creator_confirmed = 1#u8 ∧ (sleeveAt v sleeve.val).strict = 2#u8 := by
+    by_contra h; simp [hlt, h] at hc
   have hlk : v.locked_down = 0#u8 ∧ v.exiting = 0#u8 := by
-    by_contra h; simp [hconf, h] at hc
-  apply WP.spec_mono (add_token_spec (sleeve0 v) mint)
+    by_contra h; simp [hlt, hconf, h] at hc
+  generalize hS : sleeveAt v sleeve.val = S at hconf
+  apply WP.spec_mono (add_token_spec S mint)
   rintro ⟨r, sl'⟩ h hr
   simp only [WP.uncurry'] at h
   subst hr
-  by_cases hrz : mint = (sleeve0 v).reserve_mint ∨ mint = zeroKey
+  by_cases hrz : mint = S.reserve_mint ∨ mint = zeroKey
   · simp [hrz] at h
   · simp only [hrz, ↓reduceIte] at h
-    by_cases hm : mint ∈ (sleeve0 v).tokens.val.take (min (sleeve0 v).token_count.val 8)
+    by_cases hm : mint ∈ S.tokens.val.take (min S.token_count.val 8)
     · simp [hm] at h
     · simp only [hm, ↓reduceIte] at h
-      by_cases hn : 8 ≤ (sleeve0 v).token_count.val
+      by_cases hn : 8 ≤ S.token_count.val
       · simp [hn] at h
       · simp only [hn, ↓reduceIte, true_and] at h
         obtain ⟨hcount, htok, hsl'⟩ := h
-        have hnr : mint ≠ (sleeve0 v).reserve_mint := fun e => hrz (Or.inl e)
+        have hnr : mint ≠ S.reserve_mint := fun e => hrz (Or.inl e)
         have hnz : mint ≠ zeroKey := fun e => hrz (Or.inr e)
-        have hnotin : addr mint ∉ s.listed := by
-          rw [hl.listed, listedOf_eq]
+        have hlist : s.listed sleeve.val = (S.tokens.val.take (min S.token_count.val 8)).map addr := by
+          rw [hl.listed _ hlt, listedOf_eq, hS]
+        have hnotin : addr mint ∉ s.listed sleeve.val := by
+          rw [hlist]
           simp only [List.mem_map, not_exists, not_and]
           intro x hx hax
           rw [hinj hax] at hx; exact hm hx
-        have hlen : s.listed.length < 8 := by
-          rw [hl.listed, listedOf_eq]; simp; omega
-        refine ⟨fun hv => ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_, hnotin, hlen, hv⟩, ?_⟩
+        have hlen : (s.listed sleeve.val).length < 8 := by
+          rw [hlist]; simp; omega
+        have hset : ∀ j, j < 4 → sleeveAt (setSleeve v sleeve.val sl') j =
+            if j = sleeve.val then sl' else sleeveAt v j := fun j hj => sleeveAt_set v h4 hj sl'
+        refine ⟨fun hv => ⟨⟨?_, ?_, ?_, ?_⟩, by rw [hl.count]; exact hlt, ?_, ?_, hnotin, hlen, hv⟩, ?_⟩
         · simp [hl.opened, ho.1]
         · simp [hl.confirmed, ho.2.1]
         · simp [hl.locked, hlk.1]
         · rw [hl.exitTo, exitToOf]; simp [hlk.2]
-        · exact hl.expandable.mpr hconf.2
-        · simp only [Vault.canListMint, Bool.and_eq_true, bne_iff_ne, ne_eq, hsup, and_true]
+        · exact (hl.expandable _ hlt).mpr (hS ▸ hconf.2)
+        · simp only [Vault.canListMint, Vault.reserveOf, Bool.and_eq_true, bne_iff_ne, ne_eq, hsup, and_true]
           refine ⟨fun e => hnz (hinj (e.trans hzero.symm)), fun e => ?_⟩
-          rw [← hw] at e
-          exact hnr ((hinj e).trans hset.reserve.symm)
-        · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
-          have hs0 : sleeve0 { v with sleeves := Array.make 1#usize [sl'] } = sl' := rfl
-          refine ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, ?_, ?_, g14⟩
-          · simp only [Vault.controlAfter]; rw [g12, hs0, hsl']
-          · simp only [Vault.controlAfter]
-            rw [g13, listedOf_eq, listedOf_eq, hs0, htok, hcount]
-            have hl8 : (sleeve0 v).tokens.val.length = 8 := by simp
-            rw [take_set_append _ hl8 _ (by omega)]
-            simp
+          rw [hl.reserve _ hlt, hS] at e
+          exact hnr (hinj e)
+        · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16⟩ := hl
+          have hcnt : (setSleeve v sleeve.val sl').sleeve_count = v.sleeve_count := rfl
+          refine ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, ?_, ?_, g14, g15, ?_⟩
+          · intro j hj
+            rw [hcnt] at hj
+            simp only [Vault.controlAfter]
+            rw [g12 j hj, hset j (by unfold SleeveBound at hb; omega)]
+            by_cases hji : j = sleeve.val
+            · subst hji; simp only [↓reduceIte]; rw [hsl', hS]
+            · simp [hji]
+          · intro j hj
+            rw [hcnt] at hj
+            simp only [Vault.controlAfter]
+            have hj4 : j < 4 := by unfold SleeveBound at hb; omega
+            by_cases hji : j = sleeve.val
+            · subst hji
+              simp only [↓reduceIte]
+              rw [g13 _ hj, listedOf_eq, listedOf_eq, hset _ hj4, hS]
+              simp only [↓reduceIte]
+              rw [htok, hcount]
+              have hl8 : S.tokens.val.length = 8 := by simp
+              rw [take_set_append _ hl8 _ (by omega)]
+              simp
+            · simp only [hji, ↓reduceIte]
+              rw [g13 _ hj, listedOf_eq, listedOf_eq, hset _ hj4]
+              simp [hji]
+          · intro j hj
+            rw [hcnt] at hj
+            simp only [Vault.controlAfter]
+            rw [g16 j hj, hset j (by unfold SleeveBound at hb; omega)]
+            by_cases hji : j = sleeve.val
+            · subst hji; simp only [↓reduceIte]; rw [hsl', hS]
+            · simp [hji]
 
 end Proofs

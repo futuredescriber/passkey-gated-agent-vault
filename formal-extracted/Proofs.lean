@@ -11,6 +11,7 @@ import Proofs.Record
 import Proofs.Window
 import Proofs.BeginSwap
 import Proofs.FinishSwap
+import Proofs.Move
 import Proofs.OpenSetup
 import Proofs.Open
 import Proofs.Invariants

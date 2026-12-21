@@ -8,19 +8,21 @@ import Proofs.Record
 import Proofs.BeginSwap
 import Proofs.FinishSwap
 import Proofs.Open
+import Proofs.Move
 
 /-!
 # The account invariants over a run of the program
 
 `wallet_open_refines_model` proves that the account `wallet_open` writes is
-`Opened`, `Setup`, `OneSleeve` and `WellFormed`, has exactly one sleeve,
-the creator wallet as its only destination, and sleeve 0's listed tokens
-distinct and neither zero nor the reserve (`ListedOK`): together `Inv`. This file proves
-that every core function that writes the account keeps `Inv` when it
-returns `Ok`, and so that `Inv` holds for every account reachable from a
-zeroed account by `wallet_open` followed by any sequence of such steps
-(`reachable_inv`). The refinements that assumed these invariants are then
-restated for reachable accounts (the `*_reach` corollaries).
+`Opened`, `Setup` (one to four sleeves, sleeve 0's reserve wrapped SOL) and
+`WellFormed`, has the creator wallet as its only destination, and every
+sleeve's listed tokens distinct and neither zero nor its reserve, with a
+reserve asset (wrapped SOL or USDC) as its reserve (`SleeveOK`): together
+`Inv`. This file proves that every core function that writes the account
+keeps `Inv` when it returns `Ok`, and so that `Inv` holds for every account
+reachable from a zeroed account by `wallet_open` followed by any sequence of
+such steps (`reachable_inv`). The refinements that assumed these invariants
+are then restated for reachable accounts (the `*_reach` corollaries).
 
 `Step v v'` lists the writes to the account, as the wrappers in
 `programs/vault/src/ix/` make them (checked by reading, not proven):
@@ -29,18 +31,21 @@ restated for reachable accounts (the `*_reach` corollaries).
   changes only `action_counter` and a passkey's `proven` byte; here any
   values of the two fields;
 - `cancel`, `approve`, `lock`, `begin_exit` (`exit`), `close_to_source`,
-  `record`, `charge`, `open` and `finish`, which return the account;
-- `withdraw` and `take` (`sweep`), which return sleeve 0's positions, which
-  the wrapper stores in sleeve 0 (`sleeve_mut(0)` in `ix/transfer.rs`;
-  `sleeve_mut(index)` in `ix/exit.rs`, where the account's one sleeve slot
-  makes `index` 0);
-- `add_token`, which returns sleeve 0 (`&mut v.sleeves[0]` in
+  `record`, `charge`, `open`, `finish` and `execute` (`execute_move`),
+  which return the account;
+- `withdraw`, which returns the treasury's (sleeve 0's) positions, which
+  the wrapper stores in sleeve 0 (`sleeve_mut(0)` in `ix/transfer.rs`);
+- `take` (`sweep`), which returns sleeve `i`'s positions, stored in sleeve
+  `i` (`sleeve_mut(index)` in `ix/exit.rs`);
+- `add_token`, which returns sleeve `i` (`sleeve_mut(sleeve)` in
   `ix/settings.rs`).
 
-Instructions that only check (`check_*`, `sleeve_bump`, `sweep_sol`,
-`sweep_stray`, `wrap_sol`, `sweep_in`) leave the account as it was, so they
-are no step. A step is a successful call: on an error the wrapper returns
-it and the transaction is discarded. No step requires the checks that the
+`sleeve_mut(i)` (`programs/vault/src/state.rs`) refuses an index at or past
+the sleeve count, so those steps name a sleeve below the count. Instructions
+that only check (`check_*`, `sleeve_bump`, `sweep_sol`, `sweep_stray`,
+`wrap_sol`, `sweep_in`) leave the account as it was, so they are no step. A
+step is a successful call: on an error the wrapper returns it and the
+transaction is discarded. No other step requires the checks that the
 wrapper runs before it.
 -/
 
@@ -49,20 +54,25 @@ open vault_core
 
 namespace Proofs
 
-/-- The account invariants the refinements assume, and three more:
-    exactly one sleeve, the creator wallet the only destination, and
-    `ListedOK` for sleeve 0. -/
+/-- The account invariants the refinements assume, and two more: the
+    creator wallet the only destination, and `SleeveOK` for every sleeve. -/
 structure Inv (v : state.Vault) : Prop where
   opened : Opened v
   setup : Setup v
-  one : OneSleeve v
   wf : WellFormed v
-  count : v.sleeve_count.val = 1
   dests : destinationsOf v = [v.creator_wallet]
-  listed : ListedOK (sleeve0 v)
+  sleeves : ∀ i, i < v.sleeve_count.val → SleeveOK (sleeveAt v i)
 
-/-- The fields `Opened`, `Setup`, `OneSleeve` and the destinations read
-    are unchanged, and `ListedOK` is kept. -/
+theorem Inv.bound {v : state.Vault} (hi : Inv v) : SleeveBound v := hi.setup.count.2
+
+/-- What a step keeps of a sleeve: its reserve, its mode and `ListedOK`. -/
+def Keeps (a b : state.Sleeve) : Prop :=
+  b.reserve_mint = a.reserve_mint ∧ b.strict = a.strict ∧ (ListedOK a → ListedOK b)
+
+theorem keeps_refl (a : state.Sleeve) : Keeps a a := ⟨rfl, rfl, id⟩
+
+/-- The fields `Opened`, `Setup` and the destinations read are unchanged,
+    and every sleeve slot `Keeps` its reserve, mode and `ListedOK`. -/
 structure Frame (v v' : state.Vault) : Prop where
   opened : v'.opened = v.opened
   confirmed : v'.creator_confirmed = v.creator_confirmed
@@ -71,12 +81,10 @@ structure Frame (v v' : state.Vault) : Prop where
   proposer : v'.proposer = v.proposer
   window : v'.execution_window = v.execution_window
   count : v'.sleeve_count = v.sleeve_count
-  reserve : (sleeve0 v').reserve_mint = (sleeve0 v).reserve_mint
-  strict : (sleeve0 v').strict = (sleeve0 v).strict
+  sleeves : ∀ i, i < 4 → Keeps (sleeveAt v i) (sleeveAt v' i)
   dests : v'.destinations = v.destinations
   dcount : v'.destination_count = v.destination_count
   creator : v'.creator_wallet = v.creator_wallet
-  listed : ListedOK (sleeve0 v) → ListedOK (sleeve0 v')
 
 /-- A sleeve with the same listing and reserve keeps `ListedOK`. -/
 theorem listedOK_of_same {a b : state.Sleeve} (h : SameListing a b) (hr : a.reserve_mint = b.reserve_mint) :
@@ -84,22 +92,42 @@ theorem listedOK_of_same {a b : state.Sleeve} (h : SameListing a b) (hr : a.rese
   obtain ⟨ht, hn, -⟩ := h
   unfold ListedOK; rw [ht, hn, hr]; exact id
 
+theorem keeps_of_same {a b : state.Sleeve} (h : SameListing b a) (hr : b.reserve_mint = a.reserve_mint) :
+    Keeps a b := ⟨hr, h.2.2, listedOK_of_same h hr⟩
+
+/-- Writing a sleeve that `Keeps` the old one keeps the frame. -/
+theorem frame_setSleeve {v : state.Vault} {i : Nat} (hi : i < 4) {sl : state.Sleeve}
+    (hk : Keeps (sleeveAt v i) sl) : Frame v (setSleeve v i sl) := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun j hj => ?_, rfl, rfl, rfl⟩
+  rw [sleeveAt_set v hi hj]
+  split
+  · rename_i e; subst e; exact hk
+  · exact keeps_refl _
+
 /-- A change that keeps those fields and leaves `exiting` and the proposal
     state in range keeps `Inv`. -/
 theorem inv_of_frame {v v' : state.Vault} (hi : Inv v) (hf : Frame v v')
     (he : v'.exiting.val ≤ 1) (hs : v'.proposal.state.val ≤ 2) : Inv v' := by
-  obtain ⟨⟨o1, o2, o3⟩, ⟨s1, s2, s3, s4⟩, hone, -, hcnt, hd, hL⟩ := hi
-  refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ?_, ⟨he, hs⟩, ?_, ?_, hf.listed hL⟩
+  obtain ⟨⟨o1, o2, o3⟩, ⟨s1, s2, s3, s4, s5⟩, -, hd, hS⟩ := hi
+  have hk := hf.sleeves
+  obtain ⟨c1, c2⟩ := s5
+  refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_⟩, ⟨he, hs⟩, ?_, ?_⟩
   · rw [hf.opened, o1]
   · rw [hf.confirmed, o2]
   · rw [hf.active, o3]
-  · rw [hf.reserve, s1]
+  · rw [(hk 0 (by omega)).1, s1]
   · rw [hf.executor, hf.proposer, s2]
-  · rw [hf.strict]; exact s3
+  · intro i hi
+    rw [hf.count] at hi
+    rw [(hk i (by omega)).2.1]; exact s3 i hi
   · rw [hf.window]; exact s4
-  · unfold OneSleeve at hone ⊢; rw [hf.count]; exact hone
-  · rw [hf.count]; exact hcnt
+  · rw [hf.count]; exact ⟨c1, c2⟩
   · unfold destinationsOf at hd ⊢; rw [hf.dests, hf.dcount, hf.creator]; exact hd
+  · intro i hi
+    rw [hf.count] at hi
+    obtain ⟨hL, hR⟩ := hS i hi
+    obtain ⟨k1, -, k3⟩ := hk i (by omega)
+    exact ⟨k3 hL, by rw [k1]; exact hR⟩
 
 /-- The writes to the account (see the file's header). -/
 inductive Step : state.Vault → state.Vault → Prop
@@ -117,15 +145,16 @@ inductive Step : state.Vault → state.Vault → Prop
       (h : exit.close_to_source v authority = ok (.Ok (), v')) : Step v v'
   | withdraw (v : state.Vault) (ds : Slice Bytes32) (dest : Bytes32) (acct : payout.DestinationAccount)
       (mint : Bytes32) (amount : U64) (p : withdraw.Payout) (ps' : Array position.Position 8#usize)
-      (h : withdraw.withdraw ds dest acct mint amount (sleeve0 v).positions = ok (.Ok p, ps')) :
-      Step v { v with sleeves := Array.make 1#usize [{ sleeve0 v with positions := ps' }] }
-  | sweep (v : state.Vault) (a : sweep.HeldAccount) (sleeve mint program : Bytes32) (close : Bool)
+      (h : withdraw.withdraw ds dest acct mint amount (sleeveAt v 0).positions = ok (.Ok p, ps')) :
+      Step v (setSleeve v 0 { sleeveAt v 0 with positions := ps' })
+  | sweep (v : state.Vault) (i : Nat) (hi : i < v.sleeve_count.val) (a : sweep.HeldAccount)
+      (sleeve mint program : Bytes32) (close : Bool)
       (plan : sweep.Plan) (ps' : Array position.Position 8#usize)
-      (h : sweep.take (sleeve0 v).positions a sleeve mint program close = ok (.Ok plan, ps')) :
-      Step v { v with sleeves := Array.make 1#usize [{ sleeve0 v with positions := ps' }] }
-  | addToken (v : state.Vault) (mint : Bytes32) (sl' : state.Sleeve)
-      (h : listing.add_token (sleeve0 v) mint = ok (.Ok (), sl')) :
-      Step v { v with sleeves := Array.make 1#usize [sl'] }
+      (h : sweep.take (sleeveAt v i).positions a sleeve mint program close = ok (.Ok plan, ps')) :
+      Step v (setSleeve v i { sleeveAt v i with positions := ps' })
+  | addToken (v : state.Vault) (i : Nat) (hi : i < v.sleeve_count.val) (mint : Bytes32) (sl' : state.Sleeve)
+      (h : listing.add_token (sleeveAt v i) mint = ok (.Ok (), sl')) :
+      Step v (setSleeve v i sl')
   | record (v v' : state.Vault) (now : I64) (t : proposal.Terms)
       (h : proposal.record v now t = ok (.Ok (), v')) : Step v v'
   | charge (v v' : state.Vault) (now : I64)
@@ -134,22 +163,13 @@ inductive Step : state.Vault → state.Vault → Prop
       (h : trade.open v ia oa ib ob = ok v') : Step v v'
   | finish (v v' : state.Vault) (ia oa : U64)
       (h : trade.finish v ia oa = ok (.Ok (), v')) : Step v v'
-
-/-- `record` reads the proposal's sleeve from the account's one sleeve slot,
-    so it fails (out of bounds) for any other index. -/
-theorem record_sleeve0 {v v' : state.Vault} {now : I64} {t : proposal.Terms} {r}
-    (h : proposal.record v now t = ok (r, v')) : t.sleeve.val = 0 := by
-  by_contra hs
-  unfold proposal.record at h
-  have hc := cast_u8_usize t.sleeve
-  generalize UScalar.cast UScalarTy.Usize t.sleeve = i at hc h
-  have hi : ¬ i.val < 1 := by omega
-  simp [lift, Array.index_usize, hi] at h
+  | move (v v' : state.Vault)
+      (h : moves.execute v = ok (.Ok (), v')) : Step v v'
 
 /-- Every step keeps `Inv`. -/
 theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := by
   cases hs with
-  | passkey c ps => exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
+  | passkey c ps => exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2
   | cancel _ signer h =>
     have hc := cancel_spec v signer
     rw [h, WP.spec_ok] at hc
@@ -158,13 +178,13 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc
-      exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 (by simp)
+      exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp)
   | approve _ now h =>
     have hc := approve_spec v now
     rw [h, WP.spec_ok] at hc
     obtain ⟨-, hv⟩ := hc
     rw [hv]
-    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 (by simp)
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp)
   | lock _ h =>
     have hc := lock_spec v
     rw [h, WP.spec_ok] at hc
@@ -172,13 +192,13 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     by_cases c1 : v.opened = 0#u8 ∨ v.creator_confirmed = 1#u8
     · simp only [c1, not_true_eq_false, ↓reduceIte] at hc
       obtain ⟨-, rfl⟩ := hc
-      exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 (by simp)
+      exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 (by simp)
     · simp [c1] at hc
   | exit _ dest h =>
     have hc := begin_exit_spec v dest
     rw [h, WP.spec_ok] at hc
     subst hc
-    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) (by simp) (by simp)
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) (by simp) (by simp)
   | close _ authority h =>
     have hc := close_to_source_spec v authority
     rw [h, WP.spec_ok] at hc
@@ -189,27 +209,21 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     · simp at hc
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc
-      exact inv_of_frame hi (by constructor <;> first | rfl | exact id) (by simp) (by simp)
+      exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) (by simp) (by simp)
   | withdraw ds dest acct mint amount p ps' h =>
-    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
-  | sweep a sleeve mint program close plan ps' h =>
-    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
-  | addToken mint sl' h =>
-    have hc := add_token_spec (sleeve0 v) mint
+    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨rfl, rfl, id⟩) hi.wf.1 hi.wf.2
+  | sweep i hix a sleeve mint program close plan ps' h =>
+    have := hi.bound; unfold SleeveBound at this
+    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨rfl, rfl, id⟩) hi.wf.1 hi.wf.2
+  | addToken i hix mint sl' h =>
+    have := hi.bound; unfold SleeveBound at this
+    have hc := add_token_spec (sleeveAt v i) mint
     rw [h, WP.spec_ok] at hc
-    have hlk := (listedOK_add_token (sleeve0 v) mint (.Ok ()) sl' hc).2
-    simp only [WP.uncurry'_pair] at hc
-    split_ifs at hc with c1 c2 c3
-    · simp at hc
-    · simp at hc
-    · simp at hc
-    · obtain ⟨-, -, -, hsl⟩ := hc
-      have hs0 : sleeve0 { v with sleeves := Array.make 1#usize [sl'] } = sl' := rfl
-      refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, rfl, rfl, rfl, hlk⟩ hi.wf.1 hi.wf.2
-      · rw [hs0, hsl]
-      · rw [hs0, hsl]
+    have hk := listedOK_add_token (sleeveAt v i) mint (.Ok ()) sl' hc
+    have hfr := add_token_frame (sleeveAt v i) mint (.Ok ()) sl' hc
+    exact inv_of_frame hi (frame_setSleeve (by omega) ⟨hk.1, by rw [hfr], hk.2⟩) hi.wf.1 hi.wf.2
   | record _ now t h =>
-    have hc := record_spec v now t (record_sleeve0 h)
+    have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
     obtain ⟨rs, -, hne, hok⟩ := hc
@@ -224,25 +238,25 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
         obtain ⟨-, hrec⟩ := hlt hlt'
         obtain ⟨hv', -, hst, -⟩ := hrec
         rw [hv']
-        refine inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 ?_
+        refine inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 ?_
         simp [hst]
     · obtain ⟨hr', -⟩ := hne hr
       exact absurd hr'.symm hr
   | charge _ now h =>
-    have hc := charge_spec v now hi.one
+    have hc := charge_spec v now hi.bound
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
-    obtain ⟨-, ⟨sl, rw, hv', hsame, hres⟩, -⟩ := hc
+    obtain ⟨-, ⟨sl, rw, hv', hsame⟩, -⟩ := hc
     subst hv'
-    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hres, hsame.2.2, rfl, rfl, rfl,
-      listedOK_of_same hsame hres⟩ hi.wf.1 hi.wf.2
+    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+      fun j hj => keeps_of_same (hsame j hj).1 (hsame j hj).2, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2
   | openSwap _ ia oa ib ob h =>
     have hc := open_spec v ia oa ib ob
     rw [h, WP.spec_ok] at hc
     obtain ⟨sw, rfl, -⟩ := hc
-    exact inv_of_frame hi (by constructor <;> first | rfl | exact id) hi.wf.1 hi.wf.2
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2
   | finish _ ia oa h =>
-    have hc := finish_spec v ia oa hi.one
+    have hc := finish_spec v ia oa hi.bound
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
     cases he : FinishError v ia oa with
@@ -250,11 +264,19 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     | none =>
       rw [he] at hc
       obtain ⟨ps', -, hcl⟩ := hc
-      obtain ⟨sl, hsl, rfl⟩ := hcl (by simp)
-      refine inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, ?_, rfl, rfl, rfl, ?_⟩ hi.wf.1 (by simp)
-      · show (sl.val[0]'(by simp)).reserve_mint = _; rw [hsl]
-      · show (sl.val[0]'(by simp)).strict = _; rw [hsl]
-      · intro hL; show ListedOK (sl.val[0]'(by simp)); rw [hsl]; exact hL
+      obtain ⟨sl, -, -, hsl, rfl⟩ := hcl (by simp)
+      exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        fun j hj => keeps_of_same (hsl j hj).1 (hsl j hj).2, rfl, rfl, rfl⟩ hi.wf.1 (by simp)
+  | move _ h =>
+    have hc := execute_spec v hi.bound
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    by_cases hok : MoveSleevesOK v
+    · rw [itePos hok] at hc
+      obtain ⟨-, ps', sl, -, -, -, hsame, rfl⟩ := hc
+      exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        fun j hj => keeps_of_same (hsame j hj).1 (hsame j hj).2, rfl, rfl, rfl⟩ hi.wf.1 (by simp)
+    · rw [iteNeg hok] at hc; simp at hc
 
 /-- The account written by a successful `wallet_open` (the hypotheses of
     `wallet_open_refines_model` that concern the account) satisfies `Inv`. -/
@@ -270,14 +292,21 @@ theorem wallet_open_inv {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
   let addr : Bytes32 → Spec.Address := fun _ => 0
   let o : Vault.Opening :=
     { cfg := { agent := 0, recovery := 0, window := (i64 v4.execution_window).toNat,
-               expandable := decide ((sleeve0 v4).strict = 2#u8),
-               starterTokens := (listedOf v4).map addr },
+               sleeves := (List.range v4.sleeve_count.val).map fun i =>
+                 { reserve := addr (sleeveAt v4 i).reserve_mint,
+                   expandable := decide ((sleeveAt v4 i).strict = 2#u8),
+                   starterTokens := (listedOf v4 i).map addr } },
       signer := 0, float := 0, held := 0, vaultRentCharge := 0, ataRentCharge := 0 }
-  have hcfg : CfgRead addr v4 o.cfg := ⟨rfl, rfl, rfl, by simp [o], rfl⟩
-  obtain ⟨-, -, ho, hs, hone, hwf, hcnt, hd, hL, -⟩ :=
-    wallet_open_refines_model Hi h hh addr ⟨0, 0, 0, 0, 0, 0, {}, 0, 0, 0, fun _ => 0, fun _ => false⟩
+  have hcfg : CfgRead addr v4 o.cfg :=
+    ⟨rfl, rfl, rfl, by simp [o, Vault.Config.count],
+      fun i hi => by simp [o, Vault.Config.sleeve, hi],
+      fun i hi => by simp [o, Vault.Config.sleeve, hi],
+      fun i hi => by simp [o, Vault.Config.sleeve, hi]⟩
+  obtain ⟨-, -, ho, hs, hwf, hd, hS, -⟩ :=
+    wallet_open_refines_model Hi h hh addr
+      ⟨0, 0, 0, fun _ => 0, fun _ => 0, 0, 0, {}, 0, 0, 0, fun _ _ => 0, fun _ => false⟩
       (fun _ _ => False) 0 o ⟨0, 0⟩ v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4 rfl hcfg
-  exact ⟨ho, hs, hone, hwf, hcnt, hd, hL⟩
+  exact ⟨ho, hs, hwf, hd, hS⟩
 
 /-- The accounts the program can produce: a zeroed account opened by
     `wallet_open` (its hypotheses as in `wallet_open_refines_model`), then
@@ -295,9 +324,9 @@ inductive Reachable : state.Vault → Prop
   | step {v v' : state.Vault} (hr : Reachable v) (hs : Step v v') : Reachable v'
 
 /-- From a zeroed account, `wallet_open` followed by any sequence of
-    successful steps leaves an account that is `Opened`, `Setup`,
-    `OneSleeve` and `WellFormed`, with exactly one sleeve, the creator
-    wallet as its only destination, and `ListedOK` for sleeve 0. -/
+    successful steps leaves an account that is `Opened`, `Setup` and
+    `WellFormed`, with the creator wallet as its only destination and
+    every sleeve `SleeveOK` (`Inv`). -/
 theorem reachable_inv {v : state.Vault} (hr : Reachable v) : Inv v := by
   induction hr with
   | opened Hi h hh v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4 =>
@@ -306,16 +335,16 @@ theorem reachable_inv {v : state.Vault} (hr : Reachable v) : Inv v := by
 
 /-! ## The refinements on reachable accounts
 
-The refinements that assumed `Opened`, `Setup`, `OneSleeve` or `WellFormed`,
-with that hypothesis replaced by `Reachable v`. -/
+The refinements that assumed `Opened`, `Setup`, `SleeveBound` or
+`WellFormed`, with that hypothesis replaced by `Reachable v`. -/
 
-/-- `Vault::sleeve_bump` on a reachable account (`OneSleeve`). -/
+/-- `Vault::sleeve_bump` on a reachable account (`SleeveBound`). -/
 theorem sleeve_bump_reach (v : state.Vault) (index : U8) (hr : Reachable v) :
     state.Vault.sleeve_bump v index ⦃ r =>
       if index.val < v.sleeve_count.val then
-        index.val = 0 ∧ r = .Ok (v.sleeves.val[0]'(by simp)).bump
+        index.val < 4 ∧ r = .Ok (sleeveAt v index.val).bump
       else r = .Err .InvalidInstruction ⦄ :=
-  sleeve_bump_spec v index (reachable_inv hr).one
+  sleeve_bump_spec v index (reachable_inv hr).bound
 
 theorem cancel_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
@@ -359,53 +388,57 @@ theorem sweep_refines_model_reach
     (dest : Spec.Address) (fee : Vault.TransferFee)
     (hl : Links addr v s) (hc : CounterLinked v s) (hr : Reachable v)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
-    (hsleeve : index.val = 0 → addr sleeve = d.sleeve)
+    (hsleeve : addr sleeve = d.sleeveAt index.val)
     (h1 : sweep.check_exiting v = ok (.Ok ()))
     (h2 : state.Vault.sleeve_bump v index = ok (.Ok bump))
     (h3 : sweep.check_exit_wallet v wallet = ok (.Ok ())) :
-    sweep.take ps a sleeve mint program close ⦃ r _ => ∀ plan, r = .Ok plan →
+    sweep.take ps a sleeve mint program close ⦃ r ps' => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
-      Vault.Allowed d sig now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee)) ∧
-      ∀ sl, SameListing (sl.val[0]'(by simp)) (sleeve0 v) →
-          Links addr { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ∧
-            CounterLinked { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ⦄ :=
+      Vault.Allowed d sig now s
+        (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val)) ∧
+      index.val < v.sleeve_count.val ∧
+        Links addr (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
+          (Vault.controlAfter now s
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ∧
+        CounterLinked (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
+          (Vault.controlAfter now s
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ⦄ :=
   sweep_refines_model addr d sig now s v index bump wallet sleeve account mint program a rent close ps dacc
-    dest fee hl hc (reachable_inv hr).one hw hsleeve h1 h2 h3
+    dest fee hl hc (reachable_inv hr).bound hw hsleeve h1 h2 h3
 
 theorem wrap_sol_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (v : state.Vault) (index : U8) (sleeve wsol : Bytes32) (held : Nat)
     (hl : Links addr v s) (hc : CounterLinked v s) (hr : Reachable v)
-    (hsleeve : index.val = 0 → addr sleeve = d.sleeve) (hwsol : addr wsol = d.wrapped) :
+    (hsleeve : addr sleeve = d.sleeveAt index.val) (hwsol : addr wsol = d.wrappedAt index.val) :
     state.Vault.sleeve_bump v index ⦃ r => ∀ bump, r = .Ok bump →
       Vault.Allowed d sig now s (.wrap (addr sleeve) (addr wsol) held) ∧
       Links addr v (Vault.controlAfter now s (.wrap (addr sleeve) (addr wsol) held)) ∧
       CounterLinked v (Vault.controlAfter now s (.wrap (addr sleeve) (addr wsol) held)) ⦄ :=
   wrap_sol_refines_model addr d sig now s v index sleeve wsol held hl hc
-    (reachable_inv hr).opened.1 (reachable_inv hr).one hsleeve hwsol
+    (reachable_inv hr).opened.1 (reachable_inv hr).bound hsleeve hwsol
 
 theorem add_token_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
-    (s : Vault.State) (t : Vault.Ticket) (v : state.Vault) (mint : Bytes32)
+    (s : Vault.State) (t : Vault.Ticket) (v : state.Vault) (sleeve : U8) (mint : Bytes32)
     (hl : Links addr v s) (hr : Reachable v)
     (hinj : Function.Injective addr) (hzero : addr zeroKey = 0)
-    (hw : addr sweep.WSOL_MINT = d.nativeMint) (hsup : d.supportedMint (addr mint) = true)
-    (h1 : listing.check_add_token v = ok (.Ok ())) :
-    listing.add_token (sleeve0 v) mint ⦃ r sl' => r = .Ok () →
-      (Vault.verify d sig s now 13 t (.addMint (addr mint)) →
-        Vault.Allowed d sig now s (.enroll (addr mint) t)) ∧
-      Links addr { v with sleeves := Array.make 1#usize [sl'] }
-        (Vault.controlAfter now s (.enroll (addr mint) t)) ⦄ :=
-  add_token_refines_model addr d sig now s t v mint hl (reachable_inv hr).opened (reachable_inv hr).setup
-    hinj hzero hw hsup h1
+    (hsup : d.supportedMint (addr mint) = true)
+    (h1 : listing.check_add_token v sleeve = ok (.Ok ())) :
+    listing.add_token (sleeveAt v sleeve.val) mint ⦃ r sl' => r = .Ok () →
+      (Vault.verify d sig s now 13 t (.addMint (addr mint) sleeve.val) →
+        Vault.Allowed d sig now s (.enroll sleeve.val (addr mint) t)) ∧
+      Links addr (setSleeve v sleeve.val sl')
+        (Vault.controlAfter now s (.enroll sleeve.val (addr mint) t)) ⦄ :=
+  add_token_refines_model addr d sig now s t v sleeve mint hl (reachable_inv hr).opened
+    (reachable_inv hr).bound hinj hzero hsup h1
 
 theorem record_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
     (s : Vault.State) (v : state.Vault) (signer : Bytes32) (t : proposal.Terms)
     (hl : Links addr v s) (hr : Reachable v)
     (hinj : Function.Injective addr) (hw : addr sweep.WSOL_MINT = d.nativeMint)
+    (hu : addr usdcMint = d.usdcMint)
     (h1 : proposal.check_record v signer now = ok (.Ok ()))
     (h2 : proposal.check_terms v now t.sleeve t.to_sleeve t.amount t.approve_by = ok (.Ok ())) :
     proposal.record v now t ⦃ r v' => r = .Ok () →
@@ -417,7 +450,7 @@ theorem record_refines_model_reach
       Links addr v' (Vault.controlAfter now.val s (.record (addr signer) p)) ∧
       v'.action_counter = v.action_counter ⦄ :=
   record_refines_model addr d sig now s v signer t hl (reachable_inv hr).opened (reachable_inv hr).setup
-    (reachable_inv hr).one hinj hw h1 h2
+    hinj hw hu h1 h2
 
 theorem begin_swap_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
@@ -427,8 +460,8 @@ theorem begin_swap_refines_model_reach
     (h1 : trade.check_begin v executor now = ok (.Ok ()))
     (h2 : trade.charge v now = ok (.Ok (), v1))
     (hnext : following = some (5, ⟨d.vault, addr ia, addr oa⟩))
-    (hin : addr ia = Vault.treasury d (addr v.proposal.input_mint))
-    (hout : addr oa = Vault.treasury d (addr v.proposal.output_mint))
+    (hin : addr ia = Vault.holding d v.proposal.sleeve.val (addr v.proposal.input_mint))
+    (hout : addr oa = Vault.holding d v.proposal.sleeve.val (addr v.proposal.output_mint))
     (hne : addr ia ≠ addr oa)
     (hib : s.tokens (addr v.proposal.input_mint) (addr ia) = (ib.val : Int))
     (hob : s.tokens (addr v.proposal.output_mint) (addr oa) = (ob.val : Int)) :
@@ -440,7 +473,7 @@ theorem begin_swap_refines_model_reach
       CounterLinked v' (Vault.controlAfter now.val s
         (.beginSwap (addr executor) (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ following payee)) ⦄ :=
   begin_swap_refines_model addr d sig now s v v1 executor ia oa ib ob following payee hl hc
-    (reachable_inv hr).setup (reachable_inv hr).one h1 h2 hnext hin hout hne hib hob
+    (reachable_inv hr).setup h1 h2 hnext hin hout hne hib hob
 
 theorem finish_swap_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
@@ -457,7 +490,18 @@ theorem finish_swap_refines_model_reach
         (.finishSwap (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ route n)) ∧
       CounterLinked v' (Vault.controlAfter now s
         (.finishSwap (proposalOf addr v.proposal) ⟨d.vault, addr ia, addr oa⟩ route n)) ⦄ :=
-  finish_swap_refines_model addr d sig now s v ia oa ib ob route n hl hc (reachable_inv hr).one hclean
+  finish_swap_refines_model addr d sig now s v ia oa ib ob route n hl hc (reachable_inv hr).bound hclean
     h1 hroute hib hob
+
+theorem execute_move_refines_model_reach
+    (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
+    (s : Vault.State) (v : state.Vault)
+    (hl : Links addr v s) (hr : Reachable v)
+    (h1 : moves.check_execute v now = ok (.Ok ())) :
+    moves.execute v ⦃ r v' => r = .Ok () →
+      Vault.Allowed d sig now.val s (.executeMove (proposalOf addr v.proposal)) ∧
+      Links addr v' (Vault.controlAfter now.val s (.executeMove (proposalOf addr v.proposal))) ∧
+      v'.action_counter = v.action_counter ⦄ :=
+  execute_move_refines_model addr d sig now s v hl (reachable_inv hr).setup h1
 
 end Proofs

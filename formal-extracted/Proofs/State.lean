@@ -65,8 +65,9 @@ theorem is_destination_spec (v : state.Vault) (w : Bytes32) :
 
 /-! ## The model's view of the account -/
 
-/-- The signed fields of the account's proposal, as the model's `Proposal`.
-    (`kind`, `sleeve` and `to_sleeve` are signed too but not modelled.) -/
+/-- The signed fields of the account's proposal, as the model's `Proposal`:
+    a move is kind 3 (`KIND_MOVE`); any other kind reads as a swap (the
+    program records only kinds 1 and 3). -/
 def proposalOf (addr : Bytes32 → Spec.Address) (p : state.Proposal) : Vault.Proposal where
   seq := u64 p.seq
   input := addr p.input_mint
@@ -77,6 +78,9 @@ def proposalOf (addr : Bytes32 → Spec.Address) (p : state.Proposal) : Vault.Pr
   minOut := u64 p.min_out
   recordedAt := i64 p.recorded_at
   approveBy := i64 p.approve_by
+  sleeve := p.sleeve.val
+  toSleeve := p.to_sleeve.val
+  isMove := decide (p.kind = 3#u8)
 
 /-- The proposal slot: state 1 is pending, 2 approved (at `approved_at`), 0
     empty. Other state bytes are excluded by `WellFormed`. -/
@@ -90,13 +94,37 @@ def slotOf (addr : Bytes32 → Spec.Address) (p : state.Proposal) : Vault.Slot :
 def exitToOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Option Spec.Address :=
   if v.exiting = 1#u8 then some (addr v.exit_destination) else none
 
-/-- Sleeve 0, the treasury (the account has room for one sleeve). -/
-def sleeve0 (v : state.Vault) : state.Sleeve := v.sleeves.val[0]'(by simp)
+/-- Sleeve `i` of the account, which has room for `MAX_SLEEVES` = 4
+    sleeves (sleeve 0 is the treasury). Only indices below 4 are meant; a
+    larger one reads sleeve 3. -/
+def sleeveAt (v : state.Vault) (i : Nat) : state.Sleeve :=
+  v.sleeves.val[min i 3]'(by simp)
 
-/-- Sleeve 0's listed tokens as the program reads them
+theorem sleeveAt_eq (v : state.Vault) {i : Nat} (h : i < 4) :
+    v.sleeves.val[i]'(by simp; omega) = sleeveAt v i := by
+  simp [sleeveAt, Nat.min_eq_left (show i ≤ 3 by omega)]
+
+/-- The account with sleeve `i` replaced by `sl` (the wrapper's
+    `sleeve_mut(i)` write). -/
+def setSleeve (v : state.Vault) (i : Nat) (sl : state.Sleeve) : state.Vault :=
+  { v with sleeves := Aeneas.Std.Array.from (v.sleeves.val.set i sl) (by simp) }
+
+theorem sleeveAt_set (v : state.Vault) {i j : Nat} (hi : i < 4) (hj : j < 4) (sl : state.Sleeve) :
+    sleeveAt (setSleeve v i sl) j = if j = i then sl else sleeveAt v j := by
+  simp only [sleeveAt, setSleeve, Nat.min_eq_left (show j ≤ 3 by omega), Aeneas.Std.Array.from_val]
+  rw [List.getElem_set]
+  by_cases h : j = i
+  · subst h; simp
+  · simp [h, Ne.symm h]
+
+theorem sleeveAt_set_same (v : state.Vault) {i : Nat} (hi : i < 4) (sl : state.Sleeve) :
+    sleeveAt (setSleeve v i sl) i = sl := by
+  rw [sleeveAt_set v hi hi]; simp
+
+/-- Sleeve `i`'s listed tokens as the program reads them
     (`Sleeve::listed_tokens`): the first `min(token_count, 8)` entries. -/
-def listedOf (v : state.Vault) : List Bytes32 :=
-  (sleeve0 v).tokens.val.take (min (sleeve0 v).token_count.val 8)
+def listedOf (v : state.Vault) (i : Nat) : List Bytes32 :=
+  (sleeveAt v i).tokens.val.take (min (sleeveAt v i).token_count.val 8)
 
 /-- The swap in progress: `swap.open` 1 is the model's saved snapshot, with
     the two sleeve accounts and their balances before `begin_swap` moved the
@@ -129,9 +157,12 @@ structure Links (addr : Bytes32 → Spec.Address) (v : state.Vault) (s : Vault.S
   recovery : s.cfg.recovery = addr v.recovery
   destinations : s.destinations = (destinationsOf v).map addr
   window : s.cfg.window = (i64 v.execution_window).toNat
-  expandable : s.cfg.expandable = true ↔ (sleeve0 v).strict = 2#u8
-  listed : s.listed = (listedOf v).map addr
+  expandable : ∀ i, i < v.sleeve_count.val →
+    ((s.cfg.sleeve i).expandable = true ↔ (sleeveAt v i).strict = 2#u8)
+  listed : ∀ i, i < v.sleeve_count.val → s.listed i = (listedOf v i).map addr
   swap : SwapLinked addr v s.swap
+  count : s.cfg.count = v.sleeve_count.val
+  reserve : ∀ i, i < v.sleeve_count.val → (s.cfg.sleeve i).reserve = addr (sleeveAt v i).reserve_mint
 
 /-- The model's passkey counter is the account's `action_counter`. -/
 def CounterLinked (v : state.Vault) (s : Vault.State) : Prop := s.counter = u64 v.action_counter
@@ -150,48 +181,108 @@ def WellFormed (v : state.Vault) : Prop := v.exiting.val ≤ 1 ∧ v.proposal.st
 def Opened (v : state.Vault) : Prop :=
   v.opened = 1#u8 ∧ v.creator_confirmed = 1#u8 ∧ v.active = 1#u8
 
-/-- The vault has at most one sleeve. `wallet_open` requires exactly one
-    (`check_setup_shape`) and nothing changes `sleeve_count` afterwards
-    (`reachable_inv`). (The account has room for `MAX_SLEEVES` = 1 sleeve,
-    so a larger count would make the program's sleeve index out of
-    bounds.) -/
-def OneSleeve (v : state.Vault) : Prop := v.sleeve_count.val ≤ 1
+/-- The account's sleeve count is within its room for `MAX_SLEEVES` = 4
+    sleeves, so every index below the count is in bounds. `wallet_open`
+    requires one to four (`check_setup_shape`) and nothing changes
+    `sleeve_count` afterwards (`reachable_inv`). -/
+def SleeveBound (v : state.Vault) : Prop := v.sleeve_count.val ≤ 4
 
 /-- The setup rules `wallet_open` checks (`check_setup_shape` and
-    `apply_starting_config` in the program): sleeve 0's reserve is wrapped
-    SOL, the executor is the proposer (one agent key), sleeve 0 is strict 1
-    (fixed) or 2 (expandable), and the execution window is not negative (30
-    to 600 seconds). Nothing writes these fields afterwards
-    (`reachable_inv`). -/
+    `apply_starting_config` in the program): one to four sleeves; sleeve 0's
+    reserve is wrapped SOL; every sleeve's reserve is a reserve asset
+    (wrapped SOL or USDC) and its `strict` byte 1 (fixed) or 2
+    (expandable); the executor is the proposer (one agent key); and the
+    execution window is not negative (30 to 600 seconds). Nothing writes
+    these fields afterwards (`reachable_inv`). -/
 structure Setup (v : state.Vault) : Prop where
-  reserve : (sleeve0 v).reserve_mint = sweep.WSOL_MINT
+  reserve : (sleeveAt v 0).reserve_mint = sweep.WSOL_MINT
   executor : v.executor = v.proposer
-  strict : (sleeve0 v).strict = 1#u8 ∨ (sleeve0 v).strict = 2#u8
+  strict : ∀ i, i < v.sleeve_count.val → (sleeveAt v i).strict = 1#u8 ∨ (sleeveAt v i).strict = 2#u8
   window : 0 ≤ i64 v.execution_window
+  count : 1 ≤ v.sleeve_count.val ∧ v.sleeve_count.val ≤ 4
 
 /-- Two sleeves list the same tokens with the same mode. -/
 def SameListing (a b : state.Sleeve) : Prop :=
   a.tokens = b.tokens ∧ a.token_count = b.token_count ∧ a.strict = b.strict
 
-/-- `Links` and `CounterLinked` read only sleeve 0's token list and mode, so
-    a change to the sleeves that keeps them (positions, windows, caps) and
-    to the reserve windows keeps both. -/
+/-- `Links` and `CounterLinked` read only each sleeve's token list, mode
+    and reserve, so a change to the sleeves that keeps them for every sleeve
+    of the vault (positions, windows, caps) and to the reserve windows keeps
+    both. -/
+theorem links_sleeves' {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
+    (sl : Array state.Sleeve 4#usize) (rw : Array spend_window.Window 2#usize)
+    (hsl : ∀ i, i < v.sleeve_count.val →
+      SameListing (sleeveAt { v with sleeves := sl } i) (sleeveAt v i) ∧
+        (sleeveAt { v with sleeves := sl } i).reserve_mint = (sleeveAt v i).reserve_mint)
+    (hl : Links addr v s) :
+    Links addr { v with sleeves := sl, reserve_windows := rw } s := by
+  refine ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, ?_, ?_, hl.14, hl.15, ?_⟩
+  · intro i hi
+    obtain ⟨⟨-, -, hs⟩, -⟩ := hsl i hi
+    rw [hl.12 i hi]; simp only [sleeveAt] at hs ⊢; rw [hs]
+  · intro i hi
+    obtain ⟨⟨ht, hn, -⟩, -⟩ := hsl i hi
+    rw [hl.13 i hi]; simp only [listedOf, sleeveAt] at ht hn ⊢; simp only [ht, hn]
+  · intro i hi
+    obtain ⟨-, hr⟩ := hsl i hi
+    rw [hl.16 i hi]; simp only [sleeveAt] at hr ⊢; rw [hr]
+
 theorem links_sleeves {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
-    (sl : Array state.Sleeve 1#usize) (rw : Array spend_window.Window 2#usize)
-    (hsl : SameListing (sl.val[0]'(by simp)) (sleeve0 v))
+    (sl : Array state.Sleeve 4#usize) (rw : Array spend_window.Window 2#usize)
+    (hsl : ∀ i, i < v.sleeve_count.val →
+      SameListing (sleeveAt { v with sleeves := sl } i) (sleeveAt v i) ∧
+        (sleeveAt { v with sleeves := sl } i).reserve_mint = (sleeveAt v i).reserve_mint)
     (hl : Links addr v s) (hc : CounterLinked v s) :
     Links addr { v with sleeves := sl, reserve_windows := rw } s ∧
-      CounterLinked { v with sleeves := sl, reserve_windows := rw } s := by
-  obtain ⟨ht, hn, hs⟩ := hsl
-  refine ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, ?_, ?_, hl.14⟩, hc⟩
-  · rw [hl.12]; simp only [sleeve0] at hs ⊢; rw [hs]
-  · rw [hl.13]; simp only [listedOf, sleeve0] at ht hn ⊢; simp only [ht, hn]
+      CounterLinked { v with sleeves := sl, reserve_windows := rw } s :=
+  ⟨links_sleeves' sl rw hsl hl, hc⟩
+
+/-- Storing in sleeve `i` a sleeve with the same listing and reserve keeps
+    `Links` and `CounterLinked` (the wrapper's `sleeve_mut(i)` writes of
+    positions after `withdraw` and `take`). -/
+theorem links_setSleeve {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State}
+    {i : Nat} (hi : i < 4) (hb : SleeveBound v) (sl : state.Sleeve)
+    (hsl : SameListing sl (sleeveAt v i)) (hres : sl.reserve_mint = (sleeveAt v i).reserve_mint)
+    (hl : Links addr v s) : Links addr (setSleeve v i sl) s := by
+  have h := links_sleeves' (s := s) (setSleeve v i sl).sleeves v.reserve_windows (fun j hj => by
+    have hj4 : j < 4 := by unfold SleeveBound at hb; omega
+    have he : sleeveAt { v with sleeves := (setSleeve v i sl).sleeves } j = sleeveAt (setSleeve v i sl) j := rfl
+    rw [he, sleeveAt_set v hi hj4]
+    by_cases hji : j = i
+    · subst hji; simp only [↓reduceIte]; exact ⟨hsl, hres⟩
+    · simp [hji, SameListing]) hl
+  exact h
+
+/-- `setSleeve` leaves the action counter, so `CounterLinked` is kept. -/
+theorem counter_setSleeve {v : state.Vault} {s : Vault.State} (i : Nat) (sl : state.Sleeve)
+    (hc : CounterLinked v s) : CounterLinked (setSleeve v i sl) s := hc
+
+/-- Sleeve `j` after the program's `sleeves[i] = x` write (`index_mut`). -/
+theorem sleeveAt_arrset (v : state.Vault) (i : Usize) (x : state.Sleeve) {j : Nat} (hj : j < 4) :
+    sleeveAt { v with sleeves := v.sleeves.set i x } j = if j = i.val then x else sleeveAt v j := by
+  simp only [sleeveAt, Nat.min_eq_left (show j ≤ 3 by omega), Aeneas.Std.Array.set_val_eq]
+  rw [List.getElem_set]
+  by_cases h : j = i.val
+  · subst h; simp
+  · simp [h, Ne.symm h]
+
+/-- Writing into sleeve `i` a sleeve with the same listing and reserve
+    keeps every sleeve's listing and reserve. -/
+theorem same_arrset (v : state.Vault) (i : Usize) (x : state.Sleeve)
+    (hx : SameListing x (sleeveAt v i.val)) (hr : x.reserve_mint = (sleeveAt v i.val).reserve_mint) :
+    ∀ j, j < 4 → SameListing (sleeveAt { v with sleeves := v.sleeves.set i x } j) (sleeveAt v j) ∧
+      (sleeveAt { v with sleeves := v.sleeves.set i x } j).reserve_mint = (sleeveAt v j).reserve_mint := by
+  intro j hj
+  rw [sleeveAt_arrset v i x hj]
+  by_cases h : j = i.val
+  · subst h; simp only [↓reduceIte]; exact ⟨hx, hr⟩
+  · simp [h, SameListing]
 
 /-- `Links` does not read the model's counter, so it survives a step that
     changes only the counter (`withdraw`, whose passkey check adds 1). -/
 theorem links_counter {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vault.State} (c : Nat)
     (hl : Links addr v s) : Links addr v { s with counter := c } :=
-  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14⟩
+  ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hl.14, hl.15, hl.16⟩
 
 /-- `Links` and `CounterLinked` read the swap fields only through
     `SwapLinked`, so writing the swap fields keeps both, with the model's
@@ -203,31 +294,42 @@ theorem links_swap {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : Vaul
     (hl : Links addr v s) (hc : CounterLinked v s) :
     Links addr { v with swap := sw } { s with swap := w } ∧
       CounterLinked { v with swap := sw } { s with swap := w } :=
-  ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hsw⟩, hc⟩
+  ⟨⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, hl.12, hl.13, hsw, hl.15, hl.16⟩, hc⟩
 
-/-- `Vault::sleeve_bump` never fails on a vault with at most one sleeve:
-    `InvalidInstruction` unless `index < sleeve_count`; otherwise `index` is 0
-    (sleeve 0, the treasury, the model's only sleeve) and the result is that
-    sleeve's bump. -/
+/-- `Vault::sleeve_bump` never fails on a vault with at most four sleeves:
+    `InvalidInstruction` unless `index < sleeve_count`; otherwise the result
+    is sleeve `index`'s bump. -/
 @[step]
-theorem sleeve_bump_spec (v : state.Vault) (index : U8) (hone : OneSleeve v) :
+theorem sleeve_bump_spec (v : state.Vault) (index : U8) (hb : SleeveBound v) :
     state.Vault.sleeve_bump v index ⦃ r =>
       if index.val < v.sleeve_count.val then
-        index.val = 0 ∧ r = .Ok (v.sleeves.val[0]'(by simp)).bump
+        index.val < 4 ∧ r = .Ok (sleeveAt v index.val).bump
       else r = .Err .InvalidInstruction ⦄ := by
   unfold state.Vault.sleeve_bump
-  unfold OneSleeve at hone
+  unfold SleeveBound at hb
   split
   · rename_i h
     have : ¬ index.val < v.sleeve_count.val := by scalar_tac
     simp [this]
   · rename_i h
     have hlt : index.val < v.sleeve_count.val := by scalar_tac
-    have h0 : index.val = 0 := by omega
+    have h4 : index.val < 4 := by omega
+    have hc := cast_u8_usize index
     step as ⟨ i, hi ⟩
     step as ⟨ sl, hsl ⟩
-    simp only [h0, true_and]
-    rw [hsl]; simp [hi, h0]; omega
+    simp only [hlt, ↓reduceIte, h4, true_and]
+    rw [hsl, ← sleeveAt_eq v h4]; simp [hi, hc]
+
+/-- The sleeves part of the model's configuration that `Links` reads. -/
+def sleevesOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : List Vault.SleeveCfg :=
+  (List.range v.sleeve_count.val).map fun i =>
+    { reserve := addr (sleeveAt v i).reserve_mint, expandable := decide ((sleeveAt v i).strict = 2#u8) }
+
+theorem sleevesOf_sleeve (addr : Bytes32 → Spec.Address) (v : state.Vault) {i : Nat}
+    (hi : i < v.sleeve_count.val) :
+    ({ sleeves := sleevesOf addr v } : Vault.Config).sleeve i =
+      { reserve := addr (sleeveAt v i).reserve_mint, expandable := decide ((sleeveAt v i).strict = 2#u8) } := by
+  simp [Vault.Config.sleeve, sleevesOf, List.getD_eq_getElem?_getD, hi]
 
 /-- The model state that `Links` describes, for any account and any `addr`:
     so `Links` is never contradictory. -/
@@ -241,9 +343,9 @@ def stateOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Vault.State wh
   creator := addr v.creator_wallet
   cfg := { agent := addr v.proposer, recovery := addr v.recovery,
             window := (i64 v.execution_window).toNat,
-            expandable := decide ((sleeve0 v).strict = 2#u8) }
+            sleeves := sleevesOf addr v }
   destinations := (destinationsOf v).map addr
-  listed := (listedOf v).map addr
+  listed := fun i => (listedOf v i).map addr
   swap := if v.swap.open = 1#u8 then
       some ⟨⟨0, addr v.swap.input_account, addr v.swap.output_account⟩,
         u64 v.swap.input_before, u64 v.swap.output_before⟩
@@ -252,8 +354,14 @@ def stateOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Vault.State wh
 
 theorem stateOf_links (addr : Bytes32 → Spec.Address) (v : state.Vault) :
     Links addr v (stateOf addr v) ∧ CounterLinked v (stateOf addr v) := by
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [stateOf], rfl, ?_⟩, rfl⟩
-  simp only [stateOf]
-  by_cases h : v.swap.open = 1#u8 <;> simp [h, SwapLinked]
+  have hs : ∀ i, i < v.sleeve_count.val → (stateOf addr v).cfg.sleeve i =
+      { reserve := addr (sleeveAt v i).reserve_mint, expandable := decide ((sleeveAt v i).strict = 2#u8) } :=
+    fun i hi => sleevesOf_sleeve addr v hi
+  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun _ _ => rfl, ?_, ?_, ?_⟩, rfl⟩
+  · intro i hi; rw [hs i hi]; simp
+  · simp only [stateOf]
+    by_cases h : v.swap.open = 1#u8 <;> simp [h, SwapLinked]
+  · simp [stateOf, Vault.Config.count, sleevesOf]
+  · intro i hi; rw [hs i hi]
 
 end Proofs
