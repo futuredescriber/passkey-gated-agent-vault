@@ -206,8 +206,7 @@ fee-recipient addresses.
 
 7. Real Jupiter routes on a local mainnet fork (about 3 minutes per case;
    reads mainnet over the public RPC and Jupiter's keyless API; each case
-   fetches a fresh route the kit accepts (`findJupiterRoute`, as the Hermes
-   plugin does) and clones its accounts just before running, ending
+   fetches a fresh route and clones its accounts just before running, ending
    PASS, FAIL, or INCONCLUSIVE; results written to `test/fork/results/`).
    Each swap is one v1 transaction (SIMD-0385: no lookup tables, at most 64
    addresses, up to 4,096 bytes) built by the kit's `buildV1Transaction`,

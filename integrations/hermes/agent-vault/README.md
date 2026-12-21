@@ -267,16 +267,15 @@ key's public address, in its result.
     aggregator program and names the sleeve's output account, and nothing in
     it calls the vault program or needs another signer, and it echoes no
     platform fee. Only Jupiter's swap instruction (and, if any, idempotent
-    creates, paid by the agent, of the agent's own token accounts for the
-    input or output mint or of the sleeve's output account, each once) is
-    sent, as v0 with Jupiter's lookup tables and a 1,400,000-unit limit; no
+    creates, paid by the agent, of the agent's own token accounts or of the
+    sleeve's output account, each once) is sent. A route through a third
+    token can need the agent's own account for it: at most two such accounts
+    are allowed. The agent pays each one's rent once (about 0.00075 SOL at
+    2,575 lamports a byte) and keeps the empty account. The swap is sent as
+    v0 with Jupiter's lookup tables and a 1,400,000-unit limit; no
     priority fee is set. The build is asked only after any account-creation
     transaction has finalized. Anything unusual that was not refused (such
-    as no swap mode) is reported in the result's `routeNotes`. A route that
-    passes through a third token can need the agent to open an account for
-    it, which is refused too; for that refusal alone the plugin asks again
-    for a route of at most 30, then 20 accounts, about two seconds apart, and
-    checks each answer the same way.
+    as no swap mode) is reported in the result's `routeNotes`.
 
   In the list and object forms no instruction may call the compute-budget
   program; the plugin sets the budget itself.
@@ -320,9 +319,7 @@ wrong or misled by what it reads. When the pinned release is on mainnet and
   `otherAmountThreshold` (the least after slippage). It makes no proposal
   when `min_out` is below `min_out_floor_bps` of the expected output (rounded
   up; default 9700, so 97%), or above the guaranteed output, which could
-  never be carried out. When Jupiter's best route is one the plugin refuses
-  and a smaller one is used instead (see `"jupiter"` above), the expected
-  output stays the best route's, so the floor is not lowered. When no quote can be had, it makes no proposal. The
+  never be carried out. When no quote can be had, it makes no proposal. The
   result's `priceCheck` holds the quote used: `amount`, `expectedOut`,
   `guaranteedOut`, `slippageBps`, `floorBps`, `floor`, `minOut`, the mints'
   decimals, and `quotedPrice` and `minOutPrice` (output tokens per input

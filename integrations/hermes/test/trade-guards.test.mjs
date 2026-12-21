@@ -25,7 +25,6 @@ import { CODE, KEYS } from '../../../packages/kit/test/sample.mjs';
 import { simulation } from './simulated.mjs';
 
 const I = V.instructions;
-connect.jupiterPauseMs = 0;
 const PROGRAM = V.toAddress(V.sha256(V.utf8('plugin test program')));
 const TEST_NETWORK = V.toAddress(V.sha256(V.utf8('plugin test network')));
 const MEME = V.toAddress(V.sha256(V.utf8('plugin test mint')));
@@ -290,45 +289,6 @@ test('mainnet propose: min_out below the floor or above the guarantee is refused
   jupiter([quote(w)]);
   const ignored = await call(w, 'propose', { ...trade, min_out: '5000000', min_out_floor_bps: 9000 }, { chain: w.chain({ state: 0 }) });
   assert.match(ignored.error, /below the price floor of 5141000/);
-});
-
-// A create of the agent's own account for a token that is neither side of the trade: the kit refuses such a route and asks again.
-const MIDDLE = V.toAddress(V.sha256(V.utf8('plugin test middle mint')));
-const opensMiddle = { setupInstructions: [{
-  programId: V.ATA_PROGRAM, data: Buffer.from([1]).toString('base64'),
-  accounts: [meta(agent.address, true, true), meta(V.associatedTokenAddress(agent.address, MIDDLE), false, true), meta(agent.address), meta(MIDDLE), meta(V.SYSTEM_PROGRAM), meta(V.TOKEN_PROGRAM)],
-}] };
-const sizes = (calls) => calls.map((c) => new URL(c.url).searchParams.get('maxAccounts'));
-
-test('mainnet propose: a smaller route is asked for when the best one cannot be used, and the floor stays at the best price', { skip }, async () => {
-  const w = world();
-  const calls = jupiter([quote(w, opensMiddle)], [quote(w, { outAmount: '5250000', otherAmountThreshold: '5223750' })]);
-  const r = await call(w, 'propose', { ...trade, min_out: '5141000' }, { chain: w.chain({ state: 0 }) });
-  assert.equal(r.error, undefined);
-  assert.deepEqual(sizes(calls), [null, '30']);
-  assert.deepEqual([r.result.priceCheck.expectedOut, r.result.priceCheck.floor, r.result.priceCheck.guaranteedOut], ['5300000', '5141000', '5223750']);
-  // A usable route that pays far less never lowers the floor.
-  jupiter([quote(w, opensMiddle)], [quote(w, { outAmount: '4800000', otherAmountThreshold: '4776000' })]);
-  const poor = await call(w, 'propose', { ...trade, min_out: '4700000' }, { chain: w.chain({ state: 0 }) });
-  assert.match(poor.error, /best route pays 5300000 but passes through a token the agent has no account for, and the best route that can be used guarantees only 4776000, under the price floor/);
-  assert.equal(sent(poor), 0);
-});
-
-test('mainnet execute: after the approval, a smaller route is asked for, and only a checked route is sent', { skip }, async () => {
-  const w = world();
-  const calls = jupiter([buildFor(w, opensMiddle)], [buildFor(w, opensMiddle)], [buildFor(w)]);
-  const r = await call(w, 'execute', { route: 'jupiter' });
-  assert.equal(r.error, undefined);
-  assert.deepEqual(sizes(calls), [null, '30', '20']);
-  assert.equal(sent(r), 1);
-  const never = jupiter([buildFor(w, opensMiddle)]);
-  const none = await call(w, 'execute', { route: 'jupiter' });
-  assert.match(none.error, /^No Jupiter route was used, and nothing was sent: every route Jupiter offered passes through a token/);
-  assert.equal(never.length, 3);
-  assert.equal(sent(none), 0);
-  // The approved minimum still binds the smaller route.
-  jupiter([buildFor(w, opensMiddle)], [buildFor(w, { otherAmountThreshold: '4999' })]);
-  assert.match((await call(w, 'execute', { route: 'jupiter' })).error, /guarantees only 4999 after slippage, under the approved minimum of 5000/);
 });
 
 test('mainnet propose fails closed: no quote, no proposal, and no error holds the key', { skip }, async () => {

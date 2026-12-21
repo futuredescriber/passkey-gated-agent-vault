@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as V from '../../vault-client/src/index.js';
-import { JUPITER_PROGRAM, fetchJupiterBuild, findJupiterRoute, routeFromJupiterBuild } from '../src/jupiter.js';
+import { JUPITER_PROGRAM, fetchJupiterBuild, routeFromJupiterBuild } from '../src/jupiter.js';
 import { address } from './fake-rpc.mjs';
 
 const VAULT_PROGRAM = address('a vault program');
@@ -69,7 +69,7 @@ test('routeFromJupiterBuild: Jupiter\'s compute budget, cleanup, tip and other i
 test('routeFromJupiterBuild: setup may only create the executor\'s own token accounts', () => {
   const route = routeFromJupiterBuild(build({ setupInstructions: [createAccount(V.WSOL_MINT), createAccount(MINT, V.TOKEN_2022_PROGRAM)] }), terms);
   assert.deepEqual(route.instructions.map((i) => i.programId), [V.ATA_PROGRAM, V.ATA_PROGRAM, JUPITER_PROGRAM]);
-  const other = /setup instruction other than creating the executor's own token account for the trade's mints, or the destination/;
+  const other = /setup instruction other than creating the executor's own token account, or the destination/;
   refuses({ setupInstructions: [createAccount(MINT, V.TOKEN_PROGRAM, address('someone else'))] }, other); // an account for someone else (the sleeve's is the destination)
   refuses({ setupInstructions: [{ ...createAccount(), data: b64(0) }] }, other); // the create that fails when the account exists
   refuses({ setupInstructions: [{ ...createAccount(), data: '' }] }, other);
@@ -220,15 +220,28 @@ test('fetchJupiterBuild: refuses unusable requests before asking', async () => {
   assert.equal(calls.length, 0);
 });
 
-test('routeFromJupiterBuild: setup creates only for the trade\'s mints or the destination, never twice', () => {
+test('routeFromJupiterBuild: setup creates only the executor\'s own accounts or the destination, at most two for a third token, never twice', () => {
   // The executor's own accounts for the input and output mints, and the destination (the sleeve's output account) when Jupiter adds it.
   const ok = routeFromJupiterBuild(build({ setupInstructions: [createAccount(V.WSOL_MINT), createAccount(MINT), createAccount(MINT, V.TOKEN_PROGRAM, sleeve, executor)] }), terms);
   assert.deepEqual(ok.instructions.map((i) => i.programId), [V.ATA_PROGRAM, V.ATA_PROGRAM, V.ATA_PROGRAM, JUPITER_PROGRAM]);
-  const other = /setup instruction other than creating the executor's own token account for the trade's mints, or the destination/;
-  // Another mint, as in four creates for an unknown Token-2022 mint.
-  const unknown = address('an unknown mint');
-  refuses({ setupInstructions: Array.from({ length: 4 }, () => createAccount(unknown, V.TOKEN_2022_PROGRAM)) }, other);
-  refuses({ setupInstructions: [createAccount(unknown)] }, other);
+  const other = /setup instruction other than creating the executor's own token account, or the destination/;
+  // A route through a third token: the executor's own account for it, up to two of them.
+  const [first, second, third] = ['one', 'two', 'three'].map((n) => address(`between token ${n}`));
+  const through = [createAccount(V.WSOL_MINT), createAccount(first), createAccount(second, V.TOKEN_2022_PROGRAM), createAccount(MINT, V.TOKEN_PROGRAM, sleeve)];
+  const sent = routeFromJupiterBuild(build({ setupInstructions: through }), terms).instructions;
+  assert.deepEqual(sent.map((i) => i.programId), [V.ATA_PROGRAM, V.ATA_PROGRAM, V.ATA_PROGRAM, V.ATA_PROGRAM, JUPITER_PROGRAM]);
+  assert.deepEqual(sent[1].accounts.map((a) => a.address), [executor, V.associatedTokenAddress(executor, first), executor, first, V.SYSTEM_PROGRAM, V.TOKEN_PROGRAM]);
+  refuses({ setupInstructions: [first, second, third].map((mint) => createAccount(mint)) }, /passes through more than 2 tokens/);
+  refuses({ setupInstructions: [createAccount(first), createAccount(first)] }, /creates the same token account twice/);
+  // For a third token, only the executor's own associated account: not the sleeve's, a stranger's, another address, the
+  // create that fails when the account exists, or any other instruction on it.
+  const own = createAccount(first);
+  refuses({ setupInstructions: [createAccount(first, V.TOKEN_PROGRAM, sleeve)] }, other);
+  refuses({ setupInstructions: [createAccount(first, V.TOKEN_PROGRAM, address('someone else'))] }, other);
+  refuses({ setupInstructions: [{ ...own, accounts: own.accounts.map((a, i) => (i === 1 ? meta(address('elsewhere'), false, true) : a)) }] }, other);
+  refuses({ setupInstructions: [{ ...own, data: b64(0) }] }, other);
+  refuses({ setupInstructions: [{ ...own, programId: V.TOKEN_PROGRAM, data: b64(4) }] }, other);
+  refuses({ setupInstructions: [createAccount(first, V.TOKEN_PROGRAM, executor, sleeve)] }, /only the executor signs/);
   // The sleeve's account for the input mint is not the destination.
   refuses({ setupInstructions: [createAccount(V.WSOL_MINT, V.TOKEN_PROGRAM, sleeve, executor)] }, other);
   // A create paid by someone else is refused (that someone would also have to sign).
@@ -250,60 +263,4 @@ test('routeFromJupiterBuild: an echoed platform fee or a missing inAmount refuse
   refuses({ swapMode: 'ExactOut' }, /does not spend an exact input/);
   const noted = routeFromJupiterBuild(build({ swapMode: undefined, ...swapWith({ accounts: [...swapInstruction().accounts, meta(executor, false, true)] }) }), terms);
   assert.deepEqual(noted.notes, ['Jupiter did not say the swap mode; ExactIn was assumed', 'the swap instruction lists the executor as an account that does not sign']);
-});
-
-// ---------------------------------------------------------------- findJupiterRoute
-
-const through = (change = {}) => build({ setupInstructions: [createAccount(MINT), createAccount()], ...change });
-function answers(...list) {
-  const asked = [];
-  const fetch = async (url) => {
-    asked.push(new URL(url).searchParams.get('maxAccounts'));
-    const [status, body] = Array.isArray(list[0]) ? list.shift() : [200, list.shift()];
-    return { status, text: async () => JSON.stringify(body) };
-  };
-  return { asked, find: (options = {}) => findJupiterRoute({ fetch, pauseMs: 0, slippageBps: 300, ...terms, ...options }) };
-}
-
-test('findJupiterRoute: a usable first answer is the only request', async () => {
-  const { asked, find } = answers(build());
-  const { build: got, route, bestOut } = await find();
-  assert.deepEqual(got, build());
-  assert.deepEqual(route, routeFromJupiterBuild(build(), terms));
-  assert.equal(bestOut, 5200n);
-  assert.deepEqual(asked, [null]);
-});
-
-test('findJupiterRoute: a route through a token the executor has no account for is asked again, smaller, and never sent', async () => {
-  const { asked, find } = answers(through({ outAmount: '5400' }), through({ outAmount: '5300' }), build({ outAmount: '5100' }));
-  const { build: got, route, bestOut } = await find({ params: { excludeDexes: 'A' } });
-  assert.deepEqual(asked, [null, '30', '20']);
-  assert.equal(got.outAmount, '5100');
-  assert.deepEqual(route.instructions.map((i) => i.programId), [JUPITER_PROGRAM]);
-  assert.equal(bestOut, 5400n, 'the best price of any answer, not the usable one\'s');
-  // A caller's own limit is only ever lowered.
-  const tight = answers(through(), build());
-  await tight.find({ params: { maxAccounts: '25' } });
-  assert.deepEqual(tight.asked, ['25', '20']);
-  const none = answers(through(), through(), through());
-  await assert.rejects(none.find(), /every route Jupiter offered passes through a token the executor has no account for \(asked 3 times\)/);
-  assert.equal(none.asked.length, 3);
-});
-
-test('findJupiterRoute: every other refusal is final', async () => {
-  const drain = { programId: V.SYSTEM_PROGRAM, accounts: [meta(executor, true, true), meta(address('someone'), false, true)], data: b64(2, 0, 0, 0) };
-  for (const [answer, why] of [
-    [build({ setupInstructions: [drain] }), /setup instruction other than/],
-    [build({ setupInstructions: [createAccount(address('a middle mint'), V.TOKEN_PROGRAM, address('someone else'))] }), /setup instruction other than/],
-    [through({ otherAmountThreshold: '4999' }), /guarantees only 4999/],
-    [[429, {}], /limiting requests/],
-  ]) {
-    const { asked, find } = answers(answer, build());
-    await assert.rejects(find(), why);
-    assert.equal(asked.length, 1);
-  }
-  // Nor does a later answer get a softer check than the first.
-  const { asked, find } = answers(through(), build({ otherAmountThreshold: '4999' }));
-  await assert.rejects(find(), /guarantees only 4999/);
-  assert.equal(asked.length, 2);
 });

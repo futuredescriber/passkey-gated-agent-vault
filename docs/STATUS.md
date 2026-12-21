@@ -241,12 +241,29 @@ The kit refused both routes, before anything was signed: they needed the agent
 to open an account for a token between the two traded. The vault program was
 not involved. The Hermes plugin uses the same check, before a proposal and
 again after the approval, so a real trade through it could have been refused
-too. The rule is unchanged. `findJupiterRoute` (`packages/kit/src/jupiter.js`)
-now asks again for a smaller route when that is the only thing wrong, and the
-plugin and the fork test use it. Kit **225/225**, plugin Node **90 pass, 1
-skipped**, plugin Python **41/41** (Linux, Node 22). **Not run since this fix:**
-the mainnet-fork tests, so whether Jupiter offers a usable smaller route has
-only been tested with made-up answers.
+too.
+
+The owner chose to allow it. `routeFromJupiterBuild` now accepts up to two
+setup instructions that open the executor's own associated token account for a
+third token, paid by the executor; everything else in setup is still refused.
+The plugin's simulation guard is unchanged: the agent's SOL may fall by the fee
+and at most 2,500,000 lamports for each account opened, three at most. `4a5f718`
+asked Jupiter for a smaller route instead; that code is gone. The fork test
+also clones the third token's mint and leaves room for the two programs that
+opening its account names.
+
+| Check (Linux, Node 22, Python 3.13) | Result |
+|---|---|
+| `packages/kit` `npm test` | **222/222** |
+| `node --test integrations/hermes/test/*.test.mjs`, not as root | **89 pass, 1 skipped** |
+| Plugin Python tests | **41/41** |
+| `verifier.mjs check`, `page.mjs check` | pass |
+
+**Not run since this change:** the mainnet-fork tests. They send v1
+transactions; the plugin still sends v0, where opening such an account adds
+about 80 bytes toward the 1,232-byte limit (measured on made-up routes). A swap
+over the limit is refused before it is sent. No test covers a real third-token
+route through the plugin.
 
 ## Rust-to-Lean extraction redone for sleeves and moves (`feat/treasury-sleeves`)
 

@@ -9,15 +9,13 @@
 //   FORK_MAINNET_RPC=URL                 the mainnet RPC accounts are cloned from (read only)
 //   JUPITER_API_KEY=KEY                  optional; without it Jupiter's keyless limit applies
 //
-// The vault swap goes through the kit's own modules: findJupiterRoute and
+// The vault swap goes through the kit's own modules: fetchJupiterBuild and
 // routeFromJupiterBuild (packages/kit/src/jupiter.js), then
 // buildV1Transaction (packages/kit/src/transaction.js), which sends it as one
 // v1 transaction (SIMD-0385: no lookup tables, at most 64 addresses, up to
 // 4,096 bytes). Each route is asked for with Jupiter's maxAccounts set by
 // v1RouteAccountBudget, so the whole swap fits 64 addresses. Only what
-// routeFromJupiterBuild accepts is sent; when Jupiter's route needs an account
-// for an in-between token, findJupiterRoute asks for a smaller one, as the
-// Hermes plugin does. The validator must take v1
+// routeFromJupiterBuild accepts is sent. The validator must take v1
 // transactions (Agave 4.5 or later; 4.4.2's RPC refuses them).
 //
 // Each case fetches a fresh route and clones its accounts immediately before
@@ -56,7 +54,7 @@ process.env.VAULT_PROGRAM_ID = sh('solana-keygen', ['pubkey', path.join(prog, 't
 const H = await import('../harness.mjs');
 const { walletProof } = await import('../wallet-opening.mjs');
 const { RpcEnv, keyFile, rpcCall } = await import('../rpc-env.mjs');
-const { findJupiterRoute, routeFromJupiterBuild } = await import('../../../../packages/kit/src/jupiter.js');
+const { fetchJupiterBuild, routeFromJupiterBuild } = await import('../../../../packages/kit/src/jupiter.js');
 const { parseKeyFile } = await import('../../../../packages/kit/src/keys.js');
 const { MAX_LOADED_ACCOUNTS_DATA_SIZE, buildV1Transaction, v1RouteAccountBudget } = await import('../../../../packages/kit/src/transaction.js');
 const { V, PROGRAM_ID, act, propose, swapIxs } = H;
@@ -105,17 +103,16 @@ const setupOpts = (c) => ({
 const setupFor = (c) => H.setupOf(setupOpts(c));
 
 // ------------------------------------------------------------------ Jupiter
-/** One build from Jupiter that the kit accepts. Waiting out a rate limit is this test's own. */
-async function jupiter(inputMint, outputMint, amount, destination, params, inputProgram) {
+/** One build from Jupiter through the kit. The kit asks once; waiting out a rate limit is this test's own. */
+async function jupiter(inputMint, outputMint, amount, destination, params) {
   for (let i = 0; i < 8; i++) {
     try {
-      const { build } = await findJupiterRoute({
-        fetch, apiKey: process.env.JUPITER_API_KEY || undefined, inputMint, outputMint, amount, minOut: 0n, executor: executor.address,
-        executorInputAccount: V.associatedTokenAddress(executor.address, inputMint, inputProgram), destinationTokenAccount: destination,
-        vaultProgramId: PROGRAM_ID, slippageBps: 300, params,
+      const b = await fetchJupiterBuild({
+        fetch, apiKey: process.env.JUPITER_API_KEY || undefined, inputMint, outputMint, amount, taker: executor.address,
+        destinationTokenAccount: destination, slippageBps: 300, params,
       });
       await sleep(2200);
-      return build;
+      return b;
     } catch (e) {
       if (!/limiting requests/.test(e.message)) throw e;
       await sleep(4000 * (i + 1));
@@ -127,13 +124,15 @@ async function jupiter(inputMint, outputMint, amount, destination, params, input
 /**
  * Jupiter's maxAccounts for one leg: 64 less the addresses that only the
  * vault's own instructions of the swap transaction name (syncs, begin_swap,
- * finish_swap; the token accounts are made beforehand). A case's own
- * maxAccounts can only lower it.
+ * finish_swap; the token accounts are made beforehand), and the two programs
+ * that opening an account for a third token names. A case's own maxAccounts
+ * can only lower it.
  */
 function legParams(c, params, [inputMint, outputMint, inputProgram, outputProgram]) {
   const { vault, trading: sleeve } = setupFor(c);
   const own = swapIxs({ vault, executor }, { sleeve: c.sleeve, inputMint, outputMint, inputProgram, outputProgram, route: [], executor });
-  const budget = v1RouteAccountBudget({ payer: executor.address, instructions: own,
+  const open = V.instructions.createTokenAccountIdempotent({ payer: executor.address, owner: executor.address, mint: inputMint, tokenProgram: inputProgram });
+  const budget = v1RouteAccountBudget({ payer: executor.address, instructions: [...own, open],
     shared: [executor.address, V.associatedTokenAddress(executor.address, inputMint, inputProgram), V.associatedTokenAddress(sleeve, outputMint, outputProgram)] });
   const asked = params?.maxAccounts === undefined ? budget : Math.min(budget, Number(params.maxAccounts));
   return { ...params, maxAccounts: String(asked) };
@@ -146,11 +145,11 @@ async function routes(name, c) {
   const s = setupFor(c).trading;
   const out = {};
   const buyParams = legParams(c, c.params, [c.reserve, c.token, V.TOKEN_PROGRAM, tp]);
-  out.buy = await jupiter(c.reserve, c.token, c.amount, V.associatedTokenAddress(s, c.token, tp), buyParams, V.TOKEN_PROGRAM);
+  out.buy = await jupiter(c.reserve, c.token, c.amount, V.associatedTokenAddress(s, c.token, tp), buyParams);
   out.maxAccounts = { buy: Number(buyParams.maxAccounts) };
   if (c.sell) {
     const sellParams = legParams(c, c.sellParams ?? c.params, [c.token, c.reserve, tp, V.TOKEN_PROGRAM]);
-    out.sell = await jupiter(c.token, c.reserve, BigInt(out.buy.otherAmountThreshold), V.associatedTokenAddress(s, c.reserve), sellParams, tp);
+    out.sell = await jupiter(c.token, c.reserve, BigInt(out.buy.otherAmountThreshold), V.associatedTokenAddress(s, c.reserve), sellParams);
     out.maxAccounts.sell = Number(sellParams.maxAccounts);
   }
   out.fetchedAt = new Date().toISOString();
@@ -172,7 +171,8 @@ async function startFork(name, c, r) {
   const keys = new Set([c.reserve, c.token]);
   for (const route of [r.buy, r.sell].filter(Boolean)) {
     keys.add(route.swapInstruction.programId);
-    route.swapInstruction.accounts.forEach((a) => keys.add(a.pubkey));
+    // Setup instructions too: a route through a third token opens the executor's account for it, which needs its mint.
+    for (const ix of [route.swapInstruction, ...(route.setupInstructions ?? [])]) ix.accounts.forEach((a) => keys.add(a.pubkey));
     Object.keys(route.addressesByLookupTableAddress ?? {}).forEach((a) => keys.add(a));
   }
   const { vault, intake, sleeve: treasury, wsol, trading: s, tradingWsol } = setupFor(c);
