@@ -118,8 +118,32 @@ function swapFacts(s, p) {
   const sold = C.windowUsed(sl.sellWindow, s.now);
   return [
     ['This is a sell. ', ...C.costComparison(p, pos)],
-    ['Sells count at what the units cost: this one counts ', ...reserveAmt(counted, r), '. Sold in the last 24 hours, counted that way: ', ...reserveAmt(sold, r), ' of ', ...reserveAmt(sl.dayCap, r), '.'],
+    ['Sells count at what the units cost: this one counts ', ...reserveAmt(counted, r), '. Sold in the last 24 hours, counted that way: ', ...reserveAmt(sold, r), ' of ', ...reserveAmt(V.sellCap(sl), r), '.'],
   ];
+}
+
+/**
+ * A sale list against each sleeve's recorded purchases and today's sell
+ * limit, from Solana: what each sleeve's sales count, what already counts
+ * today, and a warning when they do not all fit or a sale would be refused.
+ */
+function saleListFacts(s, entries) {
+  const out = [];
+  for (const sl of s.v.sleeves) {
+    const mine = entries.filter((e) => e.sleeve === sl.index);
+    if (!mine.length) continue;
+    const r = sl.reserveMint, cap = V.sellCap(sl), sold = C.windowUsed(sl.sellWindow, s.now);
+    let counted = 0n;
+    for (const mint of new Set(mine.map((e) => e.inputMint))) {
+      const pos = sl.positions.find((x) => x.mint === mint);
+      const units = mine.filter((e) => e.inputMint === mint).reduce((a, e) => a + e.amount, 0n);
+      if (!pos || pos.held < units) out.push(['WARNING: the list sells more ', ...symbolParts(mint), ` (${mint}) than ${V.sleeveName(sl.index)} is recorded to have bought; the program will refuse part of it.`]);
+      else counted += (pos.cost * units + pos.held - 1n) / pos.held;
+    }
+    out.push([`${V.sleeveName(sl.index)}: sales count at what the tokens cost. These count `, ...reserveAmt(counted, r), '. Already sold in the last 24 hours, counted that way: ', ...reserveAmt(sold, r), ' of ', ...reserveAmt(cap, r), '.']);
+    if (sold + counted > cap) out.push([`WARNING: these sales do not all fit in today's sell limit of ${V.sleeveName(sl.index)}; the last ones will be skipped.`]);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- the screens
@@ -154,6 +178,43 @@ const SCREENS = {
       landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved,
       after: async (r, a) => `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`,
       done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`,
+    });
+  },
+
+  async approvesales({ link, rpc, fee }) {
+    const load = async () => {
+      const s = await loadForAction(rpc, link.vault);
+      const l = s.v.sales;
+      if (l.baseSeq + 1n !== link.seq) throw new Stop(`This link is for the sale list that starts at number ${link.seq}, and this vault has another one or none. Refusing it.`, 'no-proposal');
+      if (l.state === V.PROPOSAL_STATE.none) throw new Stop('This sale list is no longer waiting. It was cancelled, or it has already run.', 'no-proposal');
+      if (l.state === V.PROPOSAL_STATE.approved) throw new Stop('This sale list is already approved on Solana. Nothing to do.', 'already-approved');
+      if (s.now > Number(l.approveBy)) throw new Stop(`This sale list expired at ${T.utcTime(l.approveBy, s.now)} (by Solana's clock). It can no longer be approved.`, 'expired');
+      refuseIfStopped(s.v, 'approving sales');
+      s.mintFacts = await mintFacts(rpc, [...new Set(l.entries.flatMap((e) => [e.inputMint, e.outputMint]))]);
+      return s;
+    };
+    const pctOfCost = (s) => (e) => C.minPctOfCost(e, s.v.sleeves[e.sleeve]?.positions.find((x) => x.mint === e.inputMint));
+    return runAction({ rpc, fee }, {
+      verb: (s) => T.APPROVE_SALES_BUTTON(s.v.sales.count),
+      line: (s, d) => T.salesLine(d.list.entries, C.totalMinimums(d.list.entries)),
+      terms: (s, d) => {
+        const limits = saleListFacts(s, d.list.entries).filter((f) => T.text(f).startsWith('WARNING')).map((parts) => ({ parts, warn: true }));
+        return [
+          ...T.salesTerms(d.list.entries, C.totalMinimums(d.list.entries), { pctOfCost: pctOfCost(s), names: link.names }),
+          ...limits, ...(link.names ? [{ parts: [T.NAMES_NOT_CHECKED] }] : []),
+        ];
+      },
+      load,
+      payload: (s) => V.payloads.approveSales(s.v),
+      describe: (s, payload) => C.describeApproveSales(payload, { now: s.now }),
+      signed: (s) => signedFacts(s, [['Sales in the list', String(s.v.sales.count)], ['First sale number', String(s.v.sales.baseSeq + 1n)], ['Recorded at', T.utcTime(s.v.sales.recordedAt, s.now)]]),
+      facts: (s, d) => [...saleListFacts(s, d.list.entries), ...s.mintFacts, ...commonFacts(s), ...(link.name ? [[`Agent: ${link.name} (name from the link, not checked) — ${s.v.proposer}`]] : [])],
+      passkeys: vaultPasskeys,
+      build: (s, approval) => ({ ix: I.approveSales({ programId: PROGRAM_ID, vault: s.address, approval }) }),
+      // The agent may start before this page reads the vault again, so look at when it was approved, not at what is left.
+      landed: (a) => a.v.sales.baseSeq + 1n === link.seq && a.v.sales.approvedAt > 0n,
+      after: async (r, a) => `the list of ${a.v.sales.count} that starts at number ${link.seq} is approved. Each sale must be carried out within ${T.duration(a.v.executionWindow)}; what is left after that lapses.`,
+      done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry out all ${a.v.sales.count}. Any sale that misses its minimum is skipped.`,
     });
   },
 
@@ -304,6 +365,11 @@ const SCREENS = {
       const st = p.state === V.PROPOSAL_STATE.approved ? `approved at ${T.utcTime(p.approvedAt, now)}` : now > Number(p.approveBy) ? 'expired' : 'waiting for approval';
       proposal = [[`Proposal number ${p.seq}: `, ...C.describeApprove(p.signedBytes, { now }).sentence, ` State: ${st}.`]];
     }
+    const l = v.sales;
+    if (l.state !== V.PROPOSAL_STATE.none) {
+      const st = l.state === V.PROPOSAL_STATE.approved ? `approved at ${T.utcTime(l.approvedAt, now)}, ${l.left} of ${l.count} not carried out yet` : now > Number(l.approveBy) ? 'expired' : 'waiting for approval';
+      proposal = [...(p.state === V.PROPOSAL_STATE.none ? [] : proposal), [`Sale list from number ${l.baseSeq + 1n}: `, ...C.describeApproveSales(l.signedBytes, { now }).sentence, ` State: ${st}.`]];
+    }
     const sleeveSections = v.sleeves.map((sl, i) => {
       const used = C.windowUsed({ hour: sl.windowHour, spent: sl.window }, now);
       const left = sl.dayCap > used ? sl.dayCap - used : 0n;
@@ -313,9 +379,9 @@ const SCREENS = {
         el('ul', {},
           li(['Reserve: ', ...symbolParts(r), ` (${r})`]),
           ...(i === 0 ? [li(['It never trades. Deposits land here, withdrawals leave from here, and approved moves fund the other sleeves.'])] : [
-            li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' per 24 hours']),
+            li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' of buys per 24 hours']),
             li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
-            li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(sl.dayCap, r)], { 'data-k': 'sell-window' }),
+            li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(V.sellCap(sl), r)], { 'data-k': 'sell-window' }),
             li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
             li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
             ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),

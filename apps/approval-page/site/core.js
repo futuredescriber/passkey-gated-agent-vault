@@ -8,12 +8,13 @@ import { amountParts, formatAmount, ratio, utcTime } from './text.js';
 const M = V.MESSAGE;
 const isZero = (b) => b.every((x) => x === 0);
 
-/** Every message kind needs a typed word before the passkey prompt, except a trade approval. */
+/** Every message kind needs a typed word before the passkey prompt, except a trade approval (one trade, or a list of sales). */
 export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken];
 
 /** The approval page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
   approve: [['vault', 'seq'], ['rpc', 'fee', 'name', 'names']],
+  approvesales: [['vault', 'seq'], ['rpc', 'fee', 'name', 'names']],
   withdraw: [['vault', 'mint', 'amount', 'to'], ['rpc', 'fee']],
   exit: [['vault'], ['rpc', 'fee', 'to']],
   addtoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve', 'names']],
@@ -69,6 +70,60 @@ export function describeApprove(bytes, { now }) {
     ], ['A move sends nothing out of the vault. It can be carried out once, exactly as approved.'], { proposal: p, warnings: decimalsWarnings(p) });
   }
   throw new Error(`unknown proposal kind ${p.kind}`);
+}
+
+// ---------------------------------------------------------------- sale lists
+
+const SALE_SIGNED_LEN = 83;
+const SALES_SIGNED_LEN = 25 + V.MAX_SALES * SALE_SIGNED_LEN;
+
+/**
+ * Decodes `SaleList::signed_bytes()`: count | base sequence | recorded at |
+ * approve by | eight entry slots. The slots after the last entry must be
+ * empty, so nothing the passkey signs goes unshown.
+ */
+export function decodeSaleList(b) {
+  if (b.length !== SALES_SIGNED_LEN) throw new Error(`a sale list is ${SALES_SIGNED_LEN} signed bytes`);
+  const count = b[0];
+  if (count < 1 || count > V.MAX_SALES) throw new Error(`a sale list has 1 to ${V.MAX_SALES} entries`);
+  if (!isZero(b.subarray(25 + count * SALE_SIGNED_LEN))) throw new Error('a sale list has nothing after its last entry');
+  const baseSeq = V.readU64(b, 1);
+  return {
+    count, firstSeq: baseSeq + 1n, recordedAt: V.readI64(b, 9), approveBy: V.readI64(b, 17),
+    entries: Array.from({ length: count }, (_, k) => {
+      const e = b.subarray(25 + k * SALE_SIGNED_LEN, 25 + (k + 1) * SALE_SIGNED_LEN);
+      return {
+        sleeve: e[0], inputDecimals: e[1], outputDecimals: e[2], seq: baseSeq + BigInt(k) + 1n,
+        inputMint: V.toAddress(e.subarray(3, 35)), outputMint: V.toAddress(e.subarray(35, 67)),
+        amount: V.readU64(e, 67), minOut: V.readU64(e, 75),
+      };
+    }),
+  };
+}
+
+/** What a list's sales bring in at the least, per token received, in the order they first appear. */
+export function totalMinimums(sales) {
+  const totals = new Map();
+  for (const e of sales) {
+    const t = totals.get(e.outputMint) ?? { mint: e.outputMint, decimals: e.outputDecimals, units: 0n };
+    t.units += e.minOut;
+    totals.set(e.outputMint, t);
+  }
+  return [...totals.values()];
+}
+
+/** Approving the vault's pending sale list: the payload is its signed bytes. */
+export function describeApproveSales(bytes, { now }) {
+  const list = decodeSaleList(bytes);
+  const parts = [`Approve this list of ${list.count} ${list.count === 1 ? 'sale' : 'sales'}. `];
+  list.entries.forEach((e, i) => {
+    parts.push(`(${i + 1}) ${V.sleeveName(e.sleeve)}: sell exactly `, ...amountParts(e.amount, e.inputDecimals, e.inputMint), ' for at least ', ...amountParts(e.minOut, e.outputDecimals, e.outputMint),
+      `. Sell token: ${e.inputMint}. Receive token: ${e.outputMint}. `);
+  });
+  parts.push(`Approve by ${utcTime(list.approveBy, now)}.`);
+  return action(M.approveSales, 'SALE LIST APPROVAL', null, parts, [
+    'Each sale runs on its own, once, and never for less than its own minimum. One that cannot get its minimum is skipped, and the rest go on.',
+  ], { list, warnings: [...new Set(list.entries.flatMap(decimalsWarnings))] });
 }
 
 /** The rate a swap's minimum implies, both ways (no price feed). */
@@ -166,7 +221,7 @@ export function describeLockDown(payload) {
   if (payload.length !== 0) throw new Error('bad lock-down payload');
   return action(
     M.lockDown, 'LOCK DOWN: PERMANENT', 'LOCK',
-    ['Lock down this vault: cancel the pending proposal, and refuse new ones.'],
+    ['Lock down this vault: cancel the pending proposal or sale list, and refuse new ones.'],
     ['Lock down is permanent: only withdraw and exit keep working.'],
   );
 }

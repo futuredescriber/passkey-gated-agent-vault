@@ -119,7 +119,7 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
     `Holds ${sol(env.balance(main.tradingWsol))} SOL (${WSOL}) in account ${main.tradingWsol}`,
   ].sort());
   assert.equal(await s1.locator('[data-k="position"]').innerText(), `Bought and still held: 150.00 unlisted token (${token}), which cost 0.025 SOL`);
-  assert.equal(await s1.locator('[data-k="sell-window"]').innerText(), 'Sold in the last 24 hours, counted at purchase cost: 0.00 SOL of 0.50 SOL');
+  assert.equal(await s1.locator('[data-k="sell-window"]').innerText(), 'Sold in the last 24 hours, counted at purchase cost: 0.00 SOL of 0.80 SOL');
   assert.match(await textOf(page, '#ov-keys'), /Bought by this vault in the last 24 hours: 0\.025 SOL/);
   assert.match(await textOf(page, '#ov-proposal'), /No pending proposal\./);
   await shot(page, 'overview');
@@ -136,7 +136,7 @@ test('sell: the minimum against the recorded purchase cost, and the sell window'
   assert.match(await textOf(page, '#full'), /^Sleeve 1: sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
   const f = await facts(page);
   assert.ok(f.includes('This is a sell. These 150.00 of an unlisted token cost this vault 0.025 SOL on average. The minimum, 0.02 SOL, is 80% of that.'), f.join('\n'));
-  assert.ok(f.includes('Sells count at what the units cost: this one counts 0.025 SOL. Sold in the last 24 hours, counted that way: 0.00 SOL of 0.50 SOL.'), f.join('\n'));
+  assert.ok(f.includes('Sells count at what the units cost: this one counts 0.025 SOL. Sold in the last 24 hours, counted that way: 0.00 SOL of 0.80 SOL.'), f.join('\n'));
   await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: main.proposer.address, vault: main.vault })], [main.proposer]);
 });
 
@@ -194,6 +194,57 @@ test('moves between sleeves, with the owner\'s own names in the link: labels bes
   assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: v.vault, names: '1:Treasury' })), 'bad-link');
 });
 
+test('a sale list: the total first, every sale with its minimum, one tap, and each sale runs on its own', async () => {
+  const I = V.instructions;
+  const other = await env.createMint({ decimals: 6 });
+  const v = await confirmedVault(pkA, { tokens: [token, other] });
+  await env.mintTo(WSOL, await env.ata(v.executor.address, WSOL), 200_000_000n);
+  for (const t of [token, other]) {
+    await H.fundSleeve(v, 1, t, 0n);
+    await env.mintTo(t, await env.ata(v.executor.address, t), 100_000_000n);
+    await H.approvedSwap(v, { inputMint: WSOL, outputMint: t, amount: 50_000_000n, minOut: 1n });
+    await env.ok(H.swapIxs(v, { inputMint: WSOL, outputMint: t, deliver: 100_000_000n }), [v.executor], { feePayer: v.executor });
+  }
+  const record = async () => {
+    const entries = [
+      { sleeve: 1, inputMint: token, outputMint: WSOL, amount: 100_000_000n, minOut: 48_000_000n },
+      { sleeve: 1, inputMint: other, outputMint: WSOL, amount: 100_000_000n, minOut: 20_000_000n },
+    ];
+    await env.ok([I.recordSales({ programId: PROGRAM_ID, proposer: v.proposer.address, vault: v.vault, entries, approveBy: env.now() + 600 })], [v.proposer], { feePayer: v.proposer });
+    return env.vault(v.vault).sales.baseSeq + 1n;
+  };
+  const page = A.page;
+  const url = (seq) => link(PORT_A, { do: 'approvesales', rpc: RPC, vault: v.vault, seq, fee: fee.b58, name: 'Robin' });
+  const first = await record();
+  assert.equal(await open(page, url(first + 1n)), 'no-proposal', 'another list\'s number');
+  assert.equal(await open(page, url(first)), 'ready');
+  assert.equal(await textOf(page, '#sentence'), 'Sell 2 tokens? In total you get at least 0.068 SOL.');
+  assert.equal(await textOf(page, '#go'), 'Approve all 2 with Face ID');
+  assert.equal(await textOf(page, '#terms .total'), 'At least 0.068 SOL in total, if every sale goes through.');
+  assert.deepEqual(await page.locator('#terms .sale').allInnerTexts(), [
+    `1. Sell 100.00 of token ${T.shortAddress(token)} for at least 0.048 SOL from Sleeve 1 (96% of what it cost).`,
+    `2. Sell 100.00 of token ${T.shortAddress(other)} for at least 0.02 SOL from Sleeve 1 (40% of what it cost).`,
+  ]);
+  assert.deepEqual((await page.locator('#terms .token').allInnerTexts()).map((a) => a.replaceAll(' ', '')), [token, other]);
+  assert.match((await page.locator('#terms .warn').allInnerTexts())[0], /sale 2 could return as little as 40%/);
+  await openDetails(page);
+  assert.ok((await facts(page)).includes('Sleeve 1: sales count at what the tokens cost. These count 0.10 SOL. Already sold in the last 24 hours, counted that way: 0.00 SOL of 0.80 SOL.'));
+  await shot(page, 'sales');
+  // Replaced by the agent while the screen is open: the tap signs nothing.
+  await env.ok([I.cancelProposal({ programId: PROGRAM_ID, proposer: v.proposer.address, vault: v.vault })], [v.proposer]);
+  const second_ = await record();
+  assert.ok(['no-proposal', 'changed'].includes(await confirmAndGo(page, null)));
+  assert.equal(await open(page, url(second_)), 'ready');
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(await textOf(page, '#status'), 'Approved. Robin has 2 minutes to carry out all 2. Any sale that misses its minimum is skipped.');
+  assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: v.vault })), 'ready');
+  assert.match(await textOf(page, '#ov-proposal'), /^Sale list from number \d+: Approve this list of 2 sales\..*2 of 2 not carried out yet\.$/);
+  const load = (index) => I.loadSale({ programId: PROGRAM_ID, executor: v.executor.address, vault: v.vault, index });
+  await env.fails([load(0), ...H.swapIxs(v, { inputMint: token, outputMint: WSOL, deliver: 47_000_000n })], [v.executor], 'MinOutNotMet', { feePayer: v.executor });
+  await env.ok([load(1), ...H.swapIxs(v, { inputMint: other, outputMint: WSOL, deliver: 21_000_000n })], [v.executor], { feePayer: v.executor });
+  assert.deepEqual(env.vault(v.vault).sales.entries.map((e) => e.used), [false, true]);
+});
+
 test('withdraw: its own banner and consequence, the decimals signed, a typed second step; then the SOL arrives', async () => {
   second = await confirmedVault(pkA, { tokens: [token] });
   const page = A.page;
@@ -216,7 +267,7 @@ test('lock down: permanent, said plainly, second step', async () => {
   const page = A.page;
   assert.equal(await open(page, link(PORT_A, { do: 'lockdown', rpc: RPC, vault: second.vault, fee: fee.b58 })), 'ready');
   assert.equal(await textOf(page, '#banner'), '⚠ LOCK DOWN: PERMANENT');
-  assert.equal(await textOf(page, '#sentence'), 'Lock down this vault: cancel the pending proposal, and refuse new ones.');
+  assert.equal(await textOf(page, '#sentence'), 'Lock down this vault: cancel the pending proposal or sale list, and refuse new ones.');
   await shot(page, 'lockdown');
   assert.equal(await confirmAndGo(page, 'LOCK'), 'done', await textOf(page, '#status'));
   assert.equal(env.vault(second.vault).lockedDown, true);

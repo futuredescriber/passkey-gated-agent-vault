@@ -49,7 +49,8 @@ test('links: approve accepts a name; an invalid name refuses the link; no name i
   for (const name of ['<img src=x onerror=alert(1)>', 'Ro\u202ebin', 'a\nb', 'x'.repeat(200), '', '  ']) {
     assert.throws(() => parse('', hash({ ...base, name })), T.LinkError, JSON.stringify(name.slice(0, 20)));
   }
-  assert.throws(() => parse('', hash({ do: 'lockdown', rpc: RPC, vault: VAULT, name: 'Robin' })), T.LinkError, 'only approve takes a name');
+  assert.throws(() => parse('', hash({ do: 'lockdown', rpc: RPC, vault: VAULT, name: 'Robin' })), T.LinkError, 'only approvals take a name');
+  assert.equal(parse('', hash({ ...base, do: 'approvesales', name: 'Robin' })).name, 'Robin');
 });
 
 test('links: refused when in the query, repeated, unknown, malformed or oversized; values never echoed in full', () => {
@@ -98,7 +99,7 @@ test('old action links stop before the passkey', () => {
   }
   // An unknown action is still refused as before, and the actions that remain are read as before.
   assert.throws(() => parse('', hash({ do: 'changes', rpc: RPC, vault: VAULT })), (e) => e.message === 'The link names no action this page knows.');
-  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['addtoken', 'approve', 'exit', 'lockdown', 'overview', 'withdraw']);
+  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['addtoken', 'approve', 'approvesales', 'exit', 'lockdown', 'overview', 'withdraw']);
 });
 
 test('outside text: control, right-to-left, zero-width and look-alike characters are escaped; length capped', () => {
@@ -256,7 +257,7 @@ test('exit: start and switch are different signed kinds; the banner and both des
 test('lock down: permanent, said in one sentence', () => {
   const l = C.describeLockDown(new Uint8Array(0));
   assert.equal(l.banner, 'LOCK DOWN: PERMANENT');
-  assert.equal(T.text(l.sentence), 'Lock down this vault: cancel the pending proposal, and refuse new ones.');
+  assert.equal(T.text(l.sentence), 'Lock down this vault: cancel the pending proposal or sale list, and refuse new ones.');
   assert.equal(T.text(l.consequence), 'Lock down is permanent: only withdraw and exit keep working.');
   assert.equal(l.confirmWord, 'LOCK');
 });
@@ -312,4 +313,66 @@ test('the fee key: the stored refund key first, then a pasted key; a pasted refu
   assert.throws(() => chooseFeeKey({ stored: null, pasted: stored, v }), (e) => e.message === REFUND_KEY_IN_LINK);
   assert.throws(() => chooseFeeKey({ stored: null, pasted: null, v }), (e) => e.message === NO_FEE_KEY);
   assert.match(NO_FEE_KEY, /fee key/);
+});
+
+// ---------------------------------------------------------------- sale lists
+
+const JUP = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN';
+function listBytes(entries, { count = entries.length, baseSeq = 6n, tail } = {}) {
+  const one = ({ sleeve = 1, inDec = 6, outDec = 9, inMint = OTHER, outMint = SOL, amount = 1_000_000n, minOut = 90_000_000n }) => V.concat(
+    Uint8Array.of(sleeve, inDec, outDec), V.addressBytes(inMint), V.addressBytes(outMint), V.u64(amount), V.u64(minOut));
+  const rest = new Uint8Array((8 - entries.length) * 83);
+  if (tail !== undefined) rest[tail] = 1;
+  return V.concat(Uint8Array.of(count), V.u64(baseSeq), V.i64(T0), V.i64(T0 + 1800), ...entries.map(one), rest);
+}
+const terms = (bytes, pct = () => null, names) => {
+  const { entries } = C.decodeSaleList(bytes);
+  return T.salesTerms(entries, C.totalMinimums(entries), { pctOfCost: pct, names });
+};
+
+test('a sale list: every signed byte is shown or refused', () => {
+  const l = C.decodeSaleList(listBytes([{}, { inMint: JUP, amount: 5n, minOut: 6n }]));
+  assert.deepEqual([l.count, l.firstSeq, l.entries.length], [2, 7n, 2]);
+  assert.deepEqual([l.entries[1].inputMint, l.entries[1].amount, l.entries[1].minOut, l.entries[1].seq], [JUP, 5n, 6n, 8n]);
+  assert.throws(() => C.decodeSaleList(listBytes([{}], { count: 0 })), /1 to 8/);
+  assert.throws(() => C.decodeSaleList(listBytes(Array(8).fill({}), { count: 9 })), /1 to 8/);
+  // An entry past the count, or anything else in the empty slots, would be signed without being shown.
+  assert.throws(() => C.decodeSaleList(listBytes([{}, {}], { count: 1 })), /nothing after its last entry/);
+  for (const tail of [0, 82, 7 * 83 - 1]) assert.throws(() => C.decodeSaleList(listBytes([{}], { tail })), /nothing after its last entry/);
+  assert.throws(() => C.decodeSaleList(listBytes([{}]).subarray(1)), /689 signed bytes/);
+});
+
+test('a sale list on the card: the total first, then every sale with its full address and its own minimum', () => {
+  const bytes = listBytes([{ inMint: JUP, minOut: 10_000_000n }, { sleeve: 2, minOut: 200_000_000n }, { outMint: USDC, outDec: 6, minOut: 3_500_000n }]);
+  const { entries } = C.decodeSaleList(bytes);
+  assert.equal(T.text(T.salesLine(entries, C.totalMinimums(entries))), 'Sell 2 tokens in 3 parts? In total you get at least 0.21 SOL and 3.50 USDC.');
+  const lines = terms(bytes, (e) => (e.sleeve === 2 ? 40n : 97n));
+  assert.equal(T.text(lines[0].parts), 'At least 0.21 SOL and 3.50 USDC in total, if every sale goes through.');
+  assert.equal(lines[0].cls, 'total');
+  assert.equal(T.text(lines[1].parts), '1. Sell 1.00 JUP for at least 0.01 SOL from Sleeve 1 (97% of what it cost).');
+  assert.equal(T.text(lines[2].parts).replaceAll(' ', ''), JUP);
+  assert.match(T.text(lines[3].parts), /^2\. Sell 1\.00 of token .{4}….{4} for at least 0\.20 SOL from Sleeve 2 \(40% of what it cost\)\.$/);
+  assert.equal(T.text(lines[4].parts).replaceAll(' ', ''), OTHER);
+  assert.ok(lines[5].warn);
+  assert.match(T.text(lines[5].parts), /sale 2 could return as little as 40%/);
+  assert.deepEqual(lines.filter((l) => l.cls === 'sale').length, 3);
+  // What is not signed (names, the share of the cost) is marked as a label.
+  assert.deepEqual(labels(lines[1].parts), ['JUP', 'SOL', '(97% of what it cost)']);
+  const none = terms(listBytes([{ minOut: 1n }]));
+  assert.ok(none.some((l) => l.warn && T.text(l.parts) === T.MIN_IS_NOTHING));
+});
+
+test('a sale list in one sentence: one token, and one token in parts', () => {
+  const line = (list) => {
+    const { entries } = C.decodeSaleList(listBytes(list));
+    return T.text(T.salesLine(entries, C.totalMinimums(entries)));
+  };
+  assert.equal(line([{ inMint: JUP }]), 'Sell JUP? In total you get at least 0.09 SOL.');
+  assert.equal(line([{ inMint: JUP }, { inMint: JUP }]), 'Sell JUP in 2 parts? In total you get at least 0.18 SOL.');
+  const d = C.describeApproveSales(listBytes([{ inMint: JUP }, { sleeve: 2 }]), { now: T0 });
+  assert.equal(d.kind, M.approveSales);
+  assert.equal(d.danger, false);
+  assert.match(T.text(d.sentence), /^Approve this list of 2 sales\. \(1\) Sleeve 1: sell exactly 1\.00 JUP for at least 0\.09 SOL\. .*\(2\) Sleeve 2: sell exactly .*Approve by 14:32 UTC/);
+  assert.match(T.text(d.sentence), new RegExp(JUP));
+  assert.equal(T.APPROVE_SALES_BUTTON(8), 'Approve all 8 with Face ID');
 });
