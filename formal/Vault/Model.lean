@@ -148,6 +148,8 @@ inductive Payload
   | confirm (hash wallet : Nat)
   | addMint (mint : Address) (sleeve : Nat)
   | approve (proposal : Proposal)
+  /-- A whole sale list: every sale in it, with all its terms. -/
+  | approveSales (sales : List Proposal)
   | withdraw (request : Withdrawal)
   | exit (target : Address) (current : Option Address)
   | lock
@@ -170,6 +172,19 @@ abbrev Signatures := Nat → Message → Prop
 
 inductive Slot | empty | pending (p : Proposal) | approved (p : Proposal) (atTime : Int)
   deriving DecidableEq, Repr
+
+/-- The sale list: up to 8 sales one passkey signature approves. Pending, it
+    holds every recorded sale; approved, the ones not loaded into the
+    proposal slot yet. A list whose last sale was loaded is `empty`. -/
+inductive SaleList | empty | pending (ps : List Proposal) | approved (ps : List Proposal) (atTime : Int)
+  deriving DecidableEq, Repr
+
+/-- The proposal in the slot, if any, as a list. -/
+def Slot.held : Slot → List Proposal
+  | .empty => [] | .pending p | .approved p _ => [p]
+/-- The sales in the list, pending or approved. -/
+def SaleList.held : SaleList → List Proposal
+  | .empty => [] | .pending ps | .approved ps _ => ps
 
 structure SwapAccounts where
   vault : Address
@@ -196,6 +211,7 @@ structure State where
   counter : Nat := 0
   seq : Nat := 0
   slot : Slot := .empty
+  sales : SaleList := .empty
   swap : Option SwapSnapshot := none
   lamports : Ledger := fun _ => 0
   tokens : Address → Ledger := fun _ _ => 0
@@ -229,6 +245,12 @@ inductive Event
   | record (signer : Address) (p : Proposal)
   | cancel (signer : Address)
   | approve (p : Proposal) (t : Ticket)
+  /-- Records a list of sales (the agent, tag 31). -/
+  | recordSales (signer : Address) (ps : List Proposal)
+  /-- Approves the whole pending list (the passkey, tag 32). -/
+  | approveSales (ps : List Proposal) (t : Ticket)
+  /-- Puts one approved sale of the list into the empty slot (the agent, tag 33). -/
+  | loadSale (signer : Address) (p : Proposal)
   | beginSwap (executor : Address) (p : Proposal) (accounts : SwapAccounts)
       (firstFollowing : Option (Nat × SwapAccounts)) (to : Payee)
   | finishSwap (p : Proposal) (accounts : SwapAccounts) (routeSource : Address) (received : Nat)
@@ -252,15 +274,22 @@ inductive Event
 def Event.tags : Event → List Nat
   | .walletOpen .. => [29] | .enroll .. => [28]
   | .record .. => [1] | .cancel _ => [2]
+  | .recordSales .. => [31] | .approveSales .. => [32] | .loadSale .. => [33]
   | .approve .. => [3] | .beginSwap .. => [4] | .finishSwap .. => [5] | .withdraw .. => [7] | .exit .. => [8]
   | .close _ => [26] | .sweep _ => [11] | .sweepSol .. => [12] | .stray .. => [27]
   | .lock _ => [13] | .wrap .. => [17] | .sweepIn .. => [23] | .executeMove _ => [30] | .invalid k => [k]
   | .deposit .. => []
 
+/-- Neither a proposal nor a sale list is live: the vault holds one thing
+    waiting for the owner, or for the agent, at a time. -/
 def free (s : State) (now : Int) : Prop :=
-  match s.slot with
+  (match s.slot with
   | .empty => True
   | .pending q => now > q.approveBy
+  | .approved _ atTime => now > min (2^63-1) (atTime + s.cfg.window)) ∧
+  match s.sales with
+  | .empty => True
+  | .pending ps => ∀ q ∈ ps, now > q.approveBy
   | .approved _ atTime => now > min (2^63-1) (atTime + s.cfg.window)
 
 structure openingOK (d : Deployment) (o : Opening) : Prop where
@@ -320,6 +349,14 @@ def canListMint (d : Deployment) (reserve mint : Address) : Bool :=
 /-- Sleeve `i`'s reserve asset. -/
 def reserveOf (s : State) (i : Nat) : Address := (s.cfg.sleeve i).reserve
 
+/-- What `record_sales` checks of one sale: a swap out of a listed token into
+    the reserve of a trading sleeve, with a minimum. -/
+def saleTerms (s : State) (now : Int) (p : Proposal) : Prop :=
+  p.amount > 0 ∧ p.amount ≤ max64 ∧ p.minOut > 0 ∧ p.minOut ≤ max64 ∧
+  p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800 ∧
+  p.sleeve < s.cfg.count ∧ p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.isMove = false ∧
+  p.input ≠ p.output ∧ p.output = reserveOf s p.sleeve ∧ p.input ∈ s.listed p.sleeve
+
 def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event → Prop
   | .walletOpen o t => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧
       openingOK d o ∧
@@ -338,7 +375,16 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
         p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
         (p.input = reserveOf s p.sleeve ∨ p.output = reserveOf s p.sleeve) ∧
         (if p.input = reserveOf s p.sleeve then p.output else p.input) ∈ s.listed p.sleeve
-  | .cancel signer => s.opened ∧ signer = s.cfg.agent ∧ s.slot ≠ .empty
+  | .cancel signer => s.opened ∧ signer = s.cfg.agent ∧ (s.slot ≠ .empty ∨ s.sales ≠ .empty)
+  | .recordSales signer ps => Active s ∧ signer = s.cfg.agent ∧ free s now ∧
+      ps ≠ [] ∧ ps.length ≤ 8 ∧ s.seq + ps.length ≤ max64 ∧
+      ps.map (·.seq) = List.range' (s.seq + 1) ps.length ∧
+      (∀ p ∈ ps, ∀ q ∈ ps, p.approveBy = q.approveBy) ∧ ∀ p ∈ ps, saleTerms s now p
+  | .approveSales ps t => Active s ∧ s.sales = .pending ps ∧ (∀ p ∈ ps, now ≤ p.approveBy) ∧
+      verify d sig s now 15 t (.approveSales ps)
+  | .loadSale signer p => signer = s.cfg.agent ∧ !s.locked ∧ s.exitTo = none ∧ s.slot = .empty ∧
+      ∃ ps atTime, s.sales = .approved ps atTime ∧ p ∈ ps ∧ atTime + s.cfg.window < 2^63 ∧
+        now ≤ atTime + s.cfg.window
   | .approve p t => Active s ∧ s.slot = .pending p ∧ now ≤ p.approveBy ∧
       verify d sig s now 2 t (.approve p)
   | .beginSwap signer p a following _ => signer = s.cfg.agent ∧ !s.locked ∧ s.exitTo = none ∧
@@ -371,26 +417,41 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
   | .invalid _ => False
   | .deposit .. => True
 
+/-- The list once the sale with sequence number `n` has left it. -/
+def SaleList.without (n : Nat) : SaleList → SaleList
+  | .approved ps atTime =>
+    let rest := ps.filter (·.seq != n)
+    if rest = [] then .empty else .approved rest atTime
+  | l => l
+
+/-- The slot after a load of `p`: approved when the list was. -/
+def SaleList.load (p : Proposal) : SaleList → Slot
+  | .approved _ atTime => .approved p atTime
+  | _ => .empty
+
 def controlAfter (now : Int) (s : State) : Event → State
   | .walletOpen o _ => { opened := true, cfg := o.cfg, creator := o.signer,
                          listed := fun i => (o.cfg.sleeve i).starterTokens,
                          confirmed := true, counter := s.counter + 1, destinations := [o.signer] }
   | .enroll i m _ => { s with listed := fun j => if j = i then s.listed j ++ [m] else s.listed j,
                                counter := s.counter+1 }
-  | .record _ p => { s with seq := p.seq, slot := .pending p }
+  | .record _ p => { s with seq := p.seq, slot := .pending p, sales := .empty }
+  | .recordSales _ ps => { s with seq := s.seq + ps.length, slot := .empty, sales := .pending ps }
+  | .approveSales ps _ => { s with sales := .approved ps now, counter := s.counter+1 }
+  | .loadSale _ p => { s with slot := s.sales.load p, sales := s.sales.without p.seq }
   | .beginSwap _ p a _ _ => { s with swap := some (snapshot s p a) }
   | .finishSwap .. => { s with slot := .empty, swap := none }
   | .executeMove _ => { s with slot := .empty }
-  | .cancel _ => { s with slot := .empty }
+  | .cancel _ => { s with slot := .empty, sales := .empty }
   | .approve p _ => { s with slot := .approved p now, counter := s.counter+1 }
   | .withdraw .. => { s with counter := s.counter+1 }
-  | .exit w _ => { s with exitTo := some w, slot := .empty, counter := s.counter+1 }
-  | .close _ => { s with exitTo := some s.creator, slot := .empty }
-  | .lock _ => { s with locked := true, slot := .empty, counter := s.counter+1 }
+  | .exit w _ => { s with exitTo := some w, slot := .empty, sales := .empty, counter := s.counter+1 }
+  | .close _ => { s with exitTo := some s.creator, slot := .empty, sales := .empty }
+  | .lock _ => { s with locked := true, slot := .empty, sales := .empty, counter := s.counter+1 }
   | _ => s
 
 def Event.counterUsed : Event → Option Nat
-  | .walletOpen _ t | .enroll _ _ t | .approve _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
+  | .walletOpen _ t | .enroll _ _ t | .approve _ t | .approveSales _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
   | _ => none
 def Event.executed : Event → Option Nat
   | .finishSwap p .. => some p.seq

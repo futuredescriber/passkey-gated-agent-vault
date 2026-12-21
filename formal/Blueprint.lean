@@ -220,6 +220,12 @@ structure Claims : Prop where
   treasury_spent_by_owner : Vault.Claim.treasury_spent_by_owner
   agent_cannot_move : Vault.Claim.agent_cannot_move
   move_reachable : Vault.Claim.move_reachable
+  -- Sale lists. Each proposition is the `Vault.Claim` definition of the same name in
+  -- Vault/Sales.lean.
+  sales_only_sell : Vault.Claim.sales_only_sell
+  loaded_sale_authorized : Vault.Claim.loaded_sale_authorized
+  sales_loaded_once : Vault.Claim.sales_loaded_once
+  sale_list_reachable : Vault.Claim.sale_list_reachable
 
 theorem certified : Claims where
   net_all := @Spec.net_all
@@ -273,5 +279,9 @@ theorem certified : Claims where
   treasury_spent_by_owner := Vault.treasury_spent_by_owner
   agent_cannot_move := Vault.agent_cannot_move
   move_reachable := Vault.move_reachable
+  sales_only_sell := Vault.sales_only_sell
+  loaded_sale_authorized := Vault.loaded_sale_authorized
+  sales_loaded_once := Vault.sales_loaded_once
+  sale_list_reachable := Vault.sale_list_reachable
 
 end Blueprint

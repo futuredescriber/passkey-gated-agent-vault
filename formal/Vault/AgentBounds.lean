@@ -12,10 +12,10 @@ proposition `Claim.foo`.
 Events are sorted by what their guard (`Allowed`) demands:
 
 * passkey-signed (`Event.passkeySigned`): `walletOpen`, `enroll`, `approve`,
-  `withdraw`, `exit`, `lock`. Their guard contains `verify`, which asks the
+  `approveSales`, `withdraw`, `exit`, `lock`. Their guard contains `verify`, which asks the
   environment's signature relation for a message under the committed
   credential and consumes one action counter.
-* agent-signed: `record`, `cancel`, `beginSwap` (the guard compares the
+* agent-signed: `record`, `recordSales`, `cancel`, `loadSale`, `beginSwap` (the guard compares the
   signer with the configured agent key).
 * funding-wallet or recovery-key signed: `close`.
 * anyone: `finishSwap`, `executeMove`, `sweep`, `sweepSol`, `stray`, `wrap`,
@@ -30,14 +30,14 @@ open Spec
 
 /-- The events whose guard demands a passkey signature (`verify`). -/
 def Event.passkeySigned : Event → Bool
-  | .walletOpen .. | .enroll .. | .approve .. | .withdraw .. | .exit .. | .lock _ => true
+  | .walletOpen .. | .enroll .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => true
   | _ => false
 
 /-- The events that need neither a passkey signature nor the funding
     wallet's or recovery key's signature: the agent's own instructions and
     the ones anyone can submit. -/
 def Event.agentOrAnyone : Event → Bool
-  | .walletOpen .. | .enroll .. | .approve .. | .withdraw .. | .exit .. | .lock _ => false
+  | .walletOpen .. | .enroll .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => false
   | .close _ => false
   | _ => true
 
@@ -46,10 +46,12 @@ def Event.begun : Event → Option Nat
   | .beginSwap _ p .. => some p.seq
   | _ => none
 
-/-- The sequence number of the proposal a passkey-signed `approve` approves. -/
-def Event.approval : Event → Option Nat
-  | .approve p _ => some p.seq
-  | _ => none
+/-- The sequence numbers one passkey signature approves: one proposal's, or
+    those of a sale list. -/
+def Event.approvals : Event → List Nat
+  | .approve p _ => [p.seq]
+  | .approveSales ps _ => ps.map (·.seq)
+  | _ => []
 
 /-- The accounts whose lamports a vault with `n` sleeves holds: the vault
     account, the intake authority, and each sleeve's authority and
@@ -136,6 +138,7 @@ theorem passkey_events_signed : Claim.passkey_events_signed := by
       case walletOpen o t => exact ⟨14, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
       case enroll i m t => exact ⟨13, t, _, g.2.2.2.2.2.2.1, rfl, g.2.2.2.2.2.2.2.1, rfl⟩
       case approve p t => exact ⟨2, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
+      case approveSales ps t => exact ⟨15, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
       case withdraw w to t => exact ⟨3, t, _, g.2.2.2.2.1, rfl, g.2.2.2.2.2.1, rfl⟩
       case exit w t => exact ⟨_, t, _, g.2.1, rfl, g.2.2.1, rfl⟩
       case lock t => exact ⟨6, t, _, g.2.2.1, rfl, g.2.2.2.1, rfl⟩
@@ -182,54 +185,79 @@ theorem agent_key_distinct : Claim.agent_key_distinct := by
 
 /-! ## Approvals cannot be stretched, and a swap is bounded by its approval -/
 
-/-- The record guard's terms for whichever proposal sits in the slot. -/
-theorem slot_terms (r : Reach env hist s) :
-    ∀ p, (s.slot = .pending p ∨ ∃ tm, s.slot = .approved p tm) →
-      (p.isMove = false → p.input ≠ p.output) ∧ p.seq = s.seq ∧
+/-- What `record_sales` leaves true of each sale of the list for as long as
+    the list stands: it sells a token of a trading sleeve into that sleeve's
+    reserve, for at least its own minimum. -/
+def SaleOnly (cfg : Config) (p : Proposal) : Prop :=
+  p.isMove = false ∧ p.sleeve < cfg.count ∧ p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧
+  p.input ≠ p.output ∧ p.output = (cfg.sleeve p.sleeve).reserve ∧ p.amount > 0 ∧ p.minOut > 0
+
+/-- The recorded terms of whatever waits in the vault, in the slot and in the
+    sale list, and that at most eight things do. -/
+theorem held_terms (r : Reach env hist s) :
+    (∀ p ∈ s.slot.held, (p.isMove = false → p.input ≠ p.output) ∧
       p.sleeve < s.cfg.count ∧ p.toSleeve < s.cfg.count ∧
       (p.isMove = true → p.toSleeve ≠ p.sleeve ∧ p.input = p.output ∧
-        isReserve env.deployment p.input) := by
+        isReserve env.deployment p.input)) ∧
+    (∀ p ∈ s.sales.held, SaleOnly s.cfg p) ∧ s.held.length ≤ 8 := by
   induction r with
-  | nil => intro p h; simp [initial] at h
+  | nil => simp [initial, State.held, Slot.held, SaleList.held]
   | @next hist s e z prev step ih =>
     cases step with | commit now g runtime funds seq =>
-      cases e <;> intro p h <;> simp only [after, controlAfter] at h ⊢
+      cases e <;> simp only [after, controlAfter, State.held]
       case record signer q =>
-        have : q = p := by simpa using h
-        subst this
         obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hs, ht, hite⟩ := g
-        refine ⟨fun hm => ?_, rfl, hs, ht, fun hm => ?_⟩
+        refine ⟨fun p h => ?_, by simp [SaleList.held], by simp [Slot.held, SaleList.held]⟩
+        cases List.mem_singleton.1 h
+        refine ⟨fun hm => ?_, hs, ht, fun hm => ?_⟩
         · simp only [hm] at hite
           exact hite.2.2.2.1
         · simp only [hm, ite_true] at hite
           exact ⟨hite.1, hite.2.2.1, hite.2.2.2⟩
+      case recordSales signer ps =>
+        obtain ⟨-, -, -, -, len, -, -, -, terms⟩ := g
+        refine ⟨by simp [Slot.held], fun p h => ?_, by simpa [Slot.held, SaleList.held] using len⟩
+        obtain ⟨pos, -, min, -, -, -, -, hs, h0, ht, hm, ne, out, -⟩ := terms p h
+        exact ⟨hm, hs, h0, ht, ne, out, pos, min⟩
       case approve q t =>
-        have : q = p := by simpa using h
-        subst this
-        exact ih q (.inl g.2.1)
+        simp only [State.held, g.2.1] at ih
+        exact ih
+      case approveSales ps t =>
+        simp only [State.held, g.2.1] at ih
+        exact ih
+      case loadSale signer q =>
+        obtain ⟨_, _, _, empty, ps, tm, hs, mem, _⟩ := g
+        simp only [State.held, hs, empty] at ih ⊢
+        obtain ⟨-, sold, len⟩ := ih
+        have rest : ((SaleList.approved ps tm).without q.seq).held = ps.filter (·.seq != q.seq) :=
+          held_without
+        obtain ⟨hm, hs, _, ht, ne, _⟩ := sold q mem
+        refine ⟨fun p h => ?_, fun p h => ?_, ?_⟩
+        · cases List.mem_singleton.1 h
+          exact ⟨fun _ => ne, hs, ht ▸ hs, fun h => by simp [hm] at h⟩
+        · rw [rest] at h
+          exact sold p (List.mem_filter.1 h).1
+        · have := filter_shorter mem
+          rw [rest]
+          simp only [Slot.held, SaleList.held, SaleList.load, List.nil_append, List.length_append,
+            List.length_singleton] at len ⊢
+          omega
+      case walletOpen => simp [Slot.held, SaleList.held]
       all_goals first
-        | exact ih p h
-        | (simp at h; done)
+        | exact ih
+        | (simp [Slot.held, SaleList.held]; done)
+        | exact ⟨by simp [Slot.held], ih.2.1,
+            Nat.le_trans (by simp [Slot.held, State.held]) ih.2.2⟩
 
-/-- The approved proposal in the slot was approved by an earlier passkey
-    signature, at a step time no later than its approve-by time and its
-    ticket's expiry. -/
-private theorem approval_window (r : Reach env hist s) :
-    ∀ p atTime, s.slot = .approved p atTime →
-      ∃ t, Event.approve p t ∈ hist ∧ env.signed s.cfg.credential
-        ⟨s.cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩ ∧
-        atTime ≤ p.approveBy ∧ atTime ≤ t.expires := by
-  induction r with
-  | nil => simp [initial]
-  | @next hist s e z prev step ih =>
-    cases step with | commit now g runtime funds seq =>
-      cases e <;> simp only [after, controlAfter] <;> intro p tm eq <;> try contradiction
-      case approve q t =>
-        cases eq
-        exact ⟨t, .head _, g.2.2.2.1, g.2.2.1, g.2.2.2.2.2.2.1⟩
-      all_goals
-        obtain ⟨t, mem, sig, by1, by2⟩ := ih _ _ eq
-        exact ⟨t, .tail _ mem, sig, by1, by2⟩
+/-- `held_terms` for the proposal in the slot. -/
+theorem slot_terms (r : Reach env hist s) (p : Proposal)
+    (h : s.slot = .pending p ∨ ∃ tm, s.slot = .approved p tm) :
+    (p.isMove = false → p.input ≠ p.output) ∧
+      p.sleeve < s.cfg.count ∧ p.toSleeve < s.cfg.count ∧
+      (p.isMove = true → p.toSleeve ≠ p.sleeve ∧ p.input = p.output ∧
+        isReserve env.deployment p.input) := by
+  refine (held_terms r).1 p ?_
+  rcases h with h | ⟨tm, h⟩ <;> simp [h, Slot.held]
 
 /-- While a swap is open the slot holds its approved proposal and the saved
     accounts are the sleeve's accounts for the proposal's two mints. -/
@@ -255,29 +283,6 @@ theorem open_swap (r : Reach env hist s) :
            · cases eq
            · cases eq)
 
-private theorem fresh_trace (r : Reach env hist s) (emit : Event → Option Nat) (bound : State → Nat)
-    (law : ∀ {past a e b}, Reach env past a → Step env a e b →
-      bound a ≤ bound b ∧ ∀ n, emit e = some n → bound a ≤ n ∧ n < bound b) :
-    (hist.filterMap emit).Nodup ∧ ∀ n ∈ hist.filterMap emit, n < bound s := by
-  induction r with
-  | nil => simp
-  | @next past a e b prev step ih =>
-    obtain ⟨mono, advance⟩ := law prev step
-    cases he : emit e with
-    | none =>
-      simp only [List.filterMap_cons, he]
-      exact ⟨ih.1, fun n hn => Nat.lt_of_lt_of_le (ih.2 n hn) mono⟩
-    | some v =>
-      obtain ⟨lo, hi⟩ := advance _ he
-      simp only [List.filterMap_cons, he, List.nodup_cons, List.mem_cons]
-      exact ⟨⟨fun mem => Nat.not_lt_of_le lo (ih.2 v mem), ih.1⟩, fun n hn => by
-        rcases hn with rfl | old
-        · exact hi
-        · exact Nat.lt_of_lt_of_le (ih.2 n old) mono⟩
-
-private def beginFrontier (s : State) : Nat :=
-  s.seq + if s.swap ≠ none ∨ s.slot = .empty then 1 else 0
-
 namespace Claim
 
 /-- **An approval is begun at most once.** In any reachable history the
@@ -285,7 +290,7 @@ namespace Claim
     different. Together with the certified `begin_authorized` (each begin's
     proposal, with all its terms including the sequence number, was approved
     by an earlier passkey signature) this means one signature starts at most
-    one swap. Unlike `executed_proposals_unique`, which counts finishes, this
+    one swap, or, over a sale list, at most one for each sale it lists. Unlike `executed_proposals_unique`, which counts finishes, this
     also covers a history that ends at a begin. -/
 def begun_proposals_unique : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State},
@@ -294,7 +299,7 @@ def begun_proposals_unique : Prop :=
 /-- **A begin is inside the approval's window.** An accepted `beginSwap` of
     proposal `p` was let through at a clock reading `now` (the one its
     `runtimeOK` check saw) for which some earlier accepted, passkey-signed
-    `approve p t` exists with `now ≤ p.approveBy + window` and
+    `approve p t`, or `approveSales ps t` of a list that holds `p`, exists with `now ≤ p.approveBy + window` and
     `now ≤ t.expires + window`, where `window` is the committed
     configuration's execution window.
 
@@ -307,9 +312,7 @@ def begin_within_window : Prop :=
     {a : SwapAccounts} {following : Option (Nat × SwapAccounts)} {to : Payee} {z : State},
     Reach env hist s → Step env s (.beginSwap signer p a following to) z →
       ∃ now t, env.runtimeOK now s (.beginSwap signer p a following to) ∧
-        Event.approve p t ∈ hist ∧
-        env.signed s.cfg.credential
-          ⟨s.cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩ ∧
+        (ApprovedAlone env s.cfg p t hist ∨ ApprovedInList env s.cfg p t hist) ∧
         now ≤ p.approveBy + s.cfg.window ∧ now ≤ t.expires + s.cfg.window
 
 /-- **A swap is bounded by its approval.** Take a reachable state `s₀`, an
@@ -348,40 +351,65 @@ def swap_round_trip : Prop :=
 
 end Claim
 
+/-- What `beginSwap` has not started yet: the slot's proposal unless its swap
+    is open, and the list's sales. -/
+private def unstarted (s : State) : List Nat :=
+  ((if s.swap = none then s.slot.held else []) ++ s.sales.held).map (·.seq)
+
 theorem begun_proposals_unique : Claim.begun_proposals_unique := by
   intro env hist s r
-  apply (fresh_trace r Event.begun beginFrontier ?_).1
-  intro past a e b prev step
-  have terms := slot_terms prev
+  refine (used_once r Event.begun unstarted rfl ?_).1
+  intro a e b step once
   cases step with | commit now g runtime funds seq =>
-    cases e <;> simp only [Event.begun, beginFrontier, after, controlAfter]
-    case beginSwap signer p acc following to =>
-      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
-      have none : a.swap = none := by
-        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
-        · exact sn
-        · cases eq
-        · cases eq
-      have cur := (terms p (.inr ⟨tm, hs⟩)).2
-      simp [none, hs, cur]
-    case walletOpen o t => simp [g.1.2.2.1]; split <;> omega
-    case record signer p => simp [g.2.2.2.1]; split <;> split <;> omega
+    cases e
+    case walletOpen o t => simp [Event.begun, unstarted, after, controlAfter, g.1.2.2.1, Slot.held, SaleList.held]
+    case deposit => exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
     case finishSwap p acc route n =>
       obtain ⟨saved, hsw, _⟩ := g.2.2.2.2.2
-      simp [hsw]
-    case approve p t => simp [g.2.1]
+      simp only [unstarted, hsw, reduceCtorEq, ite_false, List.nil_append] at once
+      refine ⟨?_, Nat.le_refl _, .inl ?_⟩ <;>
+        simp [Event.begun, unstarted, after, controlAfter, hsw, Slot.held, once]
     all_goals
-      refine ⟨?_, fun n h => by cases h⟩
-      first
-        | exact Nat.le_refl _
-        | (split <;> simp)
+      have none := no_open_swap seq (by simp) (by simp)
+      simp only [unstarted, none, ite_true] at once ⊢
+      simp only [Event.begun, after, controlAfter, none, ite_true, Option.toList]
+    case beginSwap signer p acc following to =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      rw [hs] at once ⊢
+      exact ⟨by simpa [Slot.held] using once, Nat.le_refl _, .inl (by simp [Slot.held])⟩
+    case record signer p => simp [g.2.2.2.1, Slot.held, SaleList.held]
+    case recordSales signer ps =>
+      have seqs := g.2.2.2.2.2.2.1
+      simp only [Slot.held, SaleList.held, List.nil_append, seqs]
+      refine ⟨List.nodup_range' .., by omega, .inr ⟨trivial, fun n h => ?_⟩⟩
+      have := List.mem_range'_1.1 h
+      omega
+    case approve p t =>
+      rw [g.2.1] at once ⊢
+      exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
+    case approveSales ps t =>
+      rw [g.2.1] at once ⊢
+      exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
+    case loadSale signer p =>
+      obtain ⟨_, _, _, empty, ps, tm, hs, mem, _⟩ := g
+      rw [hs, empty] at once ⊢
+      obtain ⟨nodup, sub⟩ := load_seqs (tm := tm) (by simpa [Slot.held, SaleList.held] using once) mem
+      exact ⟨by simpa [Slot.held, SaleList.load] using nodup, Nat.le_refl _,
+        .inl (by simpa [Slot.held, SaleList.held, SaleList.load] using sub)⟩
+    case executeMove p =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      rw [hs] at once ⊢
+      exact ⟨(List.nodup_cons.1 once).2, Nat.le_refl _, .inl fun n h => List.mem_cons_of_mem _ h⟩
+    all_goals first
+      | exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
+      | exact ⟨by simp [Slot.held, SaleList.held], Nat.le_refl _, .inl (by simp [Slot.held, SaleList.held])⟩
 
 theorem begin_within_window : Claim.begin_within_window := by
   intro env hist s signer p a following to z r step
   cases step with | commit now g runtime funds seq =>
     obtain ⟨_, _, _, ⟨tm, hs, _, live⟩, _⟩ := g
-    obtain ⟨t, mem, sig, by1, by2⟩ := approval_window r p tm hs
-    exact ⟨now, t, runtime, mem, sig, by omega, by omega⟩
+    obtain ⟨t, sig, by1, by2⟩ := approval_window r p tm (.inl hs)
+    exact ⟨now, t, runtime, sig, by omega, by omega⟩
 
 private theorem open_segment (run : Run (Step env) s₁ mid s₂) (sv : SwapSnapshot)
     (h : s₁.swap = some sv) (nofin : ∀ e ∈ mid, ∀ q b r k, e ≠ .finishSwap q b r k) :
@@ -612,11 +640,6 @@ private theorem swap_output (r : Reach env hist s)
   cases hq
   rw [← hacc]; exact hout
 
-theorem approved_by (r : Reach env hist s) (hs : s.slot = .approved p tm) :
-    ApprovedBy env s.cfg p hist := by
-  obtain ⟨t, mem, sig, _, _⟩ := approval_window r p tm hs
-  exact ⟨t, mem, sig⟩
-
 /-- What a token transfer withholds never exceeds the units it moves. -/
 private theorem withheld_le (d : Deployment) (e : Event) (m : Address) (mv : Move)
     (h : tokenTransfer d e = some (m, mv)) : withheld d e ≤ mv.amount := by
@@ -727,7 +750,7 @@ theorem treasury_debit_classified : Claim.treasury_debit_classified := by
       case executeMove p =>
         cases ht
         obtain ⟨_, _, mvk, ⟨tm, hs, _⟩, sl, tsl, _⟩ := g
-        exact .inr (.inr (.inl ⟨p, rfl, mvk, rfl, src, sl, tsl, approved_by r hs, amt⟩))
+        exact .inr (.inr (.inl ⟨p, rfl, mvk, rfl, src, sl, tsl, approved_by r (.inl hs), amt⟩))
       case finishSwap p a route n =>
         cases ht
         dsimp only at src
@@ -816,7 +839,7 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
       · simp only [holding, native, ite_true] at apart
         by_cases hk : env.deployment.wrappedAt p.sleeve = k
         · have ht : env.deployment.wrappedAt p.toSleeve ≠ k := fun h => apart (hk.trans h.symm)
-          refine .inr (.inr (.inl ⟨p, rfl, mvk, approved_by r hs, native, hk.symm, tsl, ?_⟩))
+          refine .inr (.inr (.inl ⟨p, rfl, mvk, approved_by r (.inl hs), native, hk.symm, tsl, ?_⟩))
           simp [native, applyMoves, net, hk, ht] <;> omega
         · exfalso
           simp [native, applyMoves, net, hk] at dec
@@ -826,7 +849,7 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
       have hout := swap_output r g
       have outside := g.2.2.2.2.1
       obtain ⟨tm, hs⟩ := g.2.2.1
-      have sl := ((slot_terms r p) (.inr ⟨tm, hs⟩)).2.2.1
+      have sl := ((slot_terms r p) (.inr ⟨tm, hs⟩)).2.1
       have native : p.output = env.deployment.nativeMint := by
         apply Classical.byContradiction
         intro hn
@@ -836,7 +859,7 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
         intro hk
         simp [after, moves, native, applyMoves, net, Ne.symm hk] at dec
         split at dec <;> omega
-      refine .inr (.inr (.inr (.inr (.inl ⟨p, a, route, n, rfl, approved_by r hs, sl, ?_, ?_⟩))))
+      refine .inr (.inr (.inr (.inr (.inl ⟨p, a, route, n, rfl, approved_by r (.inl hs), sl, ?_, ?_⟩))))
       · intro j hj
         apply outside j
         rw [← hk, hj]; simp [holding, native]
@@ -888,6 +911,15 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
 
 /-! ## A run segment with no passkey, funding-wallet or recovery signature -/
 
+def Slot.standing : Slot → List Proposal
+  | .approved p _ => [p] | .empty | .pending _ => []
+def SaleList.standing : SaleList → List Proposal
+  | .approved ps _ => ps | .empty | .pending _ => []
+
+/-- What stands approved: the slot's proposal, and the sales of the list not
+    loaded yet. -/
+def State.approved (s : State) : List Proposal := s.slot.standing ++ s.sales.standing
+
 namespace Claim
 
 /-- **The most a run without the owner can do.** Take a reachable state
@@ -900,12 +932,15 @@ namespace Claim
       listed mints, action counter, exit target and the opened, confirmed
       and locked flags at the end are those of `s₀`;
     * every `beginSwap`, `finishSwap` and `executeMove` in the segment is of
-      the one proposal that was already approved in `s₀`'s slot, which an
+      a proposal that already stood approved in `s₀` (`State.approved`): the
+      one in its slot, or a sale of its approved list not loaded yet. An
       earlier passkey signature in the history before the segment approved
-      with exactly these terms. If no approved proposal is waiting in `s₀`,
+      it with exactly these terms. If nothing stands approved in `s₀`,
       the segment contains no begin, no finish and no move;
-    * the segment contains at most one begin and at most one finish or
-      move (`Event.executed` counts both);
+    * the segment contains at most as many begins, and at most as many
+      finishes and moves (`Event.executed` counts both), as proposals stood
+      approved in `s₀`: one for a proposal approved alone, and never more
+      than eight;
     * if no exit was started before the segment, the only events in it that
       pay anyone are `stray` sweeps.
 
@@ -922,13 +957,14 @@ def agent_only_segment : Prop :=
         z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
         z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
       (∀ signer p a following to, Event.beginSwap signer p a following to ∈ seg →
-        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+        p ∈ s₀.approved ∧ ApprovedBy env s₀.cfg p hist) ∧
       (∀ p a route n, Event.finishSwap p a route n ∈ seg →
-        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+        p ∈ s₀.approved ∧ ApprovedBy env s₀.cfg p hist) ∧
       (∀ p, Event.executeMove p ∈ seg →
-        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
-      (seg.filterMap Event.begun).length ≤ 1 ∧
-      (seg.filterMap Event.executed).length ≤ 1 ∧
+        p ∈ s₀.approved ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (seg.filterMap Event.begun).length ≤ s₀.approved.length ∧
+      (seg.filterMap Event.executed).length ≤ s₀.approved.length ∧
+      s₀.approved.length ≤ 8 ∧
       (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries env.deployment e ≠ [] →
         ∃ kind w, e = .stray kind w)
 
@@ -940,243 +976,166 @@ private def Event.swapProposal : Event → Option Proposal
   | .executeMove p => some p
   | _ => none
 
+/-- What stands approved and is not begun: all of it, less the slot's proposal
+    while its swap is open. -/
+private def startable (s : State) : List Proposal :=
+  if s.swap = none then s.approved else s.sales.standing
+
+/-- Each step begins and executes only what stands approved, uses it up, and
+    adds to it only what a passkey signature approves. -/
+private theorem approved_step (step : Step env s e z) :
+    (e.begun.toList.length + (startable z).length ≤ (startable s).length + e.approvals.length) ∧
+    (e.executed.toList.length + z.approved.length ≤ s.approved.length + e.approvals.length) ∧
+    (e.approvals = [] → ∀ p ∈ z.approved, p ∈ s.approved) ∧
+    ∀ p, e.swapProposal = some p → p ∈ s.approved := by
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case finishSwap p a route n =>
+      obtain ⟨_, _, ⟨tm, hs⟩, _, _, saved, hsw, _⟩ := g
+      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
+        State.approved, Slot.standing, after, controlAfter, hs, hsw, Nat.add_comm]
+      exact fun _ => .inr
+    case deposit =>
+      exact ⟨Nat.le_of_eq (Nat.zero_add _), Nat.le_of_eq (Nat.zero_add _), fun _ _ h => h, fun _ h => by cases h⟩
+    all_goals have none := no_open_swap seq (by simp) (by simp)
+    case beginSwap signer p a following to =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
+        State.approved, Slot.standing, after, controlAfter, hs, none, Nat.add_comm]
+    case executeMove p =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
+        State.approved, Slot.standing, after, controlAfter, hs, none, Nat.add_comm]
+      exact fun _ => .inr
+    case approve p t =>
+      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
+        State.approved, Slot.standing, after, controlAfter, g.2.1, none, Nat.add_comm]
+    case approveSales ps t =>
+      simp +contextual [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
+        State.approved, SaleList.standing, after, controlAfter, g.2.1, none]
+    case loadSale signer p =>
+      obtain ⟨_, _, _, empty, ps, tm, hs, mem, _⟩ := g
+      have less := filter_shorter mem
+      have rest : ((SaleList.approved ps tm).without p.seq).standing = ps.filter (·.seq != p.seq) := by
+        simp only [SaleList.without]; split <;> simp_all [SaleList.standing]
+      simp only [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
+        State.approved, after, controlAfter, empty, hs, SaleList.load, none, rest, ite_true]
+      simp only [Slot.standing, SaleList.standing, List.singleton_append, List.nil_append,
+        List.length_cons, List.length_nil, Option.toList]
+      refine ⟨by omega, by omega, fun _ q h => ?_, by simp⟩
+      rcases List.mem_cons.1 h with rfl | h
+      · exact mem
+      · exact (List.mem_filter.1 h).1
+    all_goals simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
+      State.approved, Slot.standing, SaleList.standing, after, controlAfter, none]
+
+/-- Every event of a segment without the owner, seen from its first state. -/
 private def segInv (d : Deployment) (s₀ : State) (seg : List Event) (z : State) : Prop :=
   (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
     z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
     z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
-  (∀ e ∈ seg, ∀ p, e.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm) ∧
+  (∀ e ∈ seg, ∀ p, e.swapProposal = some p → p ∈ s₀.approved) ∧
   (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries d e ≠ [] → ∃ kind w, e = .stray kind w) ∧
-  ((z.slot = s₀.slot ∧ (seg.filterMap Event.executed).length = 0 ∧
-      ((seg.filterMap Event.begun).length = 0 ∨
-        ((seg.filterMap Event.begun).length = 1 ∧ z.swap ≠ none))) ∨
-   ((∀ p tm, z.slot ≠ .approved p tm) ∧ (seg.filterMap Event.begun).length ≤ 1 ∧
-      (seg.filterMap Event.executed).length ≤ 1))
+  (∀ p ∈ z.approved, p ∈ s₀.approved) ∧
+  (seg.filterMap Event.begun).length + (startable z).length ≤ (startable s₀).length ∧
+  (seg.filterMap Event.executed).length + z.approved.length ≤ s₀.approved.length
+
+private theorem emitted (f : Event → Option Nat) (e : Event) (seg : List Event) :
+    ((e :: seg).filterMap f).length = (f e).toList.length + (seg.filterMap f).length := by
+  cases h : f e <;> simp [h]; omega
 
 private theorem seg_step (step : Step env s e z) (ok : e.agentOrAnyone = true)
     (inv : segInv env.deployment s₀ seg s) : segInv env.deployment s₀ (e :: seg) z := by
-  obtain ⟨fixed, swaps, pays, count⟩ := inv
-  have weak : (seg.filterMap Event.begun).length ≤ 1 ∧
-      (seg.filterMap Event.executed).length ≤ 1 := by
-    rcases count with ⟨_, fin, beg⟩ | ⟨_, beg, fin⟩
-    · exact ⟨by rcases beg with b | ⟨b, _⟩ <;> omega, by omega⟩
-    · exact ⟨beg, fin⟩
-  have swapsCons : (∀ p, e.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm) →
-      ∀ e' ∈ e :: seg, ∀ p, e'.swapProposal = some p → ∃ tm, s₀.slot = .approved p tm := by
-    intro new e' mem p h
-    rcases List.mem_cons.mp mem with rfl | old
-    · exact new p h
-    · exact swaps e' old p h
-  have paysCons : (s₀.exitTo = none → beneficiaries env.deployment e ≠ [] →
-        ∃ kind w, e = .stray kind w) →
-      s₀.exitTo = none → ∀ e' ∈ e :: seg, beneficiaries env.deployment e' ≠ [] →
-        ∃ kind w, e' = .stray kind w := by
-    intro new h0 e' mem paid
-    rcases List.mem_cons.mp mem with rfl | old
-    · exact new h0 paid
-    · exact pays h0 e' old paid
+  obtain ⟨fixed, swaps, pays, sub, begun, executed⟩ := inv
+  obtain ⟨b, x, stays, here⟩ := approved_step step
+  have unsigned : e.approvals = [] := by cases e <;> first | rfl | cases ok
+  simp only [unsigned, List.length_nil, Nat.add_zero] at b x
+  have flags : z.cfg = s.cfg ∧ z.creator = s.creator ∧ z.destinations = s.destinations ∧
+      z.listed = s.listed ∧ z.counter = s.counter ∧ z.opened = s.opened ∧
+      z.confirmed = s.confirmed ∧ z.locked = s.locked ∧ z.exitTo = s.exitTo := by
+    cases step
+    cases e <;> first | (cases ok; done) | exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have exitFixed : s.exitTo = s₀.exitTo := fixed.2.2.2.2.2.2.2.2
-  cases step with | commit now g runtime funds seq =>
-    have quiet : e.begun = none → e.executed = none →
-        (after env.deployment now s e).slot = s.slot →
-        (after env.deployment now s e).swap = s.swap →
-        ((after env.deployment now s e).slot = s₀.slot ∧
-          ((e :: seg).filterMap Event.executed).length = 0 ∧
-          (((e :: seg).filterMap Event.begun).length = 0 ∨
-            (((e :: seg).filterMap Event.begun).length = 1 ∧
-              (after env.deployment now s e).swap ≠ none))) ∨
-        ((∀ p tm, (after env.deployment now s e).slot ≠ .approved p tm) ∧
-          ((e :: seg).filterMap Event.begun).length ≤ 1 ∧
-          ((e :: seg).filterMap Event.executed).length ≤ 1) := by
-      intro hb he hsl hsw
-      simp only [List.filterMap_cons, hb, he, hsl, hsw]
-      exact count
-    cases e <;> first | (cases ok; done) | skip
-    case record signer p =>
-      exact ⟨fixed, swapsCons (fun q h => by cases h),
-        paysCons (fun _ h => by simp [beneficiaries] at h),
-        .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
-          weak.1, weak.2⟩⟩
-    case cancel signer =>
-      exact ⟨fixed, swapsCons (fun q h => by cases h),
-        paysCons (fun _ h => by simp [beneficiaries] at h),
-        .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
-          weak.1, weak.2⟩⟩
-    case beginSwap signer p a following to =>
-      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
-      have closed : s.swap = none := by
-        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
-        · exact sn
-        · cases eq
-        · cases eq
-      rcases count with ⟨sl, fin, beg⟩ | ⟨no, _, _⟩
-      · rcases beg with b0 | ⟨_, sw⟩
-        · refine ⟨fixed, swapsCons (fun q h => ?_),
-            paysCons (fun _ h => by simp [beneficiaries] at h),
-            .inl ⟨sl, fin,
-              .inr ⟨by
-                show (_ :: seg.filterMap Event.begun).length = 1
-                rw [List.length_cons, b0], by simp [after, controlAfter]⟩⟩⟩
-          simp only [Event.swapProposal, Option.some.injEq] at h
-          subst h
-          exact ⟨tm, by rw [← sl]; exact hs⟩
-        · exact absurd closed sw
-      · exact absurd hs (no p tm)
-    case finishSwap p a route n =>
-      obtain ⟨tm, hs⟩ := g.2.2.1
-      rcases count with ⟨sl, fin, beg⟩ | ⟨no, _, _⟩
-      · refine ⟨fixed, swapsCons (fun q h => ?_),
-          paysCons (fun _ h => by simp [beneficiaries] at h),
-          .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
-            weak.1, by
-            show (_ :: seg.filterMap Event.executed).length ≤ 1
-            rw [List.length_cons, fin]; exact Nat.le_refl _⟩⟩
-        simp only [Event.swapProposal, Option.some.injEq] at h
-        subst h
-        exact ⟨tm, by rw [← sl]; exact hs⟩
-      · exact absurd hs (no p tm)
-    case sweep w =>
-      refine ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun h0 _ => ?_),
-        quiet rfl rfl rfl rfl⟩
-      have target : s.exitTo = some w.wallet := g.1
-      rw [exitFixed, h0] at target
-      cases target
-    case sweepSol w a b i =>
-      refine ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun h0 _ => ?_),
-        quiet rfl rfl rfl rfl⟩
-      have target : s.exitTo = some w := g.1
-      rw [exitFixed, h0] at target
-      cases target
-    case stray kind w =>
-      exact ⟨fixed, swapsCons (fun q h => by cases h), paysCons (fun _ _ => ⟨kind, w, rfl⟩),
-        quiet rfl rfl rfl rfl⟩
-    case executeMove p =>
-      obtain ⟨tm, hs, _⟩ := g.2.2.2.1
-      rcases count with ⟨sl, fin, beg⟩ | ⟨no, _, _⟩
-      · refine ⟨fixed, swapsCons (fun q h => ?_),
-          paysCons (fun _ h => by simp [beneficiaries] at h),
-          .inr ⟨fun q tm h => by simp [after, controlAfter] at h,
-            weak.1, by
-            show (_ :: seg.filterMap Event.executed).length ≤ 1
-            rw [List.length_cons, fin]; exact Nat.le_refl _⟩⟩
-        simp only [Event.swapProposal, Option.some.injEq] at h
-        subst h
-        exact ⟨tm, by rw [← sl]; exact hs⟩
-      · exact absurd hs (no p tm)
-    case invalid tag => exact g.elim
-    all_goals
-      exact ⟨fixed, swapsCons (fun q h => by cases h),
-        paysCons (fun _ h => by simp [beneficiaries] at h), quiet rfl rfl rfl rfl⟩
+  refine ⟨by simpa only [flags] using fixed, ?_, ?_, fun p h => sub p (stays unsigned p h), ?_, ?_⟩
+  · intro e' mem p h
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact sub p (here p h)
+    · exact swaps e' old p h
+  · intro h0 e' mem paid
+    rcases List.mem_cons.mp mem with rfl | old
+    · rw [h0] at exitFixed
+      cases step with | commit now g =>
+        cases e' <;> first | (cases ok; done) | exact ⟨_, _, rfl⟩ | (simp [beneficiaries] at paid; done) | skip
+        case sweep w => rw [g.1] at exitFixed; cases exitFixed
+        case sweepSol w a b i => rw [g.1] at exitFixed; cases exitFixed
+    · exact pays h0 e' old paid
+  · rw [emitted]; omega
+  · rw [emitted]; omega
 
 theorem agent_only_segment : Claim.agent_only_segment := by
   intro env hist seg s₀ z r run ok
   have inv : segInv env.deployment s₀ seg z := by
     induction run with
-    | nil =>
-      exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by simp, by simp,
-        .inl ⟨rfl, rfl, .inl rfl⟩⟩
+    | nil => exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by simp, by simp, by simp, by simp, by simp⟩
     | next prev step ih =>
       exact seg_step step (ok _ (.head _)) (ih (fun e mem => ok e (.tail _ mem)))
-  obtain ⟨fixed, swaps, pays, count⟩ := inv
-  have approved : ∀ p, (∃ tm, s₀.slot = .approved p tm) →
-      (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist := by
-    intro p ⟨tm, hs⟩
-    obtain ⟨t, mem, sig, _, _⟩ := approval_window r p tm hs
-    exact ⟨⟨tm, hs⟩, t, mem, sig⟩
-  refine ⟨fixed, ?_, ?_, ?_, ?_, ?_, pays⟩
-  · intro signer p a following to mem
-    exact approved p (swaps _ mem p rfl)
-  · intro p a route n mem
-    exact approved p (swaps _ mem p rfl)
-  · intro p mem
-    exact approved p (swaps _ mem p rfl)
-  · rcases count with ⟨_, _, beg⟩ | ⟨_, beg, _⟩
-    · rcases beg with b | ⟨b, _⟩ <;> omega
-    · exact beg
-  · rcases count with ⟨_, fin, _⟩ | ⟨_, _, fin⟩
-    · omega
-    · exact fin
+  obtain ⟨fixed, swaps, pays, _, begun, executed⟩ := inv
+  have signed : ∀ p ∈ s₀.approved, p ∈ s₀.approved ∧ ApprovedBy env s₀.cfg p hist := by
+    intro p h
+    refine ⟨h, ?_⟩
+    rcases List.mem_append.1 h with h | h
+    · cases hs : s₀.slot with
+      | approved q tm => rw [hs] at h; cases List.mem_singleton.1 h; exact approved_by r (.inl hs)
+      | _ => simp [hs, Slot.standing] at h
+    · cases hs : s₀.sales with
+      | approved ps tm => rw [hs] at h; exact approved_by r (.inr ⟨ps, hs, h⟩)
+      | _ => simp [hs, SaleList.standing] at h
+  have fewer : (startable s₀).length ≤ s₀.approved.length := by
+    simp only [startable]; split
+    · exact Nat.le_refl _
+    · simp [State.approved]
+  have eight : s₀.approved.length ≤ 8 := by
+    refine Nat.le_trans ?_ (held_terms r).2.2
+    simp only [State.approved, State.held, List.length_append]
+    exact Nat.add_le_add (by cases s₀.slot <;> simp [Slot.held, Slot.standing])
+      (by cases s₀.sales <;> simp [SaleList.held, SaleList.standing])
+  exact ⟨fixed, fun _ p _ _ _ mem => signed p (swaps _ mem p rfl),
+    fun p _ _ _ mem => signed p (swaps _ mem p rfl), fun p mem => signed p (swaps _ mem p rfl),
+    by omega, by omega, eight, pays⟩
 
 
 /-! ## Counting begins against approvals -/
 
 namespace Claim
 
-/-- **No more swaps than signatures.** In any reachable history the number
-    of accepted `beginSwap` events is at most the number of accepted
-    `approve` events, each of which carried a passkey signature
-    (`passkey_events_signed`). With `begun_proposals_unique` and
+/-- **No more swaps than approved proposals.** In any reachable history the
+    number of accepted `beginSwap` events is at most the number of proposals
+    the passkey approved: one for each accepted `approve`, and the length of
+    the list for each accepted `approveSales` (at most eight, by
+    `sales_only_sell`), each of which carried a passkey signature over all of
+    them (`passkey_events_signed`). With `begun_proposals_unique` and
     `treasury_debit_classified` this bounds the total the agent can ever
-    take out through swaps: at most one debit per signed approval, each of
-    exactly the amount that approval names.
+    take out through swaps: at most one debit per approved proposal, each of
+    exactly the amount that proposal names.
 
     Not claimed: that every approval is used, or anything about what the
     route returns (see `swap_round_trip`). -/
 def begins_bounded_by_approvals : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s →
-    (hist.filterMap Event.begun).length ≤ (hist.filterMap Event.approval).length
+    (hist.filterMap Event.begun).length ≤ (hist.flatMap Event.approvals).length
 
 end Claim
 
-/-- One when an approved proposal is waiting to be begun. -/
-private def waiting (s : State) : Nat :=
-  match s.slot, s.swap with
-  | .approved _ _, none => 1
-  | _, _ => 0
-
-private theorem waiting_le (s : State) : waiting s ≤ 1 := by
-  unfold waiting; split <;> omega
-
-private theorem waiting_step (step : Step env s e z) :
-    (∀ n, e.begun = some n → waiting s = 1 ∧ waiting z = 0) ∧
-    (∀ n, e.approval = some n → e.begun = none ∧ waiting s = 0) ∧
-    (e.begun = none → e.approval = none → waiting z ≤ waiting s) := by
-  cases step with | commit now g runtime funds seq =>
-    cases e
-    case beginSwap signer p a following to =>
-      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
-      have closed : s.swap = none := by
-        rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
-        · exact sn
-        · cases eq
-        · cases eq
-      refine ⟨fun _ _ => ⟨(by simp [waiting, hs, closed]), (by simp [waiting, after, controlAfter])⟩,
-        fun _ h => (by cases h), fun h => by cases h⟩
-    case approve p t =>
-      exact ⟨fun _ h => (by cases h), fun _ _ => ⟨rfl, (by simp [waiting, g.2.1])⟩,
-        fun _ h => by cases h⟩
-    all_goals
-      refine ⟨fun _ h => (by cases h), fun _ h => (by cases h), fun _ _ => ?_⟩
-      first
-        | exact Nat.le_refl _
-        | simp [waiting, after, controlAfter]
-
 theorem begins_bounded_by_approvals : Claim.begins_bounded_by_approvals := by
   intro env hist s r
-  suffices h : (hist.filterMap Event.begun).length + waiting s ≤
-      (hist.filterMap Event.approval).length by omega
+  suffices h : (hist.filterMap Event.begun).length + (startable s).length ≤
+      (hist.flatMap Event.approvals).length by omega
   induction r with
-  | nil => simp [waiting, initial]
+  | nil => simp [startable, State.approved, Slot.standing, SaleList.standing, initial]
   | @next past a e b prev step ih =>
-    obtain ⟨begun, approved, quiet⟩ := waiting_step step
-    have bound := waiting_le b
-    cases hb : e.begun with
-    | some n =>
-      obtain ⟨one, zero⟩ := begun n hb
-      cases ha : e.approval with
-      | some k => rw [(approved k ha).1] at hb; cases hb
-      | none =>
-        simp only [List.filterMap_cons, hb, ha, List.length_cons]
-        omega
-    | none =>
-      cases ha : e.approval with
-      | some k =>
-        have zero := (approved k ha).2
-        simp only [List.filterMap_cons, hb, ha, List.length_cons]
-        omega
-      | none =>
-        have le := quiet hb ha
-        simp only [List.filterMap_cons, hb, ha]
-        omega
+    have := (approved_step step).1
+    rw [emitted, List.flatMap_cons, List.length_append]
+    omega
 
 
 /-! ## A second limit of the model: a swap's output paid from the sleeve's own SOL -/

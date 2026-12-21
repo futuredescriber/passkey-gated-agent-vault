@@ -35,7 +35,7 @@ namespace Claim
 def move_authorized : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State} {p : Proposal} {z : State},
     Reach env hist s → Step env s (.executeMove p) z →
-      ApprovedBy env s.cfg p hist ∧ p.isMove = true ∧ s.locked = false ∧
+      (∃ t, ApprovedAlone env s.cfg p t hist) ∧ p.isMove = true ∧ s.locked = false ∧
       s.exitTo = none ∧ s.swap = none ∧ z.slot = .empty
 
 /-- **Each move is carried out at most once.** In any reachable history the
@@ -178,6 +178,27 @@ def agent_cannot_move : Prop :=
 
 end Claim
 
+/-- Every event of a history was accepted from a state reached earlier. -/
+theorem accepted (r : Reach env hist s) :
+    ∀ e ∈ hist, ∃ past a b, Reach env past a ∧ Step env a e b := by
+  induction r with
+  | nil => simp
+  | next prev step ih =>
+    intro e mem
+    rcases List.mem_cons.mp mem with rfl | old
+    · exact ⟨_, _, _, prev, step⟩
+    · exact ih e old
+
+/-- A sale list never holds a move, so a move was approved alone. -/
+private theorem move_approved_alone (r : Reach env hist s) (h : ApprovedBy env s.cfg p hist)
+    (mv : p.isMove = true) : ∃ t, ApprovedAlone env s.cfg p t hist := by
+  obtain ⟨t, alone | ⟨ps, inl, mem, _⟩⟩ := h
+  · exact ⟨t, alone⟩
+  · obtain ⟨_, a, _, prev, step⟩ := accepted r _ mem
+    cases step with | commit _ g _ _ _ =>
+      have sale := (held_terms prev).2.1 p (by rw [g.2.1]; exact inl)
+      rw [sale.1] at mv; cases mv
+
 theorem move_authorized : Claim.move_authorized := by
   intro env hist s p z r step
   cases step with | commit now g runtime funds seq =>
@@ -187,7 +208,7 @@ theorem move_authorized : Claim.move_authorized := by
       · exact sn
       · cases eq
       · cases eq
-    exact ⟨approved_by r hs, mv, by simpa using lock, ex, closed, rfl⟩
+    exact ⟨move_approved_alone r (approved_by r (.inl hs)) mv, mv, by simpa using lock, ex, closed, rfl⟩
 
 private theorem moved_sublist (hist : List Event) :
     (hist.filterMap Event.moved).Sublist (hist.filterMap Event.executed) := by
@@ -207,7 +228,7 @@ theorem move_effect : Claim.move_effect := by
   intro env hist s p z r step
   cases step with | commit now g runtime funds seq =>
     obtain ⟨_, _, mvk, ⟨tm, hs, _⟩, sl, tsl, ne⟩ := g
-    obtain ⟨-, -, -, -, terms⟩ := slot_terms r p (.inr ⟨tm, hs⟩)
+    obtain ⟨-, -, -, terms⟩ := slot_terms r p (.inr ⟨tm, hs⟩)
     obtain ⟨-, -, reserve⟩ := terms mvk
     have apart : holding env.deployment p.sleeve p.input ≠ holding env.deployment p.toSleeve p.input :=
       funds.2.1.2
@@ -281,6 +302,12 @@ private theorem treasury_quiet (r : Reach env hist s) :
         have : q = p := by simpa [after, controlAfter] using h
         subst this
         exact swaps q (.inl g.2.1) hm
+      case loadSale signer q =>
+        obtain ⟨_, _, _, _, ps, tm, hs, mem, _⟩ := g
+        refine ⟨fixed, none, fun p h _ => ?_⟩
+        have : q = p := by simpa [after, controlAfter, hs, SaleList.load] using h
+        subst this
+        exact ((held_terms prev).2.1 q (by rw [hs]; exact mem)).2.2.1
       all_goals first
         | exact ⟨fixed, none, swaps⟩
         | exact ⟨fixed, none, by simp [after, controlAfter]⟩
@@ -298,17 +325,6 @@ private theorem finish_outside_treasury (r : Reach env hist s)
     obtain ⟨q, _, hq, _, _, hmv⟩ := open_swap r saved hsaved
     rw [hs] at hq; cases hq
     exact (treasury_quiet r).2.2 p (.inr ⟨tm, hs⟩) hmv
-
-/-- Every event of a history was accepted from a state reached earlier. -/
-private theorem accepted (r : Reach env hist s) :
-    ∀ e ∈ hist, ∃ past a b, Reach env past a ∧ Step env a e b := by
-  induction r with
-  | nil => simp
-  | next prev step ih =>
-    intro e mem
-    rcases List.mem_cons.mp mem with rfl | old
-    · exact ⟨_, _, _, prev, step⟩
-    · exact ih e old
 
 theorem treasury_never_trades : Claim.treasury_never_trades := by
   intro env hist s r
@@ -355,9 +371,9 @@ theorem tokens_leave_only_approved : Claim.tokens_leave_only_approved := by
 
 theorem agent_cannot_move : Claim.agent_cannot_move := by
   intro env hist s r
-  suffices h : (∀ p tm, s.slot ≠ .approved p tm) ∧ ∀ p, Event.executeMove p ∉ hist from h.2
+  suffices h : (∀ p tm, ¬ Standing s p tm) ∧ ∀ p, Event.executeMove p ∉ hist from h.2
   induction r with
-  | nil => simp [initial]
+  | nil => simp [initial, Standing]
   | @next hist s e z prev step ih =>
     obtain ⟨noApp, noMove⟩ := ih
     have hp := passkey_events_need_signature step
@@ -365,13 +381,17 @@ theorem agent_cannot_move : Claim.agent_cannot_move := by
       cases e <;> simp only [Event.passkeySigned] at hp <;> try contradiction
       case executeMove p =>
         obtain ⟨tm, hs, _⟩ := g.2.2.2.1
-        exact absurd hs (noApp p tm)
+        exact absurd (.inl hs) (noApp p tm)
+      case loadSale signer p =>
+        obtain ⟨_, _, _, _, ps, tm, hs, mem, _⟩ := g
+        exact absurd (.inr ⟨ps, hs, mem⟩) (noApp p tm)
       all_goals
         refine ⟨fun q tm h => ?_, fun q mem => ?_⟩
-        · simp only [after, controlAfter] at h
+        · simp only [Standing, after, controlAfter] at h
           first
             | exact noApp q tm h
-            | cases h
+            | exact noApp q tm (.inr (h.resolve_left (by simp)))
+            | (simp at h; done)
         · rcases List.mem_cons.mp mem with h | old
           · cases h
           · exact noMove q old
