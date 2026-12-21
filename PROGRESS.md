@@ -186,6 +186,305 @@ Suite choices for the owner: moves only with a version 2 file; one move
 waiting at a time; a lapsed move is not put to the owner again by itself;
 the treasury's own balance is not read in the status view.
 
+## Claim statements changed since `main`
+
+Every other claim in `formal/Blueprint.lean` (49, was 43) and
+`formal-extracted/Proofs/Blueprint.lean` (26, was 23) has the same text as
+on `main`, though the model definitions they use (`Step`, `Config`,
+`Deployment`, `holding`) now cover several sleeves. New claims: the six move
+claims in `formal/Vault/Moves.lean` and `program_move_authorized`,
+`program_move_effect`, `program_moves_once` in `formal-extracted`.
+
+One change adds a case rather than only generalising: `treasury_debit_classified`
+now also allows a `finishSwap` whose route source is that sleeve account (the
+model checks the route's source only by address; on `main` this case could not
+arise for the one treasury account the claim named).
+
+### `enrollment_no_spend` (`formal/Blueprint.lean`)
+
+Old:
+```lean
+    ∀ {env : Vault.Env} {s : Vault.State} {m : Spec.Address} {t : Vault.Ticket} {z : Vault.State},
+      Vault.Step env s (.enroll m t) z →
+      ∃ now, Vault.Active s ∧ s.cfg.expandable = true ∧ Vault.verify env.deployment env.signed s now 13 t (.addMint m) ∧
+        z.listed = s.listed ++ [m] ∧ z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
+        z.slot = s.slot ∧ z.destinations = s.destinations ∧ z.cfg = s.cfg
+```
+New:
+```lean
+    ∀ {env : Vault.Env} {s : Vault.State} {i : Nat} {m : Spec.Address} {t : Vault.Ticket} {z : Vault.State},
+      Vault.Step env s (.enroll i m t) z →
+      ∃ now, Vault.Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable = true ∧
+        Vault.verify env.deployment env.signed s now 13 t (.addMint m i) ∧
+        z.listed i = s.listed i ++ [m] ∧ (∀ j, j ≠ i → z.listed j = s.listed j) ∧
+        z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
+        z.slot = s.slot ∧ z.destinations = s.destinations ∧ z.cfg = s.cfg
+```
+
+### `begin_authorized` (`formal/Blueprint.lean`)
+
+Old:
+```lean
+    ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {signer : Spec.Address}
+      {p : Vault.Proposal} {a : Vault.SwapAccounts} {following : Option (Nat × Vault.SwapAccounts)}
+      {to : Vault.Payee} {z : Vault.State},
+      Vault.Reach env hist s →
+        Vault.Step env s (Vault.Event.beginSwap signer p a following to) z →
+          Vault.ApprovedBy env s.cfg p hist ∧
+            signer = s.cfg.agent ∧
+            s.locked = false ∧ s.exitTo = none ∧ following = some (5, a) ∧ z.swap = some (Vault.snapshot s p a)
+```
+New:
+```lean
+    ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {signer : Spec.Address}
+      {p : Vault.Proposal} {a : Vault.SwapAccounts} {following : Option (Nat × Vault.SwapAccounts)}
+      {to : Vault.Payee} {z : Vault.State},
+      Vault.Reach env hist s →
+        Vault.Step env s (Vault.Event.beginSwap signer p a following to) z →
+          Vault.ApprovedBy env s.cfg p hist ∧
+            signer = s.cfg.agent ∧
+            s.locked = false ∧ s.exitTo = none ∧ following = some (5, a) ∧ z.swap = some (Vault.snapshot s p a) ∧
+            p.isMove = false ∧ a.input = Vault.holding env.deployment p.sleeve p.input ∧
+            a.output = Vault.holding env.deployment p.sleeve p.output
+```
+
+### `wrap_scope` (`formal/Blueprint.lean`)
+
+Old:
+```lean
+    ∀ {env : Vault.Env} {s : Vault.State} {a b n : Nat} {z : Vault.State},
+      Vault.Step env s (.wrap a b n) z →
+      s.opened ∧ Vault.moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeve, env.deployment.wrapped, n⟩]
+```
+New:
+```lean
+    ∀ {env : Vault.Env} {s : Vault.State} {a b n : Nat} {z : Vault.State},
+      Vault.Step env s (.wrap a b n) z →
+      s.opened ∧ ∃ i, i < s.cfg.count ∧
+        Vault.moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeveAt i, env.deployment.wrappedAt i, n⟩]
+```
+
+### `wallet_enrollment_reachable` (`formal/Blueprint.lean`)
+
+Old:
+```lean
+    ∃ (world : Vault.Env) (o : Vault.Opening) (z : Vault.State),
+      Vault.Reach world [.close o.signer, .enroll 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
+      z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed = [12,13] ∧ z.counter = 2
+```
+New:
+```lean
+    ∃ (world : Vault.Env) (o : Vault.Opening) (z : Vault.State),
+      Vault.Reach world [.close o.signer, .enroll 0 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
+      z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed 0 = [12,13] ∧ z.counter = 2
+```
+
+### `treasury_debit_classified` (`formal/Vault/AgentBounds.lean`)
+
+Old:
+```lean
+def treasury_debit_classified : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address},
+    Reach env hist s → Step env s e z →
+    z.tokens m (treasury env.deployment m) < s.tokens m (treasury env.deployment m) →
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧ p.input = m ∧
+        signer = s.cfg.agent ∧ ApprovedBy env s.cfg p hist ∧
+        z.tokens m (treasury env.deployment m) =
+          s.tokens m (treasury env.deployment m) - p.amount) ∨
+      (∃ w to t, e = .withdraw w to t ∧ w.mint = m ∧ to.owner = s.creator ∧
+        ConfirmedBy env s.cfg s.creator hist ∧
+        z.tokens m (treasury env.deployment m) =
+          s.tokens m (treasury env.deployment m) - w.amount) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        beneficiaries env.deployment e ≠ [] ∧
+        (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
+        ConfirmedBy env s.cfg s.creator hist)
+```
+New:
+```lean
+def treasury_debit_classified : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address} {i : Nat},
+    Reach env hist s → Step env s e z →
+    z.tokens m (holding env.deployment i m) < s.tokens m (holding env.deployment i m) →
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧ p.input = m ∧
+        holding env.deployment p.sleeve m = holding env.deployment i m ∧
+        signer = s.cfg.agent ∧ ApprovedBy env s.cfg p hist ∧
+        z.tokens m (holding env.deployment i m) =
+          s.tokens m (holding env.deployment i m) - p.amount) ∨
+      (∃ w to t, e = .withdraw w to t ∧ w.mint = m ∧
+        treasury env.deployment m = holding env.deployment i m ∧ to.owner = s.creator ∧
+        ConfirmedBy env s.cfg s.creator hist ∧
+        z.tokens m (holding env.deployment i m) =
+          s.tokens m (holding env.deployment i m) - w.amount) ∨
+      (∃ p, e = .executeMove p ∧ p.isMove = true ∧ p.input = m ∧
+        holding env.deployment p.sleeve m = holding env.deployment i m ∧
+        p.sleeve < s.cfg.count ∧ p.toSleeve < s.cfg.count ∧ ApprovedBy env s.cfg p hist ∧
+        z.tokens m (holding env.deployment i m) =
+          s.tokens m (holding env.deployment i m) - p.amount) ∨
+      (∃ p a n, e = .finishSwap p a (holding env.deployment i m) n ∧ p.output = m ∧
+        a.output ≠ holding env.deployment i m ∧ ApprovedBy env s.cfg p hist) ∨
+      (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        beneficiaries env.deployment e ≠ [] ∧
+        (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
+        ConfirmedBy env s.cfg s.creator hist)
+```
+
+### `custody_lamport_debit_classified` (`formal/Vault/AgentBounds.lean`)
+
+Old:
+```lean
+def custody_lamport_debit_classified : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {k : Address},
+    Reach env hist s → Step env s e z →
+    k ∈ custodyLamports env.deployment → OutsideFunded env.deployment e →
+    z.lamports k < s.lamports k →
+      (e.passkeySigned = true ∧
+        ((∃ o t, e = .walletOpen o t ∧ k = o.signer) ∨
+         (∃ w to t, e = .withdraw w to t ∧ to.owner = s.creator ∧
+           ConfirmedBy env s.cfg s.creator hist))) ∨
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧
+        signer = s.cfg.agent ∧ ApprovedBy env s.cfg p hist ∧
+        p.input = env.deployment.nativeMint ∧ k = env.deployment.wrapped ∧
+        z.lamports k = s.lamports k - p.amount) ∨
+      (((∃ w, e = .sweep w) ∨ (∃ kind w, e = .stray kind w) ∨ ∃ w a b, e = .sweepSol w a b) ∧
+        beneficiaries env.deployment e ≠ [] ∧
+        (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
+        ConfirmedBy env s.cfg s.creator hist) ∨
+      (((∃ p a route n, e = .finishSwap p a route n) ∨ (∃ a b n, e = .wrap a b n) ∨
+          ∃ a b n, e = .sweepIn a b n) ∧
+        ∀ mv ∈ moves env.deployment e, mv.dst = env.deployment.wrapped)
+```
+New:
+```lean
+def custody_lamport_debit_classified : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {k : Address},
+    Reach env hist s → Step env s e z →
+    k ∈ custodyLamports env.deployment s.cfg.count → OutsideFunded env.deployment s.cfg.count e →
+    z.lamports k < s.lamports k →
+      (e.passkeySigned = true ∧
+        ((∃ o t, e = .walletOpen o t ∧ k = o.signer) ∨
+         (∃ w to t, e = .withdraw w to t ∧ to.owner = s.creator ∧
+           ConfirmedBy env s.cfg s.creator hist))) ∨
+      (∃ signer p a following to, e = .beginSwap signer p a following to ∧
+        signer = s.cfg.agent ∧ ApprovedBy env s.cfg p hist ∧
+        p.input = env.deployment.nativeMint ∧ k = env.deployment.wrappedAt p.sleeve ∧
+        z.lamports k = s.lamports k - p.amount) ∨
+      (∃ p, e = .executeMove p ∧ p.isMove = true ∧ ApprovedBy env s.cfg p hist ∧
+        p.input = env.deployment.nativeMint ∧ k = env.deployment.wrappedAt p.sleeve ∧
+        p.toSleeve < s.cfg.count ∧ z.lamports k = s.lamports k - p.amount) ∨
+      (((∃ w, e = .sweep w) ∨ (∃ kind w, e = .stray kind w) ∨ ∃ w a b i, e = .sweepSol w a b i) ∧
+        beneficiaries env.deployment e ≠ [] ∧
+        (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
+        ConfirmedBy env s.cfg s.creator hist) ∨
+      (((∃ p a route n, e = .finishSwap p a route n) ∨ (∃ a b n, e = .wrap a b n) ∨
+          ∃ a b n, e = .sweepIn a b n) ∧
+        ∀ mv ∈ moves env.deployment e, ∃ j, j < s.cfg.count ∧ mv.dst = env.deployment.wrappedAt j)
+```
+
+### `agent_only_segment` (`formal/Vault/AgentBounds.lean`)
+
+Old:
+```lean
+def agent_only_segment : Prop :=
+  ∀ {env : Env} {hist seg : List Event} {s₀ z : State},
+    Reach env hist s₀ → Run (Step env) s₀ seg z →
+    (∀ e ∈ seg, e.agentOrAnyone = true) →
+      (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+        z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+        z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+      (∀ signer p a following to, Event.beginSwap signer p a following to ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p a route n, Event.finishSwap p a route n ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1 ∧
+      (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w)
+```
+New:
+```lean
+def agent_only_segment : Prop :=
+  ∀ {env : Env} {hist seg : List Event} {s₀ z : State},
+    Reach env hist s₀ → Run (Step env) s₀ seg z →
+    (∀ e ∈ seg, e.agentOrAnyone = true) →
+      (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+        z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+        z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+      (∀ signer p a following to, Event.beginSwap signer p a following to ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p a route n, Event.finishSwap p a route n ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p, Event.executeMove p ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1 ∧
+      (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w)
+```
+
+### `exit_sweeps_unsigned` (`formal/Vault/Lockdown.lean`)
+
+Old:
+```lean
+def exit_sweeps_unsigned : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {x : Address} (now : Int),
+    Reach env hist s → s.exitTo = some x →
+    (∀ w : Sweep, w.wallet = x → w.authority = env.deployment.sleeve →
+      w.owner = env.deployment.sleeve → tokenTarget env.deployment w →
+      balancesOK env.deployment s (.sweep w) → env.runtimeOK now s (.sweep w) →
+      Step env.unsignedWorld s (.sweep w) (after env.deployment now s (.sweep w))) ∧
+    (∀ held excess : Nat, balancesOK env.deployment s (.sweepSol x held excess) →
+      env.runtimeOK now s (.sweepSol x held excess) →
+      Step env.unsignedWorld s (.sweepSol x held excess)
+        (after env.deployment now s (.sweepSol x held excess)))
+```
+New:
+```lean
+def exit_sweeps_unsigned : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {x : Address} (now : Int),
+    Reach env hist s → s.exitTo = some x →
+    (∀ w : Sweep, w.wallet = x → w.sleeve < s.cfg.count →
+      w.authority = env.deployment.sleeveAt w.sleeve →
+      w.owner = env.deployment.sleeveAt w.sleeve → tokenTarget env.deployment w →
+      balancesOK env.deployment s (.sweep w) → env.runtimeOK now s (.sweep w) →
+      Step env.unsignedWorld s (.sweep w) (after env.deployment now s (.sweep w))) ∧
+    (∀ held excess i : Nat, i < s.cfg.count →
+      balancesOK env.deployment s (.sweepSol x held excess i) →
+      env.runtimeOK now s (.sweepSol x held excess i) →
+      Step env.unsignedWorld s (.sweepSol x held excess i)
+        (after env.deployment now s (.sweepSol x held excess i)))
+```
+
+### `program_wrap_scope` (`formal-extracted/Proofs/Blueprint.lean`)
+
+Old:
+```lean
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {e : Vault.Event} {a b : Spec.Address} {n : Nat},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s e v' W W1 →
+            (e = .wrap a b n ∨ e = .sweepIn a b n) →
+              s.opened ∧ ∀ k, VS k → (W1.lam k : Int) = W.lam k + Spec.net (· == addr k)
+                [⟨if e = .wrap a b n then env.deployment.sleeve else env.deployment.intake,
+                  env.deployment.wrapped, n⟩]
+```
+New:
+```lean
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {e : Vault.Event} {a b : Spec.Address} {n : Nat},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s e v' W W1 →
+            (e = .wrap a b n ∨ e = .sweepIn a b n) →
+              s.opened ∧ ∃ i, i < s.cfg.count ∧ ∀ k, VS k → (W1.lam k : Int) = W.lam k +
+                Spec.net (· == addr k)
+                [⟨if e = .wrap a b n then env.deployment.sleeveAt i else env.deployment.intake,
+                  env.deployment.wrappedAt i, n⟩]
+```
+
 ## Observations
 
 - Swap compute rose from about 20,000 to 35,000 units in `npm run measure`
@@ -198,7 +497,10 @@ the treasury's own balance is not read in the status view.
   mint to the model's; `Exec.executeMove` assumes its two sleeve token
   accounts are different accounts (`Chain` is not assumed injective) and
   that the move's transfer withholds no fee (reserve assets only).
-- `scripts/expected-build.json` is stale after stage 2 (recorded at
-  `870550c`); refreshing it needs Docker and `solana-verify` too.
+- `scripts/expected-build.json` refreshed at `2313096` with
+  `node scripts/reviewer-demo.mjs --record-build --skip-extracted`: verified
+  build, `vault.so` 97,176 bytes; the demo's opening, closing, changed
+  invitation and cited-theorem rows passed (the extraction row was run
+  separately: `scripts/check-extracted.sh` exit 0, 26 claims, 851 theorems).
 - The Hermes plugin in this repository (`integrations/hermes`) still proposes
   swaps in sleeve 0 only and has no move tool (the suite has its own).

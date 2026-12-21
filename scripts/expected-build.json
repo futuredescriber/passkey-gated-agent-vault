@@ -2,15 +2,15 @@
   "sources": {
     "Cargo.toml": "2c65a256 c2505ec6 942a8fc6 62a16335 42dabf24",
     "Cargo.lock": "127088a7 4c0d9f38 21f289d3 5e18a8a0 ffb23435",
-    "src": "a37953c2 b68c29c2 189a23a1 7bffc667 4b116172",
-    "core": "fe309c32 491c818a a6838837 5251f2a7 57ec7301"
+    "src": "14ae902d 46f40b2f 4149731e ca98a583 951decb7",
+    "core": "1d9a1b65 e897352f 69a24bc9 7ea4fd3c b3f5334c"
   },
-  "recordedAt": "870550c4cf91",
+  "recordedAt": "23130969b331",
   "tool": "solana-verify",
   "version": "0.6.1",
   "image": "solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd",
   "arch": "v3",
-  "programHash": "1eb3ad22 42d579d3 17cbe2e3 31d312d7 4af78478 b68eda08 47c7953c c8d1b695",
-  "programLength": 92088,
-  "executableHash": "ded31779 89e05040 85e14105 ca01f691 914eba7a 79eaeafb d5d9acd4 b6fc62fa"
+  "programHash": "3bcd8327 6ed2a621 35fce2d7 42e39550 9c7c2d24 17dd2ab9 2a2984c1 47ba7b40",
+  "programLength": 97176,
+  "executableHash": "941d96c0 6a4b3d33 a22cf2d4 2d0cc55c c80b1c0e 33508e00 fe79014e 063d8ac7"
 }
