@@ -47,6 +47,7 @@ const USAGE = `Usage: agent-vault <command> [options]
   setup       build a wallet-opening setup and show its invitation settings
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]  (N in lamports)
+                [--sleeves sol,sol,usdc]  (trading sleeves after the treasury, each with an expandable token list)
                 --program-id ID --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
                 anything. With --json, pass --i-have-not-sent-anything if you have not.
@@ -324,7 +325,8 @@ async function setup(options) {
     ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed'));
 
   const refundKey = newKey(); // only in memory until the owner says yes
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable' });
+  const sleeves = options.sleeves === undefined ? [] : options.sleeves.split(',');
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable', sleeves });
   const s = readSetup({ programId, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
@@ -861,7 +863,7 @@ const COMMANDS = {
   'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir'], [MAINNET_SWITCH]],
   'close-table': [closeTableCommand, ['invitation', 'lookup-table', 'state-dir', 'agent-key', 'rpc'], [MAINNET_SWITCH]],
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended', MAINNET_SWITCH]],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'sleeves', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended', MAINNET_SWITCH]],
   status: [status, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],
   links: [links, ['setup', 'rpc', 'page', 'open-signature'], [MAINNET_SWITCH]],
   'refund-key': [refundKey, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],

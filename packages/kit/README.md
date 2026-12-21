@@ -43,6 +43,13 @@ with the intended devnet addresses. Choose `--token-list fixed` (default) or
 vault, open the approval page, choose **Add trade token**, and review the full
 mint address before signing.
 
+`--sleeves sol,sol,usdc` adds up to three trading sleeves after the treasury
+(sleeve 0), each trading against wrapped SOL or USDC, each opening with an
+empty expandable token list and the default caps for its reserve
+(`TRADING_RESERVES` in `src/setup-rules.js`). The caps and tokens above are
+the treasury's. The opening and deposits land in the treasury; money reaches
+a sleeve only by a move the passkey approves (`docs/SLEEVES.md`).
+
 `node $kit help` lists every option. Every command takes `--json`, except
 `refund-key`, which refuses it. `status` exits with code 2 if the state is
 `stop`. `close` exits with code 0 only if the vault is closed and nothing is
@@ -264,7 +271,8 @@ canister checks.
 
 `close` ends an open vault for good, without its passkey, and moves everything
 it holds to its source wallet (the funding wallet that signed `wallet_open`).
-It cannot pay any other wallet. Closing takes effect at once, cannot be
+It cannot pay any other wallet. In a vault with trading sleeves it sweeps
+every sleeve, treasury first, each by its own index. Closing takes effect at once, cannot be
 cancelled, and has no delay. The source wallet can also call
 `close_to_source`, though no standalone CLI for that is built yet.
 

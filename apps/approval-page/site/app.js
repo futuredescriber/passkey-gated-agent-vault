@@ -81,12 +81,23 @@ function priceParts(p) {
  */
 function termsLines(s, p) {
   const r = s.v.sleeves[p.sleeve]?.reserveMint;
+  if (p.kind === V.PROPOSAL_KIND.move) return moveTerms(s, p);
   if (p.kind !== V.PROPOSAL_KIND.swap) return null;
   const lines = T.tradeTerms(p, r);
   if (!lines || p.outputMint !== r) return lines;
   const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
   if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this vault far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
   return lines;
+}
+
+/** A move's terms on the card: the token's full address and both sleeves (signed values; sleeve reserves read from Solana). */
+function moveTerms(s, p) {
+  const name = (i) => [T.sleeveName(i), ...(s.v.sleeves[i] ? [' (reserve ', ...symbolParts(s.v.sleeves[i].reserveMint), ')'] : [' (no such sleeve: the program will refuse it)'])];
+  return [
+    { parts: ['Token: ', ...symbolParts(p.inputMint), ` ${p.inputMint}`] },
+    { parts: ['From: ', ...name(p.sleeve)] },
+    { parts: ['To: ', ...name(p.toSleeve)] },
+  ];
 }
 
 /** Caps, windows and purchase cost for a swap, from Solana. */
@@ -127,7 +138,7 @@ const SCREENS = {
     };
     return runAction({ rpc, fee }, {
       verb: T.APPROVE_BUTTON,
-      line: (s, d) => T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint),
+      line: (s, d) => (d.proposal.kind === V.PROPOSAL_KIND.move ? T.moveLine(d.proposal) : T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint)),
       terms: (s, d) => termsLines(s, d.proposal),
       load,
       payload: (s) => s.v.proposal.signedBytes,
@@ -232,19 +243,20 @@ const SCREENS = {
       load: async () => {
         const s = await loadForAction(rpc, link.vault);
         refuseIfStopped(s.v, 'adding tokens');
-        const sleeve = s.v.sleeves[0];
-        if (!sleeve.expandable) throw new Stop('This vault has a fixed token list.');
+        const sleeve = s.v.sleeves[link.sleeve ?? 0];
+        if (!sleeve) throw new Stop(`This vault has no ${T.sleeveName(link.sleeve)}.`);
+        if (!sleeve.expandable) throw new Stop(`${T.sleeveName(link.sleeve ?? 0)} has a fixed token list.`);
         if (sleeve.tokens.includes(link.mint) || sleeve.reserveMint === link.mint) throw new Stop('This token is already included.');
         if (sleeve.tokens.length >= 8) throw new Stop('All eight token slots are filled.');
         return s;
       },
-      payload: () => V.addressBytes(link.mint),
+      payload: () => V.payloads.addToken({ mint: link.mint, sleeve: link.sleeve ?? 0 }),
       describe: (s, payload) => C.describeAddToken(payload),
       signed: (s) => signedFacts(s),
       facts: commonFacts,
       passkeys: vaultPasskeys,
-      build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, approval }) }),
-      landed: (a) => a.v.sleeves[0].tokens.includes(link.mint),
+      build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, sleeve: link.sleeve ?? 0, approval }) }),
+      landed: (a) => a.v.sleeves[link.sleeve ?? 0].tokens.includes(link.mint),
       after: async () => 'the token is listed. Each trade still requires approval.',
       done: () => 'Token added. Each trade still needs your approval.',
     });

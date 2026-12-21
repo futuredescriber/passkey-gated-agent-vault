@@ -16,7 +16,7 @@ export const ACTIONS = {
   approve: [['vault', 'seq'], ['rpc', 'fee', 'name']],
   withdraw: [['vault', 'mint', 'amount', 'to'], ['rpc', 'fee']],
   exit: [['vault'], ['rpc', 'fee', 'to']],
-  addtoken: [['vault', 'mint'], ['rpc', 'fee']],
+  addtoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve']],
   lockdown: [['vault'], ['rpc', 'fee']],
   overview: [['vault'], ['rpc', 'fee']],
 };
@@ -61,6 +61,12 @@ export function describeApprove(bytes, { now }) {
       ' for at least ', ...amountParts(p.minOut, p.outputDecimals, p.outputMint),
       `. Sell token: ${p.inputMint}. Receive token: ${p.outputMint}. ${by}`,
     ], null, { proposal: p, warnings: decimalsWarnings(p) });
+  }
+  if (p.kind === V.PROPOSAL_KIND.move) {
+    return action(M.approve, 'MOVE BETWEEN SLEEVES', null, [
+      'Move exactly ', ...amountParts(p.amount, p.inputDecimals, p.inputMint),
+      ` from ${sleeveName(p.sleeve)} to ${sleeveName(p.toSleeve)}, inside this vault. Token: ${p.inputMint}. ${by}`,
+    ], ['A move sends nothing out of the vault. It can be carried out once, exactly as approved.'], { proposal: p, warnings: decimalsWarnings(p) });
   }
   throw new Error(`unknown proposal kind ${p.kind}`);
 }
@@ -148,10 +154,11 @@ export function describeExit(kind, payload) {
   throw new Error('not an exit kind');
 }
 
+/** Payload: mint (32) | sleeve (u8). */
 export function describeAddToken(payload) {
-  if (payload.length !== 32) throw new Error('bad mint address');
+  if (payload.length !== 33) throw new Error('bad add-token payload');
   return action(M.addToken, 'ADD TRADE TOKEN', 'ADD',
-    [`Permanently add mint ${V.toAddress(payload)} to this vault’s trade list.`],
+    [`Permanently add mint ${V.toAddress(payload.subarray(0, 32))} to the trade list of ${sleeveName(payload[32])}.`],
     ['Future trades in this mint require their own approval. This action moves no funds.']);
 }
 

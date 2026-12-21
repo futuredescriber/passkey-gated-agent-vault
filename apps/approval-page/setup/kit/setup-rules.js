@@ -40,6 +40,44 @@ export const DEFAULTS = Object.freeze({
   tokens: Object.freeze([]), // fixed vaults need a starting mint to trade
 });
 
+/**
+ * A trading sleeve with the default caps for its reserve, `sol` or `usdc`:
+ * the token list starts empty and the passkey adds tokens to it by tap.
+ * Four sleeves of either reserve stay within the shared 24-hour ceilings.
+ */
+export const TRADING_RESERVES = Object.freeze({
+  sol: Object.freeze({ reserveMint: V.WSOL_MINT, perTradeCap: 10_000_000n, dayCap: 50_000_000n }), // 0.01 and 0.05 SOL
+  usdc: Object.freeze({ reserveMint: V.USDC_MINT, perTradeCap: 5_000_000n, dayCap: 25_000_000n }), // 5 and 25 USDC
+});
+export function tradingSleeve(reserve, { expandable = true, tokens = [] } = {}) {
+  const r = TRADING_RESERVES[reserve];
+  rule(r !== undefined, `a trading sleeve's reserve must be sol or usdc, not ${String(reserve).slice(0, 10)}`);
+  return { ...r, strict: true, expandable, tokens: [...tokens] };
+}
+
+/** A sleeve's name, as the pages and the kit show it. */
+export const sleeveName = (i) => (i === 0 ? 'Treasury' : `Sleeve ${i}`);
+
+/** USDC base units in words. */
+export const usdc = (n) => `${n / 1_000_000n}.${String(n % 1_000_000n).padStart(6, '0').replace(/0+$/, '').padEnd(2, '0')} USDC`;
+
+/**
+ * One line for each trading sleeve after the treasury, and what a move is.
+ * The caps and token list above are the treasury's when there are sleeves.
+ */
+export function sleeveLines(s) {
+  if (s.config.sleeves.length === 1) return [];
+  return [
+    'The caps and tokens above are the treasury\'s. The opening and every deposit land in the treasury, and every withdrawal leaves from it.',
+    ...s.config.sleeves.slice(1).map((x, i) => {
+      const unit = CEILINGS[x.reserveMint].name;
+      const amount = unit === 'SOL' ? sol : usdc;
+      return `${sleeveName(i + 1)}: trades against ${unit}, at most ${amount(x.perTradeCap)} a trade and ${amount(x.dayCap)} in 24 hours; token list ${x.expandable ? 'expandable by passkey' : 'fixed'}${x.tokens.length ? `, starting with ${x.tokens.join(', ')}` : ', starting empty'}.`;
+    }),
+    'Money moves between the treasury and the sleeves only when your passkey approves each move. A move never leaves the vault.',
+  ];
+}
+
 export const WAIT = 'If you already sent, wait and do not send again. A transaction can take a while to finalize, so not seeing one proves nothing.';
 
 export const rule = (ok, message) => {

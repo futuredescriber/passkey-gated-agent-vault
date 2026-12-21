@@ -167,10 +167,32 @@ test('swap: unlisted tokens by address; decimals that disagree with the list are
   assert.equal(w.warnings.length, 1);
 });
 
-test('a move between sleeves is not a proposal this page describes', () => {
+test('a move between sleeves: one plain sentence from the signed bytes; the retired kind 2 is refused', () => {
+  const d = C.describeApprove(proposalBytes({ kind: 3, sleeve: 0, toSleeve: 2, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 });
+  assert.equal(T.text(d.sentence), `Move exactly 10.00 USDC from Treasury to Sleeve 2, inside this vault. Token: ${USDC}. Approve by 14:32 UTC (14:32 your time).`);
+  assert.equal(d.banner, 'MOVE BETWEEN SLEEVES');
+  assert.equal(d.kind, M.approve);
+  assert.equal(d.confirmWord, null);
+  assert.equal(T.text(d.consequence), 'A move sends nothing out of the vault. It can be carried out once, exactly as approved.');
+  assert.equal(T.text(T.moveLine(d.proposal)), 'Move 10.00 USDC from Treasury to Sleeve 2? It stays in this vault.');
+  const sol = C.describeApprove(proposalBytes({ kind: 3, sleeve: 3, toSleeve: 0, inMint: SOL, outMint: SOL, inDec: 9, outDec: 9, amount: 1_500_000_000n, minOut: 0n }), { now: T0 });
+  assert.match(T.text(sol.sentence), /^Move exactly 1\.50 SOL from Sleeve 3 to Treasury, inside this vault\./);
   assert.throws(() => C.describeApprove(proposalBytes({ kind: 2, sleeve: 1, toSleeve: 0, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 }), /unknown proposal kind 2/);
-  assert.throws(() => C.describeApprove(proposalBytes({ kind: 3 }), { now: T0 }));
   assert.throws(() => C.describeApprove(proposalBytes().subarray(1), { now: T0 }));
+});
+
+test('add token: the signed payload names the sleeve; a sleeve in the link is 0 to 3', () => {
+  const d = C.describeAddToken(V.payloads.addToken({ mint: OTHER, sleeve: 1 }));
+  assert.equal(T.text(d.sentence), `Permanently add mint ${OTHER} to the trade list of Sleeve 1.`);
+  assert.equal(d.confirmWord, 'ADD');
+  assert.match(T.text(C.describeAddToken(V.payloads.addToken({ mint: OTHER, sleeve: 0 })).sentence), /of Treasury\.$/);
+  assert.throws(() => C.describeAddToken(V.addressBytes(OTHER)), /bad add-token payload/);
+  assert.equal(parse('', hash({ do: 'addtoken', rpc: RPC, vault: VAULT, mint: OTHER, sleeve: '2' })).sleeve, 2);
+  assert.equal(parse('', hash({ do: 'addtoken', rpc: RPC, vault: VAULT, mint: OTHER })).sleeve, undefined);
+  for (const sleeve of ['4', '-1', '01', 'x', '1.0']) {
+    assert.throws(() => parse('', hash({ do: 'addtoken', rpc: RPC, vault: VAULT, mint: OTHER, sleeve })), T.LinkError, sleeve);
+  }
+  assert.throws(() => parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', sleeve: '1' })), T.LinkError, 'only addtoken takes a sleeve');
 });
 
 test('sell compared with the recorded purchase cost; rolling windows as the program counts them', () => {

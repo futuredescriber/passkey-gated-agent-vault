@@ -181,6 +181,8 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
     return { instructions: [I.createTokenAccountIdempotent({ payer: payerKey.address, owner, mint, tokenProgram })], rent: rent > 0n ? rent : 0n };
   }
 
+  // Every sleeve of the vault (sleeve 0, the treasury, first). Older setup files name only `sleeve`.
+  const sleeves = s.sleeves ?? [{ index: 0, address: s.sleeve }];
   const wsol = V.associatedTokenAddress(s.sleeve, V.WSOL_MINT);
   const isWsol = ({ mint, tokenProgram }) => mint === V.WSOL_MINT && tokenProgram === V.TOKEN_PROGRAM;
 
@@ -200,7 +202,7 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
    * closing its account pays the wallet in SOL, and it can always be closed,
    * so running `close` again is enough.
    */
-  async function sweepToken({ address, mint, tokenProgram }) {
+  async function sweepToken({ address, mint, tokenProgram, sleeve = sleeves[0] }) {
     const to = V.associatedTokenAddress(destination, mint, tokenProgram);
     let reason;
     for (const close of [true, false]) {
@@ -208,7 +210,7 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
       if (notCreated(account)) return;
       let now = null;
       try {
-        now = readTokenAccount(account, s.sleeve);
+        now = readTokenAccount(account, sleeve.address);
       } catch {
         // handled below
       }
@@ -224,7 +226,7 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
       // Nothing to transfer, or wrapped SOL, which always goes straight to the wallet as SOL.
       const direct = now.amount === 0n || isWsol(now);
       const { instructions, rent } = direct ? { instructions: [], rent: 0n } : await creating(destination, mint, tokenProgram, target);
-      const sweep = I.sweep({ programId: s.programId, vault: s.vault, sleeveIndex: 0, account: address, mint, tokenProgram, destination, close });
+      const sweep = I.sweep({ programId: s.programId, vault: s.vault, sleeveIndex: sleeve.index, account: address, mint, tokenProgram, destination, close });
       const r = await send([...instructions, sweep], payer, rent);
       if (r.ok) {
         swept.push(address);
@@ -250,12 +252,12 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
     return aboveRent(account);
   }
 
-  /** Moves the sleeve's SOL, and what the vault's account holds above its rent. */
-  async function sweepSol() {
-    const [sleeve, vault, target, payer] = await read([s.sleeve, s.vault, destination, payerKey.address]);
-    const held = [[s.sleeve, sleeve?.lamports ?? 0n], [s.vault, await vaultExtra(vault)]].filter(([, n]) => n > 0n);
+  /** Moves one sleeve's SOL, and what the vault's account holds above its rent. */
+  async function sweepSol({ index, address }) {
+    const [sleeve, vault, target, payer] = await read([address, s.vault, destination, payerKey.address]);
+    const held = [[address, sleeve?.lamports ?? 0n], [s.vault, await vaultExtra(vault)]].filter(([, n]) => n > 0n);
     if (held.length === 0) return;
-    const r = await send([I.sweepSol({ programId: s.programId, vault: s.vault, sleeveIndex: 0, destination })], payer);
+    const r = await send([I.sweepSol({ programId: s.programId, vault: s.vault, sleeveIndex: index, destination })], payer);
     if (r.ok) {
       swept.push(...held.map(([address]) => address));
       return;
@@ -282,23 +284,25 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
   async function checkWhatIsLeft() {
     const atLeast = () => ({ minContextSlot: slot }); // the newest so far, so work it out for each read
     const still = (address, reason = LATE(again)) => left.has(address) || left.set(address, reason);
-    const [deposit, sleeve, vault] = await read([s.deposit, s.sleeve, s.vault], atLeast());
+    const [deposit, treasury, vault, ...others] = await read([s.deposit, sleeves[0].address, s.vault, ...sleeves.slice(1).map((x) => x.address)], atLeast());
     if (deposit?.lamports) still(s.deposit);
-    if (sleeve?.lamports) still(s.sleeve);
+    [treasury, ...others].forEach((account, i) => account?.lamports && still(sleeves[i].address));
     if ((await vaultExtra(vault)) > 0n) still(s.vault);
-    const accounts = await getTokenAccounts(rpc, s.sleeve, atLeast());
     const empty = [];
-    for (const { address, amount } of accounts) {
-      if (amount > 0n) still(address);
-      else empty.push(address);
+    for (const sleeve of sleeves) {
+      for (const { address, amount } of await getTokenAccounts(rpc, sleeve.address, atLeast())) {
+        if (amount > 0n) still(address);
+        else empty.push([address, sleeve.address]);
+      }
     }
     // By now, an empty account can hold tokens, or extra SOL, such as wrapped SOL that its balance does not show yet.
     for (let i = 0; i < empty.length; i += 100) {
-      const batch = empty.slice(i, i + 100);
+      const owners = empty.slice(i, i + 100).map(([, owner]) => owner);
+      const batch = empty.slice(i, i + 100).map(([address]) => address);
       for (const [j, account] of (await read(batch, atLeast())).entries()) {
         let amount = 0n;
         try {
-          if (!notCreated(account)) amount = readTokenAccount(account, s.sleeve).amount;
+          if (!notCreated(account)) amount = readTokenAccount(account, owners[j]).amount;
         } catch {
           // Closed and made again by someone else, or a bad answer. Either way, it cannot count as done.
           still(batch[j], CHANGED(again));
@@ -343,28 +347,37 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
     closed = true;
 
     // A fixed number of accounts, whatever anyone sends.
-    let { tokens } = s.config.sleeves[0];
-    if (s.config.sleeves[0].expandable) {
+    let lists = s.config.sleeves.map((x) => x.tokens);
+    if (s.config.sleeves.some((x) => x.expandable)) {
       // An enrollment can land between the initial read and close. Read after exit.
       const final = await readVaultAccount(rpc, s);
       if (!final.exiting || final.vault.exitDestination !== destination) throw new Error('the vault no longer shows the confirmed exit');
-      tokens = final.vault.sleeves[0].tokens;
+      lists = final.vault.sleeves.map((x) => x.tokens);
     }
-    const known = [
-      { address: wsol, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM },
-      ...tokens.flatMap((mint) => [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].map((tokenProgram) => (
-        { address: V.associatedTokenAddress(s.sleeve, mint, tokenProgram), mint, tokenProgram }))),
-    ];
+    // Each sleeve: its reserve account first (wrapped SOL is closed to SOL), then its listed tokens.
+    const known = sleeves.map((sleeve, i) => {
+      const reserve = s.config.sleeves[i]?.reserveMint ?? V.WSOL_MINT;
+      return [
+        { address: V.associatedTokenAddress(sleeve.address, reserve, V.TOKEN_PROGRAM), mint: reserve, tokenProgram: V.TOKEN_PROGRAM, sleeve },
+        ...(lists[i] ?? []).flatMap((mint) => [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM].map((tokenProgram) => (
+          { address: V.associatedTokenAddress(sleeve.address, mint, tokenProgram), mint, tokenProgram, sleeve }))),
+      ];
+    });
     await sweepDeposit();
-    await sweepToken(known[0]);
-    await sweepSol();
-    for (const account of known.slice(1)) await sweepToken(account);
+    for (const [i, sleeve] of sleeves.entries()) {
+      await sweepToken(known[i][0]);
+      await sweepSol(sleeve);
+      for (const account of known[i].slice(1)) await sweepToken(account);
+    }
 
-    // Then everything else. Accounts that hold something go first.
-    const done = new Set(known.map((a) => a.address));
-    const rank = (a) => (a.amount === 0n ? 3 : isWsol(a) ? 0 : tokens.includes(a.mint) ? 1 : 2);
-    const others = (await getTokenAccounts(rpc, s.sleeve)).filter((a) => !done.has(a.address)).sort((a, b) => rank(a) - rank(b));
-    for (const account of others) await sweepToken(account);
+    // Then everything else, sleeve by sleeve. Accounts that hold something go first.
+    const done = new Set(known.flat().map((a) => a.address));
+    for (const [i, sleeve] of sleeves.entries()) {
+      const tokens = lists[i] ?? [];
+      const rank = (a) => (a.amount === 0n ? 3 : isWsol(a) ? 0 : tokens.includes(a.mint) ? 1 : 2);
+      const others = (await getTokenAccounts(rpc, sleeve.address)).filter((a) => !done.has(a.address)).sort((a, b) => rank(a) - rank(b));
+      for (const account of others) await sweepToken({ ...account, sleeve });
+    }
     await checkWhatIsLeft();
   } catch (e) {
     if (!sent || e instanceof UnclearResult) throw e;

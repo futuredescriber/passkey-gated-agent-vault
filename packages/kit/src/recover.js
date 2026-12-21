@@ -124,15 +124,20 @@ async function dryRun(rpc, s, { vault, exiting }, key, payer) {
     const create = notCreated(wsolAccount) ? [I.createTokenAccountIdempotent({ payer: payer.address, owner: s.sleeve, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM })] : [];
     await add('sweep_in', [s.deposit, wsol], [...create, I.sweepIn({ programId: s.programId, setup: s.bytes })], true);
   }
-  const tokens = await getTokenAccounts(rpc, s.sleeve);
-  const wsolFirst = [...tokens].sort((a, b) => (b.address === wsol) - (a.address === wsol));
-  if (wsolFirst[0]?.address === wsol) wsolFirst.splice(0, 1);
-  if (!notCreated(wsolAccount)) {
-    await add('sweep (wrapped SOL, closed to SOL)', [wsol], [I.sweep({ programId: s.programId, vault: s.vault, sleeveIndex: 0, account: wsol, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM, destination, close: true })], exiting);
+  // Every sleeve, the treasury (sleeve 0) first. Older setup files name only `sleeve`.
+  for (const { index, address: owner } of s.sleeves ?? [{ index: 0, address: s.sleeve }]) {
+    const name = index === 0 ? '' : ` from sleeve ${index}`;
+    const ownWsol = V.associatedTokenAddress(owner, V.WSOL_MINT);
+    const ownWsolAccount = index === 0 ? wsolAccount : (await getAccounts(rpc, [ownWsol])).accounts[0];
+    const tokens = await getTokenAccounts(rpc, owner);
+    const rest = tokens.filter((a) => a.address !== ownWsol);
+    if (!notCreated(ownWsolAccount)) {
+      await add(`sweep (wrapped SOL, closed to SOL)${name}`, [ownWsol], [I.sweep({ programId: s.programId, vault: s.vault, sleeveIndex: index, account: ownWsol, mint: V.WSOL_MINT, tokenProgram: V.TOKEN_PROGRAM, destination, close: true })], exiting);
+    }
+    await add(`sweep_sol${name}`, index === 0 ? [owner, s.vault] : [owner], [I.sweepSol({ programId: s.programId, vault: s.vault, sleeveIndex: index, destination })], exiting);
+    // Token sweeps may need the destination's token account made first: `closeVault` adds that when it runs.
+    for (const { address, mint } of rest) steps.push({ step: `sweep (${mint})${name}`, accounts: [address], simulated: null, error: 'not simulated: it may need the destination\'s token account made first' });
   }
-  await add('sweep_sol', [s.sleeve, s.vault], [I.sweepSol({ programId: s.programId, vault: s.vault, sleeveIndex: 0, destination })], exiting);
-  // Token sweeps may need the destination's token account made first: `closeVault` adds that when it runs.
-  for (const { address, mint } of wsolFirst) steps.push({ step: `sweep (${mint})`, accounts: [address], simulated: null, error: 'not simulated: it may need the destination\'s token account made first' });
   return { destination, steps };
 }
 

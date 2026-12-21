@@ -264,10 +264,10 @@ Approval page (`<origin>/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `approve` | `vault`, `seq` (proposal number) |
+| `approve` | `vault`, `seq` (proposal number): a trade, or a move between two sleeves of the vault ("Move 10.00 USDC from Treasury to Sleeve 2? It stays in this vault.") |
 | `withdraw` | `vault`, `mint`, `amount` (base units), `to` |
 | `exit` | `vault`, `to` optional (only the source wallet). Refused once an exit is in effect |
-| `addtoken` | `vault`, `mint` (adds one trade mint to a confirmed expandable vault) |
+| `addtoken` | `vault`, `mint`, `sleeve` optional (`0` to `3`, default `0`, the treasury): adds one trade mint to that sleeve's expandable list. The passkey signs the mint and the sleeve |
 | `lockdown` | `vault` |
 | `overview` | `vault` (used to sweep after an exit) |
 
@@ -287,7 +287,7 @@ Setup page (`<origin>/setup/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required: the phone flow (below). No endpoint and no caps |
+| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; each opens with an empty expandable list and the kit's default caps for its reserve): the phone flow (below). No endpoint and no caps |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
 | `restore` | none: the `Restore a refund key` screen, the same as the setup start screen's button |

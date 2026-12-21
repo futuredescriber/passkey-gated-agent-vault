@@ -3,7 +3,7 @@
 import * as V from './vault-client/index.js';
 import { verifyP256 } from './chain.js';
 import { MAINNET_BUILD, MAINNET_GENESIS, TESTNET_GENESIS } from './config.js';
-import { DEFAULTS, forbiddenCreators, readSetup, rule, signingAddress, sol } from './kit/setup-rules.js';
+import { DEFAULTS, forbiddenCreators, readSetup, rule, signingAddress, sleeveLines, sol, tradingSleeve } from './kit/setup-rules.js';
 import { recoverP256 } from './recover-key.js';
 import { LinkError, clean, duration, isCanonicalOrigin, utcTime } from './text.js';
 
@@ -182,6 +182,7 @@ export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, ne
     `Execution window: ${duration(s.config.executionWindow)}`,
     `Token list: ${sleeve.expandable ? 'expandable by passkey' : 'fixed permanently'}`,
     `Starter mints: ${mintList}`,
+    ...sleeveLines(s),
   ];
 }
 
@@ -228,13 +229,14 @@ export async function buildWalletOpenProof({ setup: s, expiresAt, challenge, aut
 
 // ---------------------------------------------------------------- the phone flow (#do=open)
 
-const OPEN_PARAMS = ['do', 'agent', 'salt', 'amount', 'mints', 'mode', 'name'];
-const OPTIONAL_OPEN_PARAMS = ['name'];
+const OPEN_PARAMS = ['do', 'agent', 'salt', 'amount', 'mints', 'mode', 'name', 'sleeves'];
+const OPTIONAL_OPEN_PARAMS = ['name', 'sleeves'];
 const MAX_STARTER_MINTS = 8;
 
 /**
  * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`, then an optional `&name`
- * (a label, never checked). It
+ * (a label, never checked) and an optional `&sleeves` (the trading sleeves after
+ * the treasury, each `sol` or `usdc`, comma-separated, at most three). It
  * carries public values only (no endpoint, no caps); the page shows them all
  * before anything is signed. Throws a LinkError, never echoing a value.
  */
@@ -284,7 +286,14 @@ export function parseOpenLink(params, { programId }) {
       throw new LinkError(`${e.message}. Refusing the link.`);
     }
   }
-  return { agent, salt, amount, mints, mode, name };
+  let sleeves = [];
+  if (seen.has('sleeves')) {
+    sleeves = seen.get('sleeves').split(',');
+    if (sleeves.length < 1 || sleeves.length > V.MAX_SLEEVES - 1 || !sleeves.every((r) => r === 'sol' || r === 'usdc')) {
+      bad(`sleeves is not one to ${V.MAX_SLEEVES - 1} of sol or usdc`);
+    }
+  }
+  return { agent, salt, amount, mints, mode, name, sleeves };
 }
 
 /**
@@ -307,7 +316,8 @@ export function buildOpenSetup({ link, passkey, refundAddress, network }) {
     passkeys: [{ pubkey: passkey.pubkey, rpIdHash: passkey.rpIdHash, origin: passkey.origin }],
     destinations: [], // the opening wallet becomes the only destination
     singleDestinationOk: true,
-    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: DEFAULTS.perTradeCap, dayCap: DEFAULTS.dayCap, strict: true, expandable: link.mode === 'expandable', tokens: link.mints }],
+    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: DEFAULTS.perTradeCap, dayCap: DEFAULTS.dayCap, strict: true, expandable: link.mode === 'expandable', tokens: link.mints },
+      ...(link.sleeves ?? []).map((reserve) => tradingSleeve(reserve))],
   });
   return V.instructions.encodeSetup({ config, agentFee: DEFAULTS.agentFee, salt: link.salt });
 }

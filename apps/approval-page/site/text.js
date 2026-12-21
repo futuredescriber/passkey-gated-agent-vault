@@ -109,7 +109,13 @@ function openingSignature(v) {
   return v;
 }
 
-export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature, name: V.checkAgentName };
+/** A sleeve number: 0 (the treasury) to 3. */
+const SLEEVE = (v) => {
+  if (!/^[0-3]$/.test(v)) throw new LinkError('a sleeve is a number from 0 to 3');
+  return Number(v);
+};
+
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature, name: V.checkAgentName, sleeve: SLEEVE };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).
@@ -248,6 +254,11 @@ const tokenName = (mint) => (TOKENS[mint] ? [label(TOKENS[mint].symbol)] : [`tok
  * The token is named once; the sleeve's reserve carries its unit. `p` is a decoded proposal.
  * Null when neither side is `reserveMint` (the page then shows the full sentence).
  */
+/** A move between two sleeves of the vault, in one sentence. */
+export function moveLine(p) {
+  return ['Move ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), ` from ${sleeveName(p.sleeve)} to ${sleeveName(p.toSleeve)}? It stays in this vault.`];
+}
+
 export function tradeLine(p, reserveMint) {
   if (p.inputMint === reserveMint) {
     return ['Buy ', ...tokenName(p.outputMint), ' with ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), `? You get at least ${formatAmount(p.minOut, p.outputDecimals)}.`];

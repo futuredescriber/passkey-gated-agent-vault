@@ -200,7 +200,7 @@ const goodLink = (over = {}) => new URLSearchParams({
 
 test('parseOpenLink reads a good link', () => {
   const l = S.parseOpenLink(goodLink(), { programId: PROGRAM });
-  assert.deepEqual({ ...l, salt: [...l.salt] }, { agent: KEYS.agent, salt: [...SALT], amount: 100_000_000n, mints: MINTS, mode: 'fixed', name: null });
+  assert.deepEqual({ ...l, salt: [...l.salt] }, { agent: KEYS.agent, salt: [...SALT], amount: 100_000_000n, mints: MINTS, mode: 'fixed', name: null, sleeves: [] });
   const open = S.parseOpenLink(goodLink({ mints: '', mode: 'expandable' }), { programId: PROGRAM });
   assert.deepEqual([open.mints, open.mode], [[], 'expandable']);
 });
@@ -279,4 +279,24 @@ test('buildOpenSetup: the link\'s salt, agent, mints and mode, the refund addres
   assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
   assert.equal(readPageSetup({ programId: PROGRAM, bytes: S.buildOpenSetup({ link: { ...link, mode: 'fixed' }, passkey: PASSKEY, refundAddress: KEYS.refundKey, network }) }).config.sleeves[0].expandable ?? false, false);
   assert.throws(() => S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.agent, network }), /different/);
+});
+
+test('the open link may name trading sleeves: the same bytes as the kit, each named in the summary; anything else refuses the link', () => {
+  const link = S.parseOpenLink(goodLink({ mode: 'expandable', sleeves: 'sol,sol,usdc' }), { programId: PROGRAM });
+  assert.deepEqual(link.sleeves, ['sol', 'sol', 'usdc']);
+  const network = address('a local network');
+  const bytes = S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.refundKey, network });
+  const kit = buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(PASSKEY), tokens: MINTS, expandable: true, sleeves: ['sol', 'sol', 'usdc'] });
+  assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
+  const s = readPageSetup({ programId: PROGRAM, bytes });
+  assert.deepEqual(s.config.sleeves.map((x) => x.reserveMint), [V.WSOL_MINT, V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT]);
+  const summary = S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).join('\n');
+  assert.match(summary, /The caps and tokens above are the treasury's\./);
+  assert.match(summary, /Sleeve 1: trades against SOL, at most 0\.01 SOL a trade and 0\.05 SOL in 24 hours; token list expandable by passkey, starting empty\./);
+  assert.match(summary, /Sleeve 3: trades against USDC, at most 5\.00 USDC a trade and 25\.00 USDC in 24 hours/);
+  assert.match(summary, /only when your passkey approves each move/);
+  for (const sleeves of ['', 'btc', 'sol,sol,sol,sol', 'SOL', 'sol,', ',usdc']) {
+    assert.throws(() => S.parseOpenLink(goodLink({ sleeves }), { programId: PROGRAM }), (e) => e instanceof T.LinkError && /sleeves/.test(e.message), sleeves);
+  }
+  assert.deepEqual(S.walletOpenSummary({ setup: readPageSetup({ programId: PROGRAM, bytes: S.buildOpenSetup({ link: { ...link, sleeves: [] }, passkey: PASSKEY, refundAddress: KEYS.refundKey, network }) }), wallet: 'w', amount: 1n, now: 0 }).filter((l) => /Sleeve|treasury/.test(l)), []);
 });

@@ -9,7 +9,7 @@ Branch `feat/treasury-sleeves` (local only, not pushed). Design:
 | 2. Program, program tests, fuzzer | Done |
 | 3. Hand-written Lean model (`formal/`) | Done |
 | 4. Extraction and its proofs (`formal-extracted/`) | Blocked: needs the pinned container (owner's yes) |
-| 5. Approval page and kit | Open |
+| 5. Approval page and kit | Done |
 | 6. Suite side (`solana-trading-suite`, its own local branch) | Open |
 
 ## Baseline before any change (`main` at `e46517e`)
@@ -114,6 +114,30 @@ Not proved, or proved with a caveat:
   before either), so "moves retire source positions" is tested in Rust and
   LiteSVM only.
 
+## Stage 5: what passed
+
+- Approval page: a move proposal (kind 3) reads as one sentence ("Move
+  exactly 10.00 USDC from Treasury to Sleeve 2, inside this vault."), banner
+  `MOVE BETWEEN SLEEVES`, no typed word (a move pays no one). `addtoken`
+  takes `sleeve` (0 to 3) and the passkey signs the 33-byte mint|sleeve
+  payload. The overview and exit sweeps already went over every sleeve.
+- Setup page: the open link takes optional `sleeves=sol,sol,usdc`; the
+  summary and the opened-vault page name each sleeve, its reserve and caps.
+  Same bytes as the kit's `buildSetup` for the same input (tested).
+- Kit: `buildSetup({ sleeves })` and `setup --sleeves`; `close` sweeps every
+  sleeve by its own index; the `recover` dry run lists every sleeve.
+- `npm test` in `apps/approval-page`: 122/122. `page.mjs check` passed
+  (hashes pinned again). Kit: 222/222. Client: 30/30. Verifier copy check
+  passed. Hermes: 86 passed, 1 skipped; Python 41 OK. Leak gate passed.
+- Not run: the page's Playwright, phone and canister suites, and the kit's
+  local-validator runs (`scripts/reviewer-demo.mjs`).
+
+Decision 9: trading sleeves made by the setup page or `--sleeves` open with
+an empty expandable list and default caps: 0.01/0.05 SOL for a SOL sleeve,
+5/25 USDC for a USDC sleeve (four sleeves stay within the shared ceilings).
+Decision 10: sleeves are shown as "Treasury" and "Sleeve N"; desk names
+(meme, alt, blue chip) live in the suite, not on chain.
+
 ## Observations
 
 - Swap compute rose from about 20,000 to 35,000 units in `npm run measure`
@@ -132,4 +156,5 @@ Not proved, or proved with a caveat:
   tools are on this Mac, and the Docker daemon does not answer.
 - `scripts/expected-build.json` is stale after stage 2 (recorded at
   `870550c`); refreshing it needs Docker and `solana-verify` too.
-- Stages 5 and 6.
+- Stage 6. The Hermes plugin still proposes swaps in sleeve 0 only and has
+  no move tool; see stage 6.

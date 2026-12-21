@@ -377,3 +377,17 @@ test('a saved setup reads back exactly, and anything else is refused', () => {
   assert.throws(() => parseRecord(JSON.stringify({ ...json, format: 'agent-vault setup, version 2' })), (e) => e instanceof OlderSetup
     && /older helper and cycles-recipient version/.test(e.message) && /do not send again/.test(e.message) && /run setup again/.test(e.message));
 });
+
+test('a treasury with trading sleeves: each sleeve its reserve and default caps, named in the review, and at most three', () => {
+  const s = readSetup({ ...ON, bytes: buildSetup({ ...input, sleeves: ['sol', 'usdc', { reserve: 'sol', expandable: false, tokens: [V.USDC_MINT] }] }) });
+  assert.deepEqual(s.config.sleeves.map((x) => x.reserveMint), [V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT, V.WSOL_MINT]);
+  assert.deepEqual(s.config.sleeves.slice(1).map((x) => [x.perTradeCap, x.dayCap, Boolean(x.expandable)]),
+    [[10_000_000n, 50_000_000n, true], [5_000_000n, 25_000_000n, true], [10_000_000n, 50_000_000n, false]]);
+  assert.equal(s.sleeves.length, 4);
+  const text = describeSetup(s, { origin: 'https://x.test', pubkey: new Uint8Array(33) }).join('\n');
+  assert.match(text, /Sleeve 2: trades against USDC\. Most one trade can spend: 5\.00 USDC\. In 24 hours: 25\.00 USDC\./);
+  assert.match(text, /only when the passkey approves each move/);
+  assert.doesNotMatch(text, /NEVER TRADE/);
+  assert.throws(() => buildSetup({ ...input, sleeves: ['sol', 'sol', 'sol', 'sol'] }), /at most 3 trading sleeves/);
+  assert.throws(() => buildSetup({ ...input, sleeves: ['btc'] }), /must be sol or usdc/);
+});

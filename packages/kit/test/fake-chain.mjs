@@ -200,13 +200,15 @@ export class FakeChain {
         const a = this.accounts.get(this.wsol);
         a.data.set(V.u64(a.lamports - rent(165)), 64);
       } else if (data[0] === V.TAG.sweepSol) {
-        must(closed && accounts[1] === s.sleeve && accounts[2] === source && data[1] === 0, 'NotExiting');
-        this.#move(s.sleeve, source, this.lamports(s.sleeve));
+        const own = (s.sleeves ?? [{ address: s.sleeve }])[data[1]]?.address;
+        must(closed && own !== undefined && accounts[1] === own && accounts[2] === source, 'NotExiting');
+        this.#move(own, source, this.lamports(own));
         this.#move(s.vault, source, this.lamports(s.vault) - rent(V.VAULT_LEN));
       } else if (data[0] === V.TAG.sweep) {
         const [, sleeve, at, mint, wallet, to, tokenProgram] = accounts;
         const a = this.accounts.get(at);
-        must(closed && sleeve === s.sleeve && wallet === source && data[1] === 0, 'DestinationNotEnrolled');
+        const own = (s.sleeves ?? [{ address: s.sleeve }])[data[1]]?.address;
+        must(closed && own !== undefined && sleeve === own && wallet === source, 'DestinationNotEnrolled');
         must(a?.owner === tokenProgram && V.toAddress(a.data.subarray(0, 32)) === mint && V.toAddress(a.data.subarray(32, 64)) === sleeve, 'WrongTokenAccount');
         const native = mint === V.WSOL_MINT && tokenProgram === V.TOKEN_PROGRAM;
         const amount = this.tokens(at);

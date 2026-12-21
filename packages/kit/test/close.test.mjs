@@ -910,3 +910,29 @@ test('the private key is in nothing that closeVault sends to the RPC, returns or
     for (const text of [V.hexEncode(b), V.base58Encode(b), V.base64urlEncode(b), Buffer.from(b).toString('base64'), [...b].join(), [...b].join(', ')]) assert.ok(!everything.includes(text));
   }
 });
+
+test('a vault with a treasury and three sleeves: every sleeve is swept, by its own index, and only to the source wallet', async () => {
+  const s = readSetup({
+    programId: setup.programId,
+    bytes: buildSetup({ network: setup.network, agent: KEYS.agent, refundKey: key.address, passkeyCode: CODE, tokens: [LISTED], sleeves: ['sol', 'sol', 'usdc'] }),
+  });
+  assert.equal(s.sleeves.length, 4);
+  const chain = new FakeChain(s, { closed: true });
+  chain.give(s.sleeve, 2_000_000n);
+  chain.token(V.WSOL_MINT, 50_000_000n);
+  chain.token(LISTED, 700n);
+  chain.give(s.sleeves[1].address, 1_000_000n);
+  chain.token(V.WSOL_MINT, 7_000_000n, { owner: s.sleeves[2].address });
+  chain.token(JUNK, 3n, { owner: s.sleeves[2].address });
+  chain.token(V.USDC_MINT, 9_000_000n, { owner: s.sleeves[3].address });
+  const r = await closeVault({ rpc: chain.rpc, setup: { ...s, openSignature: chain.openSignature }, key }, { pollMs: 1 });
+  assert.deepEqual([r.closed, r.left], [true, []]);
+  for (const owner of s.sleeves.map((x) => x.address)) {
+    assert.equal(chain.lamports(owner), 0n, owner);
+    assert.deepEqual((await getTokenAccounts(chain.rpc, owner)).filter((a) => a.amount > 0n), [], owner);
+  }
+  assert.equal(chain.tokens(ata(SOURCE, V.USDC_MINT)), 9_000_000n);
+  assert.equal(chain.tokens(ata(SOURCE, JUNK)), 3n);
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[2].address, V.WSOL_MINT)} close`));
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[3].address, V.USDC_MINT)} close`));
+});
