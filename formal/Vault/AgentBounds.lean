@@ -1116,6 +1116,14 @@ def swap_output_from_custody : Prop :=
 end Claim
 
 open SelfFunded Example in
+/-- The balance checks of the sale's begin and finish: unfold the transfers,
+    then compute. -/
+local macro "funded_swap" : tactic =>
+  `(tactic| (simp +decide only [balancesOK, beginSale, finishSale, moves, tokenTransfer,
+    wrappedCredit, funded, sale, swapAccounts, world, Example.env, deployment, executorAccount,
+    ↓reduceIte]; try decide))
+
+open SelfFunded Example in
 theorem swap_output_from_custody : Claim.swap_output_from_custody := by
   have c₁ : Step world (initial world) (.walletOpen opening t0) s₁ :=
     .commit 0 (by
@@ -1141,29 +1149,12 @@ theorem swap_output_from_custody : Claim.swap_output_from_custody := by
   have c₆ : Step world s₅ beginSale s₆ :=
     .commit 3 (by
       refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
-      trivial
-      (by
-        unfold balancesOK beginSale
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show funded s₅.lamports []
-          trivial
-        · dsimp [tokenTransfer, funded]; decide
-        · trivial
-        · decide)
-      (.inl rfl)
+      trivial (by funded_swap) (.inl rfl)
   have c₇ : Step world s₆ finishSale s₇ :=
     .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide,
       fun j => by by_cases hj : j = 0 <;> simp [holding, world, Example.env, deployment, sale, hj] <;> exact Nat.ne_of_lt (Nat.lt_of_lt_of_le (by decide) (Nat.le_add_right 200 j)),
       snapshot s₅ sale swapAccounts,
-      rfl, rfl, by decide, by decide⟩ trivial
-      (by
-        unfold balancesOK finishSale
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show funded s₆.lamports [⟨101, 201, 1000⟩]
-          dsimp [funded]; decide
-        · dsimp [tokenTransfer, funded]; decide
-        · trivial
-        · trivial)
+      rfl, rfl, by decide, by decide⟩ trivial (by funded_swap)
       (.inr (.inl ⟨_, _, _, _, rfl⟩))
   exact ⟨s₇, ((((((Run.nil.next c₁).next c₂).next c₃).next c₄).next c₅).next c₆).next c₇,
     rfl, rfl, by decide, by decide, by decide, by decide, by decide⟩
