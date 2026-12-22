@@ -234,11 +234,10 @@ screenshot covered the sale list screen either.
 Since then the test signs for the validator's network (`buyTokens` in
 `apps/approval-page/test/e2e/env.mjs`; what it asserts is unchanged), a second
 test opens a full list of eight at 375 pixels, and `test/phone/screens.test.mjs`
-takes that screen's pictures. **Neither has run in a browser yet.** Both list
-tests passed on the page's own HTML and scripts in jsdom, with a software
-passkey and the local validator (Agave 4.5.0-alpha.4), which draws nothing: it
-shows the words, the signing and the approval, not the layout. The old test
-gave the Mac's error there.
+takes that screen's pictures. On the Mac at `23546dd` the whole browser suite
+passed, 78 of 78, and the pictures (light and dark, 8 in all) showed the total,
+the eight numbered sales with their minimums, the warnings and the button,
+with nothing cut off. A real phone has not opened that screen.
 
 Nothing has run on devnet or mainnet. The byte encoding the passkey signs for
 a list is covered by tests and not by the proofs, as for a single proposal.
