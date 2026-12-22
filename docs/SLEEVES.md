@@ -75,7 +75,10 @@ several tokens with one tap. A list only sells.
   untouched.
 - **One window.** The execution window starts at the tap and covers the whole
   list; loading an entry does not extend it. What has not run by then needs a
-  new list and a new tap.
+  new list and a new tap. The window is fixed when the vault opens (the kit's
+  `setup --execution-window`, 120 seconds unless given), so an owner who means
+  to use long lists should choose a longer one then. It also gives any single
+  approved trade or move that much longer to be carried out.
 - **One live thing.** Nothing else can be recorded while a proposal or a list
   waits or is approved. `cancel_proposal` stops what is left of a list, and so
   do lock down and closing.

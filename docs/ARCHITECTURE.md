@@ -313,6 +313,11 @@ older backup-wallet setups, `vault-settings-v1` codes, and legacy receipt-mode
 setups (tags 21 and 24) are refused with clear messages. There is no migration
 code: deploy each incompatible version under a new program ID.
 
+**Close every vault before replacing a program in place with a version whose
+account size differs.** The new program refuses the old account in every
+instruction, closing included, so whatever is still inside cannot leave until
+the old program is deployed at that address again.
+
 ---
 
 ## 2. Where it is meant to go (not built)

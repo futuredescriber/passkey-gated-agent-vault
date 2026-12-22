@@ -85,9 +85,10 @@ and what must be trusted. Highlights:
   `intake`. SOL sent there before opening stays stuck unless the vault is
   later opened and `sweep_in` is called.
 - **Older setups and layouts are refused without migration:** legacy
-  backup-wallet setups, 7,062-byte and 2,272-byte vaults, `vault-settings-v1` codes, setup
+  backup-wallet setups, 7,062-byte, 5,593-byte and 2,272-byte vaults, `vault-settings-v1` codes, setup
   record versions 1–2, and receipt-path tags (21, 24) are refused with clear
-  errors.
+  errors. A program replaced in place by a version with another account size
+  refuses its own older vaults, closing included: close them first.
 - **Missing standalone tools:** closing directly with the source wallet,
   Android MWA / other mobile wallet handoffs beyond Phantom, sweeping `intake`
   SOL / stray tokens from the pages without the kit, and a trade router are not
@@ -226,6 +227,12 @@ the kit's and plugin's end-to-end runs (they need a browser; the list's page
 test was written and only parsed), and the mainnet-fork tests. Nothing has run
 on devnet or mainnet. The byte encoding the passkey signs for a list is
 covered by tests and not by the proofs, as for a single proposal.
+
+The list's sales share one execution window, which `setup` now takes as
+`--execution-window` (30 to 600 seconds, still 120 unless given). An agent
+that waits for each sale to be final before the next fits about six or seven
+in 120 seconds if finality takes 13 seconds; a full list needs about 300. That
+is arithmetic, not a measurement on a public network.
 
 ## The treasury never trades (`feat/treasury-sleeves`)
 
