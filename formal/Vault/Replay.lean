@@ -114,10 +114,7 @@ theorem executed_once (r : Reach env hist s) :
       refine ⟨List.nodup_range' .., by omega, .inr ⟨trivial, fun n h => ?_⟩⟩
       have := List.mem_range'_1.1 h
       omega
-    case approve p t =>
-      rw [g.2.1] at once ⊢
-      exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
-    case approveSales ps t =>
+    case approve | approveSales =>
       rw [g.2.1] at once ⊢
       exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
     case loadSale signer p =>
