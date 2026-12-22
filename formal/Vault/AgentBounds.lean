@@ -160,20 +160,24 @@ theorem unsigned_step_keeps_routing : Claim.unsigned_step_keeps_routing := by
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inr ⟨signer, rfl, g.2.2.2, g.2.2.1, rfl⟩⟩
     all_goals exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inl rfl⟩
 
-private theorem roles (r : Reach env hist s) : s.opened = true →
-    s.creator ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
-      s.cfg.recovery, s.cfg.agent] ∧ s.cfg.agent ∉ [0, s.cfg.recovery] := by
+/-- An open vault's setup and funding wallet passed the opening's checks. -/
+private theorem opening_checked (r : Reach env hist s) : s.opened = true →
+    ∃ o, openingOK env.deployment o ∧ o.cfg = s.cfg ∧ o.signer = s.creator := by
   induction r with
   | nil => simp [initial]
   | @next hist s e z prev step ih =>
     cases step with | commit now g runtime funds seq =>
       cases e
-      case walletOpen o t => exact fun _ => ⟨g.2.1.signer, g.2.1.agent⟩
+      case walletOpen o t => exact fun _ => ⟨o, g.2.1, rfl, rfl⟩
       all_goals exact ih
 
 theorem agent_key_distinct : Claim.agent_key_distinct := by
   intro env hist s r opened
-  obtain ⟨creator, agent⟩ := roles r opened
+  obtain ⟨o, ok, cfg, wallet⟩ := opening_checked r opened
+  have creator := ok.signer
+  have agent := ok.agent
+  rw [cfg, wallet] at creator
+  rw [cfg] at agent
   refine ⟨creator, agent, ?_⟩
   intro signer z step
   cases step with | commit now g runtime funds seq =>
@@ -278,10 +282,7 @@ theorem open_swap (r : Reach env hist s) :
       case deposit => exact ih saved h
       all_goals first
         | (cases h; done)
-        | (rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
-           · rw [sn] at h; cases h
-           · cases eq
-           · cases eq)
+        | (rw [no_open_swap seq (by simp) (by simp)] at h; cases h)
 
 namespace Claim
 
@@ -384,10 +385,7 @@ theorem begun_proposals_unique : Claim.begun_proposals_unique := by
       refine ⟨List.nodup_range' .., by omega, .inr ⟨trivial, fun n h => ?_⟩⟩
       have := List.mem_range'_1.1 h
       omega
-    case approve p t =>
-      rw [g.2.1] at once ⊢
-      exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
-    case approveSales ps t =>
+    case approve | approveSales =>
       rw [g.2.1] at once ⊢
       exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
     case loadSale signer p =>
@@ -644,18 +642,12 @@ private theorem swap_output (r : Reach env hist s)
 private theorem withheld_le (d : Deployment) (e : Event) (m : Address) (mv : Move)
     (h : tokenTransfer d e = some (m, mv)) : withheld d e ≤ mv.amount := by
   cases e <;> simp only [tokenTransfer] at h <;> try contradiction
-  case beginSwap signer p a f to => cases h; exact charge_le d _ _ _
-  case finishSwap => simp [withheld]
-  case withdraw w to t => cases h; exact charge_le d _ _ _
-  case sweep w =>
+  case beginSwap | withdraw => cases h; exact charge_le d _ _ _
+  case finishSwap | executeMove => simp [withheld]
+  case sweep | stray =>
     split at h
     · contradiction
     · cases h; exact charge_le d _ _ _
-  case stray kind w =>
-    split at h
-    · contradiction
-    · cases h; exact charge_le d _ _ _
-  case executeMove => simp [withheld]
 
 /-- Every lowered token balance is the source of the step's token
     transfer, lowered by exactly the units moved, or the account a closing
@@ -989,45 +981,37 @@ private theorem approved_step (step : Step env s e z) :
     (e.approvals = [] → ∀ p ∈ z.approved, p ∈ s.approved) ∧
     ∀ p, e.swapProposal = some p → p ∈ s.approved := by
   cases step with | commit now g runtime funds seq =>
-    cases e
-    case finishSwap p a route n =>
-      obtain ⟨_, _, ⟨tm, hs⟩, _, _, saved, hsw, _⟩ := g
-      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
-        State.approved, Slot.standing, after, controlAfter, hs, hsw, Nat.add_comm]
-      exact fun _ => .inr
+    cases e <;> simp only [Event.begun, Event.executed, Event.approvals, Event.swapProposal,
+      startable, State.approved, after, controlAfter]
     case deposit =>
       exact ⟨Nat.le_of_eq (Nat.zero_add _), Nat.le_of_eq (Nat.zero_add _), fun _ _ h => h, fun _ h => by cases h⟩
+    case finishSwap p a route n =>
+      obtain ⟨_, _, ⟨tm, hs⟩, _, _, saved, hsw, _⟩ := g
+      simp [Slot.standing, hs, hsw, Nat.add_comm]
+      exact fun _ => .inr
     all_goals have none := no_open_swap seq (by simp) (by simp)
     case beginSwap signer p a following to =>
       obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
-      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
-        State.approved, Slot.standing, after, controlAfter, hs, none, Nat.add_comm]
+      simp [Slot.standing, hs, none, Nat.add_comm]
     case executeMove p =>
       obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
-      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
-        State.approved, Slot.standing, after, controlAfter, hs, none, Nat.add_comm]
+      simp [Slot.standing, hs, none, Nat.add_comm]
       exact fun _ => .inr
-    case approve p t =>
-      simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
-        State.approved, Slot.standing, after, controlAfter, g.2.1, none, Nat.add_comm]
-    case approveSales ps t =>
-      simp +contextual [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
-        State.approved, SaleList.standing, after, controlAfter, g.2.1, none]
+    case approve p t => simp [Slot.standing, g.2.1, none, Nat.add_comm]
+    case approveSales ps t => simp +contextual [SaleList.standing, g.2.1, none]
     case loadSale signer p =>
       obtain ⟨_, _, _, empty, ps, tm, hs, mem, _⟩ := g
       have less := filter_shorter mem
       have rest : ((SaleList.approved ps tm).without p.seq).standing = ps.filter (·.seq != p.seq) := by
         simp only [SaleList.without]; split <;> simp_all [SaleList.standing]
-      simp only [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
-        State.approved, after, controlAfter, empty, hs, SaleList.load, none, rest, ite_true]
+      simp only [empty, hs, SaleList.load, none, rest, ite_true]
       simp only [Slot.standing, SaleList.standing, List.singleton_append, List.nil_append,
         List.length_cons, List.length_nil, Option.toList]
       refine ⟨by omega, by omega, fun _ q h => ?_, by simp⟩
       rcases List.mem_cons.1 h with rfl | h
       · exact mem
       · exact (List.mem_filter.1 h).1
-    all_goals simp [Event.begun, Event.executed, Event.approvals, Event.swapProposal, startable,
-      State.approved, Slot.standing, SaleList.standing, after, controlAfter, none]
+    all_goals simp [Slot.standing, SaleList.standing, none]
 
 /-- Every event of a segment without the owner, seen from its first state. -/
 private def segInv (d : Deployment) (s₀ : State) (seg : List Event) (z : State) : Prop :=
@@ -1050,13 +1034,10 @@ private theorem seg_step (step : Step env s e z) (ok : e.agentOrAnyone = true)
   obtain ⟨b, x, stays, here⟩ := approved_step step
   have unsigned : e.approvals = [] := by cases e <;> first | rfl | cases ok
   simp only [unsigned, List.length_nil, Nat.add_zero] at b x
-  have flags : z.cfg = s.cfg ∧ z.creator = s.creator ∧ z.destinations = s.destinations ∧
-      z.listed = s.listed ∧ z.counter = s.counter ∧ z.opened = s.opened ∧
-      z.confirmed = s.confirmed ∧ z.locked = s.locked ∧ z.exitTo = s.exitTo := by
-    cases step
-    cases e <;> first | (cases ok; done) | exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   have exitFixed : s.exitTo = s₀.exitTo := fixed.2.2.2.2.2.2.2.2
-  refine ⟨by simpa only [flags] using fixed, ?_, ?_, fun p h => sub p (stays unsigned p h), ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, fun p h => sub p (stays unsigned p h), ?_, ?_⟩
+  · cases step
+    cases e <;> first | (cases ok; done) | exact fixed
   · intro e' mem p h
     rcases List.mem_cons.mp mem with rfl | old
     · exact sub p (here p h)
