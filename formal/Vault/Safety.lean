@@ -25,16 +25,10 @@ theorem enrolled_origin (r : Reach env hist s) :
         exact ⟨rfl, ⟨o, t, .head _, rfl, rfl, g.2.2.2.1⟩, g.2.1.setup⟩
       all_goals exact ⟨(ih w mem).1, confirm_cons (ih w mem).2⟩
 
-private theorem opened_iff_confirmed (r : Reach env hist s) :
-    s.opened = s.confirmed := by
-  induction r with
-  | nil => rfl
-  | next _ st ih =>
-    cases st with | commit _ _ _ _ _ =>
-      cases ‹Event› <;> first | exact ih | rfl
-
-private theorem unconfirmed_destinations (r : Reach env hist s) :
-    s.confirmed = false → s.destinations = [] := by
+/-- What the opening sets together and no later step changes. -/
+private theorem opening_facts (r : Reach env hist s) :
+    s.opened = s.confirmed ∧ (s.confirmed = false → s.destinations = []) ∧
+    (s.confirmed = true → s.creator ∈ s.destinations) := by
   induction r with
   | nil => simp [initial]
   | next _ st ih =>
@@ -44,16 +38,8 @@ private theorem unconfirmed_destinations (r : Reach env hist s) :
 private theorem enrolled_active (r : Reach env hist s) (mem : w ∈ s.destinations) :
     s.confirmed = true := by
   cases h : s.confirmed
-  · simp [unconfirmed_destinations r h] at mem
+  · simp [(opening_facts r).2.1 h] at mem
   · rfl
-
-private theorem creator_enrolled (r : Reach env hist s) :
-    s.confirmed = true → s.creator ∈ s.destinations := by
-  induction r with
-  | nil => simp [initial]
-  | next _ st ih =>
-    cases st with | commit _ _ _ _ _ =>
-      cases ‹Event› <;> first | exact ih | simp [after, controlAfter]
 
 private theorem reachable_modes (r : Reach env hist s) :
     (∀ w, s.exitTo = some w → s.confirmed = true ∧ w = s.creator) ∧
@@ -73,7 +59,7 @@ private theorem reachable_modes (r : Reach env hist s) :
 theorem exit_target (r : Reach env hist s) (h : s.exitTo = some w) :
     w = s.creator ∧ ConfirmedBy env s.cfg w hist := by
   obtain ⟨hc, rfl⟩ := (reachable_modes r).1 _ h
-  exact ⟨rfl, (enrolled_origin r _ (creator_enrolled r hc)).2⟩
+  exact ⟨rfl, (enrolled_origin r _ ((opening_facts r).2.2 hc)).2⟩
 
 private theorem payout_wallet (r : Reach env hist s) (step : Step env s e z)
     (pay : e.wallet = some w) : w = s.creator ∧ ConfirmedBy env s.cfg w hist := by
@@ -82,7 +68,7 @@ private theorem payout_wallet (r : Reach env hist s) (step : Step env s e z)
     case withdraw => exact enrolled_origin r _ g.1
     case sweep => exact exit_target r g.1
     case sweepSol => exact exit_target r g.1
-    case stray => exact (enrolled_origin r _ (creator_enrolled r g.2.1)).2
+    case stray => exact (enrolled_origin r _ ((opening_facts r).2.2 g.2.1)).2
 
 private theorem sweep_beneficiary (h : tokenTarget d w) (paid : a ∈ sweepBeneficiaries d w) :
     w.wallet = a := by
@@ -110,14 +96,16 @@ theorem payout_to_confirmed_wallet (r : Reach env hist s) (step : Step env s e z
 theorem unopened_no_outflow (r : Reach env hist s) (ho : s.opened = false)
     (step : Step env s e z) (notWalletOpen : ∀ o t, e ≠ .walletOpen o t)
     (notDeposit : ∀ src b n m u, e ≠ .deposit src b n m u) : False := by
-  have hc : s.confirmed = false := by rw [← opened_iff_confirmed r, ho]
-  obtain ⟨ex, slot⟩ := reachable_modes r
-  have empty := unconfirmed_destinations r hc
-  specialize slot hc
+  have hc : s.confirmed = false := by rw [← (opening_facts r).1, ho]
+  have nowhere := (opening_facts r).2.1 hc
+  obtain ⟨noProposal, noSales⟩ := (reachable_modes r).2 hc
+  have noExit : ∀ w, s.exitTo ≠ some w := fun w h => by
+    cases hc.symm.trans ((reachable_modes r).1 w h).1
   cases step with | commit _ g _ =>
     cases e
     case deposit => exact notDeposit _ _ _ _ _ rfl
-    all_goals simp_all [Allowed, Active]
+    case walletOpen => exact notWalletOpen _ _ rfl
+    all_goals simp [Allowed, Active, ho, hc, nowhere, noProposal, noSales, noExit] at g
 
 theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
     o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
