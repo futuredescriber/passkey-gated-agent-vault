@@ -24,9 +24,10 @@ data-less program address `["sleeve", vault, i]`, as today.
 | 1–3, trading sleeves (for example meme, alt, blue chip) | wrapped SOL or USDC, chosen at opening | Trade their own token list under their own caps |
 
 A vault opens with 1 to 4 sleeves; one that trades needs at least two. The layout always has room for four, so
-the account is **5,593 bytes** (2,272 + 3 × 1,107 for three more sleeves). Its
-rent is never returned: (5,593 + 128) × 5,080 = 29,062,680 lamports
-(0.029 SOL) at mainnet's 2026-12-01 rate, up from 0.012 SOL.
+the account is **6,300 bytes** (2,272, 3 × 1,107 for three more sleeves, and
+707 for the [sale list](#sale-lists)). Its
+rent is never returned: (6,300 + 128) × 5,080 = 32,654,240 lamports
+(0.033 SOL) at mainnet's 2026-12-01 rate, up from 0.012 SOL.
 
 Every trading sleeve has its own reserve, caps, buy and sell windows, token
 list (fixed or expandable) and positions.
@@ -55,6 +56,39 @@ cap or window, and no rule of the program limits its size or how often it
 happens. It pays no one: the money stays in the vault, in one of its own
 sleeves.
 
+## Sale lists
+
+One passkey approval can cover up to eight sales, so an owner can clear out
+several tokens with one tap. A list only sells.
+
+- **What it is.** The agent records the list (`record_sales`, tag 31): each
+  entry names a trading sleeve, a token it holds, an exact amount and its own
+  minimum, and pays into that sleeve's reserve. A buy, a move, the treasury or
+  an unlisted token is refused.
+- **What the passkey signs.** Every entry, all eight slots, in one message
+  (`approve_sales`, tag 32, kind 15). The approval page shows the total
+  minimum first, then every sale.
+- **How it runs.** The agent takes one entry at a time into the proposal slot
+  (`load_sale`, tag 33) and the usual `begin_swap` and `finish_swap` carry it
+  out under all of their own checks, each sale in its own transaction. An
+  entry is loaded at most once. One sale below its minimum leaves the others
+  untouched.
+- **One window.** The execution window starts at the tap and covers the whole
+  list; loading an entry does not extend it. What has not run by then needs a
+  new list and a new tap.
+- **One live thing.** Nothing else can be recorded while a proposal or a list
+  waits or is approved. `cancel_proposal` stops what is left of a list, and so
+  do lock down and closing.
+- **A larger sell limit.** Selling eight positions, each up to the per-trade
+  cap, has to fit in one day, so a sleeve's 24-hour limit on sells is the
+  larger of its 24-hour cap and eight times its per-trade cap
+  (`trade::sell_cap`), measured at purchase cost. Buys keep the 24-hour cap.
+  The cost of that: a compromised agent, with an owner who approves sales at
+  worthless minimums, can sell away more in a day than before. At the kit's
+  default caps the most that buys and sells together can lose in a day goes
+  from 0.10 to 0.13 SOL of purchase cost; at the hard ceilings, from 2.5 to
+  3.25 SOL, and with six approvals instead of ten.
+
 ## Names
 
 A sleeve is a number to the program, and nothing on chain holds a name. Every
@@ -70,7 +104,7 @@ goes: every instruction and every signed message carries the sleeve number.
 ## Instructions
 
 Unchanged numbering; removed numbers stay unused. New: tag 30 and proposal
-kind 3.
+kind 3, and for sale lists tags 31 to 33 and message kind 15.
 
 | Tag | Instruction | Change |
 |---|---|---|
@@ -78,13 +112,16 @@ kind 3.
 | 1 | `record_proposal` | Refuses a swap in sleeve 0. Also records a move (kind 3): from sleeve, to sleeve (different, both opened), one mint that is a reserve asset (wrapped SOL or USDC), amount above zero, minimum 0 |
 | 2, 3 | `cancel_proposal`, `approve` | Unchanged. The passkey signs the move's exact terms: kind, from sleeve, to sleeve, mint (twice), decimals, sequence, amount, times |
 | 30 | `execute_move` (new) | Anyone carries out an approved move once, inside the execution window: exactly the approved amount, from the from-sleeve's token account to the to-sleeve's, both the sleeves' associated accounts for the approved mint. Clears the proposal |
-| 4, 5 | `begin_swap`, `finish_swap` | Unchanged; only swaps (kind 1) |
+| 31 | `record_sales` (new) | The agent records one to eight sales as one pending list; each takes its own sequence number |
+| 32 | `approve_sales` (new) | The passkey approves the whole list (message kind 15), which starts one execution window |
+| 33 | `load_sale` (new) | The agent puts one unused entry of the approved list in the empty proposal slot, approved when the list was |
+| 4, 5 | `begin_swap`, `finish_swap` | Unchanged; only swaps (kind 1), listed or not |
 | 7 | `withdraw` | Treasury (sleeve 0) only, to the opening wallet; reads and writes no positions, as the treasury has none |
 | 8, 26 | `exit`, `close_to_source` | Unchanged |
 | 11, 12, 17 | `sweep`, `sweep_sol`, `wrap_sol` | Unchanged: they already take a sleeve number, so exit sweeps work per sleeve |
 | 23, 27 | `sweep_in`, `sweep_stray` | Unchanged: deposits land in sleeve 0 |
 | 28 | `add_token` | Takes a sleeve number; that sleeve must be expandable, which the treasury never is. The passkey signs mint (32) and sleeve (1) |
-| 13 | `lock_down` | Unchanged |
+| 13 | `lock_down` | Also clears a sale list, as `cancel_proposal`, `exit` and `close_to_source` do |
 
 A move retires the moved units from the source sleeve's positions, as a
 sweep does, and they arrive in the destination sleeve without a
@@ -95,7 +132,8 @@ stop swaps.
 
 ## What the agent key alone can do
 
-Record or cancel a swap or move proposal, begin and finish an approved swap,
+Record or cancel a swap or move proposal or a sale list, load an approved
+list's sales one at a time, begin and finish an approved swap,
 carry out an approved move, wrap SOL already at a sleeve address, sweep the
 deposit address into the treasury, and create its own lookup tables. It cannot
 approve, withdraw, exit, lock down, add a token, or change any setting. Without

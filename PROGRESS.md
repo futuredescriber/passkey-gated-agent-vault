@@ -936,3 +936,212 @@ def treasury_spent_by_owner : Prop :=
                 (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
                   ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet)
 ```
+
+## Stage 8: sale lists (`vault/sale-list`, not merged)
+
+One passkey approval can cover up to eight sales. Design and reasons:
+[docs/SLEEVES.md](docs/SLEEVES.md#sale-lists). The branch sits on top of the
+treasury branch and nothing in that branch depends on it.
+
+- **Program.** Three instructions (`record_sales` 31, `approve_sales` 32,
+  `load_sale` 33) and one message kind (15). `core/src/sales.rs` has the rules,
+  `src/ix/sales.rs` the handlers. The account grows from 5,593 to 6,300 bytes,
+  so accounts of the size before are refused. A sleeve's 24-hour sell limit is
+  now the larger of its 24-hour cap and eight per-trade caps. Everything that
+  moves money is unchanged: a listed sale runs through the same `begin_swap`
+  and `finish_swap`.
+- **Page, client, kit.** The approval page shows a list's total minimum first,
+  then every sale. The Hermes plugin here has no tool for lists.
+- **Proofs.** `formal` certifies 55 claims (51 before), `formal-extracted` 32
+  (29 before) over 930 theorems (860 before). No assumption was added, no claim
+  was removed. New in `formal`: `sales_only_sell`, `loaded_sale_authorized`,
+  `sales_loaded_once`, `sale_list_reachable`; in `formal-extracted`:
+  `program_sales_only_sell`, `program_loaded_sale_authorized`,
+  `program_sales_loaded_once`.
+
+Checks, and what was not run, are in `docs/STATUS.md` ("Sale lists").
+
+### Claim statements changed in stage 8
+
+`ApprovedBy`, which many claims use, now means "the passkey signed this
+proposal, with exactly its terms, alone or as one entry of a signed list".
+That widens these without changing their text: `begin_authorized`,
+`swap_authorized`, `treasury_debit_classified`,
+`custody_lamport_debit_classified`, `tokens_leave_only_approved`,
+`treasury_spent_by_owner` and their extracted counterparts. Old and new
+meaning:
+
+```lean
+-- old
+def ApprovedBy (env : Env) (cfg : Config) (p : Proposal) (hist : List Event) :=
+  ∃ t, Event.approve p t ∈ hist ∧ env.signed cfg.credential
+    ⟨cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩
+-- new
+def ApprovedAlone (env : Env) (cfg : Config) (p : Proposal) (t : Ticket) (hist : List Event) : Prop :=
+  Event.approve p t ∈ hist ∧ env.signed cfg.credential
+    ⟨cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩
+def ApprovedInList (env : Env) (cfg : Config) (p : Proposal) (t : Ticket) (hist : List Event) : Prop :=
+  ∃ ps, p ∈ ps ∧ Event.approveSales ps t ∈ hist ∧ env.signed cfg.credential
+    ⟨cfg.network, env.deployment.program, env.deployment.vault, 15, t, .approveSales ps⟩
+def ApprovedBy (env : Env) (cfg : Config) (p : Proposal) (hist : List Event) : Prop :=
+  ∃ t, ApprovedAlone env cfg p t hist ∨ ApprovedInList env cfg p t hist
+```
+
+`program_move_authorized` changed as `move_authorized` below. The events of a
+list count as trades (`Trades`), so `final_flags` also says that none of them
+happens on a locked or closing vault.
+
+#### `begins_bounded_by_approvals` (`formal/Vault/AgentBounds.lean`)
+
+Reworded, because one signature can now approve several swaps. `Event.approvals` lists the sequence numbers an event approves: one for a signed proposal, up to eight for a signed list.
+
+Old:
+```lean
+def begins_bounded_by_approvals : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s →
+    (hist.filterMap Event.begun).length ≤ (hist.filterMap Event.approval).length
+```
+
+New:
+```lean
+def begins_bounded_by_approvals : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s →
+    (hist.filterMap Event.begun).length ≤ (hist.flatMap Event.approvals).length
+```
+
+#### `begin_within_window` (`formal/Vault/AgentBounds.lean`)
+
+The approval may be of the proposal alone or of a list that holds it. The time bound is unchanged, and a listed sale is held to the time its list was approved.
+
+Old:
+```lean
+def begin_within_window : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {signer : Address} {p : Proposal}
+    {a : SwapAccounts} {following : Option (Nat × SwapAccounts)} {to : Payee} {z : State},
+    Reach env hist s → Step env s (.beginSwap signer p a following to) z →
+      ∃ now t, env.runtimeOK now s (.beginSwap signer p a following to) ∧
+        Event.approve p t ∈ hist ∧
+        env.signed s.cfg.credential
+          ⟨s.cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩ ∧
+        now ≤ p.approveBy + s.cfg.window ∧ now ≤ t.expires + s.cfg.window
+```
+
+New:
+```lean
+def begin_within_window : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {signer : Address} {p : Proposal}
+    {a : SwapAccounts} {following : Option (Nat × SwapAccounts)} {to : Payee} {z : State},
+    Reach env hist s → Step env s (.beginSwap signer p a following to) z →
+      ∃ now t, env.runtimeOK now s (.beginSwap signer p a following to) ∧
+        (ApprovedAlone env s.cfg p t hist ∨ ApprovedInList env s.cfg p t hist) ∧
+        now ≤ p.approveBy + s.cfg.window ∧ now ≤ t.expires + s.cfg.window
+```
+
+#### `agent_only_segment` (`formal/Vault/AgentBounds.lean`)
+
+**The one real loosening.** Without a new signature, the agent could begin at most one swap; now it can begin as many as stood approved when the run of events started: one, or up to eight when a signed list stood. `State.approved` is the slot's approved proposal plus the sales left in an approved list.
+
+Old:
+```lean
+def agent_only_segment : Prop :=
+  ∀ {env : Env} {hist seg : List Event} {s₀ z : State},
+    Reach env hist s₀ → Run (Step env) s₀ seg z →
+    (∀ e ∈ seg, e.agentOrAnyone = true) →
+      (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+        z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+        z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+      (∀ signer p a following to, Event.beginSwap signer p a following to ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p a route n, Event.finishSwap p a route n ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p, Event.executeMove p ∈ seg →
+        (∃ tm, s₀.slot = .approved p tm) ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (seg.filterMap Event.begun).length ≤ 1 ∧
+      (seg.filterMap Event.executed).length ≤ 1 ∧
+      (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w)
+```
+
+New:
+```lean
+def agent_only_segment : Prop :=
+  ∀ {env : Env} {hist seg : List Event} {s₀ z : State},
+    Reach env hist s₀ → Run (Step env) s₀ seg z →
+    (∀ e ∈ seg, e.agentOrAnyone = true) →
+      (z.cfg = s₀.cfg ∧ z.creator = s₀.creator ∧ z.destinations = s₀.destinations ∧
+        z.listed = s₀.listed ∧ z.counter = s₀.counter ∧ z.opened = s₀.opened ∧
+        z.confirmed = s₀.confirmed ∧ z.locked = s₀.locked ∧ z.exitTo = s₀.exitTo) ∧
+      (∀ signer p a following to, Event.beginSwap signer p a following to ∈ seg →
+        p ∈ s₀.approved ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p a route n, Event.finishSwap p a route n ∈ seg →
+        p ∈ s₀.approved ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (∀ p, Event.executeMove p ∈ seg →
+        p ∈ s₀.approved ∧ ApprovedBy env s₀.cfg p hist) ∧
+      (seg.filterMap Event.begun).length ≤ s₀.approved.length ∧
+      (seg.filterMap Event.executed).length ≤ s₀.approved.length ∧
+      s₀.approved.length ≤ 8 ∧
+      (s₀.exitTo = none → ∀ e ∈ seg, beneficiaries env.deployment e ≠ [] →
+        ∃ kind w, e = .stray kind w)
+```
+
+#### `lock_effective` (`formal/Vault/Lockdown.lean`)
+
+Stronger: a locked vault holds no sale list either.
+
+Old:
+```lean
+def lock_effective : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s → s.locked = true →
+    s.slot = .empty ∧ s.swap = none ∧
+    ∀ e z, Step env s e z → e.afterLock = true
+```
+
+New:
+```lean
+def lock_effective : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s → s.locked = true →
+    s.slot = .empty ∧ s.sales = .empty ∧ s.swap = none ∧
+    ∀ e z, Step env s e z → e.afterLock = true
+```
+
+#### `exit_effective` (`formal/Vault/Lockdown.lean`)
+
+Stronger: a closing vault holds no sale list either.
+
+Old:
+```lean
+def exit_effective : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s → s.exitTo ≠ none →
+    s.slot = .empty ∧ s.swap = none ∧
+    ∀ e z, Step env s e z → e.afterExit = true
+```
+
+New:
+```lean
+def exit_effective : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s → s.exitTo ≠ none →
+    s.slot = .empty ∧ s.sales = .empty ∧ s.swap = none ∧
+    ∀ e z, Step env s e z → e.afterExit = true
+```
+
+#### `move_authorized` (`formal/Vault/Moves.lean`)
+
+Stronger: a move is always approved on its own, never as part of a list.
+
+Old:
+```lean
+def move_authorized : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {p : Proposal} {z : State},
+    Reach env hist s → Step env s (.executeMove p) z →
+      ApprovedBy env s.cfg p hist ∧ p.isMove = true ∧ s.locked = false ∧
+      s.exitTo = none ∧ s.swap = none ∧ z.slot = .empty
+```
+
+New:
+```lean
+def move_authorized : Prop :=
+  ∀ {env : Env} {hist : List Event} {s : State} {p : Proposal} {z : State},
+    Reach env hist s → Step env s (.executeMove p) z →
+      (∃ t, ApprovedAlone env s.cfg p t hist) ∧ p.isMove = true ∧ s.locked = false ∧
+      s.exitTo = none ∧ s.swap = none ∧ z.slot = .empty
+```

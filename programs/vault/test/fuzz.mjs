@@ -35,7 +35,12 @@
 //       only its two sleeve balances, by the same amount, paying no one;
 //       withdrawals come only from the treasury;
 //   (h) the treasury never trades: no setup opens in which it could, and no
-//       swap is ever recorded in it, so it never has a position.
+//       swap is ever recorded in it, so it never has a position;
+//   (i) a sale list only holds sales from trading sleeves into their own
+//       reserves; it needs the agent's record and one passkey approval of the
+//       whole list; each of its sales goes into the proposal slot at most
+//       once, with exactly its terms and the list's approval time, moving
+//       nothing, and only the usual swap then carries it out.
 //
 // This is a test of the rules above against random sequences, not a proof:
 // it explores what the generator can produce, and nothing else.
@@ -58,6 +63,7 @@ const { TOKEN_PROGRAM, TOKEN_2022_PROGRAM, SYSTEM_PROGRAM, ATA_PROGRAM, INSTRUCT
 const { u8, u64, concat, addressBytes } = V;
 const TAG = V.TAG;
 const NAMES = Object.fromEntries(Object.entries(TAG).map(([k, v]) => [v, k]));
+const LIST_STATE = V.PROPOSAL_STATE;
 const FEE_PER_SIGNATURE = 5_000n;
 const MAX_LIVE = 3;
 const codec = getAddressCodec();
@@ -391,7 +397,7 @@ class World {
     vr.strays = []; // { kind: 0|1, owner, account, mint }
     vr.stage = 'setup';
     vr.opened = false;
-    vr.m = { approval: null, lastPasskey: null };
+    vr.m = { approval: null, list: null, lastPasskey: null };
     await this.env.fund(vr.creator.address, 5_000_000_000n);
     await this.env.fund(vr.refundKey.address, 100_000_000n);
     // The creator's token accounts exist, so payouts can land (anyone could create them).
@@ -600,6 +606,12 @@ function checkVaultState(w, vr, before, after) {
   if (v.destinations.length !== 1 || v.destinations[0] !== v.creatorWallet) fail('(b)', `vault ${vr.id}'s only destination is not its creator`);
   if (v.exiting && v.exitDestination !== v.creatorWallet) fail('(b)', `vault ${vr.id} exits to ${v.exitDestination}, not its creator`);
   if ((v.exiting || v.lockedDown) && v.proposal.state !== V.PROPOSAL_STATE.none) fail('(e)', `vault ${vr.id} holds a proposal while exiting or locked down`);
+  if ((v.exiting || v.lockedDown) && v.sales.state !== LIST_STATE.none) fail('(e)', `vault ${vr.id} holds a sale list while exiting or locked down`);
+  if (v.sales.state !== LIST_STATE.none) {
+    const { entries, left } = v.sales;
+    if (entries.length < 1 || entries.length > V.MAX_SALES || left !== entries.filter((x) => !x.used).length || left < 1) fail('(i)', `vault ${vr.id}'s sale list miscounts its sales`);
+    if (entries.some((x) => x.sleeve === 0 || x.outputMint !== v.sleeves[x.sleeve]?.reserveMint || x.inputMint === x.outputMint)) fail('(i)', `vault ${vr.id}'s sale list holds something other than a sale into its sleeve's reserve`);
+  }
   if (v.swap.open) fail('(c)', `vault ${vr.id}'s swap flag is set between transactions`);
   v.sleeves.forEach((x, i) => {
     for (const pos of x.positions) {
@@ -794,14 +806,14 @@ const ACTIONS = {
       : !v.creatorConfirmed ? 'not active' : v.lockedDown ? 'locked down' : v.exiting ? 'exiting'
         : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
     const res = await w.step(vr, `record_proposal/${index === 0 ? 'treasury ' : ''}${side}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
-    if (res.r.ok) vr.m.approval = null; // a new proposal replaces any approval
+    if (res.r.ok) (vr.m.approval = null), (vr.m.list = null); // a new proposal replaces any approval
   },
 
   async cancel(w, vr) {
     const signerVariant = w.r.weighted([['agent', 4], ['adversary', 1], ['refund key', 1]]);
     const signer = { agent: vr.agent, adversary: w.r.pick(w.adversaries), 'refund key': vr.refundKey }[signerVariant];
     const res = await w.step(vr, `cancel_proposal/${signerVariant}`, { ixs: [I.cancelProposal({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault })], signers: [signer], mustFail: signerVariant !== 'agent' ? 'only the agent cancels' : null });
-    if (res.r.ok) vr.m.approval = null;
+    if (res.r.ok) (vr.m.approval = null), (vr.m.list = null);
   },
 
   async approve(w, vr) {
@@ -826,12 +838,100 @@ const ACTIONS = {
     }
   },
 
+  async recordSales(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const r = w.r;
+    const v = w.vaultOf(vr);
+    const now = w.now();
+    // What the trading sleeves hold of the listed token, sold in up to eight parts.
+    const holders = vr.sl.filter((x) => x.index > 0 && (v.sleeves[x.index].positions.find((p) => p.mint === w.TOK)?.held ?? 0n) > 0n);
+    // Nothing to sell yet: mostly get on with a buy instead.
+    if (!holders.length && !v.lockedDown && !v.exiting && r.chance(0.85)) return ACTIONS.swap(w, vr);
+    const trading = vr.sl.filter((x) => x.index > 0);
+    const saleOf = (sl, parts) => {
+      const held = v.sleeves[sl.index].positions.find((p) => p.mint === w.TOK)?.held ?? 1_000n;
+      return { sleeve: sl.index, inputMint: w.TOK, outputMint: sl.reserve, amount: r.big(1n, held / BigInt(parts) + 1n), minOut: r.big(1n, sl.reserve === USDC_MINT ? 1_000_000n : 5_000_000n) };
+    };
+    const count = 1 + r.int(V.MAX_SALES);
+    const from = holders.length ? holders : trading.length ? trading : vr.sl;
+    const entries = Array.from({ length: count }, () => saleOf(r.pick(from), count));
+    const variant = r.weighted([['sales', 12], ['a buy among them', 1], ['from the treasury', 1], ['an unlisted token', 1], ['no minimum', 1], ['approve-by too far', 1], ['by an adversary', 1]]);
+    const at = r.int(count);
+    const e = entries[at];
+    if (variant === 'a buy among them') entries[at] = { ...e, inputMint: e.outputMint, outputMint: w.TOK };
+    if (variant === 'from the treasury') entries[at] = { ...e, sleeve: 0, outputMint: WSOL_MINT };
+    if (variant === 'an unlisted token') entries[at] = { ...e, inputMint: w.TOK2 };
+    if (variant === 'no minimum') entries[at] = { ...e, minOut: 0n };
+    const approveBy = variant === 'approve-by too far' ? now + V.MAX_APPROVE_BY_SECS + 1 : now + 1 + r.int(V.MAX_APPROVE_BY_SECS);
+    const signer = variant === 'by an adversary' ? r.pick(w.adversaries) : vr.agent;
+    const mustFail = variant !== 'sales' ? variant : v.lockedDown ? 'locked down' : v.exiting ? 'exiting' : entries.some((x) => x.sleeve === 0) ? 'the treasury never trades' : null;
+    const res = await w.step(vr, `record_sales/${variant}`, { ixs: [I.recordSales({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, entries, approveBy })], signers: [signer], mustFail });
+    if (!res.r.ok) return;
+    const l = w.vaultOf(vr);
+    if (l.sales.entries.length !== count || l.sales.entries.some((x, i) => x.used || x.seq !== v.proposalSeq + BigInt(i) + 1n || ['sleeve', 'inputMint', 'outputMint', 'amount', 'minOut'].some((k) => x[k] !== entries[i][k])))
+      fail('(i)', 'the recorded sale list differs from the agent\'s terms');
+    if (l.proposalSeq !== v.proposalSeq + BigInt(count)) fail('(i)', 'a sale list did not take one number per sale');
+    vr.m.approval = null;
+    vr.m.list = { approvedAt: null, loaded: new Set() };
+    // Lists only show their rules when they are carried through: mostly go straight on.
+    if (r.chance(0.7)) await ACTIONS.approveSales(w, vr);
+  },
+
+  async approveSales(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const v = w.vaultOf(vr);
+    if (v.sales.state === LIST_STATE.none && w.r.chance(0.7)) return ACTIONS.recordSales(w, vr);
+    const variant = w.r.weighted(PASSKEY_VARIANTS);
+    const payload = V.payloads.approveSales(v);
+    const tamper = () => {
+      const p = Uint8Array.from(payload);
+      p[w.r.int(p.length)] ^= 1 << w.r.int(8);
+      return w.r.chance(0.5) ? { kind: V.MESSAGE.approveSales, payload: p } : { kind: V.MESSAGE.approve, payload };
+    };
+    const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.approveSales, payload, tamper, build: (approval) => I.approveSales({ programId: PROGRAM_ID, vault: vr.vault, approval }), variant });
+    const now = BigInt(w.now());
+    const mustFail = v.lockedDown ? 'locked down' : v.exiting ? 'exiting' : v.sales.state !== LIST_STATE.pending ? 'no pending sale list' : now > v.sales.approveBy ? 'the approve-by time has passed' : null;
+    const res = await passkeyStep(w, vr, 'approve_sales', variant, ixs, { mustFail });
+    if (!res?.r.ok) return;
+    vr.m.list.approvedAt = now;
+    if (w.r.chance(0.7)) await ACTIONS.loadSale(w, vr);
+  },
+
+  async loadSale(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const r = w.r;
+    const v = w.vaultOf(vr);
+    if (v.sales.state === LIST_STATE.none && r.chance(0.8)) return ACTIONS.recordSales(w, vr);
+    if (v.sales.state === LIST_STATE.pending && r.chance(0.8)) return ACTIONS.approveSales(w, vr);
+    const variant = r.weighted([['valid', 10], ['past the list', 1], ['by an adversary', 1]]);
+    const entries = v.sales.entries;
+    const index = variant === 'past the list' || !entries.length ? entries.length + r.int(3) : r.int(entries.length);
+    const signer = variant === 'by an adversary' ? r.pick(w.adversaries) : vr.agent;
+    const m = vr.m.list;
+    const now = BigInt(w.now());
+    // From the fuzzer's own record of what the passkey approved and what was loaded, not from the program's flags.
+    const mustFail = variant !== 'valid' ? variant : v.lockedDown ? 'locked down' : v.exiting ? 'exiting' : m?.approvedAt == null ? 'no list approved by a valid passkey'
+      : now > m.approvedAt + v.executionWindow ? 'the execution window has passed' : m.loaded.has(index) ? 'this sale was loaded before' : v.proposal.state !== V.PROPOSAL_STATE.none ? 'the slot is taken' : null;
+    const holdings = w.sleeveHoldings(vr);
+    const res = await w.step(vr, `load_sale/${variant}`, { ixs: [I.loadSale({ programId: PROGRAM_ID, executor: signer.address, vault: vr.vault, index })], signers: [signer], mustFail });
+    if (!res.r.ok) return;
+    const e = entries[index];
+    const p = w.vaultOf(vr).proposal;
+    if (p.state !== V.PROPOSAL_STATE.approved || p.kind !== V.PROPOSAL_KIND.swap || p.approvedAt !== m.approvedAt || ['seq', 'sleeve', 'inputMint', 'outputMint', 'amount', 'minOut'].some((k) => p[k] !== e[k]))
+      fail('(i)', 'a loaded sale differs from its entry in the approved list');
+    if (s(w.sleeveHoldings(vr)) !== s(holdings)) fail('(i)', 'loading a sale moved money');
+    m.loaded.add(index);
+    vr.m.approval = { seq: p.seq, approvedAt: m.approvedAt, variant: 'valid', fromList: true };
+    w.stats.salesLoaded = (w.stats.salesLoaded ?? 0) + 1;
+    if (r.chance(0.8)) await ACTIONS.swap(w, vr);
+  },
+
   async swap(w, vr) {
     if (!vr.opened) return ACTIONS.walletOpen(w, vr);
     const r = w.r;
     const v = w.vaultOf(vr);
     const p = v.proposal;
-    if (p.state === V.PROPOSAL_STATE.none) return ACTIONS.propose(w, vr);
+    if (p.state === V.PROPOSAL_STATE.none) return v.sales.state !== LIST_STATE.none ? ACTIONS.loadSale(w, vr) : ACTIONS.propose(w, vr);
     if (p.kind === V.PROPOSAL_KIND.move) return ACTIONS.moveFunds(w, vr);
     if (p.state === V.PROPOSAL_STATE.pending && r.chance(0.5)) return ACTIONS.approve(w, vr);
     const sl = vr.sl[p.sleeve];
@@ -884,6 +984,8 @@ const ACTIONS = {
     const side = inputMint === sl.reserve ? 'buy' : 'sell';
     const res = await w.step(vr, `swap/${variant}/${side}${sl.index ? ` in sleeve ${sl.index}` : ''}`, { ixs: [...approveIxs, ...sync, begin, ...route, ...finish], signers: [executor], mustFail, swapOf });
     if (res.r.ok) {
+      const fromList = vr.m.approval?.fromList;
+      if (fromList) w.stats.salesDone = (w.stats.salesDone ?? 0) + 1;
       vr.m.approval = null;
       // Replay: the same swap again (a slightly larger delivery, so the
       // transaction differs) without a new approval must be refused by the vault.
@@ -892,6 +994,7 @@ const ACTIONS = {
         if (w.tokenAmount(executorOut) < again) await w.mintTo(outputMint, executorOut, again + 10_000_000n);
         await w.step(vr, `swap/replay/${side}`, { ixs: [...sync, begin, tokenTransfer(executorOut, output, executor.address, again), ...finish], signers: [executor], mustFail: 'the approval was used by the swap before', swapOf });
       }
+      if (fromList && w.vaultOf(vr).sales.state !== LIST_STATE.none && r.chance(0.8)) await ACTIONS.loadSale(w, vr);
     }
   },
 
@@ -1034,6 +1137,7 @@ const ACTIONS = {
     const res = await w.step(vr, `record_move/${shape}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
     if (res.r.ok) {
       vr.m.approval = null;
+      vr.m.list = null;
       const p = w.vaultOf(vr).proposal;
       // (g) what was recorded is exactly what the agent asked for.
       if (p.kind !== V.PROPOSAL_KIND.move || p.sleeve !== from || p.toSleeve !== to || p.inputMint !== mint || p.outputMint !== mint || p.amount !== amount || p.minOut !== 0n)
@@ -1121,11 +1225,11 @@ function choose(w, vr) {
   if (r.chance(0.12)) return r.pick(Object.keys(ACTIONS));
   const v = vr.opened ? w.vaultOf(vr) : null;
   if (!vr.opened) return r.weighted([['walletOpen', 8], ['deposit', 1], ['strayIn', 1], ['straySol', 1], ['sweepIn', 1], ['wait', 1]]);
-  if (v.lockedDown && !v.exiting) return r.weighted([['withdraw', 3], ['exit', 2], ['closeToSource', 2], ['propose', 1], ['approve', 1], ['swap', 1], ['moveFunds', 1], ['executeMove', 1], ['sweepStray', 1], ['lockDown', 1], ['wait', 1]]);
+  if (v.lockedDown && !v.exiting) return r.weighted([['withdraw', 3], ['exit', 2], ['closeToSource', 2], ['propose', 1], ['approve', 1], ['swap', 1], ['moveFunds', 1], ['executeMove', 1], ['recordSales', 1], ['loadSale', 1], ['sweepStray', 1], ['lockDown', 1], ['wait', 1]]);
   const sweepable = vr.sl.some((x) => [x.wsol, x.tokAta, x.usdcAta].some((a) => w.raw(a)));
   if (v.exiting) return r.weighted([['sweep', sweepable ? 6 : 0.5], ['sweepSol', 2], ['sweepStray', 2], ['sweepIn', 1], ['withdraw', 1], ['exit', 1], ['swap', 1], ['propose', 1], ['executeMove', 1], ['strayIn', 1], ['wait', 1]]);
   return r.weighted([
-    ['propose', 6], ['approve', 6], ['swap', 7], ['moveFunds', vr.sl.length > 1 ? 6 : 1], ['cancel', 1], ['withdraw', 3], ['wait', 3], ['sweepIn', 1], ['strayIn', 1], ['straySol', 1],
+    ['propose', 6], ['approve', 6], ['swap', 7], ['moveFunds', vr.sl.length > 1 ? 6 : 1], ['recordSales', vr.sl.length > 1 ? 3 : 0.5], ['approveSales', v.sales.state !== LIST_STATE.none ? 6 : 0.5], ['loadSale', v.sales.state !== LIST_STATE.none ? 6 : 0.5], ['cancel', 1], ['withdraw', 3], ['wait', 3], ['sweepIn', 1], ['strayIn', 1], ['straySol', 1],
     ['enroll', 2], ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
   ]);
 }
@@ -1192,7 +1296,7 @@ export const traceHash = (trace) => crypto.createHash('sha256').update(trace.joi
 export function summary(res) {
   const tags = Object.entries(res.stats.tags).sort().map(([k, t]) => `${k} ${t.ok}/${t.tries}`).join(', ');
   return `seed ${res.seed}: ${res.steps} steps in ${res.seconds.toFixed(1)} s, ${res.stats.checks} vault checks, 0 violations\n` +
-    `vaults: ${s(res.stats.vaults)}, moves carried out: ${res.stats.moves ?? 0}\ninstructions (ok/tries): ${tags}\n` +
+    `vaults: ${s(res.stats.vaults)}, moves carried out: ${res.stats.moves ?? 0}, listed sales loaded: ${res.stats.salesLoaded ?? 0}, sold: ${res.stats.salesDone ?? 0}\ninstructions (ok/tries): ${tags}\n` +
     (res.missing.length ? `not both accepted and refused at least once: ${res.missing.join(', ')}` : `all ${Object.keys(TAG).length} instructions were both accepted and refused`);
 }
 

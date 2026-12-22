@@ -63,10 +63,10 @@ The vault account's layout and the program's rules that need only plain data
 (positions, the payout checks, the rolling window, the sleeve index check,
 and the rules of `withdraw`, `cancel_proposal`, `approve`, `lock_down`,
 `exit`, `close_to_source`, `sweep`, `sweep_sol`, `sweep_stray`, `sweep_in`,
-`add_token`, `record_proposal`, `begin_swap`, `finish_swap`, `execute_move` and
-`wallet_open`) are in a separate crate,
+`add_token`, `record_proposal`, `record_sales`, `approve_sales`, `load_sale`,
+`begin_swap`, `finish_swap`, `execute_move` and `wallet_open`) are in a separate crate,
 `programs/vault/core`, with no Solana dependencies, so that Charon and
-Aeneas can translate them to Lean (all 17 instructions,
+Aeneas can translate them to Lean (all 20 instructions,
 [`formal-extracted`](../formal-extracted/README.md), with the assumptions
 listed there; `wrap_sol`'s only such rule is the sleeve index check).
 `wallet_open` reaches SHA-256, the passkey check and the sleeve address
@@ -222,6 +222,16 @@ rolling 24 hours. A vault can sell only tokens it bought and still holds, and
 sells have their own limits based on purchase cost. Those rules are in the
 [review guide](../programs/vault/REVIEW_GUIDE.md).
 
+Several sales can share one approval. The agent records a list of up to eight
+sales (`record_sales`), the passkey signs all of them at once
+(`approve_sales`), and the agent carries them out one by one: `load_sale` puts
+one entry in the proposal slot and the usual swap runs it, in its own
+transaction, against its own minimum. A list only sells, into each sleeve's own
+reserve, and its sales share one execution window. The page shows the total
+minimum and then every sale. So that a full list fits in a day, sells may reach
+eight times the per-trade cap even where the 24-hour cap is lower
+([sale lists](SLEEVES.md#sale-lists)).
+
 ### Getting money out
 
 ![Passkey-Gated Agent Vault — 6. Money In, Out & Emergency Exits](diagrams/diagram-6-exits-and-sweeps.jpg)
@@ -261,11 +271,11 @@ These are accepted for test networks.
 | The source wallet's key is stolen after opening | The thief can close the vault and take everything |
 | Non-SOL tokens are sent to the deposit address or the vault's address | After opening, `sweep_stray` moves them to the source wallet, except tokens the token program will not move (transfer hooks, non-transferable) |
 
-**The vault's rent is never returned.** Opening pays rent for the 5,593-byte
-vault account (room for four sleeves, whatever the number opened), and vault
+**The vault's rent is never returned.** Opening pays rent for the 6,300-byte
+vault account (room for four sleeves and a sale list, whatever is used), and vault
 accounts are never closed, so closing a vault leaves that rent behind. At
-mainnet's rate on 2026-12-01, that is (5,593 + 128) × 5,080 = 29,062,680
-lamports (0.029062680 SOL). Rent can change.
+mainnet's rate on 2026-12-01, that is (6,300 + 128) × 5,080 = 32,654,240
+lamports (0.032654240 SOL). Rent can change.
 
 ### What must be trusted
 
@@ -288,13 +298,16 @@ lamports (0.029062680 SOL). Rent can change.
   approves a bad proposal, the loss can be much larger. **Trade limits do not
   cap total value lost**: selling limits count purchase cost rather than
   current market value, and buying and selling have separate 24-hour windows.
+  One approval of a sale list covers up to eight sales, so a careless tap on a
+  list can cost up to eight times as much as one on a single sale.
 - **Whoever can update the program.** Until the upgrade authority is removed,
   they can change its rules. The pages warn when the program is not locked.
 
 ### Versions
 
-This version's vault account is 5,593 bytes. The program, client, kit, and
-pages refuse any other size, including the 2,272-byte one-sleeve accounts and
+This version's vault account is 6,300 bytes. The program, client, kit, and
+pages refuse any other size, including the 5,593-byte accounts from before sale
+lists, the 2,272-byte one-sleeve accounts and
 the 7,062-byte accounts of earlier versions. Setup records use version 3 and settings codes use `vault-settings-v2`;
 older backup-wallet setups, `vault-settings-v1` codes, and legacy receipt-mode
 setups (tags 21 and 24) are refused with clear messages. There is no migration
@@ -334,7 +347,7 @@ code: deploy each incompatible version under a new program ID.
   the source wallet itself to sign `close_to_source` and sweep funds back if
   both the passkey and refund key are lost.
 - **Sweeping `intake` SOL and stray tokens from the pages.** Vault accounts are
-  never closed and their rent (0.029063 SOL at mainnet's 2026-12-01 rate;
+  never closed and their rent (0.032654 SOL at mainnet's 2026-12-01 rate;
   0.014732 SOL on devnet) is never returned, even by `agent-vault close`.
   However, after an exit and `Send everything` on the approval page, any plain
   SOL still sitting at the deposit (`intake`) address or stray tokens on
@@ -374,16 +387,16 @@ code: deploy each incompatible version under a new program ID.
   should be checkable by an outsider at low cost, with what is proven, checked,
   and assumed stated separately. The largest open link is Rust-to-model
   correspondence beyond the extracted pure rules: the Charon/Aeneas extraction
-  covers the plain-data rules of all 17 instructions, the account-check
+  covers the plain-data rules of all 20 instructions, the account-check
   decisions, and the passkey approval byte checks (`webauthn.rs`, `message.rs`),
   while assuming the wrappers, syscalls (including SHA-256 and the secp256r1
   precompile), and `unsafe` byte cast. See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks 22 model-level theorems
   covering direct wallet opening, mint enrollment, payout beneficiaries, and
-  debit bounds. The plain-data rules of all 17 instructions, the account-check
+  debit bounds. The plain-data rules of all 20 instructions, the account-check
   decisions, and the passkey approval byte checks are extracted from the Rust
-  and proven against that model (29 certified claims, 860 theorems); the
+  and proven against that model (32 certified claims, 930 theorems); the
   wrappers' account handling, CPIs, syscalls (including SHA-256 and the
   secp256r1 precompile), and the cast from account bytes are assumed, and
   compiler/binary verification and an independent human audit remain open.
@@ -406,7 +419,7 @@ before real money.
 | **Passkey checked by the program** | Trusting a hosted service to approve | No server holds the owner's approval key | The owner must trust the page, and the passkey depends on its origin |
 | **Direct wallet + passkey opening (`wallet_open`)** | A helper canister scanning deposit receipts | Zero helper dependency, zero protocol fee, zero compile-time keys, no stranded first-deposit race, and no unconfirmed limbo state | Opening requires a wallet signature and a per-setup lookup table (plain SOL still works for later top-ups via `intake` + `sweep_in`) |
 | **Sibling allowlist (`ComputeBudget`, `Lighthouse`, `Memo v2`)** | Blocking all extra instructions or allowing arbitrary ones | Lets wallets attach priority fees, simulation guards, and memos while still blocking piggybacked transfers or CPIs | Wallets that inject unlisted programs cannot submit `wallet_open` directly |
-| **Passkey, payout wallet, caps, and list mode fixed after opening** | Changing settings after a delay | Eliminates setting-change attack surfaces and keeps the vault small (5,593 bytes with room for four sleeves) | Changing caps or keys means opening a new vault and moving funds |
+| **Passkey, payout wallet, caps, and list mode fixed after opening** | Changing settings after a delay | Eliminates setting-change attack surfaces and keeps the vault small (6,300 bytes with room for four sleeves and a sale list) | Changing caps or keys means opening a new vault and moving funds |
 | **Only the funding wallet can be paid** | A backup wallet or a page-generated recovery phrase | One payout wallet is simpler to verify, and a fake page cannot steal a recovery phrase | A lost or stolen funding wallet means lost money |
 | **Closing at once, with no delay** | A delayed exit that can be cancelled | With one payout wallet, a delay cannot send money anywhere safer | A stolen refund key can stop trading for good, though it can pay only the source wallet |
 | **Approval for every trade, for now** | Letting the agent trade autonomously within caps | Every trade requires explicit owner consent | Slower execution and no autonomous stop-losses |
