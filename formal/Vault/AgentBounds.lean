@@ -158,7 +158,7 @@ theorem unsigned_step_keeps_routing : Claim.unsigned_step_keeps_routing := by
     cases e <;> first | (cases h; done) | skip
     case close signer =>
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, .inr ⟨signer, rfl, g.2.2.2, g.2.2.1, rfl⟩⟩
-    all_goals simp [after, controlAfter]
+    all_goals simp only [after, controlAfter, true_or, and_self]
 
 /-- An open vault's setup and funding wallet passed the opening's checks. -/
 private theorem opening_checked (r : Reach env hist s) : s.opened = true →

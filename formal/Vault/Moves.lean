@@ -362,8 +362,11 @@ theorem tokens_leave_only_approved : Claim.tokens_leave_only_approved := by
 theorem agent_cannot_move : Claim.agent_cannot_move := by
   intro env hist s r p mem
   obtain ⟨_, _, _, prev, step⟩ := accepted r _ mem
-  obtain ⟨_, _, signed⟩ := (move_authorized prev step).1
-  exact signed
+  cases step with | commit now g runtime funds seq =>
+    obtain ⟨tm, hs, _⟩ := g.2.2.2.1
+    obtain ⟨_, ⟨_, signed⟩ | ⟨_, _, _, signed⟩⟩ := approved_by prev (.inl hs)
+    · exact signed
+    · exact signed
 
 /-! ## A move the model accepts -/
 
