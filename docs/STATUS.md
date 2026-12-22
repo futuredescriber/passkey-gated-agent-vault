@@ -221,12 +221,27 @@ installed on the host and not in the proof container.
 | The trading suite's own list code | a scratch script on a local validator (Agave 4.5.0-alpha.4), a token transfer as the route | A list of 8: refused before the tap, 7 sales carried out as v1 transactions on one approval, the one under its minimum refused before signing, no entry run twice, the rest cancelled |
 | Compute (LiteSVM) | `sales.test.mjs`, eight entries | `record_sales` 655 bytes, 8,122 CU; `approve_sales` with the passkey check 600 bytes, 5,528 CU; each sale with its `load_sale` 19,000 to 25,000 CU |
 
-Not run for this change where these ran: `scripts/check-extracted.sh` (the
-pinned container), `reviewer-demo.mjs` as a whole, the pages' Playwright and
-phone suites and the kit's and plugin's end-to-end runs (they need a browser;
-the list's page test was written and only parsed), and the mainnet-fork tests. Nothing has run
-on devnet or mainnet. The byte encoding the passkey signs for a list is
-covered by tests and not by the proofs, as for a single proposal.
+Then on a Mac at `0827d9f` (at `0770da2` for the reviewer demo; no program,
+proof or page file differs between them): `scripts/check-extracted.sh` in the
+pinned container, the page phone suite and the screenshot run, the kit's and
+the plugin's end-to-end runs (2 of 2 each), `npm run test:fork` (4 of 4) and
+`reviewer-demo.mjs --skip-extracted`, whose rebuild equals the recorded one,
+all passed. The page browser suite passed 76 of 77: the new sale list test
+stopped while buying tokens to sell, because it signed the approval with
+`H.approvedSwap`, which signs for the LiteSVM harness's made-up network. No
+screenshot covered the sale list screen either.
+
+Since then the test signs for the validator's network (`buyTokens` in
+`apps/approval-page/test/e2e/env.mjs`; what it asserts is unchanged), a second
+test opens a full list of eight at 375 pixels, and `test/phone/screens.test.mjs`
+takes that screen's pictures. **Neither has run in a browser yet.** Both list
+tests passed on the page's own HTML and scripts in jsdom, with a software
+passkey and the local validator (Agave 4.5.0-alpha.4), which draws nothing: it
+shows the words, the signing and the approval, not the layout. The old test
+gave the Mac's error there.
+
+Nothing has run on devnet or mainnet. The byte encoding the passkey signs for
+a list is covered by tests and not by the proofs, as for a single proposal.
 
 The list's sales share one execution window, which `setup` now takes as
 `--execution-window` (30 to 600 seconds, still 120 unless given). An agent

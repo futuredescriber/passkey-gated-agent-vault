@@ -358,6 +358,22 @@ test('owner screens at phone size, light and dark', { skip: !DIR && 'set SCREENS
     await shot(P.page, '14b-error-endpoint-details');
     P.gates.rpcDown = false;
 
+    // A sale list: a full one of eight, as it opens, with Details, and once approved.
+    const many = [token];
+    while (many.length < 8) many.push(await env.createMint({ decimals: 6 }));
+    const seller = await E.confirmedVault(pk, { tokens: many });
+    await E.buyTokens(seller, many);
+    const list = await E.recordSales(seller, many.map((t, i) => ({ token: t, minOut: i === 7 ? 20_000_000n : 45_000_000n })));
+    await E.open(P.page, link(PORT_A, { do: 'approvesales', vault: seller.vault, seq: list, fee: refund.b58, name: 'Robin' }));
+    await shot(P.page, '14c-sale-list');
+    await seqShot(P.page, 'seq6-sale-list');
+    await E.openDetails(P.page);
+    await shot(P.page, '14d-sale-list-details');
+    await P.page.evaluate(() => { document.getElementById('details').open = false; });
+    await P.page.click('#go');
+    await waitState(P.page, ['done', 'not-done', 'unknown', 'error', 'failed', 'retry'], 90_000);
+    await shot(P.page, '14e-sale-list-approved');
+
     // Lock down, exit, Send everything, overview.
     await E.open(P.page, link(PORT_A, { do: 'lockdown', vault: vault.vault }));
     await shot(P.page, '15-lock-down');

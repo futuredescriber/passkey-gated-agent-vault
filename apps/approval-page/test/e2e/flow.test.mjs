@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, PROGRAM_ID, RPC, T, V,
-  PROXY, confirmAndGo, confirmedVault, copyPasskeys, env, feeKey, hostOf, link, newDevice, open, openDetails, ownerPasskey, pins, probe, propose, setup, shot, tamper, teardown, textOf, utc, waitState,
+  PHONE_SCREEN, PROXY, buyTokens, confirmAndGo, confirmedVault, copyPasskeys, env, feeKey, hostOf, link, newDevice, open, openDetails, ownerPasskey, pins, probe, propose, recordSales, setup, shot, tamper, teardown, textOf, utc, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -198,21 +198,8 @@ test('a sale list: the total first, every sale with its minimum, one tap, and ea
   const I = V.instructions;
   const other = await env.createMint({ decimals: 6 });
   const v = await confirmedVault(pkA, { tokens: [token, other] });
-  await env.mintTo(WSOL, await env.ata(v.executor.address, WSOL), 200_000_000n);
-  for (const t of [token, other]) {
-    await H.fundSleeve(v, 1, t, 0n);
-    await env.mintTo(t, await env.ata(v.executor.address, t), 100_000_000n);
-    await H.approvedSwap(v, { inputMint: WSOL, outputMint: t, amount: 50_000_000n, minOut: 1n });
-    await env.ok(H.swapIxs(v, { inputMint: WSOL, outputMint: t, deliver: 100_000_000n }), [v.executor], { feePayer: v.executor });
-  }
-  const record = async () => {
-    const entries = [
-      { sleeve: 1, inputMint: token, outputMint: WSOL, amount: 100_000_000n, minOut: 48_000_000n },
-      { sleeve: 1, inputMint: other, outputMint: WSOL, amount: 100_000_000n, minOut: 20_000_000n },
-    ];
-    await env.ok([I.recordSales({ programId: PROGRAM_ID, proposer: v.proposer.address, vault: v.vault, entries, approveBy: env.now() + 600 })], [v.proposer], { feePayer: v.proposer });
-    return env.vault(v.vault).sales.baseSeq + 1n;
-  };
+  await buyTokens(v, [token, other]);
+  const record = () => recordSales(v, [{ token, minOut: 48_000_000n }, { token: other, minOut: 20_000_000n }]);
   const page = A.page;
   const url = (seq) => link(PORT_A, { do: 'approvesales', rpc: RPC, vault: v.vault, seq, fee: fee.b58, name: 'Robin' });
   const first = await record();
@@ -243,6 +230,39 @@ test('a sale list: the total first, every sale with its minimum, one tap, and ea
   await env.fails([load(0), ...H.swapIxs(v, { inputMint: token, outputMint: WSOL, deliver: 47_000_000n })], [v.executor], 'MinOutNotMet', { feePayer: v.executor });
   await env.ok([load(1), ...H.swapIxs(v, { inputMint: other, outputMint: WSOL, deliver: 21_000_000n })], [v.executor], { feePayer: v.executor });
   assert.deepEqual(env.vault(v.vault).sales.entries.map((e) => e.used), [false, true]);
+});
+
+test('a full sale list on a phone: all eight sales can be read at 375 pixels, and one tap approves them', async () => {
+  const tokens = [token];
+  while (tokens.length < 8) tokens.push(await env.createMint({ decimals: 6 }));
+  const v = await confirmedVault(pkA, { tokens });
+  await buyTokens(v, tokens);
+  const minimums = tokens.map((_, i) => (i === 7 ? 20_000_000n : 45_000_000n));
+  const seq = await recordSales(v, tokens.map((t, i) => ({ token: t, minOut: minimums[i] })));
+  const phone = await newDevice({ screen: PHONE_SCREEN });
+  devices.push(phone);
+  await copyPasskeys(A, phone);
+  const { page } = phone;
+  assert.equal(await open(page, link(PORT_A, { do: 'approvesales', rpc: RPC, vault: v.vault, seq, fee: fee.b58, name: 'Robin' })), 'ready');
+  assert.equal(await textOf(page, '#sentence'), 'Sell 8 tokens? In total you get at least 0.335 SOL.');
+  assert.equal(await textOf(page, '#terms .total'), 'At least 0.335 SOL in total, if every sale goes through.');
+  assert.deepEqual(await page.locator('#terms .sale').allInnerTexts(), tokens.map((t, i) =>
+    `${i + 1}. Sell 100.00 of token ${T.shortAddress(t)} for at least ${i === 7 ? '0.02' : '0.045'} SOL from Sleeve 1 (${i === 7 ? 40 : 90}% of what it cost).`));
+  assert.deepEqual((await page.locator('#terms .token').allInnerTexts()).map((a) => a.replaceAll(' ', '')), tokens);
+  assert.equal(await textOf(page, '#go'), 'Approve all 8 with Face ID');
+  // Nothing runs off the side of the screen, and nothing covers a sale, its address or the button once it is scrolled to.
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the page scrolls sideways');
+  const hidden = await page.locator('#sentence, #terms .total, #terms .sale, #terms .token, #terms .warn, #go').evaluateAll((all) => all.filter((x) => {
+    x.scrollIntoView({ block: 'center' });
+    const r = x.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !(r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth && at && (x.contains(at) || at.contains(x)));
+  }).map((x) => x.textContent));
+  assert.deepEqual(hidden, []);
+  await shot(page, 'sales-8');
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(await textOf(page, '#status'), 'Approved. Robin has 2 minutes to carry out all 8. Any sale that misses its minimum is skipped.');
+  const { sales } = env.vault(v.vault);
+  assert.deepEqual([sales.state, sales.count, sales.left], [V.PROPOSAL_STATE.approved, 8, 8]);
 });
 
 test('withdraw: its own banner and consequence, the decimals signed, a typed second step; then the SOL arrives', async () => {
