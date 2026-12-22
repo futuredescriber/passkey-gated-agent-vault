@@ -47,6 +47,7 @@ const USAGE = `Usage: agent-vault <command> [options]
   setup       build a wallet-opening setup and show its invitation settings
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
                 [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]
+                [--execution-window SECONDS]  (how long an approval may be carried out after the tap: 30 to 600, 120 unless given)
                 [--sleeves sol,sol,usdc]  (the trading sleeves after the treasury, by what each trades against; sol unless given.
                 The token and cap options are for the first one, N in lamports, or USDC base units if it is usdc.
                 The others start with default caps and an empty expandable token list)
@@ -294,6 +295,8 @@ async function setup(options) {
     return BigInt(options[flag]);
   };
   const amounts = { perTradeCap: amount('per-trade-cap'), dayCap: amount('day-cap'), agentFee: amount('agent-fee') };
+  const window = options['execution-window'];
+  if (window !== undefined && !/^[0-9]{1,3}$/.test(window)) throw new Error('--execution-window must be a whole number of seconds');
 
   const terminal = unattended ? null : openTerminal();
   const rpc = createRpc(url);
@@ -328,7 +331,7 @@ async function setup(options) {
 
   const refundKey = newKey(); // only in memory until the owner says yes
   const sleeves = options.sleeves?.split(',');
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, tokens, expandable: mode === 'expandable', sleeves });
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, executionWindow: window === undefined ? undefined : BigInt(window), tokens, expandable: mode === 'expandable', sleeves });
   const s = readSetup({ programId, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
@@ -865,7 +868,7 @@ const COMMANDS = {
   'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir'], [MAINNET_SWITCH]],
   'close-table': [closeTableCommand, ['invitation', 'lookup-table', 'state-dir', 'agent-key', 'rpc'], [MAINNET_SWITCH]],
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'sleeves', 'per-trade-cap', 'day-cap', 'agent-fee', ...NETWORK_FLAGS], [STATED, 'unattended', MAINNET_SWITCH]],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'sleeves', 'per-trade-cap', 'day-cap', 'agent-fee', 'execution-window', ...NETWORK_FLAGS], [STATED, 'unattended', MAINNET_SWITCH]],
   status: [status, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],
   links: [links, ['setup', 'rpc', 'page', 'open-signature'], [MAINNET_SWITCH]],
   'refund-key': [refundKey, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],
