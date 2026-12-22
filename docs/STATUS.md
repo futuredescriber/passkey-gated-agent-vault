@@ -217,14 +217,14 @@ installed on the host and not in the proof container.
 | Extraction and proofs | `formal-extracted/extract.sh --check`, `formal-extracted/check.sh` | "Generated files match.", 3,652 jobs, 32 claims, all **930** theorems on the same three axioms |
 | SBF target check | `formal-extracted/extract-target.sh` | **Passed**: `Generated files match for sbpfv3-solana-solana.` |
 | Mutations of the Rust | drop or change one check, `extract.sh`, `lake build Proofs` | **9 of 9 caught**: an entry used before, marking it used, recording over a live list, a sale that does not pay the reserve, lock down leaving the list, the execution window, a list not approved, a busy proposal slot, and a larger sell limit |
+| Verified build | the `solana-verify build` command of `scripts/solana-verify-build.sh`, by hand, with this machine's proxy certificate given to cargo | `vault.so` 106,848 bytes, SHA-256 `2c3b6414...`, the same twice and the same as the host build the tests ran; recorded in `scripts/expected-build.json`. The same command at `43a33cf` gave the hashes recorded for it before |
+| The trading suite's own list code | a scratch script on a local validator (Agave 4.5.0-alpha.4), a token transfer as the route | A list of 8: refused before the tap, 7 sales carried out as v1 transactions on one approval, the one under its minimum refused before signing, no entry run twice, the rest cancelled |
 | Compute (LiteSVM) | `sales.test.mjs`, eight entries | `record_sales` 655 bytes, 8,122 CU; `approve_sales` with the passkey check 600 bytes, 5,528 CU; each sale with its `load_sale` 19,000 to 25,000 CU |
 
-Not run for this change: `scripts/check-extracted.sh` (the pinned container),
-the verified build (`scripts/expected-build.json` still records the program
-before sale lists and must be recorded again before `reviewer-demo.mjs` can
-pass), the pages' Playwright and phone suites and
-the kit's and plugin's end-to-end runs (they need a browser; the list's page
-test was written and only parsed), and the mainnet-fork tests. Nothing has run
+Not run for this change where these ran: `scripts/check-extracted.sh` (the
+pinned container), `reviewer-demo.mjs` as a whole, the pages' Playwright and
+phone suites and the kit's and plugin's end-to-end runs (they need a browser;
+the list's page test was written and only parsed), and the mainnet-fork tests. Nothing has run
 on devnet or mainnet. The byte encoding the passkey signs for a list is
 covered by tests and not by the proofs, as for a single proposal.
 

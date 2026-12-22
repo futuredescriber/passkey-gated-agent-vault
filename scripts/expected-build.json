@@ -2,15 +2,15 @@
   "sources": {
     "Cargo.toml": "2c65a256 c2505ec6 942a8fc6 62a16335 42dabf24",
     "Cargo.lock": "127088a7 4c0d9f38 21f289d3 5e18a8a0 ffb23435",
-    "src": "5462f686 fa4b28c1 cc7d63e2 d14df4e8 0be5a255",
-    "core": "cfefa044 c00d5685 26463928 a5697ea5 35894400"
+    "src": "3f6f6ecd a44c0b9e 38a57eca 5460ec2c 42cdf7fa",
+    "core": "6d64622b bff5b2e5 045c3580 99729f9f 62b482c4"
   },
-  "recordedAt": "43a33cfe85b8",
+  "recordedAt": "74340ee00636",
   "tool": "solana-verify",
   "version": "0.6.1",
   "image": "solanafoundation/solana-verifiable-build@sha256:12fd4c0a0790f0fc41ef74b0cdb6bccc167ba6137eb1adb749bac649481c86bd",
   "arch": "v3",
-  "programHash": "52e3d02e 1e6d4927 bbe804f6 cab1bb42 2ad857d3 7014d5aa 5f8f130d ba5bdf9d",
-  "programLength": 96824,
-  "executableHash": "df2d241a 99b99e2f 0e699b97 16d0c30b a57383f3 6d77e25d b09ebfe3 6814df3d"
+  "programHash": "2c3b6414 ccac0a9a 8923f090 cce0d888 b16a26c0 8a1a6dfb f1ba4b19 5cab4a04",
+  "programLength": 106848,
+  "executableHash": "48886775 85d857bb 597ab1a1 65b5b6b8 1501cb52 da349be6 9883f68c 32312be0"
 }
