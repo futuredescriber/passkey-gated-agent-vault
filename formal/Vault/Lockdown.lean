@@ -199,15 +199,12 @@ theorem exit_pays_target : Claim.exit_pays_target := by
   intro env hist s x e z r hx step
   have hc := (exit_target r hx).1
   refine ⟨hc, fun a mem => (payout_to_confirmed_wallet r step mem).1.trans hc.symm, ?_⟩
-  have keep : z.exitTo.isSome := (final_flags step).2.1 (by simp [hx])
-  have rz : Reach env (e :: hist) z := .next r step
-  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.1 keep
-  have hy' := (exit_target rz hy).1
-  have creator : z.creator = s.creator := by
-    have := settings_fixed (start := s) (Run.next Run.nil step)
-    cases step with | commit _ g =>
-      cases e <;> simp_all [after, controlAfter, Allowed, Active]
-  rw [hy, hy', creator, hc]
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case walletOpen o t => rw [g.1.2.2.2.2] at hx; cases hx
+    case close signer => rw [g.2.2.1] at hx; cases hx
+    case exit w t => exact congrArg some ((enrolled_origin r w g.1).1.trans hc.symm)
+    all_goals exact hx
 
 theorem close_always_available : Claim.close_always_available := by
   intro env hist s signer now r ho hx hs hsig hrt
