@@ -259,11 +259,20 @@ opening its account names.
 | Plugin Python tests | **41/41** |
 | `verifier.mjs check`, `page.mjs check` | pass |
 
-**Not run since this change:** the mainnet-fork tests. They send v1
-transactions; the plugin still sends v0, where opening such an account adds
-about 80 bytes toward the 1,232-byte limit (measured on made-up routes). A swap
-over the limit is refused before it is sent. No test covers a real third-token
-route through the plugin.
+Then on a Mac at `b0c87aa`: `npm run test:fork` **4 of 4** (`classic-buy-sell`,
+`token2022-buy-sell`, `multi-hop`, `refused-extension`), kit e2e **2/2**, plugin
+e2e **2/2**. The program, both proof layers and the pages are the same files as at
+`ee20572`, so their checks above still stand.
+
+**Not covered:** a real third-token route through the plugin. The fork tests
+send v1 transactions; the plugin still sends v0, where opening such an account
+adds about 80 bytes toward the 1,232-byte limit (measured on made-up routes). A
+swap over the limit is refused before it is sent.
+
+The CI job `formal-extracted` passed at `ee20572` and failed at `b0c87aa` with
+"No space left on device" on GitHub's runner (about 17 GB free before the
+container is built), not on a proof: the files it checks did not change. It can
+fail the same way again.
 
 ## Rust-to-Lean extraction redone for sleeves and moves (`feat/treasury-sleeves`)
 
