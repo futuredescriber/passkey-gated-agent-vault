@@ -54,6 +54,21 @@ pub fn layout() -> serde_json::Value {
     layout["vault"]["opened"] = offset_of!(Vault, opened).into();
     layout["vault"]["creatorWallet"] = offset_of!(Vault, creator_wallet).into();
     layout["vault"]["creatorConfirmed"] = offset_of!(Vault, creator_confirmed).into();
+    layout["vault"]["sales"] = offset_of!(Vault, sales).into();
+    layout["salesLen"] = size_of::<SaleList>().into();
+    layout["sales"] = serde_json::json!({
+        "state": offset_of!(SaleList, status), "count": offset_of!(SaleList, count), "left": offset_of!(SaleList, left),
+        "baseSeq": offset_of!(SaleList, base_seq), "recordedAt": offset_of!(SaleList, recorded_at),
+        "approveBy": offset_of!(SaleList, approve_by), "approvedAt": offset_of!(SaleList, approved_at),
+        "entries": offset_of!(SaleList, entries),
+    });
+    layout["saleLen"] = size_of::<SaleEntry>().into();
+    layout["sale"] = serde_json::json!({
+        "used": offset_of!(SaleEntry, used), "sleeve": offset_of!(SaleEntry, sleeve),
+        "inputDecimals": offset_of!(SaleEntry, input_decimals), "outputDecimals": offset_of!(SaleEntry, output_decimals),
+        "inputMint": offset_of!(SaleEntry, input_mint), "outputMint": offset_of!(SaleEntry, output_mint),
+        "amount": offset_of!(SaleEntry, amount), "minOut": offset_of!(SaleEntry, min_out),
+    });
     layout
 }
 
@@ -68,10 +83,10 @@ fn layout_matches_the_published_offsets() {
 }
 
 #[test]
-fn the_vault_is_2272_bytes() {
+fn the_vault_is_6300_bytes() {
     use crate::limits::{MAX_DESTINATIONS, MAX_PASSKEYS, MAX_SLEEVES};
-    assert_eq!(VAULT_LEN, 2272);
-    assert_eq!((MAX_PASSKEYS, MAX_DESTINATIONS, MAX_SLEEVES), (1, 1, 1));
+    assert_eq!(VAULT_LEN, 6300);
+    assert_eq!((MAX_PASSKEYS, MAX_DESTINATIONS, MAX_SLEEVES), (1, 1, 4));
 }
 
 /// The one `unsafe` cast (`vault_from_bytes_mut`): refused at any other

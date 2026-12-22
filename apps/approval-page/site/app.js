@@ -11,7 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
-import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
+import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, partNodes, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
 
@@ -79,14 +79,28 @@ function priceParts(p) {
  * for a sell whose minimum is under half its recorded cost, a warning that
  * says where that cost came from.
  */
-function termsLines(s, p) {
+function termsLines(s, p, names) {
   const r = s.v.sleeves[p.sleeve]?.reserveMint;
+  const unchecked = names ? [{ parts: [T.NAMES_NOT_CHECKED] }] : [];
+  if (p.kind === V.PROPOSAL_KIND.move) return [...moveTerms(s, p, names), ...unchecked];
   if (p.kind !== V.PROPOSAL_KIND.swap) return null;
   const lines = T.tradeTerms(p, r);
-  if (!lines || p.outputMint !== r) return lines;
+  if (!lines) return lines;
+  lines.splice(lines.length - 1, 0, { parts: ['Sleeve: ', ...T.sleeveParts(p.sleeve, names)] }, ...unchecked);
+  if (p.outputMint !== r) return lines;
   const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
   if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this vault far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
   return lines;
+}
+
+/** A move's terms on the card: the token's full address and both sleeves (signed values; sleeve reserves read from Solana). */
+function moveTerms(s, p, names) {
+  const name = (i) => [...T.sleeveParts(i, names), ...(s.v.sleeves[i] ? [' (reserve ', ...symbolParts(s.v.sleeves[i].reserveMint), ')'] : [' (no such sleeve: the program will refuse it)'])];
+  return [
+    { parts: ['Token: ', ...symbolParts(p.inputMint), ` ${p.inputMint}`] },
+    { parts: ['From: ', ...name(p.sleeve)] },
+    { parts: ['To: ', ...name(p.toSleeve)] },
+  ];
 }
 
 /** Caps, windows and purchase cost for a swap, from Solana. */
@@ -104,8 +118,32 @@ function swapFacts(s, p) {
   const sold = C.windowUsed(sl.sellWindow, s.now);
   return [
     ['This is a sell. ', ...C.costComparison(p, pos)],
-    ['Sells count at what the units cost: this one counts ', ...reserveAmt(counted, r), '. Sold in the last 24 hours, counted that way: ', ...reserveAmt(sold, r), ' of ', ...reserveAmt(sl.dayCap, r), '.'],
+    ['Sells count at what the units cost: this one counts ', ...reserveAmt(counted, r), '. Sold in the last 24 hours, counted that way: ', ...reserveAmt(sold, r), ' of ', ...reserveAmt(V.sellCap(sl), r), '.'],
   ];
+}
+
+/**
+ * A sale list against each sleeve's recorded purchases and today's sell
+ * limit, from Solana: what each sleeve's sales count, what already counts
+ * today, and a warning when they do not all fit or a sale would be refused.
+ */
+function saleListFacts(s, entries) {
+  const out = [];
+  for (const sl of s.v.sleeves) {
+    const mine = entries.filter((e) => e.sleeve === sl.index);
+    if (!mine.length) continue;
+    const r = sl.reserveMint, cap = V.sellCap(sl), sold = C.windowUsed(sl.sellWindow, s.now);
+    let counted = 0n;
+    for (const mint of new Set(mine.map((e) => e.inputMint))) {
+      const pos = sl.positions.find((x) => x.mint === mint);
+      const units = mine.filter((e) => e.inputMint === mint).reduce((a, e) => a + e.amount, 0n);
+      if (!pos || pos.held < units) out.push(['WARNING: the list sells more ', ...symbolParts(mint), ` (${mint}) than ${V.sleeveName(sl.index)} is recorded to have bought; the program will refuse part of it.`]);
+      else counted += (pos.cost * units + pos.held - 1n) / pos.held;
+    }
+    out.push([`${V.sleeveName(sl.index)}: sales count at what the tokens cost. These count `, ...reserveAmt(counted, r), '. Already sold in the last 24 hours, counted that way: ', ...reserveAmt(sold, r), ' of ', ...reserveAmt(cap, r), '.']);
+    if (sold + counted > cap) out.push([`WARNING: these sales do not all fit in today's sell limit of ${V.sleeveName(sl.index)}; the last ones will be skipped.`]);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- the screens
@@ -127,8 +165,8 @@ const SCREENS = {
     };
     return runAction({ rpc, fee }, {
       verb: T.APPROVE_BUTTON,
-      line: (s, d) => T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint),
-      terms: (s, d) => termsLines(s, d.proposal),
+      line: (s, d) => (d.proposal.kind === V.PROPOSAL_KIND.move ? T.moveLine(d.proposal, link.names) : T.tradeLine(d.proposal, s.v.sleeves[d.proposal.sleeve]?.reserveMint)),
+      terms: (s, d) => termsLines(s, d.proposal, link.names),
       load,
       payload: (s) => s.v.proposal.signedBytes,
       describe: (s, payload) => C.describeApprove(payload, { now: s.now }),
@@ -140,6 +178,43 @@ const SCREENS = {
       landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved,
       after: async (r, a) => `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`,
       done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`,
+    });
+  },
+
+  async approvesales({ link, rpc, fee }) {
+    const load = async () => {
+      const s = await loadForAction(rpc, link.vault);
+      const l = s.v.sales;
+      if (l.baseSeq + 1n !== link.seq) throw new Stop(`This link is for the sale list that starts at number ${link.seq}, and this vault has another one or none. Refusing it.`, 'no-proposal');
+      if (l.state === V.PROPOSAL_STATE.none) throw new Stop('This sale list is no longer waiting. It was cancelled, or it has already run.', 'no-proposal');
+      if (l.state === V.PROPOSAL_STATE.approved) throw new Stop('This sale list is already approved on Solana. Nothing to do.', 'already-approved');
+      if (s.now > Number(l.approveBy)) throw new Stop(`This sale list expired at ${T.utcTime(l.approveBy, s.now)} (by Solana's clock). It can no longer be approved.`, 'expired');
+      refuseIfStopped(s.v, 'approving sales');
+      s.mintFacts = await mintFacts(rpc, [...new Set(l.entries.flatMap((e) => [e.inputMint, e.outputMint]))]);
+      return s;
+    };
+    const pctOfCost = (s) => (e) => C.minPctOfCost(e, s.v.sleeves[e.sleeve]?.positions.find((x) => x.mint === e.inputMint));
+    return runAction({ rpc, fee }, {
+      verb: (s) => T.APPROVE_SALES_BUTTON(s.v.sales.count),
+      line: (s, d) => T.salesLine(d.list.entries, C.totalMinimums(d.list.entries)),
+      terms: (s, d) => {
+        const limits = saleListFacts(s, d.list.entries).filter((f) => T.text(f).startsWith('WARNING')).map((parts) => ({ parts, warn: true }));
+        return [
+          ...T.salesTerms(d.list.entries, C.totalMinimums(d.list.entries), { pctOfCost: pctOfCost(s), names: link.names }),
+          ...limits, ...(link.names ? [{ parts: [T.NAMES_NOT_CHECKED] }] : []),
+        ];
+      },
+      load,
+      payload: (s) => V.payloads.approveSales(s.v),
+      describe: (s, payload) => C.describeApproveSales(payload, { now: s.now }),
+      signed: (s) => signedFacts(s, [['Sales in the list', String(s.v.sales.count)], ['First sale number', String(s.v.sales.baseSeq + 1n)], ['Recorded at', T.utcTime(s.v.sales.recordedAt, s.now)]]),
+      facts: (s, d) => [...saleListFacts(s, d.list.entries), ...s.mintFacts, ...commonFacts(s), ...(link.name ? [[`Agent: ${link.name} (name from the link, not checked) — ${s.v.proposer}`]] : [])],
+      passkeys: vaultPasskeys,
+      build: (s, approval) => ({ ix: I.approveSales({ programId: PROGRAM_ID, vault: s.address, approval }) }),
+      // The agent may start before this page reads the vault again, so look at when it was approved, not at what is left.
+      landed: (a) => a.v.sales.baseSeq + 1n === link.seq && a.v.sales.approvedAt > 0n,
+      after: async (r, a) => `the list of ${a.v.sales.count} that starts at number ${link.seq} is approved. Each sale must be carried out within ${T.duration(a.v.executionWindow)}; what is left after that lapses.`,
+      done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry out all ${a.v.sales.count}. Any sale that misses its minimum is skipped.`,
     });
   },
 
@@ -227,24 +302,27 @@ const SCREENS = {
   },
 
   async addtoken({ link, rpc, fee }) {
+    const index = link.sleeve ?? 1;
     return runAction({ rpc, fee }, {
       verb: 'Add token with passkey',
       load: async () => {
         const s = await loadForAction(rpc, link.vault);
         refuseIfStopped(s.v, 'adding tokens');
-        const sleeve = s.v.sleeves[0];
-        if (!sleeve.expandable) throw new Stop('This vault has a fixed token list.');
+        const sleeve = s.v.sleeves[index];
+        if (!sleeve) throw new Stop(`This vault has no ${V.sleeveName(index)}.`);
+        if (!sleeve.expandable) throw new Stop(`${V.sleeveName(index)} has a fixed token list.`);
         if (sleeve.tokens.includes(link.mint) || sleeve.reserveMint === link.mint) throw new Stop('This token is already included.');
         if (sleeve.tokens.length >= 8) throw new Stop('All eight token slots are filled.');
         return s;
       },
-      payload: () => V.addressBytes(link.mint),
+      payload: () => V.payloads.addToken({ mint: link.mint, sleeve: index }),
       describe: (s, payload) => C.describeAddToken(payload),
+      terms: () => (link.names ? [{ parts: ['Sleeve: ', ...T.sleeveParts(index, link.names)] }, { parts: [T.NAMES_NOT_CHECKED] }] : null),
       signed: (s) => signedFacts(s),
       facts: commonFacts,
       passkeys: vaultPasskeys,
-      build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, approval }) }),
-      landed: (a) => a.v.sleeves[0].tokens.includes(link.mint),
+      build: (s, approval) => ({ ix: I.addToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, sleeve: index, approval }) }),
+      landed: (a) => a.v.sleeves[index].tokens.includes(link.mint),
       after: async () => 'the token is listed. Each trade still requires approval.',
       done: () => 'Token added. Each trade still needs your approval.',
     });
@@ -287,20 +365,27 @@ const SCREENS = {
       const st = p.state === V.PROPOSAL_STATE.approved ? `approved at ${T.utcTime(p.approvedAt, now)}` : now > Number(p.approveBy) ? 'expired' : 'waiting for approval';
       proposal = [[`Proposal number ${p.seq}: `, ...C.describeApprove(p.signedBytes, { now }).sentence, ` State: ${st}.`]];
     }
+    const l = v.sales;
+    if (l.state !== V.PROPOSAL_STATE.none) {
+      const st = l.state === V.PROPOSAL_STATE.approved ? `approved at ${T.utcTime(l.approvedAt, now)}, ${l.left} of ${l.count} not carried out yet` : now > Number(l.approveBy) ? 'expired' : 'waiting for approval';
+      proposal = [...(p.state === V.PROPOSAL_STATE.none ? [] : proposal), [`Sale list from number ${l.baseSeq + 1n}: `, ...C.describeApproveSales(l.signedBytes, { now }).sentence, ` State: ${st}.`]];
+    }
     const sleeveSections = v.sleeves.map((sl, i) => {
       const used = C.windowUsed({ hour: sl.windowHour, spent: sl.window }, now);
       const left = sl.dayCap > used ? sl.dayCap - used : 0n;
       const r = sl.reserveMint;
       return el('section', { class: 'sleeve', 'data-sleeve': String(i) },
-        el('h3', {}, T.sleeveName(i)),
+        el('h3', {}, ...partNodes(T.sleeveParts(i, link.names))),
         el('ul', {},
           li(['Reserve: ', ...symbolParts(r), ` (${r})`]),
-          li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' per 24 hours']),
-          li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
-          li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(sl.dayCap, r)], { 'data-k': 'sell-window' }),
-          li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
-          li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
-          ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),
+          ...(i === 0 ? [li(['It never trades. Deposits land here, withdrawals leave from here, and approved moves fund the other sleeves.'])] : [
+            li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' of buys per 24 hours']),
+            li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
+            li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(V.sellCap(sl), r)], { 'data-k': 'sell-window' }),
+            li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
+            li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
+            ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),
+          ]),
           ...holdings[i].map((h) => li(['Holds ', ...amountOf(h.amount, decimals[h.mint], h.mint), ` (${h.mint}) in account ${h.address}${h.frozen ? ' (FROZEN by its issuer)' : ''}`], { 'data-k': 'balance', 'data-mint': h.mint })),
           ...(holdings[i].length ? [] : [li(['Holds no token accounts.'])]),
         ));
@@ -369,14 +454,14 @@ function sweepBox(rpc, s, getFee, known, warn = true) {
           // Sent or not is read back from Solana: the account is gone or empty.
           const [left] = await N.getAccounts(rpc, [a.address]).catch(() => [undefined]);
           const sent = left === null || (left && left.data.length >= 72 && V.readU64(left.data, 64) === 0n);
-          out.append(li([`${T.sleeveName(i)}: `, ...symbolParts(a.mint), sent ? ' sent (confirmed).' : ' not sent: it still holds tokens (frozen by its issuer, or the endpoint failed). Try again later.'], { 'data-result': sent ? 'sent' : 'failed', 'data-account': a.address }));
+          out.append(li([`${V.sleeveName(i)}: `, ...symbolParts(a.mint), sent ? ' sent (confirmed).' : ' not sent: it still holds tokens (frozen by its issuer, or the endpoint failed). Try again later.'], { 'data-result': sent ? 'sent' : 'failed', 'data-account': a.address }));
         }
         const [sleeveAcc] = await N.getAccounts(rpc, [owner]);
         if (i === 0 || (sleeveAcc && sleeveAcc.lamports > 0n)) {
           await N.submit(rpc, fee, [I.sweepSol({ programId: PROGRAM_ID, vault: s.address, sleeveIndex: i, destination: dest })]).catch(() => null);
           const [after] = await N.getAccounts(rpc, [owner]).catch(() => [undefined]);
           const sent = after === null || (after && after.lamports === 0n) || (i === 0 && !(sleeveAcc && sleeveAcc.lamports > 0n));
-          out.append(li([`${T.sleeveName(i)}: loose SOL ${sent ? 'sent (confirmed).' : 'not sent yet. Try again later.'}`], { 'data-result': sent ? 'sent' : 'failed' }));
+          out.append(li([`${V.sleeveName(i)}: loose SOL ${sent ? 'sent (confirmed).' : 'not sent yet. Try again later.'}`], { 'data-result': sent ? 'sent' : 'failed' }));
         }
       }
     } catch (e) {
@@ -411,13 +496,14 @@ function showStart() {
     const adding = $('manual-do').value === 'addtoken';
     $('manual-mint').hidden = !adding;
     $('manual-mint').required = adding;
-    document.querySelector('label[for="manual-mint"]').hidden = !adding;
+    for (const id of ['manual-mint', 'manual-sleeve']) document.querySelector(`label[for="${id}"]`).hidden = !adding;
+    $('manual-sleeve').hidden = !adding;
   });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
     const typed = $('manual-rpc').value.trim();
     if (PAGE_RPC) setOwnRpc(typed && typed !== PAGE_RPC ? typed : null);
-    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim() }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim(), sleeve: $('manual-sleeve').value }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
 }

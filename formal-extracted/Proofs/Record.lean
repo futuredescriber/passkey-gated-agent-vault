@@ -4,7 +4,8 @@ import Proofs.Withdraw
 /-!
 # `record_proposal` (tag 1)
 
-The extracted rules (`programs/vault/core/src/proposal.rs`: `slot_free`,
+The extracted rules (`programs/vault/core/src/proposal.rs`: `slot_free`
+and the sale list's `list_free` that `check_record` also calls,
 `check_record`, `check_terms`, `check_swap`, `record`, with
 `Sleeve::lists` and the position checks `has_room` and `check_sell`)
 against the model's `.record` step. The wrapper (`ix/proposal.rs`) checks
@@ -221,19 +222,24 @@ theorem saturating_add_val (a b : I64) :
   simp only [IScalarTy.numBits]
   apply Int.bmod_eq_of_le <;> omega
 
-/-- `slot_free` never fails: an empty slot (state other than 1 and 2) is
-    free, a pending one once `now` is past its approve-by time, an approved
-    one once `now` is past its approval time plus the execution window
-    (saturating at the `i64` bounds). -/
+/-- Whether something waiting in state `st` no longer holds its place: an
+    empty one (state other than 1 and 2) never does, a pending one does not
+    once `now` is past its approve-by time, an approved one once `now` is
+    past its approval time plus the execution window (saturating at the
+    `i64` bounds). -/
+def Lapsed (st : U8) (approveBy approvedAt window now : Int) : Bool :=
+  if st = 1#u8 then decide (now > approveBy)
+  else if st = 2#u8 then decide (now > satAdd approvedAt window)
+  else true
+
+/-- `slot_free` never fails: the proposal is `Lapsed`. -/
 @[step]
 theorem slot_free_spec (v : state.Vault) (now : I64) :
     proposal.slot_free v now ⦃ b =>
-      b = if v.proposal.state = 1#u8 then decide (now.val > i64 v.proposal.approve_by)
-          else if v.proposal.state = 2#u8 then
-            decide (now.val > satAdd (i64 v.proposal.approved_at) (i64 v.execution_window))
-          else true ⦄ := by
+      b = Lapsed v.proposal.state (i64 v.proposal.approve_by) (i64 v.proposal.approved_at)
+        (i64 v.execution_window) now.val ⦄ := by
   unfold proposal.slot_free
-  simp only [LeI64.get, bind_ok, lift, i64]
+  simp only [LeI64.get, bind_ok, lift, i64, Lapsed]
   split
   · rename_i h; simp only [WP.spec_ok]
     have : v.proposal.state = 1#u8 := h
@@ -263,9 +269,46 @@ theorem slot_free_spec (v : state.Vault) (now : I64) :
     have a2 : v.proposal.state ≠ 2#u8 := fun e => h2 (by rw [e]; rfl)
     simp [a1, a2]
 
+/-- `list_free` never fails: the same rule for the sale list. -/
+@[step]
+theorem list_free_spec (v : state.Vault) (now : I64) :
+    sales.list_free v now ⦃ b =>
+      b = Lapsed v.sales.status (i64 v.sales.approve_by) (i64 v.sales.approved_at)
+        (i64 v.execution_window) now.val ⦄ := by
+  unfold sales.list_free
+  simp only [LeI64.get, bind_ok, lift, i64, Lapsed]
+  split
+  · rename_i h; simp only [WP.spec_ok]
+    have : v.sales.status = 1#u8 := h
+    simp only [this, ↓reduceIte]
+    by_cases hc : now > core.num.I64.from_le_bytes v.sales.approve_by
+    · have : now.val > (core.num.I64.from_le_bytes v.sales.approve_by).val := by scalar_tac
+      simp [hc, this]
+    · have : ¬ now.val > (core.num.I64.from_le_bytes v.sales.approve_by).val := by scalar_tac
+      simp [hc, this]
+  · rename_i h; simp only [WP.spec_ok]
+    have : v.sales.status = 2#u8 := h
+    simp only [this, ↓reduceIte]
+    have e := saturating_add_val (core.num.I64.from_le_bytes v.sales.approved_at)
+      (core.num.I64.from_le_bytes v.execution_window)
+    by_cases hc : now > core.num.I64.saturating_add (core.num.I64.from_le_bytes v.sales.approved_at)
+        (core.num.I64.from_le_bytes v.execution_window)
+    · have : now.val > (core.num.I64.saturating_add (core.num.I64.from_le_bytes v.sales.approved_at)
+        (core.num.I64.from_le_bytes v.execution_window)).val := by scalar_tac
+      rw [e] at this
+      simp [hc, this, decide_eq_true]
+    · have : ¬ now.val > (core.num.I64.saturating_add (core.num.I64.from_le_bytes v.sales.approved_at)
+        (core.num.I64.from_le_bytes v.execution_window)).val := by scalar_tac
+      rw [e] at this
+      simp [hc, this]
+  · rename_i h1 h2; simp only [WP.spec_ok]
+    have a1 : v.sales.status ≠ 1#u8 := fun e => h1 (by rw [e]; rfl)
+    have a2 : v.sales.status ≠ 2#u8 := fun e => h2 (by rw [e]; rfl)
+    simp [a1, a2]
+
 /-- `check_record` never fails and returns the first failed check, in
     order: locked down, not active, exiting, not signed by the proposer,
-    slot busy; `Ok` if none fails. -/
+    a proposal or a sale list waiting; `Ok` if none fails. -/
 @[step]
 theorem check_record_spec (v : state.Vault) (signer : Bytes32) (now : I64) :
     proposal.check_record v signer now ⦃ r =>
@@ -273,10 +316,10 @@ theorem check_record_spec (v : state.Vault) (signer : Bytes32) (now : I64) :
           else if v.active ≠ 1#u8 then .Err .Inactive
           else if v.exiting ≠ 0#u8 then .Err .Exiting
           else if signer ≠ v.proposer then .Err .WrongSigner
-          else if (if v.proposal.state = 1#u8 then decide (now.val > i64 v.proposal.approve_by)
-              else if v.proposal.state = 2#u8 then
-                decide (now.val > satAdd (i64 v.proposal.approved_at) (i64 v.execution_window))
-              else true) = false then .Err .ProposalSlotBusy
+          else if (Lapsed v.proposal.state (i64 v.proposal.approve_by) (i64 v.proposal.approved_at)
+                (i64 v.execution_window) now.val &&
+              Lapsed v.sales.status (i64 v.sales.approve_by) (i64 v.sales.approved_at)
+                (i64 v.execution_window) now.val) = false then .Err .ProposalSlotBusy
           else .Ok () ⦄ := by
   unfold proposal.check_record
   by_cases h1 : v.locked_down = 0#u8 <;> simp only [h1, bne_self_eq_false, bne_iff_ne, ne_eq,
@@ -292,7 +335,12 @@ theorem check_record_spec (v : state.Vault) (signer : Bytes32) (now : I64) :
     simp only [hs, not_true_eq_false, ↓reduceIte, Bool.false_eq_true]
     step as ⟨ f, hf ⟩
     rw [← hf]
-    cases f <;> simp
+    cases f
+    · simp
+    · simp only [↓reduceIte, Bool.true_and]
+      step as ⟨ g, hg ⟩
+      rw [← hg]
+      cases g <;> simp
   · have : b = true := by simp [hb, hs]
     subst this
     simp [hs]
@@ -358,6 +406,128 @@ theorem check_terms_spec (v : state.Vault) (now : I64) (sleeve to_sleeve : U8) (
           · have : ¬ sleeve.val < v.sleeve_count.val := by scalar_tac
             simp [h3, this]
 
+/-! ## Reserve ceilings -/
+
+/-- `reserve_index` never fails: the first ceiling whose mint is `mint`. -/
+@[step]
+theorem reserve_index_spec (mint : Bytes32) :
+    trade.reserve_index mint ⦃ o =>
+      o = if (trade.CEILINGS.val[0]'(by simp)).mint = mint then some 0#usize
+          else if (trade.CEILINGS.val[1]'(by simp)).mint = mint then some 1#usize
+          else none ⦄ := by
+  unfold trade.reserve_index trade.reserve_index_loop
+  apply loop.spec_decr_nat (fun (i : Usize) => 2 - i.val)
+    (fun (i : Usize) => i.val ≤ 2 ∧
+      (1 ≤ i.val → (trade.CEILINGS.val[0]'(by simp)).mint ≠ mint) ∧
+      (2 ≤ i.val → (trade.CEILINGS.val[1]'(by simp)).mint ≠ mint))
+  · rintro i ⟨hi, h0, h1⟩
+    unfold trade.reserve_index_loop.body
+    simp only [state.RESERVE_COUNT]
+    split
+    · rename_i hlt
+      step as ⟨ c, hc ⟩
+      step as ⟨ b, hb ⟩
+      have hi2 : i.val = 0 ∨ i.val = 1 := by scalar_tac
+      split
+      · rename_i hbt
+        have hm : c.mint = mint := by simpa [hbt] using hb
+        simp only [WP.spec_ok]
+        rcases hi2 with e | e
+        · have : i = 0#usize := by scalar_tac
+          subst this
+          simp only [← hm, hc]; simp
+        · have : i = 1#usize := by scalar_tac
+          subst this
+          have h0' := h0 (by simp)
+          simp only [hc] at hm
+          simp only [h0', ↓reduceIte]
+          have hm' : (trade.CEILINGS.val[1]'(by simp)).mint = mint := by simpa using hm
+          simp only [hm', ↓reduceIte]
+      · rename_i hbf
+        have hm : c.mint ≠ mint := by simpa [hbf] using hb
+        step as ⟨ i1, hi1 ⟩
+        refine ⟨by scalar_tac, fun _ => ?_, fun _ => ?_, by scalar_tac⟩
+        · rcases hi2 with e | e
+          · have : i = 0#usize := by scalar_tac
+            subst this; simpa [hc] using hm
+          · exact h0 (by omega)
+        · rcases hi2 with e | e
+          · omega
+          · have : i = 1#usize := by scalar_tac
+            subst this; simpa [hc] using hm
+    · rename_i hge
+      have : i.val = 2 := by scalar_tac
+      simp only [WP.spec_ok]
+      simp [h0 (by omega), h1 (by omega)]
+  · simp
+
+
+/-- The USDC mint (`CEILINGS[0]`), the reserve asset besides wrapped SOL. -/
+def usdcMint : Bytes32 := (trade.CEILINGS.val[0]'(by simp)).mint
+
+theorem ceilings_wsol : (trade.CEILINGS.val[1]'(by simp)).mint = sweep.WSOL_MINT := by
+  simp [trade.CEILINGS]
+
+/-- `reserve_index` finds a ceiling exactly for the two reserve assets. -/
+theorem reserve_index_isSome (mint : Bytes32) :
+    (if (trade.CEILINGS.val[0]'(by simp)).mint = mint then some 0#usize
+      else if (trade.CEILINGS.val[1]'(by simp)).mint = mint then some 1#usize
+      else none).isNone = true ↔ ¬ (mint = usdcMint ∨ mint = sweep.WSOL_MINT) := by
+  rw [ceilings_wsol]
+  by_cases h0 : usdcMint = mint
+  · simp [usdcMint] at h0; simp [h0, usdcMint]
+  · by_cases h1 : sweep.WSOL_MINT = mint
+    · simp only [usdcMint] at h0; simp [h0, h1]
+    · simp only [usdcMint] at h0 ⊢
+      simp [h0, h1, Ne.symm h0, Ne.symm h1]
+
+/-! ## The move checks -/
+
+/-- What `check_move` returns: in order, `InvalidInstruction` (kind not
+    3, the same sleeve on both sides, or a positive minimum), `WrongMint`
+    (two different mints, or a mint that is not a reserve asset); `Ok`
+    otherwise. -/
+def MoveResult (t : proposal.Terms) : core.result.Result Unit vault_core.Error :=
+  if t.kind ≠ 3#u8 then .Err .InvalidInstruction
+  else if t.to_sleeve = t.sleeve then .Err .InvalidInstruction
+  else if t.min_out.val ≠ 0 then .Err .InvalidInstruction
+  else if t.input_mint ≠ t.output_mint then .Err .WrongMint
+  else if ¬ (t.input_mint = usdcMint ∨ t.input_mint = sweep.WSOL_MINT) then .Err .WrongMint
+  else .Ok ()
+
+@[step]
+theorem check_move_spec (t : proposal.Terms) :
+    proposal.check_move t ⦃ r => r = MoveResult t ⦄ := by
+  unfold proposal.check_move MoveResult
+  simp only [state.KIND_MOVE, bne_iff_ne, ne_eq]
+  by_cases h1 : t.kind = 3#u8
+  · simp only [h1, not_true_eq_false, ↓reduceIte]
+    by_cases h2 : t.to_sleeve = t.sleeve
+    · simp [h2]
+    · simp only [h2, ↓reduceIte]
+      by_cases h3 : t.min_out = 0#u64
+      · have h3' : t.min_out.val = 0 := by scalar_tac
+        simp only [h3, not_true_eq_false, ↓reduceIte]
+        simp only [core.array.equality.PartialEqArray.ne, bytes_eq, bind_tc_ok]
+        by_cases h4 : t.input_mint = t.output_mint
+        · simp only [h4, decide_true, bind_ok]
+          rw [ite_eq_right (by decide)]
+          step as ⟨ o, ho ⟩
+          have hi := reserve_index_isSome t.output_mint
+          rw [← ho] at hi
+          cases o with
+          | none =>
+            have h5 := hi.mp rfl
+            simp [h5]
+          | some k =>
+            have h5 : t.output_mint = usdcMint ∨ t.output_mint = sweep.WSOL_MINT :=
+              Classical.byContradiction fun h => by simpa using hi.mpr h
+            simp [h5]
+        · simp [h4]
+      · have : t.min_out.val ≠ 0 := by intro e; apply h3; scalar_tac
+        simp [h3, this]
+  · simp [h1]
+
 /-! ## The swap checks and the recording -/
 
 /-- `Sleeve::lists` never fails: not strict, the reserve, or listed. -/
@@ -388,12 +558,13 @@ def otherOf (sl : state.Sleeve) (t : proposal.Terms) : Bytes32 :=
 
 open Classical in
 /-- What `check_swap` returns: in order, `InvalidInstruction` (kind not
-    swap, `to_sleeve` not `sleeve`, zero minimum), `WrongMint` (same
+    swap, the treasury's sleeve 0, `to_sleeve` not `sleeve`, zero minimum), `WrongMint` (same
     mints), `ReserveNotOnOneSide`, `TokenNotListed` (the token other than
     the reserve); then for a buy `TradeCap` above the per-trade cap and
     `ListFull` without a position slot; for a sell, `check_sell`'s result. -/
 noncomputable def SwapResult (sl : state.Sleeve) (t : proposal.Terms) (r : core.result.Result Unit vault_core.Error) : Prop :=
   if t.kind ≠ 1#u8 then r = .Err .InvalidInstruction
+  else if t.sleeve = 0#u8 then r = .Err .InvalidInstruction
   else if t.to_sleeve ≠ t.sleeve then r = .Err .InvalidInstruction
   else if t.min_out.val = 0 then r = .Err .InvalidInstruction
   else if t.input_mint = t.output_mint then r = .Err .WrongMint
@@ -415,6 +586,7 @@ theorem check_swap_spec (sl : state.Sleeve) (t : proposal.Terms) :
   simp only [state.KIND_SWAP, bytes_eq, bind_ok, LeU64.get]
   by_cases h1 : t.kind = 1#u8 <;> simp only [h1, bne_self_eq_false, bne_iff_ne, ne_eq,
     not_true_eq_false, not_false_eq_true, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+  by_cases h0 : t.sleeve = 0#u8 <;> simp only [h0, ↓reduceIte, WP.spec_ok]
   by_cases h2 : t.to_sleeve = t.sleeve <;> simp only [h2, 
     not_true_eq_false, not_false_eq_true, ↓reduceIte, WP.spec_ok]
   by_cases h3 : t.min_out = 0#u64
@@ -470,10 +642,11 @@ theorem check_swap_spec (sl : state.Sleeve) (t : proposal.Terms) :
         subst this; simp [hl]
     · simp [ho]
 
-/-- What `record` writes: the next sequence number, and the proposal as
-    pending with the terms, recorded at `now`; nothing else changes. -/
+/-- What `record` writes: the next sequence number, the proposal as
+    pending with the terms, recorded at `now`, and an empty sale list; nothing else changes. -/
 def Recorded (v : state.Vault) (now : I64) (t : proposal.Terms) (v' : state.Vault) : Prop :=
-  v' = { v with proposal_seq := v'.proposal_seq, proposal := v'.proposal } ∧
+  v' = { v with proposal_seq := v'.proposal_seq, proposal := v'.proposal,
+                sales := { v.sales with status := 0#u8 } } ∧
   u64 v'.proposal_seq = u64 v.proposal_seq + 1 ∧
   v'.proposal.state = 1#u8 ∧ v'.proposal.kind = t.kind ∧ v'.proposal.sleeve = t.sleeve ∧
   v'.proposal.to_sleeve = t.to_sleeve ∧ v'.proposal.input_decimals = t.input_decimals ∧
@@ -484,33 +657,51 @@ def Recorded (v : state.Vault) (now : I64) (t : proposal.Terms) (v' : state.Vaul
   i64 v'.proposal.recorded_at = now.val ∧ i64 v'.proposal.approve_by = t.approve_by.val ∧
   i64 v'.proposal.approved_at = 0
 
-/-- `record` never fails for the proposal's sleeve 0 (`check_terms`
-    checked the index; with `OneSleeve` it is 0). It returns `check_swap`'s
-    error unchanged, or `Overflow` if the sequence number is at its maximum,
-    each leaving the vault unchanged; otherwise `Ok` and `Recorded`. -/
+/-- What `record` checks before recording: `check_move` for a move (kind
+    3), else `check_swap` on the proposal's sleeve. -/
+def RecordCheck (v : state.Vault) (t : proposal.Terms) (rs : core.result.Result Unit vault_core.Error) : Prop :=
+  if t.kind = 3#u8 then rs = MoveResult t else SwapResult (sleeveAt v t.sleeve.val) t rs
+
+/-- A successful `record` of a swap read sleeve `t.sleeve`, so the index
+    is below 4 (the account's room). -/
+theorem record_ok_bound {v v' : state.Vault} {now : I64} {t : proposal.Terms} {r}
+    (h : proposal.record v now t = ok (r, v')) : t.kind = 3#u8 ∨ t.sleeve.val < 4 := by
+  by_contra hs
+  simp only [not_or] at hs
+  unfold proposal.record at h
+  simp only [state.KIND_MOVE, hs.1, ↓reduceIte] at h
+  have hc := cast_u8_usize t.sleeve
+  generalize UScalar.cast UScalarTy.Usize t.sleeve = i at hc h
+  have hi : ¬ i.val < 4 := by omega
+  simp [lift, Array.index_usize, hi] at h
+
+/-- `record` never fails for a move, or for a sleeve index below 4
+    (`check_terms` checked it is below the sleeve count, at most 4). It returns `check_move`'s or
+    `check_swap`'s error unchanged, or `Overflow` if the sequence number is
+    at its maximum, each leaving the vault unchanged; otherwise `Ok` and
+    `Recorded`. -/
 @[step]
-theorem record_spec (v : state.Vault) (now : I64) (t : proposal.Terms) (hs : t.sleeve.val = 0) :
+theorem record_spec (v : state.Vault) (now : I64) (t : proposal.Terms)
+    (hs : t.kind = 3#u8 ∨ t.sleeve.val < 4) :
     proposal.record v now t ⦃ r v' =>
-      ∃ rs, SwapResult (sleeve0 v) t rs ∧
+      ∃ rs, RecordCheck v t rs ∧
         (rs ≠ .Ok () → r = rs ∧ v' = v) ∧
         (rs = .Ok () →
           (u64 v.proposal_seq = 2^64 - 1 → r = .Err .Overflow ∧ v' = v) ∧
           (u64 v.proposal_seq < 2^64 - 1 → r = .Ok () ∧ Recorded v now t v')) ⦄ := by
   unfold proposal.record
-  step as ⟨ i, hi ⟩
-  have hi0 : i.val = 0 := by
-    rw [hi, cast_u8_usize]
-    exact hs
-  step as ⟨ sl, hsl ⟩
-  have hsl0 : sl = sleeve0 v := by rw [hsl]; simp [sleeve0, hi0]
-  subst hsl0
-  step as ⟨ rs, hrs ⟩
-  cases rs with
+  simp only [state.KIND_MOVE]
+  split
+  · rename_i hk
+    step as ⟨ rs, hrs ⟩
+    have HRS : RecordCheck v t rs := by simp [RecordCheck, hk, hrs]
+    clear hrs
+    cases rs with
   | Err e =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
       core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
-    exact ⟨_, hrs, by simp, by simp⟩
+    exact ⟨_, HRS, by simp, by simp⟩
   | Ok u =>
     cases u
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, LeU64.get, lift]
@@ -519,7 +710,7 @@ theorem record_spec (v : state.Vault) (now : I64) (t : proposal.Terms) (hs : t.s
     | none =>
       rw [ho] at hsp
       simp only [WP.spec_ok, WP.uncurry']
-      refine ⟨_, hrs, by simp, fun _ => ⟨by simp, fun hlt => ?_⟩⟩
+      refine ⟨_, HRS, by simp, fun _ => ⟨by simp, fun hlt => ?_⟩⟩
       exfalso; simp only [u64] at hlt; simp [U64.max, U64.numBits] at hsp; omega
     | some n =>
       rw [ho] at hsp
@@ -531,14 +722,72 @@ theorem record_spec (v : state.Vault) (now : I64) (t : proposal.Terms) (hs : t.s
       step as ⟨ li, hli ⟩
       step as ⟨ li1, hli1 ⟩
       step as ⟨ li2, hli2 ⟩
-      refine ⟨_, hrs, by simp, fun _ => ⟨fun heq => ?_, fun _ => ⟨by simp, ?_⟩⟩⟩
+      refine ⟨_, HRS, by simp, fun _ => ⟨fun heq => ?_, fun _ => ⟨by simp [state.PROPOSAL_NONE], ?_⟩⟩⟩
+      · exfalso; simp only [u64] at heq; simp [U64.max, U64.numBits] at hle; omega
+      · simp only [u64, i64, hlu, hlu1, hlu2, hlu3, hli, hli1, hli2, hn, state.PROPOSAL_PENDING]
+        simp
+  · rename_i hk
+    step as ⟨ i, hi ⟩
+    have hi0 : i.val = t.sleeve.val := by rw [hi, cast_u8_usize]
+    step as ⟨ sl, hsl ⟩
+    have hsl0 : sl = sleeveAt v t.sleeve.val := by
+      rw [hsl, ← sleeveAt_eq v (hs.resolve_left hk)]; simp [hi0]
+    subst hsl0
+    step as ⟨ rs, hrs ⟩
+    have HRS : RecordCheck v t rs := by simp [RecordCheck, hk, hrs]
+    clear hrs
+    cases rs with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+      core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
+    exact ⟨_, HRS, by simp, by simp⟩
+  | Ok u =>
+    cases u
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, LeU64.get, lift]
+    have hsp := U64.checked_add_bv_spec (core.num.U64.from_le_bytes v.proposal_seq) 1#u64
+    cases ho : U64.checked_add (core.num.U64.from_le_bytes v.proposal_seq) 1#u64 with
+    | none =>
+      rw [ho] at hsp
+      simp only [WP.spec_ok, WP.uncurry']
+      refine ⟨_, HRS, by simp, fun _ => ⟨by simp, fun hlt => ?_⟩⟩
+      exfalso; simp only [u64] at hlt; simp [U64.max, U64.numBits] at hsp; omega
+    | some n =>
+      rw [ho] at hsp
+      obtain ⟨hle, hn, -⟩ := hsp
+      step as ⟨ lu, hlu ⟩
+      step as ⟨ lu1, hlu1 ⟩
+      step as ⟨ lu2, hlu2 ⟩
+      step as ⟨ lu3, hlu3 ⟩
+      step as ⟨ li, hli ⟩
+      step as ⟨ li1, hli1 ⟩
+      step as ⟨ li2, hli2 ⟩
+      refine ⟨_, HRS, by simp, fun _ => ⟨fun heq => ?_, fun _ => ⟨by simp [state.PROPOSAL_NONE], ?_⟩⟩⟩
       · exfalso; simp only [u64] at heq; simp [U64.max, U64.numBits] at hle; omega
       · simp only [u64, i64, hlu, hlu1, hlu2, hlu3, hli, hli1, hli2, hn, state.PROPOSAL_PENDING]
         simp
 
+/-- `record` refuses every swap proposal that names the treasury (sleeve 0)
+    with `InvalidInstruction` and changes nothing, whatever the account holds
+    and whatever the other terms are. -/
+theorem record_refuses_treasury_swap (v : state.Vault) (now : I64) (t : proposal.Terms)
+    (h0 : t.sleeve = 0#u8) (hk : t.kind ≠ 3#u8) :
+    proposal.record v now t = ok (.Err .InvalidInstruction, v) := by
+  have h : proposal.record v now t ⦃ x => x = (.Err .InvalidInstruction, v) ⦄ := by
+    apply WP.spec_mono (record_spec v now t (.inr (by simp [h0])))
+    rintro ⟨r, v'⟩ ⟨rs, hc, he, -⟩
+    have hrs : rs = .Err .InvalidInstruction := by
+      simp only [RecordCheck, hk, ↓reduceIte, SwapResult, h0] at hc
+      split at hc <;> exact hc
+    obtain ⟨hr, hv⟩ := he (by simp [hrs])
+    rw [hr, hv, hrs]
+  cases hr : proposal.record v now t <;> rw [hr] at h
+  case ret x => simp only [WP.spec_ok] at h; rw [h]
+  all_goals simp at h
+
 /-- The facts a successful `check_swap` gives the model. -/
 theorem swap_ok_facts {sl : state.Sleeve} {t : proposal.Terms} (h : SwapResult sl t (.Ok ())) :
-    t.min_out.val ≠ 0 ∧ t.input_mint ≠ t.output_mint ∧
+    t.kind = 1#u8 ∧ t.sleeve ≠ 0#u8 ∧ t.to_sleeve = t.sleeve ∧ t.min_out.val ≠ 0 ∧ t.input_mint ≠ t.output_mint ∧
     (t.input_mint = sl.reserve_mint ∨ t.output_mint = sl.reserve_mint) ∧
     (sl.strict = 0#u8 ∨ sl.reserve_mint = otherOf sl t ∨
       otherOf sl t ∈ sl.tokens.val.take (min sl.token_count.val 8)) := by
@@ -546,6 +795,9 @@ theorem swap_ok_facts {sl : state.Sleeve} {t : proposal.Terms} (h : SwapResult s
   by_cases a1 : t.kind ≠ 1#u8
   · simp [a1] at h
   simp only [a1, ↓reduceIte] at h
+  by_cases a0 : t.sleeve = 0#u8
+  · simp [a0] at h
+  simp only [a0, ↓reduceIte] at h
   by_cases a2 : t.to_sleeve ≠ t.sleeve
   · simp [a2] at h
   simp only [a2, ↓reduceIte] at h
@@ -561,22 +813,83 @@ theorem swap_ok_facts {sl : state.Sleeve} {t : proposal.Terms} (h : SwapResult s
   by_cases a6 : ¬ (sl.strict = 0#u8 ∨ sl.reserve_mint = otherOf sl t ∨
       otherOf sl t ∈ sl.tokens.val.take (min sl.token_count.val 8))
   · simp only [a6] at h; cases h
-  exact ⟨a3, a4, not_not.mp a5, not_not.mp a6⟩
+  exact ⟨not_not.mp a1, a0, not_not.mp a2, a3, a4, not_not.mp a5, not_not.mp a6⟩
+
+/-- The facts a successful `check_move` gives the model. -/
+theorem move_ok_facts {t : proposal.Terms} (h : MoveResult t = .Ok ()) :
+    t.kind = 3#u8 ∧ t.to_sleeve ≠ t.sleeve ∧ t.min_out.val = 0 ∧ t.input_mint = t.output_mint ∧
+      (t.input_mint = usdcMint ∨ t.input_mint = sweep.WSOL_MINT) := by
+  unfold MoveResult at h
+  split_ifs at h with a1 a2 a3 a4 a5
+  exact ⟨not_not.mp a1, a2, not_not.mp a3, not_not.mp a4, a5⟩
+
+/-- What `check_record` returning `Ok` gives the model: an active vault, the
+    agent's signature, and neither a proposal nor a sale list waiting
+    (`Vault.free`). Used by `record_proposal` and `record_sales`. -/
+theorem check_record_facts {addr : Bytes32 → Spec.Address} {s : Vault.State} {v : state.Vault}
+    {signer : Bytes32} {now : I64} (hl : Links addr v s) (ho : Opened v) (hset : Setup v)
+    (h : proposal.check_record v signer now = ok (.Ok ())) :
+    Vault.Active s ∧ addr signer = s.cfg.agent ∧ Vault.free s now.val := by
+  have c1 := check_record_spec v signer now
+  rw [h] at c1; simp only [WP.spec_ok] at c1
+  generalize hF : (Lapsed v.proposal.state (i64 v.proposal.approve_by) (i64 v.proposal.approved_at)
+      (i64 v.execution_window) now.val && Lapsed v.sales.status (i64 v.sales.approve_by)
+      (i64 v.sales.approved_at) (i64 v.execution_window) now.val) = F at c1
+  split_ifs at c1 with b1 b2 b3 b4 b5
+  have hlk : v.locked_down = 0#u8 := not_not.mp b1
+  have hex : v.exiting = 0#u8 := not_not.mp b3
+  have hsg : signer = v.proposer := not_not.mp b4
+  have hF' : F = true := by cases F <;> simp_all
+  rw [hF', Bool.and_eq_true] at hF
+  obtain ⟨f1, f2⟩ := hF
+  refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_, ?_⟩
+  · simp [hl.opened, ho.1]
+  · simp [hl.confirmed, ho.2.1]
+  · simp [hl.locked, hlk]
+  · rw [hl.exitTo, exitToOf]; simp [hex]
+  · rw [hl.agent, hsg]
+  · rw [hl.slot, slotOf]
+    unfold Lapsed at f1
+    by_cases e1 : v.proposal.state = 1#u8
+    · simp only [e1, ↓reduceIte, decide_eq_true_eq] at f1 ⊢
+      simp only [proposalOf]; omega
+    · by_cases e2 : v.proposal.state = 2#u8
+      · simp only [e1, ↓reduceIte] at f1 ⊢
+        simp only [e2, ↓reduceIte, decide_eq_true_eq] at f1 ⊢
+        rw [hl.window, Int.toNat_of_nonneg hset.window]
+        simp only [satAdd] at f1; omega
+      · simp [e1, e2]
+  · rw [hl.sales, salesOf]
+    unfold Lapsed at f2
+    by_cases e1 : v.sales.status = 1#u8
+    · simp only [e1, ↓reduceIte, decide_eq_true_eq] at f2 ⊢
+      intro q hq
+      obtain ⟨k, -, rfl⟩ := List.mem_map.mp hq
+      simp only [saleOf]; omega
+    · by_cases e2 : v.sales.status = 2#u8
+      · simp only [e1, ↓reduceIte] at f2 ⊢
+        simp only [e2, ↓reduceIte, decide_eq_true_eq] at f2 ⊢
+        rw [hl.window, Int.toNat_of_nonneg hset.window]
+        simp only [satAdd] at f2; omega
+      · simp [e1, e2]
 
 /-- Whenever `check_record` and `check_terms` returned `Ok` for a vault
     linked to `s` (at clock `now`), and `record` returns `Ok`, the model
     allows `.record` by the signer of the proposal now in the account,
-    whose terms are the instruction's, and the vault afterwards is linked to
-    the model's state after it, with the action counter unchanged. Assumes
-    `Opened` (the Rust checks `active`, the model `opened` and `confirmed`),
-    `Setup` (sleeve 0's reserve is wrapped SOL, the model's `nativeMint`;
-    sleeve 0 is strict; the window is not negative), `OneSleeve`, and that
-    `addr` is injective (different mints are different model addresses). -/
+    whose terms are the instruction's (a move for kind 3, else a swap in
+    the proposal's sleeve), and the vault afterwards is linked to the
+    model's state after it, with the action counter unchanged. Assumes
+    `Opened` (the Rust checks `active`, the model `opened` and
+    `confirmed`), `Setup` (at most four sleeves, each strict; the window is
+    not negative), that `addr` is injective (different mints are different
+    model addresses), and that the program's two reserve mints are the
+    model's `nativeMint` and `usdcMint`. -/
 theorem record_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
     (s : Vault.State) (v : state.Vault) (signer : Bytes32) (t : proposal.Terms)
-    (hl : Links addr v s) (ho : Opened v) (hset : Setup v) (hone : OneSleeve v)
+    (hl : Links addr v s) (ho : Opened v) (hset : Setup v)
     (hinj : Function.Injective addr) (hw : addr sweep.WSOL_MINT = d.nativeMint)
+    (hu : addr usdcMint = d.usdcMint)
     (h1 : proposal.check_record v signer now = ok (.Ok ()))
     (h2 : proposal.check_terms v now t.sleeve t.to_sleeve t.amount t.approve_by = ok (.Ok ())) :
     proposal.record v now t ⦃ r v' => r = .Ok () →
@@ -588,23 +901,7 @@ theorem record_refines_model
       Links addr v' (Vault.controlAfter now.val s (.record (addr signer) p)) ∧
       v'.action_counter = v.action_counter ⦄ := by
   -- What check_record and check_terms established.
-  have c1 := check_record_spec v signer now
-  rw [h1] at c1; simp only [WP.spec_ok] at c1
-  generalize hF : (if v.proposal.state = 1#u8 then decide (now.val > i64 v.proposal.approve_by)
-      else if v.proposal.state = 2#u8 then
-        decide (now.val > satAdd (i64 v.proposal.approved_at) (i64 v.execution_window))
-      else true) = F at c1
-  split_ifs at c1 with b1 b2 b3 b4 b5
-  have hlk : v.locked_down = 0#u8 := not_not.mp b1
-  have hex : v.exiting = 0#u8 := not_not.mp b3
-  have hsg : signer = v.proposer := not_not.mp b4
-  have hfree : (if v.proposal.state = 1#u8 then decide (now.val > i64 v.proposal.approve_by)
-      else if v.proposal.state = 2#u8 then
-        decide (now.val > satAdd (i64 v.proposal.approved_at) (i64 v.execution_window))
-      else true) = true := by
-    rw [hF]; cases F
-    · exact absurd rfl b5
-    · rfl
+  obtain ⟨hact, hsg, hfree'⟩ := check_record_facts hl ho hset h1
   have c2 := check_terms_spec v now t.sleeve t.to_sleeve t.amount t.approve_by
   rw [h2] at c2; simp only [WP.spec_ok] at c2
   split_ifs at c2 with a1 a2 a3 a4 a5
@@ -612,8 +909,9 @@ theorem record_refines_model
   have hab : now.val < t.approve_by.val := by omega
   have hah : t.approve_by.val - now.val ≤ 1800 := by omega
   have hsl : t.sleeve.val < v.sleeve_count.val := a5.1
-  have hs0 : t.sleeve.val = 0 := by unfold OneSleeve at hone; omega
-  apply WP.spec_mono (record_spec v now t hs0)
+  have htl : t.to_sleeve.val < v.sleeve_count.val := a5.2
+  have hs4 : t.sleeve.val < 4 := by have := hset.count.2; omega
+  apply WP.spec_mono (record_spec v now t (Or.inr hs4))
   rintro ⟨r, v'⟩ h hr
   simp only [WP.uncurry'] at h hr
   obtain ⟨rs, hrs, herr, hok⟩ := h
@@ -628,78 +926,91 @@ theorem record_refines_model
         simp only [u64] at hc ⊢; simp [UScalarTy.numBits] at this; omega
       exact absurd ((hok rfl).1 this).1 (by simp)
     obtain ⟨-, hR⟩ := hrec hseq
-    obtain ⟨hv', hps, hst, -, -, -, hid, hod, hpseq, him, hom, hamt, hmin, hrec', happ, -⟩ := hR
-    obtain ⟨hmo, hne, hres, hlist⟩ := swap_ok_facts hrs
-    have hres0 := hset.reserve
+    obtain ⟨hv', hps, hst, hkd, hsv, htv, hid, hod, hpseq, him, hom, hamt, hmin, hrec', happ, -⟩ := hR
     let p := proposalOf addr v'.proposal
     -- The model's guards.
-    have hfree' : Vault.free s now.val := by
-      unfold Vault.free
-      rw [hl.slot, slotOf]
-      by_cases e1 : v.proposal.state = 1#u8
-      · simp only [e1, ↓reduceIte, decide_eq_true_eq] at hfree ⊢
-        simp only [proposalOf]; omega
-      · by_cases e2 : v.proposal.state = 2#u8
-        · simp only [e1, ↓reduceIte] at hfree ⊢
-          simp only [e2, ↓reduceIte, decide_eq_true_eq] at hfree ⊢
-          rw [hl.window, Int.toNat_of_nonneg hset.window]
-          simp only [satAdd] at hfree; omega
-        · simp [e1, e2]
-    have hlisted : (if p.input = d.nativeMint then p.output else p.input) ∈ s.listed := by
-      rw [hl.listed, listedOf_eq]
-      have hstrict : (sleeve0 v).strict ≠ 0#u8 := by
-        rcases hset.strict with e | e <;> rw [e] <;> decide
-      simp only [p, proposalOf, him, hom]
-      by_cases hb : t.input_mint = (sleeve0 v).reserve_mint
-      · have hin : addr t.input_mint = d.nativeMint := by rw [hb, hres0, hw]
-        have hother : otherOf (sleeve0 v) t = t.output_mint := by simp [otherOf, hb]
-        rw [hother] at hlist
-        have hnr : (sleeve0 v).reserve_mint ≠ t.output_mint := by rw [← hb]; exact hne
-        simp only [hin, ↓reduceIte]
-        rcases hlist with h | h | h
-        · exact absurd h hstrict
-        · exact absurd h hnr
-        · exact List.mem_map_of_mem h
-      · have hout : t.output_mint = (sleeve0 v).reserve_mint := hres.resolve_left hb
-        have hin : addr t.input_mint ≠ d.nativeMint := by
-          intro e; rw [← hw, ← hres0] at e; exact hb (hinj e)
-        have hother : otherOf (sleeve0 v) t = t.input_mint := by simp [otherOf, hb]
-        rw [hother] at hlist
-        have hnr : (sleeve0 v).reserve_mint ≠ t.input_mint := fun e => hb e.symm
-        simp only [hin, ↓reduceIte]
-        rcases hlist with h | h | h
-        · exact absurd h hstrict
-        · exact absurd h hnr
-        · exact List.mem_map_of_mem h
     have hbound : ∀ x : LeU64, u64 x ≤ Spec.max64 := by
       intro x; have := (core.num.U64.from_le_bytes x).hBounds
       simp only [u64, Spec.max64]; simp [UScalarTy.numBits] at this; omega
+    have hkind : p.isMove = decide (t.kind = 3#u8) := by simp [p, proposalOf, hkd]
+    have hpsl : p.sleeve = t.sleeve.val := by simp [p, proposalOf, hsv]
+    have hptl : p.toSleeve = t.to_sleeve.val := by simp [p, proposalOf, htv]
+    -- The kind-specific part of the guard.
+    have hkindG : if p.isMove then
+          p.toSleeve ≠ p.sleeve ∧ p.minOut = 0 ∧ p.input = p.output ∧ Vault.isReserve d p.input
+        else
+          p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
+          (p.input = Vault.reserveOf s p.sleeve ∨ p.output = Vault.reserveOf s p.sleeve) ∧
+          (if p.input = Vault.reserveOf s p.sleeve then p.output else p.input) ∈ s.listed p.sleeve := by
+      unfold RecordCheck at hrs
+      by_cases hk : t.kind = 3#u8
+      · simp only [hk, ↓reduceIte] at hrs
+        obtain ⟨-, hts, hmo, hio, hres⟩ := move_ok_facts hrs.symm
+        rw [hkind]; simp only [hk, decide_true, ↓reduceIte]
+        refine ⟨?_, ?_, ?_, ?_⟩
+        · rw [hptl, hpsl]; intro e; exact hts (UScalar.eq_of_val_eq e)
+        · simp only [p, proposalOf, hmin]; exact hmo
+        · simp only [p, proposalOf, him, hom, hio]
+        · simp only [p, proposalOf, him, Vault.isReserve]
+          rcases hres with e | e
+          · right; rw [e, hu]
+          · left; rw [e, hw]
+      · simp only [hk, ↓reduceIte] at hrs
+        obtain ⟨-, hnt, hts, hmo, hne, hres, hlist⟩ := swap_ok_facts hrs
+        rw [hkind]; simp only [hk, decide_false, Bool.false_eq_true, ↓reduceIte]
+        have hR : Vault.reserveOf s p.sleeve = addr (sleeveAt v t.sleeve.val).reserve_mint := by
+          rw [hpsl]; exact hl.reserve _ hsl
+        have hstrict : (sleeveAt v t.sleeve.val).strict ≠ 0#u8 := by
+          rcases hset.strict _ hsl with e | e <;> rw [e] <;> decide
+        refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+        · rw [hpsl]; intro e; exact hnt (UScalar.eq_of_val_eq e)
+        · rw [hptl, hpsl, hts]
+        · simp only [p, proposalOf, hmin]; omega
+        · simp only [p, proposalOf, him, hom]; exact fun e => hne (hinj e)
+        · rw [hR]; simp only [p, proposalOf, him, hom]
+          rcases hres with e | e
+          · left; rw [e]
+          · right; rw [e]
+        · rw [hR, hpsl, hl.listed _ hsl, listedOf_eq]
+          simp only [p, proposalOf, him, hom]
+          by_cases hb : t.input_mint = (sleeveAt v t.sleeve.val).reserve_mint
+          · have hother : otherOf (sleeveAt v t.sleeve.val) t = t.output_mint := by simp [otherOf, hb]
+            rw [hother] at hlist
+            have hnr : (sleeveAt v t.sleeve.val).reserve_mint ≠ t.output_mint := by rw [← hb]; exact hne
+            simp only [hb, ↓reduceIte]
+            rcases hlist with h | h | h
+            · exact absurd h hstrict
+            · exact absurd h hnr
+            · exact List.mem_map_of_mem h
+          · have hout : t.output_mint = (sleeveAt v t.sleeve.val).reserve_mint := hres.resolve_left hb
+            have hin : addr t.input_mint ≠ addr (sleeveAt v t.sleeve.val).reserve_mint :=
+              fun e => hb (hinj e)
+            have hother : otherOf (sleeveAt v t.sleeve.val) t = t.input_mint := by simp [otherOf, hb]
+            rw [hother] at hlist
+            have hnr : (sleeveAt v t.sleeve.val).reserve_mint ≠ t.input_mint := fun e => hb e.symm
+            simp only [hin, ↓reduceIte]
+            rcases hlist with h | h | h
+            · exact absurd h hstrict
+            · exact absurd h hnr
+            · exact List.mem_map_of_mem h
     refine ⟨by simp [proposalOf, him], by simp [proposalOf, hom], by simp [proposalOf, hamt],
       by simp [proposalOf, hmin], by simp [proposalOf, happ], by simp [proposalOf, hid],
       by simp [proposalOf, hod], ?_, ?_, by rw [hv']⟩
-    · refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, hfree', ?_, hbound _, ?_, ?_, ?_, ?_, hbound _, hbound _, ?_, ?_, ?_,
-        hlisted⟩
-      · simp [hl.opened, ho.1]
-      · simp [hl.confirmed, ho.2.1]
-      · simp [hl.locked, hlk]
-      · rw [hl.exitTo, exitToOf]; simp [hex]
-      · rw [hl.agent, hsg]
+    · refine ⟨hact, hsg, hfree', ?_, hbound _, ?_, hbound _, hbound _, ?_, ?_, ?_, ?_, ?_,
+        hkindG⟩
       · simp only [proposalOf, hpseq, hl.seq]
       · simp only [proposalOf, hamt]; omega
-      · simp only [proposalOf, hmin]; omega
-      · simp only [proposalOf, him, hom]; exact fun e => hne (hinj e)
-      · simp only [proposalOf, him, hom]
-        rcases hres with e | e
-        · left; rw [e, hres0, hw]
-        · right; rw [e, hres0, hw]
       · simp only [proposalOf, hrec']
       · simp only [proposalOf, happ]; omega
       · simp only [proposalOf, happ]; omega
-    · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
+      · show p.sleeve < _; rw [hpsl, hl.count]; exact hsl
+      · show p.toSleeve < _; rw [hptl, hl.count]; exact htl
+    · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl
       rw [hv']
-      refine ⟨g1, g2, g3, g4, ?_, ?_, g7, g8, g9, g10, g11, g12, g13, g14⟩
+      refine ⟨g1, g2, g3, g4, ?_, ?_, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, ?_⟩
       · simp only [Vault.controlAfter, slotOf, hst, ↓reduceIte]
       · simp only [Vault.controlAfter, proposalOf, hpseq, hps]
+      · simp [Vault.controlAfter]
   · exact absurd (herr hrsok).1.symm hrsok
 
 end Proofs

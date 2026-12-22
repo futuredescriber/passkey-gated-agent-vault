@@ -10,7 +10,9 @@
 //! outside this crate.
 
 use crate::position;
-use crate::state::{Sleeve, Vault, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
+use crate::state::{Sleeve, Vault, KIND_MOVE, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
+use crate::sales::list_free;
+use crate::trade::reserve_index;
 use crate::{Error, Key};
 
 /// A proposal's approve-by time is at most this far after it is recorded
@@ -30,7 +32,8 @@ pub fn slot_free(v: &Vault, now: i64) -> bool {
 
 /// The checks of `record_proposal` on the vault and the signer, before the
 /// instruction data is read, in order: not locked down, active, not
-/// exiting, signed by the proposer, and the proposal slot free.
+/// exiting, signed by the proposer, and neither a proposal nor a sale list
+/// live. (`record_sales` makes the same checks.)
 pub fn check_record(v: &Vault, signer: &Key, now: i64) -> Result<(), Error> {
     if v.locked_down != 0 {
         return Err(Error::LockedDown);
@@ -44,7 +47,7 @@ pub fn check_record(v: &Vault, signer: &Key, now: i64) -> Result<(), Error> {
     if signer != &v.proposer {
         return Err(Error::WrongSigner);
     }
-    if !slot_free(v, now) {
+    if !(slot_free(v, now) && list_free(v, now)) {
         return Err(Error::ProposalSlotBusy);
     }
     Ok(())
@@ -90,12 +93,17 @@ pub struct Terms {
 }
 
 /// The checks of a swap proposal on its sleeve `s`, in order: a swap (the
-/// only kind) that keeps its sleeve, a positive minimum, two different
-/// mints with the sleeve's reserve on one side, and the other token listed;
-/// a buy (reserve in) is within the per-trade cap and has a position slot,
-/// a sell sells bought units whose cost is within the cap.
+/// only kind) in a trading sleeve, never the treasury (sleeve 0), that keeps
+/// its sleeve, a positive minimum, two different mints with the sleeve's
+/// reserve on one side, and the other token listed; a buy (reserve in) is
+/// within the per-trade cap and has a position slot, a sell sells bought
+/// units whose cost is within the cap. This is the only place a swap's
+/// sleeve is chosen, so no swap in the treasury is ever approved or begun.
 pub fn check_swap(s: &Sleeve, t: &Terms) -> Result<(), Error> {
     if t.kind != KIND_SWAP {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.sleeve == 0 {
         return Err(Error::InvalidInstruction);
     }
     if t.to_sleeve != t.sleeve {
@@ -131,11 +139,38 @@ pub fn check_swap(s: &Sleeve, t: &Terms) -> Result<(), Error> {
     }
 }
 
+/// The checks of a move proposal, in order: a move between two different
+/// sleeves (both in range, checked by `check_terms`), a minimum of zero, one
+/// mint on both sides, and that mint a reserve asset (wrapped SOL or USDC).
+pub fn check_move(t: &Terms) -> Result<(), Error> {
+    if t.kind != KIND_MOVE {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.to_sleeve == t.sleeve {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.min_out != 0 {
+        return Err(Error::InvalidInstruction);
+    }
+    if t.input_mint != t.output_mint {
+        return Err(Error::WrongMint);
+    }
+    if reserve_index(&t.input_mint).is_none() {
+        return Err(Error::WrongMint);
+    }
+    Ok(())
+}
+
 /// The rest of `record_proposal`, after `check_terms` and the mint reads:
-/// `check_swap` on the proposal's sleeve, then the proposal is recorded as
-/// pending with the next sequence number.
+/// `check_move` for a move, else `check_swap` on the proposal's sleeve; then
+/// the proposal is recorded as pending with the next sequence number, and an
+/// expired sale list is cleared.
 pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
-    check_swap(&v.sleeves[t.sleeve as usize], t)?;
+    if t.kind == KIND_MOVE {
+        check_move(t)?;
+    } else {
+        check_swap(&v.sleeves[t.sleeve as usize], t)?;
+    }
 
     let seq = match v.proposal_seq.get().checked_add(1) {
         Some(n) => n,
@@ -157,19 +192,22 @@ pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
     p.recorded_at.set(now);
     p.approve_by.set(t.approve_by);
     p.approved_at.set(0);
+    v.sales.status = PROPOSAL_NONE;
     Ok(())
 }
 
-/// `cancel_proposal`: the signer is the vault's proposer and the slot holds a
-/// proposal (in any state). Empties the slot.
+/// `cancel_proposal`: the signer is the vault's proposer and there is a
+/// proposal or a sale list (in any state). Empties both, so it also stops
+/// what is left of an approved list.
 pub fn cancel(v: &mut Vault, signer: &Key) -> Result<(), Error> {
     if signer != &v.proposer {
         return Err(Error::WrongSigner);
     }
-    if v.proposal.state == PROPOSAL_NONE {
+    if v.proposal.state == PROPOSAL_NONE && v.sales.status == PROPOSAL_NONE {
         return Err(Error::WrongProposalState);
     }
     v.proposal.state = PROPOSAL_NONE;
+    v.sales.status = PROPOSAL_NONE;
     Ok(())
 }
 

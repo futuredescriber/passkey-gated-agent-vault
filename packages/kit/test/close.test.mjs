@@ -27,6 +27,8 @@ const setup = readSetup({
   programId: address('program'),
   bytes: buildSetup({ network: address('a local network'), agent: KEYS.agent, refundKey: key.address, passkeyCode: CODE, tokens: [LISTED] }),
 });
+/** The trading sleeve. The treasury, `setup.sleeve`, never holds a listed token. */
+const trading = setup.sleeves[1].address;
 const chainWith = (options) => new FakeChain(setup, options);
 const withSig = (chain, s = setup) => ({ ...s, openSignature: chain.openSignature });
 /** Runs `closeVault`. Every transfer in it must go to the source wallet (the fake program also checks). */
@@ -45,7 +47,7 @@ function full(options) {
   chain.give(setup.sleeve, 2_000_000n);
   chain.give(setup.vault, 1_000_000n);
   chain.token(V.WSOL_MINT, 50_000_000n);
-  chain.token(LISTED, 700n, { tokenProgram: T22 });
+  chain.token(LISTED, 700n, { tokenProgram: T22, owner: trading });
   chain.token(JUNK, 9n);
   return chain;
 }
@@ -58,14 +60,14 @@ test('close reads appended mints even if the RPC account listing omits one', asy
   });
   const chain = new FakeChain(s);
   const data = chain.accounts.get(s.vault).data;
-  const offset = V.OFFSETS.vault.sleeves;
+  const offset = V.OFFSETS.vault.sleeves + V.SIZES.sleeve; // sleeve 1
   data[offset + V.OFFSETS.sleeve.tokenCount] = 2;
   data.set(V.addressBytes(JUNK), offset + V.OFFSETS.sleeve.tokens + 32);
-  chain.token(JUNK, 7n);
+  chain.token(JUNK, 7n, { owner: s.sleeves[1].address });
   chain.getTokenAccountsByOwner = () => ({ context: { slot: chain.slot }, value: [] });
   const result = await closeVault({ rpc: chain.rpc, setup: withSig(chain, s), key }, { pollMs: 1 });
   assert.deepEqual(result.left, []);
-  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeve, JUNK)} close`));
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[1].address, JUNK)} close`));
 });
 
 test('close moves SOL, wrapped SOL and both kinds of token, in order, and only to the source wallet', async () => {
@@ -75,7 +77,7 @@ test('close moves SOL, wrapped SOL and both kinds of token, in order, and only t
   const total = [...chain.accounts.values()].reduce((n, a) => n + a.lamports, 0n);
   const r = await close(chain);
   assert.deepEqual([r.closed, r.left, r.notes], [true, [], []]);
-  const listed = ata(setup.sleeve, LISTED, T22);
+  const listed = ata(trading, LISTED, T22);
   const junk = ata(setup.sleeve, JUNK);
   assert.deepEqual(chain.sent, [
     'closeToSource', 'sweepIn', `sweep ${chain.wsol} close`, 'sweepSol',
@@ -148,7 +150,7 @@ test('bad refund keys send nothing', async () => {
     const second = await close(again);
     assert.equal(again.count('sendTransaction'), 0);
     assert.deepEqual([second.closed, second.swept], [true, []]);
-    assert.deepEqual(new Set(second.left.map((x) => x.account)), new Set([setup.deposit, again.wsol, setup.sleeve, setup.vault, ata(setup.sleeve, LISTED, T22), ata(setup.sleeve, JUNK)]));
+    assert.deepEqual(new Set(second.left.map((x) => x.account)), new Set([setup.deposit, again.wsol, setup.sleeve, setup.vault, ata(trading, LISTED, T22), ata(setup.sleeve, JUNK)]));
     for (const { reason } of second.left) assert.match(reason, new RegExp(`${key.address} needs a little test SOL`));
   }
   // Enough for exactly the exit: it says what finished and what is left.
@@ -214,7 +216,7 @@ test('an unclear result stops close at once, and is never called success, or not
       return next();
     };
   };
-  for (const [step, finished] of [['closeToSource', []], ['sweepIn', [/vault is closed/]], ['sweepSol', [/vault is closed/, 'wsol']], [`sweep ${ata(setup.sleeve, LISTED, T22)}`, ['wsol', setup.sleeve]]]) {
+  for (const [step, finished] of [['closeToSource', []], ['sweepIn', [/vault is closed/]], ['sweepSol', [/vault is closed/, 'wsol']], [`sweep ${ata(trading, LISTED, T22)}`, ['wsol', setup.sleeve]]]) {
     for (const method of ['getSignatureStatuses', 'getEpochInfo']) {
       for (const lands of [true, false]) {
         const chain = full();
@@ -243,7 +245,7 @@ test('if a read fails after something was sent, close stops, says what finished,
     const e = await close(chain).then(() => assert.fail(method), (x) => x);
     assert.ok(e instanceof UnclearResult, `${method}: ${e.stack}`);
     assert.match(e.message, /Run "agent-vault close" again/);
-    if (method === 'getTokenAccountsByOwner') assert.ok(e.swept.includes(chain.wsol) && e.swept.includes(ata(setup.sleeve, LISTED, T22)), 'the known accounts go first, without the list');
+    if (method === 'getTokenAccountsByOwner') assert.ok(e.swept.includes(chain.wsol) && e.swept.includes(ata(trading, LISTED, T22)), 'the known accounts go first, without the list');
     const tries = chain.tried.length;
     assert.equal(chain.sent.length, chain.tried.reduce((n, t) => n + t.steps.length, 0));
     chain.override = null;
@@ -374,7 +376,7 @@ test('one bad token does not stop the rest', async () => {
   assert.deepEqual([r.closed, r.left.map((x) => x.account)], [true, [frozen]]);
   assert.match(r.left[0].reason, /^its transaction did not go through.*0x11/);
   assert.ok(r.left[0].reason.length < 300);
-  for (const a of [chain.wsol, setup.sleeve, ata(setup.sleeve, LISTED, T22), ata(setup.sleeve, JUNK), last]) assert.ok(r.swept.includes(a), a);
+  for (const a of [chain.wsol, setup.sleeve, ata(trading, LISTED, T22), ata(setup.sleeve, JUNK), last]) assert.ok(r.swept.includes(a), a);
   assert.ok(!r.swept.includes(frozen));
   // Both ways were tried, once each. It stays listed, and the source wallet's account for it was not left behind.
   assert.deepEqual(chain.tried.flatMap((t) => t.steps).filter((x) => x.includes(`sweep ${frozen}`)), [`sweep ${frozen} close`, `sweep ${frozen}`]);
@@ -478,7 +480,7 @@ test('R6: junk tokens cannot use up the refund key\'s SOL before the owner\'s mo
   chain.give(setup.deposit, 3_000_000n);
   chain.give(setup.sleeve, 2_000_000n);
   chain.token(V.WSOL_MINT, 50_000_000n);
-  const listed = chain.token(LISTED, 700n, { tokenProgram: T22 });
+  const listed = chain.token(LISTED, 700n, { tokenProgram: T22, owner: trading });
   const r = await close(chain);
   assert.deepEqual(chain.sent.slice(0, 7), ['closeToSource', 'sweepIn', `sweep ${chain.wsol} close`, 'sweepSol', `create ${ata(SOURCE, LISTED, T22)}`, `sweep ${listed} close`, `sweep ${spare} close`]);
   assert.deepEqual(r.swept, [chain.wsol, setup.sleeve, listed, spare, junk[0], junk[1], empty], 'the empty account costs less, so it is still closed');
@@ -578,7 +580,7 @@ test('money that arrives while close is running is listed, even if every transac
 });
 
 /** The last check's first read. */
-const isLast = (m, p) => m === 'getMultipleAccounts' && p[0].join() === [setup.deposit, setup.sleeve, setup.vault].join();
+const isLast = (m, p) => m === 'getMultipleAccounts' && p[0].join() === [setup.deposit, setup.sleeve, setup.vault, trading].join();
 const unclearWithSol = async (chain, amount) => {
   const e = await close(chain).then((r) => assert.fail(JSON.stringify(r)), (x) => x);
   assert.ok(e instanceof UnclearResult, e.stack);
@@ -682,7 +684,7 @@ test('every read counts: the last list is newer than the read of its empty accou
   let old;
   chain.override = (m, p, next) => {
     // The last check's first list: calls 1 and 2 were the main list.
-    if (m === 'getTokenAccountsByOwner' && chain.count(m) === 3) {
+    if (m === 'getTokenAccountsByOwner' && chain.count(m) === 5) {
       chain.token(V.WSOL_MINT, 0n);
       old = chain.snapshot();
       chain.slot += 1;
@@ -696,14 +698,14 @@ test('every read counts: the last list is newer than the read of its empty accou
 
 /**
  * A closed vault where an empty account appears just before the last check's
- * first list (calls 1 and 2 were the main list). `listed` runs then, and
+ * first list (calls 1 to 4 were the main lists, two for each sleeve). `listed` runs then, and
  * `reread` just before the empty accounts are read again.
  */
 function emptyAtTheEnd({ tokenProgram, listed = () => {}, reread = () => {} } = {}) {
   const chain = chainWith({ closed: true });
   const at = ata(setup.sleeve, JUNK, tokenProgram);
   chain.override = (m, p, next) => {
-    if (m === 'getTokenAccountsByOwner' && chain.count(m) === 3) {
+    if (m === 'getTokenAccountsByOwner' && chain.count(m) === 5) {
       chain.token(JUNK, 0n, { tokenProgram });
       listed(chain);
     }
@@ -733,7 +735,7 @@ test('the last account read counts tokens: the second list is older than the fir
       chain.token(JUNK, 9n, { tokenProgram: T22 });
     },
   });
-  c.chain.older = (m, p) => (m === 'getTokenAccountsByOwner' && p[1].programId === T22 ? old : undefined);
+  c.chain.older = (m, p) => (m === 'getTokenAccountsByOwner' && p[0] === setup.sleeve && p[1].programId === T22 ? old : undefined);
   await leavesThenMoves(c);
 });
 
@@ -909,4 +911,30 @@ test('the private key is in nothing that closeVault sends to the RPC, returns or
   for (const b of [seed, whole]) {
     for (const text of [V.hexEncode(b), V.base58Encode(b), V.base64urlEncode(b), Buffer.from(b).toString('base64'), [...b].join(), [...b].join(', ')]) assert.ok(!everything.includes(text));
   }
+});
+
+test('a vault with a treasury and three sleeves: every sleeve is swept, by its own index, and only to the source wallet', async () => {
+  const s = readSetup({
+    programId: setup.programId,
+    bytes: buildSetup({ network: setup.network, agent: KEYS.agent, refundKey: key.address, passkeyCode: CODE, tokens: [LISTED], sleeves: ['sol', 'sol', 'usdc'] }),
+  });
+  assert.equal(s.sleeves.length, 4);
+  const chain = new FakeChain(s, { closed: true });
+  chain.give(s.sleeve, 2_000_000n);
+  chain.token(V.WSOL_MINT, 50_000_000n);
+  chain.token(LISTED, 700n);
+  chain.give(s.sleeves[1].address, 1_000_000n);
+  chain.token(V.WSOL_MINT, 7_000_000n, { owner: s.sleeves[2].address });
+  chain.token(JUNK, 3n, { owner: s.sleeves[2].address });
+  chain.token(V.USDC_MINT, 9_000_000n, { owner: s.sleeves[3].address });
+  const r = await closeVault({ rpc: chain.rpc, setup: { ...s, openSignature: chain.openSignature }, key }, { pollMs: 1 });
+  assert.deepEqual([r.closed, r.left], [true, []]);
+  for (const owner of s.sleeves.map((x) => x.address)) {
+    assert.equal(chain.lamports(owner), 0n, owner);
+    assert.deepEqual((await getTokenAccounts(chain.rpc, owner)).filter((a) => a.amount > 0n), [], owner);
+  }
+  assert.equal(chain.tokens(ata(SOURCE, V.USDC_MINT)), 9_000_000n);
+  assert.equal(chain.tokens(ata(SOURCE, JUNK)), 3n);
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[2].address, V.WSOL_MINT)} close`));
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[3].address, V.USDC_MINT)} close`));
 });

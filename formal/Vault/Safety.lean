@@ -57,13 +57,16 @@ private theorem creator_enrolled (r : Reach env hist s) :
 
 private theorem reachable_modes (r : Reach env hist s) :
     (∀ w, s.exitTo = some w → s.confirmed = true ∧ w = s.creator) ∧
-    (s.confirmed = false → s.slot = .empty) := by
+    (s.confirmed = false → s.slot = .empty ∧ s.sales = .empty) := by
   induction r with
   | nil => simp [initial]
   | @next hist s e z prev step ih =>
     cases step with | commit now g runtime funds seq =>
       cases e <;> simp [after, controlAfter] <;> simp [Allowed, Active] at g <;>
-        first | exact ih | exact ih.1 | exact ⟨ih.1, g.1.2.1⟩ | skip
+        first | exact ih | exact ih.1 | exact ⟨ih.1, g.1.2.1⟩ | exact ⟨ih.1, fun hc => (ih.2 hc).2⟩ | skip
+      case loadSale =>
+        obtain ⟨_, _, _, _, _, _, hs, _⟩ := g
+        exact ⟨ih.1, fun hc => by simp [ih.2 hc] at hs⟩
       case exit => exact ⟨enrolled_active prev g.1, (enrolled_origin prev _ g.1).1⟩
       case close => exact g.2.1
 
@@ -78,7 +81,7 @@ private theorem payout_wallet (r : Reach env hist s) (step : Step env s e z)
     cases e <;> simp_all [Event.wallet, Allowed]
     case withdraw => exact enrolled_origin r _ g.1
     case sweep => exact exit_target r g.1
-    case sweepSol => exact exit_target r g
+    case sweepSol => exact exit_target r g.1
     case stray => exact (enrolled_origin r _ (creator_enrolled r g.2.1)).2
 
 private theorem sweep_beneficiary (h : tokenTarget d w) (paid : a ∈ sweepBeneficiaries d w) :
@@ -98,7 +101,7 @@ theorem payout_to_confirmed_wallet (r : Reach env hist s) (step : Step env s e z
   cases step with | commit _ g runtime =>
     cases e <;> simp only [beneficiaries, Event.wallet] at paid ⊢ <;> try contradiction
     case withdraw => simp_all [Allowed]
-    case sweep => exact congrArg some (sweep_beneficiary g.2.2.2 paid)
+    case sweep => exact congrArg some (sweep_beneficiary g.2.2.2.2 paid)
     case stray => exact congrArg some (sweep_beneficiary g.2.2.2.2.2.2 paid)
     case sweepSol => split at paid <;> simp_all
 
@@ -134,12 +137,15 @@ theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
     · unfold wrapAmount; omega
     · unfold wrapAmount; omega
 
-theorem enrollment_no_spend (step : Step env s (.enroll m t) z) :
-    ∃ now, Active s ∧ s.cfg.expandable = true ∧ verify env.deployment env.signed s now 13 t (.addMint m) ∧
-      z.listed = s.listed ++ [m] ∧ z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
+theorem enrollment_no_spend (step : Step env s (.enroll i m t) z) :
+    ∃ now, Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable = true ∧
+      verify env.deployment env.signed s now 13 t (.addMint m i) ∧
+      z.listed i = s.listed i ++ [m] ∧ (∀ j, j ≠ i → z.listed j = s.listed j) ∧
+      z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
       z.slot = s.slot ∧ z.destinations = s.destinations ∧ z.cfg = s.cfg := by
   cases step with | commit now g _ _ _ =>
-    exact ⟨now, g.1, g.2.1, g.2.2.2.2.2, rfl, by funext k; simp [after, moves, applyMoves, net],
+    exact ⟨now, g.1, g.2.1, g.2.2.1, g.2.2.2.2.2.2, by simp [after, controlAfter],
+      fun j hj => by simp [after, controlAfter, hj], by funext k; simp [after, moves, applyMoves, net],
       rfl, rfl, rfl, rfl⟩
 
 theorem withdrawal_authorized (r : Reach env hist s) (step : Step env s (.withdraw w to t) z) :
@@ -151,39 +157,96 @@ theorem withdrawal_authorized (r : Reach env hist s) (step : Step env s (.withdr
     obtain ⟨target, dest, pos, bound, auth⟩ := g
     exact ⟨now, auth, enrolled_active r target, (enrolled_origin r _ target).1, dest, pos, bound, funds.2.1.1.2.1, by simp [after, controlAfter, auth.2.1]⟩
 
-def ApprovedBy (env : Env) (cfg : Config) (p : Proposal) (hist : List Event) :=
-  ∃ t, Event.approve p t ∈ hist ∧ env.signed cfg.credential
+/-- An accepted `approve p t`, whose signed message holds `p` whole. -/
+def ApprovedAlone (env : Env) (cfg : Config) (p : Proposal) (t : Ticket) (hist : List Event) : Prop :=
+  Event.approve p t ∈ hist ∧ env.signed cfg.credential
     ⟨cfg.network, env.deployment.program, env.deployment.vault, 2, t, .approve p⟩
 
-private theorem approval_origin (r : Reach env hist s) :
-    ∀ p atTime, s.slot = .approved p atTime → ApprovedBy env s.cfg p hist := by
+/-- An accepted `approveSales` of a list that holds `p`; its signed message
+    holds every sale of the list whole. -/
+def ApprovedInList (env : Env) (cfg : Config) (p : Proposal) (t : Ticket) (hist : List Event) : Prop :=
+  ∃ ps, p ∈ ps ∧ Event.approveSales ps t ∈ hist ∧ env.signed cfg.credential
+    ⟨cfg.network, env.deployment.program, env.deployment.vault, 15, t, .approveSales ps⟩
+
+/-- The passkey signed `p` with exactly its terms, alone or in a sale list. -/
+def ApprovedBy (env : Env) (cfg : Config) (p : Proposal) (hist : List Event) : Prop :=
+  ∃ t, ApprovedAlone env cfg p t hist ∨ ApprovedInList env cfg p t hist
+
+/-- `p` stands approved in the vault: in the slot, or in the sale list and not
+    loaded yet. -/
+def Standing (s : State) (p : Proposal) (atTime : Int) : Prop :=
+  s.slot = .approved p atTime ∨ ∃ ps, s.sales = .approved ps atTime ∧ p ∈ ps
+
+theorem without_sub (h : (SaleList.approved ps tm).without n = .approved qs tm') :
+    tm' = tm ∧ ∀ q ∈ qs, q ∈ ps := by
+  simp only [SaleList.without] at h
+  split at h <;> cases h
+  exact ⟨rfl, fun q hq => (List.mem_filter.1 hq).1⟩
+
+/-- What stands approved was signed by the passkey, at a step time no later
+    than its approve-by time and the ticket's expiry. -/
+theorem approval_window (r : Reach env hist s) :
+    ∀ p atTime, Standing s p atTime →
+      ∃ t, (ApprovedAlone env s.cfg p t hist ∨ ApprovedInList env s.cfg p t hist) ∧
+        atTime ≤ p.approveBy ∧ atTime ≤ t.expires := by
   induction r with
-  | nil => simp [initial]
+  | nil => simp [initial, Standing]
   | @next hist s e z prev step ih =>
+    have keep : ∀ p tm, Standing s p tm → ∃ t,
+        (ApprovedAlone env s.cfg p t (e :: hist) ∨ ApprovedInList env s.cfg p t (e :: hist)) ∧
+          tm ≤ p.approveBy ∧ tm ≤ t.expires := by
+      intro p tm h
+      obtain ⟨t, sig, late⟩ := ih p tm h
+      refine ⟨t, ?_, late⟩
+      rcases sig with ⟨mem, sig⟩ | ⟨ps, inl, mem, sig⟩
+      · exact .inl ⟨.tail _ mem, sig⟩
+      · exact .inr ⟨ps, inl, .tail _ mem, sig⟩
     cases step with | commit now g runtime funds seq =>
-      cases e <;> simp only [after, controlAfter] <;> intro p tm eq <;> try contradiction
+      cases e <;> intro p tm h <;> simp only [Standing, after, controlAfter] at h
       case approve q t =>
-        cases eq
-        exact ⟨t, .head _, g.2.2.2.1⟩
-      all_goals
-        obtain ⟨t, mem, sig⟩ := ih _ _ eq
-        exact ⟨t, .tail _ mem, sig⟩
+        rcases h with eq | h
+        · cases eq
+          exact ⟨t, .inl ⟨.head _, g.2.2.2.1⟩, g.2.2.1, g.2.2.2.2.2.2.1⟩
+        · exact keep p tm (.inr h)
+      case approveSales qs t =>
+        rcases h with h | ⟨ps, eq, mem⟩
+        · exact keep p tm (.inl h)
+        · cases eq
+          exact ⟨t, .inr ⟨qs, mem, .head _, g.2.2.2.1⟩, g.2.2.1 p mem, g.2.2.2.2.2.2.1⟩
+      case loadSale signer q =>
+        obtain ⟨_, _, _, _, ps, tm', hs, mem, _⟩ := g
+        rw [hs] at h
+        rcases h with eq | ⟨qs, eq, mem'⟩
+        · cases eq
+          exact keep _ _ (.inr ⟨ps, hs, mem⟩)
+        · obtain ⟨rfl, sub⟩ := without_sub eq
+          exact keep p tm (.inr ⟨ps, hs, sub p mem'⟩)
+      all_goals first
+        | exact keep p tm h
+        | exact keep p tm (.inr (h.resolve_left (by simp)))
+        | (simp at h; done)
+
+theorem approved_by (r : Reach env hist s) (hs : Standing s p tm) : ApprovedBy env s.cfg p hist := by
+  obtain ⟨t, sig, _, _⟩ := approval_window r p tm hs
+  exact ⟨t, sig⟩
 
 theorem begin_authorized (r : Reach env hist s)
     (step : Step env s (.beginSwap signer p a following to) z) :
     ApprovedBy env s.cfg p hist ∧ signer = s.cfg.agent ∧ s.locked = false ∧ s.exitTo = none ∧
-    following = some (5, a) ∧ z.swap = some (snapshot s p a) := by
+    following = some (5, a) ∧ z.swap = some (snapshot s p a) ∧ p.isMove = false ∧
+    a.input = holding env.deployment p.sleeve p.input ∧
+    a.output = holding env.deployment p.sleeve p.output := by
   cases step with | commit _ g _ _ _ =>
-    obtain ⟨agent, lock, ex, ⟨tm, hs, _⟩, nextIx, _⟩ := g
-    exact ⟨approval_origin r _ _ hs, agent, by simpa using lock, ex, nextIx, rfl⟩
+    obtain ⟨agent, lock, ex, ⟨tm, hs, _⟩, nextIx, _, hin, hout, _, hmv⟩ := g
+    exact ⟨approved_by r (.inl hs), agent, by simpa using lock, ex, nextIx, rfl, hmv, hin, hout⟩
 
 theorem swap_authorized (r : Reach env hist s) (step : Step env s (.finishSwap p a route n) z) :
     ApprovedBy env s.cfg p hist ∧ Settles s p a n ∧ s.locked = false ∧ s.exitTo = none ∧
     z.slot = .empty ∧ z.swap = none ∧
     z.tokens p.output a.output = s.tokens p.output a.output + n := by
   cases step with | commit _ g _ _ _ =>
-    obtain ⟨lock, ex, ⟨tm, hs⟩, distinct, settled⟩ := g
-    refine ⟨approval_origin r _ _ hs, settled, by simpa using lock, ex, rfl, rfl, ?_⟩
+    obtain ⟨lock, ex, ⟨tm, hs⟩, distinct, -, settled⟩ := g
+    refine ⟨approved_by r (.inl hs), settled, by simpa using lock, ex, rfl, rfl, ?_⟩
     simp [after, tokenAfter, tokenTransfer, withheld, applyMoves, net, distinct]
 
 private theorem fixed_step (st : Step env s e z) (h : s.opened = true) :
@@ -200,7 +263,8 @@ theorem settings_fixed (r : Run (Step env) start hist z) (h : start.opened = tru
     exact ⟨opened, cfg.trans ih.2.1, congrArg Config.credential (cfg.trans ih.2.1), creator.trans ih.2.2.2⟩
 
 def Trades : Event → Prop
-  | .record .. | .approve .. | .beginSwap .. | .finishSwap .. => True
+  | .record .. | .approve .. | .beginSwap .. | .finishSwap ..
+  | .recordSales .. | .approveSales .. | .loadSale .. => True
   | _ => False
 
 theorem final_flags (step : Step env s e z) :
@@ -236,10 +300,11 @@ theorem stray_scope (step : Step env s (.stray kind w) z) :
     exact ⟨g.2.1, g.2.2.1, g.2.2.2.1, g.2.2.2.2.1, g.2.2.2.2.2.2⟩
 
 theorem wrap_scope (step : Step env s (.wrap a b n) z) :
-    s.opened ∧ moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeve, env.deployment.wrapped, n⟩] := by
+    s.opened ∧ ∃ i, i < s.cfg.count ∧
+      moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeveAt i, env.deployment.wrappedAt i, n⟩] := by
   cases step with | commit _ g _ _ _ =>
-    obtain ⟨opened, rfl, rfl⟩ := g
-    exact ⟨opened, rfl⟩
+    obtain ⟨opened, i, hi, rfl, rfl⟩ := g
+    exact ⟨opened, i, hi, rfl⟩
 
 theorem sweep_in_scope (step : Step env s (.sweepIn a b n) z) :
     s.opened ∧ z.lamports = applyMoves s.lamports [⟨a, b, n⟩] ∧ moves env.deployment (.sweepIn a b n) =

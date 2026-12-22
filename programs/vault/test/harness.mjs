@@ -452,7 +452,7 @@ export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT
     network: NETWORK, proposer: agent.address, executor: agent.address, recovery: refundKey.address, settingsDelay: DAY,
     recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [],
     singleDestinationOk: true,
-    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens }],
+    sleeves: [I.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens }],
     ...settings,
   };
   const encoded = I.encodeConfig(config, { check: false }); // the program's own checks are under test
@@ -460,15 +460,22 @@ export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT
   const [vault] = V.setupVaultAddress(PROGRAM_ID, setup);
   const [intake] = V.intakeAddress(PROGRAM_ID, setup);
   const [sleeve] = V.sleeveAddress(PROGRAM_ID, vault, 0);
-  return { config, encoded, setup, agentFee, vault, intake, sleeve, wsol: V.associatedTokenAddress(sleeve, V.WSOL_MINT), passkeys: [passkey] };
+  const [trading] = V.sleeveAddress(PROGRAM_ID, vault, 1);
+  return {
+    config, encoded, setup, agentFee, vault, intake, passkeys: [passkey],
+    sleeve, wsol: V.associatedTokenAddress(sleeve, V.WSOL_MINT), // the treasury
+    trading, tradingWsol: V.associatedTokenAddress(trading, V.WSOL_MINT), // the first trading sleeve
+  };
 }
 
 /**
  * Opens a vault directly from its funding wallet via `wallet_open`: active
- * and confirmed in one transaction, with one strict wrapped-SOL sleeve
- * (index 0), one passkey, and the funding wallet as its only destination.
+ * and confirmed in one transaction, with a treasury, one strict wrapped-SOL
+ * trading sleeve (index 1), one passkey, and the funding wallet as its only
+ * destination. The payer then sends `trading` lamports of wrapped SOL to
+ * sleeve 1 (as anyone can), so that a test can trade without a move first.
  */
-export async function confirmedVault(env, { amount = 1_000_000_000n, ...opts } = {}) {
+export async function confirmedVault(env, { amount = 1_000_000_000n, trading = 1_000_000_000n, ...opts } = {}) {
   const ctx = await newSetup(env, opts);
   if (env.lamports(ctx.creator.address) < amount + 1_000_000_000n) {
     await env.fund(ctx.creator.address, amount + 1_000_000_000n);
@@ -497,6 +504,7 @@ export async function confirmedVault(env, { amount = 1_000_000_000n, ...opts } =
   }
   ctx.openResult = await env.send([proof.precompile, opening], [ctx.creator], { feePayer: ctx.creator, tables });
   assert.equal(ctx.openResult.err, null, `wallet_open failed: ${ctx.openResult.err}\n${ctx.openResult.logs.join('\n')}`);
+  if (trading > 0n && ctx.config.sleeves[1]?.reserveMint === V.WSOL_MINT) await fundSleeve(ctx, 1, V.WSOL_MINT, trading);
   return ctx;
 }
 
@@ -539,7 +547,7 @@ export const act = {
 /** Records a proposal with the proposer key. */
 export function propose(ctx, fields) {
   const p = {
-    programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 0,
+    programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault, kind: V.PROPOSAL_KIND.swap, sleeve: 1,
     approveBy: ctx.env.now() + 600, minOut: 1n, ...fields,
   };
   return I.recordProposal(p);
@@ -550,7 +558,7 @@ export function propose(ctx, fields) {
  * `deliver` of the output token into the sleeve's output account and keeps
  * the input), finish. `route` replaces the stand-in.
  */
-export function swapIxs(ctx, { sleeve = 0, inputMint, outputMint, inputProgram = V.TOKEN_PROGRAM, outputProgram = V.TOKEN_PROGRAM, deliver, route, executor = ctx.executor, executorIn, executorOut }) {
+export function swapIxs(ctx, { sleeve = 1, inputMint, outputMint, inputProgram = V.TOKEN_PROGRAM, outputProgram = V.TOKEN_PROGRAM, deliver, route, executor = ctx.executor, executorIn, executorOut }) {
   const common = { programId: PROGRAM_ID, vault: ctx.vault, sleeveIndex: sleeve, inputMint, outputMint, inputTokenProgram: inputProgram, outputTokenProgram: outputProgram };
   const { output } = I.sleeveAccounts(common);
   const begin = I.beginSwap({ ...common, executor: executor.address, executorInputAccount: executorIn ?? V.associatedTokenAddress(executor.address, inputMint, inputProgram) });

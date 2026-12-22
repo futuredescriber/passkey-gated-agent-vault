@@ -43,6 +43,16 @@ with the intended devnet addresses. Choose `--token-list fixed` (default) or
 vault, open the approval page, choose **Add trade token**, and review the full
 mint address before signing.
 
+A vault has a treasury (sleeve 0), where the opening and deposits land and
+withdrawals leave, and one to three trading sleeves. The treasury never
+trades: the program refuses a swap there. `--sleeves sol,sol,usdc` says what
+each trading sleeve trades against (wrapped SOL or USDC); without it there is
+one, on SOL. The caps, tokens and list mode above are the first trading
+sleeve's. The others open with an empty expandable list and the default caps
+for their reserve (`TRADING_RESERVES` in `src/setup-rules.js`). Money reaches a
+trading sleeve only by a move the passkey approves, of any amount
+(`docs/SLEEVES.md`).
+
 `node $kit help` lists every option. Every command takes `--json`, except
 `refund-key`, which refuses it. `status` exits with code 2 if the state is
 `stop`. `close` exits with code 0 only if the vault is closed and nothing is
@@ -264,7 +274,8 @@ canister checks.
 
 `close` ends an open vault for good, without its passkey, and moves everything
 it holds to its source wallet (the funding wallet that signed `wallet_open`).
-It cannot pay any other wallet. Closing takes effect at once, cannot be
+It cannot pay any other wallet. In a vault with trading sleeves it sweeps
+every sleeve, treasury first, each by its own index. Closing takes effect at once, cannot be
 cancelled, and has no delay. The source wallet can also call
 `close_to_source`, though no standalone CLI for that is built yet.
 
@@ -379,7 +390,8 @@ addresses). `checkBeforeDeposit` checks that:
 
 The defaults (`DEFAULTS` in `src/setup.js`) are devnet placeholders: 0.01 SOL
 per trade, 0.05 SOL per 24 hours, 0.01 SOL for `agentFee`, 2 minutes
-execution window, and an empty `fixed` token list. **A fixed vault with no
+execution window (`--execution-window`, 30 to 600 seconds, fixed once the vault
+opens; every sale of a sale list shares it), and an empty `fixed` token list. **A fixed vault with no
 listed tokens can never trade**; pass `--token` or `--token-list expandable`.
 
 ## Vault verification (`checkVault`)

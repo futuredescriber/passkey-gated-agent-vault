@@ -34,17 +34,19 @@ test('[validator] an opened vault: propose, approve with a passkey, swap, withdr
   const ctx = await H.confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
   assert.equal(env.vault(ctx.vault).actionCounter, 1n); // the confirmation
   assert.equal(env.vault(ctx.vault).active, true);
-  const treasury = ctx.wsol;
-  const held = env.balance(treasury);
-  const treasuryMeme = await fundSleeve(ctx, 0, meme, 0n);
+  // The opening money is in the treasury; the harness gave the trading sleeve its own.
+  const trading = ctx.tradingWsol;
+  const held = env.balance(trading);
+  const boughtMeme = await fundSleeve(ctx, 1, meme, 0n);
+  await env.fails([H.propose(ctx, { sleeve: 0, inputMint: V.WSOL_MINT, outputMint: meme, amount: 1n })], [ctx.proposer], 'InvalidInstruction'); // the treasury never trades
   await env.ata(ctx.executor.address, V.WSOL_MINT);
   const exMeme = await env.ata(ctx.executor.address, meme);
   await env.mintTo(meme, exMeme, 1_000_000n);
   await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 10_000_000n, minOut: 1_000n });
   const r = await env.ok(swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, deliver: 1_500n }), [ctx.executor], { feePayer: ctx.executor });
-  assert.equal(held - env.balance(treasury), 10_000_000n);
-  assert.equal(env.balance(treasuryMeme), 1_500n);
-  assert.deepEqual(env.vault(ctx.vault).sleeves[0].positions.map((p) => [p.units, p.cost]), [[1_500n, 10_000_000n]]);
+  assert.equal(held - env.balance(trading), 10_000_000n);
+  assert.equal(env.balance(boughtMeme), 1_500n);
+  assert.deepEqual(env.vault(ctx.vault).sleeves[1].positions.map((p) => [p.units, p.cost]), [[1_500n, 10_000_000n]]);
   console.log(`  swap on the validator (opened vault): ${r.bytes} bytes, ${r.cu} CU`);
   // A one-bit change to the passkey's signature fails in the precompile.
   await env.ok([H.propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 1n })], [ctx.proposer]);
@@ -60,12 +62,12 @@ test('[validator] an opened vault: propose, approve with a passkey, swap, withdr
   assert.equal(env.balance(paid), 1_000_000n);
   await env.ok(act.exit(ctx, { destination: ctx.creator.address }));
   await env.ata(ctx.creator.address, meme);
-  const sweep = (account, mint) => V.instructions.sweep({ programId: PROGRAM, vault: ctx.vault, sleeveIndex: 0, account, mint, destination: ctx.creator.address });
-  await env.ok([sweep(treasuryMeme, meme)]);
+  const sweep = (sleeveIndex, account, mint) => V.instructions.sweep({ programId: PROGRAM, vault: ctx.vault, sleeveIndex, account, mint, destination: ctx.creator.address });
+  await env.ok([sweep(1, boughtMeme, meme)]);
   assert.equal(env.balance(V.associatedTokenAddress(ctx.creator.address, meme)), 1_500n);
   const before = env.lamports(ctx.creator.address);
-  const all = env.lamports(treasury);
-  await env.ok([sweep(treasury, V.WSOL_MINT)]);
+  const all = env.lamports(ctx.wsol) + env.lamports(trading);
+  await env.ok([sweep(0, ctx.wsol, V.WSOL_MINT), sweep(1, trading, V.WSOL_MINT)]);
   assert.equal(env.lamports(ctx.creator.address) - before, all);
 });
 
@@ -97,9 +99,9 @@ test('[validator] wallet opening uses a warmed lookup table and funds the confir
   const bytes = kit.getTransactionEncoder().encode(signed).length;
   const result = await env.submit(signed, bytes);
   assert.equal(result.err, null, result.logs.join('\n'));
-  assert.equal(bytes, 1105);
+  assert.equal(bytes, 1093); // as in wallet-opening.test.mjs: each sleeve's reserve is a one-byte code
   const v = env.vault(ctx.vault);
-  assert.deepEqual([v.active, v.creatorConfirmed, v.destinations, v.sleeves[0].tokens], [true, true, [ctx.creator.address], tokens]);
+  assert.deepEqual([v.active, v.creatorConfirmed, v.destinations, v.sleeves[1].tokens], [true, true, [ctx.creator.address], tokens]);
   assert.equal(env.balance(ctx.wsol), V.X - env.rent(V.VAULT_LEN) - env.rent(165) - ctx.agentFee);
   console.log(`  wallet_open (8 starters, v0): ${bytes} bytes, ${result.cu} CU`);
 });
@@ -157,7 +159,7 @@ test('[validator] the kit checks the release and opening, and closing pays the w
   const unsigned = { messageBytes, signatures: { [wallet]: null } };
   const supplied = cli(...args, '--transaction', kit.getBase64EncodedWireTransaction(unsigned));
   assert.equal(supplied.unsignedMessage, report.unsignedMessage);
-  assert.deepEqual(supplied.settings.starterTokens, tokens);
+  for (const mint of tokens) assert.ok(supplied.settings.sleeves[1].includes(mint));
   const refuse = (...extra) => {
     const result = spawnSync(process.execPath, [path.join(root, 'packages/kit/bin/agent-vault.mjs'), ...args, ...extra, '--json'],
       { encoding: 'utf8', env: { ...process.env, AGENT_VAULT_HOME: home } });
@@ -206,7 +208,7 @@ test('[validator] direct wallet opening, later deposit via sweep_in, withdrawal 
   const close = (c, by) => I.closeToSource({ programId: PROGRAM, authority: by.address, vault: c.vault });
   const sweep = (c, destination) => I.sweep({ programId: PROGRAM, vault: c.vault, sleeveIndex: 0, account: c.wsol, mint: V.WSOL_MINT, destination });
 
-  const ctx = await H.confirmedVault(env, { amount: V.X });
+  const ctx = await H.confirmedVault(env, { amount: V.X, trading: 0n });
   const rest = V.X - rent.vault - rent.token - ctx.agentFee;
   assert.equal(env.balance(ctx.wsol), rest);
   assert.deepEqual(env.vault(ctx.vault).destinations, [ctx.creator.address]);
@@ -281,4 +283,58 @@ test('[P7] the client reads whether the program is final; it is not until the up
   })();
   assert.notEqual(r, 'deployed');
   assert.doesNotMatch(r, /12-word seed phrase|solana-keygen recover/i);
+});
+
+test('[validator] a vault with a treasury and two trading sleeves: SOL and USDC moved with a passkey approval, then a withdrawal from the treasury', async () => {
+  const I = V.instructions;
+  const sleeve = (reserveMint, perTradeCap, dayCap) => ({ reserveMint, perTradeCap, dayCap, strict: true, expandable: false, tokens: [] });
+  const sleeves = [I.TREASURY, sleeve(V.WSOL_MINT, 10_000_000n, 50_000_000n), sleeve(V.USDC_MINT, 5_000_000n, 25_000_000n)];
+  const ctx = await H.confirmedVault(env, { agent: await env.keypair(), trading: 0n, settings: { sleeves } });
+  const v = env.vault(ctx.vault);
+  assert.deepEqual(v.sleeves.map((s) => s.reserveMint), [V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT]);
+  const accounts = [];
+  for (let i = 0; i < 3; i++) {
+    accounts.push({ wsol: await env.ata(H.sleeveOf(ctx, i), V.WSOL_MINT), usdc: await env.ata(H.sleeveOf(ctx, i), V.USDC_MINT) });
+  }
+  assert.equal(accounts[0].wsol, ctx.wsol);
+  await env.mintTo(V.USDC_MINT, accounts[0].usdc, 30_000_000n);
+  const balances = () => accounts.flatMap((a) => [env.balance(a.wsol), env.balance(a.usdc)]);
+  const move = async ({ from, to, mint, amount }) => {
+    await env.ok([I.recordMove({ programId: PROGRAM, proposer: ctx.proposer.address, vault: ctx.vault, from, to, mint, amount, approveBy: env.now() + 600 })], [ctx.proposer]);
+    // Not carried out before the passkey approves it.
+    await env.fails([I.executeMove({ programId: PROGRAM, vault: ctx.vault, from, to, mint })], [], 'WrongProposalState');
+    await env.ok(act.approve(ctx));
+    const p = env.vault(ctx.vault).proposal;
+    assert.deepEqual([p.kind, p.sleeve, p.toSleeve, p.inputMint, p.amount], [V.PROPOSAL_KIND.move, from, to, mint, amount]);
+    const before = balances();
+    // Anyone may carry it out: a stranger pays the fee.
+    const stranger = await env.keypair();
+    const r = await env.ok([I.executeMove({ programId: PROGRAM, vault: ctx.vault, from, to, mint })], [stranger], { feePayer: stranger });
+    const after = balances();
+    const col = (i) => 2 * i + (mint === V.USDC_MINT ? 1 : 0);
+    for (let k = 0; k < after.length; k++) {
+      const want = k === col(from) ? before[k] - amount : k === col(to) ? before[k] + amount : before[k];
+      assert.equal(after[k], want, `account ${k} after moving ${amount} from sleeve ${from} to ${to}`);
+    }
+    assert.equal(env.vault(ctx.vault).proposal.state, V.PROPOSAL_STATE.none, 'the move is used up');
+    await env.fails([I.executeMove({ programId: PROGRAM, vault: ctx.vault, from, to, mint })], [], 'WrongProposalState');
+    console.log(`  execute_move on the validator (${mint === V.USDC_MINT ? 'USDC' : 'wrapped SOL'}, sleeve ${from} to ${to}): ${r.bytes} bytes, ${r.cu} CU`);
+  };
+  await move({ from: 0, to: 1, mint: V.WSOL_MINT, amount: 50_000_000n });
+  await move({ from: 0, to: 2, mint: V.USDC_MINT, amount: 20_000_000n });
+  await move({ from: 1, to: 0, mint: V.WSOL_MINT, amount: 10_000_000n });
+  // Withdraw from the treasury to the opening wallet; a trading sleeve's account is refused.
+  const paidSol = await env.ata(ctx.creator.address, V.WSOL_MINT);
+  const paidUsdc = await env.ata(ctx.creator.address, V.USDC_MINT);
+  const fromSleeve = act.withdraw(ctx, { mint: V.USDC_MINT, amount: 1_000_000n, destination: ctx.creator.address });
+  fromSleeve[1] = { ...fromSleeve[1], accounts: fromSleeve[1].accounts.map((a, i) => (i === 1 ? { ...a, address: H.sleeveOf(ctx, 2) } : i === 2 ? { ...a, address: accounts[2].usdc } : a)) };
+  const refused = await env.send(fromSleeve, []);
+  assert.notEqual(refused.err, null, 'a withdrawal from a trading sleeve is refused');
+  const treasurySol = env.balance(accounts[0].wsol);
+  await env.ok(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 25_000_000n, destination: ctx.creator.address }));
+  await env.ok(act.withdraw(ctx, { mint: V.USDC_MINT, amount: 10_000_000n, destination: ctx.creator.address }));
+  assert.equal(env.balance(paidSol), 25_000_000n);
+  assert.equal(env.balance(paidUsdc), 10_000_000n);
+  assert.equal(env.balance(accounts[0].wsol), treasurySol - 25_000_000n);
+  assert.deepEqual(balances().slice(2), [40_000_000n, 0n, 0n, 20_000_000n], 'the trading sleeves are untouched by withdrawals');
 });

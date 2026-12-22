@@ -15,31 +15,35 @@ use crate::passkey;
 use crate::state::*;
 use pinocchio::{AccountView, Address, ProgramResult};
 
-/// `add_token` (passkey): appends one mint to sleeve 0 if it is expandable
+/// `add_token` (passkey): appends one mint to a sleeve if it is expandable
 /// (`strict` 2), while not locked down or exiting. The vault checks are
 /// `vault_core::listing::check_add_token`, the list checks
 /// `vault_core::listing::add_token`.
 ///
 /// Accounts: vault (writable), mint, instructions sysvar.
-/// Data: signer (u8) | expires_at (i64) | clientDataJSON. Signed payload:
-/// the mint (32), as kind 13.
+/// Data: signer (u8) | expires_at (i64) | sleeve (u8) | clientDataJSON.
+/// Signed payload: the mint (32) | the sleeve (1), as kind 13.
 pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [vault_acc, mint_acc, instructions] = accounts else {
         return Err(VaultError::WrongAccountCount.into());
     };
     let mut r = Reader::new(data);
     let header = read_approval_header(&mut r)?;
+    let sleeve = r.u8()?;
     let vault_key = key(vault_acc);
     let mint = key(mint_acc);
     let mut v = load_vault(program_id, vault_acc)?;
-    vault_core::listing::check_add_token(&v).map_err(VaultError::from)?;
+    vault_core::listing::check_add_token(&v, sleeve).map_err(VaultError::from)?;
     crate::token::read_mint(mint_acc, &mint)?;
-    passkey::verify(program_id, &vault_key, &mut v, instructions, now()?, crate::message::KIND_ADD_TOKEN, &approval(header, r.rest()), &mint)?;
-    vault_core::listing::add_token(&mut v.sleeves[0], &mint).map_err(VaultError::from)?;
+    let mut payload = [0u8; 33];
+    payload[..32].copy_from_slice(&mint);
+    payload[32] = sleeve;
+    passkey::verify(program_id, &vault_key, &mut v, instructions, now()?, crate::message::KIND_ADD_TOKEN, &approval(header, r.rest()), &payload)?;
+    vault_core::listing::add_token(v.sleeve_mut(sleeve)?, &mint).map_err(VaultError::from)?;
     Ok(())
 }
 
-/// `lock_down` (passkey): cancels the pending proposal, and refuses new
+/// `lock_down` (passkey): cancels the proposal and the sale list, and refuses new
 /// proposals, approvals and swaps for good. Withdraw and exit keep working.
 ///
 /// Accounts: vault (writable), instructions sysvar.
@@ -55,7 +59,7 @@ pub fn lock_down(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     let now = now()?;
     vault_core::lock::check_lock_down(&v).map_err(VaultError::from)?;
     passkey::verify(program_id, &vault_key, &mut v, instructions, now, KIND_LOCK_DOWN, &approval(header, r.rest()), &[])?;
-    // Locks it down (nothing else sets `locked_down`) and cancels the proposal.
+    // Locks it down (nothing else sets `locked_down`) and cancels both.
     vault_core::lock::lock(&mut v).map_err(VaultError::from)?;
     Ok(())
 }

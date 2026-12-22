@@ -45,22 +45,24 @@ test('the account layout matches the program\'s', () => {
   assert.deepEqual(V.OFFSETS.proposal, L.proposal);
   assert.deepEqual(V.OFFSETS.swap, L.swap);
   assert.deepEqual(V.OFFSETS.position, L.position);
+  assert.deepEqual(V.OFFSETS.sales, L.sales);
+  assert.deepEqual(V.OFFSETS.sale, L.sale);
   const { positions, ...sleeve } = V.OFFSETS.sleeve;
   assert.deepEqual({ ...sleeve, positions }, L.sleeve);
-  assert.deepEqual([V.SIZES.passkey, V.SIZES.sleeve, V.SIZES.window, V.SIZES.proposal, V.SIZES.position],
-    [L.passkeyLen, L.sleeveLen, L.windowLen, L.proposalLen, L.positionLen]);
+  assert.deepEqual([V.SIZES.passkey, V.SIZES.sleeve, V.SIZES.window, V.SIZES.proposal, V.SIZES.position, V.SIZES.sales, V.SIZES.sale],
+    [L.passkeyLen, L.sleeveLen, L.windowLen, L.proposalLen, L.positionLen, L.salesLen, L.saleLen]);
 });
 
-test('the vault is 2,272 bytes, with one passkey, destination and sleeve, and no settings-change or recovery-exit fields', () => {
-  assert.equal(V.VAULT_LEN, 2272);
-  assert.deepEqual([V.MAX_PASSKEYS, V.MAX_DESTINATIONS, V.MAX_SLEEVES], [1, 1, 1]);
+test('the vault is 6,300 bytes, with one passkey and destination, room for four sleeves and a sale list, and no settings-change or recovery-exit fields', () => {
+  assert.equal(V.VAULT_LEN, 6300);
+  assert.deepEqual([V.MAX_PASSKEYS, V.MAX_DESTINATIONS, V.MAX_SLEEVES], [1, 1, 4]);
   // The table in the small-vault plan (Task 4), typed in by hand, not read from the fixture.
   const table = {
     tag: 0, bump: 8, lockedDown: 9, exiting: 10, passkeyCount: 11, destinationCount: 12, sleeveCount: 13, hasRecovery: 14,
     active: 15, unprovenCount: 16, unproven: 17, configHash: 49, creator: 81, network: 113, proposer: 145, executor: 177,
     recovery: 209, settingsDelay: 241, recoveryDelay: 249, executionWindow: 257, actionCounter: 265, proposalSeq: 273,
-    exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516, proposal: 1623, swap: 1741, reserveWindows: 1822,
-    opened: 2238, creatorWallet: 2239, creatorConfirmed: 2271,
+    exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516, proposal: 4944, swap: 5062, reserveWindows: 5143,
+    opened: 5559, creatorWallet: 5560, creatorConfirmed: 5592, sales: 5593,
   };
   assert.deepEqual(V.OFFSETS.vault, table);
   for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(V.OFFSETS.vault[gone], undefined, gone);
@@ -68,27 +70,84 @@ test('the vault is 2,272 bytes, with one passkey, destination and sleeve, and no
   assert.equal(V.OFFSETS.pendingChange, undefined);
   assert.equal(V.SIZES.pendingChange, undefined);
 
-  const d = new Uint8Array(2272);
+  const d = new Uint8Array(6300);
   d.set(V.utf8(V.VAULT_TAG));
   const v = V.decodeVault(d);
   for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(gone in v, false, gone);
   // An account of the old size, 7,062 bytes, with the right tag: refused.
   const old = new Uint8Array(7062);
   old.set(d);
-  assert.throws(() => V.decodeVault(old), /7062 bytes, expected 2272/);
-  assert.throws(() => V.decodeVault(d.subarray(0, 2271)), /2271 bytes/);
+  assert.throws(() => V.decodeVault(old), /7062 bytes, expected 6300/);
+  // An account of the size before sale lists, 5,593 bytes, and one of the one-sleeve size, 2,272 bytes: refused.
+  assert.throws(() => V.decodeVault(d.subarray(0, 5593)), /5593 bytes, expected 6300/);
+  assert.throws(() => V.decodeVault(d.subarray(0, 2272)), /2272 bytes, expected 6300/);
+  assert.throws(() => V.decodeVault(d.subarray(0, 6299)), /6299 bytes/);
 });
 
-test('decodeVault refuses a passkey, destination, sleeve or unproven count above 1', () => {
+test('decodeVault refuses a passkey, destination or unproven count above 1, and a sleeve count above 4', () => {
   const O = V.OFFSETS.vault;
-  for (const [name, at] of [['passkey', O.passkeyCount], ['destination', O.destinationCount], ['sleeve', O.sleeveCount], ['unproven', O.unprovenCount]]) {
+  for (const [name, at, max] of [['passkey', O.passkeyCount, 1], ['destination', O.destinationCount, 1], ['sleeve', O.sleeveCount, 4],
+    ['unproven', O.unprovenCount, 1]]) {
     const d = new Uint8Array(V.VAULT_LEN);
     d.set(V.utf8(V.VAULT_TAG));
-    d[at] = 1;
+    d[at] = max;
     V.decodeVault(d);
-    d[at] = 2;
-    assert.throws(() => V.decodeVault(d), new RegExp(`vault ${name} count is 2, at most 1`), name);
+    d[at] = max + 1;
+    assert.throws(() => V.decodeVault(d), new RegExp(`vault ${name} count is ${max + 1}, at most ${max}`), name);
   }
+});
+
+test('decodeVault reads the sale list, and its signed bytes leave out only what the passkey does not sign', () => {
+  const d = new Uint8Array(V.VAULT_LEN);
+  d.set(V.utf8(V.VAULT_TAG));
+  const o = V.OFFSETS.vault.sales;
+  assert.equal(V.decodeVault(d).sales.signedBytes.length, 689);
+  for (let i = 0; i < V.SIZES.sales; i++) d[o + i] = i % 251;
+  d[o + 1] = 2; // count
+  const { signedBytes, entries, ...head } = V.decodeVault(d).sales;
+  assert.deepEqual([head.state, head.count, head.left, entries.length], [0, 2, 2, 2]);
+  const second = o + 35 + 84;
+  assert.deepEqual([entries[1].index, entries[1].seq], [1, head.baseSeq + 2n]);
+  assert.equal(entries[1].inputMint, V.toAddress(d.slice(second + 4, second + 36)));
+  assert.equal(entries[1].minOut, V.readU64(d, second + 76));
+  // Not signed: the state, the entries left, the approval time and each entry's used flag.
+  const unsigned = new Set([0, 2, ...Array.from({ length: 8 }, (_, i) => 27 + i), ...Array.from({ length: 8 }, (_, k) => 35 + 84 * k)]);
+  const want = d.slice(o, o + V.SIZES.sales).filter((_, i) => !unsigned.has(i));
+  assert.deepEqual(signedBytes, want);
+  d[o + 1] = 9;
+  assert.throws(() => V.decodeVault(d), /vault sale count is 9, at most 8/);
+});
+
+test('recordSales writes each sale once', () => {
+  const mint = V.base58Encode(new Uint8Array(32).fill(9)), id = V.base58Encode(new Uint8Array(32).fill(7));
+  const entries = [
+    { sleeve: 2, inputMint: mint, outputMint: V.WSOL_MINT, amount: 5n, minOut: 6n },
+    { sleeve: 1, inputMint: mint, outputMint: V.USDC_MINT, amount: 7n, minOut: 8n },
+  ];
+  const ix = V.instructions.recordSales({ programId: id, proposer: mint, vault: id, entries, approveBy: 8 });
+  assert.deepEqual(ix.accounts.slice(2).map((a) => a.address), [mint, V.WSOL_MINT, mint, V.USDC_MINT]);
+  assert.deepEqual(ix.data, V.concat(V.u8(31), V.i64(8), V.u8(2), V.u64(5n), V.u64(6n), V.u8(1), V.u64(7n), V.u64(8n)));
+  for (const n of [0, 9]) assert.throws(() => V.instructions.recordSales({ programId: id, proposer: mint, vault: id, entries: Array(n).fill(entries[0]), approveBy: 8 }), /1 to 8/);
+});
+
+test('sellCap is the day cap, or eight trades if that is more', () => {
+  assert.equal(V.sellCap({ perTradeCap: 10n, dayCap: 50n }), 80n);
+  assert.equal(V.sellCap({ perTradeCap: 10n, dayCap: 90n }), 90n);
+});
+
+test('decodeVault reads each of four sleeves at its own offset', () => {
+  const d = new Uint8Array(V.VAULT_LEN);
+  d.set(V.utf8(V.VAULT_TAG));
+  d[V.OFFSETS.vault.sleeveCount] = 4;
+  for (let i = 0; i < 4; i++) {
+    const o = V.OFFSETS.vault.sleeves + i * V.SIZES.sleeve;
+    d.set(V.addressBytes(i === 3 ? V.USDC_MINT : V.WSOL_MINT), o);
+    d[o + V.OFFSETS.sleeve.strict] = 1 + (i % 2);
+    d[o + V.OFFSETS.sleeve.bump] = 250 - i;
+  }
+  const v = V.decodeVault(d);
+  assert.deepEqual(v.sleeves.map((s) => [s.index, s.reserveMint, s.expandable === true, s.bump]),
+    [[0, V.WSOL_MINT, false, 250], [1, V.WSOL_MINT, true, 249], [2, V.WSOL_MINT, false, 248], [3, V.USDC_MINT, true, 247]]);
 });
 
 test('DER to low-S: real Chromium signatures (one high-S) verify after conversion; malformed DER is refused', () => {
@@ -175,10 +234,12 @@ test('removed instruction numbers, message kinds and proposal kinds are gone, an
   const removedTags = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
   const tags = Object.values(V.TAG);
   assert.deepEqual(tags.filter((t) => removedTags.includes(t)), []);
-  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29]);
-  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14]);
-  assert.deepEqual(V.PROPOSAL_KIND, { swap: 1 });
-  for (const name of ['createVault', 'activate', 'executeMove', 'startRecoveryExit', 'cancelRecoveryExit', 'startChange', 'cancelChange',
+  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29, 30, 31, 32, 33]);
+  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14, 15]);
+  // Kind 2, the earlier move, is not reused: the move is kind 3, carried out by tag 30.
+  assert.deepEqual(V.PROPOSAL_KIND, { swap: 1, move: 3 });
+  assert.equal(V.TAG.executeMove, 30);
+  for (const name of ['createVault', 'activate', 'startRecoveryExit', 'cancelRecoveryExit', 'startChange', 'cancelChange',
     'applyChange', 'recoveryLockDown', 'recoveryCancelChange', 'changeData', 'CHANGE', 'creationTransactionBytes', 'open', 'confirmCreator']) {
     assert.equal(V.instructions[name], undefined, name);
   }
@@ -230,4 +291,45 @@ test('decodeConfig inverts encodeConfig; configMatchesVault and slotMatches; the
   // Without a recovery key the passkeys must be on two different page addresses.
   assert.throws(() => V.instructions.encodeConfig({ ...c, passkeys: [p1, pk(p1.origin, 'vault.example')] }), /two different page addresses/);
   V.instructions.encodeConfig({ ...c, recovery: key(), passkeys: [p1] });
+});
+
+test('a move proposal, its execution and add_token name their sleeves', () => {
+  const programId = V.TOKEN_PROGRAM, vault = V.WSOL_MINT, proposer = V.USDC_MINT;
+  const p = V.instructions.recordMove({ programId, proposer, vault, from: 0, to: 2, mint: V.USDC_MINT, amount: 9n, approveBy: 7 });
+  // kind 3, from 0, to 2, amount 9, minimum 0, approve-by 7; the mint twice.
+  assert.deepEqual(p.data, V.concat(Uint8Array.of(1, 3, 0, 2), V.u64(9n), V.u64(0n), V.i64(7)));
+  assert.deepEqual(p.accounts.map((x) => x.address), [proposer, vault, V.USDC_MINT, V.USDC_MINT]);
+
+  const m = V.instructions.executeMove({ programId, vault, from: 0, to: 2, mint: V.USDC_MINT });
+  const [a] = V.sleeveAddress(programId, vault, 0);
+  const [b] = V.sleeveAddress(programId, vault, 2);
+  assert.deepEqual(m.data, Uint8Array.of(30));
+  assert.deepEqual(m.accounts.map((x) => [x.address, x.signer, x.writable]), [
+    [vault, false, true], [a, false, false], [b, false, false],
+    [V.associatedTokenAddress(a, V.USDC_MINT), false, true], [V.associatedTokenAddress(b, V.USDC_MINT), false, true],
+    [V.USDC_MINT, false, false], [V.TOKEN_PROGRAM, false, false],
+  ]);
+
+  const approval = { signer: 0, expiresAt: 5, clientDataJSON: V.utf8('{}') };
+  const add = V.instructions.addToken({ programId, vault, mint: V.USDC_MINT, sleeve: 3, approval });
+  assert.deepEqual(add.data, V.concat(Uint8Array.of(28, 0), V.i64(5), Uint8Array.of(3), V.utf8('{}')));
+  assert.deepEqual(V.payloads.addToken({ mint: V.USDC_MINT, sleeve: 3 }), V.concat(V.addressBytes(V.USDC_MINT), Uint8Array.of(3)));
+  assert.throws(() => V.payloads.addToken({ mint: V.USDC_MINT }), /sleeve number/);
+});
+
+test('sleeve names are labels beside the number: defaults, what a name may be, and a link\'s list', () => {
+  assert.deepEqual([0, 1, 3].map(V.sleeveName), ['Treasury', 'Sleeve 1', 'Sleeve 3']);
+  assert.equal(V.checkSleeveName(' Blue chip '), 'Blue chip');
+  // Empty, too long, not ASCII (a Cyrillic look-alike), punctuation a list or page could misread, and the default names.
+  for (const bad of [undefined, 7, '', ' ', 'x'.repeat(25), 'Tr\u0435asure', 'a,b', 'a:b', 'a  b', '<b>', '-a', 'Treasury', 'treasury 2', 'Sleeve 1', 'SLEEVE']) {
+    assert.throws(() => V.checkSleeveName(bad), /^Error: A sleeve name/, String(bad));
+  }
+  const names = { 0: 'Home base', 1: 'Meme', 3: 'Blue chip' };
+  assert.equal(V.sleeveNamesText(names), '0:Home base,1:Meme,3:Blue chip');
+  assert.deepEqual(V.parseSleeveNames('0:Home base,1:Meme,3:Blue chip'), names);
+  assert.deepEqual(V.checkSleeveNames([undefined, 'Meme', null, 'Alt']), { 1: 'Meme', 3: 'Alt' });
+  assert.equal(V.sleeveNamesText({}), '');
+  for (const bad of ['', 'Meme', '1:', '4:Meme', '1:Meme,1:Alt', '1:Meme,2:meme', '1:Meme,', '1:Sleeve 2', '1:Meme:2']) {
+    assert.throws(() => V.parseSleeveNames(bad), /^Error: A sleeve name/, bad);
+  }
 });

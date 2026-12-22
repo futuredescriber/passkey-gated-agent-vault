@@ -210,8 +210,24 @@ export class LocalReplica {
     await this.setControllers(canisterId, []);
   }
 
-  /** Uploads files ({ key, content }) to the asset canister in one batch. */
+  /**
+   * Uploads files ({ key, content }) to the asset canister, in batches of at
+   * most 256 KiB of content: the canister refuses to decode one message that
+   * holds every page file ("Skipping cost exceeds the limit").
+   */
   async upload(canisterId, files) {
+    const batches = [[]];
+    let size = 0;
+    for (const f of files) {
+      const length = f.content?.length ?? 0;
+      if (size > 0 && size + length > 256 * 1024) { batches.push([]); size = 0; }
+      batches.at(-1).push(f);
+      size += length;
+    }
+    for (const batch of batches) await this.uploadBatch(canisterId, batch);
+  }
+
+  async uploadBatch(canisterId, files) {
     const batch = await this.call(canisterId, 'create_batch', candidEncode([C.record({})], [{}]));
     const batchId = candidDecode(batch)[0][idlHash('batch_id')];
     const header = C.record({ name: C.text, value: C.text });

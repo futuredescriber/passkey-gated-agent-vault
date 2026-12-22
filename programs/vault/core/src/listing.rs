@@ -3,18 +3,22 @@
 //!
 //! The program's `ix/settings.rs` checks the account count, reads the
 //! instruction data, loads the vault account, calls `check_add_token`,
-//! reads the mint account, checks the passkey approval of the mint (kind
-//! 13), and then calls `add_token` on sleeve 0.
+//! reads the mint account, checks the passkey approval of the mint and the
+//! sleeve (kind 13), and then calls `add_token` on that sleeve.
 
 use crate::state::{Sleeve, Vault, MAX_TOKENS_PER_SLEEVE};
 use crate::{Error, Key};
 
-/// The checks of `add_token` on the vault, in order: the creator is
-/// confirmed and sleeve 0 is expandable (`strict` 2), then the vault is
-/// neither locked down nor exiting. The `creator_confirmed` check is a
-/// backstop: `wallet_open` sets it.
-pub fn check_add_token(v: &Vault) -> Result<(), Error> {
-    if !(v.creator_confirmed == 1 && v.sleeves[0].strict == 2) {
+/// The checks of `add_token` on the vault, in order: the vault has sleeve
+/// `sleeve` (`InvalidInstruction`), the creator is confirmed and that sleeve
+/// is expandable (`strict` 2), then the vault is neither locked down nor
+/// exiting. The `creator_confirmed` check is a backstop: `wallet_open` sets
+/// it.
+pub fn check_add_token(v: &Vault, sleeve: u8) -> Result<(), Error> {
+    if sleeve >= v.sleeve_count {
+        return Err(Error::InvalidInstruction);
+    }
+    if !(v.creator_confirmed == 1 && v.sleeves[sleeve as usize].strict == 2) {
         return Err(Error::BadConfig);
     }
     if !(v.locked_down == 0 && v.exiting == 0) {

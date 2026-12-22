@@ -32,20 +32,22 @@ export function fixture(s) {
   /** The vault account as `wallet_open` writes it (programs/vault/test/kit.test.mjs checks the real one too). */
   function vaultData({ creator = KEYS.owner, payer = creator, confirmed = true, closed = false, actionCounter = 1n, change = () => {} } = {}) {
     const d = new Uint8Array(V.VAULT_LEN);
-    const [sleeve] = s.config.sleeves;
     const slot = s.config.passkeys[0];
     const put = (at, ...parts) => d.set(V.concat(...parts), at);
     put(0, V.utf8(V.VAULT_TAG), V.u8(V.setupVaultAddress(s.programId, s.bytes)[1]));
     const on = V.u8(confirmed ? 1 : 0);
-    put(AT.exiting, V.u8(closed ? 1 : 0), on, on, V.u8(1), V.u8(1), on, V.u8(confirmed ? 0 : 1));
+    put(AT.exiting, V.u8(closed ? 1 : 0), on, on, V.u8(s.config.sleeves.length), V.u8(1), on, V.u8(confirmed ? 0 : 1));
     if (!confirmed) put(AT.unproven, V.sha256(slot.originHash, slot.wireHash));
     put(AT.configHash, V.sha256(s.bytes), V.addressBytes(payer), V.addressBytes(s.network), ...[s.agent, s.agent, s.refundKey].map(V.addressBytes),
       V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow), V.u64(actionCounter));
     if (confirmed) put(AT.passkeys, V.instructions.passkeyWire(PASSKEY), V.u8(1));
     if (confirmed) put(AT.destinations, V.addressBytes(creator));
     if (closed) put(AT.exitDestination, V.addressBytes(creator));
-    put(AT.sleeves, V.addressBytes(V.WSOL_MINT), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
-    put(AT.sleeves + SLEEVE_AT.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, 0)[1]), ...sleeve.tokens.map(V.addressBytes));
+    for (const [i, sleeve] of s.config.sleeves.entries()) {
+      const at = AT.sleeves + i * V.SIZES.sleeve;
+      put(at, V.addressBytes(sleeve.reserveMint), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
+      put(at + SLEEVE_AT.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, i)[1]), ...sleeve.tokens.map(V.addressBytes));
+    }
     put(AT.opened, V.u8(1), V.addressBytes(creator), V.u8(confirmed ? 1 : 0));
     change(d);
     return d;

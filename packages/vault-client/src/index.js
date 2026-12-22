@@ -13,6 +13,7 @@ export * from './agent-name.js';
 export * from './bytes.js';
 export * from './layout.js';
 export * from './message.js';
+export * from './sleeve-names.js';
 export * from './webauthn.js';
 export * from './v1.js';
 export { instructions };

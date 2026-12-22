@@ -50,7 +50,7 @@ function releaseDir(m = manifest) {
 }
 const RELEASE = releaseDir();
 
-const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: MEME };
+const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 1, inputMint: V.WSOL_MINT, outputMint: MEME };
 const { input: sleeveInput, output: sleeveOutput } = I.sleeveAccounts(common);
 const executorInput = V.associatedTokenAddress(agent.address, V.WSOL_MINT);
 const AMOUNT = 100_000_000n;
@@ -65,7 +65,7 @@ function network({ sim = (c, p) => simulation(c, p, { payer: agent.address }), s
   const P = V.OFFSETS.proposal;
   const at = V.OFFSETS.vault.proposal;
   const d = chain.accounts.get(s.vault).data;
-  d[at] = state;
+  d.set([state, V.PROPOSAL_KIND.swap, 1, 1], at);
   d.set(V.u64(7n), at + P.seq);
   d.set(V.addressBytes(V.WSOL_MINT), at + P.inputMint);
   d.set(V.addressBytes(MEME), at + P.outputMint);
@@ -221,6 +221,40 @@ test('execute, "jupiter": the build is asked only after the account-creation tra
   assert.equal(error, undefined);
   assert.deepEqual(seen, [{ sent: 1, finalized: ['finalized'] }]);
   assert.equal(chain.transactions.length, 2);
+});
+
+test('execute, "jupiter": a route may open the agent\'s own account for a third token, inside the same limit on the agent\'s SOL', async () => {
+  const meta = (pubkey, isSigner = false, isWritable = false) => ({ pubkey, isSigner, isWritable });
+  const between = ['one', 'two', 'three'].map((n) => V.toAddress(V.sha256(V.utf8(`plugin test between ${n}`))));
+  const open = (mint, owner = agent.address) => ({
+    programId: V.ATA_PROGRAM, data: Buffer.from([1]).toString('base64'),
+    accounts: [meta(agent.address, true, true), meta(V.associatedTokenAddress(owner, mint), false, true), meta(owner), meta(mint), meta(V.SYSTEM_PROGRAM), meta(V.TOKEN_PROGRAM)],
+  });
+  const run = async (setupInstructions, spent) => {
+    const answer = {
+      inputMint: V.WSOL_MINT, outputMint: MEME, inAmount: String(AMOUNT), outAmount: '5300', otherAmountThreshold: '5100', swapMode: 'ExactIn', setupInstructions,
+      swapInstruction: { programId: JUPITER_PROGRAM, data: swapData, accounts: [meta(V.TOKEN_PROGRAM), meta(agent.address, true), meta(executorInput, false, true), meta(sleeveOutput, false, true), meta(POOL, false, true)] },
+      addressesByLookupTableAddress: { [TABLE]: [] },
+    };
+    connect.fetch = async () => ({ status: 200, text: async () => JSON.stringify(answer) });
+    const chain = withAgentSol(changed((address, a) => (address === agent.address ? { ...a, lamports: a.lamports - spent } : undefined)));
+    const { error } = await execute('jupiter', { chain });
+    return { error, sent: chain.transactions.length };
+  };
+  // One account may cost its rent (at most 2,500,000 lamports) and no more; two, twice that.
+  assert.deepEqual(await run([open(between[0])], 2_500_000n), { error: undefined, sent: 1 });
+  assert.deepEqual(await run([open(between[0]), open(between[1])], 5_000_000n), { error: undefined, sent: 1 });
+  const over = await run([open(between[0])], 2_500_001n);
+  assert.match(over.error, /the agent key would lose 2505001 lamports, more than the 2505000 its fee and new token accounts can cost/);
+  assert.equal(over.sent, 0);
+  for (const [setup, why] of [
+    [between.map((mint) => open(mint)), /passes through more than 2 tokens/],
+    [[open(between[0], KEYS.owner)], /setup instruction other than creating the executor's own token account/],
+  ]) {
+    const { error, sent } = await run(setup, 0n);
+    assert.match(error, why);
+    assert.equal(sent, 0);
+  }
 });
 
 // ---------------------------------------------------------------- a swap still in flight

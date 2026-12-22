@@ -9,7 +9,7 @@ import * as T from './text.js';
 import { DEPLOYMENTS, PROGRAM_ID } from './config.js';
 import { checkVault, vaultProblem } from './kit/check.js';
 import { getAccounts, notCreated } from './kit/reads.js';
-import { OlderSetup, readSetup, sol } from './kit/setup-rules.js';
+import { OlderSetup, readSetup, sleeveLines, sol } from './kit/setup-rules.js';
 import { $, REFUND_KEY_IN_LINK, Stop, checkNetwork, el, endpointProblem, li, loadVault, programLine, setState, show, showAddress } from './ui.js';
 
 /** A reason from the checks, as a whole sentence. It is never shortened. */
@@ -67,21 +67,16 @@ const sameAsFinal = ({ data, v }, s, r) => !vaultProblem(data, s) && v.creatorWa
 // ---------------------------------------------------------------- what the owner reads
 
 /** The fixed settings, from the setup whose hash the passkey signs. */
-const settingLines = (s, v) => {
-  const [sleeve] = s.config.sleeves;
-  return [
-    T.SOURCE_LIMITS,
-    `Refund key (public address): ${s.refundKey}. ${T.openedRecoveryPowers(v)}`,
-    `Most that one trade can spend: ${sol(sleeve.perTradeCap)}`,
-    `Most that trades can spend in 24 hours: ${sol(sleeve.dayCap)}`,
-    `An approved trade must be carried out within: ${T.duration(s.config.executionWindow)}`,
-    sleeve.expandable ? `Starting trade tokens: ${sleeve.tokens.join(', ') || 'none'}` : sleeve.tokens.length ? `Tokens it can trade: ${sleeve.tokens.join(', ')}` : 'Tokens it can trade: none. This vault can never trade. It can only hold SOL and pay it out.',
-    `Agent key: ${s.agent} (it can propose trades, and carry out the ones you approve)`,
-    `Agent's starting money for fees: ${sol(s.agentFee)}`,
-    `Vault address: ${s.vault} (do not send money to this address)`,
-    sleeve.expandable ? 'The passkey can permanently add trade mints up to eight in total.' : 'These settings can never change.',
-  ];
-};
+const settingLines = (s, v) => [
+  T.SOURCE_LIMITS,
+  `Refund key (public address): ${s.refundKey}. ${T.openedRecoveryPowers(v)}`,
+  `An approved trade or move must be carried out within: ${T.duration(s.config.executionWindow)}`,
+  `Agent key: ${s.agent} (it can propose trades, and carry out the ones you approve)`,
+  `Agent's starting money for fees: ${sol(s.agentFee)}`,
+  `Vault address: ${s.vault} (do not send money to this address)`,
+  ...sleeveLines(s.config.sleeves),
+  `These settings can never change${s.config.sleeves.some((x) => x.expandable) ? ', apart from the tokens your passkey adds' : ''}.`,
+];
 
 const warningLines = (r) => r.reasons.map(asSentence);
 

@@ -50,7 +50,7 @@ function releaseDir(m = manifest) {
 }
 const RELEASE = releaseDir();
 
-const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: MEME };
+const common = { programId: PROGRAM, vault: s.vault, sleeveIndex: 1, inputMint: V.WSOL_MINT, outputMint: MEME };
 const { input: sleeveInput, output: sleeveOutput } = I.sleeveAccounts(common);
 const executorInput = V.associatedTokenAddress(agent.address, V.WSOL_MINT);
 const AMOUNT = 100_000_000n;
@@ -65,7 +65,7 @@ function network({ state = 2, tables = { [TABLE]: [POOL, sleeveOutput, executorI
   const P = V.OFFSETS.proposal;
   const at = V.OFFSETS.vault.proposal;
   const d = chain.accounts.get(s.vault).data;
-  d[at] = state;
+  d.set([state, V.PROPOSAL_KIND.swap, 1, 1], at);
   d.set(V.u64(7n), at + P.seq);
   d.set(V.addressBytes(V.WSOL_MINT), at + P.inputMint);
   d.set(V.addressBytes(MEME), at + P.outputMint);
@@ -130,6 +130,28 @@ const routeIx = (extra = []) => ({ programId: JUPITER_PROGRAM, data: swapData, a
 ] });
 const routeAccounts = [V.TOKEN_PROGRAM, agent.address, executorInput, sleeveOutput, POOL];
 const tags = (tx) => tx.instructions.map((i) => (i.program === PROGRAM ? Object.keys(V.TAG).find((k) => V.TAG[k] === i.data[0]) : i.program));
+
+test('execute, an approved move: no route, one execute_move between the two sleeves, and the receiving account made first when missing', async () => {
+  const moving = () => {
+    const chain = network();
+    const at = V.OFFSETS.vault.proposal;
+    const d = chain.accounts.get(s.vault).data;
+    d.set([2, V.PROPOSAL_KIND.move, 0, 1], at);
+    d.set(V.addressBytes(V.WSOL_MINT), at + V.OFFSETS.proposal.outputMint);
+    return chain;
+  };
+  const { chain, result, error } = await execute(undefined, { chain: moving() });
+  assert.ok(result, error);
+  assert.deepEqual(result.executed, { seq: '7', kind: 'move', sleeve: 0, toSleeve: 1, inputMint: V.WSOL_MINT, amount: String(AMOUNT) });
+  const tx = read(chain.transactions[0]);
+  assert.deepEqual(tags(tx), [V.ATA_PROGRAM, 'executeMove']);
+  assert.deepEqual(tx.instructions[1].accounts, I.executeMove({ programId: PROGRAM, vault: s.vault, from: 0, to: 1, mint: V.WSOL_MINT }).accounts.map((a) => a.address));
+  const ready = moving();
+  ready.token(V.WSOL_MINT, 0n, { owner: s.sleeves[1].address });
+  assert.deepEqual(tags(read((await execute(undefined, { chain: ready })).chain.transactions[0])), ['executeMove']);
+  assert.match((await execute([routeIx()], { chain: moving() })).error, /takes no route/);
+  assert.match((await execute(undefined)).error, /A route is needed/);
+});
 
 test('execute, list form: a legacy transaction, as before', async () => {
   const { chain, result, error } = await execute([routeIx()]);

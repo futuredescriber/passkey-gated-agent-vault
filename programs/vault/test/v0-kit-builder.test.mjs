@@ -68,8 +68,8 @@ async function market() {
   const { signer, pair } = await bothKeys();
   await env.fund(pair.address, 10_000_000_000n);
   const ctx = await confirmedVault(env, { agent: pair, tokens: [meme] });
-  const vin = ctx.wsol;
-  const vout = await fundSleeve(ctx, 0, meme, 0n);
+  const vin = ctx.tradingWsol;
+  const vout = await fundSleeve(ctx, 1, meme, 0n);
   const exIn = await env.ata(pair.address, V.WSOL_MINT);
   const exOut = await env.ata(pair.address, meme);
   await env.mintTo(meme, exOut, 1_000_000n);
@@ -148,7 +148,7 @@ test('a v0 swap built and signed by the kit, with a lookup table, is executed by
   // A table holding the mints, token program, sleeve, vault and token accounts (never a signer), behind a filler entry.
   const filler = (await m.env.keypair(0)).address;
   const tableAddress = (await m.env.keypair(0)).address;
-  const listed = [filler, m.meme, V.WSOL_MINT, V.TOKEN_PROGRAM, m.vout, m.ctx.vault, sleeveOf(m.ctx, 0), m.vin, m.exIn, m.exOut];
+  const listed = [filler, m.meme, V.WSOL_MINT, V.TOKEN_PROGRAM, m.vout, m.ctx.vault, sleeveOf(m.ctx, 1), m.vin, m.exIn, m.exOut];
   putTable(m.env, tableAddress, listed);
   // The kit's own table reader, against the table's real on-chain layout.
   const lookupTables = await getLookupTables(svmRpc(m.env), [tableAddress]);
@@ -217,8 +217,8 @@ test('a v0 swap built and signed by the kit, with a lookup table, is executed by
   const v = m.env.vault(m.ctx.vault);
   assert.equal(v.proposal.state, V.PROPOSAL_STATE.none, 'the proposal slot is clear');
   assert.equal(v.swap.open, false);
-  assert.equal(v.sleeves[0].positions.length, 1, 'the position is recorded');
-  assert.equal(v.sleeves[0].positions[0].mint, m.meme);
+  assert.equal(v.sleeves[1].positions.length, 1, 'the position is recorded');
+  assert.equal(v.sleeves[1].positions[0].mint, m.meme);
   // The same bytes again are a duplicate and do not run twice.
   assert.notEqual(sendBytes(m.env, built.bytes).err, null);
   assert.equal(inBefore - m.env.balance(m.vin), AMOUNT);
@@ -238,7 +238,7 @@ test('a v0 swap built by the kit with no lookup table (every account written out
   assert.equal(res.err, null, `expected success, got ${res.err}\n${res.logs.join('\n')}`);
   assert.equal(inBefore - m.env.balance(m.vin), AMOUNT);
   assert.equal(m.env.balance(m.vout), 1_000n);
-  assert.equal(m.env.vault(m.ctx.vault).sleeves[0].positions.length, 1);
+  assert.equal(m.env.vault(m.ctx.vault).sleeves[1].positions.length, 1);
 });
 
 test('the runtime refuses a kit v0 swap whose lookup table does not exist, and one without finish', async () => {

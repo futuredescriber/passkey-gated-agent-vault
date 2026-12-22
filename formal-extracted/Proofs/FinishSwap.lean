@@ -195,30 +195,37 @@ def FinishError (v : state.Vault) (ia oa : U64) : Option vault_core.Error :=
   else if v.sleeve_count.val ≤ v.proposal.sleeve.val then some .InvalidInstruction
   else none
 
-/-- The vault after `finish` closed the swap: sleeve 0's positions are
-    `ps'`, the swap is closed and the proposal slot is empty; nothing else
-    changes. -/
+/-- The vault after `finish` closed the swap: the proposal's sleeve's
+    positions are `ps'` (no other sleeve changes, and every sleeve keeps its
+    listing and reserve), the
+    swap is closed and the proposal slot is empty; nothing else changes. -/
 def Closed (v : state.Vault) (ps' : Array position.Position 8#usize) (v' : state.Vault) : Prop :=
-  ∃ sl : Array state.Sleeve 1#usize, sl.val[0]'(by simp) = { sleeve0 v with positions := ps' } ∧
+  ∃ sl : Array state.Sleeve 4#usize,
+    sleeveAt { v with sleeves := sl } v.proposal.sleeve.val =
+      { sleeveAt v v.proposal.sleeve.val with positions := ps' } ∧
+    (∀ j, j < 4 → j ≠ v.proposal.sleeve.val → sleeveAt { v with sleeves := sl } j = sleeveAt v j) ∧
+    (∀ j, j < 4 → SameListing (sleeveAt { v with sleeves := sl } j) (sleeveAt v j) ∧
+      (sleeveAt { v with sleeves := sl } j).reserve_mint = (sleeveAt v j).reserve_mint) ∧
     v' = { v with sleeves := sl, swap := { v.swap with «open» := 0#u8 },
                   proposal := { v.proposal with state := 0#u8 } }
 
-/-- `finish` never fails on a vault with at most one sleeve. It returns
+/-- `finish` never fails on a vault with at most four sleeves. It returns
     `FinishError`'s error, if any, leaving the vault unchanged. Otherwise a
     buy (the input is the sleeve's reserve) returns `record_buy`'s result
     for the output mint, the units received (the output's rise) and the
     amount as cost; a sell returns `Ok` and retires the amount of the input
-    mint (`Removed`). On `Ok` the vault is `Closed` with those positions. -/
+    mint (`Removed`), both in the proposal's sleeve. On `Ok` the vault is
+    `Closed` with those positions. -/
 @[step]
-theorem finish_spec (v : state.Vault) (ia oa : U64) (hone : OneSleeve v) :
+theorem finish_spec (v : state.Vault) (ia oa : U64) (hb : SleeveBound v) :
     trade.finish v ia oa ⦃ r v' =>
       match FinishError v ia oa with
       | some e => r = .Err e ∧ v' = v
       | none => ∃ ps',
-          (if v.proposal.input_mint = (sleeve0 v).reserve_mint then
-            Bought (sleeve0 v).positions v.proposal.output_mint
+          (if v.proposal.input_mint = (sleeveAt v v.proposal.sleeve.val).reserve_mint then
+            Bought (sleeveAt v v.proposal.sleeve.val).positions v.proposal.output_mint
               (oa.val - u64 v.swap.output_before) (u64 v.proposal.amount) r ps'
-          else r = .Ok () ∧ Removed (sleeve0 v).positions v.proposal.input_mint
+          else r = .Ok () ∧ Removed (sleeveAt v v.proposal.sleeve.val).positions v.proposal.input_mint
               (core.num.U64.from_le_bytes v.proposal.amount) ps') ∧
           (r = .Ok () → Closed v ps' v') ⦄ := by
   unfold trade.finish FinishError
@@ -263,20 +270,27 @@ theorem finish_spec (v : state.Vault) (ia oa : U64) (hone : OneSleeve v) :
             simp [hsc, this]
           · have hlt : ¬ v.sleeve_count.val ≤ v.proposal.sleeve.val := by scalar_tac
             simp only [hsc, ↓reduceIte, hlt]
-            unfold OneSleeve at hone
-            have hi0 : (UScalar.cast UScalarTy.Usize v.proposal.sleeve).val = 0 := by
-              rw [UScalar.cast_val_eq]
-              have : v.proposal.sleeve.val = 0 := by omega
-              rw [this]; simp
-            generalize UScalar.cast UScalarTy.Usize v.proposal.sleeve = i at hi0 ⊢
+            unfold SleeveBound at hb
+            have hi4 : v.proposal.sleeve.val < 4 := by omega
+            have hiv : (UScalar.cast UScalarTy.Usize v.proposal.sleeve).val = v.proposal.sleeve.val :=
+              cast_u8_usize _
+            generalize UScalar.cast UScalarTy.Usize v.proposal.sleeve = i at hiv ⊢
             step as ⟨ s, back, hs, hback ⟩
-            have hs0 : s = sleeve0 v := by rw [hs]; simp [sleeve0, hi0]
+            have hs0 : s = sleeveAt v v.proposal.sleeve.val := by rw [hs, ← sleeveAt_eq v hi4]; simp [hiv]
             subst hs0
-            have hb0 : ∀ x, (back x).val[0]'(by simp) = x := fun x => by
-              rw [hback]; exact set_get0 _ _ hi0 x
-            step as ⟨ b, hb ⟩
-            by_cases hbuy : v.proposal.input_mint = (sleeve0 v).reserve_mint
-            · have : b = true := by simp [hb, hbuy]
+            have hb0 : ∀ x, sleeveAt { v with sleeves := back x } v.proposal.sleeve.val = x := fun x => by
+              rw [hback, sleeveAt_arrset v i x hi4]; simp [hiv]
+            have hbo : ∀ x j, j < 4 → j ≠ v.proposal.sleeve.val →
+                sleeveAt { v with sleeves := back x } j = sleeveAt v j :=
+              fun x j hj hne => by rw [hback, sleeveAt_arrset v i x hj]; simp [hiv, hne]
+            have hsame : ∀ x, SameListing x (sleeveAt v v.proposal.sleeve.val) →
+                x.reserve_mint = (sleeveAt v v.proposal.sleeve.val).reserve_mint →
+                ∀ j, j < 4 → SameListing (sleeveAt { v with sleeves := back x } j) (sleeveAt v j) ∧
+                  (sleeveAt { v with sleeves := back x } j).reserve_mint = (sleeveAt v j).reserve_mint :=
+              fun x hx hr => by rw [hback]; exact same_arrset v i x (hiv ▸ hx) (hiv ▸ hr)
+            step as ⟨ b, hbb ⟩
+            by_cases hbuy : v.proposal.input_mint = (sleeveAt v v.proposal.sleeve.val).reserve_mint
+            · have : b = true := by simp [hbb, hbuy]
               subst this
               simp only [hbuy, ↓reduceIte]
               step with record_buy_spec as ⟨ r, ps', hbought ⟩
@@ -284,19 +298,21 @@ theorem finish_spec (v : state.Vault) (ia oa : U64) (hone : OneSleeve v) :
               | Ok u =>
                 cases u
                 simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, WP.spec_ok, WP.uncurry']
-                exact ⟨ps', hbought, fun _ => ⟨_, hb0 _, by simp [hbuy, state.PROPOSAL_NONE]⟩⟩
+                exact ⟨ps', hbought, fun _ => ⟨_, hb0 _, hbo _, hsame _ ⟨rfl, rfl, rfl⟩ rfl,
+                  by simp [hbuy, state.PROPOSAL_NONE]⟩⟩
               | Err e =>
                 simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
                   core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
                 exact ⟨ps', hbought, by simp⟩
-            · have : b = false := by simp [hb, hbuy]
+            · have : b = false := by simp [hbb, hbuy]
               subst this
               simp only [hbuy, ↓reduceIte, Bool.false_eq_true]
               step as ⟨ r, ps', hr, hrem ⟩
               subst hr
               simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, WP.spec_ok, WP.uncurry']
-              exact ⟨ps', trivial, hrem, fun _ => ⟨_, hb0 _, by simp [state.PROPOSAL_NONE]⟩⟩
+              exact ⟨ps', trivial, hrem, fun _ => ⟨_, hb0 _, hbo _, hsame _ ⟨rfl, rfl, rfl⟩ rfl,
+                by simp [state.PROPOSAL_NONE]⟩⟩
     · have hsp' : u64 v.swap.input_before - ia.val ≠ u64 v.proposal.amount := by
         simp only [u64, ← hx]; intro h; apply hsp; scalar_tac
       have : (x != core.num.U64.from_le_bytes v.proposal.amount) = true := by simp [hsp]
@@ -345,18 +361,20 @@ theorem swap_clean_reach {env : Vault.Env} {hist : List Vault.Event} {s : Vault.
     linked (counter included) to the model's state after it: no proposal,
     no snapshot.
 
-    Assumes `OneSleeve` and `SwapClean d s` (true of every reachable model
+    Assumes `SleeveBound` and `SwapClean d s` (true of every reachable model
     state, `swap_clean_reach`), and these facts of the wrapper and the
     model's bookkeeping: `hib`, the input balance the wrapper read is the
     model's ledger entry; `hob`, the output balance it read is the model's
     entry plus `n`, what the model's route delivers in the step; `hroute`,
-    the route's source is not the output account. -/
+    the route's source is not the output account; `hsleeves`, the
+    token-program assumption `Vault.RouteOutsideSleeves` of the model's
+    finish guard (assumed, not proved). -/
 theorem finish_swap_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (v : state.Vault) (ia oa : Bytes32) (ib ob : U64) (route : Spec.Address) (n : Nat)
-    (hl : Links addr v s) (hc : CounterLinked v s) (hone : OneSleeve v) (hclean : SwapClean d s)
+    (hl : Links addr v s) (hc : CounterLinked v s) (hb : SleeveBound v) (hclean : SwapClean d s)
     (h1 : trade.check_finish v ia oa = ok (.Ok ()))
-    (hroute : route ≠ addr oa)
+    (hroute : route ≠ addr oa) (hsleeves : Vault.RouteOutsideSleeves d (proposalOf addr v.proposal) route)
     (hib : s.tokens (addr v.proposal.input_mint) (addr ia) = (ib.val : Int))
     (hob : s.tokens (addr v.proposal.output_mint) (addr oa) + n = (ob.val : Int)) :
     trade.finish v ib ob ⦃ r v' => r = .Ok () →
@@ -382,7 +400,7 @@ theorem finish_swap_refines_model
   rw [hs] at hsw
   obtain ⟨-, hwi, hwo, hwib, hwob⟩ := hsw
   obtain ⟨hlk, hex, hwv⟩ := hclean w hs
-  apply WP.spec_mono (finish_spec v ib ob hone)
+  apply WP.spec_mono (finish_spec v ib ob hb)
   rintro ⟨r, v'⟩ h hr
   subst hr
   simp only [WP.uncurry'] at h
@@ -391,23 +409,23 @@ theorem finish_swap_refines_model
   | none =>
   rw [hfe] at h
   obtain ⟨ps', -, hcl⟩ := h
-  obtain ⟨sl, hsl, hv'⟩ := hcl trivial
+  obtain ⟨sl, -, -, hsl, hv'⟩ := hcl trivial
   subst hv'
   simp only [FinishError] at hfe
   split_ifs at hfe with f1 f2 f3
   have hin : u64 v.swap.input_before = ib.val + u64 v.proposal.amount := by omega
   have hout : u64 v.swap.output_before + u64 v.proposal.min_out ≤ ob.val := by omega
-  refine ⟨⟨by simp [hlk], hex, ⟨i64 v.proposal.approved_at, ?_⟩, hroute, w, hs, ?_, ?_, ?_⟩, ?_, hc⟩
+  refine ⟨⟨by simp [hlk], hex, ⟨i64 v.proposal.approved_at, ?_⟩, hroute, hsleeves, w, hs, ?_, ?_, ?_⟩, ?_, hc⟩
   · rw [hl.slot, slotOf]; simp [hst]
   · obtain ⟨⟨wv, wi, wo⟩, _, _⟩ := w
     simp only at hwi hwo hwv ⊢
     rw [hwv, hwi, hwo, hia, hoa]
   · simp only [proposalOf]; rw [hwib, hib]; simp only [u64] at hin ⊢; omega
   · simp only [proposalOf]; rw [hob, hwob]; simp only [u64] at hout ⊢; omega
-  · obtain ⟨l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, -⟩ := hl
-    refine ⟨l1, l2, l3, l4, by simp [slotOf, Vault.controlAfter], l6, l7, l8, l9, l10, l11, ?_, ?_, ?_⟩
-    · simp only [Vault.controlAfter]; rw [l12]; simp only [sleeve0] at hsl ⊢; rw [hsl]
-    · simp only [Vault.controlAfter]; rw [l13]; simp only [listedOf, sleeve0] at hsl ⊢; rw [hsl]
-    · simp [SwapLinked, Vault.controlAfter]
+  · have hl' := links_sleeves' (rw := v.reserve_windows) sl
+      (fun j hj => hsl j (by unfold SleeveBound at hb; omega)) hl
+    obtain ⟨l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, -, l15, l16, l17⟩ := hl'
+    exact ⟨l1, l2, l3, l4, by simp [slotOf, Vault.controlAfter], l6, l7, l8, l9, l10, l11, l12, l13,
+      by simp [SwapLinked, Vault.controlAfter], l15, l16, l17⟩
 
 end Proofs

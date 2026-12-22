@@ -6,16 +6,23 @@ executor carries out a swap by "hand over, then check": the program sends
 exactly the approved input to the executor, any route runs, and the
 transaction is cancelled unless the sleeve received at least the approved
 minimum. The owner's passkey alone can withdraw to the vault's one payout
-wallet, exit to it, enroll a mint (on an expandable vault), and lock down.
+wallet, exit to it, enroll a mint (on an expandable sleeve), approve a move
+between sleeves or a list of up to eight sales, and lock down.
 
 Every vault is opened directly by `wallet_open` (tag 29): the funding wallet
 and the owner's passkey open, fund, and activate it in one transaction. There
 is no helper key, no protocol fee, no compile-time address configuration, and
-no unconfirmed intermediate state. Each vault holds one passkey, one
-wrapped-SOL sleeve, up to eight listed tokens, and eight held positions. Only
-the funding wallet enrolled at opening can receive withdrawals and closing
-proceeds. The vault account is 2,272 bytes. Earlier instructions (`create_vault`,
-settings changes, recovery exits, moves between sleeves, helper `open` tag 21,
+no unconfirmed intermediate state. Each vault holds one passkey and one to
+four sleeves: sleeve 0, the treasury (wrapped-SOL reserve; it holds and pays
+out, and never trades), and up to three trading sleeves (wrapped-SOL or USDC reserve), each with up to eight listed
+tokens and eight held positions ([sleeves design](../../docs/SLEEVES.md)). A
+move between two sleeves (`record_proposal` kind 3, then `execute_move`, tag
+30) needs the passkey's approval of its exact terms, and nothing else limits
+its size. Only the funding wallet
+enrolled at opening can receive withdrawals (from the treasury) and closing
+proceeds. The vault account is 6,300 bytes. Earlier instructions (`create_vault`,
+settings changes, recovery exits, the first move between sleeves (tag 6, kind
+2), helper `open` tag 21,
 `refund` tag 22, `confirm_creator` tag 24, and `reject_creator` tag 25) were
 removed; their tags and message kinds are listed in `src/lib.rs` and
 `core/src/message.rs` and are never reused.
@@ -29,15 +36,17 @@ been exercised in throwaway Solana devnet test runs (recorded in
 
 - `src/` the program (Pinocchio, 1,461 non-blank/non-comment lines of Rust at
   `870550c`, no other runtime dependencies than its address and SHA-256 crates
-  and `core/`). `lib.rs` dispatches 16 instructions; `src/ix/` holds one file
+  and `core/`). `lib.rs` dispatches 20 instructions; `src/ix/` holds one file
   per group of instructions; `state.rs` loads the only account type (its layout
   is in `core/src/state.rs`); `limits.rs` holds every hard limit.
 - `core/` the `vault-core` crate: the vault account's layout and the rules
   that need only plain data (positions, the payout checks, the rolling
-  window, the sleeve index check, the rules of all 16 instructions—`withdraw`,
+  window, the sleeve index check, the rules of all 20 instructions—`withdraw`,
   `cancel_proposal`, `approve`, `lock_down`, `exit`, `close_to_source`,
   `sweep`, `sweep_sol`, `sweep_stray`, `wrap_sol`, `sweep_in`, `add_token`,
-  `record_proposal`, `begin_swap`, `finish_swap`, and `wallet_open`—the account
+  `record_proposal`, `record_sales`, `approve_sales`, `load_sale`,
+  `begin_swap`, `finish_swap`, `execute_move`, and
+  `wallet_open`—the account
   checks in `account.rs`: flags, owners, derived addresses, token accounts
   and mints, and the byte checks of every passkey approval in
   `webauthn.rs` and the signed message's header in `message.rs`), with no
@@ -48,7 +57,8 @@ been exercised in throwaway Solana devnet test runs (recorded in
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn
   parsing (real Chromium fixtures and a property test), the rolling window
-  (property test), positions (property test), token checks, account layout.
+  (property test), positions (property test), token checks, account layout,
+  moves, sale lists, per-sleeve token lists and the opening's sleeve shape.
 - `test/` instruction-level tests in LiteSVM (`*.test.mjs`), the shared
   harness, the attacker program (`test/evil/`), the validator tests
   (`test/validator/`), the mainnet-fork tests (`test/fork/`), and the
@@ -150,12 +160,28 @@ fee-recipient addresses.
      and keeps its rent; lamports are conserved across every account the
      fuzzer knows, apart from the network fee;
    - (f) `sweep_in` moves exactly the deposit address's SOL into sleeve 0, and
-     `sweep_stray` pays only the funding wallet, never touching the sleeve's
-     accounts or the deposit address's SOL.
+     `sweep_stray` pays only the funding wallet, never touching the sleeves'
+     accounts or the deposit address's SOL;
+   - (g) vaults open with one to four sleeves (one of them on USDC); swaps,
+     sweeps, `wrap_sol` and `add_token` run on any of them. A move needs the
+     agent's record and a passkey approval, runs once and exactly as approved
+     (a replay, another destination account, the sleeves swapped, or the move
+     sent as a swap are refused by the vault), and changes only its two sleeve
+     balances, by the same amount; a withdrawal naming a trading sleeve is
+     refused;
+   - (h) the treasury never trades: every opened treasury has zero caps and a
+     fixed empty list, an opening with anything else is refused, and every
+     swap proposal that names sleeve 0 is refused by the vault;
+   - (i) a sale list holds only sales from trading sleeves into their own
+     reserves; it needs the agent's record and one passkey approval of the
+     whole list; each sale goes into the proposal slot at most once, with
+     exactly its terms and the list's approval time, moving nothing, and only
+     the usual swap then carries it out; nothing is left of a list after a
+     cancel, a lock down or an exit.
 
    A run is deterministic for its seed. On a failure it prints the seed, the
    rule broken, and the last steps, and writes the whole trace to
-   `target/fuzz/`. A full run must also accept and refuse all 16 instructions
+   `target/fuzz/`. A full run must also accept and refuse all 20 instructions
    at least once.
 
    ```bash
@@ -176,8 +202,10 @@ fee-recipient addresses.
 
 6. Main flows on a real `solana-test-validator`, including 8-starter
    `wallet_open` with a freshly created lookup table, kit verification,
-   closing, and making the program final (about a minute; uses ports
-   48899–48950):
+   closing, making the program final, and a vault with a treasury and two
+   trading sleeves (one on USDC) that moves wrapped SOL and USDC between
+   sleeves with passkey approvals and withdraws from the treasury (about
+   four to six minutes, most of it the kit case; uses ports 48899–48950):
 
    ```bash
    (cd test && npm run test:validator -- --preload)
@@ -344,8 +372,9 @@ program addresses before anything exists on-chain:
 
 The configuration must have exactly one passkey slot, zero starting
 destinations (with `singleDestinationOk` set), a refund key (stored in the
-`recovery` field), and one strict wrapped-SOL sleeve (mode 1 fixed or mode 2
-expandable). The proposer and executor must be the same agent key, which
+`recovery` field), and one to four sleeves: the treasury first (wrapped SOL,
+zero caps, mode 1, no token), then up to three trading sleeves (wrapped SOL or
+USDC, mode 1 fixed or mode 2 expandable). The proposer and executor must be the same agent key, which
 cannot equal the refund key. The salt cannot be all zeros, and `fee[7]` must
 be `TAG_WALLET_OPEN` (`29`). Older backup-wallet setups and legacy receipt-mode
 setups (`fee[7] == 0`) are refused.
@@ -359,9 +388,9 @@ These are devnet placeholders. Rent is read at opening via `Rent::get()` and
 differs by network:
 
 - At 5,080 lamports per byte (LiteSVM, and mainnet on 2026-12-01), the
-  2,272-byte vault needs (2,272 + 128) × 5,080 = 12,192,000 lamports
-  (0.012192 SOL), and the two accounts together need 13,680,440.
-- At 6,960 (`solana-test-validator`), they need 18,743,280.
+  6,300-byte vault needs (6,300 + 128) × 5,080 = 32,654,240 lamports
+  (0.032654240 SOL), and the two accounts together need 34,142,680.
+- At 6,960 (`solana-test-validator`), they need 46,778,160.
 
 In both, `X` always leaves a positive remainder to wrap even at the highest
 `agent_fee`. **The vault account's rent is never returned:** vault accounts
@@ -427,9 +456,27 @@ Solana network fee is separate and still applies if the transaction fails.
   non-transferable) stay; accounts holding withheld transfer fees can be
   emptied with `close = 0`. Never touches sleeve accounts, vault data, or
   `intake` SOL.
-- **`add_token`** (passkey, tag 28, kind 13) appends one validated mint when
-  the creation-time strict byte is 2 (`expandable`), while the vault is active
-  and has fewer than 8 listed tokens.
+- **`add_token`** (passkey, tag 28, kind 13; data: approval header | sleeve:u8
+  | clientDataJSON; signed payload: mint | sleeve) appends one validated mint
+  to that sleeve when its creation-time strict byte is 2 (`expandable`; the
+  treasury's never is), while
+  the vault is active and the sleeve has fewer than 8 listed tokens.
+- **`execute_move`** (anyone, tag 30, no data; accounts: vault, from-sleeve
+  authority, to-sleeve authority, both sleeves' associated token accounts for
+  the moved mint, mint, token program) carries out the approved move once,
+  inside the execution window, unless the vault is locked down or exiting.
+  The move is recorded by the agent key (`record_proposal` kind 3: two
+  different sleeves of the vault, one mint that is wrapped SOL or USDC on both
+  sides, minimum 0) and approved by the passkey like a swap. No cap or window
+  applies to it. `record_proposal` refuses a swap (kind 1) in sleeve 0.
+- **`record_sales`** (the proposer, tag 31; data: approve_by:i64, then the
+  entries; accounts: proposer, vault, the entries' mints) records a pending
+  list of one to eight sales, **`approve_sales`** (passkey, tag 32, kind 15)
+  approves the whole list, and **`load_sale`** (the executor, tag 33; data:
+  index:u8) puts one unused entry in the empty proposal slot as an approved
+  swap, which `begin_swap` and `finish_swap` then carry out. The handlers in
+  `src/ix/sales.rs` have the exact layouts, `core/src/sales.rs` the rules, and
+  [the design note](../../docs/SLEEVES.md#sale-lists) the reasons.
 
 ## Using the program
 
@@ -464,7 +511,7 @@ back too large. A v0 transaction with lookup tables
 own route objects still use it.
 
 An exit is one `exit` (passkey) or `close_to_source` (source wallet or refund
-key), followed by one `sweep` per token account (anyone; send separately so a
-frozen or paused account fails alone) and `sweep_sol` for the sleeve and vault
-excess SOL. The destination's associated token accounts must exist (anyone can
+key), followed by one `sweep` per token account of each sleeve (anyone; data names
+the sleeve; send separately so a frozen or paused account fails alone) and
+`sweep_sol` for each sleeve and the vault's excess SOL. The destination's associated token accounts must exist (anyone can
 create them).

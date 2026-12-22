@@ -9,7 +9,8 @@ proposition `Claim.foo`.
 
 * `lock` (passkey) sets `locked`. From then on only the events in
   `Event.afterLock` can step: withdraw, exit, close, the sweeps, wrap,
-  sweep-in and outside deposits. No proposal, approval, begin or finish.
+  sweep-in and outside deposits. No proposal, sale list, approval, load,
+  begin, finish or move between sleeves.
 * `exit` (passkey) and `close` (funding wallet or recovery key) set the exit
   target. From then on only the events in `Event.afterExit` can step, and
   every payout pays the exit target, which is the funding wallet.
@@ -38,10 +39,11 @@ def Event.afterExit : Event → Bool
 namespace Claim
 
 /-- **Lock-down is effective.** In every reachable state with `locked = true`
-    the proposal slot is empty, no swap snapshot is open, and every accepted
-    step is one of withdraw, exit, close, sweep, sweepSol, stray, wrap,
+    the proposal slot and the sale list are empty, no swap snapshot is open,
+    and every accepted step is one of withdraw, exit, close, sweep, sweepSol, stray, wrap,
     sweepIn or an outside deposit (`Event.afterLock`). In particular no
-    `record`, `approve`, `beginSwap` or `finishSwap` is accepted, for any
+    `record`, `recordSales`, `approve`, `approveSales`, `loadSale`, `beginSwap`,
+    `finishSwap` or `executeMove` is accepted, for any
     signature relation, `runtimeOK` or balances; and neither is `cancel`,
     `enroll`, `lock` or `walletOpen`. A swap begun before the lock cannot
     exist: `lock` itself is refused while a snapshot is open.
@@ -50,7 +52,7 @@ namespace Claim
     `lock_keeps_exits_open`). -/
 def lock_effective : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s → s.locked = true →
-    s.slot = .empty ∧ s.swap = none ∧
+    s.slot = .empty ∧ s.sales = .empty ∧ s.swap = none ∧
     ∀ e z, Step env s e z → e.afterLock = true
 
 /-- **A lock is permanent.** Every reachable state whose history contains
@@ -74,16 +76,17 @@ def lock_keeps_exits_open : Prop :=
       (balancesOK d { s with locked := b } e ↔ balancesOK d s e)
 
 /-- **Exit is effective.** In every reachable state with an exit target the
-    proposal slot is empty, no swap snapshot is open, and every accepted step
+    proposal slot and the sale list are empty, no swap snapshot is open, and every accepted step
     is one of withdraw, exit (switching to an enrolled wallet), lock, sweep,
     sweepSol, stray, wrap, sweepIn or an outside deposit
-    (`Event.afterExit`). No `record`, `approve`, `beginSwap`, `finishSwap`,
-    `cancel`, `enroll`, `close` or `walletOpen` is accepted.
+    (`Event.afterExit`). No `record`, `recordSales`, `approve`, `approveSales`,
+    `loadSale`, `beginSwap`, `finishSwap`,
+    `executeMove`, `cancel`, `enroll`, `close` or `walletOpen` is accepted.
 
     Not claimed: that the listed events are accepted. -/
 def exit_effective : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State}, Reach env hist s → s.exitTo ≠ none →
-    s.slot = .empty ∧ s.swap = none ∧
+    s.slot = .empty ∧ s.sales = .empty ∧ s.swap = none ∧
     ∀ e z, Step env s e z → e.afterExit = true
 
 /-- **After an exit, everything paid goes to the exit target, and the target
@@ -128,9 +131,10 @@ def close_waits_for_open_swap : Prop :=
     s.swap = some sv → ¬ Step env s (.close signer) z
 
 /-- **After an exit, sweeps need no passkey.** In every reachable state with
-    exit target `x`, a token sweep from the sleeve to `x` that meets the
-    sweep's account checks (`tokenTarget`) and the balance check, and a SOL
-    sweep to `x` that meets the balance check, are accepted with an empty
+    exit target `x`, a token sweep to `x` from any sleeve of the vault that
+    meets the sweep's account checks (`tokenTarget`) and the balance check,
+    and a SOL sweep to `x` from any sleeve that meets the balance check, are
+    accepted with an empty
     signature relation, at any clock reading where `runtimeOK` accepts them.
     The open-snapshot premise is not needed: an exit target implies none is
     open.
@@ -140,20 +144,22 @@ def close_waits_for_open_swap : Prop :=
 def exit_sweeps_unsigned : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State} {x : Address} (now : Int),
     Reach env hist s → s.exitTo = some x →
-    (∀ w : Sweep, w.wallet = x → w.authority = env.deployment.sleeve →
-      w.owner = env.deployment.sleeve → tokenTarget env.deployment w →
+    (∀ w : Sweep, w.wallet = x → w.sleeve < s.cfg.count →
+      w.authority = env.deployment.sleeveAt w.sleeve →
+      w.owner = env.deployment.sleeveAt w.sleeve → tokenTarget env.deployment w →
       balancesOK env.deployment s (.sweep w) → env.runtimeOK now s (.sweep w) →
       Step env.unsignedWorld s (.sweep w) (after env.deployment now s (.sweep w))) ∧
-    (∀ held excess : Nat, balancesOK env.deployment s (.sweepSol x held excess) →
-      env.runtimeOK now s (.sweepSol x held excess) →
-      Step env.unsignedWorld s (.sweepSol x held excess)
-        (after env.deployment now s (.sweepSol x held excess)))
+    (∀ held excess i : Nat, i < s.cfg.count →
+      balancesOK env.deployment s (.sweepSol x held excess i) →
+      env.runtimeOK now s (.sweepSol x held excess i) →
+      Step env.unsignedWorld s (.sweepSol x held excess i)
+        (after env.deployment now s (.sweepSol x held excess i)))
 
 end Claim
 
 /-- Reachable-state facts used below. -/
 private theorem quiet (r : Reach env hist s) :
-    (s.locked = true ∨ s.exitTo ≠ none → s.slot = .empty ∧ s.swap = none) ∧
+    (s.locked = true ∨ s.exitTo ≠ none → s.slot = .empty ∧ s.sales = .empty ∧ s.swap = none) ∧
     (s.opened = true → s.confirmed = true) := by
   induction r with
   | nil => simp [initial]
@@ -164,8 +170,8 @@ private theorem quiet (r : Reach env hist s) :
 
 theorem lock_effective : Claim.lock_effective := by
   intro env hist s r hl
-  obtain ⟨slot, swap⟩ := (quiet r).1 (.inl hl)
-  refine ⟨slot, swap, fun e z step => ?_⟩
+  obtain ⟨slot, sales, swap⟩ := (quiet r).1 (.inl hl)
+  refine ⟨slot, sales, swap, fun e z step => ?_⟩
   cases step with | commit now g runtime funds seq =>
     cases e <;> simp_all [Allowed, Active, Event.afterLock]
 
@@ -184,8 +190,8 @@ theorem lock_keeps_exits_open : Claim.lock_keeps_exits_open := by
 
 theorem exit_effective : Claim.exit_effective := by
   intro env hist s r hx
-  obtain ⟨slot, swap⟩ := (quiet r).1 (.inr hx)
-  refine ⟨slot, swap, fun e z step => ?_⟩
+  obtain ⟨slot, sales, swap⟩ := (quiet r).1 (.inr hx)
+  refine ⟨slot, sales, swap, fun e z step => ?_⟩
   cases step with | commit now g runtime funds seq =>
     cases e <;> simp_all [Allowed, Active, Event.afterExit]
 
@@ -217,10 +223,10 @@ theorem close_waits_for_open_swap : Claim.close_waits_for_open_swap := by
 
 theorem exit_sweeps_unsigned : Claim.exit_sweeps_unsigned := by
   intro env hist s x now r hx
-  have hs := ((quiet r).1 (.inr (by simp [hx]))).2
-  refine ⟨fun w hw ha ho ht hb hrt => ?_, fun held excess hb hrt => ?_⟩
-  · exact Step.commit (env := env.unsignedWorld) now ⟨by rw [hx, hw], ha, by rw [ho, ha], ht⟩
+  have hs := ((quiet r).1 (.inr (by simp [hx]))).2.2
+  refine ⟨fun w hw hi ha ho ht hb hrt => ?_, fun held excess i hi hb hrt => ?_⟩
+  · exact Step.commit (env := env.unsignedWorld) now ⟨by rw [hx, hw], ha, hi, by rw [ho, ha], ht⟩
       hrt hb (.inl hs)
-  · exact Step.commit (env := env.unsignedWorld) now hx hrt hb (.inl hs)
+  · exact Step.commit (env := env.unsignedWorld) now ⟨hx, hi⟩ hrt hb (.inl hs)
 
 end Vault

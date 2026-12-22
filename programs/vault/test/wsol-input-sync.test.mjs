@@ -10,8 +10,8 @@ test('a wrapped-SOL input account must also be synced at finish (opened vault)',
   const env = await Env.create();
   const meme = await env.createMint({ decimals: 5 });
   const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens: [meme] });
-  const input = ctx.wsol;
-  const output = await fundSleeve(ctx, 0, meme, 0n);
+  const input = ctx.tradingWsol;
+  const output = await fundSleeve(ctx, 1, meme, 0n);
   await env.ata(ctx.executor.address, V.WSOL_MINT);
   const exOut = await env.ata(ctx.executor.address, meme);
   await env.mintTo(meme, exOut, 1_000n);

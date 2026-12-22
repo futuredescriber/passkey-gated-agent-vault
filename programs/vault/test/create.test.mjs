@@ -14,6 +14,7 @@ import { lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
 test('[BC-Q2] configuration rules: delays, execution window, caps within the hard ceilings, reserves, lists (opened vault)', async () => {
   const env = await Env.create();
   const wsol = (perTradeCap, dayCap, extra = {}) => ({ reserveMint: V.WSOL_MINT, perTradeCap, dayCap, strict: true, tokens: [], ...extra });
+  const treasury = V.instructions.TREASURY;
   const nineTokens = [];
   for (let i = 0; i < 9; i++) nineTokens.push(await env.createMint());
   const token = nineTokens[0];
@@ -24,14 +25,21 @@ test('[BC-Q2] configuration rules: delays, execution window, caps within the har
     [{ recoveryDelay: 91 * DAY }, 'BadConfig'],
     [{ executionWindow: 29 }, 'BadConfig'],
     [{ executionWindow: 601 }, 'BadConfig'],
-    [{ sleeves: [wsol(250_000_001n, 1_000_000_000n)] }, 'CeilingExceeded'],
-    [{ sleeves: [wsol(1n, 1_250_000_001n)] }, 'CeilingExceeded'],
-    [{ sleeves: [wsol(2n, 1n)] }, 'BadConfig'], // per-trade above the 24-hour cap
-    [{ sleeves: [{ reserveMint: PROGRAM_ID, perTradeCap: 1n, dayCap: 1n, strict: true }] }, 'BadConfig'], // reserve not in the table
+    [{ sleeves: [treasury, wsol(250_000_001n, 1_000_000_000n)] }, 'CeilingExceeded'],
+    [{ sleeves: [treasury, wsol(1n, 1_250_000_001n)] }, 'CeilingExceeded'],
+    [{ sleeves: [treasury, wsol(2n, 1n)] }, 'BadConfig'], // per-trade above the 24-hour cap
+    [{ sleeves: [treasury, { reserveMint: PROGRAM_ID, perTradeCap: 1n, dayCap: 1n, strict: true }] }, 'BadConfig'], // reserve not in the table
     [{ sleeves: [] }, 'BadConfig'],
-    [{ sleeves: [wsol(1n, 1n, { tokens: [V.WSOL_MINT] })] }, 'BadConfig'], // reserve listed as a token
-    [{ sleeves: [wsol(1n, 1n, { tokens: [token, token] })] }, 'BadConfig'], // a token listed twice
-    [{ sleeves: [wsol(1n, 1n, { tokens: nineTokens })] }, 'ListFull'], // a ninth token
+    // The first sleeve is the treasury: wrapped SOL, no caps, and a fixed empty list.
+    [{ sleeves: [wsol(0n, 1n)] }, 'BadConfig'],
+    [{ sleeves: [wsol(1n, 1n)] }, 'BadConfig'],
+    [{ sleeves: [{ ...treasury, expandable: true }] }, 'BadConfig'],
+    [{ sleeves: [{ ...treasury, tokens: [token] }] }, 'BadConfig'],
+    [{ sleeves: [{ ...treasury, strict: false }] }, 'BadConfig'],
+    [{ sleeves: [{ ...treasury, reserveMint: V.USDC_MINT }] }, 'BadConfig'],
+    [{ sleeves: [treasury, wsol(1n, 1n, { tokens: [V.WSOL_MINT] })] }, 'BadConfig'], // reserve listed as a token
+    [{ sleeves: [treasury, wsol(1n, 1n, { tokens: [token, token] })] }, 'BadConfig'], // a token listed twice
+    [{ sleeves: [treasury, wsol(1n, 1n, { tokens: nineTokens })] }, 'ListFull'], // a ninth token
   ];
   for (const [settings, err] of cases) {
     const ctx = await newSetup(env, { settings });
@@ -41,9 +49,10 @@ test('[BC-Q2] configuration rules: delays, execution window, caps within the har
     assert.equal(r.code, V.ERROR_CODE[err], `${JSON.stringify(settings, (_, v) => (typeof v === 'bigint' ? String(v) : v))}: ${r.err}`);
     assert.equal(env.account(ctx.vault), null);
   }
-  // Up to the ceilings and limits exactly is fine.
+  // Up to the ceilings and limits exactly is fine, and so is a treasury alone.
   for (const settings of [
-    { sleeves: [wsol(250_000_000n, 1_250_000_000n, { tokens: nineTokens.slice(0, 8) })] },
+    { sleeves: [treasury] },
+    { sleeves: [treasury, wsol(250_000_000n, 1_250_000_000n, { tokens: nineTokens.slice(0, 8) })] },
     { settingsDelay: 30 * DAY, recoveryDelay: 90 * DAY, executionWindow: 600 },
     { settingsDelay: DAY, recoveryDelay: 3 * DAY, executionWindow: 30 },
   ]) {

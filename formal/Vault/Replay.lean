@@ -31,34 +31,113 @@ theorem action_counters_unique (r : Reach env hist s) : (hist.filterMap Event.co
   cases step with | commit now g runtime =>
     cases e <;> simp [after, controlAfter, Event.counterUsed] <;> simp [Allowed, verify] at g <;> omega
 
-private def current (s : State) : Prop :=
-  match s.slot with
-  | .empty => True
-  | .pending p | .approved p _ => p.seq = s.seq
+/-- Swaps open only between two steps of one swap: any other step finds none. -/
+theorem no_open_swap {s : State} {e : Event} (seq : s.swap = none ∨ (∃ p a route n, e = .finishSwap p a route n) ∨
+      ∃ src b n m u, e = .deposit src b n m u)
+    (notFinish : ∀ p a route n, e ≠ .finishSwap p a route n)
+    (notDeposit : ∀ src b n m u, e ≠ .deposit src b n m u) : s.swap = none := by
+  rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
+  · exact sn
+  · exact absurd eq (notFinish _ _ _ _)
+  · exact absurd eq (notDeposit _ _ _ _ _)
 
-private theorem current_seq (r : Reach env hist s) : current s := by
+/-- A sequence number is used once. `left` lists the numbers handed out and
+    not used yet: a step either hands out new ones, all above the counter,
+    or uses up or drops some it already had. -/
+theorem used_once (r : Reach env hist s) (emit : Event → Option Nat) (left : State → List Nat)
+    (start : left (initial env) = [])
+    (law : ∀ {a e b}, Step env a e b → (left a).Nodup →
+      ((emit e).toList ++ left b).Nodup ∧ a.seq ≤ b.seq ∧
+      ((∀ n ∈ (emit e).toList ++ left b, n ∈ left a) ∨
+        (emit e = none ∧ ∀ n ∈ left b, a.seq < n ∧ n ≤ b.seq))) :
+    (hist.filterMap emit).Nodup ∧ (left s).Nodup ∧ (∀ n ∈ left s, n ≤ s.seq) ∧
+    ∀ n ∈ hist.filterMap emit, n ≤ s.seq ∧ n ∉ left s := by
   induction r with
-  | nil => trivial
-  | @next _ a e _ _ step ih =>
-    cases step with | commit now g runtime =>
-      cases e <;> first | exact ih | exact True.intro | rfl | skip
-      case approve =>
-        rw [current, g.2.1] at ih
-        exact ih
+  | nil => simp [start]
+  | @next past a e b _ step ih =>
+    obtain ⟨once, nodup, bound, used⟩ := ih
+    obtain ⟨apart, mono, which⟩ := law step nodup
+    have fresh : (left b).Nodup := (List.nodup_append.1 apart).2.1
+    rcases which with old | ⟨none, new⟩
+    · have bound' : ∀ n ∈ left b, n ≤ b.seq := fun n h =>
+        Nat.le_trans (bound n (old n (List.mem_append_right _ h))) mono
+      have used' : ∀ n ∈ past.filterMap emit, n ≤ b.seq ∧ n ∉ left b := fun n h =>
+        ⟨Nat.le_trans (used n h).1 mono, fun m => (used n h).2 (old n (List.mem_append_right _ m))⟩
+      cases he : emit e with
+      | none => simpa only [List.filterMap_cons, he] using ⟨once, fresh, bound', used'⟩
+      | some v =>
+        simp only [he, Option.toList, List.singleton_append, List.nodup_cons, List.mem_cons] at apart old
+        have here := old v (.inl rfl)
+        simp only [List.filterMap_cons, he, List.nodup_cons, List.mem_cons]
+        refine ⟨⟨fun mem => (used v mem).2 here, once⟩, fresh, bound', fun n h => ?_⟩
+        rcases h with rfl | h
+        · exact ⟨Nat.le_trans (bound _ here) mono, apart.1⟩
+        · exact used' n h
+    · simp only [List.filterMap_cons, none]
+      exact ⟨once, fresh, fun n h => (new n h).2, fun n h =>
+        ⟨Nat.le_trans (used n h).1 mono, fun m => by have := (used n h).1; have := (new n m).1; omega⟩⟩
 
-private def frontier (s : State) := s.seq + if s.slot = .empty then 1 else 0
+/-- Every proposal or sale waiting in the vault. -/
+def State.held (s : State) : List Proposal := s.slot.held ++ s.sales.held
 
-theorem executed_proposals_unique (r : Reach env hist s) : (hist.filterMap Event.executed).Nodup := by
-  apply (freshTrace r Event.executed frontier ?_).1
-  intro past a e b prev step
-  have seq := current_seq prev
-  cases step with | commit now g runtime =>
-    cases e <;> simp [Event.executed, frontier, after, controlAfter] <;> simp [Allowed] at g
+theorem held_without {ps : List Proposal} {tm : Int} {n : Nat} :
+    ((SaleList.approved ps tm).without n).held = ps.filter (·.seq != n) := by
+  simp only [SaleList.without]; split <;> simp_all [SaleList.held]
+
+theorem filter_shorter {ps : List Proposal} {p : Proposal} (mem : p ∈ ps) :
+    (ps.filter (·.seq != p.seq)).length + 1 ≤ ps.length :=
+  List.length_filter_lt_length_iff_exists.2 ⟨p, mem, by simp⟩
+
+/-- Loading a sale takes it out of the list and puts it in the slot. -/
+theorem load_seqs (once : (ps.map Proposal.seq).Nodup) (mem : p ∈ ps) :
+    (p.seq :: ((SaleList.approved ps tm).without p.seq).held.map Proposal.seq).Nodup ∧
+    ∀ n ∈ p.seq :: ((SaleList.approved ps tm).without p.seq).held.map Proposal.seq, n ∈ ps.map Proposal.seq := by
+  rw [held_without]
+  refine ⟨List.nodup_cons.2 ⟨by simp, ((List.filter_sublist).map _).nodup once⟩, fun n h => ?_⟩
+  rcases List.mem_cons.1 h with rfl | h
+  · exact List.mem_map_of_mem mem
+  · exact ((List.filter_sublist).map _).subset h
+
+theorem executed_once (r : Reach env hist s) :
+    (hist.filterMap Event.executed).Nodup ∧ (s.held.map Proposal.seq).Nodup ∧
+    (∀ n ∈ s.held.map Proposal.seq, n ≤ s.seq) ∧
+    ∀ n ∈ hist.filterMap Event.executed, n ≤ s.seq ∧ n ∉ s.held.map Proposal.seq := by
+  refine used_once r Event.executed (fun s => s.held.map Proposal.seq) rfl ?_
+  intro a e b step once
+  cases step with | commit now g =>
+    cases e <;> simp only [Event.executed, State.held, after, controlAfter, Option.toList] at once ⊢
+    case walletOpen o t => simp [g.1.2.2.1, Slot.held, SaleList.held]
+    case record signer p => simp [g.2.2.2.1, Slot.held, SaleList.held]
+    case recordSales signer ps =>
+      have seqs := g.2.2.2.2.2.2.1
+      simp only [Slot.held, SaleList.held, List.nil_append, seqs]
+      refine ⟨List.nodup_range' .., by omega, .inr ⟨trivial, fun n h => ?_⟩⟩
+      have := List.mem_range'_1.1 h
+      omega
+    case approve p t =>
+      rw [g.2.1] at once ⊢
+      exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
+    case approveSales ps t =>
+      rw [g.2.1] at once ⊢
+      exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
+    case loadSale signer p =>
+      obtain ⟨_, _, _, empty, ps, tm, hs, mem, _⟩ := g
+      rw [hs, empty] at once ⊢
+      obtain ⟨nodup, sub⟩ := load_seqs (tm := tm) (by simpa [Slot.held, SaleList.held] using once) mem
+      exact ⟨by simpa [Slot.held, SaleList.load] using nodup, Nat.le_refl _,
+        .inl (by simpa [Slot.held, SaleList.held, SaleList.load] using sub)⟩
+    case finishSwap p a route n =>
+      obtain ⟨_, _, ⟨tm, hs⟩, _⟩ := g
+      rw [hs] at once ⊢
+      exact ⟨by simpa [Slot.held] using once, Nat.le_refl _, .inl (by simp [Slot.held])⟩
+    case executeMove p =>
+      obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
+      rw [hs] at once ⊢
+      exact ⟨by simpa [Slot.held] using once, Nat.le_refl _, .inl (by simp [Slot.held])⟩
     all_goals first
-      | obtain ⟨_, _, ⟨tm, hs⟩, _⟩ := g
-        rw [current, hs] at seq
-        simp [hs, seq]
-      | simp [g.1.2.2.1]; split <;> decide
-      | simp [g.1] <;> done
-      | by_cases empty : a.slot = .empty <;> simp_all <;> omega
+      | exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
+      | exact ⟨by simp [Slot.held, SaleList.held], Nat.le_refl _, .inl (by simp [Slot.held, SaleList.held])⟩
+
+theorem executed_proposals_unique (r : Reach env hist s) : (hist.filterMap Event.executed).Nodup :=
+  (executed_once r).1
 end Vault

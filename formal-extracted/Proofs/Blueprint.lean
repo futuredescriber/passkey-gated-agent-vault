@@ -31,7 +31,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 23 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 32 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -123,6 +123,117 @@ structure Claims : Prop where
             Vault.ApprovedBy env s.cfg p hist ∧ Vault.Settles s p a n ∧
               v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8
 
+  program_move_authorized :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {p : Vault.Proposal},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.executeMove p) v' W W1 →
+            (∃ t, Vault.ApprovedAlone env s.cfg p t hist) ∧ p.isMove = true ∧ v.locked_down = 0#u8 ∧
+              v.exiting ≠ 1#u8 ∧ v.swap.open ≠ 1#u8 ∧
+              (Vault.after env.deployment now s (.executeMove p)).slot = .empty
+
+  program_move_effect :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {p : Vault.Proposal},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.executeMove p) v' W W1 →
+            let z := Vault.after env.deployment now s (.executeMove p)
+            let src := Vault.holding env.deployment p.sleeve p.input
+            let dst := Vault.holding env.deployment p.toSleeve p.input
+            p.sleeve < v.sleeve_count.val ∧ p.toSleeve < v.sleeve_count.val ∧ p.sleeve ≠ p.toSleeve ∧
+              Vault.isReserve env.deployment p.input ∧ src ≠ dst ∧
+              z.tokens p.input src = s.tokens p.input src - p.amount ∧
+              z.tokens p.input dst = s.tokens p.input dst + p.amount ∧
+              (∀ m a, (m ≠ p.input ∨ (a ≠ src ∧ a ≠ dst)) → z.tokens m a = s.tokens m a) ∧
+              Vault.beneficiaries env.deployment (.executeMove p) = []
+
+  program_moves_once :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          (hist.filterMap Vault.Event.moved).Nodup
+
+  -- The treasury (sleeve 0) never trades
+
+  record_refuses_treasury_swap :
+    ∀ (v : state.Vault) (now : I64) (t : proposal.Terms),
+      t.sleeve = 0#u8 → t.kind ≠ 3#u8 →
+        proposal.record v now t = ok (.Err .InvalidInstruction, v)
+
+  program_treasury_never_trades :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          listedOf v 0 = [] ∧
+            (v.proposal.state = 1#u8 ∨ v.proposal.state = 2#u8 → v.proposal.kind ≠ 3#u8 →
+              v.proposal.sleeve ≠ 0#u8) ∧
+            (∀ m t, Vault.Event.enroll 0 m t ∉ hist) ∧
+            (∀ signer p, Vault.Event.record signer p ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+            (∀ p t, Vault.Event.approve p t ∈ hist → p.isMove = false → p.sleeve ≠ 0) ∧
+            (∀ signer p a following payee,
+              Vault.Event.beginSwap signer p a following payee ∈ hist → p.sleeve ≠ 0) ∧
+            (∀ p a route n, Vault.Event.finishSwap p a route n ∈ hist → p.sleeve ≠ 0)
+
+  program_treasury_spent_by_owner :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {e : Vault.Event} {m : Spec.Address},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s e v' W W1 →
+            let treasury := Vault.treasury env.deployment m
+            let z := Vault.after env.deployment now s e
+            (∀ j, j ≠ 0 → Vault.holding env.deployment j m ≠ treasury) →
+              z.tokens m treasury < s.tokens m treasury →
+                (∃ w payee t, e = .withdraw w payee t ∧ e.passkeySigned = true ∧ w.mint = m ∧
+                  payee.owner = addr v.creator_wallet ∧
+                  z.tokens m treasury = s.tokens m treasury - w.amount) ∨
+                (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧
+                  p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                  z.tokens m treasury = s.tokens m treasury - p.amount) ∨
+                (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+                  ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet)
+
+  -- Sale lists: up to eight sales on one passkey approval
+
+  program_sales_only_sell :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ∀ ps, ((∃ signer, Vault.Event.recordSales signer ps ∈ hist) ∨
+              ∃ t, Vault.Event.approveSales ps t ∈ hist) →
+            ps ≠ [] ∧ ps.length ≤ 8 ∧ (ps.map (·.seq)).Nodup ∧ ∀ p ∈ ps, Vault.SaleOnly s.cfg p
+
+  program_loaded_sale_authorized :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {signer : Spec.Address} {p : Vault.Proposal},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.loadSale signer p) v' W W1 →
+            signer = addr v.proposer ∧ v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8 ∧ v.swap.open ≠ 1#u8 ∧
+              (∃ t, Vault.ApprovedInList env s.cfg p t hist) ∧
+              proposalOf addr v'.proposal = p ∧ v'.proposal.state = 2#u8 ∧
+              v'.proposal.approved_at = v.sales.approved_at ∧
+              (∀ q ∈ (salesOf addr v'.sales).held,
+                q.seq ≠ p.seq ∧ q ∈ (salesOf addr v.sales).held) ∧ W1 = W
+
+  program_sales_loaded_once :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          (hist.filterMap Vault.Event.loaded).Nodup
+
+  -- Flags and settings
+
   program_final_flags :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
       {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
@@ -170,9 +281,10 @@ structure Claims : Prop where
         ProgramTrace env C addr VS hist v s W →
           ProgramStep env C addr VS now v s e v' W W1 →
             (e = .wrap a b n ∨ e = .sweepIn a b n) →
-              s.opened ∧ ∀ k, VS k → (W1.lam k : Int) = W.lam k + Spec.net (· == addr k)
-                [⟨if e = .wrap a b n then env.deployment.sleeve else env.deployment.intake,
-                  env.deployment.wrapped, n⟩]
+              s.opened ∧ ∃ i, i < s.cfg.count ∧ ∀ k, VS k → (W1.lam k : Int) = W.lam k +
+                Spec.net (· == addr k)
+                [⟨if e = .wrap a b n then env.deployment.sleeveAt i else env.deployment.intake,
+                  env.deployment.wrappedAt i, n⟩]
 
   program_stray_scope :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
@@ -271,6 +383,15 @@ theorem certified : Claims where
   program_withdrawal_authorized := @Proofs.program_withdrawal_authorized
   program_begin_authorized := @Proofs.program_begin_authorized
   program_swap_authorized := @Proofs.program_swap_authorized
+  program_move_authorized := @Proofs.program_move_authorized
+  program_move_effect := @Proofs.program_move_effect
+  program_moves_once := @Proofs.program_moves_once
+  record_refuses_treasury_swap := @Proofs.record_refuses_treasury_swap
+  program_treasury_never_trades := @Proofs.program_treasury_never_trades
+  program_treasury_spent_by_owner := @Proofs.program_treasury_spent_by_owner
+  program_sales_only_sell := @Proofs.program_sales_only_sell
+  program_loaded_sale_authorized := @Proofs.program_loaded_sale_authorized
+  program_sales_loaded_once := @Proofs.program_sales_loaded_once
   program_final_flags := @Proofs.program_final_flags
   program_step_balances := @Proofs.program_step_balances
   program_lamports_conserved := @Proofs.program_lamports_conserved

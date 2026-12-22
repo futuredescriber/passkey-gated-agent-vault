@@ -18,7 +18,7 @@ program enforces its own rules for every action, whatever the pages say.
   unit or less, and, for a sell under half its recorded purchase cost, says
   that cost came from the network endpoint. The page has no price feed and
   asks the owner to compare with a source they opened themselves. Every vault has
-  one passkey, one sleeve, and one payout wallet. This is the page meant to be
+  one passkey, one payout wallet, a treasury and up to three trading sleeves. This is the page meant to be
   published once and locked.
 - **The setup page** (`setup/`, served at `<origin>/setup/`) opens a vault on
   the owner's phone from the agent's link (`#do=open`, with the Phantom app),
@@ -264,12 +264,21 @@ Approval page (`<origin>/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `approve` | `vault`, `seq` (proposal number) |
+| `approve` | `vault`, `seq` (proposal number): a trade, or a move between two sleeves of the vault ("Move 10.00 USDC from Treasury to Sleeve 2? It stays in this vault."). `names` optional (below) |
 | `withdraw` | `vault`, `mint`, `amount` (base units), `to` |
 | `exit` | `vault`, `to` optional (only the source wallet). Refused once an exit is in effect |
-| `addtoken` | `vault`, `mint` (adds one trade mint to a confirmed expandable vault) |
+| `addtoken` | `vault`, `mint`, `sleeve` optional (`1` to `3`, default `1`; the treasury never trades and has no list): adds one trade mint to that trading sleeve's expandable list. The passkey signs the mint and the sleeve. `names` optional (below) |
 | `lockdown` | `vault` |
-| `overview` | `vault` (used to sweep after an exit) |
+| `overview` | `vault` (used to sweep after an exit). `names` optional (below) |
+
+`names` carries the owner's own names for sleeves, by number
+(`names=0:Home base,1:Meme,3:Blue chip`). They are labels only: the page
+shows the default first and the name after it in quotes (`Sleeve 1
+("Meme")`), says "Names in quotes come from the link and are not checked. You
+sign the sleeve number.", and leaves them out of the full signed sentence
+under `Details`. A name is 1 to 24 letters, digits, spaces, `-` or `_`; the
+page refuses a link with a longer or other name, one that starts with
+"Treasury" or "Sleeve", or the same name twice.
 
 Every approval-page link may also carry `rpc` and `fee`. `rpc` is required
 only when the page pins no endpoint (`PAGE_RPC` is `null`). A page that pins
@@ -287,7 +296,7 @@ Setup page (`<origin>/setup/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required: the phone flow (below). No endpoint and no caps |
+| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; default one `sol`; the first takes `mints` and `mode`, the others open with an empty expandable list, and each has the kit's default caps for its reserve): the phone flow (below). No endpoint and no caps |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
 | `restore` | none: the `Restore a refund key` screen, the same as the setup start screen's button |
@@ -496,7 +505,7 @@ the agent's computer. For a vault opened on the phone, the phone keeps it
 the source wallet can close an open vault at once and for good, paying only
 the source wallet. Once closed, the pages show the full source address and
 offer no passkey approvals. The overview's "Send everything" button sweeps
-what the vault sleeve holds (leaving any plain SOL still at the deposit
+what every sleeve holds (leaving any plain SOL still at the deposit
 address; `agent-vault close` sweeps both).
 
 ## What the pages can and cannot be trusted for

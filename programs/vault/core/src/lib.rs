@@ -7,6 +7,9 @@
 //!
 //! Covered so far: `withdraw` (tag 7, `withdraw.rs`), `record_proposal`
 //! (1), `cancel_proposal` (2) and `approve` (3) in `proposal.rs`,
+//! `execute_move` (30) in `moves.rs`,
+//! `record_sales` (31), `approve_sales` (32) and `load_sale` (33) in
+//! `sales.rs`,
 //! `add_token` (28) in `listing.rs`, `begin_swap` (4) and `finish_swap` (5)
 //! in `trade.rs`,
 //! `lock_down` (13) in `lock.rs`,
@@ -30,10 +33,12 @@ pub mod exit;
 pub mod listing;
 pub mod lock;
 pub mod message;
+pub mod moves;
 pub mod opening;
 pub mod payout;
 pub mod position;
 pub mod proposal;
+pub mod sales;
 pub mod spend_window;
 pub mod state;
 pub mod sweep;

@@ -5,11 +5,11 @@
 // the program's `src/ix/*.rs`.
 
 import {
-  ATA_PROGRAM, INSTRUCTIONS_SYSVAR, SYSTEM_PROGRAM, TOKEN_PROGRAM, WSOL_MINT, associatedTokenAddress, intakeAddress,
-  setupVaultAddress, sleeveAddress,
+  ATA_PROGRAM, INSTRUCTIONS_SYSVAR, SYSTEM_PROGRAM, TOKEN_PROGRAM, USDC_MINT, WSOL_MINT, associatedTokenAddress,
+  intakeAddress, setupVaultAddress, sleeveAddress,
 } from './addresses.js';
 import { addressBytes, concat, equalBytes, i64, readI64, readU64, sha256, toAddress, u16, u64, u8, utf8 } from './bytes.js';
-import { AGENT_FEE_CAP, MIN_AGENT_FEE, MAX_TOKENS_PER_SLEEVE, X, TAG } from './layout.js';
+import { AGENT_FEE_CAP, MIN_AGENT_FEE, MAX_SALES, MAX_SLEEVES, MAX_TOKENS_PER_SLEEVE, PROPOSAL_KIND, X, TAG } from './layout.js';
 
 const ro = (address) => ({ address, signer: false, writable: false });
 const rw = (address) => ({ address, signer: false, writable: true });
@@ -108,6 +108,13 @@ export function slotMatches(slot, passkey) {
 /** True when these configuration bytes are the ones the decoded vault account was created from. */
 export const configMatchesVault = (bytes, vault) => equalBytes(sha256(bytes), vault.configHash);
 
+/**
+ * The treasury's settings, the first of every setup's `sleeves`: it holds
+ * wrapped SOL, pays out and funds the trading sleeves by approved moves, and
+ * never trades, so it has no caps and no tokens.
+ */
+export const TREASURY = Object.freeze({ reserveMint: WSOL_MINT, perTradeCap: 0n, dayCap: 0n, strict: true, tokens: Object.freeze([]) });
+
 /** Solana's transaction size limit. */
 export const MAX_TRANSACTION_BYTES = 1232;
 
@@ -120,7 +127,6 @@ const SETUP_TAIL_LEN = 8 + SALT_LEN;
 /** Throws unless the program would accept this setup's shape (program: `ix/open.rs`). */
 function checkSetup({ config, agentFee, salt }) {
   const c = decodeConfig(config);
-  const [sleeve] = c.sleeves;
   const rule = (ok, message) => {
     if (!ok) throw new Error(`bad setup: ${message}`);
   };
@@ -128,9 +134,12 @@ function checkSetup({ config, agentFee, salt }) {
   rule(c.destinations.length === 0, 'it must have no destination: the opening wallet becomes the only one');
   rule(c.recovery !== null, 'it needs a refund key (the recovery key)');
   rule(c.singleDestinationOk, 'the single destination must be accepted');
-  rule(c.sleeves.length === 1, 'it needs exactly one sleeve');
-  rule(sleeve.reserveMint === WSOL_MINT, 'the sleeve\'s reserve must be wrapped SOL');
-  rule(sleeve.strict, 'the sleeve must be strict');
+  rule(c.sleeves.length >= 1 && c.sleeves.length <= MAX_SLEEVES, `it needs one to ${MAX_SLEEVES} sleeves`);
+  const [t] = c.sleeves;
+  rule(t.reserveMint === WSOL_MINT, 'the treasury\'s (sleeve 0\'s) reserve must be wrapped SOL');
+  rule(t.dayCap === 0n && !t.expandable && t.tokens.length === 0, 'the treasury (sleeve 0) never trades: its caps must be 0 and its token list fixed and empty');
+  rule(c.sleeves.every((s) => s.reserveMint === WSOL_MINT || s.reserveMint === USDC_MINT), 'each sleeve\'s reserve must be wrapped SOL or USDC');
+  rule(c.sleeves.every((s) => s.strict), 'every sleeve must be fixed or expandable');
   rule(c.proposer === c.executor && c.proposer !== SYSTEM_PROGRAM, 'the proposer and the executor must both be the agent key');
   rule(c.proposer !== c.recovery, 'the agent key cannot also be the refund key');
   rule(agentFee >= MIN_AGENT_FEE && agentFee <= AGENT_FEE_CAP, `the agent fee must be ${MIN_AGENT_FEE} to ${AGENT_FEE_CAP} lamports`);
@@ -166,12 +175,60 @@ export function decodeSetup(bytes) {
 }
 
 /**
+ * The setup as `wallet_open` sends it: each sleeve's token mints taken out
+ * of the configuration (they travel as accounts) and its reserve mint
+ * written as a one-byte code (0 wrapped SOL, 1 USDC), and those token mints
+ * in sleeve order. The program rebuilds the full setup before hashing it.
+ */
+export function compactSetup(setup) {
+  const config = setup.subarray(0, -SETUP_TAIL_LEN);
+  const { sleeves } = decodeConfig(config);
+  const sleevesAt = config.length - sleeves.reduce((n, s) => n + 50 + 32 * s.tokens.length, 0);
+  const parts = [config.subarray(0, sleevesAt)];
+  let o = sleevesAt;
+  for (const s of sleeves) {
+    // The reserve mint goes as a one-byte code (0 wrapped SOL, 1 USDC); the program writes the mint back before hashing.
+    const code = s.reserveMint === WSOL_MINT ? 0 : s.reserveMint === USDC_MINT ? 1 : 255;
+    parts.push(u8(code), config.subarray(o + 32, o + 50));
+    o += 50 + 32 * s.tokens.length;
+  }
+  return { compact: concat(...parts, setup.subarray(-SETUP_TAIL_LEN)), mints: sleeves.flatMap((s) => s.tokens) };
+}
+
+/**
+ * The full setup from `wallet_open`'s compact setup and starter mints, as the
+ * program rebuilds it: each sleeve's reserve code becomes its mint (0 wrapped
+ * SOL, 1 USDC) and its starter mints go back after its header. Throws on a
+ * malformed compact setup.
+ */
+export function expandSetup(compact, mints) {
+  const HEAD = 219, SLEEVE_HEAD = 19;
+  const count = compact[HEAD];
+  if (!(count >= 1 && count <= MAX_SLEEVES) || compact.length !== HEAD + 1 + SLEEVE_HEAD * count + SETUP_TAIL_LEN)
+    throw new Error('the opening holds no whole setup');
+  const parts = [compact.subarray(0, HEAD + 1)];
+  let next = 0;
+  for (let k = 0; k < count; k++) {
+    const head = compact.subarray(HEAD + 1 + SLEEVE_HEAD * k, HEAD + 1 + SLEEVE_HEAD * (k + 1));
+    const reserve = [WSOL_MINT, USDC_MINT][head[0]];
+    if (!reserve) throw new Error('unknown reserve code in the opening');
+    const n = head[SLEEVE_HEAD - 1];
+    if (next + n > mints.length) throw new Error('the opening names too few starter mints');
+    parts.push(addressBytes(reserve), head.subarray(1), ...mints.slice(next, next + n).map(addressBytes));
+    next += n;
+  }
+  if (next !== mints.length) throw new Error('the opening names too many starter mints');
+  return concat(...parts, compact.subarray(-SETUP_TAIL_LEN));
+}
+
+/**
  * `wallet_open` (the funding wallet and the setup's passkey): opens and funds
  * a vault directly from the owner's wallet. Accounts (program: `ix/open.rs`):
  * wallet (signer, writable), vault (writable), sleeve 0, its wrapped-SOL
  * account (writable), wrapped-SOL mint, agent (writable), system, token and
- * associated-token programs, instructions sysvar, then each starter mint.
- * The secp256r1 instruction must come immediately before it.
+ * associated-token programs, instructions sysvar, then each sleeve's starter
+ * mints, sleeve by sleeve. The secp256r1 instruction must come immediately
+ * before it.
  */
 export function walletOpen({ programId, wallet, setup, amount, passkey, approval }, { check = true } = {}) {
   const { proposer, recovery, sleeves, passkeys } = decodeConfig(setup.subarray(0, -SETUP_TAIL_LEN));
@@ -183,10 +240,9 @@ export function walletOpen({ programId, wallet, setup, amount, passkey, approval
       throw new Error('invalid funding wallet');
     if (amount < X || amount > 0xffffffffffffffffn) throw new Error('funding amount outside opening limits');
     if (!slotMatches(passkeys[0], passkey)) throw new Error('passkey differs from setup');
-    if (sleeves[0].tokens.length > MAX_TOKENS_PER_SLEEVE) throw new Error('too many starter tokens');
+    if (sleeves.some((s) => s.tokens.length > MAX_TOKENS_PER_SLEEVE)) throw new Error('too many starter tokens');
   }
-  const tokens = sleeves[0]?.tokens ?? [];
-  const compact = concat(setup.subarray(0, -SETUP_TAIL_LEN - 32 * tokens.length), setup.subarray(-SETUP_TAIL_LEN));
+  const { compact, mints: tokens } = compactSetup(setup);
   return ix(programId, [
     signer(wallet, true), rw(vault), ro(sleeve), rw(associatedTokenAddress(sleeve, WSOL_MINT)), ro(WSOL_MINT),
     rw(proposer), ro(SYSTEM_PROGRAM), ro(TOKEN_PROGRAM), ro(ATA_PROGRAM), ro(INSTRUCTIONS_SYSVAR),
@@ -217,20 +273,78 @@ export const closeToSource = ({ programId, authority, vault }) =>
 
 // ---- proposals ----
 
-/** `kind` is `PROPOSAL_KIND.swap`; the signed `to_sleeve` byte is the sleeve itself. */
-export function recordProposal({ programId, proposer, vault, kind, sleeve, inputMint, outputMint, amount, minOut, approveBy }) {
+/**
+ * `kind` is `PROPOSAL_KIND.swap` (in a trading sleeve, 1 or above: the
+ * treasury never trades; the signed `to_sleeve` byte is the sleeve itself) or `PROPOSAL_KIND.move` (from `sleeve` to `toSleeve`, of one
+ * reserve mint given as both `inputMint` and `outputMint`, `minOut` 0).
+ */
+export function recordProposal({ programId, proposer, vault, kind, sleeve, toSleeve, inputMint, outputMint, amount, minOut, approveBy }) {
   return ix(
     programId,
     [signer(proposer), rw(vault), ro(inputMint), ro(outputMint)],
-    u8(TAG.recordProposal), u8(kind), u8(sleeve), u8(sleeve), u64(amount), u64(minOut ?? 0), i64(approveBy),
+    u8(TAG.recordProposal), u8(kind), u8(sleeve), u8(toSleeve ?? sleeve), u64(amount), u64(minOut ?? 0), i64(approveBy),
   );
 }
 
+/** A move proposal: `amount` of the reserve `mint` from sleeve `from` to sleeve `to`. */
+export const recordMove = ({ programId, proposer, vault, from, to, mint, amount, approveBy }) =>
+  recordProposal({ programId, proposer, vault, kind: PROPOSAL_KIND.move, sleeve: from, toSleeve: to, inputMint: mint,
+    outputMint: mint, amount, minOut: 0, approveBy });
+
+/**
+ * `execute_move` (anyone): carries out the approved move once. Accounts
+ * (program: `ix/transfer.rs`): vault (writable), from-sleeve authority,
+ * to-sleeve authority, both sleeves' associated token accounts for `mint`
+ * (writable), mint, token program. The to-sleeve's account must exist
+ * (`createTokenAccountIdempotent` first).
+ */
+export function executeMove({ programId, vault, from, to, mint, tokenProgram = TOKEN_PROGRAM }) {
+  const [a] = sleeveAddress(programId, vault, from);
+  const [b] = sleeveAddress(programId, vault, to);
+  return ix(
+    programId,
+    [rw(vault), ro(a), ro(b), rw(associatedTokenAddress(a, mint, tokenProgram)), rw(associatedTokenAddress(b, mint, tokenProgram)),
+      ro(mint), ro(tokenProgram)],
+    u8(TAG.executeMove),
+  );
+}
+
+/** Empties the proposal slot and the sale list (`proposer`): it also stops what is left of an approved list. */
 export const cancelProposal = ({ programId, proposer, vault }) =>
   ix(programId, [signer(proposer), rw(vault)], u8(TAG.cancelProposal));
 
 export const approve = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.approve), approvalHead(approval), approval.clientDataJSON);
+
+// ---- sale lists ----
+
+/**
+ * `record_sales` (proposer): one to `MAX_SALES` entries for one approval.
+ * Each entry is `{ sleeve, inputMint, outputMint, amount, minOut }`, a sale
+ * into trading sleeve `sleeve`'s reserve.
+ */
+export function recordSales({ programId, proposer, vault, entries, approveBy }) {
+  if (!(entries.length >= 1 && entries.length <= MAX_SALES)) throw new Error(`a sale list has 1 to ${MAX_SALES} entries`);
+  return ix(
+    programId,
+    [signer(proposer), rw(vault), ...entries.flatMap((e) => [ro(e.inputMint), ro(e.outputMint)])],
+    u8(TAG.recordSales), i64(approveBy),
+    ...entries.flatMap((e) => [u8(e.sleeve), u64(e.amount), u64(e.minOut)]),
+  );
+}
+
+/** `approve_sales` (passkey): approves the pending list (signed with `payloads.approveSales`, `MESSAGE.approveSales`). */
+export const approveSales = ({ programId, vault, approval }) =>
+  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.approveSales), approvalHead(approval), approval.clientDataJSON);
+
+/**
+ * `load_sale` (executor): makes entry `index` of the approved list the
+ * vault's approved proposal, once. Put it right before the instructions that
+ * carry it out (`beginSwap`, route, `finishSwap`), in the
+ * same transaction, so a sale that fails is not used up.
+ */
+export const loadSale = ({ programId, executor, vault, index }) =>
+  ix(programId, [signer(executor), rw(vault)], u8(TAG.loadSale), u8(index));
 
 // ---- swaps ----
 
@@ -277,8 +391,9 @@ export function withdraw({ programId, vault, mint, tokenProgram = TOKEN_PROGRAM,
 export const exit = ({ programId, vault, destination, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.exit), approvalHead(approval), addressBytes(destination), approval.clientDataJSON);
 
-export const addToken = ({ programId, vault, mint, approval }) =>
-  ix(programId, [rw(vault), ro(mint), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.addToken), approvalHead(approval), approval.clientDataJSON);
+/** `add_token` (passkey): adds `mint` to expandable trading sleeve `sleeve` (signed with `payloads.addToken`). */
+export const addToken = ({ programId, vault, mint, sleeve, approval }) =>
+  ix(programId, [rw(vault), ro(mint), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.addToken), approvalHead(approval), u8(sleeve), approval.clientDataJSON);
 
 export const lockDown = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.lockDown), approvalHead(approval), approval.clientDataJSON);

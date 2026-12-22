@@ -6,7 +6,7 @@ import * as V from './client.js';
 import { expect, hash } from './release.js';
 import { CLOCK, FINALIZED, checkNetwork, getAccounts, getRent, isCount, lamports, notCreated, readTokenAccount, requireTestNetwork } from './rpc.js';
 import { parsePasskeyCode } from './setup.js';
-import { forbiddenCreators, readSetup, signingAddress } from './setup-rules.js';
+import { TRADING_RESERVES, forbiddenCreators, readSetup, signingAddress, sleeveLines } from './setup-rules.js';
 import { checkOpeningInstructions, fixedAccounts, passkeyOf } from './opening-rules.js';
 import { kitHome, privateDir, readPrivate, writeOnce } from './store.js';
 import { buildTransaction, decodeV0Message, encodeV0Message, getBlockhash, sendAndFinalize } from './transaction.js';
@@ -179,7 +179,7 @@ export async function prepareTable({ settings, lookupTable, agent, rpc, url, sta
   requireTestNetwork(s.network, [url], { allowMainnet });
   await checkNetwork(rpc, s.network);
   expect('Table payer', s.agent, agent.address);
-  const addresses = [...fixedAccounts(s), ...s.config.sleeves[0].tokens];
+  const addresses = [...new Set([...fixedAccounts(s), ...s.config.sleeves.flatMap((x) => x.tokens)])];
   const setupHash = hash(s.bytes);
   const dir = privateDir(stateDir);
   async function existing(table, minContextSlot) {
@@ -319,12 +319,12 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   for (const key of ['programId', 'network']) expect(key, manifest[key], s[key]);
   signingAddress(wallet, 'Funding wallet');
   if (forbiddenCreators(s).includes(wallet)) throw new Error(`Expected a separate funding wallet, found ${wallet} in the setup`);
-  const sleeve = s.config.sleeves[0];
+  const mints = s.config.sleeves.flatMap((x) => x.tokens);
   if (amount < V.X || amount > maxU64) throw new Error(`Expected ${V.X} to ${maxU64} lamports, found ${amount}`);
   const table = invitation.lookupTable;
   const wrapped = V.associatedTokenAddress(s.sleeve, V.WSOL_MINT);
   const { accounts: [account, clock, vault, payer, ata, ...starters], slot } =
-    await getAccounts(rpc, [table, CLOCK, s.vault, wallet, wrapped, ...sleeve.tokens]);
+    await getAccounts(rpc, [table, CLOCK, s.vault, wallet, wrapped, ...mints]);
   const addresses = readTable(account);
   if (V.readU64(account.data, 12) >= slot) throw new Error('Lookup table extension is not active yet');
   expect('Clock account size', 40, clock?.data.length);
@@ -366,7 +366,7 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   expect('Client data', hash(client), hash(clientDataJSON));
   checkPasskeySignature(verify.data, passkey);
   if (!notCreated(vault)) throw new Error('The vault address already exists');
-  starters.forEach((mint, i) => checkStarterMint(mint, sleeve.tokens[i]));
+  starters.forEach((mint, i) => checkStarterMint(mint, mints[i]));
   if (!notCreated(payer)) throw new Error('Funding wallet must be a system account with no data');
   const unsignedMessage = b64(message);
   const fee = await rpc('getFeeForMessage', [unsignedMessage, { commitment: 'confirmed', minContextSlot: slot }]);
@@ -397,11 +397,15 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   }
   const wrappedRemainder = amount - vaultRentCharge - ataRentCharge - s.agentFee;
   if (wrappedRemainder <= 0n) throw new Error('Opening costs leave no wrapped SOL remainder');
-  const limits = { agentFee: Number(s.agentFee), perTradeCap: Number(sleeve.perTradeCap), dayCap: Number(sleeve.dayCap) };
-  const warnings = Object.entries(limits).filter(([k, v]) => v > manifest.defaults[k])
-    .map(([k, v]) => `${k} is ${v} lamports. The release default is ${manifest.defaults[k]}.`);
+  // Each limit above the release's default (a USDC sleeve's: the kit's own, in USDC base units).
+  const { agentFee, ...caps } = manifest.defaults;
+  const limits = [['agentFee', s.agentFee, agentFee, 'lamports'], ...s.config.sleeves.slice(1).flatMap((x, i) => {
+    const [d, unit] = x.reserveMint === V.WSOL_MINT ? [caps, 'lamports'] : [TRADING_RESERVES.usdc, 'USDC base units'];
+    return ['perTradeCap', 'dayCap'].map((k) => [`${V.sleeveName(i + 1)} ${k}`, x[k], d[k], unit]);
+  })];
+  const warnings = limits.filter(([, v, d]) => v > BigInt(d)).map(([k, v, d, unit]) => `${k} is ${v} ${unit}. The release default is ${d}.`);
   const settings = { vault: s.vault, sleeve: s.sleeve, agent: s.agent, refundKey: s.refundKey, payoutWallet: wallet, passkey: b64(passkey.pubkey),
-    origin: passkey.origin, listMode: sleeve.expandable ? 'expandable' : 'fixed', starterTokens: sleeve.tokens, ...limits,
+    origin: passkey.origin, agentFee: Number(s.agentFee), sleeves: sleeveLines(s.config.sleeves),
     amount: String(amount),
     executionWindowSeconds: Number(s.config.executionWindow), proofExpiresAt: proof.expiresAt, budget,
     networkFee: String(networkFee), totalDebit: String(totalDebit), maxNetworkFee: String(maxNetworkFee), preflightSlot: slot,

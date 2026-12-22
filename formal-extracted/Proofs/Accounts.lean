@@ -66,9 +66,13 @@ structure Chain where
 /-- The vault's address, from its stored setup hash and bump. -/
 abbrev Chain.vaultOf (C : Chain) (v : state.Vault) : Bytes32 := C.vault v.config_hash v.bump
 
-/-- Sleeve 0's authority, from the vault's address and sleeve 0's stored
-    bump. -/
-abbrev Chain.sleeveOf (C : Chain) (v : state.Vault) : Bytes32 := C.sleeve (C.vaultOf v) 0#u8 (sleeve0 v).bump
+/-- Sleeve `i`'s authority, from the vault's address, `i` and sleeve `i`'s
+    stored bump. -/
+abbrev Chain.sleeveIdx (C : Chain) (v : state.Vault) (i : U8) : Bytes32 :=
+  C.sleeve (C.vaultOf v) i (sleeveAt v i.val).bump
+
+/-- The treasury's (sleeve 0's) authority. -/
+abbrev Chain.sleeveOf (C : Chain) (v : state.Vault) : Bytes32 := C.sleeveIdx v 0#u8
 
 /-! ## The wrapper's account helpers -/
 
@@ -95,24 +99,24 @@ structure SleeveAuth (C : Chain) (vk : Bytes32) (v : state.Vault) (index b : U8)
   bump : state.Vault.sleeve_bump v index = ok (.Ok b)
   key : account.check_sleeve_key a.key (C.sleeve vk index b) = ok (.Ok ())
 
-/-- On an account with one sleeve, at the derived vault address, the sleeve
-    authority is sleeve 0's. -/
+/-- On an account with at most four sleeves, at the derived vault address,
+    the sleeve authority is sleeve `index`'s, and the vault has that
+    sleeve. -/
 theorem SleeveAuth.right {C : Chain} {vk : Bytes32} {v : state.Vault} {index b : U8} {a : Acct}
-    (h : SleeveAuth C vk v index b a) (hone : OneSleeve v) (hvk : vk = C.vaultOf v) :
-    index = 0#u8 ∧ a.key = C.sleeveOf v := by
-  have hs := sleeve_bump_spec v index hone
+    (h : SleeveAuth C vk v index b a) (hb : SleeveBound v) (hvk : vk = C.vaultOf v) :
+    index.val < v.sleeve_count.val ∧ a.key = C.sleeveIdx v index := by
+  have hs := sleeve_bump_spec v index hb
   rw [h.bump, WP.spec_ok] at hs
   have hk := h.key
   rw [check_sleeve_key_eq] at hk
   simp only [ok.injEq, check_ok_iff] at hk
   split at hs
-  · obtain ⟨h0, hb⟩ := hs
-    have hi : index = 0#u8 := by
-      apply UScalar.eq_of_val_eq; simpa using h0
-    simp only [core.result.Result.Ok.injEq] at hb
-    subst hi hvk
-    refine ⟨rfl, ?_⟩
-    rw [hk, hb]; rfl
+  · rename_i hlt
+    obtain ⟨-, hb'⟩ := hs
+    simp only [core.result.Result.Ok.injEq] at hb'
+    subst hvk
+    refine ⟨hlt, ?_⟩
+    rw [hk, hb']
   · simp at hs
 
 /-- `read_mint`: the account is the mint `expected`, of a token program,
@@ -242,28 +246,61 @@ theorem owned_by_right {o p : Bytes32} (h : account.check_owned_by o p = ok (.Ok
 /-! ## The deployment's addresses -/
 
 /-- The model's deployment addresses are the ones derived from the seeds
-    stored in the account (setup hash, vault bump, sleeve 0's bump): the
-    vault, the deposit address, sleeve 0's authority, its wrapped-SOL
-    account, and its token account for each mint under that mint's token
-    program (the model's `treasury`). -/
+    stored in the account (setup hash, vault bump, the sleeves' bumps): the
+    vault, the deposit address, and for each sleeve of the vault its
+    authority, its wrapped-SOL account, and its token account for each mint
+    under that mint's token program (the model's `holding`). -/
 structure Derived (C : Chain) (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (v : state.Vault) :
     Prop where
   vault : addr (C.vaultOf v) = d.vault
   intake : addr (C.intake v.config_hash) = d.intake
-  sleeve : addr (C.sleeveOf v) = d.sleeve
-  wrapped : addr (C.ata (C.sleeveOf v) sweep.WSOL_MINT sweep.TOKEN_PROGRAM) = d.wrapped
-  treasury : ∀ m, addr (C.ata (C.sleeveOf v) m (C.mintOwner m)) = Vault.treasury d (addr m)
+  sleeve : ∀ i : U8, i.val < v.sleeve_count.val → addr (C.sleeveIdx v i) = d.sleeveAt i.val
+  wrapped : ∀ i : U8, i.val < v.sleeve_count.val →
+    addr (C.ata (C.sleeveIdx v i) sweep.WSOL_MINT sweep.TOKEN_PROGRAM) = d.wrappedAt i.val
+  holding : ∀ i : U8, i.val < v.sleeve_count.val →
+    ∀ m, addr (C.ata (C.sleeveIdx v i) m (C.mintOwner m)) = Vault.holding d i.val (addr m)
 
-/-- The seeds `Derived` reads. -/
-abbrev seedsOf (v : state.Vault) : Bytes32 × U8 × U8 := (v.config_hash, v.bump, (sleeve0 v).bump)
+/-- The seeds `Derived` reads: the setup hash, the vault's bump, the sleeve
+    count and the four sleeve slots' bumps. -/
+abbrev seedsOf (v : state.Vault) : Bytes32 × U8 × U8 × U8 × U8 × U8 × U8 :=
+  (v.config_hash, v.bump, v.sleeve_count, (sleeveAt v 0).bump, (sleeveAt v 1).bump,
+    (sleeveAt v 2).bump, (sleeveAt v 3).bump)
+
+theorem sleeveAt_min (v : state.Vault) (i : Nat) : sleeveAt v i = sleeveAt v (min i 3) := by
+  simp only [sleeveAt]; congr 1; omega
 
 theorem derived_of_seeds {C : Chain} {addr : Bytes32 → Spec.Address} {d : Vault.Deployment}
     {v v' : state.Vault} (h : seedsOf v' = seedsOf v) (hd : Derived C addr d v) : Derived C addr d v' := by
   simp only [seedsOf, Prod.mk.injEq] at h
-  obtain ⟨h1, h2, h3⟩ := h
+  obtain ⟨h1, h2, h3, b0, b1, b2, b3⟩ := h
   have hv : C.vaultOf v' = C.vaultOf v := by simp only [Chain.vaultOf, h1, h2]
-  have hs : C.sleeveOf v' = C.sleeveOf v := by simp only [Chain.sleeveOf, hv, h3]
-  exact ⟨hv ▸ hd.vault, h1 ▸ hd.intake, hs ▸ hd.sleeve, hs ▸ hd.wrapped, hs ▸ hd.treasury⟩
+  have hbump : ∀ i, (sleeveAt v' i).bump = (sleeveAt v i).bump := by
+    intro i
+    rw [sleeveAt_min v' i, sleeveAt_min v i]
+    have : min i 3 = 0 ∨ min i 3 = 1 ∨ min i 3 = 2 ∨ min i 3 = 3 := by omega
+    rcases this with e | e | e | e <;> rw [e] <;> assumption
+  have hs : ∀ i : U8, C.sleeveIdx v' i = C.sleeveIdx v i := fun i => by
+    simp only [Chain.sleeveIdx, hv, hbump]
+  have hc : v'.sleeve_count.val = v.sleeve_count.val := by rw [h3]
+  refine ⟨hv ▸ hd.vault, h1 ▸ hd.intake, fun i hi => ?_, fun i hi => ?_, fun i hi => ?_⟩
+  · rw [hs]; exact hd.sleeve i (hc ▸ hi)
+  · rw [hs]; exact hd.wrapped i (hc ▸ hi)
+  · rw [hs]; exact hd.holding i (hc ▸ hi)
+
+/-- Seeds are kept when the hash, the vault's bump, the count and every
+    sleeve slot's bump are. -/
+theorem seeds_of_bumps {v v' : state.Vault} (h1 : v'.config_hash = v.config_hash) (h2 : v'.bump = v.bump)
+    (h3 : v'.sleeve_count = v.sleeve_count) (hb : ∀ j, j < 4 → (sleeveAt v' j).bump = (sleeveAt v j).bump) :
+    seedsOf v' = seedsOf v := by
+  simp only [seedsOf, h1, h2, h3, hb 0 (by omega), hb 1 (by omega), hb 2 (by omega), hb 3 (by omega)]
+
+theorem seeds_setSleeve {v : state.Vault} {i : Nat} (hi : i < 4) {sl : state.Sleeve}
+    (hb : sl.bump = (sleeveAt v i).bump) : seedsOf (setSleeve v i sl) = seedsOf v :=
+  seeds_of_bumps rfl rfl rfl fun j hj => by
+    rw [sleeveAt_set v hi hj]
+    split
+    · rename_i e; subst e; exact hb
+    · rfl
 
 /-- No step of the program changes the seeds. -/
 theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf v' = seedsOf v := by
@@ -304,21 +341,17 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     · simp at hc
     · simp at hc
     · obtain ⟨-, rfl⟩ := hc; rfl
-  | withdraw ds dest acct mint amount p ps' h => rfl
-  | sweep a sleeve mint program close plan ps' h => rfl
-  | addToken mint sl' h =>
-    have hc := add_token_spec (sleeve0 v) mint
+  | sweep i hix a sleeve mint program close plan ps' h =>
+    have := hi.bound; unfold SleeveBound at this
+    exact seeds_setSleeve (by omega) rfl
+  | addToken i hix mint sl' h =>
+    have := hi.bound; unfold SleeveBound at this
+    have hc := add_token_spec (sleeveAt v i) mint
     rw [h, WP.spec_ok] at hc
-    simp only [WP.uncurry'_pair] at hc
-    split_ifs at hc with c1 c2 c3
-    · simp at hc
-    · simp at hc
-    · simp at hc
-    · obtain ⟨-, -, -, hsl⟩ := hc
-      show (v.config_hash, v.bump, sl'.bump) = _
-      rw [hsl]
+    have hfr := add_token_frame (sleeveAt v i) mint (.Ok ()) sl' hc
+    exact seeds_setSleeve (by omega) (by rw [hfr])
   | record _ now t h =>
-    have hc := record_spec v now t (record_sleeve0 h)
+    have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
     obtain ⟨rs, -, hne, hok⟩ := hc
@@ -336,25 +369,27 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     · obtain ⟨hr', -⟩ := hne hr
       exact absurd hr'.symm hr
   | charge _ now h =>
-    have hc := charge_spec v now hi.one
+    have hc := charge_spec v now hi.bound
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
-    obtain ⟨-, ⟨sl, rw, hv', -, -⟩, hok⟩ := hc
-    have hok' := hok trivial
-    have hb : (sleeve0 v').bump = (sleeve0 v).bump := by
+    obtain ⟨-, ⟨sl, rw, hv', -⟩, hok⟩ := hc
+    obtain ⟨hoth, hok'⟩ := hok trivial
+    have hI : (sleeveAt v' v.proposal.sleeve.val).bump = (sleeveAt v v.proposal.sleeve.val).bump := by
       split at hok'
       · obtain ⟨_, _, _, _, _, h0, _⟩ := hok'; rw [h0]
       · obtain ⟨_, _, _, _, h0, _⟩ := hok'; rw [h0]
     subst hv'
-    show (v.config_hash, v.bump, _) = _
-    rw [hb]
+    refine seeds_of_bumps rfl rfl rfl fun j hj => ?_
+    by_cases e : j = v.proposal.sleeve.val
+    · subst e; exact hI
+    · rw [hoth j hj e]
   | openSwap _ ia oa ib ob h =>
     have hc := open_spec v ia oa ib ob
     rw [h, WP.spec_ok] at hc
     obtain ⟨sw, rfl, -⟩ := hc
     rfl
   | finish _ ia oa h =>
-    have hc := finish_spec v ia oa hi.one
+    have hc := finish_spec v ia oa hi.bound
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
     cases he : FinishError v ia oa with
@@ -362,17 +397,50 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     | none =>
       rw [he] at hc
       obtain ⟨ps', -, hcl⟩ := hc
-      obtain ⟨sl, hsl, rfl⟩ := hcl (by simp)
-      show (v.config_hash, v.bump, (sl.val[0]'(by simp)).bump) = _
-      rw [hsl]
+      obtain ⟨sl, hI, hoth, -, rfl⟩ := hcl (by simp)
+      refine seeds_of_bumps rfl rfl rfl fun j hj => ?_
+      by_cases e : j = v.proposal.sleeve.val
+      · subst e; show (sleeveAt { v with sleeves := sl } _).bump = _; rw [hI]
+      · exact congrArg state.Sleeve.bump (hoth j hj e)
+  | move _ h =>
+    have hc := execute_spec v hi.bound
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    by_cases hok : MoveSleevesOK v
+    · rw [itePos hok] at hc
+      obtain ⟨-, ps', sl, -, hI, hoth, -, rfl⟩ := hc
+      refine seeds_of_bumps rfl rfl rfl fun j hj => ?_
+      by_cases e : j = v.proposal.sleeve.val
+      · subst e; show (sleeveAt { v with sleeves := sl } _).bump = _; rw [hI]
+      · exact congrArg state.Sleeve.bump (hoth j hj e)
+    · rw [iteNeg hok] at hc; simp at hc
+  | recordSales _ now ab terms count h =>
+    have hc := sales_record_spec v now ab terms count hi.bound
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    obtain ⟨-, -, -, -, hR⟩ := hc.2 trivial
+    rw [hR.frame]; rfl
+  | approveSales _ now _ h =>
+    have hc := sales_approve_spec v now
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨-, hv⟩ := hc
+    rw [hv]; rfl
+  | loadSale _ executor now index hc1 h =>
+    have c1 := check_load_spec v executor now index
+    rw [hc1] at c1
+    obtain ⟨-, -, -, -, -, -, -, -, hi8, -⟩ := (WP.spec_ok _).mp c1 rfl
+    have hc := load_spec v index hi8
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    rw [(hc.2 trivial).frame]; rfl
 
 /-! ## Per instruction
 
 Each structure lists one instruction's account checks in the wrapper's
 order (the core rules it calls between them are in `Exec` or in the
 instruction's refinement theorem, and are named in the docstring). Each
-theorem says what the checks mean on an account with one sleeve
-(`OneSleeve`, which `Inv` gives). -/
+theorem says what the checks mean on an account with at most four sleeves
+(`SleeveBound`, which `Inv` gives). -/
 
 /-- `begin_swap` (4): the executor signs; the input and executor accounts
     are writable; `load_vault`; (`check_begin`); `sleeve_authority` for the
@@ -405,8 +473,8 @@ structure BeginSwapAccounts (C : Chain) (v : state.Vault)
   sysvar : account.require_key ixs.key C.instructions = ok (.Ok ())
 
 /-- `begin_swap`'s accounts: the executor signed; the vault is the program's
-    account at the address its seeds derive; the sleeve is sleeve 0's
-    authority; the mint accounts are the proposal's mints, of token
+    account at the address its seeds derive; the vault has the proposal's
+    sleeve and the sleeve account is its authority; the mint accounts are the proposal's mints, of token
     programs, with the proposal's decimals; the token program is the input
     mint's; the input and output accounts are the sleeve's associated token
     accounts for the proposal's mints under their mints' programs, held by
@@ -417,24 +485,26 @@ theorem begin_swap_accounts {C : Chain} {v : state.Vault}
     {executor vault sleeve sin sout ein imint omint tprog ixs : Acct}
     {b di dout : U8} {tin tout te : account.TokenAccount}
     (h : BeginSwapAccounts C v executor vault sleeve sin sout ein imint omint tprog ixs b di dout tin tout te)
-    (hone : OneSleeve v) :
+    (hb : SleeveBound v) :
     executor.signer = true ∧ sin.writable = true ∧ ein.writable = true ∧
       vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
-      sleeve.key = C.sleeveOf v ∧
+      v.proposal.sleeve.val < v.sleeve_count.val ∧ sleeve.key = C.sleeveIdx v v.proposal.sleeve ∧
       imint.key = v.proposal.input_mint ∧ omint.key = v.proposal.output_mint ∧
       TokenProgram imint.owner ∧ TokenProgram omint.owner ∧
       di = v.proposal.input_decimals ∧ dout = v.proposal.output_decimals ∧
       tprog.key = imint.owner ∧
-      sin.key = C.ata (C.sleeveOf v) v.proposal.input_mint imint.owner ∧ sin.owner = imint.owner ∧
-      SleeveFields tin (C.sleeveOf v) v.proposal.input_mint ∧ TokenLayout sin.data.val tin ∧
-      sout.key = C.ata (C.sleeveOf v) v.proposal.output_mint omint.owner ∧ sout.owner = omint.owner ∧
-      SleeveFields tout (C.sleeveOf v) v.proposal.output_mint ∧ TokenLayout sout.data.val tout ∧
+      sin.key = C.ata (C.sleeveIdx v v.proposal.sleeve) v.proposal.input_mint imint.owner ∧
+      sin.owner = imint.owner ∧
+      SleeveFields tin (C.sleeveIdx v v.proposal.sleeve) v.proposal.input_mint ∧ TokenLayout sin.data.val tin ∧
+      sout.key = C.ata (C.sleeveIdx v v.proposal.sleeve) v.proposal.output_mint omint.owner ∧
+      sout.owner = omint.owner ∧
+      SleeveFields tout (C.sleeveIdx v v.proposal.sleeve) v.proposal.output_mint ∧ TokenLayout sout.data.val tout ∧
       (tin.is_native = true → sin.lamports.val = tin.amount.val + tin.native_reserve.val) ∧
       (tout.is_native = true → sout.lamports.val = tout.amount.val + tout.native_reserve.val) ∧
       ein.owner = imint.owner ∧ te.owner = v.executor ∧ te.mint = v.proposal.input_mint ∧
       TokenLayout ein.data.val te ∧ ixs.key = C.instructions := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
-  obtain ⟨-, hsl⟩ := h.auth.right hone hk
+  obtain ⟨hlt, hsl⟩ := h.auth.right hb hk
   obtain ⟨hik, hip, -⟩ := h.inMint.right
   obtain ⟨hok, hop, -⟩ := h.outMint.right
   have hd := h.decimals
@@ -447,25 +517,25 @@ theorem begin_swap_accounts {C : Chain} {v : state.Vault}
   simp only [ok.injEq, check_ok_iff] at hh
   obtain ⟨-, -, hel⟩ := h.execRead.right
   rw [hsl] at hia hoa hif hof
-  exact ⟨signer_right h.signer, writable_right h.inWritable, writable_right h.execWritable, hw, ho, hk, hsl,
+  exact ⟨signer_right h.signer, writable_right h.inWritable, writable_right h.execWritable, hw, ho, hk, hlt, hsl,
     hik, hok, hip, hop, hd.1, hd.2, key_right h.program, hia, hio, hif, hil, hoa, hoo, hof, hol,
     check_synced_ok _ _ h.inSynced, check_synced_ok _ _ h.outSynced, owned_by_right h.execOwner,
     hh.1, hh.2, hel, key_right h.sysvar⟩
 
 /-- With `Derived`, and each mint account owned by the program `Chain`
     names for its address, `begin_swap`'s input and output accounts are the
-    model's treasury accounts for the proposal's mints. -/
-theorem begin_swap_treasury {C : Chain} {addr : Bytes32 → Spec.Address} {d : Vault.Deployment}
+    model's accounts of the proposal's sleeve for the proposal's mints. -/
+theorem begin_swap_holding {C : Chain} {addr : Bytes32 → Spec.Address} {d : Vault.Deployment}
     {v : state.Vault} {executor vault sleeve sin sout ein imint omint tprog ixs : Acct}
     {b di dout : U8} {tin tout te : account.TokenAccount}
     (h : BeginSwapAccounts C v executor vault sleeve sin sout ein imint omint tprog ixs b di dout tin tout te)
-    (hone : OneSleeve v) (hd : Derived C addr d v)
+    (hb : SleeveBound v) (hd : Derived C addr d v)
     (hmi : imint.owner = C.mintOwner imint.key) (hmo : omint.owner = C.mintOwner omint.key) :
-    addr sin.key = Vault.treasury d (addr v.proposal.input_mint) ∧
-      addr sout.key = Vault.treasury d (addr v.proposal.output_mint) := by
-  obtain ⟨-, -, -, -, -, -, -, hik, hok, -, -, -, -, -, hia, -, -, -, hoa, -⟩ := begin_swap_accounts h hone
+    addr sin.key = Vault.holding d v.proposal.sleeve.val (addr v.proposal.input_mint) ∧
+      addr sout.key = Vault.holding d v.proposal.sleeve.val (addr v.proposal.output_mint) := by
+  obtain ⟨-, -, -, -, -, -, hlt, -, hik, hok, -, -, -, -, -, hia, -, -, -, hoa, -⟩ := begin_swap_accounts h hb
   rw [hia, hoa, hmi, hmo, hik, hok]
-  exact ⟨hd.treasury _, hd.treasury _⟩
+  exact ⟨hd.holding _ hlt _, hd.holding _ hlt _⟩
 
 
 /-- `finish_swap` (5): `load_vault`; (`check_finish`); the proposal
@@ -483,26 +553,29 @@ structure FinishSwapAccounts (C : Chain) (v : state.Vault) (vault sin sout : Acc
 
 theorem finish_swap_accounts {C : Chain} {v : state.Vault} {vault sin sout : Acct} {b : U8}
     {tin tout : account.TokenAccount} (h : FinishSwapAccounts C v vault sin sout b tin tout)
-    (hone : OneSleeve v) :
+    (hb : SleeveBound v) :
     vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
-      TokenProgram sin.owner ∧ sin.key = C.ata (C.sleeveOf v) v.proposal.input_mint sin.owner ∧
-      SleeveFields tin (C.sleeveOf v) v.proposal.input_mint ∧ TokenLayout sin.data.val tin ∧
-      TokenProgram sout.owner ∧ sout.key = C.ata (C.sleeveOf v) v.proposal.output_mint sout.owner ∧
-      SleeveFields tout (C.sleeveOf v) v.proposal.output_mint ∧ TokenLayout sout.data.val tout ∧
+      v.proposal.sleeve.val < v.sleeve_count.val ∧
+      TokenProgram sin.owner ∧ sin.key = C.ata (C.sleeveIdx v v.proposal.sleeve) v.proposal.input_mint sin.owner ∧
+      SleeveFields tin (C.sleeveIdx v v.proposal.sleeve) v.proposal.input_mint ∧ TokenLayout sin.data.val tin ∧
+      TokenProgram sout.owner ∧
+      sout.key = C.ata (C.sleeveIdx v v.proposal.sleeve) v.proposal.output_mint sout.owner ∧
+      SleeveFields tout (C.sleeveIdx v v.proposal.sleeve) v.proposal.output_mint ∧
+      TokenLayout sout.data.val tout ∧
       (tin.is_native = true → sin.lamports.val = tin.amount.val + tin.native_reserve.val) ∧
       (tout.is_native = true → sout.lamports.val = tout.amount.val + tout.native_reserve.val) := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
-  have hs := sleeve_bump_spec v v.proposal.sleeve hone
+  have hs := sleeve_bump_spec v v.proposal.sleeve hb
   rw [h.bump, WP.spec_ok] at hs
   split at hs
-  · obtain ⟨h0, hb⟩ := hs
-    have hi : v.proposal.sleeve = 0#u8 := UScalar.eq_of_val_eq (by simpa using h0)
-    simp only [core.result.Result.Ok.injEq] at hb
-    have hsl : C.sleeve vault.key v.proposal.sleeve b = C.sleeveOf v := by rw [hk, hi, hb]; rfl
+  · rename_i hlt
+    obtain ⟨-, hb'⟩ := hs
+    simp only [core.result.Result.Ok.injEq] at hb'
+    have hsl : C.sleeve vault.key v.proposal.sleeve b = C.sleeveIdx v v.proposal.sleeve := by rw [hk, hb']
     obtain ⟨-, hia, hip, hil, hif⟩ := h.inAcct.right
     obtain ⟨-, hoa, hop, hol, hof⟩ := h.outAcct.right
     rw [hsl] at hia hoa hif hof
-    exact ⟨hw, ho, hk, hip, hia, hif, hil, hop, hoa, hof, hol,
+    exact ⟨hw, ho, hk, hlt, hip, hia, hif, hil, hop, hoa, hof, hol,
       check_synced_ok _ _ h.inSynced, check_synced_ok _ _ h.outSynced⟩
   · simp at hs
 
@@ -526,10 +599,10 @@ structure WithdrawAccounts (C : Chain) (v : state.Vault) (vault treasury src dst
 
 theorem withdraw_accounts {C : Chain} {v : state.Vault} {vault treasury src dst mint tprog ixs : Acct}
     {dest : Bytes32} {b dec : U8} {ts td : account.TokenAccount}
-    (h : WithdrawAccounts C v vault treasury src dst mint tprog ixs dest b dec ts td) (hone : OneSleeve v) :
+    (h : WithdrawAccounts C v vault treasury src dst mint tprog ixs dest b dec ts td) (hb : SleeveBound v) :
     src.writable = true ∧ dst.writable = true ∧
       vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
-      treasury.key = C.sleeveOf v ∧ TokenProgram mint.owner ∧
+      0 < v.sleeve_count.val ∧ treasury.key = C.sleeveOf v ∧ TokenProgram mint.owner ∧
       MintBase (decide (mint.owner = account.TOKEN_2022_PROGRAM)) mint.data.val = .Ok dec ∧
       tprog.key = mint.owner ∧
       src.key = C.ata (C.sleeveOf v) mint.key mint.owner ∧ src.owner = mint.owner ∧
@@ -537,12 +610,12 @@ theorem withdraw_accounts {C : Chain} {v : state.Vault} {vault treasury src dst 
       dst.key = C.ata dest mint.key mint.owner ∧ dst.owner = mint.owner ∧ TokenLayout dst.data.val td ∧
       ixs.key = C.instructions := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
-  obtain ⟨-, hsl⟩ := h.auth.right hone hk
+  obtain ⟨hlt, hsl⟩ := h.auth.right hb hk
   obtain ⟨hmp, hmb⟩ := h.readMint.right
   obtain ⟨hso, hsa, -, hsl', hsf⟩ := h.source.right
   obtain ⟨hdo, hda, -, hdl⟩ := h.destination.right
   rw [hsl] at hsa hsf
-  exact ⟨writable_right h.srcWritable, writable_right h.dstWritable, hw, ho, hk, hsl, hmp, hmb,
+  exact ⟨writable_right h.srcWritable, writable_right h.dstWritable, hw, ho, hk, hlt, hsl, hmp, hmb,
     key_right h.program, hsa, hso, hsf, hsl', hda, hdo, hdl, key_right h.sysvar⟩
 
 /-- With `Derived`, and the mint account owned by the program `Chain` names
@@ -551,11 +624,11 @@ theorem withdraw_accounts {C : Chain} {v : state.Vault} {vault treasury src dst 
 theorem withdraw_treasury {C : Chain} {addr : Bytes32 → Spec.Address} {d : Vault.Deployment}
     {v : state.Vault} {vault treasury src dst mint tprog ixs : Acct}
     {dest : Bytes32} {b dec : U8} {ts td : account.TokenAccount}
-    (h : WithdrawAccounts C v vault treasury src dst mint tprog ixs dest b dec ts td) (hone : OneSleeve v)
+    (h : WithdrawAccounts C v vault treasury src dst mint tprog ixs dest b dec ts td) (hb : SleeveBound v)
     (hd : Derived C addr d v) (hm : mint.owner = C.mintOwner mint.key) :
     addr src.key = Vault.treasury d (addr mint.key) := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, hsa, -⟩ := withdraw_accounts h hone
-  rw [hsa, hm]; exact hd.treasury _
+  obtain ⟨-, -, -, -, -, hlt, -, -, -, -, hsa, -⟩ := withdraw_accounts h hb
+  rw [hsa, hm]; exact hd.holding 0#u8 hlt _
 
 /-- `exit` (8), `approve` (3) and `lock_down` (13): `load_vault`; (the
     instruction's check); in `passkey::verify`, the instructions sysvar. -/
@@ -638,15 +711,15 @@ structure SweepAccounts (C : Chain) (v : state.Vault) (vault sleeve acct mint wa
 
 theorem sweep_accounts {C : Chain} {v : state.Vault} {vault sleeve acct mint wallet tprog : Acct}
     {index b dec : U8} {t : account.TokenAccount} {a : sweep.HeldAccount}
-    (h : SweepAccounts C v vault sleeve acct mint wallet tprog index b dec t a) (hone : OneSleeve v) :
+    (h : SweepAccounts C v vault sleeve acct mint wallet tprog index b dec t a) (hb : SleeveBound v) :
     acct.writable = true ∧ wallet.writable = true ∧
       vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
-      index = 0#u8 ∧ sleeve.key = C.sleeveOf v ∧ TokenProgram mint.owner ∧
+      index.val < v.sleeve_count.val ∧ sleeve.key = C.sleeveIdx v index ∧ TokenProgram mint.owner ∧
       MintBase (decide (mint.owner = account.TOKEN_2022_PROGRAM)) mint.data.val = .Ok dec ∧
       tprog.key = mint.owner ∧ acct.owner = mint.owner ∧ TokenLayout acct.data.val t ∧
       a = { owner := t.owner, mint := t.mint, amount := t.amount } := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
-  obtain ⟨hi, hsl⟩ := h.auth.right hone hk
+  obtain ⟨hi, hsl⟩ := h.auth.right hb hk
   obtain ⟨hmp, hmb⟩ := h.readMint.right
   obtain ⟨-, -, hl⟩ := h.read.right
   have ha := h.held
@@ -684,12 +757,12 @@ structure SweepSolAccounts (C : Chain) (v : state.Vault) (vault sleeve wallet sy
   auth : SleeveAuth C vault.key v index b sleeve
 
 theorem sweep_sol_accounts {C : Chain} {v : state.Vault} {vault sleeve wallet system : Acct} {index b : U8}
-    (h : SweepSolAccounts C v vault sleeve wallet system index b) (hone : OneSleeve v) :
+    (h : SweepSolAccounts C v vault sleeve wallet system index b) (hb : SleeveBound v) :
     sleeve.writable = true ∧ wallet.writable = true ∧ system.key = account.SYSTEM_PROGRAM ∧
       vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
-      index = 0#u8 ∧ sleeve.key = C.sleeveOf v := by
+      index.val < v.sleeve_count.val ∧ sleeve.key = C.sleeveIdx v index := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
-  obtain ⟨hi, hsl⟩ := h.auth.right hone hk
+  obtain ⟨hi, hsl⟩ := h.auth.right hb hk
   exact ⟨writable_right h.sleeveWritable, writable_right h.walletWritable, key_right h.systemKey,
     hw, ho, hk, hi, hsl⟩
 
@@ -761,15 +834,17 @@ structure WrapAccounts (C : Chain) (v : state.Vault) (vault sleeve wsol system t
 
 theorem wrap_accounts {C : Chain} {v : state.Vault} {vault sleeve wsol system tprog : Acct} {index b : U8}
     {t : account.TokenAccount} (h : WrapAccounts C v vault sleeve wsol system tprog index b t)
-    (hone : OneSleeve v) :
+    (hb : SleeveBound v) :
     sleeve.writable = true ∧ wsol.writable = true ∧ system.key = account.SYSTEM_PROGRAM ∧
       tprog.key = sweep.TOKEN_PROGRAM ∧
       vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
-      index = 0#u8 ∧ sleeve.key = C.sleeveOf v ∧
-      wsol.key = C.ata (C.sleeveOf v) sweep.WSOL_MINT sweep.TOKEN_PROGRAM ∧ wsol.owner = sweep.TOKEN_PROGRAM ∧
-      SleeveFields t (C.sleeveOf v) sweep.WSOL_MINT ∧ TokenLayout wsol.data.val t ∧ t.is_native = true := by
+      index.val < v.sleeve_count.val ∧ sleeve.key = C.sleeveIdx v index ∧
+      wsol.key = C.ata (C.sleeveIdx v index) sweep.WSOL_MINT sweep.TOKEN_PROGRAM ∧
+      wsol.owner = sweep.TOKEN_PROGRAM ∧
+      SleeveFields t (C.sleeveIdx v index) sweep.WSOL_MINT ∧ TokenLayout wsol.data.val t ∧
+      t.is_native = true := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
-  obtain ⟨hi, hsl⟩ := h.auth.right hone hk
+  obtain ⟨hi, hsl⟩ := h.auth.right hb hk
   obtain ⟨hwo, hwa, -, hwl, hwf⟩ := h.wsolAcct.right
   have hn := h.native
   rw [require_native_eq] at hn
@@ -797,22 +872,22 @@ structure SweepInAccounts (C : Chain) (v : state.Vault) (vault intake sleeve wso
 
 theorem sweep_in_accounts {C : Chain} {v : state.Vault} {vault intake sleeve wsol system tprog : Acct} {b : U8}
     {t : account.TokenAccount} (h : SweepInAccounts C v vault intake sleeve wsol system tprog b t)
-    (hone : OneSleeve v) :
+    (hb : SleeveBound v) :
     intake.writable = true ∧ wsol.writable = true ∧ system.key = account.SYSTEM_PROGRAM ∧
       tprog.key = sweep.TOKEN_PROGRAM ∧
       vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
-      sleeve.key = C.sleeveOf v ∧ intake.key = C.intake v.config_hash ∧
+      0 < v.sleeve_count.val ∧ sleeve.key = C.sleeveOf v ∧ intake.key = C.intake v.config_hash ∧
       wsol.key = C.ata (C.sleeveOf v) sweep.WSOL_MINT sweep.TOKEN_PROGRAM ∧ wsol.owner = sweep.TOKEN_PROGRAM ∧
       SleeveFields t (C.sleeveOf v) sweep.WSOL_MINT ∧ TokenLayout wsol.data.val t ∧ t.is_native = true := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
-  obtain ⟨-, hsl⟩ := h.auth.right hone hk
+  obtain ⟨hlt, hsl⟩ := h.auth.right hb hk
   obtain ⟨hwo, hwa, -, hwl, hwf⟩ := h.wsolAcct.right
   have hn := h.native
   rw [require_native_eq] at hn
   simp only [ok.injEq, check_ok_iff] at hn
   rw [hsl] at hwa hwf
   exact ⟨writable_right h.intakeWritable, writable_right h.wsolWritable, key_right h.systemKey,
-    key_right h.tokenKey, hw, ho, hk, hsl, setup_key_right h.intakeKey, hwa, hwo, hwf, hwl, hn⟩
+    key_right h.tokenKey, hw, ho, hk, hlt, hsl, setup_key_right h.intakeKey, hwa, hwo, hwf, hwl, hn⟩
 
 
 /-- `wallet_open` (29): the wallet signs; the wallet, the vault, the
@@ -856,25 +931,25 @@ theorem open_accounts {C : Chain} {hash : Bytes32} {v1 : state.Vault}
     {wallet vault sleeve wsol mint agent system token ata ixs : Acct} {starters : List Acct} {b : U8}
     {t : account.TokenAccount}
     (h : OpenAccounts C hash v1 wallet vault sleeve wsol mint agent system token ata ixs starters b t)
-    (hone : OneSleeve v1) :
+    (hb : SleeveBound v1) :
     wallet.signer = true ∧ wallet.writable = true ∧ vault.writable = true ∧ wsol.writable = true ∧
       agent.writable = true ∧ mint.key = sweep.WSOL_MINT ∧ system.key = account.SYSTEM_PROGRAM ∧
       token.key = sweep.TOKEN_PROGRAM ∧ ata.key = C.ataProgram ∧ ixs.key = C.instructions ∧
       (∀ m ∈ starters, ∃ dec, TokenProgram m.owner ∧
         MintData (decide (m.owner = account.TOKEN_2022_PROGRAM)) m.data.val = .Ok dec) ∧
       vault.key = (C.findVault hash).1 ∧ vault.owner = account.SYSTEM_PROGRAM ∧ vault.data.length = 0 ∧
-      sleeve.key = C.sleeve vault.key 0#u8 (sleeve0 v1).bump ∧
+      sleeve.key = C.sleeve vault.key 0#u8 (sleeveAt v1 0).bump ∧
       wsol.key = C.ata sleeve.key sweep.WSOL_MINT sweep.TOKEN_PROGRAM ∧ wsol.owner = sweep.TOKEN_PROGRAM ∧
       SleeveFields t sleeve.key sweep.WSOL_MINT ∧ TokenLayout wsol.data.val t ∧ t.is_native = true := by
   have hnc := h.notCreated
   rw [check_not_created_eq] at hnc
   simp only [ok.injEq, check_ok_iff, Slice.len_val] at hnc
-  have hs := sleeve_bump_spec v1 0#u8 hone
+  have hs := sleeve_bump_spec v1 0#u8 hb
   rw [h.auth.bump, WP.spec_ok] at hs
   have hsk := h.auth.key
   rw [check_sleeve_key_eq] at hsk
   simp only [ok.injEq, check_ok_iff] at hsk
-  have hsl : sleeve.key = C.sleeve vault.key 0#u8 (sleeve0 v1).bump := by
+  have hsl : sleeve.key = C.sleeve vault.key 0#u8 (sleeveAt v1 0).bump := by
     split at hs
     · obtain ⟨-, hb⟩ := hs
       simp only [core.result.Result.Ok.injEq] at hb
@@ -892,5 +967,72 @@ theorem open_accounts {C : Chain} {hash : Bytes32} {v1 : state.Vault}
   obtain ⟨dec, hr⟩ := h.starterMints m hm
   obtain ⟨-, hp, hd⟩ := hr.right
   exact ⟨dec, hp, hd⟩
+
+/-- `execute_move` (30): the two token accounts are writable; `load_vault`;
+    (`check_execute`); `sleeve_authority` for the proposal's source sleeve
+    and for its destination sleeve; `read_mint` for the proposal's input
+    mint (the token program is the mint account's owner); the token program
+    account is that program; `read_sleeve_account` for the source account
+    (the source sleeve's, for the input mint) and for the destination
+    account (the destination sleeve's); (`execute`). -/
+structure MoveAccounts (C : Chain) (v : state.Vault) (vault fromS toS fromA toA mint tprog : Acct)
+    (b1 b2 dec : U8) (tf tt : account.TokenAccount) : Prop where
+  fromWritable : account.require_writable fromA.writable = ok (.Ok ())
+  toWritable : account.require_writable toA.writable = ok (.Ok ())
+  load : LoadVault C vault v
+  fromAuth : SleeveAuth C vault.key v v.proposal.sleeve b1 fromS
+  toAuth : SleeveAuth C vault.key v v.proposal.to_sleeve b2 toS
+  readMint : ReadMint mint v.proposal.input_mint dec
+  program : account.require_key tprog.key mint.owner = ok (.Ok ())
+  fromAcct : SleeveAccount C fromA fromS.key v.proposal.input_mint mint.owner tf
+  toAcct : SleeveAccount C toA toS.key v.proposal.input_mint mint.owner tt
+
+/-- `execute_move`'s accounts: the vault is the program's account at the
+    address its seeds derive; it has both of the proposal's sleeves, and
+    the two sleeve accounts are their authorities; the mint account is the
+    proposal's input mint, of a token program, which the token program
+    account is; the source and destination accounts are the two sleeves'
+    associated token accounts for the input mint under its program, held
+    by their sleeves, initialised, with no delegate or close authority. -/
+theorem move_accounts {C : Chain} {v : state.Vault} {vault fromS toS fromA toA mint tprog : Acct}
+    {b1 b2 dec : U8} {tf tt : account.TokenAccount}
+    (h : MoveAccounts C v vault fromS toS fromA toA mint tprog b1 b2 dec tf tt) (hb : SleeveBound v) :
+    fromA.writable = true ∧ toA.writable = true ∧
+      vault.writable = true ∧ vault.owner = C.program ∧ vault.key = C.vaultOf v ∧
+      v.proposal.sleeve.val < v.sleeve_count.val ∧ fromS.key = C.sleeveIdx v v.proposal.sleeve ∧
+      v.proposal.to_sleeve.val < v.sleeve_count.val ∧ toS.key = C.sleeveIdx v v.proposal.to_sleeve ∧
+      mint.key = v.proposal.input_mint ∧ TokenProgram mint.owner ∧ tprog.key = mint.owner ∧
+      fromA.key = C.ata (C.sleeveIdx v v.proposal.sleeve) v.proposal.input_mint mint.owner ∧
+      fromA.owner = mint.owner ∧
+      SleeveFields tf (C.sleeveIdx v v.proposal.sleeve) v.proposal.input_mint ∧ TokenLayout fromA.data.val tf ∧
+      toA.key = C.ata (C.sleeveIdx v v.proposal.to_sleeve) v.proposal.input_mint mint.owner ∧
+      toA.owner = mint.owner ∧
+      SleeveFields tt (C.sleeveIdx v v.proposal.to_sleeve) v.proposal.input_mint ∧
+      TokenLayout toA.data.val tt := by
+  obtain ⟨hw, ho, -, hk⟩ := h.load.right
+  obtain ⟨hlt1, hs1⟩ := h.fromAuth.right hb hk
+  obtain ⟨hlt2, hs2⟩ := h.toAuth.right hb hk
+  obtain ⟨hmk, hmp, -⟩ := h.readMint.right
+  obtain ⟨hfo, hfa, -, hfl, hff⟩ := h.fromAcct.right
+  obtain ⟨hto, hta, -, htl, htf⟩ := h.toAcct.right
+  rw [hs1] at hfa hff
+  rw [hs2] at hta htf
+  exact ⟨writable_right h.fromWritable, writable_right h.toWritable, hw, ho, hk, hlt1, hs1, hlt2, hs2,
+    hmk, hmp, key_right h.program, hfa, hfo, hff, hfl, hta, hto, htf, htl⟩
+
+/-- With `Derived`, and the mint account owned by the program `Chain` names
+    for its address, `execute_move`'s source and destination accounts are
+    the model's accounts of the proposal's two sleeves for its input
+    mint. -/
+theorem move_holding {C : Chain} {addr : Bytes32 → Spec.Address} {d : Vault.Deployment}
+    {v : state.Vault} {vault fromS toS fromA toA mint tprog : Acct}
+    {b1 b2 dec : U8} {tf tt : account.TokenAccount}
+    (h : MoveAccounts C v vault fromS toS fromA toA mint tprog b1 b2 dec tf tt) (hb : SleeveBound v)
+    (hd : Derived C addr d v) (hm : mint.owner = C.mintOwner mint.key) :
+    addr fromA.key = Vault.holding d v.proposal.sleeve.val (addr v.proposal.input_mint) ∧
+      addr toA.key = Vault.holding d v.proposal.to_sleeve.val (addr v.proposal.input_mint) := by
+  obtain ⟨-, -, -, -, -, hlt1, -, hlt2, -, hmk, -, -, hfa, -, -, -, hta, -⟩ := move_accounts h hb
+  rw [hfa, hta, hm, hmk]
+  exact ⟨hd.holding _ hlt1 _, hd.holding _ hlt2 _⟩
 
 end Proofs

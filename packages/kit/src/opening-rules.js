@@ -35,13 +35,12 @@ export const fixedAccounts = (s) => [s.vault, s.sleeve, V.associatedTokenAddress
 /** The passkey a secp256r1 instruction names, for a page address. */
 export const passkeyOf = (data, origin) => ({ pubkey: data.subarray(16, 49), rpIdHash: V.rpIdHash(new URL(origin).hostname), origin });
 
-/** The full setup from `wallet_open`'s data and accounts: the starter mints go back in, as the program puts them. */
+/** The full setup from `wallet_open`'s data and accounts: the reserves and starter mints go back in, as the program puts them. */
 export function setupBytesFromOpening({ data, accounts }) {
   if (data.length < 11 || data[0] !== V.TAG.walletOpen) throw new Error('not a wallet opening');
   const end = 11 + (data[9] | (data[10] << 8));
-  const tail = end - SETUP_TAIL;
-  if (end > data.length || tail < 11) throw new Error('the opening holds no whole setup');
-  return V.concat(data.subarray(11, tail), ...accounts.slice(10).map(V.addressBytes), data.subarray(tail, end));
+  if (end > data.length || end - SETUP_TAIL < 11) throw new Error('the opening holds no whole setup');
+  return V.instructions.expandSetup(data.subarray(11, end), accounts.slice(10));
 }
 
 /**
@@ -82,7 +81,7 @@ export function checkPasskeyProof(pre, client, passkey, challenge) {
  * wallet. Returns what the proof signed.
  */
 export function checkOpeningInstructions({ setup: s, wallet, amount, origin, verify, open }) {
-  const mints = s.config.sleeves[0].tokens;
+  const mints = s.config.sleeves.flatMap((x) => x.tokens);
   expect('Passkey program', V.SECP256R1_PROGRAM, verify.program);
   expect('Passkey accounts', 0, verify.keys.length);
   expect('Opening program', s.programId, open.program);
@@ -94,7 +93,7 @@ export function checkOpeningInstructions({ setup: s, wallet, amount, origin, ver
   if (data.length < 11) throw new Error(`Expected the opening amount and settings length, found only ${data.length} bytes`);
   expect('Funding amount', amount, V.readU64(data, 1));
   const end = 11 + (data[9] | (data[10] << 8));
-  expect('Settings length', s.bytes.length - 32 * mints.length, end - 11);
+  expect('Settings length', V.instructions.compactSetup(s.bytes).compact.length, end - 11);
   expect('Settings hash', hash(s.bytes), hash(setupBytesFromOpening({ data, accounts: open.keys })));
   if (data.length < end + 8) throw new Error(`Expected eight proof expiry bytes, found ${data.length - end}`);
   const expiresAt = V.readI64(data, end);

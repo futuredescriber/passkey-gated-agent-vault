@@ -398,6 +398,10 @@ body:is([data-state="done"], [data-state="not-done"], [data-state="unknown"], [d
 .terms { margin: .75rem 0; }
 .terms p { margin: .35rem 0; }
 .terms .addr { word-break: normal; overflow-wrap: anywhere; }
+/* A sale list: the total first, then each sale with its token's address close under it. */
+.terms .total { font-size: 1.15rem; font-weight: 650; }
+.terms .sale { margin: .9rem 0 0; padding-top: .7rem; border-top: 1px solid var(--line); }
+.terms .token { margin: .15rem 0 0; font-size: .85rem; }
 #step2 { margin: 1.25rem 0 .25rem; }
 #step2 label { font-weight: 500; margin-top: 0; }
 #confirm { font-family: var(--mono); font-size: 1.1rem; letter-spacing: .1em; text-transform: uppercase; }

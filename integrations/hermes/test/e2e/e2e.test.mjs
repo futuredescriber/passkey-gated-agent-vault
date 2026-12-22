@@ -185,6 +185,24 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   const agentMeme = await env.ata(agent.address, meme);
   await env.mintTo(meme, agentMeme, 1_000_000n);
   const trade = { settings, open_signature: openSignature };
+  /** The owner's passkey approves the vault's pending proposal. */
+  const approve = async () => {
+    const v = env.vault(vault);
+    const expiresAt = env.now() + 300;
+    const approval = V.actionChallenge({ programId: PROGRAM, vaultAddress: vault, vault: v, kind: V.MESSAGE.approve, expiresAt,
+      payload: v.proposal.signedBytes, genesisHash: network, deployments: { [PROGRAM]: network } });
+    const signed = H.assert_(passkey, approval);
+    await env.ok([signed.precompile, I.approve({ programId: PROGRAM, vault, approval: { signer: 0, expiresAt, clientDataJSON: signed.clientDataJSON } })]);
+    await until('the approval to finalize', () => tool('agent_vault_trade_status', trade).result.proposal.state === 'approved');
+  };
+  // The opening funded the treasury, which never trades: first a move to the trading sleeve.
+  const moved = tool('agent_vault_propose_move', { ...trade, from_sleeve: 0, to_sleeve: 1, asset: 'SOL', amount: '2000000' });
+  assert.equal(moved.ok, true, moved.error);
+  assert.deepEqual([moved.result.proposal.kind, moved.result.proposal.sleeve, moved.result.proposal.toSleeve], ['move', 0, 1]);
+  await approve();
+  const carried = tool('agent_vault_execute_trade', trade);
+  assert.equal(carried.ok, true, carried.error);
+  assert.equal(env.balance(V.associatedTokenAddress(sleeveOf(vault), V.WSOL_MINT)), 2_000_000n);
   const proposed = tool('agent_vault_propose_trade', { ...trade, input_mint: V.WSOL_MINT, output_mint: meme, amount: '1000000', min_out: '1000' }, { config: { page_rpc: RPC } });
   assert.equal(proposed.ok, true, proposed.error);
   assert.equal(proposed.result.proposal.state, 'pending');
@@ -201,7 +219,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
   t.after(() => watcher.kill());
   const waitUnattended = tool('agent_vault_trade_status', { ...trade, wait_seconds: 60 }, { unattended: true });
   assert.deepEqual([waitUnattended.ok, /unattended runs/.test(waitUnattended.error)], [false, true]);
-  const { output } = I.sleeveAccounts({ programId: PROGRAM, vault, sleeveIndex: 0, inputMint: V.WSOL_MINT, outputMint: meme });
+  const { output } = I.sleeveAccounts({ programId: PROGRAM, vault, sleeveIndex: 1, inputMint: V.WSOL_MINT, outputMint: meme });
   const route = [{ programId: V.TOKEN_PROGRAM, data: Buffer.from(V.concat(V.u8(3), V.u64(1_500n))).toString('base64'),
     accounts: [{ address: agentMeme, writable: true }, { address: output, writable: true }, { address: agent.address, signer: true }] }];
   const early = tool('agent_vault_execute_trade', { ...trade, route });
@@ -211,13 +229,7 @@ test('[e2e] the plugin prepares an invitation, reads back the opened vault, trad
 
   await sleep(3_000);
   assert.equal(watcher.exitCode, null, `the watcher ended before the approval: ${watchOut} ${watchErr}`);
-  const v = env.vault(vault);
-  const approveBy = env.now() + 300;
-  const approval = V.actionChallenge({ programId: PROGRAM, vaultAddress: vault, vault: v, kind: V.MESSAGE.approve, expiresAt: approveBy,
-    payload: v.proposal.signedBytes, genesisHash: network, deployments: { [PROGRAM]: network } });
-  const signed = H.assert_(passkey, approval);
-  await env.ok([signed.precompile, I.approve({ programId: PROGRAM, vault, approval: { signer: 0, expiresAt: approveBy, clientDataJSON: signed.clientDataJSON } })]);
-  await until('the approval to finalize', () => tool('agent_vault_trade_status', trade).result.proposal.state === 'approved');
+  await approve();
   const code = await Promise.race([watchExit, sleep(30_000).then(() => 'timeout')]);
   assert.equal(code, 0, `watcher: ${watchOut} ${watchErr}`);
   assert.ok(watchOut.startsWith('APPROVED'), `${watchOut} ${watchErr}`);
@@ -341,6 +353,7 @@ function passkeyCode(p) {
   return `vault-passkey:${V.base64urlEncode(V.concat(p.pubkey, p.rpIdHash, V.utf8(p.origin)))}`;
 }
 
+/** The trading sleeve's address. */
 function sleeveOf(vault) {
-  return V.sleeveAddress(PROGRAM, vault, 0)[0];
+  return V.sleeveAddress(PROGRAM, vault, 1)[0];
 }

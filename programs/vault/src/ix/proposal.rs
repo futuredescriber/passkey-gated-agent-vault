@@ -1,6 +1,7 @@
 //! Proposals: the proposer records one, the owner's passkey approves it.
 //! A vault holds at most one proposal at a time, so a page cannot show one
-//! proposal while collecting approval for another.
+//! proposal while collecting approval for another. (A sale list, `sales.rs`,
+//! counts as one: neither is recorded while the other is live.)
 
 use crate::bytes::Reader;
 use crate::common::*;
@@ -16,8 +17,8 @@ use vault_core::proposal;
 /// `record_proposal` (proposer).
 ///
 /// Accounts: proposer (signer), vault (writable), input mint, output mint.
-/// Data: kind (u8: 1 swap; never reuse 2, a move, which was removed) | sleeve
-/// (u8) | to_sleeve (u8, equal to sleeve) | amount (u64) | min_out (u64) |
+/// Data: kind (u8: 1 swap, 3 move; never reuse 2, an earlier move) | sleeve
+/// (u8) | to_sleeve (u8, equal to sleeve for a swap) | amount (u64) | min_out (u64) |
 /// approve_by (i64).
 ///
 /// The checks on the vault and the terms are `vault_core::proposal`'s
@@ -60,7 +61,8 @@ pub fn record_proposal(program_id: &Address, accounts: &mut [AccountView], data:
 }
 
 /// `cancel_proposal` (proposer). Accounts: proposer (signer), vault (writable).
-/// The proposer and proposal checks are `vault_core::proposal::cancel`.
+/// Empties the proposal slot and the sale list, so it also stops what is left
+/// of an approved list. The checks are `vault_core::proposal::cancel`.
 pub fn cancel_proposal(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [proposer, vault_acc] = accounts else {
         return Err(VaultError::WrongAccountCount.into());

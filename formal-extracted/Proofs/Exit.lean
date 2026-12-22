@@ -21,11 +21,12 @@ open vault_core
 namespace Proofs
 
 /-- `Vault::begin_exit` sets `exiting` to 1 and the exit destination, and
-    empties the proposal slot; nothing else changes. -/
+    empties the proposal slot and the sale list; nothing else changes. -/
 theorem begin_exit_eq (v : state.Vault) (dest : Bytes32) :
     state.Vault.begin_exit v dest =
       ok { v with exiting := 1#u8, exit_destination := dest,
-                  proposal := { v.proposal with state := 0#u8 } } := by
+                  proposal := { v.proposal with state := 0#u8 },
+                  sales := { v.sales with status := 0#u8 } } := by
   simp [state.Vault.begin_exit, state.PROPOSAL_NONE]
 
 
@@ -50,12 +51,13 @@ theorem check_exit_spec (v : state.Vault) (dest : Bytes32) :
     simp [hm]
 
 /-- `begin_exit` sets `exiting` to 1 and the exit destination, and empties
-    the proposal slot; nothing else changes. -/
+    the proposal slot and the sale list; nothing else changes. -/
 @[step]
 theorem begin_exit_spec (v : state.Vault) (dest : Bytes32) :
     state.Vault.begin_exit v dest ⦃ v' =>
       v' = { v with exiting := 1#u8, exit_destination := dest,
-                    proposal := { v.proposal with state := 0#u8 } } ⦄ := by
+                    proposal := { v.proposal with state := 0#u8 },
+                    sales := { v.sales with status := 0#u8 } } ⦄ := by
   rw [begin_exit_eq]; simp
 
 /-- Whenever `check_exit` returns `Ok cur` for a vault linked to `s`, `cur`
@@ -90,9 +92,9 @@ theorem exit_refines_model
     · apply WP.spec_mono (begin_exit_spec v dest)
       intro v' hv'
       subst hv'
-      obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
+      obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl
       exact ⟨⟨g1, g2, g3, by simp [Vault.controlAfter, exitToOf], by simp [Vault.controlAfter, slotOf],
-        g6, g7, g8, g9, g10, g11, g12, g13, g14⟩, rfl⟩
+        g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, by simp [Vault.controlAfter]⟩, rfl⟩
   · simp [hm] at h
 
 /-! ## `close_to_source` -/
@@ -103,7 +105,7 @@ theorem exit_refines_model
     refund key `WrongSigner`, each leaving the vault unchanged. Otherwise it
     returns `Ok` and starts the exit to the opening wallet
     (`creator_wallet`): `exiting` 1, that exit destination, the proposal
-    slot emptied, nothing else changed. -/
+    slot and the sale list emptied, nothing else changed. -/
 @[step]
 theorem close_to_source_spec (v : state.Vault) (authority : Bytes32) :
     exit.close_to_source v authority ⦃ r v' =>
@@ -114,7 +116,8 @@ theorem close_to_source_spec (v : state.Vault) (authority : Bytes32) :
         r = .Err .WrongSigner ∧ v' = v
       else r = .Ok () ∧
         v' = { v with exiting := 1#u8, exit_destination := v.creator_wallet,
-                      proposal := { v.proposal with state := 0#u8 } } ⦄ := by
+                      proposal := { v.proposal with state := 0#u8 },
+                      sales := { v.sales with status := 0#u8 } } ⦄ := by
   unfold exit.close_to_source
   by_cases h1 : v.opened = 1#u8 <;> simp only [h1, bne_self_eq_false, Bool.false_eq_true,
     ↓reduceIte, ne_eq, not_true_eq_false, not_false_eq_true, bne_iff_ne, WP.spec_ok,
@@ -158,9 +161,9 @@ theorem close_to_source_refines_model
   · simp [h4] at h
   simp only [h4, ↓reduceIte, true_and] at h
   subst h
-  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
+  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl
   refine ⟨⟨?_, ?_, ?_, ?_⟩, ⟨by simp [Vault.controlAfter, g1, h1], by simp [Vault.controlAfter, g2, h2],
-    g3, ?_, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩, hc⟩
+    g3, ?_, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, ?_⟩, hc⟩
   · simp [g1, h1]
   · simp [g2, h2]
   · rw [g4, exitToOf]; simp [h3]
@@ -171,5 +174,6 @@ theorem close_to_source_refines_model
       rw [this]
   · simp [Vault.controlAfter, exitToOf, g7]
   · simp [Vault.controlAfter, slotOf]
+  · simp [Vault.controlAfter]
 
 end Proofs

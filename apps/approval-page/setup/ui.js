@@ -439,7 +439,7 @@ const VALIDITY_SECS = 600;
  * happens before the button is enabled; the tap calls WebAuthn at once with
  * options prepared beforehand (Safari requires the call within the tap).
  * `spec`:
- *   verb                          the button's words
+ *   verb                          the button's words, or verb(state)
  *   line(state, d)                optional: the one sentence shown above the button (default: d.sentence,
  *                                 which then also goes under Details)
  *   load()                        chain state; throws Stop if the action cannot go ahead
@@ -505,10 +505,10 @@ export async function runAction({ rpc, fee }, spec) {
     $('sentence').replaceChildren(...partNodes(short ?? d.sentence));
     $('full').hidden = !short;
     $('full').replaceChildren(...(short ? partNodes(d.sentence) : []));
-    // A trade's terms, on the card: built from the signed proposal (and the page's own list), never from the link.
+    // A trade's terms, on the card: built from the signed proposal (and the page's own list). Only sleeve names come from the link, marked as labels and said to be unchecked.
     const terms = spec.terms?.(state, d) ?? null;
     $('terms').hidden = !terms;
-    $('terms').replaceChildren(...(terms ?? []).map((l) => el('p', l.warn ? { class: 'warn' } : {}, ...partNodes(l.parts))));
+    $('terms').replaceChildren(...(terms ?? []).map((l) => el('p', l.warn ? { class: 'warn' } : l.cls ? { class: l.cls } : {}, ...partNodes(l.parts))));
     $('consequence').hidden = !d.consequence;
     if (d.consequence) $('consequence').replaceChildren(...partNodes(d.consequence));
     $('config').hidden = !d.lines;
@@ -527,7 +527,7 @@ export async function runAction({ rpc, fee }, spec) {
     if (price) $('price').replaceChildren(...partNodes(price));
     $('step2').hidden = !d.danger;
     $('word').textContent = d.confirmWord ?? '';
-    $('go').textContent = spec.verb;
+    $('go').textContent = typeof spec.verb === 'function' ? spec.verb(state) : spec.verb;
     if (recheckFailed) {
       prepared = null;
       update();

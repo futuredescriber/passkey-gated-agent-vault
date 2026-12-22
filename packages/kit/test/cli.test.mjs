@@ -125,6 +125,9 @@ test('setup: nothing but the agent\'s public key is needed; both files are saved
   assert.equal(parseRecord(fs.readFileSync(setupFile, 'utf8')).historyFrom, n.fake.slot);
   assert.equal(JSON.parse(fs.readFileSync(setupFile, 'utf8')).format, 'agent-vault setup, version 3');
   assert.ok(settings.join('\n').includes(WARNING));
+  assert.equal(s.config.executionWindow, 120n);
+  const longer = await run(setupArgs(n, tempDir(), ['--unattended', '--execution-window', '300']), { env: home() });
+  assert.match(longer.out, /carried out within: 5 minutes/);
   const text = await run(setupArgs(n, tempDir(), ['--unattended']), { env: home() });
   assert.equal(text.code, 0, text.out + text.err);
   assert.match(text.out, /NEVER TRADE/);
@@ -209,7 +212,7 @@ test('setup: the decision comes only from the terminal, after every setting and 
   n.use({ accounts: { [V.USDC_MINT]: account(V.TOKEN_PROGRAM, mint), [jup]: account(V.TOKEN_PROGRAM, mint) } });
   const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Local demo pairs', 'usdc,jup'], ['Token list mode', 'expandable'], ['Type yes', 'yes']] });
   assert.equal(where.code, 0, where.out + where.err);
-  assert.match(where.out + where.err, /expandable by passkey/);
+  assert.match(where.out + where.err, /can grow to eight, each added by your passkey/);
   assert.match(where.out + where.err, /JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/);
 });
 
@@ -474,6 +477,8 @@ test('setup: no invitation settings, and no files, if anything is missing or wro
   await bad([...full, '--agent-fee', '6140000'], /nothing/);
   delete n.fake.getMinimumBalanceForRentExemption;
   await bad([...full, '--agent-fee', '0.005'], /whole number/);
+  await bad([...full, '--execution-window', '1.5'], /whole number of seconds/);
+  await bad([...full, '--execution-window', '601'], /execution window/);
   await bad([...full, '--token', V.WSOL_MINT], /token/);
   await bad([...full, '--unknown', 'x'], /unknown/i);
   n.fake.override = (m, p, next) => (m === 'getMinimumBalanceForRentExemption' ? Promise.reject(new Error('down')) : next());

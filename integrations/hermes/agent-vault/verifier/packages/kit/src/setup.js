@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import * as V from '../../vault-client/src/index.js';
 import { FINALIZED, checkNetwork, getAccounts, getRent, isCount } from './rpc.js';
-import { DEFAULTS, OlderSetup, WAIT, readSetup, refuseOlder, rule, signingAddress, sol } from './setup-rules.js';
+import { DEFAULTS, OlderSetup, WAIT, readSetup, refuseOlder, rule, setupSleeves, signingAddress, sleeveLines, sol } from './setup-rules.js';
 
 export * from './setup-rules.js';
 
@@ -54,8 +54,13 @@ export function parsePasskeyCode(code) {
 
 // ---------------------------------------------------------------- building and checking
 
-/** Builds a setup's bytes with a fresh salt. Everything that decides who controls the vault must be given. */
-export function buildSetup({ network, agent, refundKey, passkeyCode, ...options }) {
+/**
+ * Builds a setup's bytes with a fresh salt. Everything that decides who
+ * controls the vault must be given. `sleeves` are the trading sleeves after
+ * the treasury (`setupSleeves`), one on wrapped SOL unless given; the caps,
+ * `expandable` and `tokens` are the first one's.
+ */
+export function buildSetup({ network, agent, refundKey, passkeyCode, sleeves, perTradeCap, dayCap, ...options }) {
   const unknown = Object.keys(options).filter((k) => !(k in DEFAULTS));
   if (unknown.length) throw new Error(`unknown setting: ${unknown.join(', ')}`);
   const set = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
@@ -72,7 +77,7 @@ export function buildSetup({ network, agent, refundKey, passkeyCode, ...options 
     passkeys: [parsePasskeyCode(passkeyCode)],
     destinations: [], // the opening wallet becomes the only destination
     singleDestinationOk: true,
-    sleeves: [{ reserveMint: V.WSOL_MINT, perTradeCap: set.perTradeCap, dayCap: set.dayCap, strict: true, expandable: set.expandable, tokens: set.tokens }],
+    sleeves: setupSleeves(sleeves, { perTradeCap, dayCap, expandable: set.expandable, tokens: set.tokens }),
   });
   return I.encodeSetup({ config, agentFee: set.agentFee, salt: new Uint8Array(crypto.randomBytes(32)) });
 }
@@ -87,7 +92,6 @@ export function duration(seconds) {
 
 /** Every fixed setting, in plain words. */
 export function describeSetup(s, passkey) {
-  const [sleeve] = s.config.sleeves;
   return [
     'Review these settings before funding:',
     `  Network (genesis hash): ${s.network}`,
@@ -104,15 +108,8 @@ export function describeSetup(s, passkey) {
     '    Closing pays only the source wallet. This key cannot choose another, take money out before then, or trade.',
     `  Passkey page: ${passkey.origin}`,
     `  Passkey public key: ${V.hexEncode(passkey.pubkey)}`,
-    `  Most that one trade can spend: ${sol(sleeve.perTradeCap)}`,
-    `  Most that trades can spend in 24 hours: ${sol(sleeve.dayCap)}`,
-    `  An approved trade must be carried out within: ${duration(s.config.executionWindow)}`,
-    `  Token list: ${sleeve.expandable ? 'expandable by passkey, up to eight' : 'fixed permanently'}`,
-    ...(sleeve.tokens.length
-      ? ['  Starting trade tokens:', ...sleeve.tokens.map((t) => `    ${t}`)]
-      : sleeve.expandable ? ['  No starting tokens. The passkey can add one before trading.']
-      : ['  Tokens it can trade: none. THIS VAULT CAN NEVER TRADE. It can only hold SOL and pay it out.',
-        '    Tokens cannot be added later. To trade, stop now and list them with --token.']),
+    `  An approved trade or move must be carried out within: ${duration(s.config.executionWindow)}`,
+    ...sleeveLines(s.config.sleeves).map((line) => `  ${line}`),
     `  Settings delay: ${duration(s.config.settingsDelay)} (unused for token enrollment)`,
     `  Recovery delay: ${duration(s.config.recoveryDelay)} (required, but not used: closing the vault takes effect at once)`,
   ];

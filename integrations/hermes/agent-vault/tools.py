@@ -219,7 +219,9 @@ TOOLS = {
         True,
         _schema(
             "agent_vault_propose_trade",
-            "Record one swap proposal in a confirmed vault (record_proposal, signed by the agent key). The "
+            "Record one swap proposal in a trading sleeve of a confirmed vault (record_proposal, signed by the agent "
+            "key). The treasury (sleeve 0), where the owner's money arrives, never trades: move money to a trading "
+            "sleeve with agent_vault_propose_move first. The "
             "owner must approve it with a passkey on the approval page before it can be carried out. "
             "Amounts are in the mints' base units. For a vault found by agent_vault_find_vault, it first "
             "refills the refund key when it holds under its rent-exempt minimum plus 30,000 lamports, at most "
@@ -241,6 +243,7 @@ TOOLS = {
             {
                 "settings": _SETTINGS,
                 "open_signature": _OPEN_SIGNATURE,
+                "sleeve": {"type": "integer", "minimum": 1, "maximum": 3, "description": "The trading sleeve (default 1)."},
                 "input_mint": {"type": "string"},
                 "output_mint": {"type": "string"},
                 "amount": {"type": "string", "description": "Exact input amount, base units."},
@@ -250,12 +253,34 @@ TOOLS = {
             ["settings", "open_signature", "input_mint", "output_mint", "amount", "min_out"],
         ),
     ),
+    "agent_vault_propose_move": (
+        "propose-move",
+        True,
+        _schema(
+            "agent_vault_propose_move",
+            "Propose moving SOL or USDC between two sleeves of a confirmed vault, for example from the treasury "
+            "(sleeve 0), where the owner's money arrives, to trading sleeve 1. Nothing leaves the vault, and a move "
+            "has no cap: the owner's passkey approval is its only limit, so say plainly to the owner how much moves "
+            "and between which sleeves. The result, the link, and how to wait for the approval are the same as "
+            "agent_vault_propose_trade's. Once approved, call agent_vault_execute_trade without a route.",
+            {
+                "settings": _SETTINGS,
+                "open_signature": _OPEN_SIGNATURE,
+                "from_sleeve": {"type": "integer", "minimum": 0, "maximum": 3, "description": "0 is the treasury."},
+                "to_sleeve": {"type": "integer", "minimum": 0, "maximum": 3},
+                "asset": {"type": "string", "enum": ["SOL", "USDC"], "description": "What to move: wrapped SOL or USDC."},
+                "amount": {"type": "string", "description": "Exact amount, base units (lamports, or millionths of a USDC)."},
+                "approve_within_seconds": {"type": "integer", "minimum": 60, "maximum": 1800},
+            },
+            ["settings", "open_signature", "from_sleeve", "to_sleeve", "asset", "amount"],
+        ),
+    ),
     "agent_vault_trade_status": (
         "trade-status",
         True,
         _schema(
             "agent_vault_trade_status",
-            "Show the vault's current proposal: none, pending (waiting for the owner's passkey), or "
+            "Show the vault's current proposal, a trade or a move: none, pending (waiting for the owner's passkey), or "
             "approved (with the time by which it must be carried out).",
             {"settings": _SETTINGS, "open_signature": _OPEN_SIGNATURE, "wait_seconds": _WAIT},
             ["settings", "open_signature"],
@@ -266,7 +291,8 @@ TOOLS = {
         True,
         _schema(
             "agent_vault_execute_trade",
-            "Carry out the owner-approved proposal in one transaction: begin_swap, the route, "
+            "Carry out the owner-approved proposal. A move between sleeves takes no route: leave it out. A trade "
+            "needs one, and is one transaction: begin_swap, the route, "
             "finish_swap. The program cancels it unless the vault receives at least the approved minimum. "
             "route is one of three forms. (1) A list of instructions from a router, each "
             "{programId, accounts: [{address, signer, writable}], data (base64)}: sent as a legacy transaction. "
@@ -309,7 +335,7 @@ TOOLS = {
                     "(1 to 300, default 50). The approved min_out still decides: a build that guarantees less is refused.",
                 },
             },
-            ["settings", "open_signature", "route"],
+            ["settings", "open_signature"],
         ),
     ),
 }

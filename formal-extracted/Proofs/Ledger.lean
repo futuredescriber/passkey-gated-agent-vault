@@ -493,7 +493,7 @@ def Outside (d : Vault.Deployment) (s : Vault.State) : Vault.Event → Prop
       (p.output = d.nativeMint → SrcOK s.lamports route n)
   | .sweep w | .stray _ w => DstOK s.lamports (Vault.sweepTo d w) (sweepPaid d w) ∧
       (¬ (w.close = true ∧ w.mint = d.nativeMint) → DstOK (s.tokens w.mint) w.dest w.tokens)
-  | .sweepSol w held excess => DstOK s.lamports w (held + excess)
+  | .sweepSol w held excess _ => DstOK s.lamports w (held + excess)
   | _ => True
 
 /-! ## `withdraw` -/
@@ -546,7 +546,7 @@ theorem withdraw_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address
     simp only [Vault.moves]
     split
     · rename_i hn
-      have hw : Vault.treasury d w.mint = d.wrapped := by simp [Vault.treasury, hn]
+      have hw : Vault.treasury d w.mint = d.wrapped := by simp [Vault.treasury, Vault.holding, Vault.Deployment.wrapped, hn]
       rw [← hw, ← hsrc, hdst, funded_one _ hsw]
       have hl : (W'.lam src : Int) = W.lam src - w.amount := by
         rw [hsrc_lam]; simp [hnat.mpr hn]; omega
@@ -566,7 +566,7 @@ theorem withdraw_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address
     · simp only [Vault.after, Vault.moves]
       split
       · rename_i hn
-        have hw : Vault.treasury d w.mint = d.wrapped := by simp [Vault.treasury, hn]
+        have hw : Vault.treasury d w.mint = d.wrapped := by simp [Vault.treasury, Vault.holding, Vault.Deployment.wrapped, hn]
         rw [← hw, ← hsrc, hdst]
         refine lam_after_move inj (.inl rfl) hk pl ?_
         rw [sp.lam k]; simp [hnat.mpr hn]
@@ -579,6 +579,110 @@ theorem withdraw_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address
       rw [← hsrc, hdst, hmint, ite_apply]
       exact tok_after_move_fee inj ndst hsm hk pt (sp.amt k) sp.mint m
 
+
+/-! ## `execute_move` -/
+
+/-- `execute_move`: the wrapper transfers the proposal's amount of its
+    input mint (a reserve asset) from the source sleeve's account `src` to
+    the destination sleeve's account `dst`, both accounts of the vault (in
+    `VS`), with no transfer fee (`{}`: the model withholds nothing on a
+    move). If the model's ledgers are the real balances on `VS` before, and
+    the transfer behaves as `TokenTransferSpec` says, then the model's
+    balance conditions hold and its ledgers after the step are the real
+    balances on `VS`. -/
+theorem move_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
+    {d : Vault.Deployment} (hwsol : addr sweep.WSOL_MINT = d.nativeMint) (now : Int) {s : Vault.State}
+    {W W' : Bal} {p : Vault.Proposal} {src dst mint : Bytes32}
+    (hsrc : addr src = Vault.holding d p.sleeve p.input) (hdst : addr dst = Vault.holding d p.toSleeve p.input)
+    (hmint : p.input = addr mint) (hamt : p.amount ≤ Spec.max64)
+    (vsrc : VS src) (vdst : VS dst) (hsd : src ≠ dst) (hsm : W.mint src = mint) (hdm : W.mint dst = mint)
+    (inv : VaultLinked VS addr s W)
+    (ops : Runs [.token (decide (mint = sweep.WSOL_MINT)) {} src dst p.amount] W W') :
+    Vault.balancesOK d s (.executeMove p) ∧ VaultLinked VS addr (Vault.after d now s (.executeMove p)) W' := by
+  have sp : TokenTransferSpec _ _ src dst p.amount W W' := ops.single
+  have hsw : addr src ≠ addr dst := fun h => hsd (inj h)
+  have hnat : (mint = sweep.WSOL_MINT) ↔ p.input = d.nativeMint := by
+    rw [hmint, ← hwsol]; exact inj.eq_iff.symm
+  have hw0 : withheldBy (decide (mint = sweep.WSOL_MINT)) {} p.amount = 0 := by
+    simp [withheldBy, Vault.TransferFee.on]
+  have hamt' : ∀ k, (W'.amt k : Int) = W.amt k + moved src dst p.amount k := fun k => by
+    rw [sp.amt k, hw0]; simp
+  obtain ⟨ls, ts⟩ := inv src vsrc
+  obtain ⟨ld, td⟩ := inv dst vdst
+  have hts : s.tokens p.input (addr src) = W.amt src := by rw [hmint, ts mint]; simp [hsm]
+  have htd : s.tokens p.input (addr dst) = W.amt dst := by rw [hmint, td mint]; simp [hdm]
+  have as' := hamt' src
+  have ad' := hamt' dst
+  simp only [moved, hsd, hsd.symm, ↓reduceIte] at as' ad'
+  have u := W.u64 src
+  have ud := W.u64 dst
+  have u' := W'.u64 src
+  have ud' := W'.u64 dst
+  have hfund := sp.funded
+  refine ⟨⟨?_, ?_, trivial, trivial⟩, ?_⟩
+  · -- lamports: wrapped SOL moves with its units between the wrapped-SOL accounts
+    simp only [Vault.moves]
+    split
+    · rename_i hn
+      have e1 : d.wrappedAt p.sleeve = addr src := by rw [hsrc]; simp [Vault.holding, hn]
+      have e2 : d.wrappedAt p.toSleeve = addr dst := by rw [hdst]; simp [Vault.holding, hn]
+      rw [e1, e2, funded_one _ hsw]
+      have hl := sp.lam src
+      have hl' := sp.lam dst
+      simp only [moved, hsd, hsd.symm, ↓reduceIte, hnat.mpr hn, decide_true] at hl hl'
+      have v1 := (W'.u64 src).1
+      have v2 := (W'.u64 dst).1
+      refine ⟨hamt, ?_, ?_, ?_, ?_⟩
+      · rw [ls]; omega
+      · rw [ld]; omega
+      · rw [ls]; omega
+      · rw [ld]; omega
+    · trivial
+  · -- units: from the source sleeve's account to the destination sleeve's
+    simp only [Vault.tokenTransfer]
+    rw [← hsrc, ← hdst, funded_one _ hsw]
+    refine ⟨⟨hamt, ?_, ?_, ?_, ?_⟩, hsw⟩
+    · rw [hts]; omega
+    · rw [htd]; omega
+    · rw [hts]; omega
+    · rw [htd]; omega
+  · intro k hk
+    obtain ⟨pl, pt⟩ := inv k hk
+    refine ⟨?_, fun m => ?_⟩
+    · simp only [Vault.after, Vault.moves]
+      split
+      · rename_i hn
+        have e1 : d.wrappedAt p.sleeve = addr src := by rw [hsrc]; simp [Vault.holding, hn]
+        have e2 : d.wrappedAt p.toSleeve = addr dst := by rw [hdst]; simp [Vault.holding, hn]
+        rw [e1, e2]
+        refine lam_after_move inj (.inl rfl) hk pl ?_
+        rw [sp.lam k]; simp [hnat.mpr hn]
+      · rename_i hn
+        rw [Spec.applyMoves, pl]
+        have := sp.lam k
+        simp only [show decide (mint = sweep.WSOL_MINT) = false by simpa [hnat] using hn] at this
+        simp [Spec.net, this]
+    · simp only [Vault.after, Vault.tokenAfter, Vault.tokenTransfer, Vault.withheld]
+      rw [← hsrc, ← hdst, hmint, sp.mint]
+      have hk' := hamt' k
+      by_cases hm : mint = m
+      · subst hm
+        simp only [↓reduceIte, Spec.applyMoves, net_link inj (.inl rfl) hk, pt, Nat.cast_zero, ite_self,
+          sub_zero]
+        by_cases hks : k = src
+        · subst hks; simp only [hsm, ↓reduceIte]; omega
+        · by_cases hkd : k = dst
+          · subst hkd; simp only [hdm, ↓reduceIte]; omega
+          · simp only [moved, hks, hkd, ↓reduceIte, sub_self, add_zero] at hk' ⊢
+            split <;> omega
+      · have hne : addr mint ≠ addr m := fun h => hm (inj h)
+        simp only [hne, ↓reduceIte, pt]
+        by_cases hks : k = src
+        · subst hks; simp [hsm, hm]
+        · by_cases hkd : k = dst
+          · subst hkd; simp [hdm, hm]
+          · simp only [moved, hks, hkd, ↓reduceIte, sub_self, add_zero] at hk'
+            split <;> omega
 
 /-! ## `begin_swap` -/
 
@@ -1027,7 +1131,7 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
 
 /-! ## `sweep_sol` -/
 
-/-- The calls `sweep_sol` makes for sleeve 0 (`ix/exit.rs`): the sleeve's
+/-- The calls `sweep_sol` makes for a sleeve (`ix/exit.rs`): the sleeve's
     lamports to the wallet if there are any, then the vault's lamports above
     its rent-exempt minimum, which the wrapper moves itself. -/
 def sweepSolOps (held excess : Nat) (sleeve vault wallet : Bytes32) : List Op :=
@@ -1040,15 +1144,15 @@ def sweepSolOps (held excess : Nat) (sleeve vault wallet : Bytes32) : List Op :=
     conditions hold (given `Outside`), its ledgers after are the real
     balances on `VS`, and the wallet gained exactly `held + excess`. -/
 theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
-    {d : Vault.Deployment} (now : Int) {s : Vault.State} {W W' : Bal} {w : Spec.Address} {held excess : Nat}
+    {d : Vault.Deployment} (now : Int) {s : Vault.State} {W W' : Bal} {w : Spec.Address} {held excess i : Nat}
     {sleeve vault wallet : Bytes32}
-    (hsl : addr sleeve = d.sleeve) (hvt : addr vault = d.vault) (hw : w = addr wallet)
+    (hsl : addr sleeve = d.sleeveAt i) (hvt : addr vault = d.vault) (hw : w = addr wallet)
     (hheld : held = W.lam sleeve) (hex : excess = W.lam vault - d.vaultRent)
     (vsl : VS sleeve) (vvt : VS vault) (hsv : sleeve ≠ vault) (nwal : ¬ VS wallet)
     (inv : VaultLinked VS addr s W) (ops : Runs (sweepSolOps held excess sleeve vault wallet) W W')
-    (out : Outside d s (.sweepSol w held excess)) :
-    Vault.balancesOK d s (.sweepSol w held excess) ∧
-      VaultLinked VS addr (Vault.after d now s (.sweepSol w held excess)) W' ∧
+    (out : Outside d s (.sweepSol w held excess i)) :
+    Vault.balancesOK d s (.sweepSol w held excess i) ∧
+      VaultLinked VS addr (Vault.after d now s (.sweepSol w held excess i)) W' ∧
       (W'.lam wallet : Int) = W.lam wallet + held + excess := by
   have hsw : sleeve ≠ wallet := fun h => nwal (h ▸ vsl)
   have hvw : vault ≠ wallet := fun h => nwal (h ▸ vvt)
@@ -1097,7 +1201,7 @@ theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Addres
     rw [hw] at d1 d2
     rw [sl, vl]
     and_intros <;> omega
-  · show s.lamports d.sleeve = held
+  · show s.lamports (d.sleeveAt i) = held
     rw [← hsl, sl, hheld]
   · show excess = (s.lamports d.vault).toNat - d.vaultRent
     rw [← hvt, vl, hex]; simp
@@ -1106,7 +1210,7 @@ theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Addres
     have hkw : k ≠ wallet := fun h => nwal (h ▸ hk)
     have akw : addr wallet ≠ addr k := fun h => hkw (inj h).symm
     refine ⟨?_, fun m => ?_⟩
-    · show Spec.applyMoves s.lamports [⟨d.sleeve, w, held⟩, ⟨d.vault, w, excess⟩] (addr k) = W'.lam k
+    · show Spec.applyMoves s.lamports [⟨d.sleeveAt i, w, held⟩, ⟨d.vault, w, excess⟩] (addr k) = W'.lam k
       rw [e2, e1]
       simp only [Spec.applyMoves, Spec.net, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
         beq_iff_eq, ← hsl, ← hvt, hw, akw, ↓reduceIte, pl, moved, hkw, inj.eq_iff]

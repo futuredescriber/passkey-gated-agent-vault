@@ -21,17 +21,88 @@ namespace Proofs
 
 /-! ## The setup's shape -/
 
+/-- A sleeve is fixed (`strict` 1) or expandable (2). -/
+def ModeOK (sl : state.Sleeve) : Prop := sl.strict = 1#u8 ∨ sl.strict = 2#u8
+
+/-- `modes_ok` never fails on a vault with at most four sleeves and
+    returns whether every sleeve below the count is `ModeOK`. -/
+@[step]
+theorem modes_ok_spec (v : state.Vault) (hb : v.sleeve_count.val ≤ 4) :
+    opening.modes_ok v ⦃ b => b = true ↔ ∀ j, j < v.sleeve_count.val → ModeOK (sleeveAt v j) ⦄ := by
+  unfold opening.modes_ok opening.modes_ok_loop
+  have hc := cast_u8_usize v.sleeve_count
+  apply loop.spec_decr_nat (fun i : Usize => 4 - i.val)
+    (fun i => i.val ≤ v.sleeve_count.val ∧ ∀ j, j < i.val → ModeOK (sleeveAt v j))
+  · rintro i ⟨hi, hprev⟩
+    unfold opening.modes_ok_loop.body
+    simp only [lift, bind_ok, state.MAX_SLEEVES]
+    split
+    · rename_i hlt
+      have hlt' : i.val < v.sleeve_count.val := by scalar_tac
+      split
+      · have hi4 : i.val < 4 := by omega
+        step as ⟨ s, hs ⟩
+        have hs' : s = sleeveAt v i.val := by rw [hs, ← sleeveAt_eq v hi4]
+        have hnext : ModeOK s → ∀ j, j < i.val + 1 → ModeOK (sleeveAt v j) := by
+          intro hm j hj
+          rcases Nat.lt_or_ge j i.val with h | h
+          · exact hprev j h
+          · have : j = i.val := by omega
+            subst this; rw [← hs']; exact hm
+        split
+        · rename_i h1
+          step as ⟨ i2, hi2 ⟩
+          refine ⟨by scalar_tac, fun j hj => hnext (Or.inl h1) j (by scalar_tac), by scalar_tac⟩
+        · split
+          · rename_i h1 h2
+            step as ⟨ i2, hi2 ⟩
+            refine ⟨by scalar_tac, fun j hj => hnext (Or.inr h2) j (by scalar_tac), by scalar_tac⟩
+          · rename_i h1 h2
+            simp only [WP.spec_ok, Bool.false_eq_true, false_iff]
+            intro hall
+            have := hall i.val hlt'
+            rw [← hs'] at this
+            rcases this with h | h
+            · exact h1 h
+            · exact h2 h
+      · exfalso; scalar_tac
+    · simp only [WP.spec_ok, true_iff]
+      intro j hj; exact hprev j (by scalar_tac)
+  · simp
+
+/-- The treasury's settings (`is_treasury`): wrapped SOL as its reserve, a
+    zero 24-hour cap (so a zero per-trade cap, `check_caps`), and a fixed,
+    empty token list. -/
+def TreasuryOK (s : state.Sleeve) : Prop :=
+  s.reserve_mint = sweep.WSOL_MINT ∧ u64 s.day_cap = 0 ∧ s.strict = 1#u8 ∧ s.token_count = 0#u8
+
+instance (s : state.Sleeve) : Decidable (TreasuryOK s) := by unfold TreasuryOK; infer_instance
+
+@[step]
+theorem is_treasury_spec (s : state.Sleeve) :
+    opening.is_treasury s ⦃ b => b = true ↔ TreasuryOK s ⦄ := by
+  unfold opening.is_treasury TreasuryOK
+  simp only [bytes_eq, bind_ok, LeU64.get]
+  by_cases h1 : s.reserve_mint = sweep.WSOL_MINT <;> simp only [h1, decide_true, decide_false,
+    Bool.false_eq_true, ↓reduceIte, WP.spec_ok, true_and, false_and]
+  by_cases h2 : core.num.U64.from_le_bytes s.day_cap = 0#u64
+  · have : u64 s.day_cap = 0 := by simp [u64, h2]
+    by_cases h3 : s.strict = 1#u8 <;> simp [h2, h3, this]
+  · have : u64 s.day_cap ≠ 0 := by simp only [u64]; intro e; exact h2 (UScalar.eq_of_val_eq (by simpa using e))
+    simp [h2, this]
+
 /-- The rules `check_setup_shape` checks. -/
 def ShapeOK (v : state.Vault) : Prop :=
   v.unproven_count = 1#u8 ∧ v.destination_count = 0#u8 ∧ v.has_recovery = 1#u8 ∧
-    v.sleeve_count = 1#u8 ∧ ((sleeve0 v).strict = 1#u8 ∨ (sleeve0 v).strict = 2#u8) ∧
-    (sleeve0 v).reserve_mint = sweep.WSOL_MINT ∧ v.proposer = v.executor ∧
+    1 ≤ v.sleeve_count.val ∧ v.sleeve_count.val ≤ 4 ∧
+    (∀ j, j < v.sleeve_count.val → ModeOK (sleeveAt v j)) ∧
+    TreasuryOK (sleeveAt v 0) ∧ v.proposer = v.executor ∧
     v.proposer ≠ zeroKey ∧ v.proposer ≠ v.recovery
 
-instance (v : state.Vault) : Decidable (ShapeOK v) := by unfold ShapeOK; infer_instance
+instance (v : state.Vault) : Decidable (ShapeOK v) := by unfold ShapeOK ModeOK; infer_instance
 
-theorem index_sleeve0 (v : state.Vault) : Array.index_usize v.sleeves 0#usize = ok (sleeve0 v) := by
-  simp [Array.index_usize, sleeve0]
+theorem index_sleeveAt0 (v : state.Vault) : Array.index_usize v.sleeves 0#usize = ok (sleeveAt v 0) := by
+  simp [Array.index_usize, sleeveAt]
 
 /-- `check_setup_shape` never fails: `Ok` exactly when `ShapeOK`, otherwise
     `BadConfig` (its only error). -/
@@ -45,10 +116,46 @@ theorem check_setup_shape_spec (v : state.Vault) :
     simp only [this, ↓reduceIte, WP.spec_ok]
     rw [iteNeg (fun h => h1 h.1)]
   have : (v.unproven_count != 1#u8) = false := by simpa using h1
-  simp only [this, Bool.false_eq_true, ↓reduceIte, index_sleeve0, bind_ok,
-    core.array.equality.PartialEqArray.ne, bytes_eq, bind_tc_ok]
+  simp only [this, Bool.false_eq_true, ↓reduceIte, lift, bind_ok, state.MAX_SLEEVES]
+  have hc := cast_u8_usize v.sleeve_count
+  by_cases hd : v.destination_count = 0#u8
+  swap
+  · simp only [hd, ↓reduceIte, WP.spec_ok]; rw [iteNeg (fun h => hd h.2.1)]
+  simp only [hd, ↓reduceIte]
+  by_cases hr : v.has_recovery = 1#u8
+  swap
+  · simp only [hr, ↓reduceIte, WP.spec_ok]; rw [iteNeg (fun h => hr h.2.2.1)]
+  simp only [hr, ↓reduceIte]
+  by_cases hge : 1 ≤ v.sleeve_count.val
+  swap
+  · have : ¬ (v.sleeve_count >= 1#u8) := by scalar_tac
+    simp only [this, ↓reduceIte, WP.spec_ok]; rw [iteNeg (fun h => hge h.2.2.2.1)]
+  have : v.sleeve_count >= 1#u8 := by scalar_tac
+  simp only [this, ↓reduceIte]
+  by_cases hle : v.sleeve_count.val ≤ 4
+  swap
+  · have : ¬ (UScalar.cast UScalarTy.Usize v.sleeve_count ≤ 4#usize) := by scalar_tac
+    simp only [this, ↓reduceIte, WP.spec_ok]; rw [iteNeg (fun h => hle h.2.2.2.2.1)]
+  have : UScalar.cast UScalarTy.Usize v.sleeve_count ≤ 4#usize := by scalar_tac
+  simp only [this, ↓reduceIte]
+  step as ⟨ b, hb ⟩
+  by_cases hm : ∀ j, j < v.sleeve_count.val → ModeOK (sleeveAt v j)
+  swap
+  · have : b = false := Bool.eq_false_iff.mpr (fun e => hm (hb.mp e))
+    simp only [this, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+    rw [iteNeg (fun h => hm h.2.2.2.2.2.1)]
+  have : b = true := hb.mpr hm
+  simp only [this, ↓reduceIte, index_sleeveAt0, bind_ok]
+  step as ⟨ b1, hb1 ⟩
+  by_cases ht : TreasuryOK (sleeveAt v 0)
+  swap
+  · have : b1 = false := Bool.eq_false_iff.mpr (fun e => ht (hb1.mp e))
+    simp only [this, Bool.false_eq_true, ↓reduceIte, WP.spec_ok]
+    rw [iteNeg (fun h => ht h.2.2.2.2.2.2.1)]
+  have : b1 = true := hb1.mpr ht
+  simp only [this, ↓reduceIte, core.array.equality.PartialEqArray.ne, bytes_eq, bind_tc_ok, bind_ok]
   unfold ShapeOK
-  split_ifs <;> simp_all [zeroKey] <;> tauto
+  split_ifs <;> simp_all [zeroKey]
 
 /-! ## `initialize` and `check_creator` -/
 
@@ -564,6 +671,7 @@ structure Zeroed (v : state.Vault) : Prop where
   proposal : v.proposal.state = 0#u8
   seq : u64 v.proposal_seq = 0
   swap : v.swap.open = 0#u8
+  sales : v.sales.status = 0#u8
 
 /-- The model's configuration is the one the account holds (the model's
     `cfg` is abstract; the setup hash commits to these bytes). -/
@@ -571,8 +679,10 @@ structure CfgRead (addr : Bytes32 → Spec.Address) (v : state.Vault) (c : Vault
   agent : c.agent = addr v.proposer
   recovery : c.recovery = addr v.recovery
   window : c.window = (i64 v.execution_window).toNat
-  expandable : c.expandable = true ↔ (sleeve0 v).strict = 2#u8
-  tokens : c.starterTokens = (listedOf v).map addr
+  count : c.count = v.sleeve_count.val
+  reserve : ∀ i, i < v.sleeve_count.val → (c.sleeve i).reserve = addr (sleeveAt v i).reserve_mint
+  expandable : ∀ i, i < v.sleeve_count.val → ((c.sleeve i).expandable = true ↔ (sleeveAt v i).strict = 2#u8)
+  tokens : ∀ i, i < v.sleeve_count.val → (c.sleeve i).starterTokens = (listedOf v i).map addr
 
 /-- What the wrapper checks and is assumed here: the lamport amounts of the
     model's opening (the transfers and the balance check in `ix/open.rs`),
@@ -586,7 +696,7 @@ structure OpeningWrapper (d : Vault.Deployment) (sig : Vault.Signatures) (now : 
   enough : o.vaultRentCharge + o.ataRentCharge + o.float < o.held
   setup : o.cfg = d.committedSetup
   agentFloat : o.float = d.committedFloat
-  supported : ∀ m ∈ listedOf v, d.supportedMint (addr m) = true
+  supported : ∀ i, i < v.sleeve_count.val → ∀ m ∈ listedOf v i, d.supportedMint (addr m) = true
   verify : Vault.verify d sig { ({} : Vault.State) with cfg := o.cfg } now 14 t (.confirm o.cfg.hash o.signer)
 
 /-- A successful `wallet_open`. The wrapper creates the account (`Zeroed`),
@@ -597,11 +707,12 @@ structure OpeningWrapper (d : Vault.Deployment) (sig : Vault.Signatures) (now : 
     `Ok`, the account written is linked to the model's state after
     `.walletOpen` from the initial state, for an opening whose signer is the
     wallet and whose configuration is the account's (`CfgRead`); it is
-    `Opened`, `Setup`, `OneSleeve` and `WellFormed`; and, with the wrapper's
-    checks (`OpeningWrapper`), the fee `read_setup` returned as the
-    opening's float, `addr` injective and mapping the zero key, wrapped SOL
-    and the intake, vault and sleeve keys to the model's, the model allows
-    the opening. -/
+    `Opened`, `Setup` (one to four sleeves) and `WellFormed`, and each of its
+    sleeves is `SleeveOK`; and, with the wrapper's checks
+    (`OpeningWrapper`), the fee `read_setup` returned as the opening's
+    float, `addr` injective and mapping the zero key, wrapped SOL, USDC and
+    the intake, vault and treasury sleeve keys to the model's, the model
+    allows the opening. -/
 theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (o : Vault.Opening) (t : Vault.Ticket)
@@ -615,14 +726,14 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
     (hsigner : o.signer = addr wallet) (hcfg : CfgRead addr v4 o.cfg) :
     Links addr v4 (Vault.controlAfter now {} (.walletOpen o t)) ∧
       CounterLinked v4 (Vault.controlAfter now {} (.walletOpen o t)) ∧
-      Opened v4 ∧ Setup v4 ∧ OneSleeve v4 ∧ WellFormed v4 ∧
-      v4.sleeve_count.val = 1 ∧ destinationsOf v4 = [v4.creator_wallet] ∧ ListedOK (sleeve0 v4) ∧
+      Opened v4 ∧ Setup v4 ∧ WellFormed v4 ∧
+      destinationsOf v4 = [v4.creator_wallet] ∧ (∀ i, i < v4.sleeve_count.val → SleeveOK (sleeveAt v4 i)) ∧
       agent = v4.proposer ∧ v4.passkey_count = 1#u8 ∧
       v4.passkeys.val[0]'(by simp) = { p with proven := 1#u8 } ∧
       (∀ (setup : Slice U8) (mode : U8) (fee : U64),
         opening.read_setup setup mode = ok (.Ok (config, fee)) → o.float = fee.val →
         Function.Injective addr → addr zeroKey = 0 → addr sweep.WSOL_MINT = d.nativeMint →
-        addr intake = d.intake → addr vk = d.vault → addr sl = d.sleeve →
+        addr usdcMint = d.usdcMint → addr intake = d.intake → addr vk = d.vault → addr sl = d.sleeve →
         OpeningWrapper d sig now o t addr v4 →
         Vault.Allowed d sig now {} (.walletOpen o t)) := by
   -- initialize
@@ -641,7 +752,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   obtain ⟨net, pr, ex, rc, hrc, sd, rd, ew, u1, uc, ds, dc, sls, sc, hv1⟩ := hca.frame
   have hfr : v1.passkey_count = 0#u8 ∧ v1.locked_down = 0#u8 ∧ v1.exiting = 0#u8 ∧
       v1.proposal = v0.proposal ∧ v1.proposal_seq = v0.proposal_seq ∧ v1.swap = v0.swap ∧
-      v1.action_counter = v0.action_counter ∧ v1.active = v0.active := by
+      v1.action_counter = v0.action_counter ∧ v1.active = v0.active ∧ v1.sales = v0.sales := by
     rw [hv1]; simp [headerOf, hz.passkeys, hz.locked, hz.exiting]
   -- check_creator
   have hc := check_creator_spec v1 wallet intake vk sl
@@ -655,7 +766,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   -- activate
   obtain ⟨k, hk⟩ := hh.commit p
   obtain ⟨b, hb⟩ := hh.passkey { p with proven := 1#u8 }
-  obtain ⟨hs1, hs2, hs3, hs4, hs5, hs6, hs7, hs8, hs9⟩ := hshape
+  obtain ⟨hs1, hs2, hs3, hs4, hs5, hs6, hs7, hs8, hs9, hs10⟩ := hshape
   have ha := activate_spec Hi h
     { { v1 with opened := 1#u8, creator_wallet := wallet } with action_counter := ctr } p k b hk hb (by simpa using hca.unproven) (by simpa using hfr.1)
     (by simpa using hca.noDestination) (by simpa using hs3)
@@ -670,7 +781,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   obtain ⟨-, hv4⟩ := ha
   subst hv4
   have hdl : v1.destinations.val.length = 1 := by simp
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, hca.oneSleeve, ?_, hca.listed,
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, hca.sleeves,
     hag, rfl, by simp [Aeneas.Std.Array.set_val_eq], ?_⟩
   · simp [Vault.controlAfter]
   · simp [Vault.controlAfter]
@@ -688,42 +799,69 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   · simpa [Vault.controlAfter] using hcfg.expandable
   · simpa [Vault.controlAfter] using hcfg.tokens
   · simp [Vault.controlAfter, SwapLinked, hfr.2.2.2.2.2.1, hz.swap]
+  · simpa [Vault.controlAfter] using hcfg.count
+  · simpa [Vault.controlAfter] using hcfg.reserve
+  · simp [Vault.controlAfter, salesOf, hfr.2.2.2.2.2.2.2.2, hz.sales]
   · simp [Vault.controlAfter, CounterLinked, hctr]
   · simp [Opened]
-  · exact ⟨hs6, hs7.symm, hs5, by have := hca.windowLo; simp only at this ⊢; omega⟩
-  · simp [OneSleeve, hca.oneSleeve]
-  · simp [WellFormed, hfr.2.2.1, hfr.2.2.2.1, hz.proposal]
+  · exact ⟨hs7.1, hs8.symm, hs6, by have := hca.windowLo; simp only at this ⊢; omega, ⟨hs4, hs5⟩⟩
+  · simp [WellFormed, SalesOK, hfr.2.2.1, hfr.2.2.2.1, hz.proposal, hfr.2.2.2.2.2.2.2.2, hz.sales]
   · simp only [destinationsOf, show (1#u8).val = 1 from rfl, Nat.min_self, Aeneas.Std.Array.set_val_eq]
     rw [List.take_one_of_length_one (by simp)]; simp
-  · intro setup mode fee hrs hfl hinj hzero hwsol hint hvk hsl ho
+  · intro setup mode fee hrs hfl hinj hzero hwsol husdc hint hvk hsl ho
     have hcR : o.cfg.recovery = addr v1.recovery := by simpa using hcfg.recovery
     have hcA : o.cfg.agent = addr v1.proposer := by simpa using hcfg.agent
-    have hT : o.cfg.starterTokens = (listedOf v1).map addr := by
-      simpa [listedOf, sleeve0] using hcfg.tokens
+    have hcC : o.cfg.count = v1.sleeve_count.val := by simpa using hcfg.count
+    have hcRes : ∀ i, i < v1.sleeve_count.val → (o.cfg.sleeve i).reserve = addr (sleeveAt v1 i).reserve_mint := by
+      exact hcfg.reserve
+    have hT : ∀ i, i < v1.sleeve_count.val → (o.cfg.sleeve i).starterTokens = (listedOf v1 i).map addr := by
+      exact hcfg.tokens
+    have hsup : ∀ i, i < v1.sleeve_count.val → ∀ m ∈ listedOf v1 i, d.supportedMint (addr m) = true := by
+      exact ho.supported
     have hfee := read_setup_fee setup mode config fee hrs
     have hrec : v1.recovery ≠ zeroKey := hca.hasRecovery.mp hs3
-    have hL : ListedOK (sleeve0 v1) := hca.listed
     have hnot : ∀ (x : Bytes32) (l : List Bytes32), x ∉ l → addr x ∉ l.map addr := by
       intro x l hx hm
       obtain ⟨y, hy, he⟩ := List.mem_map.mp hm
       exact hx (hinj he ▸ hy)
+    have hmem : ∀ c ∈ o.cfg.sleeves, ∃ i, i < v1.sleeve_count.val ∧ o.cfg.sleeve i = c := by
+      intro c hc
+      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hc
+      refine ⟨i, by rw [← hcC]; exact hi, ?_⟩
+      simp [Vault.Config.sleeve, hi]
     refine ⟨by simp, ⟨?_, by omega, by omega, ho.threshold, ho.heldBound, ho.enough, ho.setup,
-      ho.agentFloat, ?_, ?_, ?_⟩, ⟨?_, ?_⟩, ho.verify⟩
+      ho.agentFloat, ?_, ?_, ⟨by omega, by omega⟩, ?_, ?_, ?_, ?_⟩, ?_, ho.verify⟩
     · have := hnot wallet _ hw
       simpa [hsigner, hcR, hcA, hzero, hint, hvk, hsl] using this
-    · have := hnot v1.proposer [zeroKey, v1.recovery] (by simp [hs8, hs9])
+    · have := hnot v1.proposer [zeroKey, v1.recovery] (by simp [hs9, hs10])
       simpa [hcR, hcA, hzero] using this
     · rw [hcR, ← hzero]; exact fun e => hrec (hinj e)
-    · rw [hT]; simp [listedOf]
-    · rw [hT]; exact List.Nodup.map hinj hL.1
-    · rw [hT, List.all_eq_true]
+    · rw [hcRes 0 (by omega), hs7.1, hwsol]
+    · refine ⟨by rw [hT 0 (by omega)]; simp [listedOf, hs7.2.2.2], ?_⟩
+      have := hcfg.expandable 0 (by simp only; omega)
+      rw [Bool.eq_false_iff]; intro e
+      have h2 := this.mp e
+      simp only [sleeveAt] at h2 hs7
+      rw [hs7.2.2.1] at h2; exact absurd h2 (by decide)
+    · intro c hc
+      obtain ⟨i, hi, rfl⟩ := hmem c hc
+      rw [hcRes i hi]
+      rcases (hca.sleeves i hi).2 with e | e
+      · right; rw [e, husdc]
+      · left; rw [e, hwsol]
+    · intro c hc
+      obtain ⟨i, hi, rfl⟩ := hmem c hc
+      rw [hT i hi]; simp [listedOf]
+    · intro c hc
+      obtain ⟨i, hi, rfl⟩ := hmem c hc
+      have hL := (hca.sleeves i hi).1
+      refine ⟨by rw [hT i hi]; exact List.Nodup.map hinj hL.1, ?_⟩
+      rw [hT i hi, hcRes i hi, List.all_eq_true]
       intro x hx
       obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hx
       obtain ⟨hm0, hmr⟩ := hL.2 m hm
-      have hsup := ho.supported m (by simpa [listedOf, sleeve0] using hm)
-      simp only [Vault.canListMint, Bool.and_eq_true, bne_iff_ne, ne_eq, hsup, and_true]
-      refine ⟨fun e => hm0 (hinj (e.trans hzero.symm)), fun e => ?_⟩
-      rw [← hwsol] at e
-      exact hmr ((hinj e).trans hs6.symm)
+      have hs := hsup i hi m (by simpa [listedOf] using hm)
+      simp only [Vault.canListMint, Bool.and_eq_true, bne_iff_ne, ne_eq, hs, and_true]
+      exact ⟨fun e => hm0 (hinj (e.trans hzero.symm)), fun e => hmr (hinj e)⟩
 
 end Proofs

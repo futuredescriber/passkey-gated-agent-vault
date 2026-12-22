@@ -428,10 +428,7 @@ const APP_JS = `'use strict';
       ['Vault address', s.settings.vault],
       ['Agent public key', s.settings.agent],
       ['Refund key (public)', s.settings.refundKey],
-      ['Token list mode', s.settings.listMode],
-      ['Starter tokens', (s.settings.starterTokens && s.settings.starterTokens.length) ? s.settings.starterTokens.join(', ') : '(none)'],
-      ['Per-trade cap', formatSol(String(s.settings.perTradeCap))],
-      ['24h rolling cap', formatSol(String(s.settings.dayCap))],
+      ['Sleeves', s.settings.sleeves.join('\n')],
       ['Proof expires (UTC)', new Date(s.settings.proofExpiresAt * 1000).toISOString()],
     ];
     const dl = $('details');
@@ -441,6 +438,7 @@ const APP_JS = `'use strict';
       dt.textContent = label;
       const dd = document.createElement('dd');
       dd.textContent = value;
+      dd.style.whiteSpace = 'pre-line'; // one line per sleeve
       dl.append(dt, dd);
     }
   }

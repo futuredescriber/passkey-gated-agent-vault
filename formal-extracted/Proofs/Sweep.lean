@@ -47,11 +47,13 @@ theorem plan_spec (mint program : Bytes32) (amount : U64) (close : Bool) :
 /-- The model's `Sweep` record for a sweep of a token account with fields
     `a` (owner, mint, units) at address `account`, by the authority
     `authority`, paying `wallet`, whose destination token account `dest`'s
-    owner is `ataOwner`, with the mint's transfer fee `fee`. `rent` (the
-    account's lamports), `dest` and `fee` are not read by the rules. -/
+    owner is `ataOwner`, with the mint's transfer fee `fee`, from sleeve
+    `idx` (an exit sweep's sleeve; 0 and unused for a stray sweep). `rent`
+    (the account's lamports), `dest` and `fee` are not read by the rules. -/
 def sweepOf (addr : Bytes32 → Spec.Address) (wallet authority account ataOwner mint : Bytes32)
-    (a : sweep.HeldAccount) (rent : Nat) (close : Bool) (dest : Spec.Address) (fee : Vault.TransferFee) :
-    Vault.Sweep where
+    (a : sweep.HeldAccount) (rent : Nat) (close : Bool) (dest : Spec.Address) (fee : Vault.TransferFee)
+    (idx : Nat := 0) : Vault.Sweep where
+  sleeve := idx
   wallet := addr wallet
   authority := addr authority
   owner := addr a.owner
@@ -71,10 +73,10 @@ def sweepOf (addr : Bytes32 → Spec.Address) (wallet authority account ataOwner
 theorem plan_tokenTarget (addr : Bytes32 → Spec.Address) (d : Vault.Deployment)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
     (wallet authority account mint program : Bytes32) (a : sweep.HeldAccount) (rent : Nat) (close : Bool)
-    (dacc : payout.DestinationAccount) (dest : Spec.Address) (fee : Vault.TransferFee)
+    (dacc : payout.DestinationAccount) (dest : Spec.Address) (fee : Vault.TransferFee) (idx : Nat)
     (hdest : (planOf mint program a.amount close).transfer.val ≠ 0 →
       payout.check_destination_fields dacc wallet mint = ok (.Ok ())) :
-    Vault.tokenTarget d (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee) := by
+    Vault.tokenTarget d (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee idx) := by
   intro hpos hnot
   simp only [sweepOf] at hpos hnot ⊢
   by_cases hu : mint = sweep.WSOL_MINT ∧ program = sweep.TOKEN_PROGRAM ∧ close = true
@@ -152,79 +154,86 @@ theorem take_spec (ps : Array position.Position 8#usize) (a : sweep.HeldAccount)
 
 /-- Whenever `check_exiting` and `check_exit_wallet` returned `Ok` for a
     vault linked to `s`, the sleeve check passed (`sleeve_bump` returned `Ok`
-    and the wrapper found `sleeve` at sleeve 0's address), and `take`
-    returns `Ok plan`, with the destination token account's fields checked
-    when the plan transfers tokens, the model allows `.sweep` of that
-    account to `wallet`; the vault afterwards (only the sleeve's positions
-    change, so its token list stays: `SameListing`) is linked to the same
-    model state. Assumes `OneSleeve`, that
-    sleeve 0's address is the model's `sleeve`, and that the program's
-    wrapped-SOL mint is the model's `nativeMint`. -/
+    for sleeve `index` and the wrapper found `sleeve` at that sleeve's
+    address), and `take` returns `Ok plan`, with the destination token
+    account's fields checked when the plan transfers tokens, the model
+    allows `.sweep` of that account from sleeve `index` to `wallet`; the
+    vault afterwards, with the returned positions stored in sleeve `index`
+    (its token list and reserve stay), is linked to the same model state.
+    Assumes `SleeveBound`, that sleeve `index`'s address is the model's
+    `sleeveAt index`, and that the program's wrapped-SOL mint is the model's
+    `nativeMint`. -/
 theorem sweep_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (v : state.Vault) (index : U8) (bump : U8)
     (wallet sleeve account mint program : Bytes32) (a : sweep.HeldAccount) (rent : Nat) (close : Bool)
     (ps : Array position.Position 8#usize) (dacc : payout.DestinationAccount)
     (dest : Spec.Address) (fee : Vault.TransferFee)
-    (hl : Links addr v s) (hc : CounterLinked v s) (hone : OneSleeve v)
+    (hl : Links addr v s) (hc : CounterLinked v s) (hb : SleeveBound v)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
-    (hsleeve : index.val = 0 → addr sleeve = d.sleeve)
+    (hsleeve : addr sleeve = d.sleeveAt index.val)
     (h1 : sweep.check_exiting v = ok (.Ok ()))
     (h2 : state.Vault.sleeve_bump v index = ok (.Ok bump))
     (h3 : sweep.check_exit_wallet v wallet = ok (.Ok ())) :
-    sweep.take ps a sleeve mint program close ⦃ r _ => ∀ plan, r = .Ok plan →
+    sweep.take ps a sleeve mint program close ⦃ r ps' => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
-      Vault.Allowed d sig now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee)) ∧
-      ∀ sl, SameListing (sl.val[0]'(by simp)) (sleeve0 v) →
-          Links addr { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ∧
-            CounterLinked { v with sleeves := sl, reserve_windows := v.reserve_windows }
-              (Vault.controlAfter now s (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee))) ⦄ := by
+      Vault.Allowed d sig now s
+        (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val)) ∧
+      index.val < v.sleeve_count.val ∧
+        Links addr (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
+          (Vault.controlAfter now s
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ∧
+        CounterLinked (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
+          (Vault.controlAfter now s
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ⦄ := by
   have he : v.exiting = 1#u8 := by
     have := check_exiting_spec v; rw [h1] at this
     by_cases h : v.exiting = 1#u8 <;> simp_all
   have hwe : wallet = v.exit_destination := by
     have := check_exit_wallet_spec v wallet; rw [h3] at this
     by_cases h : wallet = v.exit_destination <;> simp_all
-  have hi : index.val = 0 := by
-    have := sleeve_bump_spec v index hone; rw [h2] at this
+  have hi : index.val < v.sleeve_count.val ∧ index.val < 4 := by
+    have := sleeve_bump_spec v index hb; rw [h2] at this
     simp only [WP.spec_ok] at this
     split at this
-    · exact this.1
+    · rename_i h; exact ⟨h, this.1⟩
     · simp at this
   apply WP.spec_mono (take_spec ps a sleeve mint program close)
-  rintro ⟨r, _⟩ h plan hr hdest
+  rintro ⟨r, ps'⟩ h plan hr hdest
   simp only [WP.uncurry'] at h
   subst hr
   by_cases hok : a.owner = sleeve ∧ a.mint = mint
   · simp only [hok, and_self, ↓reduceIte, core.result.Result.Ok.injEq] at h
     obtain ⟨hp, -⟩ := h
     subst hp
-    refine ⟨⟨?_, hsleeve hi, ?_, plan_tokenTarget addr d hw wallet sleeve account mint program a rent close
-      dacc dest fee hdest⟩, fun sl hsl => links_sleeves sl v.reserve_windows hsl hl hc⟩
+    refine ⟨⟨?_, hsleeve, ?_, ?_, plan_tokenTarget addr d hw wallet sleeve account mint program a rent close
+      dacc dest fee index.val hdest⟩, hi.1,
+        links_setSleeve hi.2 hb _ ⟨rfl, rfl, rfl⟩ rfl hl, counter_setSleeve _ _ hc⟩
     · rw [hl.exitTo, exitToOf]; simp [he, sweepOf, hwe]
+    · simp only [sweepOf]; rw [hl.count]; exact hi.1
     · simp [sweepOf, hok.1]
   · simp [hok] at h
 
-/-- Whenever `check_sweep_sol` returns `Ok` for a vault linked to `s`, the
-    model allows `.sweepSol` to `wallet` (for any amounts: the lamport
+/-- Whenever `check_sweep_sol` returns `Ok` for a vault linked to `s`, and
+    the wrapper's sleeve check passed for sleeve `index` (`sleeve_bump`
+    returned `Ok`, so `index` is below the sleeve count), the model allows
+    `.sweepSol` of that sleeve to `wallet` (for any amounts: the lamport
     ledgers are not linked), and the vault, unchanged, is linked to the same
-    model state. No assumption beyond `Links`. -/
+    model state. -/
 theorem sweep_sol_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
-    (s : Vault.State) (v : state.Vault) (wallet : Bytes32) (held excess : Nat)
-    (hl : Links addr v s) (hc : CounterLinked v s) :
+    (s : Vault.State) (v : state.Vault) (wallet : Bytes32) (held excess : Nat) (index : U8)
+    (hl : Links addr v s) (hc : CounterLinked v s) (hidx : index.val < v.sleeve_count.val) :
     sweep.check_sweep_sol v wallet ⦃ r => r = .Ok () →
-      Vault.Allowed d sig now s (.sweepSol (addr wallet) held excess) ∧
-      Links addr v (Vault.controlAfter now s (.sweepSol (addr wallet) held excess)) ∧
-      CounterLinked v (Vault.controlAfter now s (.sweepSol (addr wallet) held excess)) ⦄ := by
+      Vault.Allowed d sig now s (.sweepSol (addr wallet) held excess index.val) ∧
+      Links addr v (Vault.controlAfter now s (.sweepSol (addr wallet) held excess index.val)) ∧
+      CounterLinked v (Vault.controlAfter now s (.sweepSol (addr wallet) held excess index.val)) ⦄ := by
   apply WP.spec_mono (check_sweep_sol_spec v wallet)
   intro r h hr
   subst hr
   by_cases he : v.exiting = 1#u8
   · by_cases hw : wallet = v.exit_destination
-    · refine ⟨?_, hl, hc⟩
-      show s.exitTo = some (addr wallet)
+    · refine ⟨⟨?_, by rw [hl.count]; exact hidx⟩, hl, hc⟩
       rw [hl.exitTo, exitToOf]; simp [he, hw]
     · simp [he, hw] at h
   · simp [he] at h
@@ -330,7 +339,7 @@ theorem sweep_stray_refines_model
         core.result.Result.Ok.injEq] at h
       subst h
       refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, plan_tokenTarget addr d hw wallet authority account mint program a
-        rent close dacc dest fee hdest⟩, hl, hc⟩
+        rent close dacc dest fee 0 hdest⟩, hl, hc⟩
       · simp [hl.opened, ho]
       · simp [hl.confirmed, hcf]
       · simp [sweepOf, hl.creator, hwc]
@@ -345,28 +354,30 @@ theorem sweep_stray_refines_model
 /-! ## `wrap_sol` and `sweep_in` -/
 
 /-- Whenever `sleeve_bump` returns `Ok` (the vault-data part of `wrap_sol`'s
-    sleeve check) for a vault linked to `s`, and the wrapper found `sleeve`
-    at sleeve 0's address and `wsol` at its wrapped-SOL account's address,
-    the model allows `.wrap` from `sleeve` to `wsol` (for any amount: the
-    ledgers are not linked), and the vault, unchanged, is linked to the same
-    model state. The Rust does not check `opened`, which the model's guard
-    requires, so this assumes `v.opened = 1`; it also assumes `OneSleeve`,
-    that sleeve 0's address is the model's `sleeve`, and that its
-    wrapped-SOL account is the model's `wrapped`. -/
+    sleeve check) for sleeve `index` of a vault linked to `s`, and the
+    wrapper found `sleeve` at that sleeve's address and `wsol` at its
+    wrapped-SOL account's address, the model allows `.wrap` from `sleeve` to
+    `wsol` (for any amount: the ledgers are not linked), and the vault,
+    unchanged, is linked to the same model state. The Rust does not check
+    `opened`, which the model's guard requires, so this assumes
+    `v.opened = 1`; it also assumes `SleeveBound`, that sleeve `index`'s
+    address is the model's `sleeveAt index`, and that its wrapped-SOL
+    account is the model's `wrappedAt index`. -/
 theorem wrap_sol_refines_model
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : Int)
     (s : Vault.State) (v : state.Vault) (index : U8) (sleeve wsol : Bytes32) (held : Nat)
-    (hl : Links addr v s) (hc : CounterLinked v s) (hopen : v.opened = 1#u8) (hone : OneSleeve v)
-    (hsleeve : index.val = 0 → addr sleeve = d.sleeve) (hwsol : addr wsol = d.wrapped) :
+    (hl : Links addr v s) (hc : CounterLinked v s) (hopen : v.opened = 1#u8) (hb : SleeveBound v)
+    (hsleeve : addr sleeve = d.sleeveAt index.val) (hwsol : addr wsol = d.wrappedAt index.val) :
     state.Vault.sleeve_bump v index ⦃ r => ∀ bump, r = .Ok bump →
       Vault.Allowed d sig now s (.wrap (addr sleeve) (addr wsol) held) ∧
       Links addr v (Vault.controlAfter now s (.wrap (addr sleeve) (addr wsol) held)) ∧
       CounterLinked v (Vault.controlAfter now s (.wrap (addr sleeve) (addr wsol) held)) ⦄ := by
-  apply WP.spec_mono (sleeve_bump_spec v index hone)
+  apply WP.spec_mono (sleeve_bump_spec v index hb)
   intro r h bump hr
   subst hr
   split at h
-  · exact ⟨⟨by simp [hl.opened, hopen], hsleeve h.1, hwsol⟩, hl, hc⟩
+  · rename_i hlt
+    exact ⟨⟨by simp [hl.opened, hopen], index.val, by rw [hl.count]; exact hlt, hsleeve, hwsol⟩, hl, hc⟩
   · simp at h
 
 /-- `check_sweep_in` never fails: `VaultNotOpened` unless the vault is

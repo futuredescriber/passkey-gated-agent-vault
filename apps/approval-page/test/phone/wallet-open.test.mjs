@@ -188,11 +188,13 @@ test('enrolled phone signs a vault-settings-v2 wallet-opening proof offline and 
     assert.equal(checked.settings.payoutWallet, KEYS.owner);
     assert.ok(checked.unsignedMessage);
 
-    // Prototype refuses mainnet and testnet
-    for (network of ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']) {
+    // Prototype refuses mainnet and testnet. The page stays pinned to the test
+    // network (`network` is what the route serves as its pin): only the
+    // settings name mainnet or testnet.
+    for (const other of ['5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d', '4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY']) {
       await page.reload();
       await page.waitForFunction(() => document.body.dataset.state === 'ready');
-      const netBytes = buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: code });
+      const netBytes = buildSetup({ network: other, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: code });
       await page.locator('#wo-settings').fill(['vault-settings-v2', PROGRAM_ID, V.base64urlEncode(netBytes)].join('.'));
       await page.locator('#wo-wallet').fill(KEYS.owner);
       await page.locator('#wo-amount').fill('0.06');

@@ -175,7 +175,7 @@ key's public address, in its result.
 
   **The other vault tools look too.** `agent_vault_status` (when the agent
   key is set), `agent_vault_prepare_invitation`, `agent_vault_close_table`,
-  `agent_vault_propose_trade`, `agent_vault_trade_status` and
+  `agent_vault_propose_trade`, `agent_vault_propose_move`, `agent_vault_trade_status` and
   `agent_vault_execute_trade` run the same pass after they succeed, while an
   invitation is unused and at most once a minute (`finder.json` keeps the
   time of the last pass). Its result is in their `finder` field. A held lock
@@ -208,8 +208,8 @@ key's public address, in its result.
   table, reports the cooldown (about 513 slots), and closes it after the
   cooldown, returning its rent to the agent key. Call again until `closed`.
 - **`agent_vault_propose_trade`** (`settings`, `open_signature`, `input_mint`,
-  `output_mint`, `amount`, `min_out`, optional `approve_within_seconds`, 60 to
-  1,800, default 600): checks the vault is confirmed and not closing, runs
+  `output_mint`, `amount`, `min_out`, optional `sleeve`, the trading sleeve,
+  default 1, and `approve_within_seconds`, 60 to 1,800, default 600): checks the vault is confirmed and not closing, runs
   the same release check as `agent_vault_invite` (any failed check makes no
   proposal and sends nothing; it adds the page fetches, up to 20 seconds each,
   to every proposal), then records the proposal (`record_proposal`). Returns its sequence number and,
@@ -226,12 +226,22 @@ key's public address, in its result.
   With a data folder it also writes a watch file and returns
   `watch: {command, file}` (see "Carrying out an approved trade" below);
   without one, `watch` is `null` and `watchMissing` says why.
+- **`agent_vault_propose_move`** (`settings`, `open_signature`, `from_sleeve`,
+  `to_sleeve`, `asset`, `SOL` or `USDC`, `amount`, optional
+  `approve_within_seconds`): proposes a move between two sleeves of the vault.
+  The owner's money arrives in the treasury (sleeve 0), which never trades, so
+  a new vault's first proposal is a move to its trading sleeve. A move has no
+  cap and leaves the vault's total unchanged; the owner's approval is its only
+  limit. It refuses an amount the sending sleeve does not hold. Checks,
+  result, link and watch file are the same as `agent_vault_propose_trade`'s.
 - **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
   `wait_seconds`): the current proposal: `none`, `pending` (with its
   approve-by time), or `approved` (with its execute-by time).
 - **`agent_vault_execute_trade`** (`settings`, `open_signature`, `route`,
-  optional `slippage_bps`): carries out the approved proposal in one
-  transaction: a compute-unit limit when the route sets one, `SyncNative` for
+  optional `slippage_bps`): carries out the approved proposal. An approved
+  move takes no `route`: one transaction with `execute_move`, after creating
+  the receiving sleeve's account if there is none (the agent pays its rent).
+  A trade needs a `route` and is one transaction: a compute-unit limit when the route sets one, `SyncNative` for
   wrapped-SOL sleeve accounts, `begin_swap`, the route, `finish_swap`. First,
   if missing, it creates the agent's input token account and the sleeve's
   output token account (the agent pays their rent). The program cancels the
@@ -257,9 +267,12 @@ key's public address, in its result.
     aggregator program and names the sleeve's output account, and nothing in
     it calls the vault program or needs another signer, and it echoes no
     platform fee. Only Jupiter's swap instruction (and, if any, idempotent
-    creates, paid by the agent, of the agent's own token accounts for the
-    input or output mint or of the sleeve's output account, each once) is
-    sent, as v0 with Jupiter's lookup tables and a 1,400,000-unit limit; no
+    creates, paid by the agent, of the agent's own token accounts or of the
+    sleeve's output account, each once) is sent. A route through a third
+    token can need the agent's own account for it: at most two such accounts
+    are allowed. The agent pays each one's rent once (about 0.00075 SOL at
+    2,575 lamports a byte) and keeps the empty account. The swap is sent as
+    v0 with Jupiter's lookup tables and a 1,400,000-unit limit; no
     priority fee is set. The build is asked only after any account-creation
     transaction has finalized. Anything unusual that was not refused (such
     as no swap mode) is reported in the result's `routeNotes`.

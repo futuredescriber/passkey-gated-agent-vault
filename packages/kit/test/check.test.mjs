@@ -209,9 +209,10 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   await stop({ data: vaultData({ actionCounter: 0n }) }, /does not match/);
   // Every byte is either checked here, or one that changes in normal use.
   const usable = (from, size) => [from, from + size];
+  const trading = AT.sleeves + V.SIZES.sleeve; // sleeve 1: the treasury's windows and positions never change
   const changing = [
-    usable(AT.actionCounter, 16), usable(AT.sleeves + SLEEVE_AT.window, SLEEVE_AT.strict - SLEEVE_AT.window),
-    usable(AT.sleeves + SLEEVE_AT.positions, V.SIZES.sleeve - SLEEVE_AT.positions), usable(AT.proposal, AT.opened - AT.proposal),
+    usable(AT.actionCounter, 16), usable(trading + SLEEVE_AT.window, SLEEVE_AT.strict - SLEEVE_AT.window),
+    usable(trading + SLEEVE_AT.positions, V.SIZES.sleeve - SLEEVE_AT.positions), usable(AT.proposal, AT.opened - AT.proposal),
   ];
   const good = vaultData();
   assert.equal(vaultProblem(good, s), null);
@@ -240,7 +241,7 @@ test('stop: any byte of the vault that differs from the setup', async () => {
 test('stop: a vault account of the old size, 7,062 bytes, with the right tag and bump', async () => {
   for (const options of [{}, { closed: true }]) {
     const good = vaultData(options);
-    assert.equal(good.length, 2272);
+    assert.equal(good.length, 6300);
     assert.equal(vaultProblem(good, s), null);
     const old = new Uint8Array(7062);
     old.set(good.subarray(0, 7062));

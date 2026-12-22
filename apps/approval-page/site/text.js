@@ -109,7 +109,13 @@ function openingSignature(v) {
   return v;
 }
 
-export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature, name: V.checkAgentName };
+/** A trading sleeve's number: 1 to 3 (the treasury has no token list to add to). */
+const SLEEVE = (v) => {
+  if (!/^[1-3]$/.test(v)) throw new LinkError('a trading sleeve is a number from 1 to 3');
+  return Number(v);
+};
+
+export const FIELDS = { rpc: checkRpc, fee: FEE, vault: ADDRESS, mint: ADDRESS, to: ADDRESS, wallet: ADDRESS, seq: U64, amount: U64, setup: SETUP, openSig: openingSignature, name: V.checkAgentName, sleeve: SLEEVE, names: V.parseSleeveNames };
 
 /**
  * Reads a link against `actions` ({ action: [required, optional] }).
@@ -207,7 +213,14 @@ export function duration(secs) {
 
 // ---------------------------------------------------------------- names
 
-export const sleeveName = (i) => (i === 0 ? 'Treasury' : `Sleeve ${i}`);
+/**
+ * A sleeve in words: always the number, which is what the passkey signs, then
+ * the owner's own name for it when the link carries one (a label, never checked).
+ */
+export const sleeveParts = (i, names) => (names?.[i] ? [`${V.sleeveName(i)} (`, label(`"${names[i]}"`), ')'] : [V.sleeveName(i)]);
+
+/** Shown on the card whenever a link names sleeves. */
+export const NAMES_NOT_CHECKED = 'Names in quotes come from the link and are not checked. You sign the sleeve number.';
 
 /** "25.00 USDC" with USDC a label, for an amount whose decimals are known. */
 export function amountParts(units, decimals, mint) {
@@ -243,11 +256,17 @@ export const openedRecoveryPowers = (v) =>
 /** A token in the one sentence: its name from this page's list (a label), else its shortened address. */
 const tokenName = (mint) => (TOKENS[mint] ? [label(TOKENS[mint].symbol)] : [`token ${shortAddress(mint)}`]);
 
+/** A move between two sleeves of the vault, in one sentence. */
+export function moveLine(p, names) {
+  return ['Move ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), ' from ', ...sleeveParts(p.sleeve, names), ' to ', ...sleeveParts(p.toSleeve, names), '? It stays in this vault.'];
+}
+
 /**
  * A trade approval in one sentence: `<Buy|Sell> <token> with <amount>? You get at least <min>.`
  * The token is named once; the sleeve's reserve carries its unit. `p` is a decoded proposal.
  * Null when neither side is `reserveMint` (the page then shows the full sentence).
  */
+
 export function tradeLine(p, reserveMint) {
   if (p.inputMint === reserveMint) {
     return ['Buy ', ...tokenName(p.outputMint), ' with ', ...amountParts(p.amount, p.inputDecimals, p.inputMint), `? You get at least ${formatAmount(p.minOut, p.outputDecimals)}.`];
@@ -257,6 +276,41 @@ export function tradeLine(p, reserveMint) {
   }
   return null;
 }
+
+/** The sale list in one sentence: how many tokens, and the total of the minimums (`totals`: core.js `totalMinimums`). */
+export function salesLine(sales, totals) {
+  const tokens = new Set(sales.map((e) => e.inputMint)).size;
+  const sell = tokens === 1 ? ['Sell ', ...tokenName(sales[0].inputMint), ...(sales.length > 1 ? [` in ${sales.length} parts`] : [])] : [`Sell ${tokens} tokens${sales.length > tokens ? ` in ${sales.length} parts` : ''}`];
+  return [...sell, '? In total you get at least ', ...totalParts(totals), '.'];
+}
+
+/** "0.41 SOL and 12.00 USDC" */
+const totalParts = (totals) => totals.flatMap((t, i) => [...(i ? [' and '] : []), ...amountParts(t.units, t.decimals, t.mint)]);
+
+/**
+ * The terms of a sale list on the main card, from the signed list only,
+ * except `pctOfCost(entry)`: the minimum as a percentage of the recorded
+ * purchase cost, read from Solana, shown as a label (null when unknown). The
+ * total first, then one line per entry with its token's full address, and a
+ * warning right under any sale whose minimum protects little.
+ */
+export function salesTerms(entries, totals, { pctOfCost, names }) {
+  const lines = [{ parts: ['At least ', ...totalParts(totals), ' in total, if every sale goes through.'], cls: 'total' }];
+  entries.forEach((e, i) => {
+    const pct = pctOfCost(e);
+    lines.push({ parts: [`${i + 1}. Sell `, ...(TOKENS[e.inputMint] ? amountParts(e.amount, e.inputDecimals, e.inputMint) : [`${formatAmount(e.amount, e.inputDecimals)} of ${tokenName(e.inputMint)[0]}`]),
+      ' for at least ', ...amountParts(e.minOut, e.outputDecimals, e.outputMint), ' from ', ...sleeveParts(e.sleeve, names),
+      ...(pct === null ? [] : [' ', label(`(${pct}% of what it cost)`)]), '.'], cls: 'sale' });
+    lines.push({ parts: [addr(e.inputMint)], cls: 'token' });
+    if (e.minOut <= 1n) lines.push({ parts: [MIN_IS_NOTHING], warn: true });
+    else if (pct !== null && pct < 50n) lines.push({ parts: [`WARNING: according to the network endpoint, sale ${i + 1} could return as little as ${pct}% of what these tokens cost this vault.`], warn: true });
+  });
+  if (entries.some((e) => !TOKENS[e.inputMint])) lines.push({ parts: ["Tokens shown by address are not on this page's list. Check each address yourself before approving."], warn: true });
+  lines.push({ parts: ['This page cannot see market prices. Compare each minimum with a price source you opened yourself, not one the agent sent.'] });
+  return lines;
+}
+
+export const APPROVE_SALES_BUTTON = (n) => (n === 1 ? 'Approve 1 sale with Face ID' : `Approve all ${n} with Face ID`);
 
 /** Significant digits of the worst-case price on the approval card. */
 export const PRICE_DIGITS = 6;

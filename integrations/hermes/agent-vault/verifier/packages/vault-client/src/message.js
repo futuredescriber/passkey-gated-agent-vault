@@ -27,6 +27,8 @@ export function challenge({ network, programId, vault, kind, actionCounter, expi
 export const payloads = {
   /** The pending proposal's signed bytes, as decoded by `decodeVault`. */
   approve: (vault) => vault.proposal.signedBytes,
+  /** The pending sale list's signed bytes, as decoded by `decodeVault`. */
+  approveSales: (vault) => vault.sales.signedBytes,
   /** `decimals` are the mint's own; the program signs-checks them against the mint. */
   withdraw: ({ mint, amount, decimals, destination }) => {
     if (decimals === undefined) throw new Error('payloads.withdraw needs the mint\'s decimals');
@@ -38,6 +40,11 @@ export const payloads = {
    */
   exit: ({ destination, current = null }) => concat(addressBytes(destination), current ? addressBytes(current) : new Uint8Array(32)),
   lockDown: () => new Uint8Array(0),
+  /** `MESSAGE.addToken`: the mint and the sleeve it is added to. */
+  addToken: ({ mint, sleeve }) => {
+    if (!Number.isInteger(sleeve) || sleeve < 0 || sleeve > 255) throw new Error('payloads.addToken needs the sleeve number');
+    return concat(addressBytes(mint), u8(sleeve));
+  },
   /** `MESSAGE.walletOpen`: the setup's hash (`setupHash`) and the opening wallet (`creator`). */
   creator: ({ setupHash, creator }) => {
     if (setupHash.length !== 32) throw new Error('the setup hash must be 32 bytes');

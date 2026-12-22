@@ -22,7 +22,7 @@ import * as X from './extension.js';
 import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
 import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, restoreRefundKey, savePendingRefundKey } from './refund-store.js';
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
-import { DEFAULTS, forbiddenCreators, readSetup, signingAddress, sol } from './kit/setup-rules.js';
+import { DEFAULTS, NEVER_TRADES, forbiddenCreators, readSetup, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
 import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { $, Stop, checkNetwork, endpointProblem, fail, inAppStop, li, setState, show, showAddress, stop } from './ui.js';
 
@@ -543,15 +543,12 @@ function details(flow, s, { save, flowId }) {
       S.agentRow(flow.link.name, flow.link.agent),
       `Funding amount: ${sol(flow.link.amount)} (${flow.link.amount} lamports)`,
       `Agent fee: ${sol(DEFAULTS.agentFee)}`,
-      `Per trade cap: ${sol(DEFAULTS.perTradeCap)}`,
-      `Per 24 hours cap: ${sol(DEFAULTS.dayCap)}`,
-      `Token list: ${flow.link.mode === 'expandable' ? 'expandable by passkey' : 'fixed permanently'}`,
-      `Starter mints: ${flow.link.mints.join(', ') || 'none'}`,
+      ...sleeveLines(S.linkSleeves(flow.link)),
       `Program: ${PROGRAM_ID}`,
     ];
   $('open-lines').replaceChildren(...[...lines, `Network endpoint: ${flow.rpc ? T.clean(flow.rpc, 120) : 'none yet'}`].map((l) => li(l)));
   const warnings = [T.SOURCE_LIMITS];
-  if (flow.link.mode === 'fixed' && !flow.link.mints.length) warnings.push('This vault lists no tokens and can never get any, so it can never trade. It can only hold SOL and pay it out.');
+  if (lines.includes(NEVER_TRADES)) warnings.push(NEVER_TRADES);
   if (flow.rpc && flow.rpc !== PAGE_RPC) warnings.push('This network endpoint is not the one this page was released with.');
   $('open-warnings').replaceChildren(...warnings.map((w) => li(w)));
   $('open-checked').textContent = flow.message

@@ -188,10 +188,13 @@ async function addTab(device) {
   return { page, cdp, authenticatorId };
 }
 
-/** An owner's phone: a browser context with one tab and one virtual authenticator. */
-export async function newDevice({ userAgent } = {}) {
+/** A phone's screen: 375 x 812 CSS pixels at 3x, with touch. */
+export const PHONE_SCREEN = { viewport: { width: 375, height: 812 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+
+/** An owner's phone: a browser context with one tab and one virtual authenticator, in the size of `screen` if given. */
+export async function newDevice({ userAgent, screen = {} } = {}) {
   // Not UTC, so "your time" differs from UTC (run.sh sets TZ for this process too).
-  const context = await browser.newContext({ timezoneId: process.env.TZ, userAgent });
+  const context = await browser.newContext({ timezoneId: process.env.TZ, userAgent, ...screen });
   const device = { context, requests: [], csp: [], errors: [] };
   context.on('request', (r) => device.requests.push(r.url()));
   await context.addInitScript(() => {
@@ -356,11 +359,12 @@ export async function createLookupTable(addresses) {
 
 /**
  * A vault that is on, opened directly from its funding wallet via `wallet_open`
- * (tag 29 + ALT): active and confirmed in one transaction, with one strict
- * wrapped-SOL sleeve listing `tokens`, the program's default limits, and the
- * funding wallet (`ctx.creator`) as its sole destination.
+ * (tag 29 + ALT): active and confirmed in one transaction, with the treasury,
+ * one strict wrapped-SOL trading sleeve (1) listing `tokens`, the harness's
+ * limits, and the funding wallet (`ctx.creator`) as its sole destination. The
+ * payer then gives sleeve 1 `trading` lamports of wrapped SOL to trade with.
  */
-export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n, refundKey } = {}) {
+export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1_000_000_000n, trading = 1_000_000_000n, refundKey } = {}) {
   const ctx = await H.newSetup(env, {
     tokens,
     passkey,
@@ -397,6 +401,7 @@ export async function confirmedVault(passkey, { tokens = [], sleeves, amount = 1
   ctx.openResult = await env.ok([proof.precompile, opening], [ctx.creator], { feePayer: ctx.creator, tables });
   ctx.openSignature = env.rpc('getSignaturesForAddress', [ctx.vault, { commitment: 'confirmed', limit: 1 }])[0]?.signature ?? null;
   assert.equal(env.vault(ctx.vault).creatorConfirmed, true);
+  if (trading > 0n) await H.fundSleeve(ctx, 1, V.WSOL_MINT, trading);
   return ctx;
 }
 
@@ -409,6 +414,32 @@ export const lockDown = (ctx) => env.ok(signedAction(ctx, {
 export async function propose(ctx, fields) {
   await env.ok([H.propose(ctx, fields)], [ctx.proposer]);
   return env.vault(ctx.vault).proposal;
+}
+
+/**
+ * Sleeve 1 buys 100.00 of each token for 0.05 SOL, so that it has positions to
+ * sell: each swap recorded by the agent, approved with the owner's passkey for
+ * this run's network (`H.approvedSwap` signs for the harness's made-up one)
+ * and carried out by the executor, which also gets SOL to pay for sales.
+ */
+export async function buyTokens(ctx, tokens) {
+  await env.mintTo(V.WSOL_MINT, await env.ata(ctx.executor.address, V.WSOL_MINT), 1_000_000_000n);
+  for (const mint of tokens) {
+    await H.fundSleeve(ctx, 1, mint, 0n);
+    await env.mintTo(mint, await env.ata(ctx.executor.address, mint), 100_000_000n);
+    const { signedBytes } = await propose(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, amount: 50_000_000n, minOut: 1n });
+    await env.ok(signedAction(ctx, {
+      kind: V.MESSAGE.approve, payload: signedBytes, build: (approval) => V.instructions.approve({ programId: PROGRAM_ID, vault: ctx.vault, approval }),
+    }));
+    await env.ok(H.swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, deliver: 100_000_000n }), [ctx.executor], { feePayer: ctx.executor });
+  }
+}
+
+/** Records a sale list with the proposer key: 100.00 of each token of `sales` ({ token, minOut }) from sleeve 1. Returns the number its link names. */
+export async function recordSales(ctx, sales) {
+  const entries = sales.map(({ token, minOut }) => ({ sleeve: 1, inputMint: token, outputMint: V.WSOL_MINT, amount: 100_000_000n, minOut }));
+  await env.ok([V.instructions.recordSales({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault, entries, approveBy: env.now() + 600 })], [ctx.proposer], { feePayer: ctx.proposer });
+  return env.vault(ctx.vault).sales.baseSeq + 1n;
 }
 
 /** With E2E_SCREENSHOTS=<dir>: full-page screenshots at phone width, light and dark. */

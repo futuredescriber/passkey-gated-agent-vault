@@ -18,6 +18,7 @@ const MAX_ANSWER_BYTES = 1024 * 1024;
 const MAX_ACCOUNTS = 128; // per instruction
 const MAX_DATA_BYTES = 1232;
 const MAX_SETUP = 4;
+const MAX_BETWEEN = 2; // the executor's accounts for tokens between the two traded
 const MAX_TABLES = 16;
 const MAX_U64 = (1n << 64n) - 1n;
 const EXTRA = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
@@ -113,10 +114,10 @@ function instruction(j, name, { executor, vaultProgramId }) {
 const TOKEN_PROGRAMS = [V.TOKEN_PROGRAM, V.TOKEN_2022_PROGRAM];
 
 /**
- * The account an idempotent associated-token-account create makes, when it is
- * paid and funded by the executor and makes either the executor's own account
- * for the trade's input or output mint, or exactly the approved destination
- * for the output mint. Undefined for anything else.
+ * The account an idempotent associated-token-account create makes, when the
+ * executor pays for it and it is either the executor's own account (`between`
+ * when its mint is neither side of the trade) or exactly the approved
+ * destination for the output mint. Undefined for anything else.
  */
 function allowedCreate(ix, { executor, inputMint, outputMint, destination }) {
   const [payer, account, owner, mint, system, tokenProgram] = ix.accounts.map((a) => a.address);
@@ -124,8 +125,8 @@ function allowedCreate(ix, { executor, inputMint, outputMint, destination }) {
     && payer === executor && system === V.SYSTEM_PROGRAM && TOKEN_PROGRAMS.includes(tokenProgram)
     && account === V.associatedTokenAddress(owner, mint, tokenProgram);
   if (!shaped) return undefined;
-  if (owner === executor && (mint === inputMint || mint === outputMint)) return { account, mint };
-  if (account === destination && mint === outputMint) return { account, mint };
+  if (owner === executor) return { account, mint, between: mint !== inputMint && mint !== outputMint };
+  if (account === destination && mint === outputMint) return { account, mint, between: false };
   return undefined;
 }
 
@@ -158,12 +159,14 @@ const feeCharged = (value) => {
  * held Jupiter's one swap instruction and nothing else of Jupiter's, so:
  * - `swapInstruction` is sent.
  * - `setupInstructions` are sent only when each is an idempotent create of
- *   the executor's own associated token account for the input or output mint,
- *   or of the approved destination for the output mint, paid by the executor
- *   (at most 4, no account or owner-and-mint twice). Any other setup
- *   instruction, another mint included, refuses the whole build:
- *   the swap was built to run after it, and nothing else of Jupiter's is given
- *   the executor's signature.
+ *   the executor's own associated token account, or of the approved destination
+ *   for the output mint, paid by the executor (at most 4, no account or
+ *   owner-and-mint twice). At most 2 may be for a mint that is neither side of
+ *   the trade: a route through a third token passes it through the executor,
+ *   who pays that account's rent once and keeps the empty account. It exposes
+ *   nothing the route could not already reach (see below). Any other setup
+ *   instruction refuses the whole build: the swap was built to run after it,
+ *   and nothing else of Jupiter's is given the executor's signature.
  * - Jupiter's compute-budget instructions are dropped. The limit is always
  *   1,400,000 units, as in the fork test, and no price is set: a price from an
  *   untrusted answer would be the executor's money to burn.
@@ -219,10 +222,12 @@ export function routeFromJupiterBuild(build, {
   const setupList = build.setupInstructions ?? [];
   if (!Array.isArray(setupList) || setupList.length > MAX_SETUP) throw new Error(`Jupiter gave more than ${MAX_SETUP} setup instructions, or an unreadable list`);
   const created = new Set();
+  let between = 0;
   const setup = setupList.map((j) => {
     const ix = instruction(j, 'setup instruction', rules);
     const made = allowedCreate(ix, { executor: want.executor, inputMint: want.inputMint, outputMint: want.outputMint, destination: want.destination });
-    if (!made) throw new Error('Jupiter\'s build needs a setup instruction other than creating the executor\'s own token account for the trade\'s mints, or the destination; it is not sent');
+    if (!made) throw new Error('Jupiter\'s build needs a setup instruction other than creating the executor\'s own token account, or the destination; it is not sent');
+    if (made.between && ++between > MAX_BETWEEN) throw new Error(`Jupiter\'s build passes through more than ${MAX_BETWEEN} tokens the executor would need accounts for; it is not sent`);
     for (const key of [made.account, `${made.mint}:${ix.accounts[2].address}`]) {
       if (created.has(key)) throw new Error('Jupiter\'s build creates the same token account twice; it is not sent');
       created.add(key);

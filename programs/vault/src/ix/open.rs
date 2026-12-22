@@ -178,9 +178,10 @@ const _: () = {
 /// authority, its wrapped-SOL associated token account (writable), wrapped-SOL
 /// mint, agent (writable), system program, token program, associated-token
 /// program, instructions sysvar, then one account per starter mint (at most
-/// `MAX_TOKENS_PER_SLEEVE`, in setup order).
-/// Data: amount (u64) | setup length (u16) | setup without its starter mints |
-/// expires_at (i64) | clientDataJSON.
+/// `MAX_TOKENS_PER_SLEEVE` per sleeve, sleeve by sleeve in setup order).
+/// Data: amount (u64) | setup length (u16) | setup without its starter mints,
+/// each sleeve's reserve mint written as a one-byte code (0 wrapped SOL, 1
+/// USDC) | expires_at (i64) | clientDataJSON.
 /// Signed payload: the setup's SHA-256 (32) | the wallet (32), as kind 14.
 pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     use crate::cpi::transfer_sol;
@@ -199,24 +200,52 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let amount = r.u64()?;
     require!(amount >= X, VaultError::DepositTooSmall);
     let len = r.u16()? as usize;
-    // One passkey slot, no destinations and one sleeve: 270 config bytes before the mints.
-    const PREFIX: usize = 270;
-    require!(len == PREFIX + SETUP_TAIL_LEN, VaultError::BadConfig);
+    // One passkey slot and no destinations: 219 config bytes before the
+    // sleeve count. Then per sleeve 19 bytes: a reserve code (0 wrapped SOL,
+    // 1 USDC) in place of its 32-byte mint, the caps, mode and token count;
+    // the reserve mint and the token mints (from `starters`) are spliced back
+    // in, so the setup hashed and signed is the full one.
+    const HEAD: usize = 219;
+    const SLEEVE_HEAD: usize = 19;
+    const FULL_SLEEVE_HEAD: usize = 50;
+    require!(len >= HEAD + 1 + SLEEVE_HEAD + SETUP_TAIL_LEN, VaultError::BadConfig);
+    require!(len <= HEAD + 1 + SLEEVE_HEAD * MAX_SLEEVES + SETUP_TAIL_LEN, VaultError::BadConfig);
     let compact = r.take(len)?;
-    require!(starters.len() == compact[PREFIX - 1] as usize, VaultError::WrongAccountCount);
-    require!(starters.len() <= MAX_TOKENS_PER_SLEEVE, VaultError::ListFull);
-    let mut buf = [0; PREFIX + 32 * MAX_TOKENS_PER_SLEEVE + SETUP_TAIL_LEN];
-    let setup = &mut buf[..len + 32 * starters.len()];
+    let count = compact[HEAD] as usize;
+    require!(count >= 1 && len == HEAD + 1 + SLEEVE_HEAD * count + SETUP_TAIL_LEN, VaultError::BadConfig);
+    let sleeve_head = |k: usize| &compact[HEAD + 1 + SLEEVE_HEAD * k..HEAD + 1 + SLEEVE_HEAD * (k + 1)];
+    let total: usize = (0..count).map(|k| sleeve_head(k)[SLEEVE_HEAD - 1] as usize).sum();
+    require!(starters.len() == total, VaultError::WrongAccountCount);
+    let mut buf = [0; HEAD + 1 + (FULL_SLEEVE_HEAD + 32 * MAX_TOKENS_PER_SLEEVE) * MAX_SLEEVES + SETUP_TAIL_LEN];
+    let setup = &mut buf[..len + (FULL_SLEEVE_HEAD - SLEEVE_HEAD) * count + 32 * starters.len()];
     let mut w = crate::bytes::Writer::new(setup);
-    w.put(&compact[..PREFIX]);
-    for (i, mint) in starters.iter().enumerate() {
-        let address = key(mint);
-        require!(address != [0; 32] && &address != WSOL_MINT.as_array(), VaultError::BadConfig);
-        require!(!starters[..i].iter().any(|m| key(m) == address), VaultError::BadConfig);
-        crate::token::read_mint(mint, &address)?;
-        w.put(&address);
+    w.put(&compact[..HEAD + 1]);
+    let mut next = 0;
+    for k in 0..count {
+        let head = sleeve_head(k);
+        let reserve = match head[0] {
+            0 => WSOL_MINT.as_array(),
+            1 => USDC_MINT.as_array(),
+            _ => return Err(VaultError::BadConfig.into()),
+        };
+        let n = head[SLEEVE_HEAD - 1] as usize;
+        require!(n <= MAX_TOKENS_PER_SLEEVE, VaultError::ListFull);
+        w.put(reserve);
+        w.put(&head[1..]);
+        // The same checks as the list rule (`listing::add_token`), before
+        // the mint account is read: not zero, not this sleeve's reserve,
+        // not listed twice in this sleeve.
+        let mints = &starters[next..next + n];
+        for (i, mint) in mints.iter().enumerate() {
+            let address = key(mint);
+            require!(address != [0; 32] && &address != reserve, VaultError::BadConfig);
+            require!(!mints[..i].iter().any(|m| key(m) == address), VaultError::BadConfig);
+            crate::token::read_mint(mint, &address)?;
+            w.put(&address);
+        }
+        next += n;
     }
-    w.put(&compact[PREFIX..]);
+    w.put(&compact[len - SETUP_TAIL_LEN..]);
     w.done();
     let (config, agent_fee) = opening::read_setup(setup, crate::TAG_WALLET_OPEN).map_err(VaultError::from)?;
     let expiry = r.i64()?;

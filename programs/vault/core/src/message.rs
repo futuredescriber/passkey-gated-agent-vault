@@ -41,6 +41,8 @@ pub const KIND_SWITCH_EXIT: u8 = 10;
 pub const KIND_ADD_TOKEN: u8 = 13;
 /// payload: the setup's SHA-256 (32) | the creator wallet (32). Opens and activates a vault.
 pub const KIND_WALLET_OPEN: u8 = 14;
+/// payload: `SaleList::signed_bytes()` of the pending sale list.
+pub const KIND_APPROVE_SALES: u8 = 15;
 
 /// Copies `bytes` into `out` at `at`; returns the index after them.
 fn put(out: &mut [u8; HEADER_LEN], at: usize, bytes: &[u8]) -> usize {

@@ -3,7 +3,9 @@
 //! Read `REVIEW_GUIDE.md` first. In short: funds sit in token accounts owned
 //! by data-less program addresses (one per sleeve) that only this program
 //! can sign for. A proposer records a proposal, the owner's passkey approves
-//! it, and an executor carries out a swap by "hand over, then check". Every
+//! it (or a list of up to eight sales, with one signature), and an executor
+//! carries out a swap by "hand over, then check", or
+//! anyone carries out an approved move between two of its sleeves. Every
 //! vault is made by `wallet_open`: the funding wallet and the owner's passkey
 //! open and activate it in one transaction, it pays only that wallet, and its
 //! settings never change (`ix/open.rs`). The owner's passkey alone can
@@ -36,6 +38,7 @@ pub mod ix {
     pub mod housekeeping;
     pub mod open;
     pub mod proposal;
+    pub mod sales;
     pub mod settings;
     pub mod stray;
     pub mod swap;
@@ -48,7 +51,7 @@ use pinocchio::{AccountView, Address, ProgramResult};
 /// A 32-byte account address as stored in the vault.
 pub type Key = [u8; 32];
 
-// Never reuse 0 (`create_vault`), 6 (`execute_move`), 9 (`start_recovery_exit`),
+// Never reuse 0 (`create_vault`), 6 (an earlier `execute_move`), 9 (`start_recovery_exit`),
 // 10 (`cancel_recovery_exit`), 14 (`start_change`), 15 (`cancel_change`),
 // 16 (`apply_change`), 18 (`activate`), 19 (`recovery_lock_down`), 20
 // (`recovery_cancel_change`), 21 (`open`), 22 (`refund`), 24
@@ -69,11 +72,16 @@ pub const TAG_CLOSE_TO_SOURCE: u8 = 26;
 pub const TAG_SWEEP_STRAY: u8 = 27;
 pub const TAG_ADD_TOKEN: u8 = 28;
 pub const TAG_WALLET_OPEN: u8 = 29;
+pub const TAG_EXECUTE_MOVE: u8 = 30;
+pub const TAG_RECORD_SALES: u8 = 31;
+pub const TAG_APPROVE_SALES: u8 = 32;
+pub const TAG_LOAD_SALE: u8 = 33;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
-    // Tag 29 takes up to 18 accounts. Read one more so it can reject extras.
-    pinocchio::program_entrypoint!(crate::process_instruction, 19);
+    // Tag 29 takes up to 42 accounts (10, then at most 8 starter mints for
+    // each of 4 sleeves). Read one more so it can reject extras.
+    pinocchio::program_entrypoint!(crate::process_instruction, 43);
     pinocchio::no_allocator!();
     pinocchio::nostd_panic_handler!();
 }
@@ -100,6 +108,10 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
         TAG_BEGIN_SWAP => swap::begin_swap(program_id, accounts, rest),
         TAG_FINISH_SWAP => swap::finish_swap(program_id, accounts, rest),
         TAG_WITHDRAW => transfer::withdraw(program_id, accounts, rest),
+        TAG_EXECUTE_MOVE => transfer::execute_move(program_id, accounts, rest),
+        TAG_RECORD_SALES => sales::record_sales(program_id, accounts, rest),
+        TAG_APPROVE_SALES => sales::approve_sales(program_id, accounts, rest),
+        TAG_LOAD_SALE => sales::load_sale(program_id, accounts, rest),
         TAG_EXIT => exit::exit(program_id, accounts, rest),
         TAG_SWEEP => exit::sweep(program_id, accounts, rest),
         TAG_SWEEP_SOL => exit::sweep_sol(program_id, accounts, rest),

@@ -11,8 +11,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, RPC, T, V,
-  PROXY, confirmAndGo, confirmedVault, copyPasskeys, env, feeKey, hostOf, link, newDevice, open, openDetails, ownerPasskey, pins, probe, propose, setup, shot, tamper, teardown, textOf, utc, waitState,
+  H, LOCAL, ORIGIN_A, ORIGIN_B, PORT_A, PORT_B, PROGRAM_ID, RPC, T, V,
+  PHONE_SCREEN, PROXY, buyTokens, confirmAndGo, confirmedVault, copyPasskeys, env, feeKey, hostOf, link, newDevice, open, openDetails, ownerPasskey, pins, probe, propose, recordSales, setup, shot, tamper, teardown, textOf, utc, waitState,
 } from './env.mjs';
 
 const WSOL = V.WSOL_MINT;
@@ -80,7 +80,7 @@ test('the setup page enrols a passkey and signs wallet-opening proofs, and refus
 
 test('swap: proposal → link → exact sentence, banner, lock status → approve → approved on chain; executor swaps; overview updated', async () => {
   main = await confirmedVault(pkA, { tokens: [token] });
-  await H.fundSleeve(main, 0, token, 0n);
+  await H.fundSleeve(main, 1, token, 0n);
   await env.ata(main.executor.address, WSOL);
   await env.mintTo(token, await env.ata(main.executor.address, token), 150_000_000n);
   const now = env.now();
@@ -92,7 +92,7 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   assert.equal(await page.locator('#banner').isHidden(), true);
   // Everything else is under Details.
   await openDetails(page);
-  assert.equal(await textOf(page, '#full'), `Treasury: sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600, env.now())}.`);
+  assert.equal(await textOf(page, '#full'), `Sleeve 1: sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600, env.now())}.`);
   assert.match(await textOf(page, '#full'), /UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d your time\)\.$/);
   assert.deepEqual(await page.locator('#full .label').allInnerTexts(), ['SOL']);
   assert.equal(await page.locator('#step2').isHidden(), true);
@@ -112,14 +112,14 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   // The executor carries it out with a stand-in route.
   await env.ok(H.swapIxs(main, { inputMint: WSOL, outputMint: token, deliver: 150_000_000n }), [main.executor], { feePayer: main.executor });
   assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: main.vault })), 'ready');
-  const s0 = page.locator('section.sleeve[data-sleeve="0"]');
-  assert.equal(await s0.locator('[data-k="window"]').innerText(), 'Bought in the last 24 hours: 0.025 SOL of 0.50 SOL (0.475 SOL left)');
-  assert.deepEqual((await s0.locator('[data-k="balance"]').allInnerTexts()).sort(), [
-    `Holds 150.00 unlisted token (${token}) in account ${V.associatedTokenAddress(H.sleeveOf(main, 0), token)}`,
-    `Holds ${sol(env.balance(main.wsol))} SOL (${WSOL}) in account ${main.wsol}`,
+  const s1 = page.locator('section.sleeve[data-sleeve="1"]');
+  assert.equal(await s1.locator('[data-k="window"]').innerText(), 'Bought in the last 24 hours: 0.025 SOL of 0.50 SOL (0.475 SOL left)');
+  assert.deepEqual((await s1.locator('[data-k="balance"]').allInnerTexts()).sort(), [
+    `Holds 150.00 unlisted token (${token}) in account ${V.associatedTokenAddress(H.sleeveOf(main, 1), token)}`,
+    `Holds ${sol(env.balance(main.tradingWsol))} SOL (${WSOL}) in account ${main.tradingWsol}`,
   ].sort());
-  assert.equal(await s0.locator('[data-k="position"]').innerText(), `Bought and still held: 150.00 unlisted token (${token}), which cost 0.025 SOL`);
-  assert.equal(await s0.locator('[data-k="sell-window"]').innerText(), 'Sold in the last 24 hours, counted at purchase cost: 0.00 SOL of 0.50 SOL');
+  assert.equal(await s1.locator('[data-k="position"]').innerText(), `Bought and still held: 150.00 unlisted token (${token}), which cost 0.025 SOL`);
+  assert.equal(await s1.locator('[data-k="sell-window"]').innerText(), 'Sold in the last 24 hours, counted at purchase cost: 0.00 SOL of 0.80 SOL');
   assert.match(await textOf(page, '#ov-keys'), /Bought by this vault in the last 24 hours: 0\.025 SOL/);
   assert.match(await textOf(page, '#ov-proposal'), /No pending proposal\./);
   await shot(page, 'overview');
@@ -133,10 +133,10 @@ test('sell: the minimum against the recorded purchase cost, and the sell window'
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58 })), 'ready');
   assert.equal(await textOf(page, '#sentence'), `Sell token ${T.shortAddress(token)} with 150.00? You get at least 0.02 SOL.`);
   await openDetails(page);
-  assert.match(await textOf(page, '#full'), /^Treasury: sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
+  assert.match(await textOf(page, '#full'), /^Sleeve 1: sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
   const f = await facts(page);
   assert.ok(f.includes('This is a sell. These 150.00 of an unlisted token cost this vault 0.025 SOL on average. The minimum, 0.02 SOL, is 80% of that.'), f.join('\n'));
-  assert.ok(f.includes('Sells count at what the units cost: this one counts 0.025 SOL. Sold in the last 24 hours, counted that way: 0.00 SOL of 0.50 SOL.'), f.join('\n'));
+  assert.ok(f.includes('Sells count at what the units cost: this one counts 0.025 SOL. Sold in the last 24 hours, counted that way: 0.00 SOL of 0.80 SOL.'), f.join('\n'));
   await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: main.proposer.address, vault: main.vault })], [main.proposer]);
 });
 
@@ -153,6 +153,116 @@ test('approve link with a name: the name replaces "Your agent" in the done sente
   // A link with markup in the name is refused and nothing is rendered as HTML.
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58, name: '<img src=x onerror=alert(1)>' })), 'bad-link');
   assert.equal(await page.locator('img').count(), 0);
+});
+
+test('moves between sleeves, with the owner\'s own names in the link: labels beside the sleeve number, no swap in the treasury', async () => {
+  const I = V.instructions;
+  const usdc = { reserveMint: V.USDC_MINT, perTradeCap: 5_000_000n, dayCap: 25_000_000n, strict: true, expandable: true, tokens: [] };
+  const solSleeve = { reserveMint: WSOL, perTradeCap: 10_000_000n, dayCap: 50_000_000n, strict: true, expandable: true, tokens: [] };
+  const v = await confirmedVault(pkA, { trading: 0n, sleeves: [I.TREASURY, { ...solSleeve, tokens: [token] }, solSleeve, usdc] });
+  const page = A.page;
+  const names = '0:Home base,1:Meme,3:Blue chip';
+  await assert.rejects(propose(v, { sleeve: 0, inputMint: WSOL, outputMint: token, amount: 1_000_000n }), 'the program refuses a swap in the treasury');
+  const move = async (terms, sentence) => {
+    await env.ok([I.recordMove({ programId: PROGRAM_ID, proposer: v.proposer.address, vault: v.vault, ...terms, approveBy: env.now() + 600 })], [v.proposer]);
+    const { seq } = env.vault(v.vault).proposal;
+    const url = (extra) => link(PORT_A, { do: 'approve', rpc: RPC, vault: v.vault, seq, fee: fee.b58, ...extra });
+    // Without names: the defaults.
+    assert.equal(await open(page, url()), 'ready');
+    assert.equal(await textOf(page, '#sentence'), sentence.replace(/ \("[^"]+"\)/g, ''));
+    assert.equal(await open(page, url({ names })), 'ready');
+    assert.equal(await textOf(page, '#sentence'), sentence);
+    assert.ok((await page.locator('main').textContent()).includes(T.NAMES_NOT_CHECKED));
+    assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+    await env.ok([I.executeMove({ programId: PROGRAM_ID, vault: v.vault, from: terms.from, to: terms.to, mint: terms.mint })], []);
+  };
+  await env.ata(H.sleeveOf(v, 1), WSOL);
+  const before = env.balance(v.wsol);
+  await move({ from: 0, to: 1, mint: WSOL, amount: 100_000_000n }, 'Move 0.10 SOL from Treasury ("Home base") to Sleeve 1 ("Meme")? It stays in this vault.');
+  assert.deepEqual([env.balance(v.wsol), env.balance(v.tradingWsol)], [before - 100_000_000n, 100_000_000n]);
+  await env.mintTo(V.USDC_MINT, await env.ata(H.sleeveOf(v, 0), V.USDC_MINT), 10_000_000n);
+  await env.ata(H.sleeveOf(v, 3), V.USDC_MINT);
+  await move({ from: 0, to: 3, mint: V.USDC_MINT, amount: 4_000_000n }, 'Move 4.00 USDC from Treasury ("Home base") to Sleeve 3 ("Blue chip")? It stays in this vault.');
+  await env.ata(H.sleeveOf(v, 2), WSOL);
+  await move({ from: 1, to: 2, mint: WSOL, amount: 25_000_000n }, 'Move 0.025 SOL from Sleeve 1 ("Meme") to Sleeve 2? It stays in this vault.');
+  // The overview: one section per sleeve, the number first, and the treasury's says it never trades.
+  assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: v.vault, names })), 'ready');
+  assert.equal(await page.locator('section.sleeve').count(), 4);
+  assert.match(await page.locator('section.sleeve[data-sleeve="0"]').textContent(), /^Treasury \("Home base"\)[\s\S]*never trades/i);
+  assert.match(await page.locator('section.sleeve[data-sleeve="3"]').textContent(), /^Sleeve 3 \("Blue chip"\)/);
+  // A name that could pass for another sleeve is refused with the link.
+  assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: v.vault, names: '1:Treasury' })), 'bad-link');
+});
+
+test('a sale list: the total first, every sale with its minimum, one tap, and each sale runs on its own', async () => {
+  const I = V.instructions;
+  const other = await env.createMint({ decimals: 6 });
+  const v = await confirmedVault(pkA, { tokens: [token, other] });
+  await buyTokens(v, [token, other]);
+  const record = () => recordSales(v, [{ token, minOut: 48_000_000n }, { token: other, minOut: 20_000_000n }]);
+  const page = A.page;
+  const url = (seq) => link(PORT_A, { do: 'approvesales', rpc: RPC, vault: v.vault, seq, fee: fee.b58, name: 'Robin' });
+  const first = await record();
+  assert.equal(await open(page, url(first + 1n)), 'no-proposal', 'another list\'s number');
+  assert.equal(await open(page, url(first)), 'ready');
+  assert.equal(await textOf(page, '#sentence'), 'Sell 2 tokens? In total you get at least 0.068 SOL.');
+  assert.equal(await textOf(page, '#go'), 'Approve all 2 with Face ID');
+  assert.equal(await textOf(page, '#terms .total'), 'At least 0.068 SOL in total, if every sale goes through.');
+  assert.deepEqual(await page.locator('#terms .sale').allInnerTexts(), [
+    `1. Sell 100.00 of token ${T.shortAddress(token)} for at least 0.048 SOL from Sleeve 1 (96% of what it cost).`,
+    `2. Sell 100.00 of token ${T.shortAddress(other)} for at least 0.02 SOL from Sleeve 1 (40% of what it cost).`,
+  ]);
+  assert.deepEqual((await page.locator('#terms .token').allInnerTexts()).map((a) => a.replaceAll(' ', '')), [token, other]);
+  assert.match((await page.locator('#terms .warn').allInnerTexts())[0], /sale 2 could return as little as 40%/);
+  await openDetails(page);
+  assert.ok((await facts(page)).includes('Sleeve 1: sales count at what the tokens cost. These count 0.10 SOL. Already sold in the last 24 hours, counted that way: 0.00 SOL of 0.80 SOL.'));
+  await shot(page, 'sales');
+  // Replaced by the agent while the screen is open: the tap signs nothing.
+  await env.ok([I.cancelProposal({ programId: PROGRAM_ID, proposer: v.proposer.address, vault: v.vault })], [v.proposer]);
+  const second_ = await record();
+  assert.ok(['no-proposal', 'changed'].includes(await confirmAndGo(page, null)));
+  assert.equal(await open(page, url(second_)), 'ready');
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(await textOf(page, '#status'), 'Approved. Robin has 2 minutes to carry out all 2. Any sale that misses its minimum is skipped.');
+  assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: v.vault })), 'ready');
+  assert.match(await textOf(page, '#ov-proposal'), /^Sale list from number \d+: Approve this list of 2 sales\..*2 of 2 not carried out yet\.$/);
+  const load = (index) => I.loadSale({ programId: PROGRAM_ID, executor: v.executor.address, vault: v.vault, index });
+  await env.fails([load(0), ...H.swapIxs(v, { inputMint: token, outputMint: WSOL, deliver: 47_000_000n })], [v.executor], 'MinOutNotMet', { feePayer: v.executor });
+  await env.ok([load(1), ...H.swapIxs(v, { inputMint: other, outputMint: WSOL, deliver: 21_000_000n })], [v.executor], { feePayer: v.executor });
+  assert.deepEqual(env.vault(v.vault).sales.entries.map((e) => e.used), [false, true]);
+});
+
+test('a full sale list on a phone: all eight sales can be read at 375 pixels, and one tap approves them', async () => {
+  const tokens = [token];
+  while (tokens.length < 8) tokens.push(await env.createMint({ decimals: 6 }));
+  const v = await confirmedVault(pkA, { tokens });
+  await buyTokens(v, tokens);
+  const minimums = tokens.map((_, i) => (i === 7 ? 20_000_000n : 45_000_000n));
+  const seq = await recordSales(v, tokens.map((t, i) => ({ token: t, minOut: minimums[i] })));
+  const phone = await newDevice({ screen: PHONE_SCREEN });
+  devices.push(phone);
+  await copyPasskeys(A, phone);
+  const { page } = phone;
+  assert.equal(await open(page, link(PORT_A, { do: 'approvesales', rpc: RPC, vault: v.vault, seq, fee: fee.b58, name: 'Robin' })), 'ready');
+  assert.equal(await textOf(page, '#sentence'), 'Sell 8 tokens? In total you get at least 0.335 SOL.');
+  assert.equal(await textOf(page, '#terms .total'), 'At least 0.335 SOL in total, if every sale goes through.');
+  assert.deepEqual(await page.locator('#terms .sale').allInnerTexts(), tokens.map((t, i) =>
+    `${i + 1}. Sell 100.00 of token ${T.shortAddress(t)} for at least ${i === 7 ? '0.02' : '0.045'} SOL from Sleeve 1 (${i === 7 ? 40 : 90}% of what it cost).`));
+  assert.deepEqual((await page.locator('#terms .token').allInnerTexts()).map((a) => a.replaceAll(' ', '')), tokens);
+  assert.equal(await textOf(page, '#go'), 'Approve all 8 with Face ID');
+  // Nothing runs off the side of the screen, and nothing covers a sale, its address or the button once it is scrolled to.
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the page scrolls sideways');
+  const hidden = await page.locator('#sentence, #terms .total, #terms .sale, #terms .token, #terms .warn, #go').evaluateAll((all) => all.filter((x) => {
+    x.scrollIntoView({ block: 'center' });
+    const r = x.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !(r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= window.innerWidth && at && (x.contains(at) || at.contains(x)));
+  }).map((x) => x.textContent));
+  assert.deepEqual(hidden, []);
+  await shot(page, 'sales-8');
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(await textOf(page, '#status'), 'Approved. Robin has 2 minutes to carry out all 8. Any sale that misses its minimum is skipped.');
+  const { sales } = env.vault(v.vault);
+  assert.deepEqual([sales.state, sales.count, sales.left], [V.PROPOSAL_STATE.approved, 8, 8]);
 });
 
 test('withdraw: its own banner and consequence, the decimals signed, a typed second step; then the SOL arrives', async () => {
@@ -177,7 +287,7 @@ test('lock down: permanent, said plainly, second step', async () => {
   const page = A.page;
   assert.equal(await open(page, link(PORT_A, { do: 'lockdown', rpc: RPC, vault: second.vault, fee: fee.b58 })), 'ready');
   assert.equal(await textOf(page, '#banner'), '⚠ LOCK DOWN: PERMANENT');
-  assert.equal(await textOf(page, '#sentence'), 'Lock down this vault: cancel the pending proposal, and refuse new ones.');
+  assert.equal(await textOf(page, '#sentence'), 'Lock down this vault: cancel the pending proposal or sale list, and refuse new ones.');
   await shot(page, 'lockdown');
   assert.equal(await confirmAndGo(page, 'LOCK'), 'done', await textOf(page, '#status'));
   assert.equal(env.vault(second.vault).lockedDown, true);
@@ -186,8 +296,8 @@ test('lock down: permanent, said plainly, second step', async () => {
 test('exit with no link (manual mode: own endpoint and pasted fee key), then sweep everything to the source wallet', async () => {
   const page = A.page;
   const own = await feeKey(0.5);
-  await H.fundSleeve(second, 0, token, 0n);
-  await env.mintTo(token, V.associatedTokenAddress(H.sleeveOf(second, 0), token), 3_000_000n);
+  await H.fundSleeve(second, 1, token, 0n);
+  await env.mintTo(token, V.associatedTokenAddress(H.sleeveOf(second, 1), token), 3_000_000n);
   assert.equal(await open(page, `${ORIGIN_A}/`), 'ready');
   await page.fill('#manual-rpc', RPC);
   await page.fill('#manual-vault', second.vault);
@@ -232,7 +342,7 @@ test('phone: one sentence and one button; the refund key this phone keeps pays t
   const refund = await feeKey(0.01);
   phone = await confirmedVault(pkA, { tokens: [token], refundKey: refund });
   phone.refund = refund;
-  await H.fundSleeve(phone, 0, token, 0n);
+  await H.fundSleeve(phone, 1, token, 0n);
   const p = await propose(phone, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
   const page = A.page;
   await keep(page, phone.vault, refund.secret);
@@ -304,7 +414,7 @@ test('phone: a kept refund key too poor to pay is said in one sentence, and a pa
   const page = A.page;
   const poor = await feeKey(0);
   const ctx = await confirmedVault(pkA, { tokens: [token], refundKey: poor });
-  await H.fundSleeve(ctx, 0, token, 0n);
+  await H.fundSleeve(ctx, 1, token, 0n);
   const p = await propose(ctx, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
   await keep(page, ctx.vault, poor.secret);
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: ctx.vault, seq: p.seq })), 'ready');
@@ -407,7 +517,7 @@ test("no key in this browser (an iPhone's Chrome; the vault was set up in Safari
   const safari = await newDevice({ userAgent: `${IOS} Version/17.4 Mobile/15E148 Safari/604.1` });
   devices.push(chrome, safari);
   const v = await confirmedVault(pkA, { tokens: [token] });
-  await H.fundSleeve(v, 0, token, 0n);
+  await H.fundSleeve(v, 1, token, 0n);
   const q = await propose(v, { inputMint: WSOL, outputMint: token, amount: 1_000_000n, minOut: 1_000n, approveBy: env.now() + 600 });
   for (const url of [link(PORT_A, { do: 'approve', rpc: RPC, vault: v.vault, seq: q.seq }), link(PORT_A, { do: 'exit', rpc: RPC, vault: v.vault })]) {
     const { page } = chrome;

@@ -365,11 +365,32 @@ pub fn apply_starting_config<H: Host>(host: &H, v: &mut Vault, config: &[u8]) ->
     Ok(())
 }
 
+/// Whether every opened sleeve is fixed (`strict` 1) or expandable (2).
+fn modes_ok(v: &Vault) -> bool {
+    let mut i = 0;
+    while i < v.sleeve_count as usize && i < MAX_SLEEVES {
+        if !(v.sleeves[i].strict == 1 || v.sleeves[i].strict == 2) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether a sleeve has the treasury's settings: wrapped SOL as its reserve,
+/// and nothing to trade with, since the treasury never trades
+/// (`proposal::check_swap`): zero caps (the per-trade cap is at most the
+/// 24-hour cap, `check_caps`) and a fixed, empty token list.
+fn is_treasury(s: &Sleeve) -> bool {
+    s.reserve_mint == WSOL_MINT && s.day_cap.get() == 0 && s.strict == 1 && s.token_count == 0
+}
+
 /// The rules a setup's configuration keeps besides those of every
 /// configuration, in order: one starting passkey; no destination and a
-/// refund key (stored as the recovery key); one sleeve, fixed or
-/// expandable; its reserve wrapped SOL; one agent key, not zero; and the
-/// agent key is not the refund key.
+/// refund key (stored as the recovery key); one to `MAX_SLEEVES` sleeves,
+/// each fixed or expandable; sleeve 0 the treasury (`is_treasury`; the
+/// others' reserves are known reserve assets, `check_caps`); one agent key,
+/// not zero; and the agent key is not the refund key.
 pub fn check_setup_shape(v: &Vault) -> Result<(), Error> {
     if v.unproven_count != 1 {
         return Err(Error::BadConfig);
@@ -377,10 +398,10 @@ pub fn check_setup_shape(v: &Vault) -> Result<(), Error> {
     if !(v.destination_count == 0 && v.has_recovery == 1) {
         return Err(Error::BadConfig);
     }
-    if !(v.sleeve_count == 1 && (v.sleeves[0].strict == 1 || v.sleeves[0].strict == 2)) {
+    if !(v.sleeve_count >= 1 && v.sleeve_count as usize <= MAX_SLEEVES && modes_ok(v)) {
         return Err(Error::BadConfig);
     }
-    if v.sleeves[0].reserve_mint != WSOL_MINT {
+    if !is_treasury(&v.sleeves[0]) {
         return Err(Error::BadConfig);
     }
     if !(v.proposer == v.executor && v.proposer != [0; 32]) {

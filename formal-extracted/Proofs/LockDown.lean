@@ -27,7 +27,7 @@ theorem check_lock_down_spec (v : state.Vault) :
 /-- `lock` never fails. If the vault is opened but its creator is not
     confirmed it returns `CreatorNotConfirmed` and changes nothing;
     otherwise it returns `Ok`, sets `locked_down` to 1 and empties the
-    proposal slot, and changes nothing else. -/
+    proposal slot and the sale list, and changes nothing else. -/
 @[step]
 theorem lock_spec (v : state.Vault) :
     lock.lock v ⦃ r v' =>
@@ -35,7 +35,8 @@ theorem lock_spec (v : state.Vault) :
         r = .Err .CreatorNotConfirmed ∧ v' = v
       else
         r = .Ok () ∧
-        v' = { v with locked_down := 1#u8, proposal := { v.proposal with state := 0#u8 } } ⦄ := by
+        v' = { v with locked_down := 1#u8, proposal := { v.proposal with state := 0#u8 },
+                      sales := { v.sales with status := 0#u8 } } ⦄ := by
   unfold lock.lock
   simp only [state.PROPOSAL_NONE]
   by_cases h0 : v.opened = 0#u8 <;> by_cases h1 : v.creator_confirmed = 1#u8 <;> simp [h0, h1]
@@ -74,11 +75,12 @@ theorem lock_down_refines_model
     · simp [hopen, e] at h'
   simp only [hc, or_true, not_true_eq_false, ↓reduceIte, true_and] at h'
   subst h'
-  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩ := hl
-  refine ⟨fun hv => ⟨?_, ?_, hv⟩, ⟨g1, by simp [Vault.controlAfter, g2, hc], ?_, g4, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14⟩, rfl⟩
+  obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl
+  refine ⟨fun hv => ⟨?_, ?_, hv⟩, ⟨g1, by simp [Vault.controlAfter, g2, hc], ?_, g4, ?_, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, ?_⟩, rfl⟩
   · simp [g2, hc]
   · simp [g3, h0]
   · simp [Vault.controlAfter]
   · simp [Vault.controlAfter, slotOf]
+  · simp [Vault.controlAfter]
 
 end Proofs
