@@ -203,11 +203,7 @@ theorem move_authorized : Claim.move_authorized := by
   intro env hist s p z r step
   cases step with | commit now g runtime funds seq =>
     obtain ⟨lock, ex, mv, ⟨tm, hs, _⟩, _⟩ := g
-    have closed : s.swap = none := by
-      rcases seq with sn | ⟨_, _, _, _, eq⟩ | ⟨_, _, _, _, _, eq⟩
-      · exact sn
-      · cases eq
-      · cases eq
+    have closed := no_open_swap seq (by simp) (by simp)
     exact ⟨move_approved_alone r (approved_by r (.inl hs)) mv, mv, by simpa using lock, ex, closed, rfl⟩
 
 private theorem moved_sublist (hist : List Event) :
@@ -224,53 +220,47 @@ theorem moves_once : Claim.moves_once := by
   intro env hist s r
   exact (executed_proposals_unique r).sublist (moved_sublist hist)
 
+/-- A transfer between two different accounts changes only their balances. -/
+private theorem transfer_effect (l : Ledger) (n : Nat) (apart : a ≠ b) :
+    applyMoves l [⟨a, b, n⟩] a = l a - n ∧ applyMoves l [⟨a, b, n⟩] b = l b + n ∧
+    ∀ k, k ≠ a → k ≠ b → applyMoves l [⟨a, b, n⟩] k = l k := by
+  refine ⟨?_, ?_, fun k ha hb => ?_⟩
+  · simp [applyMoves, net, Ne.symm apart] <;> omega
+  · simp [applyMoves, net, apart]
+  · simp [applyMoves, net, Ne.symm ha, Ne.symm hb]
+
 theorem move_effect : Claim.move_effect := by
   intro env hist s p z r step
   cases step with | commit now g runtime funds seq =>
     obtain ⟨_, _, mvk, ⟨tm, hs, _⟩, sl, tsl, ne⟩ := g
     obtain ⟨-, -, -, terms⟩ := slot_terms r p (.inr ⟨tm, hs⟩)
-    obtain ⟨-, -, reserve⟩ := terms mvk
     have apart : holding env.deployment p.sleeve p.input ≠ holding env.deployment p.toSleeve p.input :=
       funds.2.1.2
-    have tok : ∀ m a, (after env.deployment now s (.executeMove p)).tokens m a =
+    have tokens : (after env.deployment now s (.executeMove p)).tokens = fun m =>
         if m = p.input then
           applyMoves (s.tokens p.input) [⟨holding env.deployment p.sleeve p.input,
-            holding env.deployment p.toSleeve p.input, p.amount⟩] a
-        else s.tokens m a := by
-      intro m a
+            holding env.deployment p.toSleeve p.input, p.amount⟩]
+        else s.tokens m := by
+      funext m a
       by_cases hm : m = p.input
       · subst hm; simp [after, tokenAfter, tokenTransfer, withheld]
       · simp [after, tokenAfter, tokenTransfer, hm, Ne.symm hm]
-    have srcT : (after env.deployment now s (.executeMove p)).tokens p.input
-        (holding env.deployment p.sleeve p.input) =
-        s.tokens p.input (holding env.deployment p.sleeve p.input) - p.amount := by
-      rw [tok]; simp only [ite_true, applyMoves, net, List.map_cons, List.map_nil, List.sum_cons,
-        List.sum_nil, beq_iff_eq, Ne.symm apart, ite_false]; omega
-    have dstT : (after env.deployment now s (.executeMove p)).tokens p.input
-        (holding env.deployment p.toSleeve p.input) =
-        s.tokens p.input (holding env.deployment p.toSleeve p.input) + p.amount := by
-      rw [tok]; simp only [ite_true, applyMoves, net, List.map_cons, List.map_nil, List.sum_cons,
-        List.sum_nil, beq_iff_eq, apart, ite_false]; omega
-    refine ⟨sl, tsl, ne, reserve, apart, srcT, dstT, by rw [srcT, dstT]; omega, ?_, ?_, ?_,
-      by simp [beneficiaries], by simp [after, controlAfter]⟩
-    · intro m a h
-      rw [tok]
-      by_cases hm : m = p.input
-      · subst hm
-        rcases h with h | ⟨h1, h2⟩
-        · exact absurd rfl h
-        · simp [applyMoves, net, Ne.symm h1, Ne.symm h2]
-      · simp [hm]
-    · intro a h1 h2
-      simp only [after, moves]
-      split <;> simp [applyMoves, net, Ne.symm h1, Ne.symm h2]
-    · simp only [after, moves]
-      split
-      · rename_i native
-        have wapart : env.deployment.wrappedAt p.sleeve ≠ env.deployment.wrappedAt p.toSleeve := by
-          simpa [holding, native] using apart
-        simp [applyMoves, net, wapart, Ne.symm wapart] <;> omega
-      · simp [applyMoves, net]
+    obtain ⟨source, dest, others⟩ := transfer_effect (s.tokens p.input) p.amount apart
+    simp only [tokens, ite_true]
+    refine ⟨sl, tsl, ne, (terms mvk).2.2, apart, source, dest, by omega, fun m a h => ?_, ?_⟩
+    · split
+      · subst m
+        obtain ⟨h1, h2⟩ := h.resolve_left (· rfl)
+        exact others a h1 h2
+      · rfl
+    simp only [after, moves]
+    split
+    · rename_i native
+      have wapart : env.deployment.wrappedAt p.sleeve ≠ env.deployment.wrappedAt p.toSleeve := by
+        simpa [holding, native] using apart
+      obtain ⟨source, dest, others⟩ := transfer_effect s.lamports p.amount wapart
+      exact ⟨others, by omega, rfl, by simp [controlAfter]⟩
+    · exact ⟨by simp [applyMoves, net], by simp [applyMoves, net], rfl, by simp [controlAfter]⟩
 
 /-- While the treasury's list is empty and fixed, no swap proposal names it. -/
 private theorem treasury_quiet (r : Reach env hist s) :
@@ -370,31 +360,10 @@ theorem tokens_leave_only_approved : Claim.tokens_leave_only_approved := by
   · exact .inr (.inr (.inr ⟨which, pays⟩))
 
 theorem agent_cannot_move : Claim.agent_cannot_move := by
-  intro env hist s r
-  suffices h : (∀ p tm, ¬ Standing s p tm) ∧ ∀ p, Event.executeMove p ∉ hist from h.2
-  induction r with
-  | nil => simp [initial, Standing]
-  | @next hist s e z prev step ih =>
-    obtain ⟨noApp, noMove⟩ := ih
-    have hp := passkey_events_need_signature step
-    cases step with | commit now g runtime funds seq =>
-      cases e <;> simp only [Event.passkeySigned] at hp <;> try contradiction
-      case executeMove p =>
-        obtain ⟨tm, hs, _⟩ := g.2.2.2.1
-        exact absurd (.inl hs) (noApp p tm)
-      case loadSale signer p =>
-        obtain ⟨_, _, _, _, ps, tm, hs, mem, _⟩ := g
-        exact absurd (.inr ⟨ps, hs, mem⟩) (noApp p tm)
-      all_goals
-        refine ⟨fun q tm h => ?_, fun q mem => ?_⟩
-        · simp only [Standing, after, controlAfter] at h
-          first
-            | exact noApp q tm h
-            | exact noApp q tm (.inr (h.resolve_left (by simp)))
-            | (simp at h; done)
-        · rcases List.mem_cons.mp mem with h | old
-          · cases h
-          · exact noMove q old
+  intro env hist s r p mem
+  obtain ⟨_, _, _, prev, step⟩ := accepted r _ mem
+  obtain ⟨_, _, signed⟩ := (move_authorized prev step).1
+  exact signed
 
 /-! ## A move the model accepts -/
 
