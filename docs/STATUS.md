@@ -23,7 +23,7 @@ keys.
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `sign-opening` (desktop Wallet Standard handoff), `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `recover`, `demo`, plus browser-safe v1 opening rules (`v1.js`, `opening-rules.js`). One dependency, `@noble/curves`, for IC certificate signatures |
 | Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Also: sale lists, a move between sleeves on `approve`, the owner's own sleeve names as unchecked labels, `addtoken` by sleeve, and an open link with optional trading sleeves (unit tests 126/126, `page.mjs check` and the canister suite 9/9; browser suite 78/78 at `23546dd`). Deployed and locked on a local PocketIC replica in tests; not hosted |
 | Hermes plugin (`integrations/hermes/agent-vault`) | Built and tested locally: 10 tools (`agent_vault_propose_move`, `agent_vault_info`, `agent_vault_invite`, `agent_vault_find_vault`, `agent_vault_prepare_invitation`, `agent_vault_status`, `agent_vault_close_table`, `agent_vault_propose_trade`, `agent_vault_trade_status`, `agent_vault_execute_trade`), generated agent key, background approval watcher (`watch.mjs`), and exact verifier copy of kit/client. Not in the Hermes catalog, no release pinned, and no trade router of its own |
-| Lean 4 formal model & extraction (`formal/`, `formal-extracted/`) | Built and checked locally and in CI on Lean 4.36.0: `formal/Blueprint.lean` certifies 55 theorems, covering several sleeves, moves, a treasury that never trades and sale lists; [CLAIMS.md](../formal/CLAIMS.md) says what each one means. The Charon/Aeneas extraction of `programs/vault/core` (all 20 instructions' plain-data rules, account checks, and passkey approval byte checks), for up to four sleeves, `execute_move` and sale lists: 32 claims in `Proofs.Blueprint.certified` and 930 theorems on the three standard axioms |
+| Lean 4 formal model & extraction (`formal/`, `formal-extracted/`) | Built and checked locally and in CI on Lean 4.36.0: `formal/Blueprint.lean` certifies 51 theorems, covering several sleeves, moves, a treasury that never trades and sale lists; [CLAIMS.md](../formal/CLAIMS.md) says what each one means. The Charon/Aeneas extraction of `programs/vault/core` (all 20 instructions' plain-data rules, account checks, and passkey approval byte checks), for up to four sleeves, `execute_move` and sale lists: 33 claims in `Proofs.Blueprint.certified` and 956 theorems on the three standard axioms |
 | Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (8 checks + `--ic-local`). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see below) |
 | CI workflow (`.github/workflows/checks.yml`) | 10 jobs: `formal-lean`, `claims-index` (`scripts/check-claims.mjs`), `formal-extracted` (extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `hermes-plugin`, `approval-page` (`page.mjs check` + unit), `expected-build`, and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
 | Devnet / real-device runs | Throwaway devnet runs recorded below (`devnet-test-1`, `rehearsal-1`, `phone-run-1`, `phone-run-2` with iPhone Safari + Face ID + Phantom); nothing released, full cross-device checklist open |
@@ -188,6 +188,51 @@ and spending money each require the project owner's approval.
 ---
 
 # Recorded test runs (chronological log)
+
+## Six changes to the claims (`claude/project-thread-r7pe7z`)
+
+**Not merged.** No Rust changed. The model and the claims did:
+
+- The model now pays the vault account's extra SOL only when sleeve 0 is swept,
+  and moves SOL with Token-2022's own wrapped SOL, as the program does. The
+  extraction's proofs follow. One new assumption comes with it: which address
+  that mint has (`Keys.wsol2022`). What is left of the two gaps is
+  [limit 10](../formal/CLAIMS.md#limits).
+- `passkey_events_signed` states exactly what is signed for each action, and that
+  the signature was in time at the step's own clock reading. The withdrawal and
+  add-token claims use that reading too. New for the Rust:
+  `program_passkey_events_signed`.
+- New for the Rust: `program_sleeve_token_debit_classified`, every way a sleeve's
+  tokens can leave.
+- `program_withdrawal_authorized` also says that the account paid is the opening
+  wallet's own associated token account.
+- New: `buys_within_day_cap`, the 24-hour buying cap over a vault's whole life.
+- Dropped, because other claims already say it: `passkey_events_need_signature`,
+  `moves_once`, `program_moves_once`, `tokens_leave_only_approved`,
+  `agent_cannot_move`, and `program_reach` as a claim (it stays a lemma).
+
+Renamed, here and in the `program_` versions. Older entries in this file and
+`PROGRESS.md` keep the old names:
+
+| Old | New |
+|---|---|
+| `treasury_debit_classified` | `sleeve_token_debit_classified` |
+| `treasury_spent_by_owner` | `treasury_debits_to_owner_or_sleeve` |
+| `final_flags` | `lock_and_exit_final` |
+| `unopened_no_outflow` | `nothing_before_opening` |
+| `swap_authorized` | `finish_authorized` |
+| `enrolled_origin` | `destination_is_opening_wallet` |
+| `wallet_enrollment_reachable` | `add_token_reachable` |
+
+| Check | Command | Result |
+|---|---|---|
+| Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 28 jobs, 51 claims, on `[propext, Classical.choice, Quot.sound]` |
+| Extracted proofs | `lake build`, `AxiomsCheck.lean` in `formal-extracted`, on a Mac | 3,690 jobs, 33 claims, all **956** theorems on the same three axioms |
+| Claim index | `node scripts/check-claims.mjs` | 51 and 33 claims listed, 197 code references found, counts agree |
+
+`scripts/check-extracted.sh` was not run on this machine; CI runs the same steps.
+The program's own tests, the pages, the plugin's end-to-end runs and the reviewer
+demo were not run again, beyond what CI runs.
 
 ## Every claim explained (`claude/project-thread-r7pe7z`)
 

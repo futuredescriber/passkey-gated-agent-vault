@@ -9,9 +9,10 @@ def cfg : Config :=
   ⟨100, 1, 42, 9, 10, 60, [{ reserve := 8 }, { reserve := 8, starterTokens := [12] }]⟩
 /-- Sleeve 0 uses addresses 4 (authority) and 5 (wrapped SOL); sleeve `i > 0`
     uses `100 + i` and `200 + i`. A mint `m` other than wrapped SOL sits at
-    `m + 1` in sleeve 0 and at `300 + 10 i + m` in sleeve `i`. USDC is 20. -/
+    `m + 1` in sleeve 0 and at `300 + 10 i + m` in sleeve `i`. USDC is 20 and
+    Token-2022's wrapped SOL is 21. -/
 def deployment : Deployment :=
-  ⟨1, 2, 3, (fun i => if i = 0 then 4 else 100 + i), (fun i => if i = 0 then 5 else 200 + i), 8, 20,
+  ⟨1, 2, 3, (fun i => if i = 0 then 4 else 100 + i), (fun i => if i = 0 then 5 else 200 + i), 8, 21, 20,
    cfg, 1000000, 6000000, 800000, (fun i m => if i = 0 then m + 1 else 300 + 10 * i + m),
    (fun m => m == 12 || m == 13 || m == 20)⟩
 def opening : Opening := ⟨cfg, 11, 1000000, 60000000, 6000000, 800000⟩
@@ -123,7 +124,7 @@ theorem overdraw_rejected (amount : Nat) (tooLarge : 51200000 < amount) :
     omega
 
 /-- One wallet signature and one later enrollment in a trading sleeve, followed by a key exit. -/
-theorem wallet_enrollment_reachable :
+theorem add_token_reachable :
     ∃ (world : Env) (o : Opening) (z : State),
       Reach world [.close o.signer, .enroll 1 13 t1, .walletOpen o t0] z ∧
       z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed 0 = [] ∧ z.listed 1 = [12,13] ∧ z.counter = 2 := by

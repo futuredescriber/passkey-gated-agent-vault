@@ -186,7 +186,7 @@ theorem lock_permanent : Claim.lock_permanent := by
   | @next hist s e z prev step ih =>
     rcases List.mem_cons.1 mem with rfl | old
     · cases step with | commit => simp [after, controlAfter]
-    · exact (final_flags step).1 (ih old)
+    · exact (lock_and_exit_final step).1 (ih old)
 
 theorem lock_keeps_exits_open : Claim.lock_keeps_exits_open := by
   intro d sig now s e b h
@@ -207,7 +207,7 @@ theorem exit_pays_target : Claim.exit_pays_target := by
     cases e
     case walletOpen o t => rw [g.1.2.2.2.2] at hx; cases hx
     case close signer => rw [g.2.2.1] at hx; cases hx
-    case exit w t => exact congrArg some ((enrolled_origin r w g.1).1.trans hc.symm)
+    case exit w t => exact congrArg some ((destination_is_opening_wallet r w g.1).1.trans hc.symm)
     all_goals exact hx
 
 theorem close_always_available : Claim.close_always_available := by

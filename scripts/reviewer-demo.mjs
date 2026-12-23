@@ -518,8 +518,8 @@ const CLAIMS = [
   },
   {
     claim: 'Every swap spends only an approved proposal input and settles at least its signed minimum output while neither locked down nor exiting.',
-    modelTheorem: 'Blueprint.Claims.swap_authorized',
-    extractedTheorem: 'Proofs.Blueprint.Claims.program_swap_authorized',
+    modelTheorem: 'Blueprint.Claims.finish_authorized',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_finish_authorized',
     litesvmTest: 'programs/vault/test/swap.test.mjs',
     assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside', 'RouteSpec', 'Op'],
   },

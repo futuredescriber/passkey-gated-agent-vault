@@ -340,15 +340,14 @@ theorem wallet_open_inv {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
       fun i hi => by simp [o, Vault.Config.sleeve, hi]⟩
   obtain ⟨-, -, ho, hs, hwf, hd, hS, -⟩ :=
     wallet_open_refines_model Hi h hh addr
-      ⟨0, 0, 0, fun _ => 0, fun _ => 0, 0, 0, {}, 0, 0, 0, fun _ _ => 0, fun _ => false⟩
+      ⟨0, 0, 0, fun _ => 0, fun _ => 0, 0, 0, 0, {}, 0, 0, 0, fun _ _ => 0, fun _ => false⟩
       (fun _ _ => False) 0 o ⟨0, 0⟩ v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4 rfl hcfg
   exact ⟨ho, hs, hwf, hd, hS⟩
 
-/-- The accounts the program can produce: a zeroed account opened by
-    `wallet_open` (its hypotheses as in `wallet_open_refines_model`), then
-    any sequence of steps. -/
-inductive Reachable : state.Vault → Prop
-  | opened {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
+/-- The account a successful `wallet_open` wrote, from a zeroed one (its
+    hypotheses as in `wallet_open_refines_model`). -/
+inductive OpenedBy : state.Vault → Prop
+  | mk {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
       (v0 v1 v2 v4 : state.Vault) (bump : U8) (hash wallet agent intake vk sl : Bytes32)
       (config : Slice U8) (ctr : LeU64) (p : state.Passkey)
       (hz : Zeroed v0)
@@ -356,7 +355,12 @@ inductive Reachable : state.Vault → Prop
       (h2 : opening.check_creator v1 wallet intake vk sl = ok (.Ok (), v2))
       (hctr : u64 ctr = 1)
       (h4 : opening.activate Hi h { v2 with action_counter := ctr } p = ok (.Ok (), v4)) :
-      Reachable v4
+      OpenedBy v4
+
+/-- The accounts the program can produce: the one `wallet_open` wrote, then
+    any sequence of steps. -/
+inductive Reachable : state.Vault → Prop
+  | opened {v : state.Vault} (h : OpenedBy v) : Reachable v
   | step {v v' : state.Vault} (hr : Reachable v) (hs : Step v v') : Reachable v'
 
 /-- From a zeroed account, `wallet_open` followed by any sequence of
@@ -365,8 +369,9 @@ inductive Reachable : state.Vault → Prop
     every sleeve `SleeveOK` (`Inv`). -/
 theorem reachable_inv {v : state.Vault} (hr : Reachable v) : Inv v := by
   induction hr with
-  | opened Hi h hh v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4 =>
-    exact wallet_open_inv Hi h hh v0 v1 v2 v4 bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4
+  | opened h0 =>
+    obtain ⟨Hi, h, hh, v0, v1, v2, _, bump, hash, wallet, agent, intake, vk, sl, config, ctr, p, hz, h1, h2, hctr, h4⟩ := h0
+    exact wallet_open_inv Hi h hh v0 v1 v2 _ bump hash wallet agent intake vk sl config ctr p hz h1 h2 hctr h4
   | step _ hs ih => exact step_inv hs ih
 
 /-! ## The refinements on reachable accounts

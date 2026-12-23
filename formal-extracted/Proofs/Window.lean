@@ -400,11 +400,95 @@ theorem spend_spec (w : spend_window.Window) (now : I64) (amount cap : U64) :
       false_implies, and_true, true_and, true_iff]
     exact ⟨hb.mp rfl, hs rfl⟩
 
+/-- Two 8-byte little-endian numbers that read the same are the same bytes. -/
+theorem u64_inj {a b : LeU64} (h : u64 a = u64 b) : a = b := by
+  have ht : (BitVec.fromLEBytes (a.val.map U8.bv)).toNat = (BitVec.fromLEBytes (b.val.map U8.bv)).toNat := h
+  apply Aeneas.Std.Array.ext
+  have hla : a.val.length = 8 := by simp
+  have hlb : b.val.length = 8 := by simp
+  apply List.ext_getElem (by omega)
+  intro i h1 h2
+  apply (UScalar.eq_equiv_bv_eq _ _).2
+  apply BitVec.eq_of_getElem_eq
+  intro k hk
+  have hk8 : k < 8 := by simpa using hk
+  have hbit := congrArg (fun n => n.testBit (8 * i + k)) ht
+  have e1 : (8 * i + k) / 8 = i := by omega
+  have e2 : (8 * i + k) % 8 = k := by omega
+  simp only [← BitVec.getElem!_eq_testBit_toNat, BitVec.fromLEBytes_getElem!, e1, e2] at hbit
+  have ma : (a.val.map U8.bv)[i]! = a.val[i].bv := by
+    rw [getElem!_pos _ _ (by simpa using h1), List.getElem_map]
+  have mb : (b.val.map U8.bv)[i]! = b.val[i].bv := by
+    rw [getElem!_pos _ _ (by simpa using h2), List.getElem_map]
+  rw [ma, mb, BitVec.getElem!_eq_testBit_toNat, BitVec.getElem!_eq_testBit_toNat] at hbit
+  rw [BitVec.getElem_eq_testBit_toNat, BitVec.getElem_eq_testBit_toNat]
+  exact hbit
+
+/-- `RollOf` leaves one window: the bytes of a cleared bucket, and of the
+    hour, are fixed by the number they read as. -/
+theorem rollOf_unique {w w1 w2 : spend_window.Window} {now : I64}
+    (h1 : RollOf w now w1) (h2 : RollOf w now w2) : w1 = w2 := by
+  unfold RollOf at h1 h2
+  split at h1
+  · rename_i hle
+    rw [ite_eq_left hle] at h2; rw [h1, h2]
+  · rename_i hle
+    rw [ite_eq_right hle] at h2
+    obtain ⟨a1, b1⟩ := h1
+    obtain ⟨a2, b2⟩ := h2
+    have hh : w1.hour = w2.hour := u64_inj (a1.trans a2.symm)
+    have hs : w1.spent = w2.spent := by
+      apply Aeneas.Std.Array.ext
+      apply List.ext_getElem (by simp)
+      intro j hj1 hj2
+      have hj : j < 25 := by simpa using hj1
+      by_cases hc : Cleared (u64 w.hour) (hourOf now) j
+      · exact u64_inj (((b1 j hj).1 hc).trans ((b2 j hj).1 hc).symm)
+      · exact ((b1 j hj).2 hc).trans ((b2 j hj).2 hc).symm
+    cases w1; cases w2; simp_all
+
+/-- `Spent` leaves one window. -/
+theorem spent_unique {w w1 w2 : spend_window.Window} {now : I64} {n : Nat}
+    (h1 : Spent w now n w1) (h2 : Spent w now n w2) : w1 = w2 := by
+  obtain ⟨r1, hr1, -, a1, b1⟩ := h1
+  obtain ⟨r2, hr2, -, a2, b2⟩ := h2
+  obtain rfl := rollOf_unique hr1 hr2
+  have hs : w1.spent = w2.spent := by
+    apply Aeneas.Std.Array.ext
+    apply List.ext_getElem (by simp)
+    intro j hj1 hj2
+    have hj : j < 25 := by simpa using hj1
+    by_cases hc : j = u64 r1.hour % 25
+    · exact u64_inj (((b1 j hj).1 hc).trans ((b2 j hj).1 hc).symm)
+    · exact ((b1 j hj).2 hc).trans ((b2 j hj).2 hc).symm
+  have hh := a1.trans a2.symm
+  cases w1; cases w2; simp_all
+
+/-- An amount that fits is accepted by `trade::spend`, which leaves the one
+    window `Spent` describes. -/
+theorem spend_of_spent {w w' : spend_window.Window} {now : I64} {amount cap : U64}
+    (hf : Fits w now amount cap) (hs : Spent w now amount.val w') :
+    trade.spend w now amount cap = ok (.Ok (), w') := by
+  have hsp := spend_spec w now amount cap
+  cases he : trade.spend w now amount cap with
+  | ret r =>
+    rw [he, WP.spec_ok] at hsp
+    obtain ⟨r, w1⟩ := r
+    simp only [WP.uncurry'_pair] at hsp
+    obtain ⟨hiff, -, hspent, -⟩ := hsp
+    have hr := hiff.mpr hf
+    rw [hr, spent_unique (hspent hr) hs]
+  | vis e k => rw [he, WP.spec_vis] at hsp; exact hsp.elim
+  | div => rw [he, WP.spec_div] at hsp; exact hsp.elim
+
 /-! ## The 24-hour rolling cap invariant -/
 
 /-- A window whose 25 buckets are all zero (e.g., a freshly opened vault). -/
 def FreshWindow (w : spend_window.Window) : Prop :=
   ∀ j (hj : j < 25), u64 (w.spent.val[j]'(by simp; omega)) = 0
+
+/-- A window as `wallet_open` leaves it: nothing spent, at hour 0. -/
+def NewWindow (w : spend_window.Window) : Prop := FreshWindow w ∧ u64 w.hour = 0
 
 /-- A sequence of accepted `trade.spend` calls from a fresh window under
     non-decreasing hours. The history is newest first: `(now, amount)`. -/
@@ -504,7 +588,7 @@ private theorem rollOf_sumW_eq {w w1 w1' : spend_window.Window} {now : I64}
     · rw [(hb1 j hj).1 hc, (hb2 j hj).1 hc]
     · rw [(hb1 j hj).2 hc, (hb2 j hj).2 hc]
 
-private theorem rollOf_hour {w w1 : spend_window.Window} {now : I64}
+theorem rollOf_hour {w w1 : spend_window.Window} {now : I64}
     (hmono : u64 w.hour ≤ hourOf now) (hroll : RollOf w now w1) :
     u64 w1.hour = hourOf now := by
   unfold RollOf at hroll

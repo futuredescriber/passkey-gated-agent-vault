@@ -33,6 +33,19 @@ def Event.passkeySigned : Event → Bool
   | .walletOpen .. | .enroll .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => true
   | _ => false
 
+/-- What a passkey-signed event has the passkey sign: the kind of action, the
+    ticket (counter and expiry) and the terms. An exit is kind 4, or kind 10
+    when it replaces an exit already set, and it names that one. -/
+def Event.request (s : State) : Event → Option (Nat × Ticket × Payload)
+  | .walletOpen o t => some (14, t, .confirm o.cfg.hash o.signer)
+  | .enroll i m t => some (13, t, .addMint m i)
+  | .approve p t => some (2, t, .approve p)
+  | .approveSales ps t => some (15, t, .approveSales ps)
+  | .withdraw w _ t => some (3, t, .withdraw w)
+  | .exit w t => some (if s.exitTo.isSome then 10 else 4, t, .exit w s.exitTo)
+  | .lock t => some (6, t, .lock)
+  | _ => none
+
 /-- The events that need neither a passkey signature nor the funding
     wallet's or recovery key's signature: the agent's own instructions and
     the ones anyone can submit. -/
@@ -54,10 +67,12 @@ def Event.approvals : Event → List Nat
   | _ => []
 
 /-- The accounts whose lamports a vault with `n` sleeves holds: the vault
-    account, the intake authority, and each sleeve's authority and
-    wrapped-SOL account. -/
+    account, the intake authority, and each sleeve's authority and its
+    accounts for the two wrapped-SOL mints. (Other token accounts hold only
+    their rent.) -/
 def custodyLamports (d : Deployment) (n : Nat) : List Address :=
-  [d.vault, d.intake] ++ (List.range n).flatMap fun i => [d.sleeveAt i, d.wrappedAt i]
+  [d.vault, d.intake] ++ (List.range n).flatMap fun i =>
+    [d.sleeveAt i, d.wrappedAt i, d.tokenAt i d.nativeMint2022]
 
 /-- The side condition the model's `deposit` event leaves to its reader: the
     lamports it moves come from an account outside the vault's custody. -/
@@ -70,12 +85,16 @@ def Env.unsignedWorld (env : Env) : Env := { env with signed := fun _ _ => False
 
 namespace Claim
 
-/-- **Which events need the passkey.** For one accepted step:
+/-- **What the passkey signs, and for how long it counts.** For one accepted
+    step, run at time `now`:
 
-    * if the event is passkey-signed, the environment's signature relation
-      holds for a message under the credential committed after the step,
-      bound to this network, program and vault, carrying the vault's current
-      action counter, and the step consumes that counter;
+    * if the event is passkey-signed, the passkey signed exactly the event's
+      own request (`Event.request`: its kind, ticket and terms). The
+      signature is under the credential of the configuration after the step
+      (for an opening, the one it commits; otherwise the vault's), and bound
+      to this network, program and vault. It had not expired, and expires at
+      most 900 seconds after the step (`verify`). It carries the vault's
+      action counter, and the step moves the counter past it;
     * if it is not, the very same step is accepted in the world where the
       signature relation is empty, so no signature was looked at.
 
@@ -84,18 +103,10 @@ namespace Claim
 def passkey_events_signed : Prop :=
   ∀ {env : Env} {s : State} {e : Event} {z : State}, Step env s e z →
     (e.passkeySigned = true →
-      ∃ kind t payload,
-        env.signed z.cfg.credential
-          ⟨z.cfg.network, env.deployment.program, env.deployment.vault, kind, t, payload⟩ ∧
-        e.counterUsed = some t.counter ∧ t.counter = s.counter ∧ z.counter = s.counter + 1) ∧
+      ∃ now kind t payload, env.runtimeOK now s e ∧ e.request s = some (kind, t, payload) ∧
+        verify env.deployment env.signed { s with cfg := z.cfg } now kind t payload ∧
+        e.counterUsed = some t.counter ∧ z.counter = t.counter + 1) ∧
     (e.passkeySigned = false → Step env.unsignedWorld s e z)
-
-/-- **No passkey event without a signature.** With an empty signature
-    relation no passkey-signed event is ever accepted, in any state, for any
-    `runtimeOK` and any balances. -/
-def passkey_events_need_signature : Prop :=
-  ∀ {env : Env} {s : State} {e : Event} {z : State},
-    Step env.unsignedWorld s e z → e.passkeySigned = false
 
 /-- **A step without the passkey cannot change the settings or the wallet
     that payouts go to.** An accepted step whose
@@ -132,27 +143,29 @@ def agent_key_distinct : Prop :=
 
 end Claim
 
+/-- The guard of a passkey-signed event checks a signature of that event's
+    request, and the step uses up its counter. -/
+theorem signed_request (g : Allowed d sig now s e) (h : e.passkeySigned = true) :
+    ∃ kind t payload, e.request s = some (kind, t, payload) ∧
+      verify d sig { s with cfg := (controlAfter now s e).cfg } now kind t payload ∧
+      e.counterUsed = some t.counter ∧ (controlAfter now s e).counter = t.counter + 1 := by
+  cases e <;> first | (cases h; done) | skip
+  case walletOpen o t => exact ⟨14, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
+  case enroll i m t => exact ⟨13, t, _, rfl, g.2.2.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.2.2.1.symm⟩
+  case approve p t => exact ⟨2, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
+  case approveSales ps t => exact ⟨15, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
+  case withdraw w to t => exact ⟨3, t, _, rfl, g.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.1.symm⟩
+  case exit w t => exact ⟨_, t, _, rfl, g.2, rfl, congrArg (· + 1) g.2.2.1.symm⟩
+  case lock t => exact ⟨6, t, _, rfl, g.2.2, rfl, congrArg (· + 1) g.2.2.2.1.symm⟩
+
 theorem passkey_events_signed : Claim.passkey_events_signed := by
   intro env s e z step
   cases step with | commit now g runtime funds seq =>
     refine ⟨fun h => ?_, fun h => ?_⟩
-    · cases e <;> first | (cases h; done) | skip
-      case walletOpen o t => exact ⟨14, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
-      case enroll i m t => exact ⟨13, t, _, g.2.2.2.2.2.2.1, rfl, g.2.2.2.2.2.2.2.1, rfl⟩
-      case approve p t => exact ⟨2, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
-      case approveSales ps t => exact ⟨15, t, _, g.2.2.2.1, rfl, g.2.2.2.2.1, rfl⟩
-      case withdraw w to t => exact ⟨3, t, _, g.2.2.2.2.1, rfl, g.2.2.2.2.2.1, rfl⟩
-      case exit w t => exact ⟨_, t, _, g.2.1, rfl, g.2.2.1, rfl⟩
-      case lock t => exact ⟨6, t, _, g.2.2.1, rfl, g.2.2.2.1, rfl⟩
+    · obtain ⟨kind, t, payload, req, sig, used, next⟩ := signed_request g h
+      exact ⟨now, kind, t, payload, runtime, req, sig, used, next⟩
     · cases e <;> first | (cases h; done) | skip
       all_goals exact Step.commit (env := env.unsignedWorld) now g runtime funds seq
-
-theorem passkey_events_need_signature : Claim.passkey_events_need_signature := by
-  intro env s e z step
-  cases step with | commit now g runtime funds seq =>
-    cases e <;> first
-      | rfl
-      | (simp [Allowed, verify, Env.unsignedWorld] at g)
 
 theorem unsigned_step_keeps_routing : Claim.unsigned_step_keeps_routing := by
   intro env s e z step h
@@ -293,8 +306,9 @@ namespace Claim
     different. Together with the certified `begin_authorized` (each begin's
     proposal, with all its terms including the sequence number, was approved
     by an earlier passkey signature) this means one signature starts at most
-    one swap, or, over a sale list, at most one for each sale it lists. Unlike `executed_proposals_unique`, which counts finishes, this
-    also covers a history that ends at a begin. -/
+    one swap, or, over a sale list, at most one for each sale it lists. Unlike
+    `executed_proposals_unique`, which counts finishes, this also covers a
+    history that ends at a begin. -/
 def begun_proposals_unique : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State},
     Reach env hist s → (hist.filterMap Event.begun).Nodup
@@ -508,7 +522,7 @@ namespace Claim
     other addresses (the model does not tie an address to its owner; a sweep
     names the owner the program read). Debits by a mint's permanent delegate
     are not modeled. -/
-def treasury_debit_classified : Prop :=
+def sleeve_token_debit_classified : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State} {e : Event} {z : State} {m : Address} {i : Nat},
     Reach env hist s → Step env s e z →
     z.tokens m (holding env.deployment i m) < s.tokens m (holding env.deployment i m) →
@@ -533,8 +547,9 @@ def treasury_debit_classified : Prop :=
         ConfirmedBy env s.cfg s.creator hist)
 
 /-- **Lamport debits.** If an accepted step in a reachable history lowers
-    the lamports of the vault account, the intake, or the authority or
-    wrapped-SOL account of one of the vault's sleeves (`custodyLamports`),
+    the lamports of the vault account, the intake, or the authority or a
+    wrapped-SOL account (of either wrapped-SOL mint) of one of the vault's
+    sleeves (`custodyLamports`),
     and the event is not a `deposit` whose source is one of those accounts
     (`OutsideFunded`), then the event is one of:
 
@@ -543,18 +558,18 @@ def treasury_debit_classified : Prop :=
        wallet;
     2. a `beginSwap` by the agent key of a proposal whose input is wrapped
        SOL, approved by an earlier passkey signature with exactly these
-       terms; the account is the swapping sleeve's wrapped-SOL account and
+       terms; the account is the swapping sleeve's account for that mint and
        it falls by exactly the approved amount;
     3. an `executeMove` of wrapped SOL approved by an earlier passkey
        signature with exactly these terms; the account is the source
-       sleeve's wrapped-SOL account and it falls by exactly the approved
+       sleeve's account for that mint and it falls by exactly the approved
        amount, into another sleeve of this vault;
     4. a `sweep`, `sweepSol` or `stray` with at least one beneficiary, all of
        whose beneficiaries are the funding wallet;
     5. a `finishSwap` of a proposal an earlier passkey signature approved,
-       every lamport move of which ends at the wrapped-SOL account of the
+       every lamport move of which ends at the output account of the
        proposal's own sleeve (a sleeve of this vault); the account debited
-       is not the wrapped-SOL account of any sleeve;
+       is not any sleeve's account for the output mint;
     6. an internal move: a `wrap` or `sweepIn`, every lamport move of which
        ends at the wrapped-SOL account of a sleeve of this vault.
 
@@ -562,7 +577,7 @@ def treasury_debit_classified : Prop :=
     Case 5 includes a `finishSwap` whose route source is the vault account,
     the intake or a sleeve authority, which the model does not exclude (see
     `swap_output_from_custody`). That the account debited in case 5 is no
-    sleeve's wrapped-SOL account rests on the token-program assumption
+    sleeve's account for the output mint rests on the token-program assumption
     `RouteOutsideSleeves` in the model's finish guard, not on a proof.
     Network fees and rent collection are not modeled. -/
 def custody_lamport_debit_classified : Prop :=
@@ -576,18 +591,18 @@ def custody_lamport_debit_classified : Prop :=
            ConfirmedBy env s.cfg s.creator hist))) ∨
       (∃ signer p a following to, e = .beginSwap signer p a following to ∧
         signer = s.cfg.agent ∧ ApprovedBy env s.cfg p hist ∧
-        p.input = env.deployment.nativeMint ∧ k = env.deployment.wrappedAt p.sleeve ∧
+        isNative env.deployment p.input ∧ k = holding env.deployment p.sleeve p.input ∧
         z.lamports k = s.lamports k - p.amount) ∨
       (∃ p, e = .executeMove p ∧ p.isMove = true ∧ ApprovedBy env s.cfg p hist ∧
-        p.input = env.deployment.nativeMint ∧ k = env.deployment.wrappedAt p.sleeve ∧
+        isNative env.deployment p.input ∧ k = holding env.deployment p.sleeve p.input ∧
         p.toSleeve < s.cfg.count ∧ z.lamports k = s.lamports k - p.amount) ∨
       (((∃ w, e = .sweep w) ∨ (∃ kind w, e = .stray kind w) ∨ ∃ w a b i, e = .sweepSol w a b i) ∧
         beneficiaries env.deployment e ≠ [] ∧
         (∀ b ∈ beneficiaries env.deployment e, b = s.creator) ∧
         ConfirmedBy env s.cfg s.creator hist) ∨
       (∃ p a route n, e = .finishSwap p a route n ∧ ApprovedBy env s.cfg p hist ∧
-        p.sleeve < s.cfg.count ∧ (∀ j, k ≠ env.deployment.wrappedAt j) ∧
-        ∀ mv ∈ moves env.deployment e, mv.dst = env.deployment.wrappedAt p.sleeve) ∨
+        p.sleeve < s.cfg.count ∧ (∀ j, k ≠ holding env.deployment j p.output) ∧
+        ∀ mv ∈ moves env.deployment e, mv.dst = holding env.deployment p.sleeve p.output) ∨
       (((∃ a b n, e = .wrap a b n) ∨ ∃ a b n, e = .sweepIn a b n) ∧
         ∀ mv ∈ moves env.deployment e, ∃ j, j < s.cfg.count ∧ mv.dst = env.deployment.wrappedAt j)
 
@@ -729,7 +744,7 @@ private theorem pays_creator (r : Reach env hist s) (step : Step env s e z)
   obtain ⟨rfl, confirmed⟩ := payout_to_confirmed_wallet r step hb
   exact ⟨paid, fun b hb => (payout_to_confirmed_wallet r step hb).1, confirmed⟩
 
-theorem treasury_debit_classified : Claim.treasury_debit_classified := by
+theorem sleeve_token_debit_classified : Claim.sleeve_token_debit_classified := by
   intro env hist s e z m i r step dec
   have pays := pays_creator r step
   rcases token_debit step dec with ⟨mv, ht, src, amt⟩ | ⟨which, paid⟩
@@ -760,12 +775,14 @@ theorem treasury_debit_classified : Claim.treasury_debit_classified := by
 
 private theorem sweep_lamports_pay (d : Deployment) (l : Ledger) (w : Sweep) (k : Address)
     (dec : applyMoves l (sweepMoves d w) k < l k) : sweepBeneficiaries d w ≠ [] := by
-  by_cases hc : w.close = true <;> by_cases hn : w.mint = d.nativeMint <;>
-    by_cases ht : w.tokens > 0 <;>
-    simp [sweepBeneficiaries, hc, hn, ht]
-  all_goals
-    simp [sweepMoves, applyMoves, net, hc, hn] at dec
-    try omega
+  intro none
+  by_cases hu : (w.close && w.mint == d.nativeMint) = true
+  · simp [sweepBeneficiaries, hu] at none
+  · have ht : w.tokens = 0 := by
+      apply Nat.eq_zero_of_not_pos; intro ht; simp [sweepBeneficiaries, hu, ht] at none
+    have hc : w.close = false := by
+      cases h : w.close <;> simp_all [sweepBeneficiaries]
+    simp [sweepMoves, applyMoves, net, ht, hc] at dec
 
 /-- `transfer_debit` for a transfer made only if `c` holds (in `moves`, that the
     mint is wrapped SOL). -/
@@ -795,9 +812,7 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
       obtain ⟨native, src, amt⟩ := native_debit dec
       have auth := (begin_authorized r (.commit now g runtime funds seq)).1
       obtain ⟨agent, _, _, _, _, _, hin, _, _⟩ := g
-      have account : k = env.deployment.wrappedAt p.sleeve := by
-        rw [← src, hin]; simp [holding, native]
-      exact .inr (.inl ⟨signer, p, a, following, to, rfl, agent, auth, native, account, amt⟩)
+      exact .inr (.inl ⟨signer, p, a, following, to, rfl, agent, auth, native, src.symm.trans hin, amt⟩)
     case executeMove p =>
       obtain ⟨native, src, amt⟩ := native_debit dec
       obtain ⟨_, _, mvk, ⟨tm, hs, _⟩, _, tsl, _⟩ := g
@@ -807,10 +822,9 @@ theorem custody_lamport_debit_classified : Claim.custody_lamport_debit_classifie
       have hout := swap_output r g
       obtain ⟨_, _, ⟨tm, hs⟩, _, outside, _⟩ := g
       refine .inr (.inr (.inr (.inr (.inl ⟨p, a, route, n, rfl, approved_by r (.inl hs),
-        (slot_terms r p (.inr ⟨tm, hs⟩)).2.1, fun j hj => outside j ?_, fun mv hmv => ?_⟩))))
-      · simpa [holding, native] using src.trans hj
-      · simp only [moves, native, ite_true, List.mem_singleton] at hmv
-        simp [hmv, hout, holding, native]
+        (slot_terms r p (.inr ⟨tm, hs⟩)).2.1, fun j hj => outside j (src.trans hj), fun mv hmv => ?_⟩))))
+      simp only [moves, native, ite_true, List.mem_singleton] at hmv
+      rw [hmv]; exact hout
     case wrap a b n =>
       obtain ⟨_, j, hj, rfl, rfl⟩ := g
       exact .inr (.inr (.inr (.inr (.inr ⟨.inl ⟨_, _, _, rfl⟩,
@@ -1031,7 +1045,7 @@ namespace Claim
     the list for each accepted `approveSales` (at most eight, by
     `sales_only_sell`), each of which carried a passkey signature over all of
     them (`passkey_events_signed`). With `begun_proposals_unique` and
-    `treasury_debit_classified` this bounds the total the agent can ever
+    `sleeve_token_debit_classified` this bounds the total the agent can ever
     take out through swaps: at most one debit per approved proposal, each of
     exactly the amount that proposal names.
 

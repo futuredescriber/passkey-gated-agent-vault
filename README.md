@@ -69,7 +69,7 @@ since.
 | Client and kit | 34 of 34, 222 of 222 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
 | Hermes plugin | 89 Node (1 skipped), 41 Python, end to end 2 of 2 | Invitations, proposals, approval watching, execution |
 | Pages | 126 unit, 78 browser | Setup, opening and approval screens, with a virtual passkey |
-| Lean proofs | 55 and 32 certified claims | See [What is proved](#what-is-proved) |
+| Lean proofs | 51 and 33 certified claims | See [What is proved](#what-is-proved) |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
 locked authorities, second-machine rebuilds, Android, and real swap routers).
@@ -80,9 +80,9 @@ locked authorities, second-machine rebuilds, Android, and real swap routers).
 it covers, its limits and the command that checks it. Agents reviewing this
 repository should start there.
 
-Lean 4 checks 55 model claims about a hand-written model of the vault: where
+Lean 4 checks 51 model claims about a hand-written model of the vault: where
 money can go, what needs the owner's passkey, that no approval works twice, and
-what the agent key can do alone. Another 32 extracted claims are about the Rust
+what the agent key can do alone. Another 33 extracted claims are about the Rust
 rules themselves, translated with Charon and Aeneas. Most of them carry the
 model's results over to those rules.
 
@@ -99,12 +99,10 @@ Not proved:
 - that a swap's route never pays from the vault's own account for the token
   being bought. This is assumed, because only the vault program can sign for
   that account;
-- the spending caps and position limits over a whole vault's life. The proof
-  covers one 24-hour counter on its own;
-- that an approval that has expired is refused. The rules check it and the tests
-  exercise it, but no claim says it;
-- anything after one kind of sweep, where the model and the program differ
-  ([limit 10](formal/CLAIMS.md#limits));
+- the limits on selling, on a single trade and on positions over a whole vault's
+  life. The 24-hour limit on buying is proved;
+- anything after a sweep of leftover SOL, if the network has changed its rent
+  minimum since the vault was opened ([limit 10](formal/CLAIMS.md#limits));
 - anything about prices or whether a trade is a good one.
 
 This prototype is unaudited.
