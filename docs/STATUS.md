@@ -191,7 +191,7 @@ and spending money each require the project owner's approval.
 
 ## Six changes to the claims (`claude/project-thread-r7pe7z`)
 
-**Not merged.** At `c374d93`. No Rust changed. The model and the claims did:
+**Merged into `main` on 2026-12-23.** At `c374d93`. No Rust changed. The model and the claims did:
 
 - The model now pays the vault account's extra SOL only when sleeve 0 is swept,
   and moves SOL with Token-2022's own wrapped SOL, as the program does. The
@@ -237,7 +237,7 @@ demo were not run again, beyond what CI runs.
 
 ## Every claim explained (`claude/project-thread-r7pe7z`)
 
-**Not merged.** At `7ac7218`. [CLAIMS.md](../formal/CLAIMS.md) is new, 18 model
+**Merged into `main` on 2026-12-23.** At `7ac7218`. [CLAIMS.md](../formal/CLAIMS.md) is new, 18 model
 theorems gained explanations, and the shorter proofs of the commits before it
 are included. No statement or definition changed, and no Rust.
 
