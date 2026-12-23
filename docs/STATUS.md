@@ -191,7 +191,7 @@ and spending money each require the project owner's approval.
 
 ## The 24-hour limits over a vault's life (`claude/project-thread-r7pe7z`)
 
-**Not merged.** No Rust changed.
+**Merged into `main` on 2026-12-23.** At `71de317`. No Rust changed.
 
 - New: `sells_within_day_cap` and `reserve_buys_within_ceiling`, beside
   `buys_within_day_cap`, and `caps_never_change`. The first three follow every trade a vault starts, from its opening
