@@ -1,4 +1,5 @@
 import Proofs.Simulation
+import Proofs.BuyingCap
 import Proofs.WebAuthn
 import Proofs.Message
 
@@ -14,7 +15,8 @@ model.
 - **Generated Rust rules:** `VaultCore/` is generated from `programs/vault/core`
   by Charon + Aeneas (`extract.sh --check` diffs it with zero unmodelled axioms).
 - **Assumptions for `program_*`:** `Keys`, `Exec`, `ProgramStep`, `ProgramTrace`
-  (`Proofs/Simulation.lean`); `Derived` and `*Accounts` (`Proofs/Accounts.lean`);
+  (`Proofs/Simulation.lean`); `Derived` and those `*Accounts` that `Exec` names
+  (`Proofs/Accounts.lean`; the README says which);
   `VaultLinked`, `Outside`, `DepositSpec`, `RouteSpec`, and `Op` specs
   (`Proofs/Ledger.lean`).
 - **Passkey approvals:** `passkey_assertion_accepted`, `client_data_binds_challenge`
@@ -31,7 +33,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 32 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 33 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -43,13 +45,7 @@ structure Claims : Prop where
           Vault.Reach env hist s ∧ Links addr v s ∧ CounterLinked v s ∧ Reachable v ∧
             Derived C addr env.deployment v ∧ VaultLinked VS addr s W
 
-  program_reach :
-    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
-      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
-      Keys addr env.deployment →
-        ProgramTrace env C addr VS hist v s W → Vault.Reach env hist s
-
-  program_enrolled_origin :
+  program_destination_is_opening_wallet :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
       {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
       Keys addr env.deployment →
@@ -89,6 +85,18 @@ structure Claims : Prop where
         ProgramTrace env C addr VS hist v s W →
           (hist.filterMap Vault.Event.executed).Nodup
 
+  program_passkey_events_signed :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {e : Vault.Event},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s e v' W W1 →
+            (e.passkeySigned = true → ∃ kind t payload, e.request s = some (kind, t, payload) ∧
+              Vault.verify env.deployment env.signed s now kind t payload ∧
+              u64 v.action_counter = t.counter ∧ u64 v'.action_counter = t.counter + 1) ∧
+            (e.passkeySigned = false → u64 v'.action_counter = u64 v.action_counter)
+
   program_withdrawal_authorized :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
       {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
@@ -96,8 +104,10 @@ structure Claims : Prop where
       Keys addr env.deployment →
         ProgramTrace env C addr VS hist v s W →
           ProgramStep env C addr VS now v s (.withdraw w payee t) v' W W1 →
-            ∃ now', Vault.verify env.deployment env.signed s now' 3 t (.withdraw w) ∧
+            Vault.verify env.deployment env.signed s now 3 t (.withdraw w) ∧
               w.wallet = addr v.creator_wallet ∧ payee.owner = w.wallet ∧
+              (∃ mint, w.mint = addr mint ∧
+                payee.account = addr (C.ata v.creator_wallet mint (C.mintOwner mint))) ∧
               w.amount > 0 ∧ w.amount ≤ Spec.max64 ∧
               (w.amount : Int) ≤ s.tokens w.mint (Vault.treasury env.deployment w.mint) ∧
               u64 v'.action_counter = t.counter + 1
@@ -113,7 +123,7 @@ structure Claims : Prop where
             Vault.ApprovedBy env s.cfg p hist ∧ signer = addr v.proposer ∧
               v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8 ∧ following = some (5, a)
 
-  program_swap_authorized :
+  program_finish_authorized :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
       {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
       {now : Int} {p : Vault.Proposal} {a : Vault.SwapAccounts} {route : Spec.Address} {n : Nat},
@@ -151,13 +161,6 @@ structure Claims : Prop where
               (∀ m a, (m ≠ p.input ∨ (a ≠ src ∧ a ≠ dst)) → z.tokens m a = s.tokens m a) ∧
               Vault.beneficiaries env.deployment (.executeMove p) = []
 
-  program_moves_once :
-    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
-      {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State},
-      Keys addr env.deployment →
-        ProgramTrace env C addr VS hist v s W →
-          (hist.filterMap Vault.Event.moved).Nodup
-
   -- The treasury (sleeve 0) never trades
 
   record_refuses_treasury_swap :
@@ -180,7 +183,33 @@ structure Claims : Prop where
               Vault.Event.beginSwap signer p a following payee ∈ hist → p.sleeve ≠ 0) ∧
             (∀ p a route n, Vault.Event.finishSwap p a route n ∈ hist → p.sleeve ≠ 0)
 
-  program_treasury_spent_by_owner :
+  program_sleeve_token_debit_classified :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {e : Vault.Event} {m : Spec.Address} {i : Nat},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s e v' W W1 →
+            let z := Vault.after env.deployment now s e
+            let acct := Vault.holding env.deployment i m
+            z.tokens m acct < s.tokens m acct →
+              (∃ signer p a following payee, e = .beginSwap signer p a following payee ∧ p.input = m ∧
+                Vault.holding env.deployment p.sleeve m = acct ∧ signer = addr v.proposer ∧
+                Vault.ApprovedBy env s.cfg p hist ∧ z.tokens m acct = s.tokens m acct - p.amount) ∨
+              (∃ w payee t, e = .withdraw w payee t ∧ w.mint = m ∧
+                Vault.treasury env.deployment m = acct ∧ payee.owner = addr v.creator_wallet ∧
+                Vault.ConfirmedBy env s.cfg (addr v.creator_wallet) hist ∧
+                z.tokens m acct = s.tokens m acct - w.amount) ∨
+              (∃ p, e = .executeMove p ∧ p.isMove = true ∧ p.input = m ∧
+                Vault.holding env.deployment p.sleeve m = acct ∧ p.sleeve < v.sleeve_count.val ∧
+                p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                z.tokens m acct = s.tokens m acct - p.amount) ∨
+              (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+                Vault.beneficiaries env.deployment e ≠ [] ∧
+                (∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet) ∧
+                Vault.ConfirmedBy env s.cfg (addr v.creator_wallet) hist)
+
+  program_treasury_debits_to_owner_or_sleeve :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
       {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
       {now : Int} {e : Vault.Event} {m : Spec.Address},
@@ -234,7 +263,7 @@ structure Claims : Prop where
 
   -- Flags and settings
 
-  program_final_flags :
+  program_lock_and_exit_final :
     ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
       {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
       {now : Int} {e : Vault.Event},
@@ -325,7 +354,13 @@ structure Claims : Prop where
       (hist : List Vault.Event) (v : state.Vault) (s : Vault.State) (W : Bal),
       Keys addr env.deployment ∧ ProgramTrace env C addr VS hist v s W
 
-  -- Rolling 24-hour spending window cap and opening transaction allowlist
+  -- The 24-hour buying cap, over a vault's life and for one window; the opening transaction
+
+  buys_within_day_cap :
+    ∀ {buys : List Buy} {v : state.Vault},
+      Life buys v →
+        ∀ i, i < v.sleeve_count.val →
+          ∀ (t0 : Int), boughtWithinDay buys i t0 ≤ u64 (sleeveAt v i).day_cap
 
   window_24h_cap :
     ∀ {cap : U64} {hist : List (I64 × Nat)} {w : spend_window.Window},
@@ -374,25 +409,25 @@ structure Claims : Prop where
 /-- Single certificate combining every end-to-end extracted claim above. -/
 theorem certified : Claims where
   program_trace_sim := @Proofs.program_trace_sim
-  program_reach := @Proofs.program_reach
-  program_enrolled_origin := @Proofs.program_enrolled_origin
+  program_destination_is_opening_wallet := @Proofs.program_destination_is_opening_wallet
   program_exit_target := @Proofs.program_exit_target
   program_payout_to_confirmed_wallet := @Proofs.program_payout_to_confirmed_wallet
   program_action_counters_unique := @Proofs.program_action_counters_unique
   program_executed_proposals_unique := @Proofs.program_executed_proposals_unique
+  program_passkey_events_signed := @Proofs.program_passkey_events_signed
   program_withdrawal_authorized := @Proofs.program_withdrawal_authorized
   program_begin_authorized := @Proofs.program_begin_authorized
-  program_swap_authorized := @Proofs.program_swap_authorized
+  program_finish_authorized := @Proofs.program_finish_authorized
   program_move_authorized := @Proofs.program_move_authorized
   program_move_effect := @Proofs.program_move_effect
-  program_moves_once := @Proofs.program_moves_once
   record_refuses_treasury_swap := @Proofs.record_refuses_treasury_swap
   program_treasury_never_trades := @Proofs.program_treasury_never_trades
-  program_treasury_spent_by_owner := @Proofs.program_treasury_spent_by_owner
+  program_sleeve_token_debit_classified := @Proofs.program_sleeve_token_debit_classified
+  program_treasury_debits_to_owner_or_sleeve := @Proofs.program_treasury_debits_to_owner_or_sleeve
   program_sales_only_sell := @Proofs.program_sales_only_sell
   program_loaded_sale_authorized := @Proofs.program_loaded_sale_authorized
   program_sales_loaded_once := @Proofs.program_sales_loaded_once
-  program_final_flags := @Proofs.program_final_flags
+  program_lock_and_exit_final := @Proofs.program_lock_and_exit_final
   program_step_balances := @Proofs.program_step_balances
   program_lamports_conserved := @Proofs.program_lamports_conserved
   program_wrap_scope := @Proofs.program_wrap_scope
@@ -400,6 +435,7 @@ theorem certified : Claims where
   program_wallet_allocations := @Proofs.program_wallet_allocations
   op_spec_satisfiable := Proofs.Op.spec_satisfiable
   program_trace_inhabited := Proofs.program_trace_inhabited
+  buys_within_day_cap := @Proofs.buys_within_day_cap
   window_24h_cap := @Proofs.window_24h_cap
   opening_transaction_allowed := Proofs.opening_transaction_allowed
   passkey_assertion_accepted := Proofs.passkey_assertion_accepted

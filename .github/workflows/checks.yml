@@ -48,6 +48,17 @@ jobs:
           fi
       - run: lake env lean -DwarningAsError=true AxiomsCheck.lean
 
+  claims-index:
+    # formal/CLAIMS.md lists every certified theorem, its code references
+    # exist, and the counts in the documents agree. Needs only Node.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node scripts/check-claims.mjs
+
   leak-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 10

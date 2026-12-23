@@ -13,7 +13,7 @@ structure Claims : Prop where
         (∀ (m : Spec.Move), m ∈ ms → m.src ∈ ks ∧ m.dst ∈ ks) →
           (List.map (Spec.applyMoves l ms) ks).sum = (List.map l ks).sum
 
-  unopened_no_outflow :
+  nothing_before_opening :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {e : Vault.Event}
       {z : Vault.State},
       Vault.Reach env hist s →
@@ -39,13 +39,13 @@ structure Claims : Prop where
   enrollment_no_spend :
     ∀ {env : Vault.Env} {s : Vault.State} {i : Nat} {m : Spec.Address} {t : Vault.Ticket} {z : Vault.State},
       Vault.Step env s (.enroll i m t) z →
-      ∃ now, Vault.Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable = true ∧
+      ∃ now, env.runtimeOK now s (.enroll i m t) ∧ Vault.Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable = true ∧
         Vault.verify env.deployment env.signed s now 13 t (.addMint m i) ∧
         z.listed i = s.listed i ++ [m] ∧ (∀ j, j ≠ i → z.listed j = s.listed j) ∧
         z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
         z.slot = s.slot ∧ z.destinations = s.destinations ∧ z.cfg = s.cfg
 
-  enrolled_origin :
+  destination_is_opening_wallet :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State},
       Vault.Reach env hist s → ∀ (w : Vault.Key), w ∈ s.destinations → w = s.creator ∧
         ((∃ o t, Vault.Event.walletOpen o t ∈ hist ∧ o.signer = w ∧ o.cfg = s.cfg ∧
@@ -74,6 +74,7 @@ structure Claims : Prop where
       Vault.Reach env hist s →
         Vault.Step env s (Vault.Event.withdraw w to t) z →
           ∃ now,
+            env.runtimeOK now s (.withdraw w to t) ∧
             Vault.verify env.deployment env.signed s now 3 t (Vault.Payload.withdraw w) ∧
             s.confirmed = true ∧
             w.wallet = s.creator ∧
@@ -94,7 +95,7 @@ structure Claims : Prop where
             p.isMove = false ∧ a.input = Vault.holding env.deployment p.sleeve p.input ∧
             a.output = Vault.holding env.deployment p.sleeve p.output
 
-  swap_authorized :
+  finish_authorized :
     ∀ {env : Vault.Env} {hist : List Vault.Event} {s : Vault.State} {p : Vault.Proposal}
       {a : Vault.SwapAccounts} {route : Spec.Address} {n : Nat} {z : Vault.State},
       Vault.Reach env hist s →
@@ -119,9 +120,9 @@ structure Claims : Prop where
     ∀ {env : Vault.Env} {start : Vault.State} {hist : List Vault.Event} {z : Vault.State},
       Spec.Run (Vault.Step env) start hist z →
         start.opened = true →
-          z.opened = true ∧ z.cfg = start.cfg ∧ z.cfg.credential = start.cfg.credential ∧ z.creator = start.creator
+          z.opened = true ∧ z.cfg = start.cfg ∧ z.creator = start.creator
 
-  final_flags :
+  lock_and_exit_final :
     ∀ {env : Vault.Env} {s : Vault.State} {e : Vault.Event} {z : Vault.State},
       Vault.Step env s e z →
         (s.locked = true → z.locked = true) ∧
@@ -159,7 +160,7 @@ structure Claims : Prop where
       s.opened ∧ ∃ i, i < s.cfg.count ∧
         Vault.moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeveAt i, env.deployment.wrappedAt i, n⟩]
 
-  wallet_enrollment_reachable :
+  add_token_reachable :
     ∃ (world : Vault.Env) (o : Vault.Opening) (z : Vault.State),
       Vault.Reach world [.close o.signer, .enroll 1 13 Vault.Example.t1, .walletOpen o Vault.Example.t0] z ∧
       z.destinations = [o.signer] ∧ z.exitTo = some o.signer ∧ z.listed 0 = [] ∧ z.listed 1 = [12,13] ∧ z.counter = 2
@@ -189,14 +190,13 @@ structure Claims : Prop where
   -- What the agent key can do alone, and two traces that mark the model's limits.
   -- Each proposition is the `Vault.Claim` definition of the same name in Vault/AgentBounds.lean.
   passkey_events_signed : Vault.Claim.passkey_events_signed
-  passkey_events_need_signature : Vault.Claim.passkey_events_need_signature
   unsigned_step_keeps_routing : Vault.Claim.unsigned_step_keeps_routing
   agent_key_distinct : Vault.Claim.agent_key_distinct
   begun_proposals_unique : Vault.Claim.begun_proposals_unique
   begins_bounded_by_approvals : Vault.Claim.begins_bounded_by_approvals
   begin_within_window : Vault.Claim.begin_within_window
   swap_round_trip : Vault.Claim.swap_round_trip
-  treasury_debit_classified : Vault.Claim.treasury_debit_classified
+  sleeve_token_debit_classified : Vault.Claim.sleeve_token_debit_classified
   custody_lamport_debit_classified : Vault.Claim.custody_lamport_debit_classified
   agent_only_segment : Vault.Claim.agent_only_segment
   deposit_source_unchecked : Vault.Claim.deposit_source_unchecked
@@ -213,12 +213,9 @@ structure Claims : Prop where
   -- Moves between sleeves. Each proposition is the `Vault.Claim` definition of the
   -- same name in Vault/Moves.lean.
   move_authorized : Vault.Claim.move_authorized
-  moves_once : Vault.Claim.moves_once
   move_effect : Vault.Claim.move_effect
-  tokens_leave_only_approved : Vault.Claim.tokens_leave_only_approved
   treasury_never_trades : Vault.Claim.treasury_never_trades
-  treasury_spent_by_owner : Vault.Claim.treasury_spent_by_owner
-  agent_cannot_move : Vault.Claim.agent_cannot_move
+  treasury_debits_to_owner_or_sleeve : Vault.Claim.treasury_debits_to_owner_or_sleeve
   move_reachable : Vault.Claim.move_reachable
   -- Sale lists. Each proposition is the `Vault.Claim` definition of the same name in
   -- Vault/Sales.lean.
@@ -230,35 +227,34 @@ structure Claims : Prop where
 theorem certified : Claims where
   net_all := @Spec.net_all
   balance_sum_conserved := @Spec.balance_sum_conserved
-  unopened_no_outflow := @Vault.unopened_no_outflow
+  nothing_before_opening := @Vault.nothing_before_opening
   wallet_allocations := @Vault.wallet_allocations
   enrollment_no_spend := @Vault.enrollment_no_spend
-  enrolled_origin := @Vault.enrolled_origin
+  destination_is_opening_wallet := @Vault.destination_is_opening_wallet
   payout_to_confirmed_wallet := @Vault.payout_to_confirmed_wallet
   exit_target := @Vault.exit_target
   withdrawal_authorized := @Vault.withdrawal_authorized
   begin_authorized := @Vault.begin_authorized
-  swap_authorized := @Vault.swap_authorized
+  finish_authorized := @Vault.finish_authorized
   action_counters_unique := @Vault.action_counters_unique
   executed_proposals_unique := @Vault.executed_proposals_unique
   settings_fixed := @Vault.settings_fixed
-  final_flags := @Vault.final_flags
+  lock_and_exit_final := @Vault.lock_and_exit_final
   lamports_conserved := @Vault.lamports_conserved
   stray_scope := @Vault.stray_scope
   sweep_in_scope := @Vault.sweep_in_scope
   wrap_scope := @Vault.wrap_scope
-  wallet_enrollment_reachable := Vault.wallet_enrollment_reachable
+  add_token_reachable := Vault.add_token_reachable
   positive_reachability := @Vault.positive_reachability
   overdraw_rejected := @Vault.overdraw_rejected
   passkey_events_signed := Vault.passkey_events_signed
-  passkey_events_need_signature := Vault.passkey_events_need_signature
   unsigned_step_keeps_routing := Vault.unsigned_step_keeps_routing
   agent_key_distinct := Vault.agent_key_distinct
   begun_proposals_unique := Vault.begun_proposals_unique
   begins_bounded_by_approvals := Vault.begins_bounded_by_approvals
   begin_within_window := Vault.begin_within_window
   swap_round_trip := Vault.swap_round_trip
-  treasury_debit_classified := Vault.treasury_debit_classified
+  sleeve_token_debit_classified := Vault.sleeve_token_debit_classified
   custody_lamport_debit_classified := Vault.custody_lamport_debit_classified
   agent_only_segment := Vault.agent_only_segment
   deposit_source_unchecked := Vault.deposit_source_unchecked
@@ -272,12 +268,9 @@ theorem certified : Claims where
   close_waits_for_open_swap := Vault.close_waits_for_open_swap
   exit_sweeps_unsigned := Vault.exit_sweeps_unsigned
   move_authorized := Vault.move_authorized
-  moves_once := Vault.moves_once
   move_effect := Vault.move_effect
-  tokens_leave_only_approved := Vault.tokens_leave_only_approved
   treasury_never_trades := Vault.treasury_never_trades
-  treasury_spent_by_owner := Vault.treasury_spent_by_owner
-  agent_cannot_move := Vault.agent_cannot_move
+  treasury_debits_to_owner_or_sleeve := Vault.treasury_debits_to_owner_or_sleeve
   move_reachable := Vault.move_reachable
   sales_only_sell := Vault.sales_only_sell
   loaded_sale_authorized := Vault.loaded_sale_authorized

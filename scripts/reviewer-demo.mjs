@@ -262,7 +262,6 @@ function kitRow() {
 
 function readFormalMetadata() {
   const readme = fs.readFileSync(path.join(ROOT, 'formal/README.md'), 'utf8');
-  const revMatch = /## Source correspondence\n+Paths and line numbers are relative to the repository root at commit `([0-9a-f]+)`/.exec(readme);
   const countMatch = /\*\*(\d+) public theorems\*\*/.exec(readme);
   // Counted from the proof itself: one `field := proof` line per certified claim.
   const blueprint = fs.readFileSync(path.join(ROOT, 'formal/Blueprint.lean'), 'utf8');
@@ -273,7 +272,6 @@ function readFormalMetadata() {
   const missingClaims = CLAIMS.filter((c) => c.modelTheorem && !certifiedNames.includes(c.modelTheorem.split('.').pop())).map((c) => c.modelTheorem);
   return {
     theorem: 'Blueprint.certified',
-    sourceCorrespondenceRevision: revMatch ? revMatch[1] : null,
     publicTheoremCount,
     readmeTheoremCount,
     countsAgree: publicTheoremCount !== null && publicTheoremCount === readmeTheoremCount && missingClaims.length === 0,
@@ -520,8 +518,8 @@ const CLAIMS = [
   },
   {
     claim: 'Every swap spends only an approved proposal input and settles at least its signed minimum output while neither locked down nor exiting.',
-    modelTheorem: 'Blueprint.Claims.swap_authorized',
-    extractedTheorem: 'Proofs.Blueprint.Claims.program_swap_authorized',
+    modelTheorem: 'Blueprint.Claims.finish_authorized',
+    extractedTheorem: 'Proofs.Blueprint.Claims.program_finish_authorized',
     litesvmTest: 'programs/vault/test/swap.test.mjs',
     assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside', 'RouteSpec', 'Op'],
   },

@@ -1,10 +1,8 @@
 # Treasury and trading sleeves (design note)
 
-**A design for the `feat/treasury-sleeves` branch. Unaudited, for test networks
-only.** It brings back a treasury home base inside one vault, next to up to
-three trading sleeves, and a passkey-approved move between them. What is built
-and tested is recorded in `PROGRESS.md` on the branch and, once merged, in
-[STATUS](STATUS.md).
+**Built, and on `main`. Unaudited, for test networks only.** It brings back a treasury home base inside one vault, next to up to
+three trading sleeves, and a passkey-approved move between them. What is
+tested is recorded in [STATUS](STATUS.md).
 
 ## What stays the same
 

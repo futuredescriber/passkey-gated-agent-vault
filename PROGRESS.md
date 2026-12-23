@@ -1,7 +1,11 @@
 # Progress: treasury and trading sleeves
 
-Branch `feat/treasury-sleeves`. Not published or merged. Design:
+A record of how this was built, stage by stage; it is now on `main`, and
+[Status](docs/STATUS.md) is current. Design:
 [docs/SLEEVES.md](docs/SLEEVES.md).
+Seven claims have been renamed and some dropped since; this file keeps the
+names of the time, and [Status](docs/STATUS.md#six-changes-to-the-claims-claudeproject-thread-r7pe7z)
+lists both.
 
 | Stage | State |
 |---|---|

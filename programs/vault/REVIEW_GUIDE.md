@@ -1,7 +1,7 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **3,320 lines of Rust** at `870550c` (1,461 in `src/`, 1,859
+reviewed. It is small on purpose: **3,833 lines of Rust** at `9394a08` (1,663 in `src/`, 2,170
 in the `core/` crate: the account layout, plain-data rules, account checks, and passkey byte checks) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
@@ -51,12 +51,12 @@ were removed and are never reused (`lib.rs`, `message.rs`).
 | Top-level execution only (`stack_height() == 1`); CPI calls are rejected | `lib.rs::process_instruction`, `ix/open.rs::wallet_transaction` |
 | Only `wallet_open`, its immediately preceding zero-meta `secp256r1` precompile instruction, and allowlisted siblings (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`) may appear in the opening transaction | `ix/open.rs::wallet_transaction` |
 | Each setup opens at most once; vault accounts are never closed | `ix/open.rs::require_not_created` |
-| A setup has `fee[7] == TAG_WALLET_OPEN (29)`, nonzero salt, `agent_fee` in `[MIN_AGENT_FEE, AGENT_FEE_CAP]`, one passkey slot, zero starting destinations, one to four sleeves, each mode 1 or 2, sleeve 0 the treasury (wrapped SOL, zero caps, mode 1, no token; `is_treasury`) and the others on wrapped SOL or USDC, one agent key (`proposer == executor != 0`), and a distinct refund key (`recovery`) | `ix/open.rs::read_setup`, `check_setup_shape`, `config.rs::apply_starting_config` |
+| A setup has `fee[7] == TAG_WALLET_OPEN (29)`, nonzero salt, `agent_fee` in `[MIN_AGENT_FEE, AGENT_FEE_CAP]`, one passkey slot, zero starting destinations, one to four sleeves, each mode 1 or 2, sleeve 0 the treasury (wrapped SOL, zero caps, mode 1, no token; `is_treasury`) and the others on wrapped SOL or USDC, one agent key (`proposer == executor != 0`), and a distinct refund key (`recovery`) | `core/src/opening.rs::read_setup`, `check_setup_shape`, `apply_starting_config` |
 | Each sleeve's reserve travels as a one-byte code (0 wrapped SOL, 1 USDC, else `BadConfig`) and is written back before hashing; starter mint accounts (0..8 per sleeve, sleeve by sleeve) are non-zero, not that sleeve's reserve, deduplicated within the sleeve, and validated by `token::read_mint` before reconstructing the full setup and hashing `setup_hash` | `ix/open.rs::wallet_open`, `token.rs::read_mint` |
 | Only a 6,300-byte account with the vault tag at its derived address loads as a vault; 5,593-byte, 2,272-byte and 7,062-byte accounts from earlier versions are refused | `state.rs::load_vault`, `ix/open.rs::require_not_created` |
 | `amount >= X`, `amount > costs` (vault rent shortfall + wSOL ATA rent shortfall + `agent_fee`), and the ATA CPI charges the wallet at most the ATA rent shortfall with every charged lamport landing in `wsol` | `ix/open.rs::wallet_open` |
-| Funding wallet (`creator_wallet`) cannot be zero (System Program), `intake`, `vault`, `sleeve`, `recovery` (refund key), or `proposer` (agent) | `ix/open.rs::initialize` |
-| Kind-14 assertion binds `setup_hash || creator_wallet` at counter 0, verifies canonical origin and `rpIdHash`, enrolls the matching passkey slot, adds `creator_wallet` as sole destination, checks way-out, and activates the vault | `ix/open.rs::activate`, `enrol_starting_passkey`, `passkey.rs::verify_by` |
+| Funding wallet (`creator_wallet`) cannot be zero (System Program), `intake`, `vault`, `sleeve`, `recovery` (refund key), or `proposer` (agent) | `core/src/opening.rs::initialize`, `check_creator` |
+| Kind-14 assertion binds `setup_hash || creator_wallet` at counter 0, verifies canonical origin and `rpIdHash`, enrolls the matching passkey slot, adds `creator_wallet` as sole destination, checks way-out, and activates the vault | `core/src/opening.rs::activate`, `enrol_starting_passkey`, `passkey.rs::verify_by` |
 | `close_to_source` (tag 26) works only on a confirmed vault not already exiting, only for `creator_wallet` or `recovery` (refund key), and always exits to `creator_wallet` | `ix/exit.rs::close_to_source` |
 | The refund key has no other power: no other instruction accepts it as a signer | `ix/exit.rs::close_to_source` |
 | `sweep_in` (tag 23) moves only the `intake` PDA's SOL into its own vault's sleeve 0 wSOL account, and never inside a swap | `ix/open.rs::sweep_in`, `core/src/sweep.rs::check_sweep_in`, `ix/swap.rs::require_finish_next` |
@@ -104,7 +104,7 @@ only the network fee is charged (`test/wallet-opening.test.mjs`).
 - The vault account's rent is never returned: vault accounts are never closed.
   For 6,300 bytes at mainnet's rate on 2026-12-01 that is
   (6,300 + 128) × 5,080 = 32,654,240 lamports. Rent can change.
-- With one passkey, `config.rs::check_way_out` and `apply_starting_config` can
+- With one passkey, `core/src/opening.rs::check_way_out` and `apply_starting_config` can
   never see two page addresses. That branch is left on purpose; the refund key
   is what meets the rule.
 
@@ -116,10 +116,11 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
 
 1. **Destinations.** Tokens leave a vault only in two ways: to the funding
    wallet enrolled at opening, or as the input of a swap the owner's passkey
-   approved.
+   approved. An approved move goes to another sleeve of the same vault.
    - Enforced: the only signed token transfers are in `cpi.rs`, called from
      `ix/swap.rs::begin_swap` (to the enrolled executor's account, exactly the
      approved input), `ix/transfer.rs::withdraw` (to the sole destination's
+     associated account), `ix/transfer.rs::execute_move` (to another sleeve's
      associated account), `ix/exit.rs::sweep` / `sweep_sol` (to the exit
      destination), and `ix/stray.rs::sweep_stray` (from `intake` or `vault` to
      the funding wallet's ATA). Starting configuration checks require zero
@@ -128,8 +129,8 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
    - Attacked: `exit.test.mjs`, `open.test.mjs`, `wallet-opening.test.mjs`,
      `route-program-attacks.test.mjs`, `accounts.test.mjs`, `stray.test.mjs`.
 
-2. **Approval.** Every swap, withdrawal, passkey exit, lockdown, and mint
-   addition was approved by the enrolled passkey, for that exact payload, on
+2. **Approval.** Every swap, sale list, move, withdrawal, passkey exit,
+   lockdown, and mint addition was approved by the enrolled passkey, for that exact payload, on
    that passkey's enrolled page origin.
    - Enforced: `passkey.rs::verify` / `verify_by` / `check_signature`
      (precompile directly before, fixed layout, enrolled key, `rpIdHash`, UP
@@ -138,7 +139,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
      `topOrigin`); `ix/proposal.rs::approve` signs `Proposal::signed_bytes`;
      `ix/open.rs::wallet_open` / `activate` enrolls the passkey only when its
      canonical origin and key match `slot_commitment`; one proposal slot per
-     vault (`ix/proposal.rs::slot_free`).
+     vault (`core/src/proposal.rs::slot_free`).
    - Attacked: `webauthn.test.mjs`, `wallet-opening.test.mjs`,
      `open.test.mjs`, `proposal.test.mjs`, `unit-tests/webauthn_tests.rs`,
      `unit-tests/webauthn_fuzz.rs`.
@@ -170,7 +171,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
    purchase cost per trade and in a separate rolling 24-hour sell window.
    - Enforced: `ix/swap.rs::begin_swap` (per-trade cap;
      `spend_window.rs::Window::try_spend`, 25 hourly buckets; `Vault::reserve_windows`
-     ceiling check), `config.rs::check_caps` with `limits.rs::RESERVES`, and
+     ceiling check), `core/src/opening.rs::check_caps` with `core/src/trade.rs::CEILINGS`, and
      `position.rs`. Note: selling limits track purchase cost, not current
      market value, so a token that rose 10× can lose 10 caps of value in one
      bad sell.
@@ -187,7 +188,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
      frozen, paused, or hook accounts fail only their own sweep and never
      block the rest.
    - Enforced: `ix/exit.rs` (`exit`, `close_to_source`, `sweep`, `sweep_sol`),
-     `core/src/exit.rs`, `core/src/sweep.rs`, `core/src/state.rs::Vault::begin_exit`, `config.rs::check_way_out`.
+     `core/src/exit.rs`, `core/src/sweep.rs`, `core/src/state.rs::Vault::begin_exit`, `core/src/opening.rs::check_way_out`.
    - Attacked: `exit.test.mjs`, `open.test.mjs`, `wallet-opening.test.mjs`,
      `settings.test.mjs`.
 
@@ -372,7 +373,7 @@ Use the first. If an agent's provider refuses it as a possible security risk,
 use the second.
 
 > You are reviewing a Solana program meant to be locked (no upgrade authority)
-> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,320 lines).
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,833 lines).
 > Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/` (note that `formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` document which pure rules and passkey byte checks in `core/src/` are already machine-checked in Lean, so focus especially on the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` byte casts).
 > Your goal is to find any way to move funds anywhere other than the enrolled
 > funding wallet or the input of an approved swap; to open, approve, or execute
@@ -390,7 +391,7 @@ use the second.
 > run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, 3,320 lines), before we lock it (remove
+> `programs/vault/` (Rust, Pinocchio, 3,833 lines), before we lock it (remove
 > its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven
 > guarantees it must uphold (destinations, approval, swap bounds, no reuse,
 > caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/` (`formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` show what is already checked in Lean for `core/src/` including the passkey byte checks, so pay special attention to the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` casts). For

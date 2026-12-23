@@ -72,97 +72,84 @@ end Claim
 private def ListOnly (cfg : Config) (ps : List Proposal) : Prop :=
   ps ≠ [] ∧ ps.length ≤ 8 ∧ (ps.map (·.seq)).Nodup ∧ ∀ p ∈ ps, SaleOnly cfg p
 
-/-- Every approved list was recorded, and every recorded one only sells. -/
-private theorem lists (r : Reach env hist s) :
-    (s.opened = false → ∀ signer ps, Event.recordSales signer ps ∉ hist) ∧
-    (∀ ps, s.sales = .pending ps → ∃ signer, Event.recordSales signer ps ∈ hist) ∧
-    (∀ ps t, Event.approveSales ps t ∈ hist → ∃ signer, Event.recordSales signer ps ∈ hist) ∧
-    ∀ signer ps, Event.recordSales signer ps ∈ hist → ListOnly s.cfg ps := by
+private theorem pending_nonempty (r : Reach env hist s) : s.sales ≠ .pending [] := by
   induction r with
   | nil => simp [initial]
-  | @next hist s e z prev step ih =>
-    obtain ⟨none, pending, approved, only⟩ := ih
-    have later : ∀ {ps}, (∃ signer, Event.recordSales signer ps ∈ hist) →
-        ∃ signer, Event.recordSales signer ps ∈ e :: hist := fun ⟨w, h⟩ => ⟨w, .tail _ h⟩
+  | next _ step ih =>
     cases step with | commit now g runtime funds seq =>
-      cases e
-      case walletOpen o t =>
-        have unopened : s.opened = false := by simpa using g.1.1
-        refine ⟨fun h => by simp [after, controlAfter] at h, fun ps h => by simp [after, controlAfter] at h,
-          fun ps t h => ?_, fun w ps h => ?_⟩
-        · obtain ⟨w, h⟩ := approved ps t (by simpa using h)
-          exact absurd h (none unopened w ps)
-        · exact absurd (by simpa using h) (none unopened w ps)
-      case recordSales signer qs =>
-        refine ⟨fun h => ?_, fun ps h => ?_, fun ps t h => later (approved ps t (by simpa using h)), fun w ps h => ?_⟩
-        · have := g.1.1; simp_all [after, controlAfter]
-        · cases h; exact ⟨signer, .head _⟩
-        · rcases List.mem_cons.1 h with eq | h
-          · cases eq
-            obtain ⟨-, -, -, some, len, -, seqs, -, terms⟩ := g
-            refine ⟨some, len, by rw [seqs]; exact List.nodup_range' .., fun p h => ?_⟩
-            obtain ⟨pos, -, min, -, -, -, -, hs, h0, ht, hm, ne, out, -⟩ := terms p h
-            exact ⟨hm, hs, h0, ht, ne, out, pos, min⟩
-          · exact only w ps h
-      case approveSales qs t =>
-        refine ⟨fun h w ps mem => none h w ps (by simpa using mem), fun ps h => by simp [after, controlAfter] at h,
-          fun ps t h => ?_, fun w ps h => only w ps (by simpa using h)⟩
-        rcases List.mem_cons.1 h with eq | h
-        · cases eq; exact later (pending _ g.2.1)
-        · exact later (approved ps t h)
-      case loadSale signer p =>
-        obtain ⟨_, _, _, _, qs, tm, hs, _⟩ := g
-        refine ⟨fun h w ps mem => none h w ps (by simpa using mem), fun ps h => ?_,
-          fun ps t h => later (approved ps t (by simpa using h)), fun w ps h => only w ps (by simpa using h)⟩
-        simp only [after, controlAfter, hs, SaleList.without] at h
-        split at h <;> cases h
-      all_goals
-        refine ⟨fun h w ps mem => none h w ps (by simpa using mem), fun ps h => ?_,
-          fun ps t h => later (approved ps t (by simpa using h)), fun w ps h => only w ps (by simpa using h)⟩
-        first
-          | exact later (pending ps h)
-          | (simp [after, controlAfter] at h; done)
+      cases ‹Event›
+      case recordSales => simpa [after, controlAfter] using g.2.2.2.1
+      case loadSale =>
+        obtain ⟨_, _, _, _, ps, tm, hs, _⟩ := g
+        simp only [after, controlAfter, hs, SaleList.without]
+        split <;> simp
+      all_goals first
+        | exact ih
+        | simp [after, controlAfter]
 
-theorem sales_only_sell : Claim.sales_only_sell := by
-  intro env hist s r ps mem
-  obtain ⟨-, -, approved, only⟩ := lists r
-  obtain ⟨w, h⟩ | ⟨t, h⟩ := mem
-  · exact only w ps h
-  · obtain ⟨w, h⟩ := approved ps t h
-    exact only w ps h
+/-- Whatever list waits for the passkey only sells. -/
+private theorem pending_sells (r : Reach env hist s) (h : s.sales = .pending ps) :
+    ListOnly s.cfg ps := by
+  have filled := pending_nonempty r
+  obtain ⟨-, sells, len⟩ := held_terms r
+  have once := (executed_once r).2.1
+  simp only [State.held, h, SaleList.held, List.length_append, List.map_append] at filled sells len once
+  exact ⟨by simpa using filled, by omega, (List.nodup_append.1 once).2.1, sells⟩
 
-/-- What is left of an approved list is part of one the passkey signed whole. -/
+/-- Every list recorded or approved was pending, just after or just before
+    that step, and the settings it was checked against have not changed. -/
+private theorem lists_sell (r : Reach env hist s) :
+    ∀ ps, ((∃ signer, Event.recordSales signer ps ∈ hist) ∨ ∃ t, Event.approveSales ps t ∈ hist) →
+      s.opened = true ∧ ListOnly s.cfg ps := by
+  induction r with
+  | nil => simp
+  | @next hist s e z prev step ih =>
+    intro ps mem
+    have old : s.opened = true ∧ ListOnly s.cfg ps → z.opened = true ∧ ListOnly z.cfg ps := by
+      intro ⟨opened, only⟩
+      obtain ⟨opened, cfg, -⟩ := settings_fixed (.next .nil step) opened
+      exact ⟨opened, cfg ▸ only⟩
+    rcases mem with ⟨signer, mem⟩ | ⟨t, mem⟩ <;> rcases List.mem_cons.1 mem with rfl | mem
+    · have only := pending_sells (prev.next step) (ps := ps) (by cases step; rfl)
+      cases step with | commit _ g _ _ _ => exact ⟨g.1.1, only⟩
+    · exact old (ih ps (.inl ⟨signer, mem⟩))
+    · cases step with | commit _ g _ _ _ =>
+        have only := pending_sells prev g.2.1
+        exact ⟨g.1.1, only⟩
+    · exact old (ih ps (.inr ⟨t, mem⟩))
+
+theorem sales_only_sell : Claim.sales_only_sell :=
+  fun r ps mem => (lists_sell r ps mem).2
+
+/-- The passkey signed every sale of an approved list as part of a list. -/
 private theorem list_signed (r : Reach env hist s) :
-    ∀ ps tm, s.sales = .approved ps tm → ∃ qs t, (∀ p ∈ ps, p ∈ qs) ∧
-      Event.approveSales qs t ∈ hist ∧ env.signed s.cfg.credential
-        ⟨s.cfg.network, env.deployment.program, env.deployment.vault, 15, t, .approveSales qs⟩ := by
+    ∀ ps tm, s.sales = .approved ps tm → ∀ p ∈ ps, ∃ t, ApprovedInList env s.cfg p t hist := by
   induction r with
   | nil => simp [initial]
   | @next hist s e z prev step ih =>
+    have later : ∀ {p}, (∃ t, ApprovedInList env s.cfg p t hist) →
+        ∃ t, ApprovedInList env s.cfg p t (e :: hist) :=
+      fun ⟨t, qs, inl, mem, sig⟩ => ⟨t, qs, inl, .tail _ mem, sig⟩
     cases step with | commit now g runtime funds seq =>
-      cases e <;> intro ps tm h <;> simp only [after, controlAfter] at h
+      cases e <;> intro ps tm h p inl <;> simp only [after, controlAfter] at h
       case approveSales qs t =>
         cases h
-        exact ⟨qs, t, fun _ h => h, .head _, g.2.2.2.1⟩
-      case loadSale signer p =>
+        exact ⟨t, qs, inl, .head _, g.2.2.2.1⟩
+      case loadSale signer q =>
         obtain ⟨_, _, _, _, qs, tm', hs, _⟩ := g
         rw [hs] at h
-        obtain ⟨-, sub⟩ := without_sub h
-        obtain ⟨all, t, whole, mem, sig⟩ := ih qs tm' hs
-        exact ⟨all, t, fun p h => whole p (sub p h), .tail _ mem, sig⟩
+        exact later (ih qs tm' hs p ((without_sub h).2 p inl))
       all_goals first
         | (cases h; done)
-        | (obtain ⟨all, t, whole, mem, sig⟩ := ih ps tm h
-           exact ⟨all, t, whole, .tail _ mem, sig⟩)
+        | exact later (ih ps tm h p inl)
 
 theorem loaded_sale_authorized : Claim.loaded_sale_authorized := by
   intro env hist s signer p z r step
   cases step with | commit now g runtime funds seq =>
     have closed := no_open_swap seq (by simp) (by simp)
     obtain ⟨agent, lock, ex, empty, ps, tm, hs, mem, _⟩ := g
-    refine ⟨agent, by simpa using lock, ex, empty, closed, ?_, ⟨ps, tm, hs, mem, ?_⟩, fun q h => ?_, ?_⟩
-    · obtain ⟨qs, t, sub, h⟩ := list_signed r ps tm hs
-      exact ⟨t, qs, sub p mem, h⟩
+    refine ⟨agent, by simpa using lock, ex, empty, closed, list_signed r ps tm hs p mem,
+      ⟨ps, tm, hs, mem, ?_⟩, fun q h => ?_, ?_⟩
     · simp [after, controlAfter, hs, SaleList.load]
     · simp only [after, controlAfter, hs, held_without, List.mem_filter] at h
       exact ⟨by simpa using h.2, by simpa [hs, SaleList.held] using h.1⟩
@@ -249,6 +236,13 @@ def sale_list_reachable : Prop :=
 end Claim
 
 open ListExample Example in
+/-- The balance checks of a begin or a finish of the two sales: unfold its
+    transfers, then compute. -/
+local macro "funded_swap" : tactic =>
+  `(tactic| (simp +decide only [balancesOK, begin, finish, moves, tokenTransfer, wrappedCredit,
+    funded, one, two, pair, world, Example.env, deployment, executorAccount, ↓reduceIte]; try decide))
+
+open ListExample Example in
 theorem sale_list_reachable : Claim.sale_list_reachable := by
   have c₁ : Step world (initial world) (.walletOpen opening t0) s₁ :=
     .commit 0 (by
@@ -271,58 +265,24 @@ theorem sale_list_reachable : Claim.sale_list_reachable := by
   have begin₂ : Step world s₅ (begin two) s₆ :=
     .commit 3 (by
       refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
-      trivial
-      (by
-        unfold balancesOK begin
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show funded s₅.lamports []
-          trivial
-        · dsimp [tokenTransfer, funded]; decide
-        · trivial
-        · decide)
-      (.inl rfl)
+      trivial (by funded_swap) (.inl rfl)
   have away : ∀ p : Proposal, p.output = 8 → RouteOutsideSleeves world.deployment p 14 := by
     intro p out j
     by_cases hj : j = 0 <;> simp [holding, world, Example.env, deployment, out, hj]
     exact Nat.ne_of_lt (Nat.lt_of_lt_of_le (by decide) (Nat.le_add_right 200 j))
   have finish₂ : Step world s₆ (finish two) s₇ :=
     .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, away _ rfl, snapshot s₅ two pair,
-      rfl, rfl, by decide, by decide⟩ trivial
-      (by
-        unfold balancesOK finish
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show funded s₆.lamports [⟨14, 201, 1000⟩]
-          dsimp [funded]; decide
-        · dsimp [tokenTransfer, funded]; decide
-        · trivial
-        · trivial)
+      rfl, rfl, by decide, by decide⟩ trivial (by funded_swap)
       (.inr (.inl ⟨_, _, _, _, rfl⟩))
   have load₁ : Step world s₇ (.loadSale 9 one) s₈ :=
     .commit 4 ⟨rfl, rfl, rfl, rfl, [one], 2, rfl, by decide, by decide, by decide⟩ trivial (by trivial) (.inl rfl)
   have begin₁ : Step world s₈ (begin one) s₉ :=
     .commit 4 (by
       refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
-      trivial
-      (by
-        unfold balancesOK begin
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show funded s₈.lamports []
-          trivial
-        · dsimp [tokenTransfer, funded]; decide
-        · trivial
-        · decide)
-      (.inl rfl)
+      trivial (by funded_swap) (.inl rfl)
   have finish₁ : Step world s₉ (finish one) s₁₀ :=
     .commit 4 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, away _ rfl, snapshot s₈ one pair,
-      rfl, rfl, by decide, by decide⟩ trivial
-      (by
-        unfold balancesOK finish
-        refine ⟨?_, ?_, ?_, ?_⟩
-        · show funded s₉.lamports [⟨14, 201, 1000⟩]
-          dsimp [funded]; decide
-        · dsimp [tokenTransfer, funded]; decide
-        · trivial
-        · trivial)
+      rfl, rfl, by decide, by decide⟩ trivial (by funded_swap)
       (.inr (.inl ⟨_, _, _, _, rfl⟩))
   exact ⟨s₁₀, (((((((((Run.nil.next c₁).next c₂).next c₃).next c₄).next load₂).next begin₂).next finish₂).next
     load₁).next begin₁).next finish₁, by decide, by decide, rfl, rfl, rfl⟩

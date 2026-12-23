@@ -40,7 +40,11 @@ structure Deployment where
   sleeveAt : Nat → Address
   /-- Sleeve `i`'s wrapped-SOL account. -/
   wrappedAt : Nat → Address
+  /-- Wrapped SOL, the classic token program's native mint. -/
   nativeMint : Address
+  /-- Token-2022's own wrapped SOL, a different mint. The program treats it
+      as an ordinary token, but its units move lamports too (`isNative`). -/
+  nativeMint2022 : Address
   /-- The other reserve asset a trading sleeve may have (USDC). -/
   usdcMint : Address
   committedSetup : Config
@@ -59,6 +63,12 @@ def Deployment.wrapped (d : Deployment) : Address := d.wrappedAt 0
 /-- The account where sleeve `i` holds `mint`. -/
 def holding (d : Deployment) (i : Nat) (mint : Address) :=
   if mint = d.nativeMint then d.wrappedAt i else d.tokenAt i mint
+
+/-- The mints whose units are backed by lamports, so that a transfer of units
+    moves as many lamports: wrapped SOL under each token program. -/
+def isNative (d : Deployment) (mint : Address) : Prop := mint = d.nativeMint ∨ mint = d.nativeMint2022
+
+instance (d : Deployment) (mint : Address) : Decidable (isNative d mint) := inferInstanceAs (Decidable (_ ∨ _))
 
 /-- The account where the treasury (sleeve 0) holds `mint`. -/
 def treasury (d : Deployment) (mint : Address) := holding d 0 mint
@@ -93,7 +103,7 @@ theorem TransferFee.on_le (c : TransferFee) (n : Nat) : c.on n ≤ n := by
 /-- What a transfer of `n` units of `mint` out of the vault withholds at its
     destination: nothing for wrapped SOL, else the mint's fee. -/
 def charge (d : Deployment) (mint : Address) (c : TransferFee) (n : Nat) : Nat :=
-  if mint = d.nativeMint then 0 else c.on n
+  if isNative d mint then 0 else c.on n
 
 theorem charge_le (d : Deployment) (mint : Address) (c : TransferFee) (n : Nat) :
     charge d mint c n ≤ n := by
@@ -480,31 +490,31 @@ def beneficiaries (d : Deployment) : Event → List Address
 def wrapAmount (o : Opening) :=
   o.held - (o.vaultRentCharge + o.ataRentCharge + o.float)
 
-/-- A sweep's lamports go to the wallet when it closes the account
-    (unwrapping wrapped SOL), and, for wrapped SOL moved without a close,
-    with the units to the destination token account. -/
-def sweepTo (d : Deployment) (w : Sweep) : Address :=
-  if w.mint = d.nativeMint ∧ w.close = false then w.dest else w.wallet
-
-/-- The route's external SOL delivery is separate from the program's own CPIs. -/
+/-- The lamports a sweep moves. Closing a wrapped-SOL account pays all of them
+    to the wallet (an unwrap). Any other sweep first transfers the units to
+    the destination token account, with their lamports if the mint is native,
+    and then, if it closes the account, pays the rest to the wallet. -/
 def sweepMoves (d : Deployment) (w : Sweep) : List Move :=
-  [⟨w.tokenAccount, sweepTo d w,
-    (if w.mint = d.nativeMint then w.tokens else 0) + (if w.close then w.rent else 0)⟩]
+  if w.close && w.mint == d.nativeMint then [⟨w.tokenAccount, w.wallet, w.tokens + w.rent⟩]
+  else [⟨w.tokenAccount, w.dest, if isNative d w.mint then w.tokens else 0⟩,
+    ⟨w.tokenAccount, w.wallet, if w.close then w.rent else 0⟩]
 
+/-- The lamports each event moves. The swap route's delivery of wrapped SOL
+    (`finishSwap`) is another program's transfer, not one of the vault's. -/
 def moves (d : Deployment) : Event → List Move
   | .walletOpen o _ => [⟨o.signer, d.vault, o.vaultRentCharge⟩, ⟨o.signer, d.wrapped, o.ataRentCharge⟩,
       ⟨o.signer, o.cfg.agent, o.float⟩, ⟨o.signer, d.wrapped, wrapAmount o⟩]
   | .sweepIn a b n | .wrap a b n => [⟨a,b,n⟩]
   | .beginSwap _ p a _ to =>
-    if p.input = d.nativeMint then [⟨a.input, to.account, p.amount⟩] else []
+    if isNative d p.input then [⟨a.input, to.account, p.amount⟩] else []
   | .finishSwap p a route n =>
-    if p.output = d.nativeMint then [⟨route, a.output, n⟩] else []
+    if isNative d p.output then [⟨route, a.output, n⟩] else []
   | .withdraw w to _ =>
-    if w.mint = d.nativeMint then [⟨d.wrapped, to.account, w.amount⟩] else []
+    if isNative d w.mint then [⟨treasury d w.mint, to.account, w.amount⟩] else []
   | .sweep w | .stray _ w => sweepMoves d w
   | .sweepSol w a b i => [⟨d.sleeveAt i,w,a⟩, ⟨d.vault,w,b⟩]
   | .executeMove p =>
-    if p.input = d.nativeMint then [⟨d.wrappedAt p.sleeve, d.wrappedAt p.toSleeve, p.amount⟩] else []
+    if isNative d p.input then [⟨holding d p.sleeve p.input, holding d p.toSleeve p.input, p.amount⟩] else []
   | .deposit src b n _ _ => [⟨src, b, n⟩]
   | _ => []
 
@@ -575,10 +585,10 @@ def balancesOK (d : Deployment) (s : State) (e : Event) : Prop :=
       o.ataRentCharge ≤ d.ataRent - (s.lamports d.wrapped).toNat
   | .sweepIn a _ n | .wrap a _ n => s.lamports a = n
   | .sweepSol _ held excess i => s.lamports (d.sleeveAt i) = held ∧
-      excess = (s.lamports d.vault).toNat - d.vaultRent
+      excess = if i = 0 then (s.lamports d.vault).toNat - d.vaultRent else 0
   | .sweep w | .stray _ w => s.tokens w.mint w.tokenAccount = w.tokens ∧
       (w.close = true → s.lamports w.tokenAccount =
-        (w.rent : Int) + (if w.mint = d.nativeMint then (w.tokens : Int) else 0))
+        (w.rent : Int) + (if isNative d w.mint then (w.tokens : Int) else 0))
   | .deposit _ b _ m u => 0 ≤ s.tokens m b ∧ s.tokens m b + u ≤ max64
   | _ => True
 

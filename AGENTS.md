@@ -54,8 +54,11 @@ code or tests, trust the code and tests, and report the difference.
   `PAGE_HASHES`. After changing `packages/vault-client`, `packages/kit`
   verification logic, or `apps/approval-page`, run `node scripts/page.mjs check`
   in `apps/approval-page`.
-- `formal/` holds a Lean 4 model of a pinned revision (`formal/README.md`).
+- `formal/` holds a hand-written Lean 4 model of the program (`formal/README.md`).
   Never claim its proofs cover unmodeled Rust or JS changes.
+- `formal/CLAIMS.md` says what each certified theorem means. After changing a
+  theorem, or renaming Rust that it names, update it and run
+  `node scripts/check-claims.mjs`.
 - After changing `programs/vault/core`, `formal` or `formal-extracted`, run
   `scripts/check-extracted.sh` (needs only Docker; it runs
   `formal-extracted/extract.sh --check` and `formal-extracted/check.sh` in a

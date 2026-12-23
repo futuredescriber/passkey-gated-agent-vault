@@ -121,8 +121,8 @@ try {
     claims: [
       claim('Withdrawals and closing pay only the opening wallet.', 'payout_to_confirmed_wallet', 'program_payout_to_confirmed_wallet', 'wallet-opening'),
       claim('Wallet opening pays rent and agent float.', 'wallet_allocations', 'program_wallet_allocations', 'wallet-opening'),
-      claim('A trade spends its approved input and receives at least its signed minimum.', 'swap_authorized', 'program_swap_authorized', 'swap'),
-      claim('Total spending in any 24-hour window stays within the cap.', null, 'window_24h_cap', 'sell-cost-cap'),
+      claim('A trade spends its approved input and receives at least its signed minimum.', 'finish_authorized', 'program_finish_authorized', 'swap'),
+      claim('One spending counter accepts no more than its cap in any 24 hours.', null, 'window_24h_cap', 'sell-cost-cap'),
     ],
     buildContainer, verifiedBuild, canister,
     note: local ? 'Local validator binary. Page deployment pins may differ from the validator.'

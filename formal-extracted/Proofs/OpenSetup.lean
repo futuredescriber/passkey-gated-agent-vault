@@ -695,8 +695,8 @@ theorem caps_ok_reserve {v : state.Vault} {m : Bytes32} {pt dc : U64} (h : CapsR
 /-- `add_sleeve` never fails and changes only the sleeves and their count.
     On `Ok`, with `n` the count before, the vault had fewer than four
     sleeves and now has one more; sleeve `n` has the given reserve (a
-    reserve asset, `check_caps`) and mode and lists no token; no other
-    sleeve changes. -/
+    reserve asset, `check_caps`) and mode, lists no token and has an empty
+    buying window (`NewWindow`); no other sleeve changes. -/
 @[step]
 theorem add_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
     (v : state.Vault) (m : Bytes32) (pt dc : U64) (st : U8) :
@@ -707,6 +707,7 @@ theorem add_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
           (sleeveAt { v with sleeves := sl } v.sleeve_count.val).reserve_mint = m ∧
           (sleeveAt { v with sleeves := sl } v.sleeve_count.val).strict = st ∧
           (m = usdcMint ∨ m = sweep.WSOL_MINT) ∧
+          NewWindow (sleeveAt { v with sleeves := sl } v.sleeve_count.val).window ∧
           ∀ j, j < 4 → j ≠ v.sleeve_count.val → sleeveAt { v with sleeves := sl } j = sleeveAt v j) ⦄ := by
   unfold opening.add_sleeve
   simp only [lift, bind_ok, state.MAX_SLEEVES]
@@ -733,14 +734,17 @@ theorem add_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
         step as ⟨ s0, back, hs0, hback ⟩
         step as ⟨ l1, hl1 ⟩
         step as ⟨ l2, hl2 ⟩
-        obtain ⟨d, hd, -⟩ := default_u64
+        obtain ⟨d, hd, hd0⟩ := default_u64
         obtain ⟨pd, hpd⟩ := position_default_ok
         simp only [hd, bind_ok, core.default.DefaultArray.default, hpd]
         step as ⟨ c, hc1 ⟩
-        refine ⟨_, c, rfl, fun _ => ⟨hn4, by omega, ?_, ?_, ?_, hres, ?_⟩⟩
+        refine ⟨_, c, rfl, fun _ => ⟨hn4, by omega, ?_, ?_, ?_, hres, ?_, ?_⟩⟩
         · rw [hback, sleeveAt_arrset v N _ hn4]; simp only [hc, ↓reduceIte]
         · rw [hback, sleeveAt_arrset v N _ hn4]; simp only [hc, ↓reduceIte]
         · rw [hback, sleeveAt_arrset v N _ hn4]; simp only [hc, ↓reduceIte]
+        · rw [hback, sleeveAt_arrset v N _ hn4]; simp only [hc, ↓reduceIte]
+          exact ⟨fun j hj => (congrArg u64 (List.getElem_replicate (n := 25) (a := d) (by simpa using hj))).trans hd0,
+            hd0⟩
         · intro j hj hne
           rw [hback, sleeveAt_arrset v N _ hj]; simp only [hc, hne, ↓reduceIte]
 
@@ -891,14 +895,15 @@ theorem read_sleeve_loop_spec (r : bytes.Reader) (v : state.Vault) (i tokens j :
 
 /-- `read_sleeve` of sleeve `i`, the vault's sleeve count, never fails and
     changes only the sleeves and their count; on `Ok` it added sleeve `i`
-    (so `i` is below 4), which is `SleeveOK` with the mode read, and left
-    the other sleeves as they were. -/
+    (so `i` is below 4), which is `SleeveOK` with the mode read and has an
+    empty buying window, and left the other sleeves as they were. -/
 @[step]
 theorem read_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
     (r : bytes.Reader) (v : state.Vault) (i : U8) (hi : i.val = v.sleeve_count.val) :
     opening.read_sleeve Hi h r v i ⦃ res _r' v' =>
       ∃ sl sc, v' = { v with sleeves := sl, sleeve_count := sc } ∧
         (res = .Ok () → i.val < 4 ∧ sc.val = i.val + 1 ∧ SleeveOK (sleeveAt v' i.val) ∧
+          NewWindow (sleeveAt v' i.val).window ∧
           (∀ j, j < 4 → j ≠ i.val → sleeveAt v' j = sleeveAt v j)) ⦄ := by
   unfold opening.read_sleeve
   step as ⟨ res, r1, hres ⟩
@@ -935,7 +940,7 @@ theorem read_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk H
             qsimp
             exact ⟨sl5, sc5, hv5, by simp⟩
           | Ok u =>
-            obtain ⟨h4, hsc, htc, hrm, -, hres, hoth⟩ := hok5 rfl
+            obtain ⟨h4, hsc, htc, hrm, -, hres, hnew, hoth⟩ := hok5 rfl
             have hi4 : i.val < 4 := by omega
             qsimp
             step as ⟨ res6, r6, hres6 ⟩
@@ -947,18 +952,22 @@ theorem read_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk H
               qsimp
               step as ⟨ r7, v7, res7, sl7, hv7, hoth7, hfr7, hok7 ⟩
               have h5i : sleeveAt v5 i.val = sleeveAt { v with sleeves := sl5 } i.val := by rw [hv5]; rfl
-              refine ⟨sl7, sc5, by rw [hv7, hv5], fun _ => ⟨hi4, by omega, ⟨?_, ?_⟩, ?_⟩⟩
+              refine ⟨sl7, sc5, by rw [hv7, hv5], fun _ => ⟨hi4, by omega, ⟨?_, ?_⟩, ?_, ?_⟩⟩
               · exact hok7 (by rw [h5i, hi]; simp [ListedOK, htc])
               · have e1 : (sleeveAt v7 i.val).reserve_mint = (sleeveAt v5 i.val).reserve_mint := by
                   unfold OnlyTokens at hfr7; rw [hfr7]
                 rw [e1, h5i, hi, hrm]; exact hres
+              · have e1 : (sleeveAt v7 i.val).window = (sleeveAt v5 i.val).window := by
+                  unfold OnlyTokens at hfr7; rw [hfr7]
+                rw [e1, h5i, hi]; exact hnew
               · intro j hj hne
                 rw [hoth7 j hj hne, hv5]; exact hoth j hj (by omega)
 
 /-- The sleeves `read_sleeves` adds to a vault without one: at most four,
-    each `SleeveOK`. -/
+    each `SleeveOK` with an empty buying window. -/
 def SleevesRead (v' : state.Vault) : Prop :=
-  v'.sleeve_count.val ≤ 4 ∧ ∀ j, j < v'.sleeve_count.val → SleeveOK (sleeveAt v' j)
+  v'.sleeve_count.val ≤ 4 ∧ ∀ j, j < v'.sleeve_count.val →
+    SleeveOK (sleeveAt v' j) ∧ NewWindow (sleeveAt v' j).window
 
 @[step]
 theorem read_sleeves_loop_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
@@ -969,7 +978,7 @@ theorem read_sleeves_loop_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : Ho
   apply loop.spec_decr_nat (fun (x : bytes.Reader × state.Vault × U8) => count.val - x.2.2.val)
     (fun x => ∃ sl sc, x.2.1 = { v with sleeves := sl, sleeve_count := sc } ∧
       x.2.1.sleeve_count.val = x.2.2.val ∧ x.2.2.val ≤ 4 ∧
-      (∀ j, j < x.2.2.val → SleeveOK (sleeveAt x.2.1 j)))
+      (∀ j, j < x.2.2.val → SleeveOK (sleeveAt x.2.1 j) ∧ NewWindow (sleeveAt x.2.1 j).window))
   · rintro ⟨r2, v2, k⟩ ⟨sl, sc, hv2, hk2, hk4, hok⟩
     simp only at hv2 hk2 hk4 hok
     dsimp only
@@ -980,13 +989,13 @@ theorem read_sleeves_loop_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : Ho
       have hkm : k.val + 1 ≤ U8.max := by scalar_tac
       cases res3 with
       | Ok u =>
-        obtain ⟨hk4', hsc, hl, hoth⟩ := hok3 rfl
+        obtain ⟨hk4', hsc, hl, hw, hoth⟩ := hok3 rfl
         dsimp only
         step as ⟨ k1, hk1' ⟩
         refine ⟨⟨sl', sc', by rw [hv3, hv2], ?_, by omega, fun j hj => ?_⟩, by scalar_tac⟩
         · rw [hv3]; simp only; omega
         · by_cases hjk : j = k.val
-          · subst hjk; exact hl
+          · subst hjk; exact ⟨hl, hw⟩
           · have hjk' : j < k.val := by omega
             rw [hoth j (by omega) hjk]; exact hok j hjk'
       | Err e =>
@@ -1032,7 +1041,7 @@ theorem check_range_spec (x lo hi : I64) :
     says whether the recovery (refund) key is nonzero; the execution window
     is 30 to 600 seconds; no destination; one starting passkey slot; one to
     four sleeves, each with distinct listed tokens, none zero or its
-    reserve, and a reserve asset as its reserve. -/
+    reserve, a reserve asset as its reserve, and an empty buying window. -/
 def ConfigFrame (v v' : state.Vault) : Prop :=
   ∃ net pr ex rc hrc sd rd ew u uc ds dc sl sc,
     v' = { v with network := net, proposer := pr, executor := ex, recovery := rc,
@@ -1048,6 +1057,7 @@ structure ConfigApplied (v v' : state.Vault) : Prop where
   noDestination : v'.destination_count = 0#u8
   count : 1 ≤ v'.sleeve_count.val ∧ v'.sleeve_count.val ≤ 4
   sleeves : ∀ j, j < v'.sleeve_count.val → SleeveOK (sleeveAt v' j)
+  windows : ∀ j, j < v'.sleeve_count.val → NewWindow (sleeveAt v' j).window
   unproven : v'.unproven_count = 1#u8
 
 /-- `apply_starting_config` never fails, and on `Ok` into a vault without
@@ -1177,7 +1187,8 @@ theorem apply_starting_config_spec {H : Type} (Hi : opening.Host H) (h : H) (hh 
     obtain ⟨hs4, hsok⟩ := hs
     have hsc1 : 1 ≤ v3.sleeve_count.val := by scalar_tac
     subst hv3 hv2 hv1
-    refine ⟨⟨net, pr, ex, rc, _, sd, rd, ew, u, _, ds, dc, sl, sc, rfl⟩, ?_, ?_, ?_, hdc, ⟨hsc1, hs4⟩, hsok, ?_⟩
+    refine ⟨⟨net, pr, ex, rc, _, sd, rd, ew, u, _, ds, dc, sl, sc, rfl⟩, ?_, ?_, ?_, hdc, ⟨hsc1, hs4⟩,
+      fun j hj => (hsok j hj).1, fun j hj => (hsok j hj).2, ?_⟩
     · simp only [hb]
       rw [UScalar.eq_equiv, UScalar.cast_fromBool_val_eq]
       by_cases hz : rc = zeroKey

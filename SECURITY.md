@@ -25,6 +25,8 @@ In scope, at the latest commit of the default branch (or of the branch a
 report names):
 
 - `programs/vault`: the Solana program
+- `formal` and `formal-extracted`: the proofs, including a description in
+  [CLAIMS.md](formal/CLAIMS.md) that says more than its theorem
 - `packages/vault-client` and `packages/kit`
 - `apps/approval-page`: the approval and setup pages
 - `integrations/hermes`: the Hermes agent plugin
@@ -44,9 +46,9 @@ Out of scope:
 ## What has and has not been checked
 
 The code has had AI-assisted reviews directed by the owner. Lean 4 checks
-22 public theorems about the direct-wallet vault model in [formal/](formal/README.md),
+theorems about a hand-written model of the vault ([every claim](formal/CLAIMS.md)),
 and [formal-extracted/](formal-extracted/README.md) extracts the plain-data rules
-of all 16 instructions and the passkey byte checks from `programs/vault/core`
+of all 20 instructions and the passkey byte checks from `programs/vault/core`
 with Charon and Aeneas and proves them against that model. The program's wrappers
 around those rules, compilers, Solana runtime and CPIs, JavaScript code, RPCs,
 and browser UI remain unverified and unaudited within this project.

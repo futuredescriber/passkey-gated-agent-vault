@@ -14,10 +14,11 @@ proposition `Claim.foo`.
 * `exit` (passkey) and `close` (funding wallet or recovery key) set the exit
   target. From then on only the events in `Event.afterExit` can step, and
   every payout pays the exit target, which is the funding wallet.
-* The way out: in every reachable opened state with no swap snapshot open,
-  `close` from the funding wallet or the recovery key is accepted with an
+* The way out: in every reachable opened state with no exit set and no swap
+  snapshot open, `close` from the funding wallet or the recovery key is accepted with an
   empty signature relation (given only the runtime check); once an exit is
-  set, sweeps to it are accepted with an empty signature relation.
+  set, a sweep to it that names a sleeve's own account and passes the balance
+  check is accepted the same way.
 -/
 
 namespace Vault
@@ -64,8 +65,11 @@ def lock_permanent : Prop :=
 
 /-- **The lock does not block the way out.** For every event in
     `Event.afterLock`, the guard and the balance check give the same answer
-    whether the vault is locked or not: locking takes nothing away from
-    withdraw, exit, close, the sweeps, wrap, sweep-in or deposits.
+    whether the locked flag is set or not. The events are withdraw, exit,
+    close, the sweeps, wrap, sweep-in and deposits.
+
+    The `lock` step also uses up a counter, so a withdrawal or exit signed
+    before it, and not yet submitted, has to be signed again.
 
     Not claimed: anything about `runtimeOK`, which the model lets depend on
     the whole state. -/
@@ -182,7 +186,7 @@ theorem lock_permanent : Claim.lock_permanent := by
   | @next hist s e z prev step ih =>
     rcases List.mem_cons.1 mem with rfl | old
     · cases step with | commit => simp [after, controlAfter]
-    · exact (final_flags step).1 (ih old)
+    · exact (lock_and_exit_final step).1 (ih old)
 
 theorem lock_keeps_exits_open : Claim.lock_keeps_exits_open := by
   intro d sig now s e b h
@@ -199,15 +203,12 @@ theorem exit_pays_target : Claim.exit_pays_target := by
   intro env hist s x e z r hx step
   have hc := (exit_target r hx).1
   refine ⟨hc, fun a mem => (payout_to_confirmed_wallet r step mem).1.trans hc.symm, ?_⟩
-  have keep : z.exitTo.isSome := (final_flags step).2.1 (by simp [hx])
-  have rz : Reach env (e :: hist) z := .next r step
-  obtain ⟨y, hy⟩ := Option.isSome_iff_exists.1 keep
-  have hy' := (exit_target rz hy).1
-  have creator : z.creator = s.creator := by
-    have := settings_fixed (start := s) (Run.next Run.nil step)
-    cases step with | commit _ g =>
-      cases e <;> simp_all [after, controlAfter, Allowed, Active]
-  rw [hy, hy', creator, hc]
+  cases step with | commit now g runtime funds seq =>
+    cases e
+    case walletOpen o t => rw [g.1.2.2.2.2] at hx; cases hx
+    case close signer => rw [g.2.2.1] at hx; cases hx
+    case exit w t => exact congrArg some ((destination_is_opening_wallet r w g.1).1.trans hc.symm)
+    all_goals exact hx
 
 theorem close_always_available : Claim.close_always_available := by
   intro env hist s signer now r ho hx hs hsig hrt
