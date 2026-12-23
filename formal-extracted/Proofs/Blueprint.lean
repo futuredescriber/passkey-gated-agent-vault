@@ -1,5 +1,5 @@
 import Proofs.Simulation
-import Proofs.BuyingCap
+import Proofs.TradingCaps
 import Proofs.WebAuthn
 import Proofs.Message
 
@@ -33,7 +33,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 33 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 36 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -354,13 +354,34 @@ structure Claims : Prop where
       (hist : List Vault.Event) (v : state.Vault) (s : Vault.State) (W : Bal),
       Keys addr env.deployment ∧ ProgramTrace env C addr VS hist v s W
 
-  -- The 24-hour buying cap, over a vault's life and for one window; the opening transaction
+  -- The 24-hour trading limits, over a vault's life and for one window; the opening transaction
+
+  caps_never_change :
+    ∀ {v v' : state.Vault},
+      Reachable v →
+        Step v v' →
+          ∀ i, i < v.sleeve_count.val →
+            (sleeveAt v' i).day_cap = (sleeveAt v i).day_cap ∧
+              (sleeveAt v' i).per_trade_cap = (sleeveAt v i).per_trade_cap
 
   buys_within_day_cap :
-    ∀ {buys : List Buy} {v : state.Vault},
-      Life buys v →
+    ∀ {trades : List Trade} {v : state.Vault},
+      Life trades v →
         ∀ i, i < v.sleeve_count.val →
-          ∀ (t0 : Int), boughtWithinDay buys i t0 ≤ u64 (sleeveAt v i).day_cap
+          ∀ (t0 : Int), countedWithinDay trades (buysOf i) t0 ≤ u64 (sleeveAt v i).day_cap
+
+  sells_within_day_cap :
+    ∀ {trades : List Trade} {v : state.Vault},
+      Life trades v →
+        ∀ i, i < v.sleeve_count.val →
+          ∀ (t0 : Int), countedWithinDay trades (sellsOf i) t0 ≤
+            max (u64 (sleeveAt v i).day_cap) (u64 (sleeveAt v i).per_trade_cap * 8)
+
+  reserve_buys_within_ceiling :
+    ∀ {trades : List Trade} {v : state.Vault},
+      Life trades v →
+        ∀ (r : Fin 2) (t0 : Int),
+          countedWithinDay trades (buysWith (ceiling r).mint) t0 ≤ (ceiling r).max_day_total.val
 
   window_24h_cap :
     ∀ {cap : U64} {hist : List (I64 × Nat)} {w : spend_window.Window},
@@ -435,7 +456,10 @@ theorem certified : Claims where
   program_wallet_allocations := @Proofs.program_wallet_allocations
   op_spec_satisfiable := Proofs.Op.spec_satisfiable
   program_trace_inhabited := Proofs.program_trace_inhabited
+  caps_never_change := @Proofs.caps_never_change
   buys_within_day_cap := @Proofs.buys_within_day_cap
+  sells_within_day_cap := @Proofs.sells_within_day_cap
+  reserve_buys_within_ceiling := @Proofs.reserve_buys_within_ceiling
   window_24h_cap := @Proofs.window_24h_cap
   opening_transaction_allowed := Proofs.opening_transaction_allowed
   passkey_assertion_accepted := Proofs.passkey_assertion_accepted

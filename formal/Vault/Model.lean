@@ -585,7 +585,9 @@ def balancesOK (d : Deployment) (s : State) (e : Event) : Prop :=
       o.ataRentCharge ≤ d.ataRent - (s.lamports d.wrapped).toNat
   | .sweepIn a _ n | .wrap a _ n => s.lamports a = n
   | .sweepSol _ held excess i => s.lamports (d.sleeveAt i) = held ∧
-      excess = if i = 0 then (s.lamports d.vault).toNat - d.vaultRent else 0
+      -- the network's rent minimum at this step, which may differ from the
+      -- one paid at the opening (`vaultRent`)
+      ∃ minimum : Nat, excess = if i = 0 then (s.lamports d.vault).toNat - minimum else 0
   | .sweep w | .stray _ w => s.tokens w.mint w.tokenAccount = w.tokens ∧
       (w.close = true → s.lamports w.tokenAccount =
         (w.rent : Int) + (if isNative d w.mint then (w.tokens : Int) else 0))

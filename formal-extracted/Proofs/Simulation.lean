@@ -276,9 +276,8 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
   /-- `sweep_sol` (12): `check_sweep_sol`, the account checks
       (`SweepSolAccounts`, including `sleeve_bump`, for sleeve `index`);
       then the sleeve's lamports `held` to the wallet, and, for sleeve 0
-      only, the vault's lamports above the rent sysvar's minimum
-      (`vault_excess`; assumed to be the deployment's `vaultRent`), moved by
-      the wrapper. The sleeve and the vault are in `VS` (different
+      only, the vault's lamports above the rent sysvar's minimum at that time
+      (`vault_excess`), moved by the wrapper. The sleeve and the vault are in `VS` (different
       accounts), the wallet is not. -/
   | sweepSol (now : Int) (v : state.Vault) (s : Vault.State) (index bump : U8)
       (held excess : Nat)
@@ -287,7 +286,7 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (accts : SweepSolAccounts C v vault sleeve walletA system index bump)
       (hex : if index.val = 0 then
           ∃ lam minimum x : U64, W.lam vault.key = lam.val ∧ sweep.vault_excess lam minimum = ok x ∧
-            minimum.val = env.deployment.vaultRent ∧ excess = x.val
+            excess = x.val
         else excess = 0)
       (hheld : held = W.lam sleeve.key)
       (vsl : VS sleeve.key) (vvt : VS vault.key) (hsv : sleeve.key ≠ vault.key) (nwal : ¬ VS walletA.key)
@@ -756,15 +755,15 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
         simpa only [sweepOf, ha, hk.native.iff hk.inj] using this
   | sweepSol now v s index bump held excess W W' vault sleeve walletA system h accts hex hheld vsl vvt hsv nwal ops =>
     obtain ⟨-, -, -, -, -, hvk, hlt, hsk⟩ := sweep_sol_accounts accts hb
-    have hex' : excess = if index.val = 0 then W.lam vault.key - env.deployment.vaultRent else 0 := by
+    obtain ⟨least, hex'⟩ : ∃ least, excess = if index.val = 0 then W.lam vault.key - least else 0 := by
       split at hex
-      · obtain ⟨lam, minimum, x, hlam, hx, hmin, rfl⟩ := hex
+      · obtain ⟨lam, minimum, x, hlam, hx, rfl⟩ := hex
         have hxs := vault_excess_spec lam minimum
         rw [hx, WP.spec_ok] at hxs
         rename_i h0
-        rw [ite_eq_left h0, hxs, ← hlam, hmin]
+        exact ⟨minimum.val, by rw [ite_eq_left h0, hxs, ← hlam]⟩
       · rename_i h0
-        rw [ite_eq_right h0, hex]
+        exact ⟨0, by rw [ite_eq_right h0, hex]⟩
     obtain ⟨bal, link, -⟩ := sweep_sol_ledger hk.inj now (by rw [hsk]; exact hd.sleeve index hlt)
       (by rw [hvk]; exact hd.vault)
       rfl hheld hex' vsl vvt hsv nwal inv ops out
@@ -2050,8 +2049,20 @@ private theorem witness_initialize (cfg : Slice U8) (hcfg_val : cfg.val = witnes
   subst hres
   exact ⟨v1, hok, rest⟩
 
-private theorem witness_zeroed : Zeroed zeroVault :=
-  ⟨rfl, rfl, rfl, rfl, rfl, by simp [u64, zeroVault, zeroLe64, from_to_le], rfl, rfl⟩
+private theorem zeroLe64_reads : u64 zeroLe64 = 0 := by simp [u64, zeroLe64, from_to_le]
+
+private theorem witness_zeroed : Zeroed zeroVault := by
+  have hnew : NewWindow zeroWindow := ⟨fun j hj => (congrArg u64 (List.getElem_replicate (n := 25) (a := zeroLe64) (by simpa using hj))).trans
+    zeroLe64_reads, zeroLe64_reads⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, zeroLe64_reads, rfl, rfl, fun i hi => ?_, fun r => ?_⟩
+  · have hw : (sleeveAt zeroVault i).sell_window = zeroWindow := by
+      match i, hi with
+      | 0, _ | 1, _ | 2, _ | 3, _ => rfl
+    rw [hw]; exact hnew
+  · have hw : reserveWindow zeroVault r = zeroWindow := by
+      match r with
+      | 0 | 1 => rfl
+    rw [hw]; exact hnew
 
 private def witnessCfg : Vault.Config := {
   hash := 0, network := 0, credential := 0,

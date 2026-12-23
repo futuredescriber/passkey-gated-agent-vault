@@ -22,11 +22,13 @@ CI runs all three on every push. The last one checks names, not meaning: whether
 
 **Kind** says how much a theorem adds:
 
-- `run`: holds after any sequence of accepted steps, or of any step taken from a state reached that way. The extracted claims of this kind speak only of the accounts the proof tracks. These carry the weight.
+- `run`: holds after any sequence of accepted steps, or of any step taken from a state reached that way. These carry the weight.
 - `step`: follows from the rule for a single step. It confirms what the rule says, and is as good as the rule.
 - `example`: one concrete run, showing that the claims are not about an impossible case.
 - `limit`: shows something the model does *not* rule out.
 - `sum`: arithmetic about transfers, used by other claims.
+
+Wherever an extracted claim speaks of balances, it covers only the accounts the proof tracks.
 
 ## Limits
 
@@ -38,14 +40,16 @@ Rows cite these by number.
 4. **A swap's route never pays from a sleeve's own account for the token being bought.** This is assumed (`RouteOutsideSleeves`), because only the vault program can sign for those accounts. The program does not check it.
 5. **Addresses are plain numbers in the model.** It does not stop an outside deposit from naming a vault account as its source, so claims about SOL leaving the vault exclude that case.
 6. **Nothing is said about value.** Prices, whether a minimum was sensible, and whether a token is worth anything are outside every claim.
-7. **Each step has its own time reading.** That the reading is the true time is assumed. The claims say that a signature or approval was still in time at the reading of the step that used it, so one that had expired by then is refused. The readings of different steps are not ordered, except in `buys_within_day_cap`, which assumes that the readings of a vault's buys never go backwards.
+7. **Each step has its own time reading.** That the reading is the true time is assumed. A model claim that mentions time gives a reading at which the runtime accepts the step. For steps that need the passkey, the signature had not expired at that reading; in `begin_within_window` it may have, by at most the execution window. The extracted claims name the step's own reading. The rules also refuse a late move or a late sale from a list, but no claim says so. The readings of different steps are not ordered, except in the three claims about 24-hour limits over a vault's life, which assume that the readings of its trades never go backwards.
 8. **Who is paid is the declared owner.** The claims name the owner recorded for the receiving account. That the account really has that owner, and that a sweep's source account is the one named, is checked by the program and assumed here. The claims also do not say which account a swap's input goes to: the approval does not fix it.
 9. **Little promises success.** Most claims say what cannot happen. `close_always_available`, `exit_sweeps_unsigned` and the examples say what the model's rules accept, and even then the unmodeled checks in limit 1 must pass.
-10. **One case where the proofs and the program can differ.** The model keeps the rent minimum the vault account had at opening, and the program reads the network's current one. If the network changes it, a sweep of the treasury's SOL leaves a different amount in the vault account than the model says, and a run that contains one is outside every `run` claim about the Rust.
+10. **A mint's permanent delegate can take tokens without the vault.** This is not modeled. The program refuses to list or trade such a mint, but anyone can still send its tokens to a vault.
 
 ## What is not claimed
 
-No claim covers, over whole runs, the 24-hour limit on selling, the program's own 24-hour ceiling for each reserve asset, the limit on a single trade, or position limits. The Rust rules check these and the tests exercise them.
+No claim covers, over whole runs, the limit on a single trade, position limits, or that a position's recorded units and cost match what was really bought. The Rust rules handle these and the tests exercise them. The three claims about 24-hour limits come with no example of a vault life that contains a trade.
+
+No claim says how much SOL a sweep takes, or that it leaves the vault account its rent.
 
 No example run locks, wraps, cancels, sweeps or uses the passkey exit. For sweeps after an exit, `exit_sweeps_unsigned` shows that the rules accept them if the unmodeled checks pass. For the others, the claims say only what is true if they happen.
 
@@ -60,9 +64,9 @@ No example run locks, wraps, cancels, sweeps or uses the passkey exit. For sweep
 | `exit_target` | If an exit has started, it points to the opening wallet. | run | `program_exit_target` | `core/src/exit.rs::check_exit`, `core/src/exit.rs::close_to_source` | 1, 2, 3 |
 | `exit_pays_target` | After an exit starts, every payout names that same wallet and the target never changes. | run | | `core/src/sweep.rs::check_exit_wallet` | 1, 2, 3, 8, 9 |
 | `withdrawal_authorized` | A withdrawal needs a passkey signature, still in time, over its wallet, token and amount, names the opening wallet as the receiving account's owner, and takes no more than the treasury holds. The signature does not cover the receiving account's address, but the extracted claim says which one it is: the opening wallet's own associated token account for that token. | run | `program_withdrawal_authorized` | `core/src/withdraw.rs::withdraw`, `core/src/account.rs::check_token_address`, `src/ix/transfer.rs::withdraw` | 1, 2, 3, 7, 8 |
-| `sleeve_token_debit_classified` | When any sleeve's token balance falls, the step was an approved swap, a signed withdrawal from the treasury, an approved move into another sleeve, or a sweep to the opening wallet. Swaps, withdrawals and moves take exactly their approved amount. Sweeps need no approval. | run | `program_sleeve_token_debit_classified` | `core/src/trade.rs::check_begin`, `core/src/moves.rs::check_execute` | 1, 2, 3, 4, 8 |
+| `sleeve_token_debit_classified` | When any sleeve's token balance falls, the step was an approved swap, a signed withdrawal from the treasury, an approved move into another sleeve, or a sweep to the opening wallet. Swaps, withdrawals and moves take exactly their approved amount. Sweeps need no approval. | run | `program_sleeve_token_debit_classified` | `core/src/trade.rs::check_begin`, `core/src/moves.rs::check_execute` | 1, 2, 3, 4, 8, 10 |
 | `custody_lamport_debit_classified` | When the SOL of the vault account, the deposit address or a sleeve falls, the step was a swap start, withdrawal, move or sweep as above, an opening, a wrap or deposit collection into a sleeve, or the finish of an approved swap that pays into the swapping sleeve. In that last case the model does not rule out that the vault's own SOL was used. | run | | `src/ix/exit.rs::sweep_sol`, `src/ix/housekeeping.rs::wrap_sol`, `src/ix/open.rs::sweep_in`, `src/ix/swap.rs::begin_swap` | 1, 3, 4, 5, 8 |
-| `treasury_debits_to_owner_or_sleeve` | The treasury's token balance falls only by a signed withdrawal, an approved move to another sleeve, or a sweep to the opening wallet. Anyone may submit the approved move, and sweeps need no passkey. Requires that no other sleeve shares the treasury's account, which is true on Solana. | run | `program_treasury_debits_to_owner_or_sleeve` | `core/src/moves.rs::check_execute`, `core/src/proposal.rs::check_swap`, `src/ix/transfer.rs::withdraw` | 1, 2, 3, 4, 8 |
+| `treasury_debits_to_owner_or_sleeve` | The treasury's token balance falls only by a signed withdrawal, an approved move to another sleeve, or a sweep to the opening wallet. Anyone may submit the approved move, and sweeps need no passkey. Requires that no other sleeve shares the treasury's account, which is true on Solana. | run | `program_treasury_debits_to_owner_or_sleeve` | `core/src/moves.rs::check_execute`, `core/src/proposal.rs::check_swap`, `src/ix/transfer.rs::withdraw` | 1, 2, 3, 4, 8, 10 |
 | `stray_scope` | Sweeping stray tokens takes them only from an account recorded as owned by the deposit address or the vault, and names the opening wallet. No passkey is needed (`passkey_events_signed`). | step | `program_stray_scope` | `core/src/sweep.rs::check_stray`, `core/src/sweep.rs::check_stray_account`, `src/ix/stray.rs::sweep_stray` | 1, 2, 8 |
 | `wrap_scope` | Wrapping SOL moves it only from a sleeve to that same sleeve's wrapped-SOL account. | step | `program_wrap_scope` | `src/ix/housekeeping.rs::wrap_sol` | 1, 2 |
 | `sweep_in_scope` | Collecting a deposit moves SOL only from the deposit address to the treasury's wrapped-SOL account. The extracted claim says only that it goes to some sleeve's wrapped-SOL account. | step | `program_wrap_scope` | `src/ix/open.rs::sweep_in` | 1, 2 |
@@ -71,14 +75,14 @@ No example run locks, wraps, cancels, sweeps or uses the passkey exit. For sweep
 
 | Model claim | Meaning | Kind | Extracted claim | Code | Limits |
 |---|---|---|---|---|---|
-| `begin_authorized` | A swap starts only from terms the passkey signed, alone or in a sale list, is started by the agent key, and the next vault instruction must be its finish on the same accounts. | run | `program_begin_authorized` | `core/src/trade.rs::check_begin`, `src/ix/swap.rs::require_finish_next`, `src/ix/proposal.rs::approve`, `src/ix/sales.rs::approve_sales` | 1, 2, 3, 7, 8 |
+| `begin_authorized` | A swap starts only from terms the passkey signed, alone or in a sale list, is started by the agent key, and the next vault instruction must be its finish on the same accounts. For the Rust, that check of the next instruction is assumed. | run | `program_begin_authorized` | `core/src/trade.rs::check_begin`, `src/ix/swap.rs::require_finish_next`, `src/ix/proposal.rs::approve`, `src/ix/sales.rs::approve_sales` | 1, 2, 3, 7, 8 |
 | `finish_authorized` | A swap finishes only for terms the passkey signed, with exactly the approved input spent and the output account up by at least the approved minimum since the start. It does not say the route paid that minimum: outside deposits in between also count. | run | `program_finish_authorized` | `core/src/trade.rs::check_finish`, `core/src/trade.rs::finish` | 1, 2, 3, 4, 5, 6, 7 |
 | `swap_round_trip` | From start to finish of one swap, the input falls by exactly the approved amount and the output rises by at least the minimum. Outside deposits made in between count towards that minimum. | run | | `core/src/trade.rs::open`, `core/src/trade.rs::finish` | 1, 4, 5, 6 |
 | `move_authorized` | The move instruction carries out only a move that the passkey signed on its own, with exactly those terms, while the vault is neither locked nor exiting. | run | `program_move_authorized` | `core/src/moves.rs::check_execute`, `core/src/moves.rs::execute`, `src/ix/proposal.rs::approve` | 1, 2, 3, 7 |
 | `move_effect` | A move lowers one sleeve's token balance and raises another's by exactly the approved amount, changes no other token balance, and pays no one. For SOL, the model claim says only that the two accounts keep their total and no other account changes; the extracted claim does not cover SOL. | run | `program_move_effect` | `core/src/proposal.rs::check_move`, `core/src/moves.rs::execute`, `src/ix/transfer.rs::execute_move` | 1, 2 |
 | `passkey_events_signed` | Opening, adding a token, approving, withdrawing, exiting and locking each need a passkey signature over exactly that action and its terms, for this vault and its current counter, which is then used up. The signature had not expired and lasts at most 15 minutes after the step. Every other accepted step would also be accepted with no passkey signature at all. The extracted claim covers the steps after the opening, and says that the others leave the counter alone. | step | `program_passkey_events_signed` | `src/passkey.rs::verify_by` | 1, 2, 3, 7 |
 | `enrollment_no_spend` | Adding a token to a sleeve needs its own passkey signature, still in time, and changes no balance. | step | | `core/src/listing.rs::check_add_token`, `core/src/listing.rs::add_token`, `src/ix/settings.rs::add_token` | 1, 3, 7 |
-| `begin_within_window` | A swap's start passed its time check at some reading no later than the approve-by time plus the vault's execution window. That this reading was the true time is assumed. | run | | `core/src/trade.rs::check_begin` | 1, 3, 7 |
+| `begin_within_window` | There is a clock reading at which the runtime accepts a swap's start that is no later than the approve-by time plus the vault's execution window, and no later than the signature's expiry plus that window. This limits real time only if the runtime accepts a step at its true time alone, which is assumed. | run | | `core/src/trade.rs::check_begin` | 1, 3, 7 |
 
 ## No approval works twice
 
@@ -93,7 +97,7 @@ No example run locks, wraps, cancels, sweeps or uses the passkey exit. For sweep
 
 | Model claim | Meaning | Kind | Extracted claim | Code | Limits |
 |---|---|---|---|---|---|
-| `agent_only_segment` | Without the owner, a run can only carry out what already stood approved when it began, and cannot change settings, wallets or token lists. Sweeps of stray tokens can still pay the opening wallet. It bounds how many trades happen, not their value. | run | | `core/src/trade.rs::check_begin`, `core/src/moves.rs::check_execute` | 1, 3, 5, 7, 8 |
+| `agent_only_segment` | Without the owner or the recovery key, a run can only carry out what already stood approved when it began, and cannot change settings, wallets or token lists. Sweeps of stray tokens can still pay the opening wallet, and so can other sweeps if an exit had already started. It bounds how many trades happen, not their value. | run | | `core/src/trade.rs::check_begin`, `core/src/moves.rs::check_execute` | 1, 3, 5, 7, 8 |
 | `unsigned_step_keeps_routing` | A step without the passkey cannot change settings, destinations, token lists or the counter. Among these steps, only `close`, by the opening wallet or recovery key, can start an exit. | step | | `core/src/exit.rs::close_to_source` | 1, 3 |
 | `agent_key_distinct` | The agent key is never the opening wallet or the recovery key, so it can never close the vault. | run | | `core/src/opening.rs::check_creator`, `core/src/opening.rs::check_setup_shape` | 1 |
 
@@ -111,16 +115,16 @@ No example run locks, wraps, cancels, sweeps or uses the passkey exit. For sweep
 | Model claim | Meaning | Kind | Extracted claim | Code | Limits |
 |---|---|---|---|---|---|
 | `nothing_before_opening` | Before opening, nothing can happen except the opening itself or an outside deposit. | run | | `src/state.rs::load_vault`, `src/ix/open.rs::wallet_open` | 1, 5 |
-| `wallet_allocations` | Opening uses the committed settings, and the funding wallet is not the agent key, the recovery key or one of the vault's own main addresses. It splits the amount the wallet declares into rent, a bounded float for the agent key, and wrapped SOL, and the parts add up to it. For the Rust, that the real transfers match these amounts is assumed. | step | `program_wallet_allocations` | `core/src/opening.rs::read_setup`, `core/src/opening.rs::check_creator`, `src/ix/open.rs::wallet_open` | 1, 2 |
+| `wallet_allocations` | Opening uses the committed settings, and the funding wallet is not the agent key, the recovery key or one of the vault's own main addresses. It splits the amount the wallet declares into rent, a bounded float for the agent key, and wrapped SOL, and the parts add up to it. For the Rust, only the bounds on the float and the wallets it may not be come from the extracted rules. That the settings are the committed ones, that the declared amount covers rent and float, and that the real transfers match are assumed. | step | `program_wallet_allocations` | `core/src/opening.rs::read_setup`, `core/src/opening.rs::check_creator`, `src/ix/open.rs::wallet_open` | 1, 2 |
 | `settings_fixed` | Once open, the settings, passkey and opening wallet never change. A sleeve's list of tokens can grow, with the passkey. The extracted claim covers one step: the model's settings and the account's opening wallet stay the same. It says nothing about the passkey or caps stored in the account. | run | `program_lock_and_exit_final` | `core/src/opening.rs::apply_starting_config` | 1, 2 |
 | `lock_and_exit_final` | A lock or an exit is never undone by a step, and neither recording, approving nor carrying out a swap is accepted after one. Moves are covered by `lock_effective` and `exit_effective`. | step | `program_lock_and_exit_final` | `core/src/lock.rs::lock`, `core/src/proposal.rs::check_record`, `core/src/proposal.rs::check_approve`, `core/src/trade.rs::check_begin` | 1, 2 |
 | `lock_effective` | In a locked vault nothing is waiting or approved, and only ways out, wraps and deposits are accepted. | run | | `core/src/lock.rs::lock`, `core/src/proposal.rs::check_record`, `core/src/trade.rs::check_begin`, `core/src/moves.rs::check_execute` | 1 |
 | `lock_permanent` | Once locked, always locked. | run | | `core/src/lock.rs::lock` | 1 |
-| `lock_keeps_exits_open` | The locked flag itself does not change whether the rules allow a withdrawal, exit, close, sweep, wrap or deposit. Locking also uses up a counter, so a withdrawal or exit signed before it must be signed again. It does not say those steps succeed. | step | | `core/src/lock.rs::lock` | 1, 9 |
+| `lock_keeps_exits_open` | The locked flag itself does not change whether the rules allow a withdrawal, exit, close, sweep, wrap or deposit. Apart from this claim, locking uses up a counter, so a withdrawal or exit signed before it must be signed again. It does not say those steps succeed. | step | | `core/src/lock.rs::lock` | 1, 9 |
 | `exit_effective` | Once an exit starts nothing is waiting or approved, and no trade or move is accepted. | run | | `core/src/state.rs::begin_exit`, `core/src/proposal.rs::check_record`, `core/src/trade.rs::check_begin`, `core/src/moves.rs::check_execute` | 1 |
-| `close_always_available` | The opening wallet or recovery key can start the exit to the opening wallet without the passkey, unless an exit has already started or a swap is open. Sweeps then pay the money out. | run | | `core/src/exit.rs::close_to_source` | 1, 9 |
+| `close_always_available` | The opening wallet or recovery key can start the exit to the opening wallet without the passkey, unless an exit has already started or a swap is open. It does not cover paying the money out, which sweeps do (`exit_sweeps_unsigned`). | run | | `core/src/exit.rs::close_to_source` | 1, 9 |
 | `close_waits_for_open_swap` | While a swap is open, closing has to wait. In the program, start and finish share one transaction. | step | | `src/ix/swap.rs::require_finish_next` | 1 |
-| `exit_sweeps_unsigned` | After an exit starts, sweeping a sleeve to the opening wallet needs no passkey. | run | | `core/src/sweep.rs::check_exiting` | 1, 9, 10 |
+| `exit_sweeps_unsigned` | After an exit starts, sweeping a sleeve to the opening wallet needs no passkey. | run | | `core/src/sweep.rs::check_exiting` | 1, 9 |
 
 ## Adding up
 
@@ -128,7 +132,7 @@ No example run locks, wraps, cancels, sweeps or uses the passkey exit. For sweep
 |---|---|---|---|---|---|
 | `net_all` | A list of transfers creates and destroys nothing overall. | sum | | | |
 | `balance_sum_conserved` | Transfers among a set of accounts leave their total unchanged. | sum | | | |
-| `lamports_conserved` | Over any run, SOL moved among a set of accounts leaves their total unchanged. Network fees are not modeled. The extracted claim covers one step, and only accounts the proof tracks, so it does not cover payouts to outside wallets. | run | `program_lamports_conserved` | | 1, 2 |
+| `lamports_conserved` | Over any run, SOL moved among a set of accounts leaves their total unchanged. Network fees are not modeled. The extracted claim covers one step, and only accounts the proof tracks, so it does not cover payouts to outside wallets or SOL paid out or received in a swap. | run | `program_lamports_conserved` | | 1, 2 |
 
 ## Examples and known gaps of the model
 
@@ -136,11 +140,11 @@ No example run locks, wraps, cancels, sweeps or uses the passkey exit. For sweep
 |---|---|---|---|---|---|
 | `positive_reachability` | One full run: open, move money to a sleeve, swap, withdraw, close. | example | | | 1 |
 | `move_reachable` | The first part of that run, up to the move. | example | | | 1 |
-| `sale_list_reachable` | A run that approves a list of two sales and carries both out. | example | | | 1 |
+| `sale_list_reachable` | A run in which a sleeve buys a token, then sells it with an approved list of two sales, the second before the first. | example | | | 1 |
 | `add_token_reachable` | A run that opens, adds a token and closes. | example | | | 1 |
 | `overdraw_rejected` | In the example vault, withdrawing more than the treasury holds is refused whatever is signed. | example | | | 1 |
 | `deposit_source_unchecked` | The model lets an outside deposit take SOL from a vault account. This is a gap in the model, and the reason for limit 5. | limit | | | 5 |
-| `swap_output_from_custody` | The model lets a swap's minimum be met with SOL the sleeve already held. This is a gap in the model, not known to be possible in the program. | limit | | | 4, 5 |
+| `swap_output_from_custody` | The model lets a swap's minimum be met with SOL the sleeve already held. This is a gap in the model, not known to be possible in the program. The program would refuse the example itself, because the sleeve never bought the tokens it sells. | limit | | | 4, 5 |
 
 ## About the Rust rules only
 
@@ -148,13 +152,16 @@ These have no matching model claim.
 
 | Extracted claim | Meaning | Kind | Code | Limits |
 |---|---|---|---|---|
-| `program_trace_sim` | Any run of the extracted rules, joined under the assumptions in limit 2, is also a run of the model, with matching account fields and matching balances for the accounts the proof tracks. This is what lets the model's results speak about the Rust. | run | `src/lib.rs::process_instruction` | 1, 2, 3, 4, 10 |
-| `program_step_balances` | At each step after the opening, the real balances of the accounts the proof tracks change exactly as the model says. That they match right after the opening is assumed. | run | `src/lib.rs::process_instruction` | 1, 2, 4, 10 |
+| `program_trace_sim` | Any run of the extracted rules, joined under the assumptions in limit 2, is also a run of the model, with matching account fields and matching balances for the accounts the proof tracks. This is what lets the model's results speak about the Rust. | run | `src/lib.rs::process_instruction` | 1, 2, 3, 4 |
+| `program_step_balances` | At each program instruction after the opening, the real balances of the accounts the proof tracks change exactly as the model says. That they match right after the opening is assumed. Outside deposits are covered by `program_trace_sim`. | run | `src/lib.rs::process_instruction` | 1, 2, 4 |
 | `program_trace_inhabited` | A run of the extracted rules exists. The proof uses the opening step alone, so nothing shows this way that a trade, move or withdrawal is possible. | example | `core/src/opening.rs::initialize` | 2 |
-| `op_spec_satisfiable` | The assumed behaviour of each kind of transfer can actually be met. | example | | 2 |
-| `buys_within_day_cap` | From a vault's opening through any steps, each sleeve's buys in any 24 hours add up to at most its 24-hour cap. The cap is the one set at opening, no step changes it, and nothing resets the count. It assumes that the clock readings of the buys never go backwards. It is about the account's own record of buys: it is **not** joined to the runs of `program_trace_sim`, and it does not cover sales. | run | `core/src/trade.rs::charge`, `core/src/trade.rs::spend`, `core/src/opening.rs::add_sleeve` | 2, 7 |
-| `window_24h_cap` | One spending counter, starting empty and used at hours that never go back, accepts no more than its cap in any 24 hours. It is about one counter alone; `buys_within_day_cap` applies it to a vault. | run | `core/src/trade.rs::spend`, `core/src/spend_window.rs::try_spend` | 2 |
+| `op_spec_satisfiable` | The behaviour assumed of the transfers, account closings and wrapped-SOL updates that the program itself makes can actually be met, when the source holds enough and nothing overflows. It does not cover what is assumed of a swap's route or of outside deposits. | example | | 2 |
+| `caps_never_change` | No step changes a sleeve's 24-hour cap or its single-trade cap after the opening. | run | `core/src/opening.rs::add_sleeve`, `core/src/trade.rs::charge` | 2 |
+| `buys_within_day_cap` | From a vault's opening through any steps, each sleeve's buys in any 24 hours add up to at most its 24-hour cap. The cap is the one set at opening (`caps_never_change`), and nothing resets the count. It assumes that a new account starts zeroed and that the clock readings of the trades never go backwards. It is about the trades charged to the account, each counted when its swap starts: it is **not** joined to the runs of `program_trace_sim`. | run | `core/src/trade.rs::charge`, `core/src/trade.rs::spend`, `core/src/opening.rs::add_sleeve` | 2, 7 |
+| `sells_within_day_cap` | The same for a sleeve's sells: in any 24 hours, the cost the account has on record for the units sold, rounded up, adds up to at most the sleeve's 24-hour cap, or eight times its single-trade cap if that is more. It does not bound what selling them brings in. | run | `core/src/trade.rs::charge`, `core/src/trade.rs::sell_cap`, `core/src/position.rs::check_sell` | 2, 6, 7 |
+| `reserve_buys_within_ceiling` | The same for all sleeves together: in any 24 hours, the buys of all sleeves whose reserve is USDC, and of all whose reserve is wrapped SOL, stay within the ceiling written into the program for that asset. | run | `core/src/trade.rs::charge`, `core/src/trade.rs::CEILINGS` | 2, 7 |
+| `window_24h_cap` | One spending counter, starting empty and used at hours that never go back, accepts no more than its cap in any 24 hours. It is about one counter alone; the three claims above apply it to a vault. | run | `core/src/trade.rs::spend`, `core/src/spend_window.rs::try_spend` | 2 |
 | `opening_transaction_allowed` | The opening's transaction contains the passkey check just before it, no second opening, and otherwise only the ComputeBudget, Lighthouse and Memo programs. | step | `core/src/opening.rs::check_precompile`, `core/src/opening.rs::check_sibling` | 2 |
-| `passkey_assertion_accepted` | An accepted approval has the one allowed byte layout, the user-present and user-verified flags, and names the expected challenge and page address. It does not say the signature is valid. | step | `core/src/webauthn.rs::parse_precompile`, `core/src/webauthn.rs::check_signed_message`, `core/src/webauthn.rs::check_client_data` | 2, 3 |
+| `passkey_assertion_accepted` | An accepted approval has the one allowed layout of the signature check and an allowed form of the browser's record, has the user-present and user-verified flags, and names the expected challenge and page address. It does not say that the signature is valid, or that the signed hash is the hash of that record. | step | `core/src/webauthn.rs::parse_precompile`, `core/src/webauthn.rs::check_signed_message`, `core/src/webauthn.rs::check_client_data` | 2, 3 |
 | `client_data_binds_challenge` | One signed browser record can approve only one challenge. | step | `core/src/webauthn.rs::check_client_data` | 3 |
 | `message_header_binds` | Two messages with the same header bytes are for the same network, program, vault, action, counter and expiry. The action's own details come after the header and are not covered. | step | `core/src/message.rs::header` | 3 |
