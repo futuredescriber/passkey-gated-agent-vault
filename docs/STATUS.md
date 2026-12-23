@@ -191,7 +191,7 @@ and spending money each require the project owner's approval.
 
 ## Six changes to the claims (`claude/project-thread-r7pe7z`)
 
-**Not merged.** No Rust changed. The model and the claims did:
+**Not merged.** At `c374d93`. No Rust changed. The model and the claims did:
 
 - The model now pays the vault account's extra SOL only when sleeve 0 is swept,
   and moves SOL with Token-2022's own wrapped SOL, as the program does. The
@@ -229,6 +229,7 @@ Renamed, here and in the `program_` versions. Older entries in this file and
 | Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 28 jobs, 51 claims, on `[propext, Classical.choice, Quot.sound]` |
 | Extracted proofs | `lake build`, `AxiomsCheck.lean` in `formal-extracted`, on a Mac | 3,690 jobs, 33 claims, all **956** theorems on the same three axioms |
 | Claim index | `node scripts/check-claims.mjs` | 51 and 33 claims listed, 197 code references found, counts agree |
+| CI | all 10 jobs | **All passed**; in the pinned container "Generated files match.", and all 956 extracted theorems rest on the same three axioms |
 
 `scripts/check-extracted.sh` was not run on this machine; CI runs the same steps.
 The program's own tests, the pages, the plugin's end-to-end runs and the reviewer
