@@ -12,6 +12,10 @@ private theorem confirm_cons (h : ConfirmedBy env cfg w hist) : ConfirmedBy env 
   obtain ⟨⟨o, t, mem, who, setup, sig⟩, committed⟩ := h
   exact ⟨⟨o, t, .tail _ mem, who, setup, sig⟩, committed⟩
 
+/-- **The only destination is the opening wallet.** In every reachable state,
+    a wallet in the destination list is the vault's funding wallet, and an
+    earlier accepted `walletOpen` was signed by the passkey for that wallet
+    and for the committed setup (`ConfirmedBy`). -/
 theorem enrolled_origin (r : Reach env hist s) :
     ∀ w ∈ s.destinations, w = s.creator ∧ ConfirmedBy env s.cfg w hist := by
   induction r with
@@ -56,6 +60,9 @@ private theorem reachable_modes (r : Reach env hist s) :
       case exit => exact ⟨enrolled_active prev g.1, (enrolled_origin prev _ g.1).1⟩
       case close => exact g.2.1
 
+/-- **An exit points to the opening wallet.** In every reachable state, an
+    exit target, if one is set, is the funding wallet that an earlier
+    passkey-signed opening confirmed. -/
 theorem exit_target (r : Reach env hist s) (h : s.exitTo = some w) :
     w = s.creator ∧ ConfirmedBy env s.cfg w hist := by
   obtain ⟨hc, rfl⟩ := (reachable_modes r).1 _ h
@@ -81,6 +88,17 @@ private theorem sweep_beneficiary (h : tokenTarget d w) (paid : a ∈ sweepBenef
     · split at tokens <;> simp_all [tokenTarget]
     · split at close <;> simp_all
 
+/-- **Payouts reach only the opening wallet.** From any reachable state, every
+    beneficiary of an accepted step is the funding wallet that an earlier
+    passkey-signed opening confirmed. A beneficiary is the owner of the token
+    account a withdrawal or sweep credits, or the wallet a sweep pays directly
+    (`beneficiaries`).
+
+    Not claimed: anything about the input a `beginSwap` hands to the executor,
+    which `beneficiaries` does not count. See `begin_authorized` and
+    `treasury_debit_classified` for that. A beneficiary is the owner the event
+    declares for the receiving account; that the account has that owner is
+    checked by the program, not here. -/
 theorem payout_to_confirmed_wallet (r : Reach env hist s) (step : Step env s e z)
     (paid : w ∈ beneficiaries env.deployment e) : w = s.creator ∧ ConfirmedBy env s.cfg w hist := by
   apply payout_wallet r step
@@ -107,6 +125,13 @@ theorem unopened_no_outflow (r : Reach env hist s) (ho : s.opened = false)
     case walletOpen => exact notWalletOpen _ _ rfl
     all_goals simp [Allowed, Active, ho, hc, nowhere, noProposal, noSales, noExit] at g
 
+/-- **How an opening splits the money.** An accepted `walletOpen` uses the
+    committed setup and a signer that has no other role in the vault. It makes
+    exactly four transfers, all from the signer: vault rent, the rent still
+    missing on the wrapped-SOL account, the agent's float (0.001 to 0.01 SOL),
+    and the rest, which is positive, as wrapped SOL. The four add up to `held`.
+
+    This follows from the guard of the one step. -/
 theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
     o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
     o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
@@ -125,6 +150,12 @@ theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
     · unfold wrapAmount; omega
     · unfold wrapAmount; omega
 
+/-- **Adding a token spends nothing.** An accepted `enroll` needs a passkey
+    signature for that mint and sleeve, on an active vault whose sleeve is
+    expandable. It appends the mint to that sleeve's list and changes no
+    balance, proposal, destination or setting.
+
+    This follows from the guard and effect of the one step. -/
 theorem enrollment_no_spend (step : Step env s (.enroll i m t) z) :
     ∃ now, Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable = true ∧
       verify env.deployment env.signed s now 13 t (.addMint m i) ∧
@@ -136,6 +167,14 @@ theorem enrollment_no_spend (step : Step env s (.enroll i m t) z) :
       fun j hj => by simp [after, controlAfter, hj], by funext k; simp [after, moves, applyMoves, net],
       rfl, rfl, rfl, rfl⟩
 
+/-- **A withdrawal is what the passkey signed.** An accepted `withdraw` in a
+    reachable history has a passkey signature over its exact terms, goes to a
+    token account owned by the funding wallet, takes a positive amount no
+    larger than the treasury's balance of that mint, and uses up the counter.
+
+    Not claimed: that the signature was still in time (the statement gives only
+    some `now` at which it was), or that it covers the receiving account's
+    address (it does not). -/
 theorem withdrawal_authorized (r : Reach env hist s) (step : Step env s (.withdraw w to t) z) :
     ∃ now, verify env.deployment env.signed s now 3 t (.withdraw w) ∧
       s.confirmed ∧ w.wallet = s.creator ∧ to.owner = w.wallet ∧
@@ -218,6 +257,15 @@ theorem approved_by (r : Reach env hist s) (hs : Standing s p tm) : ApprovedBy e
   obtain ⟨t, sig, _, _⟩ := approval_window r p tm hs
   exact ⟨t, sig⟩
 
+/-- **A swap starts only as approved.** An accepted `beginSwap` in a reachable
+    history is of a swap proposal that an earlier passkey signature approved
+    with exactly these terms, alone or in a sale list. The agent key submits
+    it, the vault is neither locked nor exiting, the next vault instruction is
+    the matching finish, and the accounts are the proposal's own sleeve's.
+    The step saves both balances for the finish to check.
+
+    Not claimed: which account the input goes to (`to` is free), or that the
+    approval was still in time (see `begin_within_window`). -/
 theorem begin_authorized (r : Reach env hist s)
     (step : Step env s (.beginSwap signer p a following to) z) :
     ApprovedBy env s.cfg p hist ∧ signer = s.cfg.agent ∧ s.locked = false ∧ s.exitTo = none ∧
@@ -228,6 +276,15 @@ theorem begin_authorized (r : Reach env hist s)
     obtain ⟨agent, lock, ex, ⟨tm, hs, _⟩, nextIx, _, hin, hout, _, hmv⟩ := g
     exact ⟨approved_by r (.inl hs), agent, by simpa using lock, ex, nextIx, rfl, hmv, hin, hout⟩
 
+/-- **A swap finishes only within its approval.** An accepted `finishSwap` in a
+    reachable history is of a proposal an earlier passkey signature approved.
+    Against the balances saved at the start, the input account is down by
+    exactly the approved amount and the output account is up by at least the
+    approved minimum, counting the `n` units the route delivers (`Settles`).
+    The proposal slot is emptied.
+
+    Not claimed: that the units came from outside the vault (see
+    `swap_output_from_custody`), or that the minimum was a fair price. -/
 theorem swap_authorized (r : Reach env hist s) (step : Step env s (.finishSwap p a route n) z) :
     ApprovedBy env s.cfg p hist ∧ Settles s p a n ∧ s.locked = false ∧ s.exitTo = none ∧
     z.slot = .empty ∧ z.swap = none ∧
@@ -242,6 +299,9 @@ private theorem fixed_step (st : Step env s e z) (h : s.opened = true) :
   cases st with | commit _ g _ =>
     cases e <;> simp_all [Allowed, after, controlAfter]
 
+/-- **Settings never change.** Along any run from an opened vault, it stays
+    opened, with the same configuration, passkey credential and funding
+    wallet. -/
 theorem settings_fixed (r : Run (Step env) start hist z) (h : start.opened = true) :
     z.opened = true ∧ z.cfg = start.cfg ∧ z.cfg.credential = start.cfg.credential ∧ z.creator = start.creator := by
   induction r with
@@ -255,6 +315,15 @@ def Trades : Event → Prop
   | .recordSales .. | .approveSales .. | .loadSale .. => True
   | _ => False
 
+/-- **A lock or an exit is never undone.** After any accepted step, a locked
+    vault is still locked and a vault with an exit target still has one. A
+    step that records, approves, loads, begins or finishes a swap (`Trades`)
+    is accepted only when neither is set.
+
+    `Trades` does not include `executeMove`: `move_authorized`,
+    `lock_effective` and `exit_effective` cover moves.
+
+    This follows from the guard and effect of the one step. -/
 theorem final_flags (step : Step env s e z) :
     (s.locked = true → z.locked = true) ∧ (s.exitTo.isSome → z.exitTo.isSome) ∧
     (Trades e → s.locked = false ∧ s.exitTo = none) := by
@@ -268,6 +337,9 @@ theorem deposit_only_balances (step : Step env s (.deposit src b n m u) z) :
   cases step with | commit _ _ _ =>
     simp [after, controlAfter]
 
+/-- **Lamports are only moved.** Along any run, the total over a set of
+    accounts that holds both ends of every transfer does not change. The set
+    must not repeat an address. Network fees are not modeled. -/
 theorem lamports_conserved (r : Run (Step env) start hist z) :
     ∀ keys : List Address, keys.Nodup →
       (∀ e ∈ hist, ∀ m ∈ moves env.deployment e, m.src ∈ keys ∧ m.dst ∈ keys) →
@@ -280,6 +352,12 @@ theorem lamports_conserved (r : Run (Step env) start hist z) :
     exact (balance_sum_conserved s.lamports _ keys unique (covered e (.head _))).trans
       (ih keys unique (fun old mem => covered old (.tail _ mem)))
 
+/-- **What a stray sweep may touch.** An accepted `stray` names the funding
+    wallet, and takes from a token account owned by the intake (kind 0) or the
+    vault account (kind 1). Tokens it transfers go to an account owned by that
+    wallet (`tokenTarget`).
+
+    This follows from the guard of the one step. -/
 theorem stray_scope (step : Step env s (.stray kind w) z) :
     s.confirmed ∧ w.wallet = s.creator ∧ w.owner = w.authority ∧
     ((kind = 0 ∧ w.authority = env.deployment.intake) ∨
@@ -287,6 +365,11 @@ theorem stray_scope (step : Step env s (.stray kind w) z) :
   cases step with | commit _ g _ =>
     exact ⟨g.2.1, g.2.2.1, g.2.2.2.1, g.2.2.2.2.1, g.2.2.2.2.2.2⟩
 
+/-- **Wrapping stays inside a sleeve.** An accepted `wrap` makes one transfer,
+    from the authority of a sleeve of this vault to that same sleeve's
+    wrapped-SOL account.
+
+    This follows from the guard of the one step. -/
 theorem wrap_scope (step : Step env s (.wrap a b n) z) :
     s.opened ∧ ∃ i, i < s.cfg.count ∧
       moves env.deployment (.wrap a b n) = [⟨env.deployment.sleeveAt i, env.deployment.wrappedAt i, n⟩] := by
@@ -294,6 +377,10 @@ theorem wrap_scope (step : Step env s (.wrap a b n) z) :
     obtain ⟨opened, i, hi, rfl, rfl⟩ := g
     exact ⟨opened, i, hi, rfl⟩
 
+/-- **A deposit goes to the treasury.** An accepted `sweepIn` makes one
+    transfer, from the intake to the treasury's wrapped-SOL account.
+
+    This follows from the guard of the one step. -/
 theorem sweep_in_scope (step : Step env s (.sweepIn a b n) z) :
     s.opened ∧ z.lamports = applyMoves s.lamports [⟨a, b, n⟩] ∧ moves env.deployment (.sweepIn a b n) =
       [⟨env.deployment.intake, env.deployment.wrapped, n⟩] := by

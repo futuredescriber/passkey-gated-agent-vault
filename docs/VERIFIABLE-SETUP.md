@@ -60,7 +60,7 @@ Stated separately:
 
 Bad prices, worthless tokens, and unavailable services can still cause loss or block an exit.
 
-Lean 4.36.0 certifies **22 public theorems** in `Blueprint.certified` covering direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path. The model is a hand transcription of Rust. The plain-data rules of all 17 instructions, the account-check decisions, and the WebAuthn/secp256r1/challenge byte checks are extracted from the Rust with Charon and Aeneas and proven in [`formal-extracted`](../formal-extracted/README.md); the wrappers around those rules, the syscalls (including instructions-sysvar reads, SHA-256, and the secp256r1 precompile), and the cast from account bytes are assumed there, and binary verification is separate work. [Proofs and assumptions](../formal/README.md)
+Lean 4.36.0 certifies the theorems in `Blueprint.certified`, listed in plain words in [every claim](../formal/CLAIMS.md). The model is a hand transcription of Rust. The plain-data rules of all 20 instructions, the account-check decisions, and the WebAuthn/secp256r1/challenge byte checks are extracted from the Rust with Charon and Aeneas and proven in [`formal-extracted`](../formal-extracted/README.md); the wrappers around those rules, the syscalls (including instructions-sysvar reads, SHA-256, and the secp256r1 precompile), and the cast from account bytes are assumed there, and binary verification is separate work. [Proofs and assumptions](../formal/README.md)
 
 ## Release bundle and verifier
 
@@ -115,7 +115,7 @@ One local command at the candidate pin, with throwaway keys and test funds: `nod
 | Changed invitation | The owner's kit refuses a changed agent key, passkey, release, or setting before the wallet is asked to sign | `packages/kit/test/opening.test.mjs`, `packages/kit/test/release.test.mjs` |
 | Proof for another wallet | A passkey proof made for one wallet, in a transaction signed by another, is refused by the program | `programs/vault/test/wallet-opening.test.mjs` |
 | Closing proceeds sent elsewhere | Sweeping a closed vault to any wallet but the funding wallet is refused, and nothing moves | `programs/vault/test/wallet-opening.test.mjs` |
-| The cited theorem | Live `lake build`, placeholder scan, and `AxiomsCheck.lean` (`Blueprint.certified`, 22 public theorems, allowed axioms only) | `formal/README.md` |
+| The cited theorem | Live `lake build`, placeholder scan, and `AxiomsCheck.lean` (`Blueprint.certified`, allowed axioms only) | `formal/CLAIMS.md` |
 
 The demo exports a small unsigned report: the git pin, release fingerprint, commands, observed outcomes, and skipped checks. It keeps project CI results apart from the reviewer's own rerun.
 
@@ -183,7 +183,7 @@ The whole command took **2.8 minutes** warm. From empty caches, with Docker, Nod
 ### Done
 
 - **Done.** One-transaction `wallet_open` (tag 29) fits comfortably in 1,105 bytes for 8 starter mints with a per-setup lookup table, 43-byte IC origin, Chrome extra field, and two ComputeBudget instructions; legacy receipt opening and helpers removed.
-- **Done.** The Lean 4 certificate covers direct wallet opening, mint enrollment, payout beneficiaries, replay uniqueness, and every debit path (22 public theorems). See [proofs and assumptions](../formal/README.md).
+- **Done.** The Lean 4 certificate covers opening, payouts, approvals, replay, the agent key's limits, moves, sale lists, and leaving the vault. See [every claim](../formal/CLAIMS.md).
 - **Done locally.** LiteSVM and the 10,000-step fuzzer covered origin, credential, network, signer, sibling allowlist (ComputeBudget, Lighthouse, Memo v2), replay, minimum funding, rollback, enrollment, and full trade-and-close runs. A local validator ran an eight-starter opening with a freshly created table, plus full Chromium E2E flows. Real wallet signing screens are not yet recorded.
 - **Done locally.** The IC page canister checks of `verify-release` (module hash, controllers, asset permissions, certified page hashes) ran against the pinned asset canister on a local PocketIC replica and refused a changed module, page file, extra file, controller list, held permission, root key and certificate.
 - **Done locally.** Kit `check-opening`, `verify-release`, `prepare-table`, `close-table`, setup page `#do=wallet-open` / `#do=check`, and `scripts/reviewer-demo.mjs` all run locally. Unit and validator tests caught changes to the funding wallet, page files, upgrade authority, program bytes, invitation settings, and instructions.

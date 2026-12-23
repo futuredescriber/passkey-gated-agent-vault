@@ -25,6 +25,8 @@ def net (inside : Address → Bool) (moves : List Move) : Int :=
 def applyMoves (l : Ledger) (moves : List Move) : Ledger :=
   fun k => l k + net (· == k) moves
 
+/-- A list of transfers adds nothing and removes nothing overall: each one
+    takes from its source exactly what it gives its destination. -/
 theorem net_all (ms : List Move) : net (fun _ => true) ms = 0 := by
   induction ms with
   | nil => rfl

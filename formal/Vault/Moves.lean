@@ -171,7 +171,11 @@ def treasury_spent_by_owner : Prop :=
     all balances: a move needs an approved proposal, and only a
     passkey-signed `approve` puts one in the slot. Together with
     `agent_only_segment`, a run without the passkey carries out at most the
-    one move that was already approved when it started. -/
+    one move that was already approved when it started.
+
+    This is a weak statement. Opening needs a passkey signature too, so a
+    vault in such a world never opens. In an opened vault anyone can submit a
+    move the owner approved; `move_authorized` is the claim about that. -/
 def agent_cannot_move : Prop :=
   ∀ {env : Env} {hist : List Event} {s : State},
     Reach env.unsignedWorld hist s → ∀ p, Event.executeMove p ∉ hist

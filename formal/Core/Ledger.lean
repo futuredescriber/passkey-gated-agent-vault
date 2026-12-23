@@ -25,6 +25,8 @@ private theorem sum_updated (l : Ledger) (ms : List Move) (ks : List Address) (u
     simp only [List.map_cons, List.sum_cons, ih nodup, applyMoves]
     omega
 
+/-- Applying transfers whose two ends are all in `ks` leaves the total of the
+    balances in `ks` unchanged. `ks` must not repeat an address. -/
 theorem balance_sum_conserved (l : Ledger) (ms : List Move) (ks : List Address)
     (unique : ks.Nodup) (covered : ∀ m ∈ ms, m.src ∈ ks ∧ m.dst ∈ ks) :
     (ks.map (applyMoves l ms)).sum = (ks.map l).sum := by

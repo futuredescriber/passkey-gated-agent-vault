@@ -397,11 +397,11 @@ the old program is deployed at that address again.
   while assuming the wrappers, syscalls (including SHA-256 and the secp256r1
   precompile), and `unsafe` byte cast. See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
-- **Independent human security audit.** Lean 4 checks 22 model-level theorems
-  covering direct wallet opening, mint enrollment, payout beneficiaries, and
-  debit bounds. The plain-data rules of all 20 instructions, the account-check
+- **Independent human security audit.** Lean 4 checks theorems about a
+  hand-written model: payouts, approvals, replay, the agent key's limits, and
+  leaving the vault ([every claim](../formal/CLAIMS.md)). The plain-data rules of all 20 instructions, the account-check
   decisions, and the passkey approval byte checks are extracted from the Rust
-  and proven against that model (32 certified claims, 930 theorems); the
+  and proven against that model; the
   wrappers' account handling, CPIs, syscalls (including SHA-256 and the
   secp256r1 precompile), and the cast from account bytes are assumed, and
   compiler/binary verification and an independent human audit remain open.

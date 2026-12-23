@@ -69,24 +69,38 @@ names; details and untested items in [Status](docs/STATUS.md)):
 | Hermes plugin (`integrations/hermes`) | verifier check passed (30 files), 59 of 59 Node and 32 of 32 Python (at `ecfab6f` / `fd33c63`); E2E 2 of 2 at `95c7e28` | Pinned release checks, agent key generation, named links, vault finder, refund-key top-up/refill, approval watcher |
 | Pages (`apps/approval-page`): copy/hash check, unit tests, offline phone test, and Chromium E2E | check passed and 90 of 90 unit (at `c424386`); 75 of 75 E2E (at `1131206`); 1 offline phone test (at `a56b9a1`) | Virtual passkey + local validator across `#do=open`, setup, `#do=wallet-open`, `#do=check`, demo, and approval screens |
 | One-command reviewer check (`node scripts/reviewer-demo.mjs`) | 8 passed, 5 links not checked, in 2.8 min warm, at `b09a5a4`; `--check-build-inputs` passed (matches `870550c`) at `fd33c63` | Verified rebuild against the recorded hashes, open/close, tampered invitation, wrong-wallet proof, wrong-sweep refusal on the rebuilt binary, live Lean certificate, Rust-to-Lean proofs, manifest offline |
-| Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 20 jobs, 22 public theorems, at `f742bf5` | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
-| Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 32 certified claims, 930 theorems, at `9394a08` (run outside the container) | Passkey approval byte checks (precompile layout, clientDataJSON, base64url challenge, signed message header), plain-data rules and account-check decisions of all 20 instructions (up to four sleeves), whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour rolling window cap (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
+| Lean 4 formal specification (`lake build` + `AxiomsCheck.lean`) | 55 public theorems, at `2455f1e` (CI) | 0 placeholders; allowed axioms `[propext, Classical.choice, Quot.sound]` only |
+| Rust-to-Lean extraction (`scripts/check-extracted.sh`) | Generated files match; 32 certified claims, 930 theorems, at `2455f1e` (CI, in the pinned container) | Passkey approval byte checks (precompile layout, clientDataJSON, base64url challenge, signed message header), plain-data rules and account-check decisions of all 20 instructions (up to four sleeves), whole-run simulation with real balances (`VaultLinked`), opening allocations, 24-hour cap of one spending counter (`window_24h_cap`), sibling allowlist, and `ProgramTrace` non-vacuity (`Proofs.Blueprint.certified`); 0 placeholders, 0 linter suppressions; axioms `[propext, Classical.choice, Quot.sound]` only |
 | Leak gate self-tests (`scripts/test-leak-gate.sh`) | 210 of 210, at `c424386` | Working-tree `scripts/leak-gate.sh` and `--history` across all published remote refs also passed with the private patterns loaded |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
 locked authorities, second-machine rebuilds, Android, and real swap routers).
 
-A machine-checked Lean 4.36.0 specification models the direct-wallet vault
-program, certifying **22 public theorems** in `Blueprint.certified` covering
-direct wallet opening (`wallet_open`, tag 29), mint enrollment (`add_token`,
-tag 28), payout beneficiaries, replay uniqueness, ATA rent shortfall bounds,
-and every debit path. The proofs apply to the hand-written model. The
-plain-data rules of all 20 instructions are extracted from the Rust with
-Charon and Aeneas and proven against it separately
-([`formal-extracted`](formal-extracted/README.md)); the program's wrappers
-around those rules, compilers, Solana runtime and CPIs, RPCs, and browser UI
-are outside both. This prototype remains unaudited.
-[Specification and trust boundaries](formal/README.md)
+## What is proved
+
+**[Every claim, in plain words](formal/CLAIMS.md)**, with its theorem, the code
+it covers, its limits and the command that checks it. Agents reviewing this
+repository should start there.
+
+Lean 4 checks 55 model claims about a hand-written model of the vault: where
+money can go, what needs the owner's passkey, that no approval works twice, and
+what the agent key can do alone. Another 32 extracted claims tie the Rust rules
+of all 20 instructions, translated with Charon and Aeneas, to that model.
+
+Not proved:
+
+- the code around those rules, the compilers, Solana, calls to other programs,
+  RPCs and the pages;
+- that a swap's route never pays from the vault's own account for the token
+  being bought. This is assumed, because only the vault program can sign for
+  that account;
+- the 24-hour caps over a whole vault's life. The proof covers one spending
+  counter on its own;
+- anything about prices or whether a trade is a good one.
+
+This prototype is unaudited.
+[Model and assumptions](formal/README.md) ·
+[Rust rules and assumptions](formal-extracted/README.md)
 
 ## Read next
 
@@ -139,7 +153,7 @@ are outside both. This prototype remains unaudited.
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=open`, `#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
 | `integrations/hermes` | The Hermes agent plugin (`agent-vault/`), verifier copy script, and Node/Python/local-validator tests |
-| `formal` | Machine-checked Lean 4 specification (22 public theorems) |
+| `formal` | Machine-checked Lean 4 specification, and the [index of every claim](formal/CLAIMS.md) |
 | `formal-extracted` | The plain-data rules of all 20 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
 | `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |
 

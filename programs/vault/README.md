@@ -127,7 +127,7 @@ fee-recipient addresses.
    ```
 
    **Fuzzer** (`test/fuzz.mjs`, `test/fuzz.test.mjs`). It sends random
-   sequences of all 16 instructions to `target/deploy/vault.so` in LiteSVM,
+   sequences of all 20 instructions to `target/deploy/vault.so` in LiteSVM,
    from up to three vaults at a time, across every stage: before opening,
    active, locked down, and exiting. Each step is valid or adversarial: the
    wrong signer, a destination that is not the source wallet, a passkey

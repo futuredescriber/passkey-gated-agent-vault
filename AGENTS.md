@@ -56,6 +56,9 @@ code or tests, trust the code and tests, and report the difference.
   in `apps/approval-page`.
 - `formal/` holds a Lean 4 model of a pinned revision (`formal/README.md`).
   Never claim its proofs cover unmodeled Rust or JS changes.
+- `formal/CLAIMS.md` says what each certified theorem means. After changing a
+  theorem, or renaming Rust that it names, update it and run
+  `node scripts/check-claims.mjs`.
 - After changing `programs/vault/core`, `formal` or `formal-extracted`, run
   `scripts/check-extracted.sh` (needs only Docker; it runs
   `formal-extracted/extract.sh --check` and `formal-extracted/check.sh` in a

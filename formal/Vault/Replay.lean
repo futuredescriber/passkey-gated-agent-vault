@@ -25,6 +25,9 @@ private theorem freshTrace (r : Reach env hist s) (emit : Event → Option Nat) 
         · exact hi
         · exact Nat.lt_of_lt_of_le (ih.2 n old) mono⟩
 
+/-- **No signature works twice.** In any reachable history the counters used
+    by passkey-signed steps are pairwise different. A signed message contains
+    its counter, so it is accepted at most once. -/
 theorem action_counters_unique (r : Reach env hist s) : (hist.filterMap Event.counterUsed).Nodup := by
   apply (freshTrace r Event.counterUsed State.counter ?_).1
   intro past a e b _ step
@@ -135,6 +138,9 @@ theorem executed_once (r : Reach env hist s) :
       | exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
       | exact ⟨by simp [Slot.held, SaleList.held], Nat.le_refl _, .inl (by simp [Slot.held, SaleList.held])⟩
 
+/-- **No proposal is carried out twice.** In any reachable history the
+    sequence numbers of finished swaps and executed moves, taken together, are
+    pairwise different. -/
 theorem executed_proposals_unique (r : Reach env hist s) : (hist.filterMap Event.executed).Nodup :=
   (executed_once r).1
 end Vault
