@@ -672,6 +672,8 @@ structure Zeroed (v : state.Vault) : Prop where
   seq : u64 v.proposal_seq = 0
   swap : v.swap.open = 0#u8
   sales : v.sales.status = 0#u8
+  sells : ∀ i, i < 4 → NewWindow (sleeveAt v i).sell_window
+  reserves : ∀ r : Fin 2, NewWindow (reserveWindow v r)
 
 /-- The model's configuration is the one the account holds (the model's
     `cfg` is abstract; the setup hash commits to these bytes). -/

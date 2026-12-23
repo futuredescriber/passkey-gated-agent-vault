@@ -692,11 +692,16 @@ theorem caps_ok_reserve {v : state.Vault} {m : Bytes32} {pt dc : U64} (h : CapsR
   rw [e] at h
   simp at h
 
+/-- What adding a sleeve does to its two windows: it empties the buying window
+    and leaves the sell window as the account had it, which is empty in a new
+    account (`Zeroed`). -/
+def NewWindows (old new : state.Sleeve) : Prop := NewWindow new.window ∧ new.sell_window = old.sell_window
+
 /-- `add_sleeve` never fails and changes only the sleeves and their count.
     On `Ok`, with `n` the count before, the vault had fewer than four
     sleeves and now has one more; sleeve `n` has the given reserve (a
     reserve asset, `check_caps`) and mode, lists no token and has an empty
-    buying window (`NewWindow`); no other sleeve changes. -/
+    buying window (`NewWindows`); no other sleeve changes. -/
 @[step]
 theorem add_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
     (v : state.Vault) (m : Bytes32) (pt dc : U64) (st : U8) :
@@ -707,7 +712,7 @@ theorem add_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
           (sleeveAt { v with sleeves := sl } v.sleeve_count.val).reserve_mint = m ∧
           (sleeveAt { v with sleeves := sl } v.sleeve_count.val).strict = st ∧
           (m = usdcMint ∨ m = sweep.WSOL_MINT) ∧
-          NewWindow (sleeveAt { v with sleeves := sl } v.sleeve_count.val).window ∧
+          NewWindows (sleeveAt v v.sleeve_count.val) (sleeveAt { v with sleeves := sl } v.sleeve_count.val) ∧
           ∀ j, j < 4 → j ≠ v.sleeve_count.val → sleeveAt { v with sleeves := sl } j = sleeveAt v j) ⦄ := by
   unfold opening.add_sleeve
   simp only [lift, bind_ok, state.MAX_SLEEVES]
@@ -743,8 +748,9 @@ theorem add_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
         · rw [hback, sleeveAt_arrset v N _ hn4]; simp only [hc, ↓reduceIte]
         · rw [hback, sleeveAt_arrset v N _ hn4]; simp only [hc, ↓reduceIte]
         · rw [hback, sleeveAt_arrset v N _ hn4]; simp only [hc, ↓reduceIte]
-          exact ⟨fun j hj => (congrArg u64 (List.getElem_replicate (n := 25) (a := d) (by simpa using hj))).trans hd0,
-            hd0⟩
+          refine ⟨⟨fun j hj => ?_, hd0⟩, by
+            rw [hs0, ← sleeveAt_eq v hn4]; simp only [hc]⟩
+          exact (congrArg u64 (List.getElem_replicate (n := 25) (a := d) (by simpa using hj))).trans hd0
         · intro j hj hne
           rw [hback, sleeveAt_arrset v N _ hj]; simp only [hc, hne, ↓reduceIte]
 
@@ -903,7 +909,7 @@ theorem read_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk H
     opening.read_sleeve Hi h r v i ⦃ res _r' v' =>
       ∃ sl sc, v' = { v with sleeves := sl, sleeve_count := sc } ∧
         (res = .Ok () → i.val < 4 ∧ sc.val = i.val + 1 ∧ SleeveOK (sleeveAt v' i.val) ∧
-          NewWindow (sleeveAt v' i.val).window ∧
+          NewWindows (sleeveAt v i.val) (sleeveAt v' i.val) ∧
           (∀ j, j < 4 → j ≠ i.val → sleeveAt v' j = sleeveAt v j)) ⦄ := by
   unfold opening.read_sleeve
   step as ⟨ res, r1, hres ⟩
@@ -957,30 +963,33 @@ theorem read_sleeve_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk H
               · have e1 : (sleeveAt v7 i.val).reserve_mint = (sleeveAt v5 i.val).reserve_mint := by
                   unfold OnlyTokens at hfr7; rw [hfr7]
                 rw [e1, h5i, hi, hrm]; exact hres
-              · have e1 : (sleeveAt v7 i.val).window = (sleeveAt v5 i.val).window := by
-                  unfold OnlyTokens at hfr7; rw [hfr7]
-                rw [e1, h5i, hi]; exact hnew
+              · have e1 : (sleeveAt v7 i.val).window = (sleeveAt v5 i.val).window ∧
+                    (sleeveAt v7 i.val).sell_window = (sleeveAt v5 i.val).sell_window := by
+                  unfold OnlyTokens at hfr7; rw [hfr7]; exact ⟨rfl, rfl⟩
+                unfold NewWindows
+                rw [e1.1, e1.2, h5i, hi]; exact hnew
               · intro j hj hne
                 rw [hoth7 j hj hne, hv5]; exact hoth j hj (by omega)
 
 /-- The sleeves `read_sleeves` adds to a vault without one: at most four,
-    each `SleeveOK` with an empty buying window. -/
-def SleevesRead (v' : state.Vault) : Prop :=
+    each `SleeveOK` with `NewWindows`. -/
+def SleevesRead (v v' : state.Vault) : Prop :=
   v'.sleeve_count.val ≤ 4 ∧ ∀ j, j < v'.sleeve_count.val →
-    SleeveOK (sleeveAt v' j) ∧ NewWindow (sleeveAt v' j).window
+    SleeveOK (sleeveAt v' j) ∧ NewWindows (sleeveAt v j) (sleeveAt v' j)
 
 @[step]
 theorem read_sleeves_loop_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
     (r : bytes.Reader) (v : state.Vault) (count i : U8) (h0 : v.sleeve_count.val = i.val) (hi : i.val = 0) :
     opening.read_sleeves_loop Hi h r v count i ⦃ _r' v' res =>
-      ∃ sl sc, v' = { v with sleeves := sl, sleeve_count := sc } ∧ (res = .Ok () → SleevesRead v') ⦄ := by
+      ∃ sl sc, v' = { v with sleeves := sl, sleeve_count := sc } ∧ (res = .Ok () → SleevesRead v v') ⦄ := by
   unfold opening.read_sleeves_loop
   apply loop.spec_decr_nat (fun (x : bytes.Reader × state.Vault × U8) => count.val - x.2.2.val)
     (fun x => ∃ sl sc, x.2.1 = { v with sleeves := sl, sleeve_count := sc } ∧
       x.2.1.sleeve_count.val = x.2.2.val ∧ x.2.2.val ≤ 4 ∧
-      (∀ j, j < x.2.2.val → SleeveOK (sleeveAt x.2.1 j) ∧ NewWindow (sleeveAt x.2.1 j).window))
-  · rintro ⟨r2, v2, k⟩ ⟨sl, sc, hv2, hk2, hk4, hok⟩
-    simp only at hv2 hk2 hk4 hok
+      (∀ j, j < x.2.2.val → SleeveOK (sleeveAt x.2.1 j) ∧ NewWindows (sleeveAt v j) (sleeveAt x.2.1 j)) ∧
+      (∀ j, j < 4 → x.2.2.val ≤ j → sleeveAt x.2.1 j = sleeveAt v j))
+  · rintro ⟨r2, v2, k⟩ ⟨sl, sc, hv2, hk2, hk4, hok, hrest⟩
+    simp only at hv2 hk2 hk4 hok hrest
     dsimp only
     unfold opening.read_sleeves_loop.body
     by_cases hk : k < count
@@ -992,18 +1001,19 @@ theorem read_sleeves_loop_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : Ho
         obtain ⟨hk4', hsc, hl, hw, hoth⟩ := hok3 rfl
         dsimp only
         step as ⟨ k1, hk1' ⟩
-        refine ⟨⟨sl', sc', by rw [hv3, hv2], ?_, by omega, fun j hj => ?_⟩, by scalar_tac⟩
+        refine ⟨⟨sl', sc', by rw [hv3, hv2], ?_, by omega, fun j hj => ?_, fun j hj hkj => ?_⟩, by scalar_tac⟩
         · rw [hv3]; simp only; omega
         · by_cases hjk : j = k.val
-          · subst hjk; exact ⟨hl, hw⟩
+          · subst hjk; rw [hrest k.val (by omega) (Nat.le_refl _)] at hw; exact ⟨hl, hw⟩
           · have hjk' : j < k.val := by omega
             rw [hoth j (by omega) hjk]; exact hok j hjk'
+        · rw [hoth j hj (by omega)]; exact hrest j hj (by omega)
       | Err e =>
         simp only [WP.spec_ok]
         exact ⟨sl', sc', by rw [hv3, hv2], fun e => by simp at e⟩
     · simp only [hk, ↓reduceIte, WP.spec_ok]
       refine ⟨sl, sc, hv2, fun _ => ⟨by omega, fun j hj => hok j (by omega)⟩⟩
-  · refine ⟨v.sleeves, v.sleeve_count, rfl, ?_, ?_, fun j hj => ?_⟩
+  · refine ⟨v.sleeves, v.sleeve_count, rfl, ?_, ?_, fun j hj => ?_, fun _ _ _ => rfl⟩
     · simp only; omega
     · simp only; omega
     · simp only at hj; omega
@@ -1012,7 +1022,7 @@ theorem read_sleeves_loop_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : Ho
 theorem read_sleeves_spec {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi h)
     (r : bytes.Reader) (v : state.Vault) (h0 : v.sleeve_count.val = 0) :
     opening.read_sleeves Hi h r v ⦃ res _r' v' =>
-      ∃ sl sc, v' = { v with sleeves := sl, sleeve_count := sc } ∧ (res = .Ok () → SleevesRead v') ⦄ := by
+      ∃ sl sc, v' = { v with sleeves := sl, sleeve_count := sc } ∧ (res = .Ok () → SleevesRead v v') ⦄ := by
   unfold opening.read_sleeves
   step as ⟨ res, r1, hres ⟩
   split at hres
@@ -1041,7 +1051,7 @@ theorem check_range_spec (x lo hi : I64) :
     says whether the recovery (refund) key is nonzero; the execution window
     is 30 to 600 seconds; no destination; one starting passkey slot; one to
     four sleeves, each with distinct listed tokens, none zero or its
-    reserve, a reserve asset as its reserve, and an empty buying window. -/
+    reserve, a reserve asset as its reserve, and `NewWindows`. -/
 def ConfigFrame (v v' : state.Vault) : Prop :=
   ∃ net pr ex rc hrc sd rd ew u uc ds dc sl sc,
     v' = { v with network := net, proposer := pr, executor := ex, recovery := rc,
@@ -1057,7 +1067,7 @@ structure ConfigApplied (v v' : state.Vault) : Prop where
   noDestination : v'.destination_count = 0#u8
   count : 1 ≤ v'.sleeve_count.val ∧ v'.sleeve_count.val ≤ 4
   sleeves : ∀ j, j < v'.sleeve_count.val → SleeveOK (sleeveAt v' j)
-  windows : ∀ j, j < v'.sleeve_count.val → NewWindow (sleeveAt v' j).window
+  windows : ∀ j, j < v'.sleeve_count.val → NewWindows (sleeveAt v j) (sleeveAt v' j)
   unproven : v'.unproven_count = 1#u8
 
 /-- `apply_starting_config` never fails, and on `Ok` into a vault without

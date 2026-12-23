@@ -131,6 +131,14 @@ theorem sell_cap_spec (sl : state.Sleeve) : trade.sell_cap sl ⦃ r => SellCapRe
     · simp only [WP.spec_ok]; exact ⟨_, rfl, by rw [hn]; scalar_tac⟩
     · simp only [WP.spec_ok]; exact ⟨_, rfl, by scalar_tac⟩
 
+/-- The window that counts the buys of every sleeve whose reserve is reserve
+    asset `r` (USDC, wrapped SOL). -/
+def reserveWindow (v : state.Vault) (r : Fin 2) : spend_window.Window :=
+  v.reserve_windows.val[r.val]'(by have := r.isLt; simp; omega)
+
+/-- Reserve asset `r`'s mint and its ceiling (`trade::CEILINGS`). -/
+def ceiling (r : Fin 2) : trade.Ceiling := trade.CEILINGS.val[r.val]'(by have := r.isLt; simp; omega)
+
 /-- What `charge` returns, in order. An out-of-range sleeve index is
     `InvalidInstruction`. A buy (the input is the sleeve's reserve): over the
     per-trade cap, no room for the output, over the sleeve's 24-hour cap,

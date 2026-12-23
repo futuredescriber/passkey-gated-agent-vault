@@ -1200,16 +1200,16 @@ def sweepSolOps (held excess : Nat) (sleeve vault wallet : Bytes32) : List Op :=
     (if excess = 0 then [] else [.direct vault wallet excess])
 
 /-- `sweep_sol`: with `held` the sleeve's lamports and `excess` the vault's
-    above `d.vaultRent` for sleeve 0 (none for another), if the model's ledgers are the real balances on
+    above `minimum` for sleeve 0 (none for another), if the model's ledgers are the real balances on
     `VS` before and the moves behave as specified, the model's balance
     conditions hold (given `Outside`), its ledgers after are the real
     balances on `VS`, and the wallet gained exactly `held + excess`. -/
 theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (inj : Function.Injective addr)
-    {d : Vault.Deployment} (now : Int) {s : Vault.State} {W W' : Bal} {w : Spec.Address} {held excess i : Nat}
+    {d : Vault.Deployment} (now : Int) {s : Vault.State} {W W' : Bal} {w : Spec.Address} {held excess minimum i : Nat}
     {sleeve vault wallet : Bytes32}
     (hsl : addr sleeve = d.sleeveAt i) (hvt : addr vault = d.vault) (hw : w = addr wallet)
-    (hheld : held = W.lam sleeve) 
-    (hex : excess = if i = 0 then W.lam vault - d.vaultRent else 0)
+    (hheld : held = W.lam sleeve)
+    (hex : excess = if i = 0 then W.lam vault - minimum else 0)
     (vsl : VS sleeve) (vvt : VS vault) (hsv : sleeve ≠ vault) (nwal : ¬ VS wallet)
     (inv : VaultLinked VS addr s W) (ops : Runs (sweepSolOps held excess sleeve vault wallet) W W')
     (out : Outside d s (.sweepSol w held excess i)) :
@@ -1266,7 +1266,8 @@ theorem sweep_sol_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Addres
     and_intros <;> omega
   · show s.lamports (d.sleeveAt i) = held
     rw [← hsl, sl, hheld]
-  · show excess = if i = 0 then (s.lamports d.vault).toNat - d.vaultRent else 0
+  · show ∃ minimum : Nat, excess = if i = 0 then (s.lamports d.vault).toNat - minimum else 0
+    refine ⟨minimum, ?_⟩
     rw [← hvt, vl, hex]; simp
   · intro k hk
     obtain ⟨pl, pt⟩ := inv k hk

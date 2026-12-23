@@ -18,7 +18,7 @@ import Proofs.Open
 import Proofs.Invariants
 import Proofs.Account
 import Proofs.Accounts
-import Proofs.BuyingCap
+import Proofs.TradingCaps
 import Proofs.Ledger
 import Proofs.Simulation
 import Proofs.WebAuthn
