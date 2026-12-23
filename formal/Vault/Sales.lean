@@ -188,50 +188,41 @@ theorem sales_loaded_once : Claim.sales_loaded_once := by
 namespace ListExample
 open Example
 
-/-- Sell 50 units of the listed token (mint 12) for at least 1,000 lamports
-    of wrapped SOL (mint 8), twice, in sleeve 1. -/
-def one : Proposal := ⟨1, 12, 8, 6, 9, 50, 1000, 1, 50, 1, 1, false⟩
-def two : Proposal := { one with seq := 2 }
 def pair : SwapAccounts := ⟨2, 322, 201⟩
-def world : Env := { Example.env with
-  initialLamports := fun a => if a = 11 then 60000000 else if a = 14 then 2000 else 0
-  initialTokens := fun mint a => if mint = 8 ∧ a = 14 then 2000 else 0
-  signed := fun k m => k = 42 ∧ m ∈
-    [⟨1, 1, 2, 14, t0, .confirm 100 11⟩, ⟨1, 1, 2, 15, t1, .approveSales [one, two]⟩] }
-
 def begin (p : Proposal) := Event.beginSwap 9 p pair (some (5, pair)) executorAccount
 def finish (p : Proposal) := Event.finishSwap p pair 14 1000
 
-def s₁ := after deployment 0 (initial world) (.walletOpen opening t0)
-def s₂ := after deployment 0 s₁ (.deposit 99 322 0 12 100)
-def s₃ := after deployment 1 s₂ (.recordSales 9 [one, two])
-def s₄ := after deployment 2 s₃ (.approveSales [one, two] t1)
-def s₅ := after deployment 3 s₄ (.loadSale 9 two)
-def s₆ := after deployment 3 s₅ (begin two)
-def s₇ := after deployment 3 s₆ (finish two)
-def s₈ := after deployment 4 s₇ (.loadSale 9 one)
-def s₉ := after deployment 4 s₈ (begin one)
-def s₁₀ := after deployment 4 s₉ (finish one)
+def s₁ := after deployment 7 settled (.recordSales 9 [saleOne, saleTwo])
+def s₂ := after deployment 8 s₁ (.approveSales [saleOne, saleTwo] t3)
+def s₃ := after deployment 9 s₂ (.loadSale 9 saleTwo)
+def s₄ := after deployment 9 s₃ (begin saleTwo)
+def s₅ := after deployment 9 s₄ (finish saleTwo)
+def s₆ := after deployment 10 s₅ (.loadSale 9 saleOne)
+def s₇ := after deployment 10 s₆ (begin saleOne)
+def s₈ := after deployment 10 s₇ (finish saleOne)
 end ListExample
 
 namespace Claim
 
-/-- **A list is reachable, in any order, on one signature.** In the witness
-    vault the model accepts the signed opening, a deposit of 100 token units
-    into sleeve 1, the agent's record of a list of two sales of 50 units
-    each, one passkey approval, and then both sales, the second before the
-    first (tags `29, 31, 32, 33, 4, 5, 33, 4, 5`; a deposit has none). The
-    token units are gone, sleeve 1's wrapped-SOL account holds the 2,000
-    lamports the two sales brought in, the list and the slot are empty, and
-    two action counters were used: the opening's and the list's. -/
+/-- **A list is reachable, in any order, on one signature.** The run of
+    `Example.reach_settled` opens the vault, moves money to sleeve 1 and buys
+    65 units of token 12 there. After it the model accepts the agent's record
+    of a list of two sales of those units, one passkey approval, and then
+    both sales, the second before the first (tags `31, 32, 33, 4, 5, 33, 4,
+    5`). The token units are gone, sleeve 1's wrapped-SOL account holds the
+    2,000 units the two sales brought in on top of the 999,000 it had, the
+    list and the slot are empty, and one action counter was used for both. -/
 def sale_list_reachable : Prop :=
-  ∃ z, Reach ListExample.world
-      [ListExample.finish ListExample.one, ListExample.begin ListExample.one, .loadSale 9 ListExample.one,
-       ListExample.finish ListExample.two, ListExample.begin ListExample.two, .loadSale 9 ListExample.two,
-       .approveSales [ListExample.one, ListExample.two] Example.t1,
-       .recordSales 9 [ListExample.one, ListExample.two],
-       .deposit 99 322 0 12 100, .walletOpen Example.opening Example.t0] z ∧
-    z.tokens 12 322 = 0 ∧ z.tokens 8 201 = 2000 ∧ z.slot = .empty ∧ z.sales = .empty ∧ z.counter = 2
+  ∃ z, Reach Example.env
+      ([ListExample.finish Example.saleOne, ListExample.begin Example.saleOne, .loadSale 9 Example.saleOne,
+        ListExample.finish Example.saleTwo, ListExample.begin Example.saleTwo, .loadSale 9 Example.saleTwo,
+        .approveSales [Example.saleOne, Example.saleTwo] Example.t3,
+        .recordSales 9 [Example.saleOne, Example.saleTwo]] ++
+       [Example.finishTrade, Example.beginTrade, .approve Example.proposal Example.t2,
+        .record 9 Example.proposal, .executeMove Example.move, .approve Example.move Example.t1,
+        .record 9 Example.move, .walletOpen Example.opening Example.t0]) z ∧
+    Example.settled.tokens 12 322 = 65 ∧ Example.settled.tokens 8 201 = 999000 ∧ Example.settled.counter = 3 ∧
+    z.tokens 12 322 = 0 ∧ z.tokens 8 201 = 1001000 ∧ z.slot = .empty ∧ z.sales = .empty ∧ z.counter = 4
 
 end Claim
 
@@ -240,51 +231,41 @@ open ListExample Example in
     transfers, then compute. -/
 local macro "funded_swap" : tactic =>
   `(tactic| (simp +decide only [balancesOK, begin, finish, moves, tokenTransfer, wrappedCredit,
-    funded, one, two, pair, world, Example.env, deployment, executorAccount, ↓reduceIte]; try decide))
+    funded, saleOne, saleTwo, pair, env, deployment, executorAccount, ↓reduceIte]; try decide))
 
 open ListExample Example in
 theorem sale_list_reachable : Claim.sale_list_reachable := by
-  have c₁ : Step world (initial world) (.walletOpen opening t0) s₁ :=
-    .commit 0 (by
-      refine ⟨by decide, ?_, by decide, ?_⟩
-      · constructor <;> decide
-      · unfold verify world; decide) trivial
-      (by unfold balancesOK; dsimp [moves, funded, tokenTransfer, wrappedCredit]; decide)
-      (.inl rfl)
-  have c₂ : Step world s₁ (.deposit 99 322 0 12 100) s₂ :=
-    .commit 0 trivial trivial
-      (by unfold balancesOK; dsimp [tokenTransfer, wrappedCredit]; decide) (.inl rfl)
-  have c₃ : Step world s₂ (.recordSales 9 [one, two]) s₃ :=
-    .commit 1 (by
-      simp only [Allowed, Active, free, saleTerms, s₂, s₁, after, controlAfter]
-      decide) trivial (by trivial) (.inl rfl)
-  have c₄ : Step world s₃ (.approveSales [one, two] t1) s₄ :=
-    .commit 2 (by unfold Allowed Active verify world; decide) trivial (by trivial) (.inl rfl)
-  have load₂ : Step world s₄ (.loadSale 9 two) s₅ :=
-    .commit 3 ⟨rfl, rfl, rfl, rfl, [one, two], 2, rfl, by decide, by decide, by decide⟩ trivial (by trivial) (.inl rfl)
-  have begin₂ : Step world s₅ (begin two) s₆ :=
-    .commit 3 (by
-      refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
+  have record : Step env settled (.recordSales 9 [saleOne, saleTwo]) s₁ :=
+    .commit 7 (by
+      refine ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, ⟨trivial, trivial⟩, ?_⟩
+      unfold saleTerms; decide) trivial (by trivial) (.inl rfl)
+  have approve : Step env s₁ (.approveSales [saleOne, saleTwo] t3) s₂ :=
+    .commit 8 (by unfold Allowed Active verify env; decide) trivial (by trivial) (.inl rfl)
+  have load₂ : Step env s₂ (.loadSale 9 saleTwo) s₃ :=
+    .commit 9 ⟨rfl, rfl, rfl, rfl, [saleOne, saleTwo], 8, rfl, by decide, by decide, by decide⟩ trivial (by trivial) (.inl rfl)
+  have begin₂ : Step env s₃ (begin saleTwo) s₄ :=
+    .commit 9 (by
+      refine ⟨rfl, rfl, rfl, ⟨8, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
       trivial (by funded_swap) (.inl rfl)
-  have away : ∀ p : Proposal, p.output = 8 → RouteOutsideSleeves world.deployment p 14 := by
+  have away : ∀ p : Proposal, p.output = 8 → RouteOutsideSleeves env.deployment p 14 := by
     intro p out j
-    by_cases hj : j = 0 <;> simp [holding, world, Example.env, deployment, out, hj]
+    by_cases hj : j = 0 <;> simp [holding, env, deployment, out, hj]
     exact Nat.ne_of_lt (Nat.lt_of_lt_of_le (by decide) (Nat.le_add_right 200 j))
-  have finish₂ : Step world s₆ (finish two) s₇ :=
-    .commit 3 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, away _ rfl, snapshot s₅ two pair,
+  have finish₂ : Step env s₄ (finish saleTwo) s₅ :=
+    .commit 9 ⟨rfl, rfl, ⟨8, rfl⟩, by decide, away _ rfl, snapshot s₃ saleTwo pair,
       rfl, rfl, by decide, by decide⟩ trivial (by funded_swap)
       (.inr (.inl ⟨_, _, _, _, rfl⟩))
-  have load₁ : Step world s₇ (.loadSale 9 one) s₈ :=
-    .commit 4 ⟨rfl, rfl, rfl, rfl, [one], 2, rfl, by decide, by decide, by decide⟩ trivial (by trivial) (.inl rfl)
-  have begin₁ : Step world s₈ (begin one) s₉ :=
-    .commit 4 (by
-      refine ⟨rfl, rfl, rfl, ⟨2, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
+  have load₁ : Step env s₅ (.loadSale 9 saleOne) s₆ :=
+    .commit 10 ⟨rfl, rfl, rfl, rfl, [saleOne], 8, rfl, by decide, by decide, by decide⟩ trivial (by trivial) (.inl rfl)
+  have begin₁ : Step env s₆ (begin saleOne) s₇ :=
+    .commit 10 (by
+      refine ⟨rfl, rfl, rfl, ⟨8, rfl, ?_, ?_⟩, rfl, rfl, rfl, rfl, by decide⟩ <;> decide)
       trivial (by funded_swap) (.inl rfl)
-  have finish₁ : Step world s₉ (finish one) s₁₀ :=
-    .commit 4 ⟨rfl, rfl, ⟨2, rfl⟩, by decide, away _ rfl, snapshot s₈ one pair,
+  have finish₁ : Step env s₇ (finish saleOne) s₈ :=
+    .commit 10 ⟨rfl, rfl, ⟨8, rfl⟩, by decide, away _ rfl, snapshot s₆ saleOne pair,
       rfl, rfl, by decide, by decide⟩ trivial (by funded_swap)
       (.inr (.inl ⟨_, _, _, _, rfl⟩))
-  exact ⟨s₁₀, (((((((((Run.nil.next c₁).next c₂).next c₃).next c₄).next load₂).next begin₂).next finish₂).next
-    load₁).next begin₁).next finish₁, by decide, by decide, rfl, rfl, rfl⟩
+  exact ⟨s₈, (((((((Example.reach_settled.next record).next approve).next load₂).next begin₂).next finish₂).next
+    load₁).next begin₁).next finish₁, by decide, by decide, by decide, by decide, by decide, rfl, rfl, by decide⟩
 
 end Vault

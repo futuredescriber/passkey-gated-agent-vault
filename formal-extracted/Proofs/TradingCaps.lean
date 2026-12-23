@@ -5,12 +5,13 @@ import Proofs.Accounts
 
 `window_24h_cap` (`Proofs/Window.lean`) is about one window and a run of
 `trade::spend` calls. This file follows the vault account itself, from the
-`wallet_open` that created it through any steps (`Step`), and shows that its
-windows record every trade it ever made and that nothing resets them:
+`wallet_open` that created it through any steps (`Step`), and shows that every
+trade it ever made was counted in its windows and that nothing resets them:
 
 * `buys_within_day_cap`: a sleeve's buys, under its 24-hour cap;
 * `sells_within_day_cap`: a sleeve's sells, under the larger of that cap and
   eight times its per-trade cap;
+* `caps_never_change`: those two caps stay as the opening set them;
 * `reserve_buys_within_ceiling`: the buys of all sleeves that pay with the
   same reserve asset, under the program's own ceiling for it.
 
@@ -26,7 +27,7 @@ namespace Proofs
 
 /-- One trade: its sleeve, that sleeve's reserve asset, whether it sells, the
     clock reading, and the amount counted against the limits. For a buy that
-    is the reserve paid; for a sell, what the units sold had cost. -/
+    is the reserve paid; for a sell, the cost on record for the units sold. -/
 structure Trade where
   sleeve : Nat
   reserve : Bytes32
@@ -37,7 +38,7 @@ structure Trade where
 /-- `t` describes the approved swap that `charge` counts in `v`. It is a buy
     if the swap pays with the sleeve's reserve, of the approved amount.
     Otherwise it is a sell, of the cost `check_sell` computes: the units'
-    share, rounded up, of what the sleeve paid for the token. -/
+    share, rounded up, of the cost recorded for the sleeve's position in it. -/
 def TradeOf (v : state.Vault) (t : Trade) : Prop :=
   t.sleeve = v.proposal.sleeve.val ∧ t.reserve = (sleeveAt v v.proposal.sleeve.val).reserve_mint ∧
     if v.proposal.input_mint = (sleeveAt v v.proposal.sleeve.val).reserve_mint then
@@ -133,7 +134,8 @@ def SameCaps (a b : state.Sleeve) : Prop :=
 
 private theorem sameCaps_of_eq {a b c : state.Sleeve} (h : a = b) (hc : SameCaps b c) : SameCaps a c := h ▸ hc
 
-/-- No step but a successful `charge` changes a sleeve's caps or any window. -/
+/-- No step but a successful `charge` changes any window, and none of those
+    steps changes a sleeve's caps (`charge_counts`: nor does `charge`). -/
 theorem quiet_step_keeps_windows {v v' : state.Vault} (hs : Step v v') (hi : Inv v)
     (quiet : ∀ now, trade.charge v now ≠ ok (.Ok (), v')) :
     (∀ i, i < 4 → SameCaps (sleeveAt v' i) (sleeveAt v i)) ∧ v'.reserve_windows = v.reserve_windows := by
@@ -392,6 +394,32 @@ theorem charge_counts {v v' : state.Vault} {t : Trade} (hb : SleeveBound v) (wha
     · rw [ite_eq_right (by simp [hs]), hset]
       exact ⟨rfl, hrw, most, hmost, spend_of_spent hfit hsp⟩
 
+/-- **A vault's limits are fixed at its opening.** No step changes a sleeve's
+    24-hour cap or its per-trade cap. -/
+theorem caps_never_change {v v' : state.Vault} (hr : Reachable v) (hs : Step v v')
+    (i : Nat) (hi : i < v.sleeve_count.val) :
+    (sleeveAt v' i).day_cap = (sleeveAt v i).day_cap ∧
+      (sleeveAt v' i).per_trade_cap = (sleeveAt v i).per_trade_cap := by
+  have hinv := reachable_inv hr
+  have hb := hinv.bound
+  have hb4 := hb
+  unfold SleeveBound at hb4
+  by_cases quiet : ∀ now, trade.charge v now ≠ ok (.Ok (), v')
+  · obtain ⟨h1, h2, -⟩ := (quiet_step_keeps_windows hs hinv quiet).1 i (by omega)
+    exact ⟨h1, h2⟩
+  · push Not at quiet
+    obtain ⟨now, h⟩ := quiet
+    have hc := charge_spec v now hb
+    rw [h, WP.spec_ok] at hc
+    simp only [WP.uncurry'_pair] at hc
+    obtain ⟨hoth, hown⟩ := hc.2.2 trivial
+    by_cases e : i = v.proposal.sleeve.val
+    · subst e
+      split at hown
+      · obtain ⟨_, _, _, _, _, hset, _⟩ := hown; rw [hset]; exact ⟨rfl, rfl⟩
+      · obtain ⟨_, _, _, _, hset, _⟩ := hown; rw [hset]; exact ⟨rfl, rfl⟩
+    · rw [hoth i (by omega) e]; exact ⟨rfl, rfl⟩
+
 /-- No step changes the number of sleeves. -/
 theorem step_count {v v' : state.Vault} (hs : Step v v') (hi : Inv v) :
     v'.sleeve_count.val = v.sleeve_count.val := by
@@ -550,18 +578,17 @@ private theorem life_counted {trades : List Trade} {v : state.Vault} (hl : Life 
     its opening through any steps, with the clock readings of its trades never
     going backwards. In any 24 hours, whenever they start, the buys of sleeve
     `i` together paid at most that sleeve's 24-hour cap. The cap is the one
-    set at opening (`quiet_step_keeps_windows`, `charge_counts`: no step
-    changes it), and nothing the owner or the agent does resets the count. -/
+    set at opening (`caps_never_change`), and nothing the owner or the agent does resets the count. -/
 theorem buys_within_day_cap {trades : List Trade} {v : state.Vault} (hl : Life trades v)
     (i : Nat) (hi : i < v.sleeve_count.val) (t0 : Int) :
     countedWithinDay trades (buysOf i) t0 ≤ u64 (sleeveAt v i).day_cap :=
   ((life_counted hl).buys i hi).within t0
 
 /-- **The 24-hour selling limit, over a vault's whole life.** As
-    `buys_within_day_cap`, for sleeve `i`'s sells: in any 24 hours, what the
-    units sold had cost adds up to at most `sellLimit`, the larger of the
-    sleeve's 24-hour cap and eight times its per-trade cap. It bounds cost,
-    not what the sells bring in. -/
+    `buys_within_day_cap`, for sleeve `i`'s sells: in any 24 hours, the cost
+    the account has on record for the units sold adds up to at most
+    `sellLimit`, the larger of the sleeve's 24-hour cap and eight times its
+    per-trade cap. It does not bound what the sells bring in. -/
 theorem sells_within_day_cap {trades : List Trade} {v : state.Vault} (hl : Life trades v)
     (i : Nat) (hi : i < v.sleeve_count.val) (t0 : Int) :
     countedWithinDay trades (sellsOf i) t0 ≤ sellLimit (sleeveAt v i) := by

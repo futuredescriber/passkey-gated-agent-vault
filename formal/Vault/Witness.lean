@@ -27,13 +27,21 @@ def t0 : Ticket := ⟨0, 40⟩
 def t1 : Ticket := ⟨1, 40⟩
 def t2 : Ticket := ⟨2, 40⟩
 def t3 : Ticket := ⟨3, 40⟩
+/-- After that swap, sell the 65 units of token 12 it bought: 30, then 35,
+    each for at least 1,000 units of wrapped SOL (a sale list). -/
+def saleOne : Proposal := ⟨3, 12, 8, 6, 9, 30, 1000, 7, 50, 1, 1, false⟩
+def saleTwo : Proposal := { saleOne with seq := 4, amount := 35 }
+/-- What the passkey signed. Counter 3 is used by the withdrawal in one run
+    and by the sale list in another. -/
 def signatures : List Message :=
   [⟨1, 1, 2, 14, t0, .confirm 100 11⟩, ⟨1, 1, 2, 2, t1, .approve move⟩,
-   ⟨1, 1, 2, 2, t2, .approve proposal⟩, ⟨1, 1, 2, 3, t3, .withdraw request⟩]
+   ⟨1, 1, 2, 2, t2, .approve proposal⟩, ⟨1, 1, 2, 3, t3, .withdraw request⟩,
+   ⟨1, 1, 2, 15, t3, .approveSales [saleOne, saleTwo]⟩]
 def env : Env := {
   deployment
-  initialLamports := fun a => if a = 11 then 60000000 else 0
-  initialTokens := fun mint a => if mint = proposal.output ∧ a = 14 then 65 else 0
+  initialLamports := fun a => if a = 11 then 60000000 else if a = 14 then 2000 else 0
+  initialTokens := fun mint a =>
+    if mint = 12 ∧ a = 14 then 65 else if mint = 8 ∧ a = 14 then 2000 else 0
   signed := fun k m => k = 42 ∧ m ∈ signatures
   runtimeOK := fun _ _ _ => True
 }
@@ -83,13 +91,10 @@ theorem Example.reach_moved :
       trivial (by funded_step) (.inl rfl)
   exact (((Run.nil.next c₀).next c₁).next c₂).next c₃
 
-/-- An opening, a move from the treasury into a trading sleeve, a swap
-    there, a withdrawal from the treasury and a key close, in one history. -/
-theorem positive_reachability :
-    ∃ z, Reach env events.reverse z ∧ events.flatMap Event.tags = [29,1,3,30,1,3,4,5,7,26] ∧
-      z.confirmed ∧ z.exitTo = some 11 ∧ z.counter = 4 ∧ z.seq = 2 ∧
-      z.tokens 8 5 = 51199980 ∧ z.tokens 8 201 = 999000 ∧ z.tokens 12 322 = 65 ∧ z.tokens 8 15 = 20 ∧
-      z.lamports 11 = 0 ∧ z.lamports 5 = 51999980 := by
+/-- The run up to the end of the swap: the sleeve has bought 65 of token 12. -/
+theorem Example.reach_settled :
+    Reach env [finishTrade, beginTrade, .approve proposal t2, .record 9 proposal,
+      .executeMove move, .approve move t1, .record 9 move, .walletOpen opening t0] settled := by
   have c₄ : Step env moved (.record 9 proposal) recorded :=
     .commit 4 (by
       simp only [Allowed, Active, free, moved, moveApproved, moveRecorded, opened, after, controlAfter]
@@ -105,11 +110,20 @@ theorem positive_reachability :
       fun j => by by_cases hj : j = 0 <;> simp [holding, env, deployment, proposal, hj] <;> omega,
       snapshot approved proposal accounts,
       rfl, rfl, by decide, by decide⟩ trivial (by funded_step) (.inr (.inl ⟨_, _, _, _, rfl⟩))
+  exact (((reach_moved.next c₄).next c₅).next c₆).next c₇
+
+/-- An opening, a move from the treasury into a trading sleeve, a swap
+    there, a withdrawal from the treasury and a key close, in one history. -/
+theorem positive_reachability :
+    ∃ z, Reach env events.reverse z ∧ events.flatMap Event.tags = [29,1,3,30,1,3,4,5,7,26] ∧
+      z.confirmed ∧ z.exitTo = some 11 ∧ z.counter = 4 ∧ z.seq = 2 ∧
+      z.tokens 8 5 = 51199980 ∧ z.tokens 8 201 = 999000 ∧ z.tokens 12 322 = 65 ∧ z.tokens 8 15 = 20 ∧
+      z.lamports 11 = 0 ∧ z.lamports 5 = 51999980 := by
   have c₈ : Step env settled (.withdraw request walletAccount t3) withdrawn :=
     .commit 7 (by unfold Allowed verify env; decide) trivial (by funded_step) (.inl rfl)
   have c₉ : Step env withdrawn (.close 10) closed :=
     .commit 8 ⟨rfl, rfl, rfl, Or.inr rfl⟩ trivial (by funded_step) (.inl rfl)
-  exact ⟨closed, (((((reach_moved.next c₄).next c₅).next c₆).next c₇).next c₈).next c₉,
+  exact ⟨closed, (reach_settled.next c₈).next c₉,
     rfl, rfl, rfl, rfl, rfl, by decide, by decide, by decide, by decide, by decide, by decide⟩
 
 /-- Even with arbitrary signature evidence and any destination account,

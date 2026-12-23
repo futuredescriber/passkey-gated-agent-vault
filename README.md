@@ -58,8 +58,8 @@ the tests below, which is not proof):
   rely on their RPCs.
 
 **Latest recorded test runs.** The commits and the full details are in
-[Status](docs/STATUS.md#sale-lists-vaultsale-list); the program has not changed
-since.
+[Status](docs/STATUS.md#sale-lists-vaultsale-list), and for the Lean proofs in
+the newest entries of its log; the program has not changed since.
 
 | Layer | Passed | What it covers |
 |---|---|---|
@@ -69,7 +69,7 @@ since.
 | Client and kit | 34 of 34, 222 of 222 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
 | Hermes plugin | 89 Node (1 skipped), 41 Python, end to end 2 of 2 | Invitations, proposals, approval watching, execution |
 | Pages | 126 unit, 78 browser | Setup, opening and approval screens, with a virtual passkey |
-| Lean proofs | 51 and 35 certified claims | See [What is proved](#what-is-proved) |
+| Lean proofs | 51 and 36 certified claims | See [What is proved](#what-is-proved) |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
 locked authorities, second-machine rebuilds, Android, and real swap routers).
@@ -82,7 +82,7 @@ repository should start there.
 
 Lean 4 checks 51 model claims about a hand-written model of the vault: where
 money can go, what needs the owner's passkey, that no approval works twice, and
-what the agent key can do alone. Another 35 extracted claims are about the Rust
+what the agent key can do alone. Another 36 extracted claims are about the Rust
 rules themselves, translated with Charon and Aeneas. Most of them carry the
 model's results over to those rules.
 

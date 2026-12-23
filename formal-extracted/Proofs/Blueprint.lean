@@ -33,7 +33,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 35 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 36 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -356,6 +356,14 @@ structure Claims : Prop where
 
   -- The 24-hour trading limits, over a vault's life and for one window; the opening transaction
 
+  caps_never_change :
+    ∀ {v v' : state.Vault},
+      Reachable v →
+        Step v v' →
+          ∀ i, i < v.sleeve_count.val →
+            (sleeveAt v' i).day_cap = (sleeveAt v i).day_cap ∧
+              (sleeveAt v' i).per_trade_cap = (sleeveAt v i).per_trade_cap
+
   buys_within_day_cap :
     ∀ {trades : List Trade} {v : state.Vault},
       Life trades v →
@@ -448,6 +456,7 @@ theorem certified : Claims where
   program_wallet_allocations := @Proofs.program_wallet_allocations
   op_spec_satisfiable := Proofs.Op.spec_satisfiable
   program_trace_inhabited := Proofs.program_trace_inhabited
+  caps_never_change := @Proofs.caps_never_change
   buys_within_day_cap := @Proofs.buys_within_day_cap
   sells_within_day_cap := @Proofs.sells_within_day_cap
   reserve_buys_within_ceiling := @Proofs.reserve_buys_within_ceiling
