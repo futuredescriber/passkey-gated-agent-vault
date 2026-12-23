@@ -385,8 +385,9 @@ account after sending it SOL, or create a token account at an address with
 no data. None of these needs the program's signature. Debiting an account
 of the vault does: the vault account is the program's, the deposit
 address and the sleeve are addresses only the program signs for, and the
-token accounts they hold have no delegate or close authority (the program
-sets none, and checks the sleeve's accounts for it). `DepositSpec` names
+sleeves' associated token accounts have no delegate or close authority (the
+program sets none, and checks them for it). For any other token account that
+someone hands to the vault, this is assumed. `DepositSpec` names
 this assumption, one account at a time; `deposit_ledger` shows each is a
 model `deposit` event. One debit from outside is not covered: a
 Token-2022 mint's permanent delegate (extension 12) can transfer or burn

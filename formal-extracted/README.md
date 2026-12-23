@@ -78,6 +78,7 @@ Every function of `vault_core::webauthn` and `vault_core::message` has a total-c
 - Sweeping a token account equal to the wallet's own address is excluded (the swept account is in `VS`, the wallet is outside `VS`).
 - A zero-unit sweep does not read the destination token account; `Exec` takes `dacc.owner = wallet`.
 - **`sweep_sol` for a trading sleeve is not fully covered.** The program pays out the vault account's extra SOL only when sleeve 0 is swept (`if index == 0` in `programs/vault/src/ix/exit.rs`). `Exec.sweepSol` and the model pay it out for any sleeve. So sweeping a trading sleeve's SOL while the vault account holds more than its rent minimum is not a `ProgramStep`, and no `program_*` claim covers a run that contains it.
+- **Token-2022's own wrapped SOL is not covered.** `Exec` takes only `WSOL_MINT`, the classic mint, as native. Transfers of Token-2022's native mint (`9pan9…`) move lamports as well, which `TokenTransferSpec` and `RouteSpec` rule out for any other mint. The program does not refuse that mint, so a withdrawal, swap or sweep of it is not a `ProgramStep`.
 - Pre-funded WSOL surplus on `wallet_open` is not linked into `Bal` (`linked` is assumed after opening; in the model such SOL is an earlier `deposit`).
 
 ## Trust boundary and assumptions

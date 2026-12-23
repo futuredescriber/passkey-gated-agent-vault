@@ -41,7 +41,9 @@ Rows cite these by number.
 7. **Time is barely covered.** Each step has its own time reading, the readings of different steps are not ordered, and no claim shows that an expired approval is refused. The model's and the Rust's rules do check expiry, but the claims say only that some time reading exists at which the check passes.
 8. **Who is paid is the declared owner.** The claims name the owner recorded for the receiving account. That the account really has that owner, and that a sweep's source account is the one named, is checked by the program and assumed here. The claims also do not say which account a swap's input goes to: the approval does not fix it.
 9. **Little promises success.** Most claims say what cannot happen. `close_always_available`, `exit_sweeps_unsigned` and the examples say what the model's rules accept, and even then the unmodeled checks in limit 1 must pass.
-10. **One sweep is not covered.** When a trading sleeve's SOL is swept, the program leaves any extra SOL in the vault account, but the model pays it out too. A run with such a sweep while the vault account holds extra SOL is outside every `run` claim. This is a gap in the proofs. Sweeping sleeve 0 matches.
+10. **Two cases where the proofs and the program differ.** A run that contains one is outside every `run` claim about the Rust. Both are gaps in the proofs.
+    - *Sweeping leftover SOL.* When a trading sleeve's SOL is swept, the program leaves any extra SOL in the vault account, but the model pays it out too. Sweeping sleeve 0 matches as long as the network's rent minimum for the vault account is the one used at opening: the model fixes it, and the program reads the current one.
+    - *Token-2022's own wrapped SOL* (mint `9pan9…`, not the usual wrapped SOL). Moving it moves SOL too, but the model and the extraction treat it as an ordinary token. The program does not refuse it.
 
 ## What is not claimed
 

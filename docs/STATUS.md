@@ -1,6 +1,6 @@
 # Status
 
-**Last updated: 2026-12-21. An unaudited prototype. Do not use it with real
+**Last updated: 2026-12-23. An unaudited prototype. Do not use it with real
 money.** Nothing is released and no pages are hosted. One throwaway devnet
 deployment exists for the first devnet run below; it is not a release.
 [Architecture](ARCHITECTURE.md) explains how it works, and
@@ -191,7 +191,7 @@ and spending money each require the project owner's approval.
 
 ## Every claim explained (`claude/project-thread-r7pe7z`)
 
-**Not merged.** At `ea3a3be`. [CLAIMS.md](../formal/CLAIMS.md) is new, 18 model
+**Not merged.** At `7ac7218`. [CLAIMS.md](../formal/CLAIMS.md) is new, 18 model
 theorems gained explanations, and the shorter proofs of the commits before it
 are included. No statement or definition changed, and no Rust.
 
@@ -199,10 +199,11 @@ are included. No statement or definition changed, and no Rust.
 |---|---|---|
 | Statements against `main` at `2455f1e` | every theorem statement and definition of `formal`, printed by Lean at both commits by a script not in this repository | **936 and 936, identical** |
 | Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 28 jobs, 55 claims, on `[propext, Classical.choice, Quot.sound]` |
-| Claim index | `node scripts/check-claims.mjs` | 55 and 32 claims listed, 169 code references found, counts agree |
+| Claim index | `node scripts/check-claims.mjs` | 55 and 32 claims listed, 199 code references found, counts agree |
 | CI | all 10 jobs | **All passed**; in the pinned container "Generated files match.", and all 930 extracted theorems rest on the same three axioms |
-| Descriptions against the Lean | a separate AI reader explained all 87 claims from the Lean with its comments removed | Descriptions that said too much were corrected, mainly on expiry, on who owns the receiving account, and on `agent_cannot_move`. This is not an audit |
+| Descriptions against the Lean and the Rust | three rounds of separate AI readers, the first with the Lean's comments removed | Descriptions that said too much were corrected, and two gaps between the proofs and the program were found and written down ([limit 10](../formal/CLAIMS.md#limits)). This is not an audit |
 
+The last round's corrections, to documents and one comment, came after `7ac7218`.
 The program's own tests, the pages, the plugin's end-to-end runs and the whole
 reviewer demo were not run again, beyond what CI runs.
 
