@@ -84,7 +84,7 @@ def Reads (W : Bal) (a : Acct) (t : account.TokenAccount) : Prop :=
 /-- One instruction after `wallet_open`: its core calls in the wrapper's
     order, with only the wrapper facts that `exec_sim` or `exec_ledger`
     actually consumes (every instruction's full account-check theorem is
-    proven separately in `Accounts.lean` and collected in `Blueprint.lean`),
+    proven separately in `Accounts.lean` and is not part of the certificate),
     from account `v` and model state `s` at time `now`, as model event `e`,
     leaving account `v'`, and taking the real balances from `W` to `W'`.
     All balance reads are stated on the real balances `W`/`W'`, not the
@@ -271,6 +271,8 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
         (setSleeve v index.val { sleeveAt v index.val with positions := ps' }) W W'
   /-- `sweep_sol` (12): `check_sweep_sol`, the account checks
       (`SweepSolAccounts`, including `sleeve_bump`, for sleeve `index`);
+      **the program does the last step below only for sleeve 0**, so a sweep
+      of another sleeve while the vault holds extra lamports is not covered;
       then the sleeve's
       lamports `held` to the wallet, and the vault's lamports above the
       rent sysvar's minimum (`vault_excess`; the deployment's `vaultRent`)
@@ -918,7 +920,7 @@ theorem program_action_counters_unique {env : Vault.Env} {C : Chain} {addr : Byt
   Vault.action_counters_unique (program_reach hk tr)
 
 /-- `executed_proposals_unique`: no proposal sequence number is executed
-    (`finish_swap`) twice in the run. -/
+    (`finish_swap` or `execute_move`) twice in the run. -/
 theorem program_executed_proposals_unique {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     {VS : Bytes32 → Prop} {W : Bal}
     {hist : List Vault.Event} {v : state.Vault} {s : Vault.State}
@@ -1238,7 +1240,8 @@ theorem program_treasury_spent_by_owner {env : Vault.Env} {C : Chain} {addr : By
     `wrap_sol` or `sweep_in` changes the lamports of the accounts of `VS`
     only by the one move from a sleeve `i` of the vault (`wrap_sol`) to its
     wrapped-SOL account, or from the deposit address (`sweep_in`) to the
-    treasury's (sleeve 0's), on an opened vault. -/
+    wrapped-SOL account of a sleeve `i`, on an opened vault. The statement
+    does not say that this `i` is 0, though the step's account checks use sleeve 0. -/
 theorem program_wrap_scope {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     {VS : Bytes32 → Prop} {W W1 : Bal}
     {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int} {e : Vault.Event}

@@ -402,7 +402,7 @@ and returns `state`, `creator`, `exits`, `reasons`, and `opening`:
 | State | Meaning |
 |---|---|
 | `waiting` | Vault does not exist on-chain yet, or `openSignature` is missing / not finalized yet |
-| `confirmed` | Finalized vault account (2,272 bytes) matches the setup, `opened == 1`, `creator_confirmed == 1`, sole destination is `creator_wallet`, and the finalized tag-29 receipt matches the setup, accounts, funding signer, and sibling allowlist (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`). A closed vault is also `confirmed`, with its exit in `exits` |
+| `confirmed` | Finalized vault account (6,300 bytes) matches the setup, `opened == 1`, `creator_confirmed == 1`, sole destination is `creator_wallet`, and the finalized tag-29 receipt matches the setup, accounts, funding signer, and sibling allowlist (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`). A closed vault is also `confirmed`, with its exit in `exits` |
 | `stop` | Something is wrong (wrong network, program, size, setup bytes, receipt mismatch, disallowed sibling, or unexpected exit). Stop immediately |
 
 The setup page ships exact copies of `receipts.js`, `check.js`, `reads.js`,

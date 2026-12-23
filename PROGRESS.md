@@ -1,6 +1,7 @@
 # Progress: treasury and trading sleeves
 
-Branch `feat/treasury-sleeves`. Not published or merged. Design:
+A record of how this was built, stage by stage; it is now on `main`, and
+[Status](docs/STATUS.md) is current. Design:
 [docs/SLEEVES.md](docs/SLEEVES.md).
 
 | Stage | State |

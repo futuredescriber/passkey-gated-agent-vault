@@ -14,10 +14,11 @@ proposition `Claim.foo`.
 * `exit` (passkey) and `close` (funding wallet or recovery key) set the exit
   target. From then on only the events in `Event.afterExit` can step, and
   every payout pays the exit target, which is the funding wallet.
-* The way out: in every reachable opened state with no swap snapshot open,
-  `close` from the funding wallet or the recovery key is accepted with an
+* The way out: in every reachable opened state with no exit set and no swap
+  snapshot open, `close` from the funding wallet or the recovery key is accepted with an
   empty signature relation (given only the runtime check); once an exit is
-  set, sweeps to it are accepted with an empty signature relation.
+  set, a sweep to it that names a sleeve's own account and passes the balance
+  check is accepted the same way.
 -/
 
 namespace Vault
@@ -64,8 +65,11 @@ def lock_permanent : Prop :=
 
 /-- **The lock does not block the way out.** For every event in
     `Event.afterLock`, the guard and the balance check give the same answer
-    whether the vault is locked or not: locking takes nothing away from
-    withdraw, exit, close, the sweeps, wrap, sweep-in or deposits.
+    whether the locked flag is set or not. The events are withdraw, exit,
+    close, the sweeps, wrap, sweep-in and deposits.
+
+    The `lock` step also uses up a counter, so a withdrawal or exit signed
+    before it, and not yet submitted, has to be signed again.
 
     Not claimed: anything about `runtimeOK`, which the model lets depend on
     the whole state. -/

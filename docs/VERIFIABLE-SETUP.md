@@ -31,7 +31,7 @@ The intended request is "Install the agent vault plugin and set up a vault for m
 
 ## Wallet-funded opening
 
-Tag 29 (`wallet_open`) opens, funds, and activates the vault in one transaction. It takes 10 fixed accounts (wallet signer, vault, sleeve, wrapped-SOL ATA, native mint, agent, System, Token, ATA program, instructions sysvar) plus up to 8 read-only starter mints. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14, counter 0). The passkey proof does not cover the funding amount. The funding wallet's own transaction signature covers it, and `check-opening` verifies the exact amount and message fee before the wallet signs.
+Tag 29 (`wallet_open`) opens, funds, and activates the vault in one transaction. It takes 10 fixed accounts (wallet signer, vault, sleeve, wrapped-SOL ATA, native mint, agent, System, Token, ATA program, instructions sysvar) plus up to 8 read-only starter mints per sleeve. The funding wallet signs, and the passkey proof binds the setup hash and that wallet (kind 14, counter 0). The passkey proof does not cover the funding amount. The funding wallet's own transaction signature covers it, and `check-opening` verifies the exact amount and message fee before the wallet signs.
 
 To remain compatible with real Solana wallets while still preventing piggybacked instructions, the program checks every top-level instruction via the instructions sysvar and permits only:
 - `wallet_open` itself (top-level only; CPI calls are rejected),
@@ -42,9 +42,9 @@ The setup page supports `#do=open` (phone setup with Phantom deeplinks or a desk
 
 | Starter tokens | Short origin (v0 + ALT) | 43-byte IC canister origin (v0 + ALT) | IC origin, Chrome extra field, and two budget instructions |
 | ---: | ---: | ---: | ---: |
-| 1 | 908 | 930 | 1,091 |
-| 5 | 916 | 938 | 1,099 |
-| 8 | 922 | 944 | 1,105 |
+| 1 | 896 | 918 | 1,079 |
+| 5 | 904 | 926 | 1,087 |
+| 8 | 910 | 932 | 1,093 |
 
 These are signed v0 sizes in bytes with the 9 non-signer fixed accounts and starter mints in one lookup table (`node programs/vault/test/measure-wallet.mjs`). The Solana packet limit is 1,232 bytes. A legacy transaction with the short origin fits 1 starter mint (1,182 bytes) or 2 starter mints (1,215 bytes), while 3 starter mints (1,248 bytes), a 43-byte IC origin, or Chrome's extra field push legacy transactions over the limit.
 
@@ -93,7 +93,7 @@ The report names the RPC, the slot it read at, and the wall time. Each run reads
 
 - resolves the lookup table from the chain
 - decodes every instruction and account
-- requires the expected secp256r1 verification and tag-29 instructions (plus allowlisted ComputeBudget, Lighthouse, or Memo v2 siblings), the expected vault, sleeve, and accounts, the funding wallet as signer and fee payer, and the invitation's settings and amount
+- requires the expected secp256r1 verification and tag-29 instructions (plus ComputeBudget only: the kit is stricter here than the program), the expected vault, sleeve, and accounts, the funding wallet as signer and fee payer, and the invitation's settings and amount
 - shows the settings that matter (agent key, caps, list mode, starter tokens, payout wallet) and flags values above the release defaults
 - checks the vault address is unused, validates the starter mint accounts, and reads the payer and wrapped-SOL account in the same finalized snapshot. It reports that slot, estimated rent and wrapped remainder, quotes the exact message fee, applies the owner's fee ceiling (default 500,000 lamports), and checks that the wallet covers funding plus fees.
 
@@ -122,6 +122,8 @@ The demo exports a small unsigned report: the git pin, release fingerprint, comm
 ## Verification roadmap
 
 ![Passkey-Gated Agent Vault — 8. Don't Trust, Verify](diagrams/diagram-8-verification-chain.jpg)
+
+The picture is older than the text: there are now 20 instructions, and [every claim](../formal/CLAIMS.md) says what is proved. The program checks the address of the page that asked for the passkey, not what the page showed.
 
 **This section is a plan. Only the rows marked built exist.** The aim is a release that anyone can check without trusting the project, the agent, or the chat, at the lowest possible cost to the person checking.
 
@@ -182,7 +184,7 @@ The whole command took **2.8 minutes** warm. From empty caches, with Docker, Nod
 
 ### Done
 
-- **Done.** One-transaction `wallet_open` (tag 29) fits comfortably in 1,105 bytes for 8 starter mints with a per-setup lookup table, 43-byte IC origin, Chrome extra field, and two ComputeBudget instructions; legacy receipt opening and helpers removed.
+- **Done.** One-transaction `wallet_open` (tag 29) fits comfortably in 1,093 bytes for 8 starter mints with a per-setup lookup table, 43-byte IC origin, Chrome extra field, and two ComputeBudget instructions; legacy receipt opening and helpers removed.
 - **Done.** The Lean 4 certificate covers opening, payouts, approvals, replay, the agent key's limits, moves, sale lists, and leaving the vault. See [every claim](../formal/CLAIMS.md).
 - **Done locally.** LiteSVM and the 10,000-step fuzzer covered origin, credential, network, signer, sibling allowlist (ComputeBudget, Lighthouse, Memo v2), replay, minimum funding, rollback, enrollment, and full trade-and-close runs. A local validator ran an eight-starter opening with a freshly created table, plus full Chromium E2E flows. Real wallet signing screens are not yet recorded.
 - **Done locally.** The IC page canister checks of `verify-release` (module hash, controllers, asset permissions, certified page hashes) ran against the pinned asset canister on a local PocketIC replica and refused a changed module, page file, extra file, controller list, held permission, root key and certificate.
@@ -205,7 +207,7 @@ Deliver the adapter source, a short integration guide, and a reproducible run re
 
 ## Design decisions and open questions
 
-- **Passkey origin (decided default):** Use the Internet Computer canister origin (`*.icp0.io`) by default to eliminate DNS and domain-control risk (a 43-byte origin fits comfortably within the 1,232-byte packet budget at 1,105 bytes for 8 starters). This can still be changed before any live passkey enrollment.
+- **Passkey origin (decided default):** Use the Internet Computer canister origin (`*.icp0.io`) by default to eliminate DNS and domain-control risk (a 43-byte origin fits comfortably within the 1,232-byte packet budget at 1,093 bytes for 8 starters). This can still be changed before any live passkey enrollment.
 - **Reproducible builds (decided):** `solana-verify` is the main build. It stays on the 4.3.0 image with `--arch v3`, which gives the same bytes as Agave 4.4.2, until a 4.4.x `solana-verify` image exists; the image version in `programs/vault/Cargo.toml`, the digest in `scripts/solana-verify-build.sh`, and STATUS then change together. `Dockerfile.reproducible` stays as an independent second build. Registering the verified build on-chain and OtterSec's remote verification wait until the repository is public.
 - **Wallet connection (partially built, more on roadmap):** Desktop Wallet Standard extensions (Phantom, Solflare, Backpack) are built in `agent-vault sign-opening` and `#do=open`, and iOS Phantom encrypted deeplinks are built in `#do=open` (using a v1 transaction with no lookup table). `#do=wallet-open` stays wallet-free for owners who prefer pasting their address, signing `proof.json` offline, and verifying with `agent-vault check-opening --proof`. Android Mobile Wallet Adapter (MWA), other mobile wallets, and standalone source-wallet closing stay on the roadmap (noting iOS passkeys require Safari, not wallet in-app browsers).
 - Which wallet apps and versions should the signing-screen tests cover? Does any target wallet inject a program beyond `ComputeBudget`, `Lighthouse`, and `SPL Memo v2`?

@@ -53,8 +53,9 @@ def moves_once : Prop :=
     * the source sleeve's balance falls by exactly the approved amount and
       the destination sleeve's rises by exactly that amount, so their sum
       is unchanged; no other token balance changes;
-    * no lamport balance changes except the two sleeves' wrapped-SOL
-      accounts (for a wrapped-SOL move), whose sum is unchanged;
+    * no lamport balance changes except those of the two sleeves'
+      wrapped-SOL accounts, whose sum is unchanged (how much each changes is
+      not stated);
     * the step has no beneficiary, and apart from the balances it changes
       nothing but the proposal slot. -/
 def move_effect : Prop :=
@@ -120,8 +121,9 @@ def tokens_leave_only_approved : Prop :=
 
     * the treasury (sleeve 0) has no listed token, and no token is ever
       added to its list;
-    * no recorded or approved swap proposal names the treasury, whether it
-      is still in the slot or anywhere in the history;
+    * no single swap proposal that was recorded or approved names the
+      treasury, whether it is still in the slot or anywhere in the history
+      (`sales_only_sell` says the same of sale lists);
     * no swap ever began or finished in the treasury.
 
     So the treasury only holds money, moves it to another sleeve with the

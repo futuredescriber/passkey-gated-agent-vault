@@ -34,8 +34,8 @@ been exercised in throwaway Solana devnet test runs (recorded in
 
 ## Layout
 
-- `src/` the program (Pinocchio, 1,461 non-blank/non-comment lines of Rust at
-  `870550c`, no other runtime dependencies than its address and SHA-256 crates
+- `src/` the program (Pinocchio, 1,663 non-blank/non-comment lines of Rust at
+  `9394a08`, no other runtime dependencies than its address and SHA-256 crates
   and `core/`). `lib.rs` dispatches 20 instructions; `src/ix/` holds one file
   per group of instructions; `state.rs` loads the only account type (its layout
   is in `core/src/state.rs`); `limits.rs` holds every hard limit.
@@ -51,8 +51,8 @@ been exercised in throwaway Solana devnet test runs (recorded in
   and mints, and the byte checks of every passkey approval in
   `webauthn.rs` and the signed message's header in `message.rs`), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
-  (`../../formal-extracted/`). 1,859 non-blank/non-comment lines without its
-  tests at `870550c` (3,320 total with `src/`, counted as in
+  (`../../formal-extracted/`). 2,170 non-blank/non-comment lines without its
+  tests at `9394a08` (3,833 total with `src/`, counted as in
   [STATUS](../../docs/STATUS.md#what-is-built)). The program calls
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn
@@ -89,7 +89,7 @@ fee-recipient addresses.
    ```
 
    `test/build.sh` runs `cargo-build-sbf -- --locked` and writes
-   `target/deploy/vault.so` (92,088 bytes with the passkey checks in
+   `target/deploy/vault.so` (106,848 bytes with the passkey checks in
    `core/`; 89,840 bytes at `bf29c20`).
 
 3. Host unit tests:
@@ -412,7 +412,7 @@ account at the vault address makes opening fail.
 the program reconstructs the full canonical setup from the starter mint
 accounts after validating each mint).
 
-**Accounts (10 fixed + 0..8 starter mints):**
+**Accounts (10 fixed + 0..8 starter mints per sleeve):**
 0. `wallet` (signer, writable) — funding wallet and future sole payout wallet
 1. `vault` (writable) — `["vault", setup_hash]`
 2. `sleeve` — sleeve 0 PDA
@@ -423,7 +423,7 @@ accounts after validating each mint).
 7. `token` — classic SPL Token program
 8. `ata` — Associated Token Account program
 9. `instructions` — instructions sysvar
-10..10+k. `starters` (read-only, 0..8) — starter token mints in setup order
+10..10+k. `starters` (read-only, 0..8 per sleeve, sleeve by sleeve) — starter token mints in setup order
 
 **Sibling instruction allowlist (`wallet_transaction`):** `wallet_open` must
 execute at top level (stack height 1), immediately after a zero-meta

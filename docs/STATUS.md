@@ -20,9 +20,9 @@ keys.
 |---|---|
 | Vault program (`programs/vault`) | Built locally (zero-config binary, 20 instructions: `execute_move` (tag 30) added with the treasury and trading sleeves, and `record_sales`, `approve_sales` and `load_sale` (tags 31 to 33) with sale lists, [SLEEVES.md](SLEEVES.md); 3,833 Rust LOC at `9394a08`: 1,663 in `src/` and 2,170 in `core/` for account layout, account checks, plain-data rules, and passkey byte checks, counted as the non-blank lines not starting with `//` in `.rs` files of `src/` and `core/src/`, without `#[cfg(test)] mod tests` blocks; `vault.so` = 106,848 bytes; 6,300-byte account with room for four sleeves and one sale list, of which sleeve 0, the treasury, never trades; `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
-| Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `sign-opening` (desktop Wallet Standard handoff), `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `demo`, plus browser-safe v1 opening rules (`v1.js`, `opening-rules.js`). One dependency, `@noble/curves`, for IC certificate signatures |
-| Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). On `feat/treasury-sleeves`: a move between sleeves on `approve`, the owner's own sleeve names as unchecked labels, `addtoken` by sleeve, and an open link with optional trading sleeves (unit tests 123/123, `page.mjs check` and the canister suite 9/9 passed; the Playwright and phone suites were last run at `38859b6`, before the treasury stopped trading, and their edited tests have not run). Deployed and locked on a local PocketIC replica in tests; not hosted |
-| Hermes plugin (`integrations/hermes/agent-vault`) | Built and tested locally: 10 tools (`agent_vault_propose_move`, `agent_vault_info`, `agent_vault_invite`, `agent_vault_find_vault`, `agent_vault_prepare_invitation`, `agent_vault_status`, `agent_vault_close_table`, `agent_vault_propose_trade`, `agent_vault_trade_status`, `agent_vault_execute_trade`), generated agent key, background approval watcher (`watch.mjs`), and exact verifier copy of kit/client. Not in the Hermes catalog, no release pinned, and no trade router |
+| Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `sign-opening` (desktop Wallet Standard handoff), `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `recover`, `demo`, plus browser-safe v1 opening rules (`v1.js`, `opening-rules.js`). One dependency, `@noble/curves`, for IC certificate signatures |
+| Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `lockdown`, `overview`). Also: sale lists, a move between sleeves on `approve`, the owner's own sleeve names as unchecked labels, `addtoken` by sleeve, and an open link with optional trading sleeves (unit tests 126/126, `page.mjs check` and the canister suite 9/9; browser suite 78/78 at `23546dd`). Deployed and locked on a local PocketIC replica in tests; not hosted |
+| Hermes plugin (`integrations/hermes/agent-vault`) | Built and tested locally: 10 tools (`agent_vault_propose_move`, `agent_vault_info`, `agent_vault_invite`, `agent_vault_find_vault`, `agent_vault_prepare_invitation`, `agent_vault_status`, `agent_vault_close_table`, `agent_vault_propose_trade`, `agent_vault_trade_status`, `agent_vault_execute_trade`), generated agent key, background approval watcher (`watch.mjs`), and exact verifier copy of kit/client. Not in the Hermes catalog, no release pinned, and no trade router of its own |
 | Lean 4 formal model & extraction (`formal/`, `formal-extracted/`) | Built and checked locally and in CI on Lean 4.36.0: `formal/Blueprint.lean` certifies 55 theorems, covering several sleeves, moves, a treasury that never trades and sale lists; [CLAIMS.md](../formal/CLAIMS.md) says what each one means. The Charon/Aeneas extraction of `programs/vault/core` (all 20 instructions' plain-data rules, account checks, and passkey approval byte checks), for up to four sleeves, `execute_move` and sale lists: 32 claims in `Proofs.Blueprint.certified` and 930 theorems on the three standard axioms |
 | Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (8 checks + `--ic-local`). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see below) |
 | CI workflow (`.github/workflows/checks.yml`) | 10 jobs: `formal-lean`, `claims-index` (`scripts/check-claims.mjs`), `formal-extracted` (extraction diff and proofs in the pinned container), `leak-gate`, `vault-client`, `kit`, `hermes-plugin`, `approval-page` (`page.mjs check` + unit), `expected-build`, and `vault-unit` (`cargo test --release --locked`). Heavy suites (LiteSVM, fuzzer, local validator, Playwright E2E) run locally |
@@ -53,8 +53,8 @@ verification remain unproved.
   `sweep-stray` and `sweep-in` have not been tested on devnet (`prepare-table`,
   `close`, `close-table`, and browser devnet RPC calls ran in `devnet-test-1`,
   `rehearsal-1`, `phone-run-1`, and `phone-run-2`).
-- **Mainnet-fork Jupiter routes (`programs/vault/test/fork`):** not run on
-  `main`.
+- **Mainnet-fork Jupiter routes (`programs/vault/test/fork`):** 4 of 4 passed at
+  `0827d9f`; not run since.
 - **Node 20 and Linux local full suites:** `engines` declares Node >=20.11
   (>=20.19 for the kit), but local runs used Node 26 on macOS (CI runs unit suites on Ubuntu + Node
   22).
@@ -89,7 +89,8 @@ and what must be trusted. Highlights:
   record versions 1–2, and receipt-path tags (21, 24) are refused with clear
   errors. A program replaced in place by a version with another account size
   refuses its own older vaults, closing included: close them first.
-- **Missing standalone tools:** closing directly with the source wallet,
+- **Missing standalone tools:** closing with the source wallet from a wallet app
+  (`agent-vault recover` needs its key file),
   Android MWA / other mobile wallet handoffs beyond Phantom, sweeping `intake`
   SOL / stray tokens from the pages without the kit, and a trade router are not
   built yet (desktop Wallet Standard handoff in `sign-opening` / `#do=open`,
@@ -133,8 +134,7 @@ At least:
   Android Chrome, and target Solana wallets (Phantom, Solflare, Backpack).
 - `sweep-stray`, `sweep-in`, `close`, and `close-table` verified on devnet
   against real token mints and public RPCs.
-- A standalone source-wallet `close_to_source` interface (via the wallet
-  handoff or kit) so an owner who loses both the passkey and refund key can
+- A source-wallet `close_to_source` through a wallet app so an owner who loses both the passkey and refund key can
   still close a vault directly with the source wallet.
 - Parent-directory `fsync` when the kit first creates `refund-keys/`.
 - Small owner-only trial while upgradeable, followed by locking the Solana
@@ -189,9 +189,26 @@ and spending money each require the project owner's approval.
 
 # Recorded test runs (chronological log)
 
+## Every claim explained (`claude/project-thread-r7pe7z`)
+
+**Not merged.** At `ea3a3be`. [CLAIMS.md](../formal/CLAIMS.md) is new, 18 model
+theorems gained explanations, and the shorter proofs of the commits before it
+are included. No statement or definition changed, and no Rust.
+
+| Check | Command | Result |
+|---|---|---|
+| Statements against `main` at `2455f1e` | every theorem statement and definition of `formal`, printed by Lean at both commits by a script not in this repository | **936 and 936, identical** |
+| Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 28 jobs, 55 claims, on `[propext, Classical.choice, Quot.sound]` |
+| Claim index | `node scripts/check-claims.mjs` | 55 and 32 claims listed, 169 code references found, counts agree |
+| CI | all 10 jobs | **All passed**; in the pinned container "Generated files match.", and all 930 extracted theorems rest on the same three axioms |
+| Descriptions against the Lean | a separate AI reader explained all 87 claims from the Lean with its comments removed | Descriptions that said too much were corrected, mainly on expiry, on who owns the receiving account, and on `agent_cannot_move`. This is not an audit |
+
+The program's own tests, the pages, the plugin's end-to-end runs and the whole
+reviewer demo were not run again, beyond what CI runs.
+
 ## Sale lists (`vault/sale-list`)
 
-**Unaudited prototype, not merged.** Program and page at `8e18c59`, hand model
+**Unaudited prototype, merged at `2455f1e`.** Program and page at `8e18c59`, hand model
 at `5309619`, extraction and its proofs at `9394a08`. One passkey approval can
 cover up to eight sales, each from a trading sleeve into its own reserve
 ([SLEEVES.md](SLEEVES.md#sale-lists)). Three instructions (tags 31 to 33) and

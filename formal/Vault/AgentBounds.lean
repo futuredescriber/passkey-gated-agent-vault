@@ -97,7 +97,8 @@ def passkey_events_need_signature : Prop :=
   ∀ {env : Env} {s : State} {e : Event} {z : State},
     Step env.unsignedWorld s e z → e.passkeySigned = false
 
-/-- **The agent cannot change where money goes.** An accepted step whose
+/-- **A step without the passkey cannot change the settings or the wallet
+    that payouts go to.** An accepted step whose
     event is not passkey-signed leaves the committed configuration (which
     holds the credential, agent and recovery keys), the funding wallet, the
     enrolled destinations, the listed mints, the action counter and the
@@ -106,7 +107,8 @@ def passkey_events_need_signature : Prop :=
     from the funding wallet or the recovery key, only when no exit is set,
     and which sets the target to the funding wallet.
 
-    Not claimed: anything about balances (see the debit claims). -/
+    Not claimed: anything about balances (see the debit claims), or which
+    account receives a swap's input: the `beginSwap` event names it. -/
 def unsigned_step_keeps_routing : Prop :=
   ∀ {env : Env} {s : State} {e : Event} {z : State}, Step env s e z →
     e.passkeySigned = false →
@@ -119,7 +121,7 @@ def unsigned_step_keeps_routing : Prop :=
 
 /-- **The agent key is not the funding wallet or the recovery key.** In every
     reachable opened state the funding wallet differs from the agent key, the
-    recovery key, the vault, the sleeve and the intake, and the agent key
+    recovery key, the vault, the treasury's authority and the intake, and the agent key
     differs from the recovery key; so a `close` is never signed by the agent
     key. Opening checks these exclusions once and nothing changes them. -/
 def agent_key_distinct : Prop :=
@@ -493,8 +495,8 @@ namespace Claim
        beneficiaries are the funding wallet.
 
     In cases 2 and 4 the funding wallet is the signer of an earlier
-    passkey-signed opening (`ConfirmedBy`). For the treasury of a vault with
-    one sleeve, case 3 cannot occur and this is the one-sleeve claim.
+    passkey-signed opening (`ConfirmedBy`). In a vault with one sleeve,
+    the treasury alone, cases 1 and 3 cannot occur.
 
     A `finishSwap` never lowers a sleeve's balance. This rests on an
     assumption about the token program, not on a proof: the model's finish
@@ -1084,8 +1086,9 @@ end SelfFunded
 namespace Claim
 
 /-- **A limit of the model: the route source is not kept away from the
-    vault's own accounts.** `finishSwap` only requires the route source to
-    differ from the output account, and `deposit` can credit wrapped-SOL
+    vault's own accounts.** `finishSwap` requires the route source to
+    differ from every sleeve's account for the output mint, but not from the
+    vault account, the intake or a sleeve's authority address, and `deposit` can credit wrapped-SOL
     units at any address. In this trace of the model sleeve 1's authority
     (address 101) holds 1,000 lamports and is credited 1,000 wrapped units by a
     `deposit`; the agent begins an approved sale of 50 token units, which

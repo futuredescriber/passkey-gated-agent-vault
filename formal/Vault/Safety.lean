@@ -98,7 +98,8 @@ private theorem sweep_beneficiary (h : tokenTarget d w) (paid : a ∈ sweepBenef
     which `beneficiaries` does not count. See `begin_authorized` and
     `treasury_debit_classified` for that. A beneficiary is the owner the event
     declares for the receiving account; that the account has that owner is
-    checked by the program, not here. -/
+    checked by the program, not here. The float the opening wallet pays the
+    agent key at opening is not counted as a payout either. -/
 theorem payout_to_confirmed_wallet (r : Reach env hist s) (step : Step env s e z)
     (paid : w ∈ beneficiaries env.deployment e) : w = s.creator ∧ ConfirmedBy env s.cfg w hist := by
   apply payout_wallet r step
@@ -126,9 +127,10 @@ theorem unopened_no_outflow (r : Reach env hist s) (ho : s.opened = false)
     all_goals simp [Allowed, Active, ho, hc, nowhere, noProposal, noSales, noExit] at g
 
 /-- **How an opening splits the money.** An accepted `walletOpen` uses the
-    committed setup and a signer that has no other role in the vault. It makes
-    exactly four transfers, all from the signer: vault rent, the rent still
-    missing on the wrapped-SOL account, the agent's float (0.001 to 0.01 SOL),
+    committed setup and a signer that is not zero, the intake, the vault
+    account, the treasury's authority, the recovery key or the agent key. It makes
+    exactly four transfers, all from the signer: vault rent, at most the rent
+    still missing on the wrapped-SOL account, the agent's float (0.001 to 0.01 SOL),
     and the rest, which is positive, as wrapped SOL. The four add up to `held`.
 
     This follows from the guard of the one step. -/
@@ -153,7 +155,7 @@ theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
 /-- **Adding a token spends nothing.** An accepted `enroll` needs a passkey
     signature for that mint and sleeve, on an active vault whose sleeve is
     expandable. It appends the mint to that sleeve's list and changes no
-    balance, proposal, destination or setting.
+    balance, proposal slot, destination or setting.
 
     This follows from the guard and effect of the one step. -/
 theorem enrollment_no_spend (step : Step env s (.enroll i m t) z) :

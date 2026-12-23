@@ -1133,7 +1133,8 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
 
 /-- The calls `sweep_sol` makes for a sleeve (`ix/exit.rs`): the sleeve's
     lamports to the wallet if there are any, then the vault's lamports above
-    its rent-exempt minimum, which the wrapper moves itself. -/
+    its rent-exempt minimum, which the wrapper moves itself. The program
+    makes the second one only for sleeve 0. -/
 def sweepSolOps (held excess : Nat) (sleeve vault wallet : Bytes32) : List Op :=
   (if held = 0 then [] else [.system sleeve wallet held]) ++
     (if excess = 0 then [] else [.direct vault wallet excess])

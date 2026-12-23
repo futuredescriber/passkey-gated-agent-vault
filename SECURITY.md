@@ -25,6 +25,8 @@ In scope, at the latest commit of the default branch (or of the branch a
 report names):
 
 - `programs/vault`: the Solana program
+- `formal` and `formal-extracted`: the proofs, including a description in
+  [CLAIMS.md](formal/CLAIMS.md) that says more than its theorem
 - `packages/vault-client` and `packages/kit`
 - `apps/approval-page`: the approval and setup pages
 - `integrations/hermes`: the Hermes agent plugin

@@ -31,10 +31,12 @@ wrapped SOL. Approved trades send their inputs to the executor. There is no
 backup wallet, no helper, and no per-vault protocol fee. The trading strategy
 stays outside this project, which is designed to plug into any trader. The
 first adapter is a Hermes plugin (`integrations/hermes/agent-vault`); it has
-no strategy and no router.
+no strategy and no router of its own.
 
-**Not everything the program supports has a tool yet.** No tool outside the
-tests can close a vault with the source wallet, and mobile wallet handoff
+**Not everything the program supports has a tool yet.** Only the kit's
+`agent-vault recover`, given the source wallet's key file, can close a vault
+with the source wallet (tested on a simulated network only); no wallet app can
+yet. Mobile wallet handoff
 (Android MWA and iOS Safari Universal Links) is not built yet. The kit's
 `sign-opening` command connects desktop Wallet Standard browser extensions
 (Phantom, Solflare, Backpack) on localhost after `check-opening` verifies the
@@ -79,6 +81,8 @@ earlier receipt/helper/Fueler prototype is preserved on the
 
 ![Passkey-Gated Agent Vault — 3. How Your Money Lives on Solana](diagrams/diagram-3-onchain-accounts.jpg)
 
+The picture shows a vault with one sleeve. There can be up to four.
+
 ### Opening directly with the funding wallet
 
 ![Passkey-Gated Agent Vault — 4. Direct Wallet Opening](diagrams/diagram-4-wallet-open.jpg)
@@ -114,7 +118,7 @@ sequenceDiagram
 2. **One atomic transaction opens, funds, and activates the vault.** Tag 29
    (`wallet_open`) takes 10 fixed accounts (wallet signer, vault, sleeve,
    wrapped-SOL ATA, native mint, agent, System, Token, ATA program, instructions
-   sysvar) plus up to 8 read-only starter mints resolved through a per-setup
+   sysvar) plus up to 8 read-only starter mints per sleeve resolved through a per-setup
    address lookup table (ALT). The funding wallet signs the transaction, and
    the setup's passkey signs a kind-14 assertion at action counter 0 over the
    32-byte setup hash and the funding wallet's 32-byte address. The passkey
@@ -255,8 +259,9 @@ holding it can close all of them. It is also a small Solana wallet that pays
 closing fees and new payout ATA rent; fund it only when needed with a small
 amount of SOL.
 
-**The source wallet can close an open vault too, but no standalone CLI for that
-is built yet.** Only code using `packages/vault-client` can build it directly.
+**The source wallet can close an open vault too.** `agent-vault recover` does it
+with the wallet's key file, or with the refund key, when the saved setup is
+gone. There is no way yet to do it from a wallet app.
 
 ### Where money can get stuck or be lost
 
@@ -348,12 +353,12 @@ the old program is deployed at that address again.
   still uses only the refund key (`agent-vault close`) or the passkey (`exit`).
   Future wallet integration will add Android Mobile Wallet Adapter (MWA),
   additional mobile wallets beyond Phantom (noting that iOS passkeys require
-  real Safari rather than a wallet's in-app webview), and a standalone way for
-  the source wallet itself to sign `close_to_source` and sweep funds back if
+  real Safari rather than a wallet's in-app webview), and a way for
+  the source wallet to sign, from a wallet app, `close_to_source` and sweep funds back if
   both the passkey and refund key are lost.
 - **Sweeping `intake` SOL and stray tokens from the pages.** Vault accounts are
   never closed and their rent (0.032654 SOL at mainnet's 2026-12-01 rate;
-  0.014732 SOL on devnet) is never returned, even by `agent-vault close`.
+  about half that on devnet) is never returned, even by `agent-vault close`.
   However, after an exit and `Send everything` on the approval page, any plain
   SOL still sitting at the deposit (`intake`) address or stray tokens on
   `intake`/`vault` remain unswept; today only the kit's `agent-vault close` and

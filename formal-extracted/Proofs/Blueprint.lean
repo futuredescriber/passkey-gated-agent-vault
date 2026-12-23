@@ -14,7 +14,8 @@ model.
 - **Generated Rust rules:** `VaultCore/` is generated from `programs/vault/core`
   by Charon + Aeneas (`extract.sh --check` diffs it with zero unmodelled axioms).
 - **Assumptions for `program_*`:** `Keys`, `Exec`, `ProgramStep`, `ProgramTrace`
-  (`Proofs/Simulation.lean`); `Derived` and `*Accounts` (`Proofs/Accounts.lean`);
+  (`Proofs/Simulation.lean`); `Derived` and those `*Accounts` that `Exec` names
+  (`Proofs/Accounts.lean`; the README says which);
   `VaultLinked`, `Outside`, `DepositSpec`, `RouteSpec`, and `Op` specs
   (`Proofs/Ledger.lean`).
 - **Passkey approvals:** `passkey_assertion_accepted`, `client_data_binds_challenge`
