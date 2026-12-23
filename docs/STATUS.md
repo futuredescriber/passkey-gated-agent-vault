@@ -202,8 +202,8 @@ and spending money each require the project owner's approval.
 - `sale_list_reachable` is now a run in which the sleeve buys the tokens it then
   sells. The old one sold tokens from an outside deposit, which the program
   refuses.
-- Three more AI readers compared every claim with the Lean, two of them with its
-  comments removed. No theorem was found false. Descriptions that said too much
+- Six more AI readers, in three rounds, compared the claims and the two proof
+  guides with the Lean, four of them with its comments removed. No theorem was found false. Descriptions that said too much
   were corrected, and limit 10 (a mint's permanent delegate) was added.
 
 | Check | Command | Result |
