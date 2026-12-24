@@ -75,6 +75,15 @@ test('every token account of both addresses, in both token programs, moves to th
   assert.deepEqual([again.swept, again.left, chain.count('sendTransaction')], [[], [], 5]);
 });
 
+test('sweep-stray works after a sale list, whose entries stay in the account when it ends', async () => {
+  const { chain, at } = strays();
+  const { data } = chain.accounts.get(vault);
+  data.fill(7, V.OFFSETS.vault.sales + V.OFFSETS.sales.entries, V.OFFSETS.vault.sales + V.OFFSETS.sales.entries + V.SIZES.sale);
+  const r = await sweep(chain);
+  assert.deepEqual([r.left, r.notes], [[], []]);
+  assert.deepEqual(new Set(r.swept), new Set(Object.values(at)));
+});
+
 test('before the source wallet is confirmed, the tokens stay and nothing is sent', async () => {
   const { chain } = strays({ confirmed: false });
   await assert.rejects(sweep(chain), /does not match/);

@@ -163,6 +163,16 @@ test('recover with the refund key and a separate fee payer moves everything to t
   allAtSource(chain);
 });
 
+test('recover works after a sale list, whose entries stay in the account when it ends', async () => {
+  const chain = full();
+  const { data } = chain.accounts.get(setup.vault);
+  data.fill(7, V.OFFSETS.vault.sales + V.OFFSETS.sales.entries, V.OFFSETS.vault.sales + V.OFFSETS.sales.entries + V.SIZES.sale);
+  const s = await find(chain, { settings });
+  const r = await recoverVault({ rpc: chain.rpc, setup: s, key: refund, feePayer }, { pollMs: 1 });
+  assert.equal(r.closed, true);
+  assert.deepEqual(r.left, []);
+});
+
 test('recover with the source wallet\'s own key, from a settings code alone', async () => {
   const owner = keyOf();
   const chain = new RecoverChain(setup, { creator: owner.address });
