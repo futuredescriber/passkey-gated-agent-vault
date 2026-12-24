@@ -257,6 +257,7 @@ function starterMints(value, mode) {
     return mint;
   });
   if (new Set(mints).size !== mints.length) fail('A starter mint is listed twice');
+  if (mode === 'any' && mints.length) fail('Without a token list there are no starter mints');
   if (mode === 'fixed' && mints.length === 0) fail('A fixed token list needs at least one starting token');
   return mints;
 }
@@ -282,7 +283,7 @@ async function invite({ args, config, releaseDir, env, allowMainnet }) {
   const { manifest, fingerprint } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const lamports = lamportsOf(args.amount_sol);
-  if (args.token_list !== 'fixed' && args.token_list !== 'expandable') fail('token_list must be fixed or expandable');
+  if (!['fixed', 'expandable', 'any'].includes(args.token_list)) fail('token_list must be fixed, expandable or any');
   const mode = args.token_list;
   const mints = starterMints(args.starter_mints, mode);
   const agentName = agentNameOf(args.agent_name);
@@ -977,7 +978,7 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   // A passkey made on another page is not adopted, and its invitation stays unused.
   if (typeof manifest.origin !== 'string' || !V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(manifest.origin)))) return null;
   if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
-  if ((sleeve.expandable === true) !== (invitation.mode === 'expandable') || !sameList(sleeve.tokens, invitation.mints)) return null;
+  if ((sleeve.expandable ? 'expandable' : sleeve.strict ? 'fixed' : 'any') !== invitation.mode || !sameList(sleeve.tokens, invitation.mints)) return null;
   if (sleeve.perTradeCap !== defaults.perTradeCap || sleeve.dayCap !== defaults.dayCap || s.agentFee !== defaults.agentFee) return null;
   const checked = await checkVault({ rpc, setup: { network: s.network, programId: s.programId, bytes: s.bytes, openSignature: signature } });
   if (checked.state === 'waiting') return 'later';

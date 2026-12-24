@@ -409,7 +409,7 @@ const SCREENS = {
             li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' of buys per 24 hours']),
             li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
             li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(V.sellCap(sl), r)], { 'data-k': 'sell-window' }),
-            li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
+            li([sl.strict ? `Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used` : 'Token list: none, and none can be added']),
             li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
             ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),
           ]),

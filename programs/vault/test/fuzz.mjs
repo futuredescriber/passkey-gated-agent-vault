@@ -382,8 +382,10 @@ class World {
     const salt = vr.badSetup === 'zero salt' ? new Uint8Array(32) : seedBytes(this.seed, `vault ${n} salt`);
     // One to four sleeves: the treasury, then trading sleeves, one of them on USDC.
     const plan = SLEEVE_PLAN.slice(0, [4, 1, 2, 3][n % 4]);
-    vr.expectedTokens = plan.map((_, i) => (i === 0 ? [] : [this.TOK]));
-    const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: true, expandable: i > 0 && (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
+    // Some trading sleeves have no list at all.
+    vr.anyToken = plan.map((_, i) => i > 0 && (n + i) % 5 === 0);
+    vr.expectedTokens = plan.map((_, i) => (i === 0 || vr.anyToken[i] ? [] : [this.TOK]));
+    const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: !vr.anyToken[i], expandable: i > 0 && !vr.anyToken[i] && (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
     if (vr.badSetup === 'treasury with caps') Object.assign(settings.sleeves[0], { perTradeCap: 1n, dayCap: 1n });
     if (vr.badSetup === 'treasury with a token') settings.sleeves[0].tokens = [this.TOK];
     if (vr.badSetup === 'treasury with a growing list') settings.sleeves[0].expandable = true;
@@ -834,7 +836,7 @@ const ACTIONS = {
     const ix_ = I.recordProposal({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, kind: V.PROPOSAL_KIND.swap, sleeve: index, inputMint, outputMint, amount, minOut, approveBy });
     const mustFail = signerVariant !== 'agent' ? 'only the agent proposes' : !vr.opened ? 'not opened'
       : !v.creatorConfirmed ? 'not active' : v.lockedDown ? 'locked down' : v.exiting ? 'exiting'
-        : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
+        : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' && !vr.anyToken[index] ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
     const res = await w.step(vr, `record_proposal/${index === 0 ? 'treasury ' : ''}${side}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
     if (res.r.ok) (vr.m.approval = null), (vr.m.list = null); // a new proposal replaces any approval
   },

@@ -58,7 +58,7 @@ export function parsePasskeyCode(code) {
  * Builds a setup's bytes with a fresh salt. Everything that decides who
  * controls the vault must be given. `sleeves` are the trading sleeves after
  * the treasury (`setupSleeves`), one on wrapped SOL unless given; the caps,
- * `expandable` and `tokens` are the first one's.
+ * `expandable`, `anyToken` and `tokens` are the first one's.
  */
 export function buildSetup({ network, agent, refundKey, passkeyCode, sleeves, perTradeCap, dayCap, ...options }) {
   const unknown = Object.keys(options).filter((k) => !(k in DEFAULTS));
@@ -77,7 +77,7 @@ export function buildSetup({ network, agent, refundKey, passkeyCode, sleeves, pe
     passkeys: [parsePasskeyCode(passkeyCode)],
     destinations: [], // the opening wallet becomes the only destination
     singleDestinationOk: true,
-    sleeves: setupSleeves(sleeves, { perTradeCap, dayCap, expandable: set.expandable, tokens: set.tokens }),
+    sleeves: setupSleeves(sleeves, { perTradeCap, dayCap, expandable: set.expandable, anyToken: set.anyToken, tokens: set.tokens }),
   });
   return I.encodeSetup({ config, agentFee: set.agentFee, salt: new Uint8Array(crypto.randomBytes(32)) });
 }

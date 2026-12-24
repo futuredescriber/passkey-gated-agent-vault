@@ -41,6 +41,7 @@ export const passkeySlot = (p) => ({ originHash: sha256(utf8(p.origin)), wireHas
  * destinations: none (`encodeSetup`): the opening wallet becomes the only one.
  * singleDestinationOk: required (true).
  * sleeves: [{ reserveMint, perTradeCap, dayCap, strict, expandable?, tokens: [mint] }]
+ * (`strict: false` is a sleeve without a token list, which names no token)
  * Throws, as the program refuses, without a recovery key unless the
  * passkeys are on at least two different page addresses (`check: false`
  * skips this, for tests of the program's own refusal).
@@ -74,9 +75,10 @@ export function encodeConfig(c, { check = true } = {}) {
 /**
  * Decodes configuration bytes (the inverse of `encodeConfig`, as far as the
  * bytes go: passkeys come back as slots of hashes). Throws on malformed or
- * trailing bytes. Show the result to the owner before opening the vault.
+ * trailing bytes and an unknown token list mode (`check: false` skips the mode,
+ * as in `encodeSetup`). Show the result to the owner before opening the vault.
  */
-export function decodeConfig(bytes) {
+export function decodeConfig(bytes, { check = true } = {}) {
   let o = 0;
   const take = (n) => {
     if (o + n > bytes.length) throw new Error('configuration too short');
@@ -92,6 +94,7 @@ export function decodeConfig(bytes) {
   const destinations = Array.from({ length: n8() }, addr);
   const sleeves = Array.from({ length: n8() }, () => {
     const reserveMint = addr(), perTradeCap = n64(), dayCap = n64(), mode = n8();
+    if (check && mode > 2) throw new Error('unknown token list mode');
     return { reserveMint, perTradeCap, dayCap, strict: mode === 1 || mode === 2, ...(mode === 2 && { expandable: true }), tokens: Array.from({ length: n8() }, addr) };
   });
   if (o !== bytes.length) throw new Error('trailing bytes after the configuration');
@@ -137,9 +140,9 @@ function checkSetup({ config, agentFee, salt }) {
   rule(c.sleeves.length >= 1 && c.sleeves.length <= MAX_SLEEVES, `it needs one to ${MAX_SLEEVES} sleeves`);
   const [t] = c.sleeves;
   rule(t.reserveMint === WSOL_MINT, 'the treasury\'s (sleeve 0\'s) reserve must be wrapped SOL');
-  rule(t.dayCap === 0n && !t.expandable && t.tokens.length === 0, 'the treasury (sleeve 0) never trades: its caps must be 0 and its token list fixed and empty');
+  rule(t.dayCap === 0n && t.strict && !t.expandable && t.tokens.length === 0, 'the treasury (sleeve 0) never trades: its caps must be 0 and its token list fixed and empty');
   rule(c.sleeves.every((s) => s.reserveMint === WSOL_MINT || s.reserveMint === USDC_MINT), 'each sleeve\'s reserve must be wrapped SOL or USDC');
-  rule(c.sleeves.every((s) => s.strict), 'every sleeve must be fixed or expandable');
+  rule(c.sleeves.every((s) => s.strict || s.tokens.length === 0), 'a sleeve without a token list cannot name a token');
   rule(c.proposer === c.executor && c.proposer !== SYSTEM_PROGRAM, 'the proposer and the executor must both be the agent key');
   rule(c.proposer !== c.recovery, 'the agent key cannot also be the refund key');
   rule(agentFee >= MIN_AGENT_FEE && agentFee <= AGENT_FEE_CAP, `the agent fee must be ${MIN_AGENT_FEE} to ${AGENT_FEE_CAP} lamports`);
@@ -182,7 +185,7 @@ export function decodeSetup(bytes) {
  */
 export function compactSetup(setup) {
   const config = setup.subarray(0, -SETUP_TAIL_LEN);
-  const { sleeves } = decodeConfig(config);
+  const { sleeves } = decodeConfig(config, { check: false }); // the mode bytes go as they are
   const sleevesAt = config.length - sleeves.reduce((n, s) => n + 50 + 32 * s.tokens.length, 0);
   const parts = [config.subarray(0, sleevesAt)];
   let o = sleevesAt;
@@ -231,7 +234,7 @@ export function expandSetup(compact, mints) {
  * before it.
  */
 export function walletOpen({ programId, wallet, setup, amount, passkey, approval }, { check = true } = {}) {
-  const { proposer, recovery, sleeves, passkeys } = decodeConfig(setup.subarray(0, -SETUP_TAIL_LEN));
+  const { proposer, recovery, sleeves, passkeys } = decodeConfig(setup.subarray(0, -SETUP_TAIL_LEN), { check });
   const [vault] = setupVaultAddress(programId, setup);
   const [sleeve] = sleeveAddress(programId, vault, 0);
   if (check) {

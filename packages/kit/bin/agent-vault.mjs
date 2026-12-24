@@ -46,7 +46,7 @@ const USAGE = `Usage: agent-vault <command> [options]
                 (same flags as check-opening, plus [--port PORT] [--no-open])
   setup       build a wallet-opening setup and show its invitation settings
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
-                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable] [--per-trade-cap N] [--day-cap N] [--agent-fee N]
+                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable|any] [--per-trade-cap N] [--day-cap N] [--agent-fee N]
                 [--execution-window SECONDS]  (how long an approval may be carried out after the tap: 30 to 600, 120 unless given)
                 [--sleeves sol,sol,usdc]  (the trading sleeves after the treasury, by what each trades against; sol unless given.
                 The token and cap options are for the first one, N in lamports, or USDC base units if it is usdc.
@@ -270,8 +270,8 @@ function starterMints(selection) {
   return mints;
 }
 
-function tokenListMode(mode) {
-  if (!['fixed', 'expandable'].includes(mode)) throw new Error('Choose fixed or expandable for --token-list.');
+function tokenListMode(mode, modes = ['fixed', 'expandable', 'any']) {
+  if (!modes.includes(mode)) throw new Error(`Choose ${modes.slice(0, -1).join(', ')} or ${modes.at(-1)} for --token-list.`);
   return mode;
 }
 
@@ -327,11 +327,11 @@ async function setup(options) {
     tokens.push(...namedMints);
   }
   const mode = tokenListMode(options['token-list'] ?? (terminal && !options.json
-    ? terminal.ask('Token list mode (fixed or expandable, default fixed): ').trim() || 'fixed' : 'fixed'));
+    ? terminal.ask('Token list mode (fixed, expandable, or any for no list; default fixed): ').trim() || 'fixed' : 'fixed'));
 
   const refundKey = newKey(); // only in memory until the owner says yes
   const sleeves = options.sleeves?.split(',');
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, executionWindow: window === undefined ? undefined : BigInt(window), tokens, expandable: mode === 'expandable', sleeves });
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, executionWindow: window === undefined ? undefined : BigInt(window), tokens, expandable: mode === 'expandable', anyToken: mode === 'any', sleeves });
   const s = readSetup({ programId, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
@@ -703,7 +703,7 @@ async function links(options) {
 function demo(options) {
   const selection = options['starter-pairs'] ?? 'usdc,usdt,jup';
   if (!starterMints(selection).length) throw new Error('The practice swap needs at least one starter pair.');
-  const mode = tokenListMode(options['token-list'] ?? 'fixed');
+  const mode = tokenListMode(options['token-list'] ?? 'fixed', ['fixed', 'expandable']);
   const root = path.resolve(import.meta.dirname, '../../..');
   const page = path.join(root, 'apps/approval-page/test/e2e');
   const tools = ['.local/share/solana/install/active_release/bin', '.cargo/bin'].map((d) => path.join(os.homedir(), d));

@@ -155,7 +155,7 @@ TOOLS = {
                     "maxItems": 8,
                     "description": "Mint addresses the vault may trade first (not wrapped SOL, no duplicates, at most 8).",
                 },
-                "token_list": {"type": "string", "enum": ["fixed", "expandable"], "description": "fixed: only the starter mints; expandable: the owner may add tokens later."},
+                "token_list": {"type": "string", "enum": ["fixed", "expandable", "any"], "description": "fixed: only the starter mints; expandable: the owner may add tokens later and remove them; any: no list, only when the owner asked for it in their own words."},
                 "agent_name": {
                     "type": "string",
                     "maxLength": 24,

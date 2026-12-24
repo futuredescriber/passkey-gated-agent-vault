@@ -258,6 +258,18 @@ test('an expandable list may differ from the setup\'s once the passkey has acted
   assert.match(problem(true, [two, two], 5n), /does not match/, 'a token listed twice');
 });
 
+test('without a token list, the vault account must say so and list nothing', () => {
+  const at = AT.sleeves + V.SIZES.sleeve;
+  const x = readSetup({ programId: PROGRAM, bytes: buildSetup({ network: NETWORK, agent, refundKey, passkeyCode: CODE, tokens: [], anyToken: true }) });
+  const problem = (change) => vaultProblem(fixture(x).vaultData({ actionCounter: 5n, change }), x);
+  assert.equal(problem(() => {}), null);
+  assert.match(problem((d) => (d[at + SLEEVE_AT.strict] = 1)), /does not match/);
+  assert.match(problem((d) => {
+    d[at + SLEEVE_AT.tokenCount] = 1;
+    d.set(V.addressBytes(address('token')), at + SLEEVE_AT.tokens);
+  }), /does not match/);
+});
+
 test('stop: a vault account of the old size, 7,062 bytes, with the right tag and bump', async () => {
   for (const options of [{}, { closed: true }]) {
     const good = vaultData(options);

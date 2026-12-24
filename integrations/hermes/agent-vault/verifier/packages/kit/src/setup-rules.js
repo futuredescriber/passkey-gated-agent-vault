@@ -43,6 +43,7 @@ export const DEFAULTS = Object.freeze({
   perTradeCap: TRADING_RESERVES.sol.perTradeCap,
   dayCap: TRADING_RESERVES.sol.dayCap,
   expandable: false,
+  anyToken: false, // true: no token list at all
   tokens: Object.freeze([]), // a fixed sleeve needs a starting mint to trade
   agentFee: V.DEFAULT_AGENT_FEE,
   settingsDelay: DAY, // required wire field
@@ -50,11 +51,12 @@ export const DEFAULTS = Object.freeze({
   executionWindow: 120n,
 });
 
-/** A trading sleeve on `reserve` (`sol` or `usdc`) with that reserve's default caps. By default its list starts empty and the passkey adds tokens by tap. */
-function tradingSleeve({ reserve, perTradeCap, dayCap, expandable = true, tokens = [] }) {
+/** A trading sleeve on `reserve` (`sol` or `usdc`) with that reserve's default caps. By default its list starts empty and the passkey adds tokens by tap; `anyToken` opens it without a list. */
+function tradingSleeve({ reserve, perTradeCap, dayCap, anyToken = false, expandable = !anyToken, tokens = [] }) {
+  rule(!(anyToken && (expandable || tokens.length)), 'a sleeve without a token list cannot name a token or add one');
   const r = Object.hasOwn(TRADING_RESERVES, reserve) ? TRADING_RESERVES[reserve] : undefined;
   rule(r !== undefined, `a trading sleeve's reserve must be sol or usdc, not ${String(reserve).slice(0, 10)}`);
-  return { reserveMint: r.reserveMint, perTradeCap: perTradeCap ?? r.perTradeCap, dayCap: dayCap ?? r.dayCap, strict: true, expandable, tokens: [...tokens] };
+  return { reserveMint: r.reserveMint, perTradeCap: perTradeCap ?? r.perTradeCap, dayCap: dayCap ?? r.dayCap, strict: !anyToken, expandable, tokens: [...tokens] };
 }
 
 /**
@@ -78,15 +80,21 @@ export function sleeveLines([, ...trading], token = (mint) => mint) {
       const unit = CEILINGS[x.reserveMint].name;
       const amount = unit === 'SOL' ? sol : usdc;
       const list = x.expandable ? 'holds up to eight, and only your passkey adds or removes one' : 'is fixed for good';
-      return `${V.sleeveName(i + 1)}: trades against ${unit}, at most ${amount(x.perTradeCap)} a trade and ${amount(x.dayCap)} in 24 hours. Its token list ${list}. ${x.tokens.length ? `Tokens now: ${x.tokens.map(token).join(', ')}.` : 'No tokens yet.'}`;
+      const limits = `${V.sleeveName(i + 1)}: trades against ${unit}, at most ${amount(x.perTradeCap)} a trade and ${amount(x.dayCap)} in 24 hours.`;
+      if (!x.strict) return `${limits} It has no token list, so it can trade any token that passes the program's checks.`;
+      return `${limits} Its token list ${list}. ${x.tokens.length ? `Tokens now: ${x.tokens.map(token).join(', ')}.` : 'No tokens yet.'}`;
     }),
     ...(trading.length ? ['Money moves between sleeves only when your passkey approves each move, of any amount. A move never leaves the vault.'] : []),
-    ...(trading.some((x) => x.expandable || x.tokens.length) ? [] : [NEVER_TRADES]),
+    ...(trading.some((x) => !x.strict) ? [NO_LIST] : []),
+    ...(trading.some((x) => !x.strict || x.expandable || x.tokens.length) ? [] : [NEVER_TRADES]),
   ];
 }
 
 /** For a setup in which no sleeve lists a token or can ever get one. */
 export const NEVER_TRADES = 'THIS VAULT CAN NEVER TRADE: no sleeve lists a token, and none can be added later. It can only hold SOL and pay it out.';
+
+/** What an owner gives up by opening a sleeve without a token list. */
+export const NO_LIST = 'NO TOKEN LIST: this vault can trade any token that passes the program\'s checks, not only ones you chose. Those checks do not say whether a token is worth anything. Your agent can ask to buy a token made to be worthless, and only your own reading of each request stops it. Your passkey still approves every trade, and the amount limits still hold. This can never be changed for this vault.';
 
 export const WAIT = 'If you already sent, wait and do not send again. A transaction can take a while to finalize, so not seeing one proves nothing.';
 

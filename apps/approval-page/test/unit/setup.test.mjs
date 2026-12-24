@@ -239,6 +239,7 @@ test('parseOpenLink refuses a bad salt, a small amount, too many or repeated min
   refuse({ mints: `${MINTS[0]},${V.WSOL_MINT}` }, /SOL/);
   refuse({ mints: `${MINTS[0]},nope` }, /mint/);
   refuse({ mode: 'open' }, /mode/);
+  refuse({ mode: 'any' }, /mints must be empty/);
   refuse({ agent: 'nope' }, /agent/);
   for (const k of ['agent', 'salt', 'amount', 'mints', 'mode']) {
     const p = goodLink();
@@ -281,6 +282,19 @@ test('buildOpenSetup: the link\'s salt, agent, mints and mode, the refund addres
   assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
   assert.equal(readPageSetup({ programId: PROGRAM, bytes: S.buildOpenSetup({ link: { ...link, mode: 'fixed' }, passkey: PASSKEY, refundAddress: KEYS.refundKey, network }) }).config.sleeves[1].expandable ?? false, false);
   assert.throws(() => S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.agent, network }), /different/);
+});
+
+test('a link for a vault without a token list: the same bytes as the kit, and the summary says what is given up', () => {
+  const link = S.parseOpenLink(goodLink({ mints: '', mode: 'any' }), { programId: PROGRAM });
+  const network = address('a local network');
+  const bytes = S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.refundKey, network });
+  const kit = buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(PASSKEY), tokens: [], anyToken: true });
+  assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
+  const s = readPageSetup({ programId: PROGRAM, bytes });
+  assert.equal(s.config.sleeves[1].strict, false);
+  const summary = S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).join('\n');
+  assert.match(summary, /It has no token list, so it can trade any token/);
+  assert.match(summary, /NO TOKEN LIST: .*made to be worthless.*can never be changed/);
 });
 
 test('the open link may name trading sleeves: the same bytes as the kit, each named in the summary; anything else refuses the link', () => {

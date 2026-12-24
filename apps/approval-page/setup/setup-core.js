@@ -230,7 +230,7 @@ const MAX_STARTER_MINTS = 8;
  * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`, then an optional `&name`
  * (a label, never checked) and an optional `&sleeves` (the trading sleeves after
  * the treasury, each `sol` or `usdc`, comma-separated, at most three; `sol`
- * when absent). `mints` and `mode` are the first trading sleeve's. It carries public values only (no endpoint, no caps); the page shows them all
+ * when absent). `mints` and `mode` are the first trading sleeve's; `mode=any` is no token list. It carries public values only (no endpoint, no caps); the page shows them all
  * before anything is signed. Throws a LinkError, never echoing a value.
  */
 export function parseOpenLink(params, { programId }) {
@@ -270,7 +270,8 @@ export function parseOpenLink(params, { programId }) {
   }
   if (new Set(mints).size !== mints.length) bad('mints list a token twice');
   const mode = seen.get('mode');
-  if (mode !== 'fixed' && mode !== 'expandable') bad('mode is neither fixed nor expandable');
+  if (!['fixed', 'expandable', 'any'].includes(mode)) bad('mode is not fixed, expandable or any');
+  if (mode === 'any' && mints.length) bad('mints must be empty when mode is any');
   let name = null;
   if (seen.has('name')) {
     try {
@@ -291,7 +292,7 @@ export function parseOpenLink(params, { programId }) {
 }
 
 /** The sleeves a phone link asks for: the treasury, then its trading sleeves. */
-export const linkSleeves = (link) => setupSleeves(link.sleeves, { tokens: link.mints, expandable: link.mode === 'expandable' });
+export const linkSleeves = (link) => setupSleeves(link.sleeves, { tokens: link.mints, expandable: link.mode === 'expandable', anyToken: link.mode === 'any' });
 
 /**
  * The setup for a phone opening: as the kit's `buildSetup` with the release

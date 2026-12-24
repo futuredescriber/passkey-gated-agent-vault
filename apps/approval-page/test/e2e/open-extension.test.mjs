@@ -104,6 +104,32 @@ test('opens a vault through an extension', async () => {
   assert.deepEqual(device.csp, []);
 });
 
+test('a link without a token list: every step says what is given up, and an ordinary link says nothing of it', async () => {
+  const { page } = await newDevice();
+  const wallet = newWallet();
+  await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
+  await fakeExtension(page, wallet);
+  const warning = page.locator('#open-no-list');
+  const warned = async () => {
+    assert.equal(await warning.isVisible(), true);
+    assert.match(await warning.textContent(), /^NO TOKEN LIST: /);
+  };
+  assert.equal(await go(page, invitation({ mode: 'any' }).url), 'open-passkey', await textOf(page, 'main'));
+  await warned();
+  assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
+  await warned();
+  assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
+  await warned();
+  const vault = await flowVault(page);
+  assert.equal(await tap(page, ['open-done', 'open-sign', 'error', 'failed']), 'open-done', await textOf(page, 'main'));
+  assert.equal(await warning.isVisible(), false);
+  assert.deepEqual(env.vault(vault).sleeves[1].strict, false);
+
+  const other = await newDevice();
+  assert.equal(await go(other.page, invitation().url), 'open-passkey', await textOf(other.page, 'main'));
+  assert.equal(await other.page.locator('#open-no-list').isVisible(), false);
+});
+
 test('refuses a changed transaction: nothing is sent, and the page asks for Face ID again', async () => {
   const { device, wallet, fake, sent } = await atSign();
   fake.change = withTransfer;

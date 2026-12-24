@@ -38,6 +38,12 @@ test('a setup is config | agent fee (7 bytes) | opening mode (29) | salt with no
   assert.deepEqual(s, V.concat(p.config, fee, p.salt));
   assert.deepEqual(I.decodeSetup(s), { ...p, openingMode: 'wallet' });
   assert.deepEqual(I.encodeSetup(I.decodeSetup(s)), s);
+  // A sleeve without a token list is mode 0, and no mode past 2 exists.
+  const open = I.encodeSetup(parts({ config: config({ sleeves: [I.TREASURY, { ...SLEEVE, strict: false, tokens: [] }] }) }));
+  const { strict, expandable, tokens } = I.decodeConfig(I.decodeSetup(open).config).sleeves[1];
+  assert.deepEqual([strict, expandable, tokens, open.at(-42)], [false, undefined, [], 0]);
+  open[open.length - 42] = 3;
+  assert.throws(() => I.decodeSetup(open), /unknown token list mode/);
   // Receipt mode (byte 0) is refused.
   assert.throws(() => I.encodeSetup(parts({ openingMode: 'receipt' })), /unknown opening mode/);
   const legacy = s.slice();
@@ -68,8 +74,8 @@ test('encodeSetup and decodeSetup refuse every wrong shape', () => {
     'an expandable treasury': [{ config: config({ sleeves: [{ ...I.TREASURY, expandable: true }, SLEEVE] }) }, /treasury.*never trades/],
     'a treasury with a token': [{ config: config({ sleeves: [{ ...I.TREASURY, tokens: [key(0x55)] }, SLEEVE] }) }, /treasury.*never trades/],
     'another reserve on a trading sleeve': [{ config: config({ sleeves: [I.TREASURY, { ...SLEEVE, reserveMint: CREATOR }] }) }, /wrapped SOL or USDC/],
-    'a treasury that is not strict': [{ config: config({ sleeves: [{ ...I.TREASURY, strict: false }] }) }, /fixed or expandable/],
-    'a trading sleeve that is not strict': [{ config: config({ sleeves: [I.TREASURY, { ...SLEEVE, strict: false }] }) }, /fixed or expandable/],
+    'a treasury that is not strict': [{ config: config({ sleeves: [{ ...I.TREASURY, strict: false }] }) }, /treasury.*never trades/],
+    'a sleeve without a list that names a token': [{ config: config({ sleeves: [I.TREASURY, { ...SLEEVE, strict: false }] }) }, /without a token list cannot name a token/],
     'a proposer that is not the executor': [{ config: config({ proposer: CREATOR }) }, /agent/],
     'no agent key': [{ config: config({ proposer: V.SYSTEM_PROGRAM, executor: V.SYSTEM_PROGRAM }) }, /agent/],
     'the agent key as the refund key': [{ config: config({ proposer: REFUND_KEY, executor: REFUND_KEY }) }, /agent/],

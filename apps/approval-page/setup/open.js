@@ -22,7 +22,7 @@ import * as X from './extension.js';
 import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
 import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, restoreRefundKey, savePendingRefundKey } from './refund-store.js';
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
-import { DEFAULTS, NEVER_TRADES, forbiddenCreators, readSetup, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
+import { DEFAULTS, NEVER_TRADES, NO_LIST, forbiddenCreators, readSetup, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
 import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { $, Stop, checkNetwork, endpointProblem, fail, inAppStop, li, setState, show, showAddress, stop } from './ui.js';
 
@@ -116,6 +116,7 @@ function progress(state) {
   $('open-progress').hidden = !n;
   $('open-progress').dataset.step = String(n ?? 0);
   $('open-progress-text').textContent = n ? `${n} of 5` : '';
+  $('open-no-list').hidden = !(n && state !== 'open-done' && $('open-no-list').textContent); // empty unless the link asks for no token list
   $('open-intro').hidden = n !== 1; // the short welcome, on step 1 only
 }
 
@@ -133,6 +134,7 @@ async function run(flowId, flow, reply) {
   show('open');
   showAddress($('open'));
   nameAgent(flow.link.name);
+  $('open-no-list').textContent = flow.link.mode === 'any' ? NO_LIST : '';
   $('open-note').textContent = reply ? C.otherTab : '';
   const save = () => saveFlow(store, flowId, flow);
   const msg = (t = '') => {

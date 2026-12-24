@@ -122,6 +122,37 @@ test('a token comes off an expandable list with the passkey, only while the slee
   await env.fails(remove(ctx, a, { sleeve: 2 }), [], 'LockedDown');
 });
 
+test('a sleeve without a list trades any token that passes the mint checks, with the passkey and within its caps', async () => {
+  const env = await Env.create();
+  const mint = await env.createMint();
+  const sleeve = { reserveMint: V.WSOL_MINT, perTradeCap: 50_000_000n, dayCap: 60_000_000n, strict: false, tokens: [] };
+  const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves: [V.instructions.TREASURY, sleeve] } });
+  const buy = (outputMint, amount = 1_000n) => propose(ctx, { inputMint: V.WSOL_MINT, outputMint, amount, minOut: 1n });
+  for (const extensions of [[ext.nonTransferable()], [ext.permanentDelegate(ctx.executor.address)]]) {
+    const bad = await env.createMint({ program: V.TOKEN_2022_PROGRAM, extensions });
+    await env.fails([buy(bad)], [ctx.proposer], 'RefusedToken');
+  }
+  await env.fails([buy(mint, 50_000_001n)], [ctx.proposer], 'TradeCap');
+  await env.fails([propose(ctx, { inputMint: mint, outputMint: await env.createMint(), amount: 1n })], [ctx.proposer], 'ReserveNotOnOneSide');
+  // There is no list to change.
+  for (const [kind, name] of [[V.MESSAGE.addToken, 'addToken'], [V.MESSAGE.removeToken, 'removeToken']]) {
+    await env.fails(passkeyAction(ctx, { kind, payload: V.payloads[name]({ mint, sleeve: 1 }),
+      build: (approval) => V.instructions[name]({ programId: PROGRAM_ID, vault: ctx.vault, mint, sleeve: 1, approval }) }), [], 'BadConfig');
+  }
+
+  await fundSleeve(ctx, 1, mint, 0n);
+  await env.ata(ctx.executor.address, V.WSOL_MINT);
+  await env.mintTo(mint, await env.ata(ctx.executor.address, mint), 30n);
+  const swap = () => swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, deliver: 10n });
+  await env.ok([buy(mint)], [ctx.proposer]);
+  await env.fails(swap(), [ctx.executor], 'WrongProposalState', { feePayer: ctx.executor });
+  await env.ok(act.approve(ctx));
+  await env.ok(swap(), [ctx.executor], { feePayer: ctx.executor });
+  assert.deepEqual(env.vault(ctx.vault).sleeves[1].positions.map((x) => [x.mint, x.held]), [[mint, 10n]]);
+  const setup = readSetup({ programId: PROGRAM_ID, bytes: ctx.setup });
+  assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), setup), null, 'the kit still knows the vault');
+});
+
 // ---------------------------------------------------------------- on opened vaults
 // A vault made by `wallet_open` has no settings changes (open.test.mjs), so these
 // keep the parts about the proposal, the passkey and the caps.

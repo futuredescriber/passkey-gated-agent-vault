@@ -348,11 +348,12 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
 
     // A fixed number of accounts, whatever anyone sends.
     let lists = s.config.sleeves.map((x) => x.tokens);
-    if (s.config.sleeves.some((x) => x.expandable)) {
-      // An enrollment can land between the initial read and close. Read after exit.
+    if (s.config.sleeves.some((x) => x.expandable || !x.strict)) {
+      // An enrollment or a trade can land between the initial read and close. Read after exit.
       const final = await readVaultAccount(rpc, s);
       if (!final.exiting || final.vault.exitDestination !== destination) throw new Error('the vault no longer shows the confirmed exit');
-      lists = final.vault.sleeves.map((x) => x.tokens);
+      // A sleeve without a list: the tokens it bought and still holds, by the vault's own record.
+      lists = final.vault.sleeves.map((x) => (x.strict ? x.tokens : [...new Set(x.positions.map((p) => p.mint))]));
     }
     // Each sleeve: its reserve account first (wrapped SOL is closed to SOL), then its listed tokens.
     const known = sleeves.map((sleeve, i) => {
