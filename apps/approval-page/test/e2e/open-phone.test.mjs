@@ -428,7 +428,8 @@ test('not enough SOL: the page says how much more before the second Face ID', as
   assert.equal((await device.page.evaluate(() => window.__probe.webauthn)).length, 0, 'no Face ID on this screen');
   assert.equal(await device.page.locator('#open-go').textContent(), 'Check again');
   await env.fund(wallet.address, 1_000_000_000n);
-  assert.equal(await tap(device.page), 'open-sign');
+  await tap(device.page); // the screen still says how much is missing until the check is back
+  assert.equal(await waitState(device.page, ['open-sign']), 'open-sign');
   assert.equal(await textOf(device.page, '#open-step'), `Wallet ${short(wallet.address)}. Sign to open the vault.`);
 });
 

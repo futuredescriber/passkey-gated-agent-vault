@@ -234,7 +234,8 @@ export async function submit(rpc, feeKey, instructions) {
   try {
     signature = await rpc('sendTransaction', [b64(tx), { encoding: 'base64', preflightCommitment: 'confirmed' }]);
   } catch (e) {
-    if (e instanceof RpcError) return report('error', e.data?.err, [e.said, e.data?.err && JSON.stringify(e.data.err)].filter(Boolean).join(' | ') || e.kind);
+    // Only a named error says that it was refused. A timeout, an error page or "already processed" does not: it may have landed.
+    if (e instanceof RpcError) return report(e.data?.err && e.data.err !== 'AlreadyProcessed' ? 'error' : 'no-answer', e.data?.err, [e.said, e.data?.err && JSON.stringify(e.data.err)].filter(Boolean).join(' | ') || e.kind);
     throw e;
   }
   if (signature !== own) return report('no-answer', null, 'an unexpected answer to sendTransaction');

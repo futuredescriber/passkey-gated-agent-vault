@@ -232,9 +232,7 @@ test('no URL outside the page except the connect-src placeholders and Phantom; n
   }
   assert.deepEqual(read(PAGES.site, 'app.js').match(/.*localStorage.*/g).map((l) => l.trim()), [
     'const key = loadRefundKey(localStorage, vault);',
-    'const url = localStorage.getItem(OWN_RPC);',
-    'if (url) localStorage.setItem(OWN_RPC, url);',
-    'else localStorage.removeItem(OWN_RPC);',
+    'const pageStorage = () => localStorage;',
   ]);
 });
 

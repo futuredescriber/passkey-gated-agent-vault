@@ -55,6 +55,7 @@ wallets remain untested. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md
   and refusing older links), `open.js` (the phone flow, `#do=open`, and the
   `Restore a refund key` screen), `phantom.js` (Phantom's encrypted deeplinks),
 `extension.js` (a Wallet Standard browser extension: discovery, connect, sign),
+  `endpoint-store.js` (the endpoint the owner chose, shared by both pages),
   `flow-store.js` and `refund-store.js` (what the phone flow keeps in the
   browser), `vendor/` (tweetnacl 1.0.3, pinned by SHA-256 in `VENDOR.json`,
   for the deeplinks' encryption), `setup-core.js` (links, enrolment codes,
@@ -284,8 +285,8 @@ page refuses a link with a longer or other name, one that starts with
 Every approval-page link may also carry `rpc` and `fee`. `rpc` is required
 only when the page pins no endpoint (`PAGE_RPC` is `null`). A page that pins
 one uses it and ignores the link's, unless the owner chose another on the
-page: under `Details` (on every screen a link opens, including an error) or
-in the start screen's endpoint field. That choice is kept at this page
+page: under `Details` (on every screen a link opens, including an error), in
+the start screen's endpoint field, or under `Details` of the phone setup. That choice is kept at this page
 address (`agent-vault:rpc` in `localStorage`) until the owner taps `Use this
 page's own endpoint`; nothing in a link can set it. On a page that pins none,
 `Details` replaces the link's `rpc`.
@@ -339,8 +340,8 @@ to connect and to sign. No page reads an injected provider (`window.solana`,
 `agent-vault links` (see `packages/kit/README.md`) prints `#do=enrol`,
 `#do=wallet-open`, and—once verified—`#do=check` links. Links never carry an
 RPC URL or program ID, and the page refuses links containing `program` or
-`helper`. Without `rpc`, the owner types an endpoint (use a different RPC than
-the kit's so one endpoint cannot mislead both).
+`helper`. The page uses its pinned endpoint, or asks the owner for one (use a
+different RPC than the kit's so one endpoint cannot mislead both).
 
 ## Phone setup (`#do=open`)
 
@@ -430,8 +431,8 @@ again. Without such a wallet, the page uses Phantom's deeplinks as above.
 its network, so the agent's link cannot choose it; `null` (this checkout) asks
 the owner for one. The owner may replace it under `Details`. Pin it with
 `tools/pin.mjs ... --page-rpc <https URL>`: the URL is published with the
-pages, so a query string or user name is refused. `#do=check` always reads through a pinned
-endpoint; to compare with another, use the kit's `status`. With `PAGE_RPC` left `null`,
+pages, so a query string or user name is refused. `#do=check` reads through the
+pinned endpoint too, or the one the owner put in its place. With `PAGE_RPC` left `null`,
 the approve, overview, exit, withdraw and lockdown links each need `&rpc=<URL>`
 or the page stops with `The link is missing "rpc".`
 

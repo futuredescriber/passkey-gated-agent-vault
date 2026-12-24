@@ -680,7 +680,7 @@ export async function runAction({ rpc, fee }, spec) {
       if (i) await new Promise((res) => setTimeout(res, 1500));
       try {
         after = await loadVault(rpc, before.address);
-        const moved = after.v.actionCounter !== p.counter;
+        const moved = after.v.actionCounter > p.counter; // lower: an older node answered
         // The action's own change can already be gone again (a trade carried out, tokens spent), or a
         // second read can come from an older node: then the endpoint's report on this transaction counts.
         landed = (await test(after, before)) || (moved && r.reported === 'confirmed');
@@ -704,12 +704,12 @@ export async function runAction({ rpc, fee }, spec) {
       });
       return check;
     };
-    if (after && after.v.actionCounter !== p.counter && r.reported !== 'error') {
+    if (after && after.v.actionCounter > p.counter && r.reported !== 'error') {
       outcome('Not clear whether this went through. Do not sign it again before you have looked at the vault and at your wallet.', `Unknown — the vault's action number moved on, so either this action went through or another one did, and this signature can no longer be used. The network endpoint ${reported}. Tap "Check again", or look at the vault overview and your wallet, before you sign this again.`);
       $('after').replaceChildren(again(), ...box);
       return setState('unknown');
     }
-    if (after && after.v.actionCounter !== p.counter) {
+    if (after && after.v.actionCounter > p.counter) {
       outcome('Not done: this signature can no longer be used. Open the link again if you still want this.', `Not done — confirmed on Solana: the vault's action number moved on without this action, so this signature can no longer be used. The network endpoint ${reported}. Open the link again if you still want this.`);
       $('after').replaceChildren(...box);
       return setState('not-done');

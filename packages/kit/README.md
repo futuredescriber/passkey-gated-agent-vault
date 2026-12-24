@@ -212,8 +212,8 @@ environment.
 - **`links [--page https://HOST]`** prints the enrolment link (`#do=enrol`). With `--setup`, `--rpc`,
   and `--open-signature` (or cached `.openSignature`), once verified as
   `confirmed`, it prints a `#do=check` link carrying `setup` and `openSig`
-  (never your RPC URL or program ID — use a different RPC on the page so one
-  endpoint cannot mislead both).
+  (never your RPC URL or program ID — a page that pins no endpoint asks for one: use a
+  different RPC there, so one endpoint cannot mislead both).
 - **`refund-key [--setup FILE] --rpc URL [--open-signature SIG]`** shows the
   vault's refund key only at your terminal (never in stdout, refuses `--json`)
   after verifying the finalized vault and tag-29 opening receipt. Keep it off

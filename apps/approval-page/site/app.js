@@ -11,6 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
+import { ownRpc, setOwnRpc } from './endpoint-store.js';
 import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, partNodes, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
@@ -183,7 +184,9 @@ const SCREENS = {
       after: async (r, a) => (a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved
         ? `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`
         : `proposal number ${link.seq} was approved, and is no longer waiting: it was carried out or cancelled since.`),
-      done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`,
+      done: (a) => (a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved
+        ? `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`
+        : 'Approved. It is no longer waiting: it was carried out or cancelled since.'),
     });
   },
 
@@ -529,7 +532,7 @@ function showStart() {
   // A release that pins its endpoint fills it in; what the owner types here is the owner's choice.
   if (PAGE_RPC) {
     $('manual-rpc').required = false;
-    $('manual-rpc').value = ownRpc() ?? PAGE_RPC;
+    $('manual-rpc').value = ownRpc(pageStorage) ?? PAGE_RPC;
   }
   $('manual-do').addEventListener('change', () => {
     const listing = LISTING.includes($('manual-do').value);
@@ -541,7 +544,7 @@ function showStart() {
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
     const typed = $('manual-rpc').value.trim();
-    if (PAGE_RPC) setOwnRpc(typed && typed !== PAGE_RPC ? typed : null);
+    if (PAGE_RPC) setOwnRpc(pageStorage, typed && typed !== PAGE_RPC ? typed : null);
     location.hash = new URLSearchParams({ do: $('manual-do').value, ...(LISTING.includes($('manual-do').value) && { mint: $('manual-mint').value.trim(), sleeve: $('manual-sleeve').value }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
@@ -549,28 +552,7 @@ function showStart() {
 
 // ---------------------------------------------------------------- the network endpoint
 
-/**
- * An endpoint the owner chose on this page in place of the release's
- * (`PAGE_RPC`), kept at this page address. Only the owner sets it (under
- * Details, or on the start screen); nothing in a link can.
- */
-const OWN_RPC = 'agent-vault:rpc';
-function ownRpc() {
-  try {
-    const url = localStorage.getItem(OWN_RPC);
-    return url === null ? null : T.checkRpc(url);
-  } catch {
-    return null;
-  }
-}
-function setOwnRpc(url) {
-  try {
-    if (url) localStorage.setItem(OWN_RPC, url);
-    else localStorage.removeItem(OWN_RPC);
-  } catch {
-    // Storage refused: the release's endpoint stays in use.
-  }
-}
+const pageStorage = () => localStorage;
 
 /** The endpoint in use and a box to replace it, for Details. */
 function endpointBox(url, from) {
@@ -587,7 +569,7 @@ function endpointBox(url, from) {
       return;
     }
     if (PAGE_RPC) {
-      setOwnRpc(typed === PAGE_RPC ? null : typed);
+      setOwnRpc(pageStorage, typed === PAGE_RPC ? null : typed);
       return location.reload();
     }
     const params = new URLSearchParams(location.hash.slice(1));
@@ -603,7 +585,7 @@ function endpointBox(url, from) {
   if (from === 'own') {
     const back = el('button', { id: 'rpc-release', type: 'button' }, "Use this page's own endpoint");
     back.addEventListener('click', () => {
-      setOwnRpc(null);
+      setOwnRpc(pageStorage, null);
       location.reload();
     });
     parts.push(back);
@@ -647,7 +629,7 @@ async function main() {
   if (link.action === 'start') return showStart();
   // The endpoint this release pins for its network, unless the owner chose another on this page;
   // the link's only when the release pins none.
-  const own = PAGE_RPC ? ownRpc() : null;
+  const own = PAGE_RPC ? ownRpc(pageStorage) : null;
   const url = own ?? PAGE_RPC ?? link.rpc;
   const box = endpointBox(url, own ? 'own' : PAGE_RPC ? 'page' : 'link');
   if (!url) {

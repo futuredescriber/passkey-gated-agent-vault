@@ -19,6 +19,7 @@ import * as S from './setup-core.js';
 import * as T from './text.js';
 import * as P from './phantom.js';
 import * as X from './extension.js';
+import { ownRpc, setOwnRpc } from './endpoint-store.js';
 import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
 import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, restoreRefundKey, savePendingRefundKey } from './refund-store.js';
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
@@ -532,6 +533,9 @@ async function verifyEd25519(publicKey, message, signature) {
   }
 }
 
+/** The endpoint this release pins, or the owner's choice in its place; null when it pins none. */
+export const pinnedEndpoint = () => (PAGE_RPC ? ownRpc(() => store) ?? PAGE_RPC : null);
+
 /** No endpoint pinned by the release, and none chosen yet: the owner types one. */
 function askEndpoint(flow, save) {
   $('endpoint-form').addEventListener('submit', (e) => {
@@ -583,6 +587,7 @@ function details(flow, s, { save, flowId }) {
       $('open-msg').textContent = `That cannot be used: ${err.message}.`;
       return;
     }
+    if (PAGE_RPC) setOwnRpc(() => store, rpc === PAGE_RPC ? null : rpc); // the check after the opening, and the approval page, use it too
     Object.assign(flow, { rpc });
     save();
     location.reload();

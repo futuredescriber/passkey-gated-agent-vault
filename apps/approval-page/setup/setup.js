@@ -10,7 +10,7 @@ import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
-import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
+import { allowOnly, openEndpoint, pinnedEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
 import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
@@ -280,8 +280,7 @@ async function main() {
   if (link.action === 'enrol') return showEnrol();
   if (link.action === 'wallet-open') return showWalletOpen(link);
   const opened = readLinkSetup(link); // before anything is sent anywhere
-  // The endpoint this release pins, when it pins one: a link cannot choose another.
-  if (PAGE_RPC) link.rpc = PAGE_RPC;
+  link.rpc = pinnedEndpoint() ?? link.rpc; // a link cannot replace a pinned endpoint
   if (!link.rpc) return askEndpoint();
   allowOnly(link.rpc);
   $('loading').textContent = `Loading from ${T.clean(T.rpcOrigin(link.rpc), 120)}…`;

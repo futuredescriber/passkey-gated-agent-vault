@@ -1,13 +1,14 @@
-bc13c19d a9f7403a 0786f3bc 7ac2fcac 02c9ead0 4378a965 aaea2283 3b5f40fa  app.js
-c21a54d4 234513d0 cc6fecd4 81f2f5d1 58b7e654 ee6a4eb9 ef168a02 a790d6f8  chain.js
+ddd3d735 094f3d57 80570385 7004d2ad ece9d2d2 521ab0a5 f6c714d4 24dd16b6  app.js
+73ec18e4 526dc8ba 5c246c2e e30d18dc 4fc4ea88 71e74fe9 ff4fb1c5 4c6b2c16  chain.js
 0e66f774 ff2fa1db 681fea42 7a8bc0f7 a41bbfee 013ca9d8 ca25e101 82d2a41b  config.js
 9df1d812 9de6c480 bb6039a6 0cbf6da5 4dafe8df 27df34a8 937a4529 0f532493  core.js
+7e359460 1c2213ab 64e693ac b0749dc8 4aec3fa7 1de4f287 7d9926d3 e1d21992  endpoint-store.js
 e97daed1 4937d6e6 f8096ccd 592506df 05778ced 9b675bc3 6f1fef8e 46ba7c41  inapp.js
 6061bbe2 4e28aafb 107ab87f 9afeada9 05b114e7 885bc6f0 d3d13b6f 5facfb86  index.html
 88161162 746a905e e8090ebb f49aa9eb 49bb9455 8605712e 7d8ceb4e 4a2e76a9  refund-store.js
 5b379470 3680bea4 51dc4c25 f8dbee65 b078eea3 c13a9341 9c560c2a 6984f3e4  style.css
 bf905542 ee12ed3d 40ed83bf 87942a58 70ffcdfe 042e5ec4 86f988df 89caeaaa  text.js
-2f365d7b 596c61b7 0bf637a6 accc892b e949fcd8 4bb24f7c d769ca1f d2d7ec6f  ui.js
+8318c1f2 cc19fc46 890cfcc2 1922d2af 72f83882 5353f490 bab649c2 8661e133  ui.js
 04cf6ac9 2e8f9c38 67139965 ed629ab6 7218c9fe 400f4bb4 72dd7500 47069308  vault-client/addresses.js
 e34a1219 5918c311 cff13a15 c7013883 fa694318 c8f9dca0 b54520c1 0b31acac  vault-client/agent-name.js
 325f6bd1 0127216f 3d13093d 4d424e88 3e450b81 dcdb11a8 838d4bc4 a91e53dd  vault-client/bytes.js
