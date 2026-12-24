@@ -31,11 +31,11 @@ fork tests (a local copy of mainnet state) and the devnet runs.
 | Rust host tests | 62 and 5 passed | `96896b3` |
 | Client, kit | 34 of 34, 228 of 228 | `96896b3` |
 | Plugin | 90 Node, 41 Python | `96896b3` |
-| Page unit tests and file hashes | 130 of 130; hashes match | `96896b3` |
+| Page unit tests and file hashes | 132 of 132; hashes match | `3e710e9` |
 | Hand-written model | 55 claims, on Lean's three standard axioms | `96896b3` |
 | Extracted rules | Generated files match; 37 claims, 993 theorems, on the same axioms | `96896b3` |
 | Built program (LiteSVM), and its fuzzer | 244 of 244; 50,000 longer fuzzer steps, no violation | `96896b3` |
-| Pages in a browser | 80 of 81 with a virtual passkey; the failure was a new test's own setup, and its file then passed alone | `96896b3` |
+| Pages in a browser | 80 of 81 with a virtual passkey, on a busy machine; the failed file then passed alone | `3e710e9` |
 | Reproducible build | Built with `solana-verify` on one computer and [recorded](../scripts/expected-build.json) | `96896b3` |
 | Local validator | 6 of 6; none of them uses a sale list | `96896b3` |
 | Page canister, on a local replica | The reviewer demo's checks passed | `96896b3` |

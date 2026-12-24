@@ -30,6 +30,8 @@ What they found, now fixed:
   when the agent was quick or a second read was late. The page now asks for the
   transaction's own status, and says when it cannot tell. On the setup page, a link could
   choose the endpoint of `#do=check` even when the release pins one.
+  A second reading of these fixes found that a timeout or an error page from the endpoint
+  still counted as a refusal; corrected in `3e710e9`, with a few smaller page problems.
 - **Plugin.** The record of a swap in flight was kept only for vaults the plugin had found
   itself, and a refund top-up could overwrite it. It now has its own file.
 - **Proofs.** Four claims say more: where a sleeve's SOL and tokens can go, what leaves the
@@ -49,16 +51,16 @@ sale to SOL can bring in a little less than its minimum ([Status](STATUS.md#know
 | Rust host tests | `cargo test --workspace` in `programs/vault` | 62 and 5 passed |
 | Built program (LiteSVM) | `node --test --test-concurrency=1` in `programs/vault/test`, in two halves | 244/244; `vault.so` 110,616 bytes |
 | Fuzzer | `fuzz.mjs`, seeds 41 and 42, 25,000 steps each | 0 violations; 33 tokens taken off a list; all 21 instructions both accepted and refused |
-| Client, kit, page | `npm test` in each | 34/34, 228/228, 130/130 |
+| Client, kit, page | `npm test` in each | 34/34, 228/228, 132/132 (the page at `3e710e9`) |
 | Hermes plugin | Node and Python tests | 90 and 41 passed |
-| Browser suite | `test/e2e/run.sh` in `apps/approval-page` | 80 of 81; the failure was the new test's own setup, and its file then passed alone (17/17) |
+| Browser suite | `test/e2e/run.sh` in `apps/approval-page` | At `3e710e9`, 80 of 81 on a busy machine: one test that waits for a transaction to expire ran out of time. Its file then passed alone (17/17). Two earlier full runs also ended at 80 of 81, each for a fault in a test, now corrected |
 | Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 55 claims, on the three standard axioms |
 | Extracted rules | `extract.sh --check`, `lake build`, `AxiomsCheck.lean` on a Mac, then `scripts/check-extracted.sh` in its container | Generated files match; 37 claims, 993 theorems, on the same axioms |
 | Local validator | `npm run test:validator` in `programs/vault/test` | 6/6 |
 | Kit and plugin, end to end | `test/e2e/run.sh` in each, on Agave 4.5.0-alpha.4 | 2/2 each |
 | Reviewer demo | `node scripts/reviewer-demo.mjs --record-build --ic-local` | 7 passed, 0 failed, 7 not checked; the new build is recorded |
 
-At `96896b3`. Not run: Clippy, the page canister's own test file, the mainnet fork
+At `96896b3` unless a row says otherwise. Not run: Clippy, the page canister's own test file, the mainnet fork
 tests, a phone, devnet, Miri, a second computer.
 
 ### Second reading of both token list changes (`feat/remove-token`)
