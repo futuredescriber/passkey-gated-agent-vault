@@ -11,7 +11,7 @@ human security audit. Their attack tests are in
 `test/wsol-sync-and-destinations.test.mjs`,
 `test/route-program-attacks.test.mjs`, and `test/wallet-opening.test.mjs`.
 
-Start with `src/lib.rs` (dispatch of all 20 instructions and the
+Start with `src/lib.rs` (dispatch of all 21 instructions and the
 top-level-only rule), then `core/src/state.rs` (the 6,300-byte vault account's
 layout) and `src/state.rs` (loading it),
 `src/ix/open.rs` (`wallet_open` and `sweep_in`), `src/passkey.rs` and
@@ -37,8 +37,8 @@ four sleeves ([sleeves design](../../docs/SLEEVES.md)): sleeve 0, the treasury
 (wrapped-SOL reserve, never trades), and trading sleeves (wrapped-SOL or USDC
 reserve), each with up to 8 listed tokens and 8 held positions. Each sleeve's creation-time
 mode (`strict = 1` fixed or `strict = 2` expandable) fixes its starting list
-or permits passkey-authorized appends (`add_token`, tag 28, which signs the
-sleeve number). Value moves between sleeves only by an approved move
+or permits passkey-authorized changes (`add_token`, tag 28, and `remove_token`,
+tag 34, which sign the sleeve number). Value moves between sleeves only by an approved move
 (`record_proposal` kind 3, `execute_move` tag 30). One approval can cover a
 list of up to eight sales (tags 31 to 33). The account is 6,300 bytes.
 Earlier instructions (`create_vault`, settings changes, recovery exits, the
@@ -62,8 +62,9 @@ were removed and are never reused (`lib.rs`, `message.rs`).
 | `sweep_in` (tag 23) moves only the `intake` PDA's SOL into its own vault's sleeve 0 wSOL account, and never inside a swap | `ix/open.rs::sweep_in`, `core/src/sweep.rs::check_sweep_in`, `ix/swap.rs::require_finish_next` |
 | `sweep_stray` (tag 27, anyone) moves the full balance of a token account owned by `intake` or `vault` only to `creator_wallet`'s ATA (and unwraps classic wSOL or closes only to `creator_wallet`); never touches sleeve accounts, vault data, or `intake` SOL | `ix/stray.rs::sweep_stray`, `core/src/sweep.rs` (`check_stray`, `check_stray_account`, `plan`), `token.rs::check_destination_account` |
 | List mode, caps, passkey, and payout wallet stay fixed after opening; only a mode-2 sleeve accepts passkey-signed `add_token` (tag 28, kind 13, payload mint and sleeve) on an active vault with a free slot | `ix/settings.rs::add_token`, `core/src/listing.rs` |
+| `remove_token` (tag 34, kind 16, payload mint and sleeve) works only under the same mode and state, only while the sleeve holds no bought units of the mint, and never under an approval to trade it there that is still in time; it clears any other proposal or sale list that trades it there, so no approval outlives its token's listing | `ix/settings.rs::remove_token`, `core/src/listing.rs::check_remove_token` |
 | A move is recorded only by the agent key, between two different opened sleeves, of one mint that is wrapped SOL or USDC, minimum 0; the passkey approves its signed bytes (kind, from, to, mints, amount); `execute_move` (anyone) runs it once inside the execution window, unless locked down or exiting, from the approved sleeve's associated token account to the other's, retiring moved units from the source's positions | `core/src/proposal.rs::check_move`, `core/src/moves.rs`, `ix/transfer.rs::execute_move` |
-| The treasury never trades: a swap proposal in sleeve 0 is refused when it is recorded, the only place a swap's sleeve is chosen; an opened treasury has zero caps and a fixed empty list, so `add_token` never applies to it | `core/src/proposal.rs::check_swap`, `core/src/opening.rs::is_treasury` |
+| The treasury never trades: a swap proposal in sleeve 0 is refused when it is recorded, the only place a swap's sleeve is chosen; an opened treasury has zero caps and a fixed empty list, so `add_token` and `remove_token` never apply to it | `core/src/proposal.rs::check_swap`, `core/src/opening.rs::is_treasury` |
 | A move has no size cap and counts against no trading window; the passkey's approval of its exact terms is its only limit | `core/src/moves.rs` |
 | `withdraw` pays only from the treasury (sleeve 0) | `ix/transfer.rs::withdraw` |
 | A sale list is recorded only by the agent key, with one to eight entries, each a sale of a listed token out of a trading sleeve into that sleeve's reserve, with a minimum above zero; the passkey signs the count, times, base sequence number and all eight entry slots (kind 15) | `core/src/sales.rs::record`, `check_entry`, `core/src/state.rs::SaleList::signed_bytes`, `ix/sales.rs::approve_sales` |
@@ -212,8 +213,8 @@ genesis hashes.
 | State / pending item | Passkey | Refund key | Source wallet | Proposer | Anyone |
 |---|---|---|---|---|---|
 | Before opening | signs kind-14 opening proof | no | signs `wallet_open` (tag 29) | no | no |
-| Active vault | `withdraw`, `exit`, `lock_down`, `add_token` (mode 2), `approve` (swap or move), `approve_sales` | `close_to_source` at once | `close_to_source` at once | `record_proposal` / `record_sales` / `load_sale` / `cancel_proposal` | `sweep_in`, `wrap_sol`, `sweep_stray`, `execute_move` (approved move) |
-| Proposal or sale list | via `lock_down` or `exit` | via `close_to_source` | via `close_to_source` | `cancel_proposal` | expires |
+| Active vault | `withdraw`, `exit`, `lock_down`, `add_token` and `remove_token` (mode 2), `approve` (swap or move), `approve_sales` | `close_to_source` at once | `close_to_source` at once | `record_proposal` / `record_sales` / `load_sale` / `cancel_proposal` | `sweep_in`, `wrap_sol`, `sweep_stray`, `execute_move` (approved move) |
+| Proposal or sale list | via `lock_down` or `exit`; via `remove_token` one that trades the removed token and has no approval in time | via `close_to_source` | via `close_to_source` | `cancel_proposal` | expires |
 | Exit in effect | may call `exit` (switch kind 10, sole destination stays source wallet) | no | no | no | `sweep`, `sweep_sol`, `sweep_in`, `sweep_stray` |
 | Lock down in effect | no (permanent) | `close_to_source` still works | `close_to_source` still works | no | `sweep_in`, `sweep_stray` |
 

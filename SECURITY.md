@@ -48,7 +48,7 @@ Out of scope:
 The code has had AI-assisted reviews directed by the owner. Lean 4 checks
 theorems about a hand-written model of the vault ([every claim](formal/CLAIMS.md)),
 and [formal-extracted/](formal-extracted/README.md) extracts the plain-data rules
-of all 20 instructions and the passkey byte checks from `programs/vault/core`
+of all 21 instructions and the passkey byte checks from `programs/vault/core`
 with Charon and Aeneas and proves them against that model. The program's wrappers
 around those rules, compilers, Solana runtime and CPIs, JavaScript code, RPCs,
 and browser UI remain unverified and unaudited within this project.

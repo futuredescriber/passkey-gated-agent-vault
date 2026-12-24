@@ -65,10 +65,10 @@ The vault account's layout and the program's rules that need only plain data
 (positions, the payout checks, the rolling window, the sleeve index check,
 and the rules of `withdraw`, `cancel_proposal`, `approve`, `lock_down`,
 `exit`, `close_to_source`, `sweep`, `sweep_sol`, `sweep_stray`, `sweep_in`,
-`add_token`, `record_proposal`, `record_sales`, `approve_sales`, `load_sale`,
+`add_token`, `remove_token`, `record_proposal`, `record_sales`, `approve_sales`, `load_sale`,
 `begin_swap`, `finish_swap`, `execute_move` and `wallet_open`) are in a separate crate,
 `programs/vault/core`, with no Solana dependencies, so that Charon and
-Aeneas can translate them to Lean (all 20 instructions,
+Aeneas can translate them to Lean (all 21 instructions,
 [`formal-extracted`](../formal-extracted/README.md), with the assumptions
 listed there; `wrap_sol`'s only such rule is the sleeve index check).
 `wallet_open` reaches SHA-256, the passkey check and the sleeve address
@@ -220,7 +220,12 @@ trading sleeve.
 at a time for that sleeve with the passkey (`add_token`, tag 28, kind 13,
 which signs the sleeve number). Enrollment checks
 the mint's extensions and consumes one slot while keeping the trade caps and
-approval requirement in force. Lockdown and exit disable enrollment. An empty
+approval requirement in force. The passkey can also take a token off an
+expandable list (`remove_token`, tag 34, kind 16), which frees its slot. That
+is refused while the sleeve still holds units it bought of the token, or while
+an approved trade of it there can still run; a request that waits for approval
+is cancelled instead, so the agent cannot block a removal. Lockdown and exit
+disable both. An empty
 fixed vault can never trade. There are spending limits per trade and per
 rolling 24 hours. A vault can sell only tokens it bought and still holds, and
 sells have their own limits based on purchase cost. Those rules are in the
@@ -243,7 +248,7 @@ eight times the per-trade cap even where the 24-hour cap is lower
 | When | Owner's passkey | Refund key or source wallet |
 |---|---|---|
 | **Before opening** | Signs the kind-14 wallet-opening proof | Funding wallet signs and submits `wallet_open` (tag 29). No vault exists on-chain yet |
-| **Open (active)** | Withdraws to the source wallet (`withdraw`), closes the vault to it (`exit`), enrolls a mint if expandable (`add_token`), or locks down trading for good (`lock_down`) | Closes the vault immediately (`close_to_source`), paying only the source wallet |
+| **Open (active)** | Withdraws to the source wallet (`withdraw`), closes the vault to it (`exit`), adds a mint to an expandable list or takes one off (`add_token`, `remove_token`), or locks down trading for good (`lock_down`) | Closes the vault immediately (`close_to_source`), paying only the source wallet |
 | **Closed (exiting)** | No further approvals; anyone can sweep remaining funds to the source wallet | Anyone can sweep (`sweep`, `sweep_sol`, `sweep_in`, `sweep_stray`) to the source wallet |
 
 Closing is an exit to the source wallet. It takes effect at once, cannot be
@@ -397,14 +402,14 @@ the old program is deployed at that address again.
   should be checkable by an outsider at low cost, with what is proven, checked,
   and assumed stated separately. The largest open link is Rust-to-model
   correspondence beyond the extracted pure rules: the Charon/Aeneas extraction
-  covers the plain-data rules of all 20 instructions, the account-check
+  covers the plain-data rules of all 21 instructions, the account-check
   decisions, and the passkey approval byte checks (`webauthn.rs`, `message.rs`),
   while assuming the wrappers, syscalls (including SHA-256 and the secp256r1
   precompile), and `unsafe` byte cast. See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks theorems about a
   hand-written model: payouts, approvals, replay, the agent key's limits, and
-  leaving the vault ([every claim](../formal/CLAIMS.md)). The plain-data rules of all 20 instructions, the account-check
+  leaving the vault ([every claim](../formal/CLAIMS.md)). The plain-data rules of all 21 instructions, the account-check
   decisions, and the passkey approval byte checks are extracted from the Rust
   and proven against that model; the
   wrappers' account handling, CPIs, syscalls (including SHA-256 and the

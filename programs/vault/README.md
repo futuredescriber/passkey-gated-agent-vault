@@ -36,15 +36,15 @@ been exercised in throwaway Solana devnet test runs (recorded in
 
 - `src/` the program (Pinocchio, 1,663 non-blank/non-comment lines of Rust at
   `9394a08`, no other runtime dependencies than its address and SHA-256 crates
-  and `core/`). `lib.rs` dispatches 20 instructions; `src/ix/` holds one file
+  and `core/`). `lib.rs` dispatches 21 instructions; `src/ix/` holds one file
   per group of instructions; `state.rs` loads the only account type (its layout
   is in `core/src/state.rs`); `limits.rs` holds every hard limit.
 - `core/` the `vault-core` crate: the vault account's layout and the rules
   that need only plain data (positions, the payout checks, the rolling
-  window, the sleeve index check, the rules of all 20 instructions—`withdraw`,
+  window, the sleeve index check, the rules of all 21 instructions—`withdraw`,
   `cancel_proposal`, `approve`, `lock_down`, `exit`, `close_to_source`,
   `sweep`, `sweep_sol`, `sweep_stray`, `wrap_sol`, `sweep_in`, `add_token`,
-  `record_proposal`, `record_sales`, `approve_sales`, `load_sale`,
+  `remove_token`, `record_proposal`, `record_sales`, `approve_sales`, `load_sale`,
   `begin_swap`, `finish_swap`, `execute_move`, and
   `wallet_open`—the account
   checks in `account.rs`: flags, owners, derived addresses, token accounts
@@ -127,7 +127,7 @@ fee-recipient addresses.
    ```
 
    **Fuzzer** (`test/fuzz.mjs`, `test/fuzz.test.mjs`). It sends random
-   sequences of all 20 instructions to `target/deploy/vault.so` in LiteSVM,
+   sequences of all 21 instructions to `target/deploy/vault.so` in LiteSVM,
    from up to three vaults at a time, across every stage: before opening,
    active, locked down, and exiting. Each step is valid or adversarial: the
    wrong signer, a destination that is not the source wallet, a passkey
@@ -145,7 +145,7 @@ fee-recipient addresses.
      (lamports and each token), apart from `wallet_open`'s exact agent fee and
      rent shortfalls, and the approved input of an approved swap (which must
      return at least its minimum). No adversary gains anything;
-   - (c) a swap, withdrawal, mint addition, or lockdown succeeds only with a
+   - (c) a swap, withdrawal, mint addition or removal, or lockdown succeeds only with a
      valid, unexpired passkey approval, used once (the action counter moves by
      exactly one, and a finished swap replayed without a new approval is
      refused); `approve` succeeds only while a proposal is pending and before
@@ -155,7 +155,9 @@ fee-recipient addresses.
      runtime or a token program, or the run fails;
    - (d) the settings `wallet_open` fixes, and the enrolled passkey and sole
      destination, never change. The token list matches the starters plus
-     exactly the authorized `add_token` additions;
+     exactly the authorized `add_token` additions and without the authorized
+     `remove_token` removals, each of which leaves no proposal or sale list
+     that trades the token in that sleeve;
    - (e) lock down and exit never go back; the vault account is never closed
      and keeps its rent; lamports are conserved across every account the
      fuzzer knows, apart from the network fee;
@@ -163,7 +165,7 @@ fee-recipient addresses.
      `sweep_stray` pays only the funding wallet, never touching the sleeves'
      accounts or the deposit address's SOL;
    - (g) vaults open with one to four sleeves (one of them on USDC); swaps,
-     sweeps, `wrap_sol` and `add_token` run on any of them. A move needs the
+     sweeps, `wrap_sol`, `add_token` and `remove_token` run on any of them. A move needs the
      agent's record and a passkey approval, runs once and exactly as approved
      (a replay, another destination account, the sleeves swapped, or the move
      sent as a swap are refused by the vault), and changes only its two sleeve
@@ -181,7 +183,7 @@ fee-recipient addresses.
 
    A run is deterministic for its seed. On a failure it prints the seed, the
    rule broken, and the last steps, and writes the whole trace to
-   `target/fuzz/`. A full run must also accept and refuse all 20 instructions
+   `target/fuzz/`. A full run must also accept and refuse all 21 instructions
    at least once.
 
    ```bash
@@ -461,6 +463,15 @@ Solana network fee is separate and still applies if the transaction fails.
   to that sleeve when its creation-time strict byte is 2 (`expandable`; the
   treasury's never is), while
   the vault is active and the sleeve has fewer than 8 listed tokens.
+- **`remove_token`** (passkey, tag 34, kind 16; data and signed payload as for
+  `add_token`; accounts: vault, instructions sysvar) takes one mint off that
+  sleeve's list, under the same conditions on the sleeve and the vault. It is
+  refused if the mint is not listed (`TokenNotListed`), while the sleeve still
+  holds units of it that it bought (`TokenHeld`), or while an approved swap or
+  sale list that trades it in that sleeve is inside its execution window
+  (`ProposalSlotBusy`). A proposal or sale list that trades it there and waits
+  for approval, or whose approval lapsed, is cleared. The mint account is not
+  read, so a mint that would no longer pass `read_mint` can still be removed.
 - **`execute_move`** (anyone, tag 30, no data; accounts: vault, from-sleeve
   authority, to-sleeve authority, both sleeves' associated token accounts for
   the moved mint, mint, token program) carries out the approved move once,

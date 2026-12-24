@@ -80,9 +80,9 @@ locked authorities, second-machine rebuilds, Android, and real swap routers).
 it covers, its limits and the command that checks it. Agents reviewing this
 repository should start there.
 
-Lean 4 checks 51 model claims about a hand-written model of the vault: where
+Lean 4 checks 54 model claims about a hand-written model of the vault: where
 money can go, what needs the owner's passkey, that no approval works twice, and
-what the agent key can do alone. Another 36 extracted claims are about the Rust
+what the agent key can do alone. Another 37 extracted claims are about the Rust
 rules themselves, translated with Charon and Aeneas. Most of them carry the
 model's results over to those rules.
 
@@ -145,7 +145,8 @@ This prototype is unaudited.
 - **Passkey-approved trading:** An agent can propose trades in a trading
   sleeve and execute approved ones within fixed per-trade and rolling 24-hour
   caps, and cannot approve trades or withdraw. Expandable sleeves also allow
-  passkey-approved mint additions (`add_token`, tag 28).
+  passkey-approved mint additions (`add_token`, tag 28) and removals
+  (`remove_token`, tag 34).
 - **Immediate exit to source wallet:** The passkey (`exit`), the source
   wallet, or the per-vault refund key created by the kit (`close_to_source` /
   `agent-vault close`) can close the vault immediately and sweep all tokens
@@ -161,7 +162,7 @@ This prototype is unaudited.
 | `apps/approval-page` | The static approval and setup pages (`#do=open`, `#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
 | `integrations/hermes` | The Hermes agent plugin (`agent-vault/`), verifier copy script, and Node/Python/local-validator tests |
 | `formal` | Machine-checked Lean 4 specification, and the [index of every claim](formal/CLAIMS.md) |
-| `formal-extracted` | The plain-data rules of all 20 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
+| `formal-extracted` | The plain-data rules of all 21 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
 | `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |
 
 The earlier receipt/helper/Fueler prototype is preserved on the

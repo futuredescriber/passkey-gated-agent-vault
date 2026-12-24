@@ -122,6 +122,7 @@ kind 3, and for sale lists tags 31 to 33 and message kind 15.
 | 11, 12, 17 | `sweep`, `sweep_sol`, `wrap_sol` | Unchanged: they already take a sleeve number, so exit sweeps work per sleeve |
 | 23, 27 | `sweep_in`, `sweep_stray` | Unchanged: deposits land in sleeve 0 |
 | 28 | `add_token` | Takes a sleeve number; that sleeve must be expandable, which the treasury never is. The passkey signs mint (32) and sleeve (1) |
+| 34 | `remove_token` (new) | Takes a mint off that sleeve's expandable list. Refused while the sleeve holds bought units of it or an approved trade of it there is in time; cancels a request or list that waits for approval and trades it there. The passkey signs mint (32) and sleeve (1), kind 16 |
 | 13 | `lock_down` | Also clears a sale list, as `cancel_proposal`, `exit` and `close_to_source` do |
 
 A move retires the moved units from the source sleeve's positions, as a
