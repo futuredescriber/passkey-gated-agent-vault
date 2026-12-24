@@ -328,6 +328,33 @@ const SCREENS = {
     });
   },
 
+  async removetoken({ link, rpc, fee }) {
+    const index = link.sleeve ?? 1;
+    return runAction({ rpc, fee }, {
+      verb: 'Remove token with passkey',
+      load: async () => {
+        const s = await loadForAction(rpc, link.vault);
+        refuseIfStopped(s.v, 'removing tokens');
+        const sleeve = s.v.sleeves[index];
+        if (!sleeve) throw new Stop(`This vault has no ${V.sleeveName(index)}.`);
+        if (!sleeve.expandable) throw new Stop(`${V.sleeveName(index)} has a fixed token list.`);
+        if (!sleeve.tokens.includes(link.mint)) throw new Stop('This token is not on the list.');
+        if (sleeve.positions.some((x) => x.mint === link.mint)) throw new Stop(`${V.sleeveName(index)} still holds some of this token. Sell it first.`);
+        return s;
+      },
+      payload: () => V.payloads.removeToken({ mint: link.mint, sleeve: index }),
+      describe: (s, payload) => C.describeRemoveToken(payload),
+      terms: () => (link.names ? [{ parts: ['Sleeve: ', ...T.sleeveParts(index, link.names)] }, { parts: [T.NAMES_NOT_CHECKED] }] : null),
+      signed: (s) => signedFacts(s),
+      facts: commonFacts,
+      passkeys: vaultPasskeys,
+      build: (s, approval) => ({ ix: I.removeToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, sleeve: index, approval }) }),
+      landed: (a) => !a.v.sleeves[index].tokens.includes(link.mint),
+      after: async () => 'the token is off the list. No trade in it can be proposed there.',
+      done: () => 'Token removed. It can no longer be traded there.',
+    });
+  },
+
   async lockdown({ link, rpc, fee }) {
     return runAction({ rpc, fee }, {
       verb: 'Lock down with passkey',
@@ -485,6 +512,9 @@ function storedRefundKey(vault) {
 
 // ---------------------------------------------------------------- start
 
+/** The actions on a sleeve's token list: their links name a mint and a sleeve. */
+const LISTING = ['addtoken', 'removetoken'];
+
 function showStart() {
   show('start');
   // A release that pins its endpoint fills it in; what the owner types here is the owner's choice.
@@ -493,17 +523,17 @@ function showStart() {
     $('manual-rpc').value = ownRpc() ?? PAGE_RPC;
   }
   $('manual-do').addEventListener('change', () => {
-    const adding = $('manual-do').value === 'addtoken';
-    $('manual-mint').hidden = !adding;
-    $('manual-mint').required = adding;
-    for (const id of ['manual-mint', 'manual-sleeve']) document.querySelector(`label[for="${id}"]`).hidden = !adding;
-    $('manual-sleeve').hidden = !adding;
+    const listing = LISTING.includes($('manual-do').value);
+    $('manual-mint').hidden = !listing;
+    $('manual-mint').required = listing;
+    for (const id of ['manual-mint', 'manual-sleeve']) document.querySelector(`label[for="${id}"]`).hidden = !listing;
+    $('manual-sleeve').hidden = !listing;
   });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
     const typed = $('manual-rpc').value.trim();
     if (PAGE_RPC) setOwnRpc(typed && typed !== PAGE_RPC ? typed : null);
-    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim(), sleeve: $('manual-sleeve').value }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...(LISTING.includes($('manual-do').value) && { mint: $('manual-mint').value.trim(), sleeve: $('manual-sleeve').value }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
 }

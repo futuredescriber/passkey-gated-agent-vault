@@ -99,7 +99,7 @@ test('old action links stop before the passkey', () => {
   }
   // An unknown action is still refused as before, and the actions that remain are read as before.
   assert.throws(() => parse('', hash({ do: 'changes', rpc: RPC, vault: VAULT })), (e) => e.message === 'The link names no action this page knows.');
-  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['addtoken', 'approve', 'approvesales', 'exit', 'lockdown', 'overview', 'withdraw']);
+  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['addtoken', 'approve', 'approvesales', 'exit', 'lockdown', 'overview', 'removetoken', 'withdraw']);
 });
 
 test('outside text: control, right-to-left, zero-width and look-alike characters are escaped; length capped', () => {
@@ -200,7 +200,7 @@ test('sleeve names come from the link: labels beside the number, never in the si
 
 test('add token: the signed payload names the sleeve; a sleeve in the link is 1 to 3', () => {
   const d = C.describeAddToken(V.payloads.addToken({ mint: OTHER, sleeve: 1 }));
-  assert.equal(T.text(d.sentence), `Permanently add mint ${OTHER} to the trade list of Sleeve 1.`);
+  assert.equal(T.text(d.sentence), `Add mint ${OTHER} to the trade list of Sleeve 1.`);
   assert.equal(d.confirmWord, 'ADD');
   assert.match(T.text(C.describeAddToken(V.payloads.addToken({ mint: OTHER, sleeve: 0 })).sentence), /of Treasury\.$/);
   assert.throws(() => C.describeAddToken(V.addressBytes(OTHER)), /bad add-token payload/);
@@ -209,7 +209,19 @@ test('add token: the signed payload names the sleeve; a sleeve in the link is 1 
   for (const sleeve of ['0', '4', '-1', '01', 'x', '1.0']) {
     assert.throws(() => parse('', hash({ do: 'addtoken', rpc: RPC, vault: VAULT, mint: OTHER, sleeve })), T.LinkError, sleeve);
   }
-  assert.throws(() => parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', sleeve: '1' })), T.LinkError, 'only addtoken takes a sleeve');
+  assert.throws(() => parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', sleeve: '1' })), T.LinkError, 'only a token action takes a sleeve');
+});
+
+test('remove token: the signed payload names the sleeve, and the text says what is cancelled', () => {
+  const d = C.describeRemoveToken(V.payloads.removeToken({ mint: OTHER, sleeve: 2 }));
+  assert.equal(T.text(d.sentence), `Remove mint ${OTHER} from the trade list of Sleeve 2.`);
+  assert.equal(d.kind, V.MESSAGE.removeToken);
+  assert.equal(d.confirmWord, 'REMOVE');
+  assert.match(T.text(d.consequence), /waits for your approval there is cancelled/);
+  assert.throws(() => C.describeRemoveToken(V.addressBytes(OTHER)), /bad remove-token payload/);
+  assert.equal(parse('', hash({ do: 'removetoken', rpc: RPC, vault: VAULT, mint: OTHER, sleeve: '2' })).sleeve, 2);
+  assert.throws(() => parse('', hash({ do: 'removetoken', rpc: RPC, vault: VAULT, mint: OTHER, sleeve: '0' })), T.LinkError);
+  assert.throws(() => parse('', hash({ do: 'removetoken', rpc: RPC, vault: VAULT })), T.LinkError);
 });
 
 test('sell compared with the recorded purchase cost; rolling windows as the program counts them', () => {
@@ -263,7 +275,7 @@ test('lock down: permanent, said in one sentence', () => {
 });
 
 test('every kind but a trade approval needs the typed step; the kind is the signed message kind', () => {
-  assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken].sort());
+  assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken, M.removeToken].sort());
   assert.equal(C.describeApprove(proposalBytes(), { now: T0 }).confirmWord, null);
 });
 

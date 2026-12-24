@@ -129,7 +129,7 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs and v1 code
   assert.match(summary, new RegExp(KEYS.owner));
   assert.match(summary, new RegExp(KEYS.agent));
   assert.match(summary, new RegExp(KEYS.refundKey));
-  assert.match(summary, /can grow to eight, each added by your passkey/);
+  assert.match(summary, /holds up to eight, and only your passkey adds or removes one/);
   assert.match(summary, new RegExp(token));
   assert.match(summary, /Funding amount \(your wallet signs this, not the passkey\): /);
 
@@ -294,7 +294,7 @@ test('the open link may name trading sleeves: the same bytes as the kit, each na
   assert.deepEqual(s.config.sleeves.map((x) => x.reserveMint), [V.WSOL_MINT, V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT]);
   const summary = S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).join('\n');
   assert.match(summary, /^Treasury: .*It never trades\.$/m);
-  assert.match(summary, /Sleeve 1: trades against SOL, at most 0\.01 SOL a trade and 0\.05 SOL in 24 hours\. Its token list can grow to eight, each added by your passkey\. Tokens now: /);
+  assert.match(summary, /Sleeve 1: trades against SOL, at most 0\.01 SOL a trade and 0\.05 SOL in 24 hours\. Its token list holds up to eight, and only your passkey adds or removes one\. Tokens now: /);
   assert.match(summary, /Sleeve 2: .*No tokens yet\./);
   assert.match(summary, /Sleeve 3: trades against USDC, at most 5\.00 USDC a trade and 25\.00 USDC in 24 hours/);
   assert.match(summary, /only when your passkey approves each move/);

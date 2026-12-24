@@ -75,7 +75,7 @@ const settingLines = (s, v) => [
   `Agent's starting money for fees: ${sol(s.agentFee)}`,
   `Vault address: ${s.vault} (do not send money to this address)`,
   ...sleeveLines(s.config.sleeves),
-  `These settings can never change${s.config.sleeves.some((x) => x.expandable) ? ', apart from the tokens your passkey adds' : ''}.`,
+  `These settings can never change${s.config.sleeves.some((x) => x.expandable) ? ', apart from the tokens your passkey adds or removes' : ''}.`,
 ];
 
 const warningLines = (r) => r.reasons.map(asSentence);

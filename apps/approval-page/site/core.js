@@ -9,7 +9,7 @@ const M = V.MESSAGE;
 const isZero = (b) => b.every((x) => x === 0);
 
 /** Every message kind needs a typed word before the passkey prompt, except a trade approval (one trade, or a list of sales). */
-export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken];
+export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken, M.removeToken];
 
 /** The approval page's links: action → [required, optional] parameters. */
 export const ACTIONS = {
@@ -18,6 +18,7 @@ export const ACTIONS = {
   withdraw: [['vault', 'mint', 'amount', 'to'], ['rpc', 'fee']],
   exit: [['vault'], ['rpc', 'fee', 'to']],
   addtoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve', 'names']],
+  removetoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve', 'names']],
   lockdown: [['vault'], ['rpc', 'fee']],
   overview: [['vault'], ['rpc', 'fee', 'names']],
 };
@@ -213,8 +214,16 @@ export function describeExit(kind, payload) {
 export function describeAddToken(payload) {
   if (payload.length !== 33) throw new Error('bad add-token payload');
   return action(M.addToken, 'ADD TRADE TOKEN', 'ADD',
-    [`Permanently add mint ${V.toAddress(payload.subarray(0, 32))} to the trade list of ${V.sleeveName(payload[32])}.`],
+    [`Add mint ${V.toAddress(payload.subarray(0, 32))} to the trade list of ${V.sleeveName(payload[32])}.`],
     ['Future trades in this mint require their own approval. This action moves no funds.']);
+}
+
+/** Payload: mint (32) | sleeve (u8). */
+export function describeRemoveToken(payload) {
+  if (payload.length !== 33) throw new Error('bad remove-token payload');
+  return action(M.removeToken, 'REMOVE TRADE TOKEN', 'REMOVE',
+    [`Remove mint ${V.toAddress(payload.subarray(0, 32))} from the trade list of ${V.sleeveName(payload[32])}.`],
+    ['A trade in this mint that waits for your approval there is cancelled, with the whole sale list if it is in one. Your passkey can add the mint again. This action moves no funds.']);
 }
 
 export function describeLockDown(payload) {

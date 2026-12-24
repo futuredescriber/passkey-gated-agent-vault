@@ -268,6 +268,7 @@ Approval page (`<origin>/#…`):
 | `withdraw` | `vault`, `mint`, `amount` (base units), `to` |
 | `exit` | `vault`, `to` optional (only the source wallet). Refused once an exit is in effect |
 | `addtoken` | `vault`, `mint`, `sleeve` optional (`1` to `3`, default `1`; the treasury never trades and has no list): adds one trade mint to that trading sleeve's expandable list. The passkey signs the mint and the sleeve. `names` optional (below) |
+| `removetoken` | `vault`, `mint`, `sleeve` and `names` as for `addtoken`: takes the mint off that sleeve's expandable list. Refused while the sleeve holds the token, or an approved trade of it there is still in time; a trade of it still waiting for approval is cancelled |
 | `lockdown` | `vault` |
 | `overview` | `vault` (used to sweep after an exit). `names` optional (below) |
 
