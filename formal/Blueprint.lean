@@ -228,6 +228,7 @@ structure Claims : Prop where
   removal_leaves_nothing : Vault.Claim.removal_leaves_nothing
   swap_trades_listed : Vault.Claim.swap_trades_listed
   remove_token_reachable : Vault.Claim.remove_token_reachable
+  no_list_reachable : Vault.Claim.no_list_reachable
 
 theorem certified : Claims where
   net_all := @Spec.net_all
@@ -284,5 +285,6 @@ theorem certified : Claims where
   removal_leaves_nothing := Vault.removal_leaves_nothing
   swap_trades_listed := Vault.swap_trades_listed
   remove_token_reachable := Vault.remove_token_reachable
+  no_list_reachable := Vault.no_list_reachable
 
 end Blueprint

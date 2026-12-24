@@ -880,8 +880,8 @@ theorem check_record_facts {addr : Bytes32 → Spec.Address} {s : Vault.State} {
     the proposal's sleeve), and the vault afterwards is linked to the
     model's state after it, with the action counter unchanged. Assumes
     `Opened` (the Rust checks `active`, the model `opened` and
-    `confirmed`), `Setup` (at most four sleeves, each strict; the window is
-    not negative), that `addr` is injective (different mints are different
+    `confirmed`), `Setup` (at most four sleeves; the window is not
+    negative), that `addr` is injective (different mints are different
     model addresses), and that the program's two reserve mints are the
     model's `nativeMint` and `usdcMint`. -/
 theorem record_refines_model
@@ -941,7 +941,7 @@ theorem record_refines_model
         else
           p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
           (p.input = Vault.reserveOf s p.sleeve ∨ p.output = Vault.reserveOf s p.sleeve) ∧
-          (if p.input = Vault.reserveOf s p.sleeve then p.output else p.input) ∈ s.listed p.sleeve := by
+          Vault.mayTrade s p.sleeve (if p.input = Vault.reserveOf s p.sleeve then p.output else p.input) := by
       unfold RecordCheck at hrs
       by_cases hk : t.kind = 3#u8
       · simp only [hk, ↓reduceIte] at hrs
@@ -960,8 +960,6 @@ theorem record_refines_model
         rw [hkind]; simp only [hk, decide_false, Bool.false_eq_true, ↓reduceIte]
         have hR : Vault.reserveOf s p.sleeve = addr (sleeveAt v t.sleeve.val).reserve_mint := by
           rw [hpsl]; exact hl.reserve _ hsl
-        have hstrict : (sleeveAt v t.sleeve.val).strict ≠ 0#u8 := by
-          rcases hset.strict _ hsl with e | e <;> rw [e] <;> decide
         refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
         · rw [hpsl]; intro e; exact hnt (UScalar.eq_of_val_eq e)
         · rw [hptl, hpsl, hts]
@@ -971,7 +969,10 @@ theorem record_refines_model
           rcases hres with e | e
           · left; rw [e]
           · right; rw [e]
-        · rw [hR, hpsl, hl.listed _ hsl, listedOf_eq]
+        · by_cases hany : (sleeveAt v t.sleeve.val).strict = 0#u8
+          · exact Or.inl (hpsl ▸ (hl.mode _ hsl).2.mpr hany)
+          right
+          rw [hR, hpsl, hl.listed _ hsl, listedOf_eq]
           simp only [p, proposalOf, him, hom]
           by_cases hb : t.input_mint = (sleeveAt v t.sleeve.val).reserve_mint
           · have hother : otherOf (sleeveAt v t.sleeve.val) t = t.output_mint := by simp [otherOf, hb]
@@ -979,7 +980,7 @@ theorem record_refines_model
             have hnr : (sleeveAt v t.sleeve.val).reserve_mint ≠ t.output_mint := by rw [← hb]; exact hne
             simp only [hb, ↓reduceIte]
             rcases hlist with h | h | h
-            · exact absurd h hstrict
+            · exact absurd h hany
             · exact absurd h hnr
             · exact List.mem_map_of_mem h
           · have hout : t.output_mint = (sleeveAt v t.sleeve.val).reserve_mint := hres.resolve_left hb
@@ -990,7 +991,7 @@ theorem record_refines_model
             have hnr : (sleeveAt v t.sleeve.val).reserve_mint ≠ t.input_mint := fun e => hb e.symm
             simp only [hin, ↓reduceIte]
             rcases hlist with h | h | h
-            · exact absurd h hstrict
+            · exact absurd h hany
             · exact absurd h hnr
             · exact List.mem_map_of_mem h
     refine ⟨by simp [proposalOf, him], by simp [proposalOf, hom], by simp [proposalOf, hamt],

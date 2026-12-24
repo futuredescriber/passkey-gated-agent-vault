@@ -2884,7 +2884,7 @@ def opening.apply_starting_config
     ok (r3, v)
 
 /-- [vault_core::opening::modes_ok]: loop body 0:
-    Source: 'core/src/opening.rs', lines 371:4-378:1 -/
+    Source: 'core/src/opening.rs', lines 373:4-381:1 -/
 @[rust_loop_body]
 def opening.modes_ok_loop.body
   (v : state.Vault) (i : Std.Usize) : Result (ControlFlow Std.Usize Bool) := do
@@ -2901,12 +2901,19 @@ def opening.modes_ok_loop.body
         if s.strict = 2#u8
         then let i2 ← i + 1#usize
              ok (cont i2)
-        else ok (done false)
+        else
+          if s.strict = 0#u8
+          then
+            if s.token_count = 0#u8
+            then let i2 ← i + 1#usize
+                 ok (cont i2)
+            else ok (done false)
+          else ok (done false)
     else ok (done true)
   else ok (done true)
 
 /-- [vault_core::opening::modes_ok]: loop 0:
-    Source: 'core/src/opening.rs', lines 371:4-378:1 -/
+    Source: 'core/src/opening.rs', lines 373:4-381:1 -/
 @[rust_loop]
 def opening.modes_ok_loop (v : state.Vault) (i : Std.Usize) : Result Bool := do
   loop
@@ -2914,13 +2921,13 @@ def opening.modes_ok_loop (v : state.Vault) (i : Std.Usize) : Result Bool := do
     i
 
 /-- [vault_core::opening::modes_ok]:
-    Source: 'core/src/opening.rs', lines 369:0-378:1 -/
+    Source: 'core/src/opening.rs', lines 371:0-381:1 -/
 @[reducible]
 def opening.modes_ok (v : state.Vault) : Result Bool := do
   opening.modes_ok_loop v 0#usize
 
 /-- [vault_core::opening::is_treasury]:
-    Source: 'core/src/opening.rs', lines 384:0-386:1 -/
+    Source: 'core/src/opening.rs', lines 387:0-389:1 -/
 def opening.is_treasury (s : state.Sleeve) : Result Bool := do
   let b ←
     core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 s.reserve_mint
@@ -2936,7 +2943,7 @@ def opening.is_treasury (s : state.Sleeve) : Result Bool := do
   else ok false
 
 /-- [vault_core::opening::check_setup_shape]:
-    Source: 'core/src/opening.rs', lines 394:0-414:1
+    Source: 'core/src/opening.rs', lines 397:0-417:1
     Visibility: public -/
 def opening.check_setup_shape
   (v : state.Vault) : Result (core.result.Result Unit Error) := do
@@ -2986,7 +2993,7 @@ def opening.check_setup_shape
     else ok (core.result.Result.Err Error.BadConfig)
 
 /-- [vault_core::opening::initialize]:
-    Source: 'core/src/opening.rs', lines 421:0-440:1
+    Source: 'core/src/opening.rs', lines 424:0-443:1
     Visibility: public -/
 def opening.initialize
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
@@ -3030,7 +3037,7 @@ def opening.initialize
     ok (r1, v1)
 
 /-- [vault_core::opening::check_creator]:
-    Source: 'core/src/opening.rs', lines 447:0-455:1
+    Source: 'core/src/opening.rs', lines 450:0-458:1
     Visibility: public -/
 def opening.check_creator
   (v : state.Vault) (wallet : Array Std.U8 32#usize)
@@ -3083,7 +3090,7 @@ def state.Passkey.same
   else ok false
 
 /-- [vault_core::opening::has_same]: loop body 0:
-    Source: 'core/src/opening.rs', lines 460:4-467:1 -/
+    Source: 'core/src/opening.rs', lines 463:4-470:1 -/
 @[rust_loop_body]
 def opening.has_same_loop.body
   (keys : Slice state.Passkey) (p : state.Passkey) (i : Std.Usize) :
@@ -3101,7 +3108,7 @@ def opening.has_same_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::has_same]: loop 0:
-    Source: 'core/src/opening.rs', lines 460:4-467:1 -/
+    Source: 'core/src/opening.rs', lines 463:4-470:1 -/
 @[rust_loop]
 def opening.has_same_loop
   (keys : Slice state.Passkey) (p : state.Passkey) (i : Std.Usize) :
@@ -3112,7 +3119,7 @@ def opening.has_same_loop
     i
 
 /-- [vault_core::opening::has_same]:
-    Source: 'core/src/opening.rs', lines 458:0-467:1 -/
+    Source: 'core/src/opening.rs', lines 461:0-470:1 -/
 @[reducible]
 def opening.has_same
   (keys : Slice state.Passkey) (p : state.Passkey) : Result Bool := do
@@ -3130,7 +3137,7 @@ def state.Vault.impl.passkeys
     { «end» := i1 }
 
 /-- [vault_core::opening::add_passkey]:
-    Source: 'core/src/opening.rs', lines 471:0-485:1 -/
+    Source: 'core/src/opening.rs', lines 474:0-488:1 -/
 def opening.add_passkey
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
   (p : state.Passkey) :
@@ -3155,7 +3162,7 @@ def opening.add_passkey
   else ok (core.result.Result.Err Error.BadConfig, v)
 
 /-- [vault_core::opening::slot_index]: loop body 0:
-    Source: 'core/src/opening.rs', lines 490:4-497:1 -/
+    Source: 'core/src/opening.rs', lines 493:4-500:1 -/
 @[rust_loop_body]
 def opening.slot_index_loop.body
   (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize)
@@ -3174,7 +3181,7 @@ def opening.slot_index_loop.body
   else ok (done none)
 
 /-- [vault_core::opening::slot_index]: loop 0:
-    Source: 'core/src/opening.rs', lines 490:4-497:1 -/
+    Source: 'core/src/opening.rs', lines 493:4-500:1 -/
 @[rust_loop]
 def opening.slot_index_loop
   (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize)
@@ -3186,7 +3193,7 @@ def opening.slot_index_loop
     i
 
 /-- [vault_core::opening::slot_index]:
-    Source: 'core/src/opening.rs', lines 488:0-497:1 -/
+    Source: 'core/src/opening.rs', lines 491:0-500:1 -/
 @[reducible]
 def opening.slot_index
   (slots : Slice (Array Std.U8 32#usize)) (hash : Array Std.U8 32#usize) :
@@ -3195,7 +3202,7 @@ def opening.slot_index
   opening.slot_index_loop slots hash 0#usize
 
 /-- [vault_core::opening::enrol_starting_passkey]: loop body 0:
-    Source: 'core/src/opening.rs', lines 512:4-515:5 -/
+    Source: 'core/src/opening.rs', lines 515:4-518:5 -/
 @[rust_loop_body]
 def opening.enrol_starting_passkey_loop.body
   (n : Std.Usize) (a : Array (Array Std.U8 32#usize) 1#usize) (j : Std.Usize) :
@@ -3211,7 +3218,7 @@ def opening.enrol_starting_passkey_loop.body
   else ok (done a)
 
 /-- [vault_core::opening::enrol_starting_passkey]: loop 0:
-    Source: 'core/src/opening.rs', lines 512:4-515:5 -/
+    Source: 'core/src/opening.rs', lines 515:4-518:5 -/
 @[rust_loop]
 def opening.enrol_starting_passkey_loop
   (a : Array (Array Std.U8 32#usize) 1#usize) (n : Std.Usize) (j : Std.Usize) :
@@ -3222,7 +3229,7 @@ def opening.enrol_starting_passkey_loop
     (a, j)
 
 /-- [vault_core::opening::enrol_starting_passkey]:
-    Source: 'core/src/opening.rs', lines 503:0-521:1 -/
+    Source: 'core/src/opening.rs', lines 506:0-524:1 -/
 def opening.enrol_starting_passkey
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
   (passkey : state.Passkey) :
@@ -3258,7 +3265,7 @@ def opening.enrol_starting_passkey
       ok (r1, v1)
 
 /-- [vault_core::opening::other_page]: loop body 0:
-    Source: 'core/src/opening.rs', lines 526:4-533:1 -/
+    Source: 'core/src/opening.rs', lines 529:4-536:1 -/
 @[rust_loop_body]
 def opening.other_page_loop.body
   (keys : Slice state.Passkey) (a : state.Passkey) (b : Std.Usize) :
@@ -3284,7 +3291,7 @@ def opening.other_page_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::other_page]: loop 0:
-    Source: 'core/src/opening.rs', lines 526:4-533:1 -/
+    Source: 'core/src/opening.rs', lines 529:4-536:1 -/
 @[rust_loop]
 def opening.other_page_loop
   (keys : Slice state.Passkey) (a : state.Passkey) (b : Std.Usize) :
@@ -3295,14 +3302,14 @@ def opening.other_page_loop
     b
 
 /-- [vault_core::opening::other_page]:
-    Source: 'core/src/opening.rs', lines 524:0-533:1 -/
+    Source: 'core/src/opening.rs', lines 527:0-536:1 -/
 @[reducible]
 def opening.other_page
   (keys : Slice state.Passkey) (a : state.Passkey) : Result Bool := do
   opening.other_page_loop keys a 0#usize
 
 /-- [vault_core::opening::two_pages]: loop body 0:
-    Source: 'core/src/opening.rs', lines 538:4-545:1 -/
+    Source: 'core/src/opening.rs', lines 541:4-548:1 -/
 @[rust_loop_body]
 def opening.two_pages_loop.body
   (keys : Slice state.Passkey) (a : Std.Usize) :
@@ -3324,7 +3331,7 @@ def opening.two_pages_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::two_pages]: loop 0:
-    Source: 'core/src/opening.rs', lines 538:4-545:1 -/
+    Source: 'core/src/opening.rs', lines 541:4-548:1 -/
 @[rust_loop]
 def opening.two_pages_loop
   (keys : Slice state.Passkey) (a : Std.Usize) : Result Bool := do
@@ -3333,13 +3340,13 @@ def opening.two_pages_loop
     a
 
 /-- [vault_core::opening::two_pages]:
-    Source: 'core/src/opening.rs', lines 536:0-545:1 -/
+    Source: 'core/src/opening.rs', lines 539:0-548:1 -/
 @[reducible]
 def opening.two_pages (keys : Slice state.Passkey) : Result Bool := do
   opening.two_pages_loop keys 0#usize
 
 /-- [vault_core::opening::any_proven]: loop body 0:
-    Source: 'core/src/opening.rs', lines 550:4-557:1 -/
+    Source: 'core/src/opening.rs', lines 553:4-560:1 -/
 @[rust_loop_body]
 def opening.any_proven_loop.body
   (keys : Slice state.Passkey) (i : Std.Usize) :
@@ -3356,7 +3363,7 @@ def opening.any_proven_loop.body
   else ok (done false)
 
 /-- [vault_core::opening::any_proven]: loop 0:
-    Source: 'core/src/opening.rs', lines 550:4-557:1 -/
+    Source: 'core/src/opening.rs', lines 553:4-560:1 -/
 @[rust_loop]
 def opening.any_proven_loop
   (keys : Slice state.Passkey) (i : Std.Usize) : Result Bool := do
@@ -3365,13 +3372,13 @@ def opening.any_proven_loop
     i
 
 /-- [vault_core::opening::any_proven]:
-    Source: 'core/src/opening.rs', lines 548:0-557:1 -/
+    Source: 'core/src/opening.rs', lines 551:0-560:1 -/
 @[reducible]
 def opening.any_proven (keys : Slice state.Passkey) : Result Bool := do
   opening.any_proven_loop keys 0#usize
 
 /-- [vault_core::opening::check_way_out]:
-    Source: 'core/src/opening.rs', lines 564:0-576:1 -/
+    Source: 'core/src/opening.rs', lines 567:0-579:1 -/
 def opening.check_way_out
   (v : state.Vault) : Result (core.result.Result Unit Error) := do
   if v.destination_count < 1#u8
@@ -3391,7 +3398,7 @@ def opening.check_way_out
     else ok (core.result.Result.Err Error.WouldStrand)
 
 /-- [vault_core::opening::activate]:
-    Source: 'core/src/opening.rs', lines 582:0-592:1
+    Source: 'core/src/opening.rs', lines 585:0-595:1
     Visibility: public -/
 def opening.activate
   {H : Type _} (HostInst : opening.Host H) (host : H) (v : state.Vault)
@@ -3432,7 +3439,7 @@ def opening.activate
     ok (r1, v1)
 
 /-- [vault_core::opening::check_precompile]:
-    Source: 'core/src/opening.rs', lines 596:0-604:1
+    Source: 'core/src/opening.rs', lines 599:0-607:1
     Visibility: public -/
 def opening.check_precompile
   (program : Array Std.U8 32#usize) (account_metas : Std.Usize) :
@@ -3449,7 +3456,7 @@ def opening.check_precompile
     else ok (core.result.Result.Ok ())
 
 /-- [vault_core::opening::is_opening_pair]:
-    Source: 'core/src/opening.rs', lines 608:0-610:1
+    Source: 'core/src/opening.rs', lines 611:0-613:1
     Visibility: public -/
 def opening.is_opening_pair
   (index : Std.Usize) (current : Std.Usize) : Result Bool := do
@@ -3459,7 +3466,7 @@ def opening.is_opening_pair
        ok (i = current)
 
 /-- [vault_core::opening::check_sibling]:
-    Source: 'core/src/opening.rs', lines 614:0-619:1
+    Source: 'core/src/opening.rs', lines 617:0-622:1
     Visibility: public -/
 def opening.check_sibling
   (program : Array Std.U8 32#usize) :

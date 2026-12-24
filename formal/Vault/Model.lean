@@ -4,10 +4,14 @@ namespace Vault
 open Spec
 
 /-- One sleeve's settings, fixed at opening: its reserve asset, whether
-    the passkey may add tokens to its list, and its starting list. -/
+    the passkey may add tokens to its list and remove them, whether it has no
+    list and trades any token, and its starting list. The program lets a
+    sleeve be only one of expandable and without a list; the model does not
+    need that. -/
 structure SleeveCfg where
   reserve : Address := 0
   expandable : Bool := false
+  anyToken : Bool := false
   starterTokens : List Address := []
   deriving DecidableEq, Repr, Inhabited
 
@@ -386,13 +390,19 @@ def canListMint (d : Deployment) (reserve mint : Address) : Bool :=
 /-- Sleeve `i`'s reserve asset. -/
 def reserveOf (s : State) (i : Nat) : Address := (s.cfg.sleeve i).reserve
 
+/-- Sleeve `i` may trade `m` against its reserve: it has no list, or lists
+    `m`. The program also checks the mint itself (`read_mint`) each time a
+    trade is proposed, which the model leaves out. -/
+abbrev mayTrade (s : State) (i : Nat) (m : Address) : Prop :=
+  (s.cfg.sleeve i).anyToken = true ∨ m ∈ s.listed i
+
 /-- What `record_sales` checks of one sale: a swap out of a listed token into
     the reserve of a trading sleeve, with a minimum. -/
 def saleTerms (s : State) (now : Int) (p : Proposal) : Prop :=
   p.amount > 0 ∧ p.amount ≤ max64 ∧ p.minOut > 0 ∧ p.minOut ≤ max64 ∧
   p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800 ∧
   p.sleeve < s.cfg.count ∧ p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.isMove = false ∧
-  p.input ≠ p.output ∧ p.output = reserveOf s p.sleeve ∧ p.input ∈ s.listed p.sleeve
+  p.input ≠ p.output ∧ p.output = reserveOf s p.sleeve ∧ mayTrade s p.sleeve p.input
 
 def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event → Prop
   | .walletOpen o t => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧
@@ -413,7 +423,7 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
       else
         p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
         (p.input = reserveOf s p.sleeve ∨ p.output = reserveOf s p.sleeve) ∧
-        (if p.input = reserveOf s p.sleeve then p.output else p.input) ∈ s.listed p.sleeve
+        mayTrade s p.sleeve (if p.input = reserveOf s p.sleeve then p.output else p.input)
   | .cancel signer => s.opened ∧ signer = s.cfg.agent ∧ (s.slot ≠ .empty ∨ s.sales ≠ .empty)
   | .recordSales signer ps => Active s ∧ signer = s.cfg.agent ∧ free s now ∧
       ps ≠ [] ∧ ps.length ≤ 8 ∧ s.seq + ps.length ≤ max64 ∧

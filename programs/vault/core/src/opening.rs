@@ -365,11 +365,14 @@ pub fn apply_starting_config<H: Host>(host: &H, v: &mut Vault, config: &[u8]) ->
     Ok(())
 }
 
-/// Whether every opened sleeve is fixed (`strict` 1) or expandable (2).
+/// Whether every opened sleeve is fixed (`strict` 1), expandable (2), or has
+/// no list and trades any token that passes the mint checks (0). One without
+/// a list names no starting token.
 fn modes_ok(v: &Vault) -> bool {
     let mut i = 0;
     while i < v.sleeve_count as usize && i < MAX_SLEEVES {
-        if !(v.sleeves[i].strict == 1 || v.sleeves[i].strict == 2) {
+        let s = &v.sleeves[i];
+        if !(s.strict == 1 || s.strict == 2 || (s.strict == 0 && s.token_count == 0)) {
             return false;
         }
         i += 1;
@@ -388,7 +391,7 @@ fn is_treasury(s: &Sleeve) -> bool {
 /// The rules a setup's configuration keeps besides those of every
 /// configuration, in order: one starting passkey; no destination and a
 /// refund key (stored as the recovery key); one to `MAX_SLEEVES` sleeves,
-/// each fixed or expandable; sleeve 0 the treasury (`is_treasury`; the
+/// each fixed, expandable or without a list (`modes_ok`); sleeve 0 the treasury (`is_treasury`; the
 /// others' reserves are known reserve assets, `check_caps`); one agent key,
 /// not zero; and the agent key is not the refund key.
 pub fn check_setup_shape(v: &Vault) -> Result<(), Error> {

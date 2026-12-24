@@ -1,4 +1,4 @@
-//! `remove_token`: the pure rules in `vault_core::listing` on a vault built
+//! `remove_token` and sleeves without a list: the pure rules in `vault_core::listing` on a vault built
 //! in memory. (`add_token`'s are in `move_tests.rs`.)
 
 use crate::state::*;
@@ -178,4 +178,27 @@ fn a_sale_list_that_still_sells_the_token_counts_like_a_proposal() {
     assert_eq!(v.sales.status, PROPOSAL_APPROVED, "the other sale stays");
     listing::remove_token(v, 1, &token(0));
     assert_eq!(v.sales.status, PROPOSAL_NONE);
+}
+
+#[test]
+fn a_sleeve_without_a_list_trades_any_token_and_keeps_every_other_limit() {
+    let mut data = vec![0u8; VAULT_LEN];
+    let v = vault(&mut data);
+    let s = &mut v.sleeves[1];
+    assert_eq!(proposal::check_swap(s, &buy(1, 9)), Err(Error::TokenNotListed));
+    s.strict = 0;
+    s.token_count = 0;
+    assert_eq!(proposal::check_swap(s, &buy(1, 9)), Ok(()));
+    assert_eq!(proposal::check_swap(s, &Terms { amount: 101, ..buy(1, 9) }), Err(Error::TradeCap));
+    assert_eq!(proposal::check_swap(s, &Terms { input_mint: token(8), ..buy(1, 9) }), Err(Error::ReserveNotOnOneSide));
+    assert!(proposal::check_swap(s, &sale(1, 9)).is_err(), "nothing bought, nothing to sell");
+    // At most eight different tokens at a time.
+    for i in 0..8 {
+        hold(v, 1, i);
+    }
+    assert_eq!(proposal::check_swap(&v.sleeves[1], &sale(1, 7)), Ok(()));
+    assert_eq!(proposal::check_swap(&v.sleeves[1], &buy(1, 9)), Err(Error::ListFull));
+    // There is no list to change.
+    assert_eq!(listing::check_add_token(v, 1), Err(Error::BadConfig));
+    assert_eq!(check(v, 1, 0), Err(Error::BadConfig));
 }

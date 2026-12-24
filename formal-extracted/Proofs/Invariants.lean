@@ -347,6 +347,7 @@ theorem wallet_open_inv {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
                sleeves := (List.range v4.sleeve_count.val).map fun i =>
                  { reserve := addr (sleeveAt v4 i).reserve_mint,
                    expandable := decide ((sleeveAt v4 i).strict = 2#u8),
+                   anyToken := decide ((sleeveAt v4 i).strict = 0#u8),
                    starterTokens := (listedOf v4 i).map addr } },
       signer := 0, float := 0, held := 0, vaultRentCharge := 0, ataRentCharge := 0 }
   have hcfg : CfgRead addr v4 o.cfg :=

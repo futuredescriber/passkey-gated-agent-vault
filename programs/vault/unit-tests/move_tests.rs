@@ -160,7 +160,7 @@ fn add_token_names_an_expandable_sleeve_of_the_vault() {
 }
 
 #[test]
-fn the_opening_shape_allows_a_treasury_that_cannot_trade_and_up_to_three_fixed_or_expandable_sleeves() {
+fn the_opening_shape_allows_a_treasury_that_cannot_trade_and_up_to_three_trading_sleeves() {
     let mut data = vec![0u8; VAULT_LEN];
     let v = vault(&mut data, 4, 0);
     v.unproven_count = 1;
@@ -171,7 +171,13 @@ fn the_opening_shape_allows_a_treasury_that_cannot_trade_and_up_to_three_fixed_o
     v.sleeves[3].reserve_mint = usdc();
     v.sleeves[2].strict = 2;
     assert_eq!(opening::check_setup_shape(v), Ok(()));
+    // Without a list, and then without a starting token.
     v.sleeves[3].strict = 0;
+    assert_eq!(opening::check_setup_shape(v), Ok(()));
+    v.sleeves[3].token_count = 1;
+    assert_eq!(opening::check_setup_shape(v), Err(Error::BadConfig));
+    v.sleeves[3].token_count = 0;
+    v.sleeves[3].strict = 3;
     assert_eq!(opening::check_setup_shape(v), Err(Error::BadConfig));
     v.sleeves[3].strict = 1;
     v.sleeve_count = 5;
@@ -181,8 +187,8 @@ fn the_opening_shape_allows_a_treasury_that_cannot_trade_and_up_to_three_fixed_o
     v.sleeve_count = 4;
     // The treasury: wrapped SOL, and none of what a sleeve trades with.
     let treasury = v.sleeves[0];
-    let changes: [fn(&mut Sleeve); 4] =
-        [|s| s.reserve_mint = usdc(), |s| s.day_cap.set(1), |s| s.strict = 2, |s| s.token_count = 1];
+    let changes: [fn(&mut Sleeve); 5] =
+        [|s| s.reserve_mint = usdc(), |s| s.day_cap.set(1), |s| s.strict = 2, |s| s.strict = 0, |s| s.token_count = 1];
     for change in changes {
         change(&mut v.sleeves[0]);
         assert_eq!(opening::check_setup_shape(v), Err(Error::BadConfig));

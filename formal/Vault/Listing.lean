@@ -5,7 +5,7 @@ import Vault.AgentBounds
 
 A trading sleeve swaps only tokens on its list. The passkey can add one
 (`enroll`) and, since an expandable list has room for eight, take one off
-again (`unlist`).
+again (`unlist`). A sleeve opened without a list (`anyToken`) trades any token.
 -/
 
 namespace Vault
@@ -39,17 +39,18 @@ def removal_leaves_nothing : Prop :=
       z.lamports = s.lamports ∧ z.tokens = s.tokens ∧
       z.destinations = s.destinations ∧ z.cfg = s.cfg
 
-/-- **A swap trades only a token on its sleeve's list.** In every reachable
-    state, a swap that starts trades a token that its sleeve lists at that
-    moment, against the sleeve's reserve. Tokens can leave a list, so this is
-    more than the check made when the swap was recorded.
+/-- **A swap trades only a token on its sleeve's list, unless the vault was
+    opened with no list there.** In every reachable state, a swap that starts
+    trades against its sleeve's reserve, and unless that sleeve has no list,
+    the token is on the list at that moment. Tokens can leave a list, so this
+    is more than the check made when the swap was recorded.
 
     Not claimed: anything about what the token is or is worth. -/
 def swap_trades_listed : Prop :=
   ∀ {env : Env} {hist : List Event} {s z : State} {signer : Address} {p : Proposal}
     {a : SwapAccounts} {following : Option (Nat × SwapAccounts)} {to : Payee},
     Reach env hist s → Step env s (.beginSwap signer p a following to) z →
-      p.token s ∈ s.listed p.sleeve ∧
+      ((s.cfg.sleeve p.sleeve).anyToken = false → p.token s ∈ s.listed p.sleeve) ∧
       (p.input = reserveOf s p.sleeve ∨ p.output = reserveOf s p.sleeve)
 
 /-- **A token can be removed.** A run that opens a vault whose trading
@@ -61,6 +62,14 @@ def remove_token_reachable : Prop :=
     Reach world [.unlist 1 12 Example.t2, .record 9 buy, .enroll 1 13 Example.t1,
       .walletOpen o Example.t0] z ∧
     buy.output = 12 ∧ z.listed 1 = [13] ∧ z.slot = .empty ∧ z.counter = 3
+
+/-- **A sleeve can be opened without a list.** A run that opens a vault whose
+    trading sleeve has no list, then records and approves a buy of token 12,
+    which no list names. The buy still needs the passkey. -/
+def no_list_reachable : Prop :=
+  ∃ (world : Env) (o : Opening) (buy : Proposal) (z : State),
+    Reach world [.approve buy Example.t1, .record 9 buy, .walletOpen o Example.t0] z ∧
+    buy.output = 12 ∧ (∀ i, z.listed i = []) ∧ z.slot = .approved buy 2
 
 end Claim
 
@@ -94,9 +103,9 @@ theorem removal_leaves_nothing : Claim.removal_leaves_nothing := by
     · exact (slot_unlist_held h).2
     · exact (sales_unlist_held h).2
 
-/-- A swap waiting in the vault trades a listed token against the reserve. -/
+/-- A swap waiting in the vault trades a token its sleeve may trade, against the reserve. -/
 private def Listed (s : State) (p : Proposal) : Prop :=
-  p.isMove = false → p.token s ∈ s.listed p.sleeve ∧
+  p.isMove = false → mayTrade s p.sleeve (p.token s) ∧
     (p.input = reserveOf s p.sleeve ∨ p.output = reserveOf s p.sleeve)
 
 private theorem held_listed (r : Reach env hist s) : ∀ p ∈ s.slot.held ++ s.sales.held, Listed s p := by
@@ -109,7 +118,7 @@ private theorem held_listed (r : Reach env hist s) : ∀ p ∈ s.slot.held ++ s.
       case enroll i m t =>
         intro p h hm
         obtain ⟨mem, side⟩ := ih p h hm
-        refine ⟨?_, side⟩
+        refine ⟨mem.imp id fun mem => ?_, side⟩
         simp only [after, controlAfter]
         split
         · exact List.mem_append_left _ mem
@@ -121,7 +130,7 @@ private theorem held_listed (r : Reach env hist s) : ∀ p ∈ s.slot.held ++ s.
           · exact ⟨List.mem_append_left _ (slot_unlist_held h).1, (slot_unlist_held h).2⟩
           · exact ⟨List.mem_append_right _ (sales_unlist_held h).1, (sales_unlist_held h).2⟩
         obtain ⟨mem, side⟩ := ih p old hm
-        refine ⟨?_, side⟩
+        refine ⟨mem.imp id fun mem => ?_, side⟩
         simp only [after, controlAfter]
         split
         · rename_i same
@@ -173,7 +182,8 @@ theorem swap_trades_listed : Claim.swap_trades_listed := by
   intro env hist s z signer p a following to r step
   cases step with | commit _ g _ _ _ =>
     obtain ⟨_, _, _, ⟨tm, hs, _⟩, _, _, _, _, _, hm⟩ := g
-    exact held_listed r p (by simp [hs, Slot.held]) hm
+    obtain ⟨may, side⟩ := held_listed r p (by simp [hs, Slot.held]) hm
+    exact ⟨fun list => may.resolve_left (by simp [list]), side⟩
 
 open Example in
 theorem remove_token_reachable : Claim.remove_token_reachable := by
@@ -201,5 +211,31 @@ theorem remove_token_reachable : Claim.remove_token_reachable := by
     .commit 3 ⟨by unfold Active; decide, by decide, by decide, by decide,
       (by rintro (⟨_, _, h, _⟩ | ⟨_, _, h, _⟩) <;> cases h), by unfold verify; decide⟩ trivial (by trivial) (.inl rfl)
   exact ⟨world, o, buy, _, (((Run.nil.next openingStep).next add).next ask).next remove, rfl, rfl, rfl, rfl⟩
+
+open Example in
+theorem no_list_reachable : Claim.no_list_reachable := by
+  let config := { cfg with hash := 101, sleeves := [{ reserve := 8 }, { reserve := 8, anyToken := true }] }
+  let d := { deployment with committedSetup := config }
+  let o := { opening with cfg := config }
+  let buy : Proposal := { proposal with seq := 1, recordedAt := 1 }
+  let world : Env := { env with
+    deployment := d
+    signed := fun k m => k = config.credential ∧ m ∈
+      [⟨1,1,2,14,t0,.confirm 101 11⟩, ⟨1,1,2,2,t1,.approve buy⟩] }
+  let a := after d 0 (initial world) (.walletOpen o t0)
+  let b := after d 1 a (.record 9 buy)
+  have openingStep : Step world (initial world) (.walletOpen o t0) a :=
+    .commit 0 (by
+      refine ⟨by decide, ?_, by decide, ?_⟩
+      · constructor <;> decide
+      · unfold verify; decide) trivial (by unfold balancesOK; dsimp [moves, funded, tokenTransfer, wrappedCredit]; decide) (.inl rfl)
+  have ask : Step world a (.record 9 buy) b :=
+    .commit 1 (by simp only [Allowed, Active, free, a, after, controlAfter]; decide) trivial (by trivial) (.inl rfl)
+  have approve : Step world b (.approve buy t1) (after d 2 b (.approve buy t1)) :=
+    .commit 2 ⟨by unfold Active; decide, rfl, by decide, by unfold verify; decide⟩ trivial (by trivial) (.inl rfl)
+  refine ⟨world, o, buy, _, ((Run.nil.next openingStep).next ask).next approve, rfl, fun i => ?_, rfl⟩
+  match i with
+  | 0 | 1 => rfl
+  | _ + 2 => rfl
 
 end Vault

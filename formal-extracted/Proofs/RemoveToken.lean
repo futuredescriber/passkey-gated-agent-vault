@@ -574,7 +574,7 @@ theorem remove_token_refines_model
   · simp [hl.confirmed, ho.2.1]
   · simp [hl.locked, hlk.1]
   · rw [hl.exitTo, exitToOf]; simp [hlk.2]
-  · exact (hl.expandable _ hlt).mpr hconf.2
+  · exact (hl.mode _ hlt).1.mpr hconf.2
   · rw [hl.listed _ hlt]; exact List.mem_map_of_mem hm
   · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl
     have hcnt : (setSleeve (dropTrades v sleeve mint) sleeve.val sl').sleeve_count = v.sleeve_count := rfl
@@ -584,10 +584,12 @@ theorem remove_token_refines_model
     · intro j hj
       rw [hcnt] at hj
       simp only [Vault.controlAfter]
-      rw [g12 j hj, hset j (by unfold SleeveBound at hb; omega)]
-      by_cases hji : j = sleeve.val
-      · subst hji; simp only [↓reduceIte]; rw [hot]
-      · simp [hji]
+      have same : (sleeveAt (setSleeve (dropTrades v sleeve mint) sleeve.val sl') j).strict = (sleeveAt v j).strict := by
+        rw [hset j (by unfold SleeveBound at hb; omega)]
+        by_cases hji : j = sleeve.val
+        · subst hji; simp only [↓reduceIte]; rw [hot]
+        · simp [hji]
+      rw [same]; exact g12 j hj
     · intro j hj
       rw [hcnt] at hj
       simp only [Vault.controlAfter]
