@@ -10,6 +10,7 @@ import Proofs.FinishSwap
 import Proofs.Open
 import Proofs.Move
 import Proofs.Sales
+import Proofs.RemoveToken
 
 /-!
 # The account invariants over a run of the program
@@ -37,7 +38,8 @@ are then restated for reachable accounts (the `*_reach` corollaries).
 - `take` (`sweep`), which returns sleeve `i`'s positions, stored in sleeve
   `i` (`sleeve_mut(index)` in `ix/exit.rs`);
 - `add_token`, which returns sleeve `i` (`sleeve_mut(sleeve)` in
-  `ix/settings.rs`).
+  `ix/settings.rs`);
+- `remove_token`, which returns the account (`ix/settings.rs`).
 
 `sleeve_mut(i)` (`programs/vault/src/state.rs`) refuses an index at or past
 the sleeve count, so those steps name a sleeve below the count. Instructions
@@ -151,6 +153,8 @@ inductive Step : state.Vault → state.Vault → Prop
   | addToken (v : state.Vault) (i : Nat) (hi : i < v.sleeve_count.val) (mint : Bytes32) (sl' : state.Sleeve)
       (h : listing.add_token (sleeveAt v i) mint = ok (.Ok (), sl')) :
       Step v (setSleeve v i sl')
+  | removeToken (v v' : state.Vault) (sleeve : U8) (hi : sleeve.val < v.sleeve_count.val) (mint : Bytes32)
+      (h : listing.remove_token v sleeve mint = ok v') : Step v v'
   | record (v v' : state.Vault) (now : I64) (t : proposal.Terms)
       (h : proposal.record v now t = ok (.Ok (), v')) : Step v v'
   | charge (v v' : state.Vault) (now : I64)
@@ -228,6 +232,18 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     have hk := listedOK_add_token (sleeveAt v i) mint (.Ok ()) sl' hc
     have hfr := add_token_frame (sleeveAt v i) mint (.Ok ()) sl' hc
     exact inv_of_frame hi (frame_setSleeve (by omega) ⟨hk.1, by rw [hfr], hk.2⟩) hi.wf.1 hi.wf.2.1 hi.wf.2.2
+  | removeToken _ sleeve hix mint h =>
+    have := hi.bound; unfold SleeveBound at this
+    have h4 : sleeve.val < 4 := by omega
+    have hc := remove_token_spec v sleeve mint h4
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨sl', rfl, hot, hls⟩ := hc
+    have hot' := hot; unfold OnlyTokens at hot'
+    have hf := frame_setSleeve (v := dropTrades v sleeve mint) h4 (sl := sl')
+      ⟨by rw [hot']; rfl, by rw [hot']; rfl, listedOK_unlist hot hls⟩
+    have hwf := dropTrades_wf hi.wf sleeve mint
+    exact inv_of_frame hi ⟨hf.opened, hf.confirmed, hf.active, hf.executor, hf.proposer, hf.window, hf.count,
+      hf.sleeves, hf.dests, hf.dcount, hf.creator⟩ hwf.1 hwf.2.1 hwf.2.2
   | record _ now t h =>
     have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc
@@ -331,6 +347,7 @@ theorem wallet_open_inv {H : Type} (Hi : opening.Host H) (h : H) (hh : HostOk Hi
                sleeves := (List.range v4.sleeve_count.val).map fun i =>
                  { reserve := addr (sleeveAt v4 i).reserve_mint,
                    expandable := decide ((sleeveAt v4 i).strict = 2#u8),
+                   anyToken := decide ((sleeveAt v4 i).strict = 0#u8),
                    starterTokens := (listedOf v4 i).map addr } },
       signer := 0, float := 0, held := 0, vaultRentCharge := 0, ataRentCharge := 0 }
   have hcfg : CfgRead addr v4 o.cfg :=
@@ -473,6 +490,19 @@ theorem add_token_refines_model_reach
         (Vault.controlAfter now s (.enroll sleeve.val (addr mint) t)) ⦄ :=
   add_token_refines_model addr d sig now s t v sleeve mint hl (reachable_inv hr).opened
     (reachable_inv hr).bound hinj hzero hsup h1
+
+theorem remove_token_refines_model_reach
+    (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
+    (s : Vault.State) (t : Vault.Ticket) (v : state.Vault) (sleeve : U8) (mint : Bytes32)
+    (hl : Links addr v s) (hr : Reachable v) (hinj : Function.Injective addr)
+    (h1 : listing.check_remove_token v now sleeve mint = ok (.Ok ())) :
+    listing.remove_token v sleeve mint ⦃ v' =>
+      (Vault.verify d sig s now.val 16 t (.removeMint (addr mint) sleeve.val) →
+        Vault.Allowed d sig now.val s (.unlist sleeve.val (addr mint) t)) ∧
+      Links addr v' (Vault.controlAfter now.val s (.unlist sleeve.val (addr mint) t)) ∧
+      v'.action_counter = v.action_counter ⦄ :=
+  remove_token_refines_model addr d sig now s t v sleeve mint hl (reachable_inv hr).opened
+    (reachable_inv hr).bound (reachable_inv hr).wf.2.2 (reachable_inv hr).setup.window hinj h1
 
 theorem record_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)

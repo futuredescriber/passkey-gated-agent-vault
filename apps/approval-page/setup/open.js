@@ -22,7 +22,7 @@ import * as X from './extension.js';
 import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
 import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, restoreRefundKey, savePendingRefundKey } from './refund-store.js';
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
-import { DEFAULTS, NEVER_TRADES, forbiddenCreators, readSetup, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
+import { DEFAULTS, NEVER_TRADES, NO_LIST, forbiddenCreators, readSetup, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
 import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { $, Stop, checkNetwork, endpointProblem, fail, inAppStop, li, setState, show, showAddress, stop } from './ui.js';
 
@@ -116,6 +116,8 @@ function progress(state) {
   $('open-progress').hidden = !n;
   $('open-progress').dataset.step = String(n ?? 0);
   $('open-progress-text').textContent = n ? `${n} of 5` : '';
+  $('open-no-list').hidden = !(n && state !== 'open-done' && $('open-no-list').textContent); // empty unless the owner chose no token list
+  $('open-choose-no-list').hidden = n !== 1; // the setup is made in step 1
   $('open-intro').hidden = n !== 1; // the short welcome, on step 1 only
 }
 
@@ -135,6 +137,11 @@ async function run(flowId, flow, reply) {
   nameAgent(flow.link.name);
   $('open-note').textContent = reply ? C.otherTab : '';
   const save = () => saveFlow(store, flowId, flow);
+  const showNoList = () => {
+    $('open-no-list').textContent = flow.noList ? NO_LIST : '';
+    $('open-no-list-box').checked = flow.noList === true;
+  };
+  showNoList();
   const msg = (t = '') => {
     $('open-msg').textContent = t;
   };
@@ -199,6 +206,16 @@ async function run(flowId, flow, reply) {
     return fail(e, flow.rpc);
   }
 
+  // The owner's own choice, never the link's: no token list. Only until the setup is made.
+  $('open-no-list-box').onchange = () => {
+    if (flow.step !== 'passkey' || button.disabled) return showNoList();
+    flow.noList = $('open-no-list-box').checked;
+    save();
+    showNoList();
+    progress('open-passkey');
+    details(flow, null, { save, flowId });
+  };
+
   const render = async () => {
     details(flow, flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null, { save, flowId });
     try {
@@ -245,7 +262,7 @@ async function run(flowId, flow, reply) {
       if (!V.equalBytes(rpIdHash, V.rpIdHash(location.hostname))) throw new Error("The passkey's relying party is not this page's host.");
       const passkey = { pubkey: V.compressP256(new Uint8Array(res.getPublicKey())), rpIdHash, origin: location.origin };
       const refund = await newRefundKey();
-      const setup = S.buildOpenSetup({ link: flow.link, passkey, refundAddress: refund.address, network: DEPLOYMENTS[PROGRAM_ID] });
+      const setup = S.buildOpenSetup({ link: flow.link, noList: flow.noList === true, passkey, refundAddress: refund.address, network: DEPLOYMENTS[PROGRAM_ID] });
       readSetup({ programId: PROGRAM_ID, bytes: setup });
       // Kept before anything leaves the page: the refund key belongs to these exact settings.
       savePendingRefundKey(store, V.hexEncode(V.setupHash(setup)), refund.secret);
@@ -543,7 +560,7 @@ function details(flow, s, { save, flowId }) {
       S.agentRow(flow.link.name, flow.link.agent),
       `Funding amount: ${sol(flow.link.amount)} (${flow.link.amount} lamports)`,
       `Agent fee: ${sol(DEFAULTS.agentFee)}`,
-      ...sleeveLines(S.linkSleeves(flow.link)),
+      ...sleeveLines(S.linkSleeves(flow.link, flow.noList === true)),
       `Program: ${PROGRAM_ID}`,
     ];
   $('open-lines').replaceChildren(...[...lines, `Network endpoint: ${flow.rpc ? T.clean(flow.rpc, 120) : 'none yet'}`].map((l) => li(l)));

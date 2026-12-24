@@ -46,7 +46,7 @@ namespace Claim
     `record`, `recordSales`, `approve`, `approveSales`, `loadSale`, `beginSwap`,
     `finishSwap` or `executeMove` is accepted, for any
     signature relation, `runtimeOK` or balances; and neither is `cancel`,
-    `enroll`, `lock` or `walletOpen`. A swap begun before the lock cannot
+    `enroll`, `unlist`, `lock` or `walletOpen`. A swap begun before the lock cannot
     exist: `lock` itself is refused while a snapshot is open.
 
     Not claimed: that each listed event is accepted (see
@@ -85,7 +85,7 @@ def lock_keeps_exits_open : Prop :=
     sweepSol, stray, wrap, sweepIn or an outside deposit
     (`Event.afterExit`). No `record`, `recordSales`, `approve`, `approveSales`,
     `loadSale`, `beginSwap`, `finishSwap`,
-    `executeMove`, `cancel`, `enroll`, `close` or `walletOpen` is accepted.
+    `executeMove`, `cancel`, `enroll`, `unlist`, `close` or `walletOpen` is accepted.
 
     Not claimed: that the listed events are accepted. -/
 def exit_effective : Prop :=

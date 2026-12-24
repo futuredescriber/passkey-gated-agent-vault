@@ -223,6 +223,12 @@ structure Claims : Prop where
   loaded_sale_authorized : Vault.Claim.loaded_sale_authorized
   sales_loaded_once : Vault.Claim.sales_loaded_once
   sale_list_reachable : Vault.Claim.sale_list_reachable
+  -- Token lists. Each proposition is the `Vault.Claim` definition of the same name in
+  -- Vault/Listing.lean.
+  removal_leaves_nothing : Vault.Claim.removal_leaves_nothing
+  swap_trades_listed : Vault.Claim.swap_trades_listed
+  remove_token_reachable : Vault.Claim.remove_token_reachable
+  no_list_reachable : Vault.Claim.no_list_reachable
 
 theorem certified : Claims where
   net_all := @Spec.net_all
@@ -276,5 +282,9 @@ theorem certified : Claims where
   loaded_sale_authorized := Vault.loaded_sale_authorized
   sales_loaded_once := Vault.sales_loaded_once
   sale_list_reachable := Vault.sale_list_reachable
+  removal_leaves_nothing := Vault.removal_leaves_nothing
+  swap_trades_listed := Vault.swap_trades_listed
+  remove_token_reachable := Vault.remove_token_reachable
+  no_list_reachable := Vault.no_list_reachable
 
 end Blueprint

@@ -14,7 +14,7 @@
 //!                                         | SHA-256 of its wire bytes (32)
 //! | destination count (u8) | destination wallets (32 each)
 //! | sleeve count (u8) | per sleeve: reserve mint (32) | per-trade cap (u64) | 24-hour cap (u64)
-//!                       | strict (u8: 1 fixed, 2 expandable) | token count (u8) | token mints (32 each)
+//!                       | strict (u8: 0 no list, 1 fixed, 2 expandable) | token count (u8) | token mints (32 each)
 //! ```
 
 use crate::error::VaultError;

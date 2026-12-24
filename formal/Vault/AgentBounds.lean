@@ -11,7 +11,7 @@ proposition `Claim.foo`.
 
 Events are sorted by what their guard (`Allowed`) demands:
 
-* passkey-signed (`Event.passkeySigned`): `walletOpen`, `enroll`, `approve`,
+* passkey-signed (`Event.passkeySigned`): `walletOpen`, `enroll`, `unlist`, `approve`,
   `approveSales`, `withdraw`, `exit`, `lock`. Their guard contains `verify`, which asks the
   environment's signature relation for a message under the committed
   credential and consumes one action counter.
@@ -30,7 +30,7 @@ open Spec
 
 /-- The events whose guard demands a passkey signature (`verify`). -/
 def Event.passkeySigned : Event → Bool
-  | .walletOpen .. | .enroll .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => true
+  | .walletOpen .. | .enroll .. | .unlist .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => true
   | _ => false
 
 /-- What a passkey-signed event has the passkey sign: the kind of action, the
@@ -39,6 +39,7 @@ def Event.passkeySigned : Event → Bool
 def Event.request (s : State) : Event → Option (Nat × Ticket × Payload)
   | .walletOpen o t => some (14, t, .confirm o.cfg.hash o.signer)
   | .enroll i m t => some (13, t, .addMint m i)
+  | .unlist i m t => some (16, t, .removeMint m i)
   | .approve p t => some (2, t, .approve p)
   | .approveSales ps t => some (15, t, .approveSales ps)
   | .withdraw w _ t => some (3, t, .withdraw w)
@@ -50,7 +51,7 @@ def Event.request (s : State) : Event → Option (Nat × Ticket × Payload)
     wallet's or recovery key's signature: the agent's own instructions and
     the ones anyone can submit. -/
 def Event.agentOrAnyone : Event → Bool
-  | .walletOpen .. | .enroll .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => false
+  | .walletOpen .. | .enroll .. | .unlist .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => false
   | .close _ => false
   | _ => true
 
@@ -152,6 +153,7 @@ theorem signed_request (g : Allowed d sig now s e) (h : e.passkeySigned = true) 
   cases e <;> first | (cases h; done) | skip
   case walletOpen o t => exact ⟨14, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
   case enroll i m t => exact ⟨13, t, _, rfl, g.2.2.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.2.2.1.symm⟩
+  case unlist i m t => exact ⟨16, t, _, rfl, g.2.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.2.1.symm⟩
   case approve p t => exact ⟨2, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
   case approveSales ps t => exact ⟨15, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
   case withdraw w to t => exact ⟨3, t, _, rfl, g.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.1.symm⟩
@@ -262,6 +264,15 @@ theorem held_terms (r : Reach env hist s) :
             List.length_singleton] at len ⊢
           omega
       case walletOpen => simp [Slot.held, SaleList.held]
+      case unlist i m t =>
+        refine ⟨fun p h => ih.1 p ?_, fun p h => ih.2.1 p ?_,
+          Nat.le_trans (held_unlist s i m).length_le ih.2.2⟩
+        · rcases s.slot.unlist_or i m with e | e <;> rw [e] at h
+          · exact h
+          · cases h
+        · rcases s.sales.unlist_or i m with e | e <;> rw [e] at h
+          · exact h
+          · cases h
       all_goals first
         | exact ih
         | (simp [Slot.held, SaleList.held]; done)
@@ -400,6 +411,9 @@ theorem begun_proposals_unique : Claim.begun_proposals_unique := by
       refine ⟨List.nodup_range' .., by omega, .inr ⟨trivial, fun n h => ?_⟩⟩
       have := List.mem_range'_1.1 h
       omega
+    case unlist i m t =>
+      have sub := (held_unlist a i m).map Proposal.seq
+      exact ⟨sub.nodup once, Nat.le_refl _, .inl fun _ h => sub.subset h⟩
     case approve | approveSales =>
       rw [g.2.1] at once ⊢
       exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
@@ -947,6 +961,9 @@ private theorem approved_step (step : Step env s e z) :
       obtain ⟨_, _, _, ⟨tm, hs, _⟩, _⟩ := g
       simp [Slot.standing, hs, none, Nat.add_comm]
       exact fun _ => .inr
+    case unlist i m t =>
+      rcases s.slot.unlist_or i m with h | h <;> rcases s.sales.unlist_or i m with h' | h' <;>
+        simp +contextual [h, h', none, Slot.standing, SaleList.standing]
     case approve p t => simp [Slot.standing, g.2.1, none, Nat.add_comm]
     case approveSales ps t => simp +contextual [SaleList.standing, g.2.1, none]
     case loadSale signer p =>

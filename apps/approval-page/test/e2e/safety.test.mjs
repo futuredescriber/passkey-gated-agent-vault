@@ -35,7 +35,7 @@ test.before(async () => {
 });
 test.after(teardown);
 
-test('owner reviews and enrolls a mint with a separate passkey action', async () => {
+test('owner reviews and enrolls a mint with a separate passkey action, and takes it off the same way', async () => {
   const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, perTradeCap: 10_000_000n,
     dayCap: 50_000_000n, strict: true, expandable: true, tokens: [] }] });
   const address = link(PORT_A, { do: 'addtoken', rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 });
@@ -43,6 +43,22 @@ test('owner reviews and enrolls a mint with a separate passkey action', async ()
   assert.ok((await textOf(A.page, '#sentence')).includes(token));
   assert.equal(await confirmAndGo(A.page, 'ADD'), 'done');
   assert.deepEqual(env.vault(ctx.vault).sleeves[1].tokens, [token]);
+  assert.equal(await open(A.page, link(PORT_A, { do: 'removetoken', rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 })), 'ready');
+  assert.equal(await textOf(A.page, '#sentence'), `Remove mint ${token} from the trade list of Sleeve 1.`);
+  assert.equal(await confirmAndGo(A.page, 'REMOVE'), 'done');
+  assert.deepEqual(env.vault(ctx.vault).sleeves[1].tokens, []);
+});
+
+test('a sleeve without a token list: the card of a buy says so, and there is no list to change', async () => {
+  const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, perTradeCap: 50_000_000n,
+    dayCap: 50_000_000n, strict: false, tokens: [] }] });
+  const { seq } = await propose(ctx, swap());
+  assert.equal(await open(A.page, approveLink(ctx, seq)), 'ready');
+  assert.match(await textOf(A.page, 'body'), /This sleeve has no token list.*You never chose this token/);
+  for (const action of ['addtoken', 'removetoken']) {
+    await open(A.page, link(PORT_A, { do: action, rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 }));
+    assert.match(await textOf(A.page, '#error-text'), /has no token list.*It can trade any token/);
+  }
 });
 
 async function clearProposal(ctx) {

@@ -65,6 +65,10 @@ const count = (file, pattern, expected) => {
 };
 count('README.md', /\b(\d+) model claims\b/g, model.length);
 count('README.md', /\b(\d+) extracted claims\b/g, extracted.length);
+for (const [, m, e] of read('README.md').matchAll(/\b(\d+) and (\d+) certified claims\b/g)) {
+  if (Number(m) !== model.length || Number(e) !== extracted.length) problems.push(`README.md: says ${m} and ${e} certified claims, the certificates have ${model.length} and ${extracted.length}`);
+}
+count('formal-extracted/README.md', /\*\*(\d+)\*\* end-to-end extracted claims/g, extracted.length);
 count('formal/README.md', /\*\*(\d+) public theorems\*\*/g, model.length);
 count('formal-extracted/README.md', /\((\d+) certified claims\)/g, extracted.length);
 

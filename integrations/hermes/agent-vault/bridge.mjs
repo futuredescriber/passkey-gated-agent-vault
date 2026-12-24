@@ -282,7 +282,7 @@ async function invite({ args, config, releaseDir, env, allowMainnet }) {
   const { manifest, fingerprint } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const lamports = lamportsOf(args.amount_sol);
-  if (args.token_list !== 'fixed' && args.token_list !== 'expandable') fail('token_list must be fixed or expandable');
+  if (!['fixed', 'expandable'].includes(args.token_list)) fail('token_list must be fixed or expandable');
   const mode = args.token_list;
   const mints = starterMints(args.starter_mints, mode);
   const agentName = agentNameOf(args.agent_name);
@@ -977,7 +977,8 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   // A passkey made on another page is not adopted, and its invitation stays unused.
   if (typeof manifest.origin !== 'string' || !V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(manifest.origin)))) return null;
   if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
-  if ((sleeve.expandable === true) !== (invitation.mode === 'expandable') || !sameList(sleeve.tokens, invitation.mints)) return null;
+  // The owner may choose no token list on the page, whatever the invitation says (no link can).
+  if (sleeve.strict && ((sleeve.expandable ? 'expandable' : 'fixed') !== invitation.mode || !sameList(sleeve.tokens, invitation.mints))) return null;
   if (sleeve.perTradeCap !== defaults.perTradeCap || sleeve.dayCap !== defaults.dayCap || s.agentFee !== defaults.agentFee) return null;
   const checked = await checkVault({ rpc, setup: { network: s.network, programId: s.programId, bytes: s.bytes, openSignature: signature } });
   if (checked.state === 'waiting') return 'later';
@@ -987,7 +988,7 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   const record = path.join(dir, 'vaults', `${s.vault}.json`);
   if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null, ...(invitation.agentName && { agentName: invitation.agentName }) });
   writeJson(file, { ...invitation, used: true, vault: s.vault });
-  return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator };
+  return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator, ...(!sleeve.strict && { tokenList: 'none' }) };
 }
 
 const transfer = (from, to, lamports) => ({

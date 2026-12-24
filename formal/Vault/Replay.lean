@@ -83,6 +83,17 @@ theorem used_once (r : Reach env hist s) (emit : Event → Option Nat) (left : S
 /-- Every proposal or sale waiting in the vault. -/
 def State.held (s : State) : List Proposal := s.slot.held ++ s.sales.held
 
+/-- Taking a token off a list only drops what is held. -/
+theorem held_unlist (s : State) (i : Nat) (m : Address) :
+    ((s.slot.unlist i m).held ++ (s.sales.unlist i m).held).Sublist s.held := by
+  refine List.Sublist.append ?_ ?_
+  · rcases s.slot.unlist_or i m with h | h <;> rw [h]
+    · exact .refl _
+    · exact List.nil_sublist _
+  · rcases s.sales.unlist_or i m with h | h <;> rw [h]
+    · exact .refl _
+    · exact List.nil_sublist _
+
 theorem held_without {ps : List Proposal} {tm : Int} {n : Nat} :
     ((SaleList.approved ps tm).without n).held = ps.filter (·.seq != n) := by
   simp only [SaleList.without]; split <;> simp_all [SaleList.held]
@@ -107,7 +118,7 @@ theorem executed_once (r : Reach env hist s) :
     ∀ n ∈ hist.filterMap Event.executed, n ≤ s.seq ∧ n ∉ s.held.map Proposal.seq := by
   refine used_once r Event.executed (fun s => s.held.map Proposal.seq) rfl ?_
   intro a e b step once
-  cases step with | commit now g =>
+  cases step with | commit now g runtime funds seq =>
     cases e <;> simp only [Event.executed, State.held, after, controlAfter, Option.toList] at once ⊢
     case walletOpen o t => simp [g.1.2.2.1, Slot.held, SaleList.held]
     case record signer p => simp [g.2.2.2.1, Slot.held, SaleList.held]
@@ -126,6 +137,9 @@ theorem executed_once (r : Reach env hist s) :
       obtain ⟨nodup, sub⟩ := load_seqs (tm := tm) (by simpa [Slot.held, SaleList.held] using once) mem
       exact ⟨by simpa [Slot.held, SaleList.load] using nodup, Nat.le_refl _,
         .inl (by simpa [Slot.held, SaleList.held, SaleList.load] using sub)⟩
+    case unlist i m t =>
+      have sub := (held_unlist a i m).map Proposal.seq
+      exact ⟨sub.nodup once, Nat.le_refl _, .inl fun _ h => sub.subset h⟩
     case finishSwap p a route n =>
       obtain ⟨_, _, ⟨tm, hs⟩, _⟩ := g
       rw [hs] at once ⊢

@@ -557,17 +557,18 @@ theorem record_sales_refines_model
     · rw [hsl]; intro e; exact hnt (UScalar.eq_of_val_eq e)
     · simp only [saleOf, t5, t6]; exact fun e => hne (hinj e)
     · rw [hsl, hRs]; simp only [saleOf, t6, e6]
-    · rw [hsl, hl.listed _ e4, listedOf_eq]
+    · by_cases hany : (sleeveAt v (termAt terms k).sleeve.val).strict = 0#u8
+      · exact Or.inl (hsl ▸ (hl.mode _ e4).2.mpr hany)
+      right
+      rw [hsl, hl.listed _ e4, listedOf_eq]
       simp only [saleOf, t5]
       have hin : (termAt terms k).input_mint ≠ (sleeveAt v (termAt terms k).sleeve.val).reserve_mint := by
         rw [← e6]; exact hne
       have hother : otherOf (sleeveAt v (termAt terms k).sleeve.val) (termAt terms k) =
           (termAt terms k).input_mint := by simp [otherOf, hin]
       rw [hother] at hlist
-      have hstrict : (sleeveAt v (termAt terms k).sleeve.val).strict ≠ 0#u8 := by
-        rcases hset.strict _ e4 with e | e <;> rw [e] <;> decide
       rcases hlist with h | h | h
-      · exact absurd h hstrict
+      · exact absurd h hany
       · exact absurd h.symm hin
       · exact List.mem_map_of_mem h
   · obtain ⟨g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, g16, g17⟩ := hl

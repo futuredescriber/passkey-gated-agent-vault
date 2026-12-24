@@ -212,7 +212,7 @@ theorem add_token_refines_model
         · simp [hl.confirmed, ho.2.1]
         · simp [hl.locked, hlk.1]
         · rw [hl.exitTo, exitToOf]; simp [hlk.2]
-        · exact (hl.expandable _ hlt).mpr (hS ▸ hconf.2)
+        · exact (hl.mode _ hlt).1.mpr (hS ▸ hconf.2)
         · simp only [Vault.canListMint, Vault.reserveOf, Bool.and_eq_true, bne_iff_ne, ne_eq, hsup, and_true]
           refine ⟨fun e => hnz (hinj (e.trans hzero.symm)), fun e => ?_⟩
           rw [hl.reserve _ hlt, hS] at e
@@ -223,10 +223,12 @@ theorem add_token_refines_model
           · intro j hj
             rw [hcnt] at hj
             simp only [Vault.controlAfter]
-            rw [g12 j hj, hset j (by unfold SleeveBound at hb; omega)]
-            by_cases hji : j = sleeve.val
-            · subst hji; simp only [↓reduceIte]; rw [hsl', hS]
-            · simp [hji]
+            have same : (sleeveAt (setSleeve v sleeve.val sl') j).strict = (sleeveAt v j).strict := by
+              rw [hset j (by unfold SleeveBound at hb; omega)]
+              by_cases hji : j = sleeve.val
+              · subst hji; simp only [↓reduceIte]; rw [hsl', hS]
+              · simp [hji]
+            rw [same]; exact g12 j hj
           · intro j hj
             rw [hcnt] at hj
             simp only [Vault.controlAfter]

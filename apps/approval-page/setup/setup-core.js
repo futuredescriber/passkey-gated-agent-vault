@@ -230,7 +230,7 @@ const MAX_STARTER_MINTS = 8;
  * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`, then an optional `&name`
  * (a label, never checked) and an optional `&sleeves` (the trading sleeves after
  * the treasury, each `sol` or `usdc`, comma-separated, at most three; `sol`
- * when absent). `mints` and `mode` are the first trading sleeve's. It carries public values only (no endpoint, no caps); the page shows them all
+ * when absent). `mints` and `mode` are the first trading sleeve's. Only the owner can choose no token list, on the page: a link that asks for it is refused. It carries public values only (no endpoint, no caps); the page shows them all
  * before anything is signed. Throws a LinkError, never echoing a value.
  */
 export function parseOpenLink(params, { programId }) {
@@ -270,7 +270,7 @@ export function parseOpenLink(params, { programId }) {
   }
   if (new Set(mints).size !== mints.length) bad('mints list a token twice');
   const mode = seen.get('mode');
-  if (mode !== 'fixed' && mode !== 'expandable') bad('mode is neither fixed nor expandable');
+  if (!['fixed', 'expandable'].includes(mode)) bad('mode is not fixed or expandable');
   let name = null;
   if (seen.has('name')) {
     try {
@@ -291,14 +291,16 @@ export function parseOpenLink(params, { programId }) {
 }
 
 /** The sleeves a phone link asks for: the treasury, then its trading sleeves. */
-export const linkSleeves = (link) => setupSleeves(link.sleeves, { tokens: link.mints, expandable: link.mode === 'expandable' });
+/** `noList` is the owner's own choice on the page: the first trading sleeve then has no token list, whatever the link says. */
+export const linkSleeves = (link, noList = false) => setupSleeves(link.sleeves, noList ? { anyToken: true } : { tokens: link.mints, expandable: link.mode === 'expandable' });
 
 /**
  * The setup for a phone opening: as the kit's `buildSetup` with the release
  * defaults, the link's agent, mints and mode, the new passkey and refund key,
  * and the link's salt (the agent's invitation id, by which it finds the vault).
+ * `noList`: see `linkSleeves`.
  */
-export function buildOpenSetup({ link, passkey, refundAddress, network }) {
+export function buildOpenSetup({ link, noList = false, passkey, refundAddress, network }) {
   const addresses = [signingAddress(link.agent, 'the agent key'), signingAddress(refundAddress, 'the refund key')];
   rule(new Set(addresses).size === 2, 'the agent and the refund key must be different');
   if (!(link.salt instanceof Uint8Array) || link.salt.length !== 32) throw new Error('the salt must be 32 bytes');
@@ -313,7 +315,7 @@ export function buildOpenSetup({ link, passkey, refundAddress, network }) {
     passkeys: [{ pubkey: passkey.pubkey, rpIdHash: passkey.rpIdHash, origin: passkey.origin }],
     destinations: [], // the opening wallet becomes the only destination
     singleDestinationOk: true,
-    sleeves: linkSleeves(link),
+    sleeves: linkSleeves(link, noList),
   });
   return V.instructions.encodeSetup({ config, agentFee: DEFAULTS.agentFee, salt: link.salt });
 }

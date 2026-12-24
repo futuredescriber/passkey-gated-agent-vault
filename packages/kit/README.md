@@ -41,7 +41,10 @@ validator provides test mints at those addresses. On devnet use `--token MINT`
 with the intended devnet addresses. Choose `--token-list fixed` (default) or
 `--token-list expandable` at creation. To enroll another mint in an expandable
 vault, open the approval page, choose **Add trade token**, and review the full
-mint address before signing.
+mint address before signing. `--token-list any` opens the first trading sleeve
+without a list: it can trade any token that passes the program's checks, takes no
+`--token`, and can never be changed. The summary says what that gives up; see
+[the architecture](../../docs/ARCHITECTURE.md).
 
 A vault has a treasury (sleeve 0), where the opening and deposits land and
 withdrawals leave, and one to three trading sleeves. The treasury never
@@ -392,7 +395,7 @@ The defaults (`DEFAULTS` in `src/setup.js`) are devnet placeholders: 0.01 SOL
 per trade, 0.05 SOL per 24 hours, 0.01 SOL for `agentFee`, 2 minutes
 execution window (`--execution-window`, 30 to 600 seconds, fixed once the vault
 opens; every sale of a sale list shares it), and an empty `fixed` token list. **A fixed vault with no
-listed tokens can never trade**; pass `--token` or `--token-list expandable`.
+listed tokens can never trade**; pass `--token`, `--token-list expandable` or `--token-list any`.
 
 ## Vault verification (`checkVault`)
 

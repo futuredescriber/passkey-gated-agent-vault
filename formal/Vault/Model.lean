@@ -4,10 +4,14 @@ namespace Vault
 open Spec
 
 /-- One sleeve's settings, fixed at opening: its reserve asset, whether
-    the passkey may add tokens to its list, and its starting list. -/
+    the passkey may add tokens to its list and remove them, whether it has no
+    list and trades any token, and its starting list. The program also
+    refuses a sleeve without a list that is expandable, names a starting
+    token or is the treasury; the model does not need that. -/
 structure SleeveCfg where
   reserve : Address := 0
   expandable : Bool := false
+  anyToken : Bool := false
   starterTokens : List Address := []
   deriving DecidableEq, Repr, Inhabited
 
@@ -157,6 +161,7 @@ structure Withdrawal where
 inductive Payload
   | confirm (hash wallet : Nat)
   | addMint (mint : Address) (sleeve : Nat)
+  | removeMint (mint : Address) (sleeve : Nat)
   | approve (proposal : Proposal)
   /-- A whole sale list: every sale in it, with all its terms. -/
   | approveSales (sales : List Proposal)
@@ -195,6 +200,22 @@ def Slot.held : Slot → List Proposal
 /-- The sales in the list, pending or approved. -/
 def SaleList.held : SaleList → List Proposal
   | .empty => [] | .pending ps | .approved ps _ => ps
+
+/-- Whether the proposal is a swap in sleeve `i` with `mint` on one side. -/
+def Proposal.trades (p : Proposal) (i : Nat) (mint : Address) : Bool :=
+  !p.isMove && p.sleeve == i && (p.input == mint || p.output == mint)
+/-- The slot once `mint` leaves sleeve `i`'s list: emptied if it trades it. -/
+def Slot.unlist (i : Nat) (mint : Address) (q : Slot) : Slot :=
+  if q.held.any (·.trades i mint) then .empty else q
+/-- The sale list once `mint` leaves sleeve `i`'s list: emptied if any of its
+    sales trades it. -/
+def SaleList.unlist (i : Nat) (mint : Address) (l : SaleList) : SaleList :=
+  if l.held.any (·.trades i mint) then .empty else l
+theorem Slot.unlist_or (i : Nat) (m : Address) (q : Slot) : q.unlist i m = q ∨ q.unlist i m = .empty := by
+  unfold Slot.unlist; split <;> simp
+theorem SaleList.unlist_or (i : Nat) (m : Address) (l : SaleList) :
+    l.unlist i m = l ∨ l.unlist i m = .empty := by
+  unfold SaleList.unlist; split <;> simp
 
 structure SwapAccounts where
   vault : Address
@@ -252,6 +273,8 @@ structure Sweep where
 inductive Event
   | walletOpen (o : Opening) (t : Ticket)
   | enroll (sleeve : Nat) (mint : Address) (t : Ticket)
+  /-- Takes `mint` off sleeve `sleeve`'s list. -/
+  | unlist (sleeve : Nat) (mint : Address) (t : Ticket)
   | record (signer : Address) (p : Proposal)
   | cancel (signer : Address)
   | approve (p : Proposal) (t : Ticket)
@@ -282,7 +305,7 @@ inductive Event
   deriving DecidableEq, Repr
 
 def Event.tags : Event → List Nat
-  | .walletOpen .. => [29] | .enroll .. => [28]
+  | .walletOpen .. => [29] | .enroll .. => [28] | .unlist .. => [34]
   | .record .. => [1] | .cancel _ => [2]
   | .recordSales .. => [31] | .approveSales .. => [32] | .loadSale .. => [33]
   | .approve .. => [3] | .beginSwap .. => [4] | .finishSwap .. => [5] | .withdraw .. => [7] | .exit .. => [8]
@@ -301,6 +324,14 @@ def free (s : State) (now : Int) : Prop :=
   | .empty => True
   | .pending ps => ∀ q ∈ ps, now > q.approveBy
   | .approved _ atTime => now > min (2^63-1) (atTime + s.cfg.window)
+
+/-- An approval to trade `mint` in sleeve `i`, the slot's or the sale list's,
+    is still inside its execution window. -/
+def approvedToTrade (s : State) (now : Int) (i : Nat) (mint : Address) : Prop :=
+  (∃ p atTime, s.slot = .approved p atTime ∧ p.trades i mint = true ∧
+    now ≤ min (2^63-1) (atTime + s.cfg.window)) ∨
+  ∃ ps atTime, s.sales = .approved ps atTime ∧ (∃ p ∈ ps, p.trades i mint = true) ∧
+    now ≤ min (2^63-1) (atTime + s.cfg.window)
 
 structure openingOK (d : Deployment) (o : Opening) : Prop where
   signer : o.signer ∉ [0, d.intake, d.vault, d.sleeve, o.cfg.recovery, o.cfg.agent]
@@ -359,13 +390,19 @@ def canListMint (d : Deployment) (reserve mint : Address) : Bool :=
 /-- Sleeve `i`'s reserve asset. -/
 def reserveOf (s : State) (i : Nat) : Address := (s.cfg.sleeve i).reserve
 
-/-- What `record_sales` checks of one sale: a swap out of a listed token into
-    the reserve of a trading sleeve, with a minimum. -/
+/-- Sleeve `i` may trade `m` against its reserve: it has no list, or lists
+    `m`. The program also checks the mint itself (`read_mint`) each time a
+    trade is proposed, which the model leaves out. -/
+abbrev mayTrade (s : State) (i : Nat) (m : Address) : Prop :=
+  (s.cfg.sleeve i).anyToken = true ∨ m ∈ s.listed i
+
+/-- What `record_sales` checks of one sale: a swap out of a token the sleeve may
+    trade into the reserve of a trading sleeve, with a minimum. -/
 def saleTerms (s : State) (now : Int) (p : Proposal) : Prop :=
   p.amount > 0 ∧ p.amount ≤ max64 ∧ p.minOut > 0 ∧ p.minOut ≤ max64 ∧
   p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800 ∧
   p.sleeve < s.cfg.count ∧ p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.isMove = false ∧
-  p.input ≠ p.output ∧ p.output = reserveOf s p.sleeve ∧ p.input ∈ s.listed p.sleeve
+  p.input ≠ p.output ∧ p.output = reserveOf s p.sleeve ∧ mayTrade s p.sleeve p.input
 
 def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event → Prop
   | .walletOpen o t => (!s.opened ∧ s.counter = 0 ∧ s.seq = 0 ∧ !s.locked ∧ s.exitTo = none) ∧
@@ -375,6 +412,8 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
   | .enroll i mint t => Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable ∧
       canListMint d (reserveOf s i) mint ∧
       mint ∉ s.listed i ∧ (s.listed i).length < 8 ∧ verify d sig s now 13 t (.addMint mint i)
+  | .unlist i mint t => Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable ∧
+      mint ∈ s.listed i ∧ ¬approvedToTrade s now i mint ∧ verify d sig s now 16 t (.removeMint mint i)
   | .record signer p => Active s ∧ signer = s.cfg.agent ∧ free s now ∧
       p.seq = s.seq+1 ∧ p.seq ≤ max64 ∧ p.amount > 0 ∧
       p.amount ≤ max64 ∧ p.minOut ≤ max64 ∧ p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800 ∧
@@ -384,7 +423,7 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
       else
         p.sleeve ≠ 0 ∧ p.toSleeve = p.sleeve ∧ p.minOut > 0 ∧ p.input ≠ p.output ∧
         (p.input = reserveOf s p.sleeve ∨ p.output = reserveOf s p.sleeve) ∧
-        (if p.input = reserveOf s p.sleeve then p.output else p.input) ∈ s.listed p.sleeve
+        mayTrade s p.sleeve (if p.input = reserveOf s p.sleeve then p.output else p.input)
   | .cancel signer => s.opened ∧ signer = s.cfg.agent ∧ (s.slot ≠ .empty ∨ s.sales ≠ .empty)
   | .recordSales signer ps => Active s ∧ signer = s.cfg.agent ∧ free s now ∧
       ps ≠ [] ∧ ps.length ≤ 8 ∧ s.seq + ps.length ≤ max64 ∧
@@ -445,6 +484,9 @@ def controlAfter (now : Int) (s : State) : Event → State
                          confirmed := true, counter := s.counter + 1, destinations := [o.signer] }
   | .enroll i m _ => { s with listed := fun j => if j = i then s.listed j ++ [m] else s.listed j,
                                counter := s.counter+1 }
+  | .unlist i m _ => { s with listed := fun j => if j = i then (s.listed j).filter (· != m) else s.listed j,
+                               slot := s.slot.unlist i m, sales := s.sales.unlist i m,
+                               counter := s.counter+1 }
   | .record _ p => { s with seq := p.seq, slot := .pending p, sales := .empty }
   | .recordSales _ ps => { s with seq := s.seq + ps.length, slot := .empty, sales := .pending ps }
   | .approveSales ps _ => { s with sales := .approved ps now, counter := s.counter+1 }
@@ -461,7 +503,7 @@ def controlAfter (now : Int) (s : State) : Event → State
   | _ => s
 
 def Event.counterUsed : Event → Option Nat
-  | .walletOpen _ t | .enroll _ _ t | .approve _ t | .approveSales _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
+  | .walletOpen _ t | .enroll _ _ t | .unlist _ _ t | .approve _ t | .approveSales _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
   | _ => none
 def Event.executed : Event → Option Nat
   | .finishSwap p .. => some p.seq

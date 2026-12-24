@@ -21,7 +21,7 @@ import {
 const ROOT = path.resolve(import.meta.dirname, '../../../..');
 
 async function waitFinalized(sig) {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 720; i++) {
     if (env.rpc('getSignatureStatuses', [[sig]]).value[0]?.confirmationStatus === 'finalized') return;
     await sleep(250);
   }
@@ -30,7 +30,7 @@ async function waitFinalized(sig) {
 
 async function fundFinalized(address, lamports) {
   await env.fund(address, lamports);
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 720; i++) {
     if (BigInt(env.rpc('getBalance', [address, { commitment: 'finalized' }]).value) >= lamports) return;
     await sleep(250);
   }

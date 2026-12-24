@@ -12,11 +12,11 @@ const CAP = 100_000_000n; // 0.1 SOL a trade
 const UNITS = 1_000_000n; // bought of each token for one cap
 
 /** A vault whose sleeve 1 holds `n` tokens, each bought for the per-trade cap; the 24-hour cap is five trades. */
-async function market(n) {
+async function market(n, options = {}) {
   const env = await Env.create();
   const tokens = [];
   for (let i = 0; i < n; i++) tokens.push(await env.createMint());
-  const sleeves = [I.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: CAP, dayCap: 5n * CAP, strict: true, tokens }];
+  const sleeves = [I.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: CAP, dayCap: 5n * CAP, strict: true, tokens, ...options }];
   const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves }, trading: BigInt(n) * CAP });
   await env.mintTo(V.WSOL_MINT, await env.ata(ctx.executor.address, V.WSOL_MINT), 3_000_000_000n);
   for (const [i, t] of tokens.entries()) {
@@ -47,6 +47,40 @@ async function approved(m, entries) {
   await m.env.ok([record(m, entries)], [m.ctx.proposer], { feePayer: m.ctx.proposer });
   await m.env.ok(approveSales(m));
 }
+
+test('a token stays listed while a sale of it from an approved list can still run, and nothing old runs after it is removed and added again', async () => {
+  const m = await market(2, { expandable: true });
+  const { env, ctx, tokens: [a, b] } = m;
+  const change = (name, mint) => passkeyAction(ctx, { kind: V.MESSAGE[name], payload: V.payloads[name]({ mint, sleeve: 1 }),
+    build: (approval) => I[name]({ programId: PROGRAM_ID, vault: ctx.vault, mint, sleeve: 1, approval }) });
+  // Two entries each sell all of `a`; the first leaves nothing for the second.
+  await approved(m, [sale(m, 0), sale(m, 0), sale(m, 1)]);
+  await env.fails(change('removeToken', a), [], 'TokenHeld');
+  await env.ok([load(m, 0), ...sell(m, 0)], ...ex(m));
+  await env.fails(change('removeToken', a), [], 'ProposalSlotBusy'); // the second entry is unused
+  await env.ok([load(m, 1)], ...ex(m));
+  await env.fails(change('removeToken', a), [], 'ProposalSlotBusy'); // now it stands in the slot
+  env.advance(Number(env.vault(ctx.vault).executionWindow) + 1);
+  await env.ok(change('removeToken', a));
+  const after = env.vault(ctx.vault);
+  assert.deepEqual([after.sleeves[1].tokens, after.proposal.state], [[b], V.PROPOSAL_STATE.none]);
+  await env.ok(change('addToken', a));
+  await env.fails(sell(m, 0), [ctx.executor], 'WrongProposalState', { feePayer: ctx.executor });
+  assert.notEqual((await env.send([load(m, 1)], [ctx.executor], { feePayer: ctx.executor })).err, null);
+});
+
+test('a sleeve without a list: eight different tokens at a time, sold by a list, and then room for another', async () => {
+  const m = await market(8, { strict: false, tokens: [] });
+  const { env, ctx } = m;
+  const ninth = await env.createMint();
+  const buy = () => propose(ctx, { inputMint: V.WSOL_MINT, outputMint: ninth, amount: CAP / 2n, minOut: 1n });
+  await env.fails([buy()], [ctx.proposer], 'ListFull');
+  await env.fails([record(m, [{ ...sale(m, 0), inputMint: ninth }])], [ctx.proposer], 'NotBought');
+  await approved(m, [sale(m, 0), sale(m, 7)]);
+  for (const [i, token] of [0, 7].entries()) await env.ok([load(m, i), ...sell(m, token)], ...ex(m));
+  await env.ok([buy()], [ctx.proposer]);
+  assert.equal(env.vault(ctx.vault).sleeves[1].positions.length, 6);
+});
 
 test('eight tokens sell from one tap, in one day, though the 24-hour cap is five trades', async (t) => {
   const m = await market(8);

@@ -33,7 +33,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 36 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 37 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -276,6 +276,21 @@ structure Claims : Prop where
               (Vault.after env.deployment now s e).cfg = s.cfg ∧
               addr v'.creator_wallet = addr v.creator_wallet
 
+  program_removal_holds_none :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {i : Nat} {m : Spec.Address} {t : Vault.Ticket},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.unlist i m t) v' W W1 →
+            ∃ (sleeve : U8) (mint : Bytes32), i = sleeve.val ∧ m = addr mint ∧
+              i < v.sleeve_count.val ∧ (sleeveAt v i).strict = 2#u8 ∧ mint ∈ listedOf v i ∧
+              HoldsNone (sleeveAt v i) mint ∧ ¬ ApprovedToTrade v now sleeve mint ∧
+              listedOf v' i = (listedOf v i).filter (· ≠ mint) ∧
+              (v'.proposal.state = 0#u8 ∨ ¬ ProposalTrades v'.proposal sleeve mint) ∧
+              (v'.sales.status = 0#u8 ∨ ¬ SalesTrade v'.sales sleeve mint) ∧
+              ∀ j, j < 4 → j ≠ i → sleeveAt v' j = sleeveAt v j
+
   -- Real-balance ledger theorems, opening allocations, and CPI spec satisfiability
 
   program_step_balances :
@@ -449,6 +464,7 @@ theorem certified : Claims where
   program_loaded_sale_authorized := @Proofs.program_loaded_sale_authorized
   program_sales_loaded_once := @Proofs.program_sales_loaded_once
   program_lock_and_exit_final := @Proofs.program_lock_and_exit_final
+  program_removal_holds_none := @Proofs.program_removal_holds_none
   program_step_balances := @Proofs.program_step_balances
   program_lamports_conserved := @Proofs.program_lamports_conserved
   program_wrap_scope := @Proofs.program_wrap_scope

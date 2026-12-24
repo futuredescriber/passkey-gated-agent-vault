@@ -14,6 +14,7 @@ import Proofs.FinishSwap
 import Proofs.Move
 import Proofs.Sales
 import Proofs.OpenSetup
+import Proofs.RemoveToken
 import Proofs.Open
 import Proofs.Invariants
 import Proofs.Account

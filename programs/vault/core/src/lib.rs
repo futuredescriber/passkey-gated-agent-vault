@@ -10,7 +10,7 @@
 //! `execute_move` (30) in `moves.rs`,
 //! `record_sales` (31), `approve_sales` (32) and `load_sale` (33) in
 //! `sales.rs`,
-//! `add_token` (28) in `listing.rs`, `begin_swap` (4) and `finish_swap` (5)
+//! `add_token` (28) and `remove_token` (34) in `listing.rs`, `begin_swap` (4) and `finish_swap` (5)
 //! in `trade.rs`,
 //! `lock_down` (13) in `lock.rs`,
 //! `exit` (8) and `close_to_source` (26) in `exit.rs`, and the vault-data
@@ -123,4 +123,5 @@ pub enum Error {
     UserNotVerified,
     ClientDataHash,
     ClientDataRejected,
+    TokenHeld,
 }

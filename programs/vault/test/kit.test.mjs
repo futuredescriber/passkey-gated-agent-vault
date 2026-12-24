@@ -47,6 +47,7 @@ const DAY = H.DAY;
 const T = I.TREASURY;
 const accepted = () => ({
   'expandable strict list': { settings: { sleeves: [T, ...sleeve({ expandable: true })] } },
+  'no token list': { settings: { sleeves: [T, ...sleeve({ strict: false }), ...usdc({ strict: false }), ...sleeve({ expandable: true })] } },
   'smallest delays and window': { settings: { settingsDelay: DAY, recoveryDelay: 3 * DAY, executionWindow: 30 } },
   'largest delays and window': { settings: { settingsDelay: 30 * DAY, recoveryDelay: 90 * DAY, executionWindow: 600 } },
   'largest caps': { settings: { sleeves: [T, ...sleeve({ perTradeCap: 250_000_000n, dayCap: 1_250_000_000n })] } },
@@ -93,8 +94,7 @@ const refused = () => ({
   'a treasury that is not strict': { settings: { sleeves: [{ ...T, strict: false }, ...sleeve()] } },
   'a USDC treasury': { settings: { sleeves: [{ ...T, reserveMint: V.USDC_MINT }] } },
   'another reserve on a trading sleeve': { settings: { sleeves: [T, ...sleeve({ reserveMint: V.TOKEN_PROGRAM })] } },
-  'a sleeve that is not strict': { settings: { sleeves: [T, ...sleeve({ strict: false })] } },
-  'a trading sleeve that is not strict': { settings: { sleeves: [T, ...usdc({ strict: false })] } },
+  'a sleeve without a list that names a token': () => ({ settings: { sleeves: [T, ...sleeve({ strict: false, tokens: [mints[0]] })] } }),
   'five sleeves': { settings: { sleeves: [T, ...sleeve(), ...sleeve(), ...sleeve(), ...sleeve()] } },
   'the SOL sleeves\' 24-hour caps over the ceiling together': { settings: { sleeves: [
     T, ...sleeve({ dayCap: 1_000_000_000n }), ...sleeve({ dayCap: 250_000_001n }),

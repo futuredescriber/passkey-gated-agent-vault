@@ -63,6 +63,40 @@ test('close reads appended mints even if the RPC account listing omits one', asy
   const offset = V.OFFSETS.vault.sleeves + V.SIZES.sleeve; // sleeve 1
   data[offset + V.OFFSETS.sleeve.tokenCount] = 2;
   data.set(V.addressBytes(JUNK), offset + V.OFFSETS.sleeve.tokens + 32);
+  data.set(V.u64(2n), V.OFFSETS.vault.actionCounter); // the passkey added it
+  chain.token(JUNK, 7n, { owner: s.sleeves[1].address });
+  chain.getTokenAccountsByOwner = () => ({ context: { slot: chain.slot }, value: [] });
+  const result = await closeVault({ rpc: chain.rpc, setup: withSig(chain, s), key }, { pollMs: 1 });
+  assert.deepEqual(result.left, []);
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[1].address, JUNK)} close`));
+});
+
+test('close finds a token the passkey took off the list, even if the RPC account listing omits it', async () => {
+  const s = readSetup({
+    programId: setup.programId,
+    bytes: buildSetup({ network: setup.network, agent: KEYS.agent, refundKey: key.address, passkeyCode: CODE, tokens: [JUNK], expandable: true }),
+  });
+  const chain = new FakeChain(s);
+  const { data } = chain.accounts.get(s.vault);
+  const offset = V.OFFSETS.vault.sleeves + V.SIZES.sleeve; // sleeve 1
+  data[offset + V.OFFSETS.sleeve.tokenCount] = 0;
+  data.fill(0, offset + V.OFFSETS.sleeve.tokens, offset + V.OFFSETS.sleeve.tokens + 32);
+  data.set(V.u64(2n), V.OFFSETS.vault.actionCounter);
+  chain.token(JUNK, 7n, { owner: s.sleeves[1].address });
+  chain.getTokenAccountsByOwner = () => ({ context: { slot: chain.slot }, value: [] });
+  const result = await closeVault({ rpc: chain.rpc, setup: withSig(chain, s), key }, { pollMs: 1 });
+  assert.deepEqual(result.left, []);
+  assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[1].address, JUNK)} close`));
+});
+
+test('close finds what a sleeve without a list bought, even if the RPC account listing omits it', async () => {
+  const s = readSetup({
+    programId: setup.programId,
+    bytes: buildSetup({ network: setup.network, agent: KEYS.agent, refundKey: key.address, passkeyCode: CODE, tokens: [], anyToken: true }),
+  });
+  const chain = new FakeChain(s);
+  const { data } = chain.accounts.get(s.vault);
+  data.set(V.concat(V.addressBytes(JUNK), V.u64(7n), V.u64(5n)), V.OFFSETS.vault.sleeves + V.SIZES.sleeve + V.OFFSETS.sleeve.positions);
   chain.token(JUNK, 7n, { owner: s.sleeves[1].address });
   chain.getTokenAccountsByOwner = () => ({ context: { slot: chain.slot }, value: [] });
   const result = await closeVault({ rpc: chain.rpc, setup: withSig(chain, s), key }, { pollMs: 1 });

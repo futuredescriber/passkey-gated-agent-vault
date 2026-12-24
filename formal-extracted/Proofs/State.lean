@@ -199,8 +199,9 @@ structure Links (addr : Bytes32 → Spec.Address) (v : state.Vault) (s : Vault.S
   recovery : s.cfg.recovery = addr v.recovery
   destinations : s.destinations = (destinationsOf v).map addr
   window : s.cfg.window = (i64 v.execution_window).toNat
-  expandable : ∀ i, i < v.sleeve_count.val →
-    ((s.cfg.sleeve i).expandable = true ↔ (sleeveAt v i).strict = 2#u8)
+  mode : ∀ i, i < v.sleeve_count.val →
+    ((s.cfg.sleeve i).expandable = true ↔ (sleeveAt v i).strict = 2#u8) ∧
+    ((s.cfg.sleeve i).anyToken = true ↔ (sleeveAt v i).strict = 0#u8)
   listed : ∀ i, i < v.sleeve_count.val → s.listed i = (listedOf v i).map addr
   swap : SwapLinked addr v s.swap
   count : s.cfg.count = v.sleeve_count.val
@@ -246,14 +247,14 @@ def SleeveBound (v : state.Vault) : Prop := v.sleeve_count.val ≤ 4
 /-- The setup rules `wallet_open` checks (`check_setup_shape` and
     `apply_starting_config` in the program): one to four sleeves; sleeve 0's
     reserve is wrapped SOL; every sleeve's reserve is a reserve asset
-    (wrapped SOL or USDC) and its `strict` byte 1 (fixed) or 2
+    (wrapped SOL or USDC) and its `strict` byte 0 (no list), 1 (fixed) or 2
     (expandable); the executor is the proposer (one agent key); and the
     execution window is not negative (30 to 600 seconds). Nothing writes
     these fields afterwards (`reachable_inv`). -/
 structure Setup (v : state.Vault) : Prop where
   reserve : (sleeveAt v 0).reserve_mint = sweep.WSOL_MINT
   executor : v.executor = v.proposer
-  strict : ∀ i, i < v.sleeve_count.val → (sleeveAt v i).strict = 1#u8 ∨ (sleeveAt v i).strict = 2#u8
+  strict : ∀ i, i < v.sleeve_count.val → (sleeveAt v i).strict.val ≤ 2
   window : 0 ≤ i64 v.execution_window
   count : 1 ≤ v.sleeve_count.val ∧ v.sleeve_count.val ≤ 4
 
@@ -275,7 +276,7 @@ theorem links_sleeves' {addr : Bytes32 → Spec.Address} {v : state.Vault} {s : 
   refine ⟨hl.1, hl.2, hl.3, hl.4, hl.5, hl.6, hl.7, hl.8, hl.9, hl.10, hl.11, ?_, ?_, hl.14, hl.15, ?_, hl.17⟩
   · intro i hi
     obtain ⟨⟨-, -, hs⟩, -⟩ := hsl i hi
-    rw [hl.12 i hi]; simp only [sleeveAt] at hs ⊢; rw [hs]
+    have := hl.12 i hi; simp only [sleeveAt] at hs this ⊢; rw [hs]; exact this
   · intro i hi
     obtain ⟨⟨ht, hn, -⟩, -⟩ := hsl i hi
     rw [hl.13 i hi]; simp only [listedOf, sleeveAt] at ht hn ⊢; simp only [ht, hn]
@@ -376,15 +377,21 @@ theorem sleeve_bump_spec (v : state.Vault) (index : U8) (hb : SleeveBound v) :
     simp only [hlt, ↓reduceIte, h4, true_and]
     rw [hsl, ← sleeveAt_eq v h4]; simp [hi, hc]
 
+/-- The settings of one sleeve that `Links` reads. -/
+def sleeveCfgOf (addr : Bytes32 → Spec.Address) (sl : state.Sleeve) : Vault.SleeveCfg where
+  reserve := addr sl.reserve_mint
+  expandable := decide (sl.strict = 2#u8)
+  anyToken := decide (sl.strict = 0#u8)
+
 /-- The sleeves part of the model's configuration that `Links` reads. -/
 def sleevesOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : List Vault.SleeveCfg :=
   (List.range v.sleeve_count.val).map fun i =>
-    { reserve := addr (sleeveAt v i).reserve_mint, expandable := decide ((sleeveAt v i).strict = 2#u8) }
+    sleeveCfgOf addr (sleeveAt v i)
 
 theorem sleevesOf_sleeve (addr : Bytes32 → Spec.Address) (v : state.Vault) {i : Nat}
     (hi : i < v.sleeve_count.val) :
     ({ sleeves := sleevesOf addr v } : Vault.Config).sleeve i =
-      { reserve := addr (sleeveAt v i).reserve_mint, expandable := decide ((sleeveAt v i).strict = 2#u8) } := by
+      sleeveCfgOf addr (sleeveAt v i) := by
   simp [Vault.Config.sleeve, sleevesOf, List.getD_eq_getElem?_getD, hi]
 
 /-- The model state that `Links` describes, for any account and any `addr`:
@@ -412,13 +419,13 @@ def stateOf (addr : Bytes32 → Spec.Address) (v : state.Vault) : Vault.State wh
 theorem stateOf_links (addr : Bytes32 → Spec.Address) (v : state.Vault) :
     Links addr v (stateOf addr v) ∧ CounterLinked v (stateOf addr v) := by
   have hs : ∀ i, i < v.sleeve_count.val → (stateOf addr v).cfg.sleeve i =
-      { reserve := addr (sleeveAt v i).reserve_mint, expandable := decide ((sleeveAt v i).strict = 2#u8) } :=
+      sleeveCfgOf addr (sleeveAt v i) :=
     fun i hi => sleevesOf_sleeve addr v hi
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun _ _ => rfl, ?_, ?_, ?_, rfl⟩, rfl⟩
-  · intro i hi; rw [hs i hi]; simp
+  · intro i hi; rw [hs i hi]; simp [sleeveCfgOf]
   · simp only [stateOf]
     by_cases h : v.swap.open = 1#u8 <;> simp [h, SwapLinked]
   · simp [stateOf, Vault.Config.count, sleevesOf]
-  · intro i hi; rw [hs i hi]
+  · intro i hi; rw [hs i hi]; rfl
 
 end Proofs

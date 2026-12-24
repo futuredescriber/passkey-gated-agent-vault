@@ -268,6 +268,7 @@ Approval page (`<origin>/#…`):
 | `withdraw` | `vault`, `mint`, `amount` (base units), `to` |
 | `exit` | `vault`, `to` optional (only the source wallet). Refused once an exit is in effect |
 | `addtoken` | `vault`, `mint`, `sleeve` optional (`1` to `3`, default `1`; the treasury never trades and has no list): adds one trade mint to that trading sleeve's expandable list. The passkey signs the mint and the sleeve. `names` optional (below) |
+| `removetoken` | `vault`, `mint`, `sleeve` and `names` as for `addtoken`: takes the mint off that sleeve's expandable list. Refused while the sleeve holds the token, or an approved trade of it there is still in time; a trade of it still waiting for approval is cancelled |
 | `lockdown` | `vault` |
 | `overview` | `vault` (used to sweep after an exit). `names` optional (below) |
 
@@ -296,7 +297,7 @@ Setup page (`<origin>/setup/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; default one `sol`; the first takes `mints` and `mode`, the others open with an empty expandable list, and each has the kit's default caps for its reserve): the phone flow (below). No endpoint and no caps |
+| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`; a link cannot ask for no token list, which only the owner can tick under Details in step 1, and the page then says above every step until the vault is open what is given up), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; default one `sol`; the first takes `mints` and `mode`, the others open with an empty expandable list, and each has the kit's default caps for its reserve): the phone flow (below). No endpoint and no caps |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
 | `restore` | none: the `Restore a refund key` screen, the same as the setup start screen's button |

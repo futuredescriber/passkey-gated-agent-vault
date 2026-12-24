@@ -39,7 +39,7 @@ export class RpcEnv extends Env {
   }
   async fund(addr, amount) {
     const sig = this.rpc('requestAirdrop', [addr, Number(amount)]);
-    for (let i = 0; i < 60 && !this.rpc('getSignatureStatuses', [[sig]]).value[0]?.confirmationStatus; i++) await sleep(250);
+    for (let i = 0; i < 720 && !this.rpc('getSignatureStatuses', [[sig]]).value[0]?.confirmationStatus; i++) await sleep(250);
   }
   rent(len) {
     return BigInt(this.rpc('getMinimumBalanceForRentExemption', [Number(len)]));
@@ -55,12 +55,13 @@ export class RpcEnv extends Env {
   async submit(signed, bytes) {
     const sig = this.rpc('sendTransaction', [getBase64EncodedWireTransaction(signed), { encoding: 'base64', skipPreflight: true }]);
     let status;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 720; i++) { // three minutes: a validator on a busy machine can be many times slower
       status = this.rpc('getSignatureStatuses', [[sig]]).value[0];
       if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') break;
       await sleep(250);
     }
     const t = this.rpc('getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]);
+    if (t === null) throw new Error(`transaction ${sig} did not land in three minutes`);
     const err = t.meta.err;
     const custom = err?.InstructionError?.[1]?.Custom;
     return { ok: !err, err: err ? JSON.stringify(err) : null, code: custom ?? null, logs: t.meta.logMessages ?? [], cu: t.meta.computeUnitsConsumed, bytes };
