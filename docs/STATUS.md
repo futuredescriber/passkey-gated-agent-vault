@@ -29,7 +29,7 @@ fork tests (a local copy of mainnet state) and the devnet runs.
 | Check | Result | At |
 |---|---|---|
 | Rust host tests | 62 and 5 passed | `96896b3` |
-| Client, kit | 34 of 34, 228 of 228 | `96896b3` |
+| Client, kit | 34 of 34, 230 of 230 | `3d2b0b1` |
 | Plugin | 90 Node, 41 Python | `96896b3` |
 | Page unit tests and file hashes | 132 of 132; hashes match | `3e710e9` |
 | Hand-written model | 55 claims, on Lean's three standard axioms | `96896b3` |
