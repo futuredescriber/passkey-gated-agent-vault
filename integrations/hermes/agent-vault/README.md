@@ -121,8 +121,9 @@ key's public address, in its result.
   string of SOL (like `"0.1"`, converted exactly to lamports, at least the
   vault's minimum opening amount); `starter_mints` are at most 8 distinct
   addresses, never wrapped SOL (a fixed list needs at least one);
-  `token_list` is `fixed`, `expandable` or `any` (the link's `mode`; `any` is no
-  token list, takes no starter mints, and is only for an owner who asked for it). `agent_name` is
+  `token_list` is `fixed` or `expandable` (the link's `mode`). Only the owner can
+  choose no token list, on the page; `agent_vault_find_vault` then reports
+  `tokenList: "none"`. `agent_name` is
   the agent's own name as the owner knows it (1 to 24 letters, digits, spaces
   and `. - _ '`, checked by the same `checkAgentName` the pages use; anything
   else fails the tool; empty or only spaces counts as not given). It is added last to the link as `name`, only when given,

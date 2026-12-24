@@ -109,6 +109,20 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
   await page.click('#wo-review-btn');
   assert.match(await textOf(page, '#wo-message'), /at least/);
 
+  // Settings without a token list may come from a link: nothing is signed until the owner says so.
+  const noList = buildSetup({ network, agent: agent.address, refundKey: refundKey.address, passkeyCode, anyToken: true });
+  await page.fill('#wo-settings', ['vault-settings-v2', PROGRAM_ID, V.base64urlEncode(noList)].join('.'));
+  await page.fill('#wo-amount', '0.06');
+  await page.click('#wo-review-btn');
+  assert.equal(await waitState(page, ['review', 'ready']), 'review');
+  assert.match(await textOf(page, '#wo-values'), /NO TOKEN LIST: /);
+  assert.equal(await page.locator('#wo-sign').isDisabled(), true);
+  await page.check('#wo-no-list-box');
+  assert.equal(await page.locator('#wo-sign').isDisabled(), false);
+  await page.uncheck('#wo-no-list-box');
+  assert.equal(await page.locator('#wo-sign').isDisabled(), true);
+  await page.fill('#wo-settings', settingsCode);
+
   // Valid review + passkey signing (zero RPC requests during wallet-open!)
   const reqBefore = device.requests.length;
   await page.fill('#wo-amount', '0.06');
@@ -120,6 +134,7 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
   await page.fill('#wo-wallet', wallet.address);
   await page.click('#wo-review-btn');
   assert.equal(await waitState(page, ['review', 'ready']), 'review');
+  assert.equal(await page.locator('#wo-no-list').isVisible(), false);
   const summary = await textOf(page, '#wo-values');
   assert.ok(summary.includes(wallet.address));
   assert.ok(summary.includes(agent.address));

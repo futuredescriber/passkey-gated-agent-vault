@@ -239,7 +239,9 @@ test('parseOpenLink refuses a bad salt, a small amount, too many or repeated min
   refuse({ mints: `${MINTS[0]},${V.WSOL_MINT}` }, /SOL/);
   refuse({ mints: `${MINTS[0]},nope` }, /mint/);
   refuse({ mode: 'open' }, /mode/);
-  refuse({ mode: 'any' }, /mints must be empty/);
+  refuse({ mode: 'any' }, /mode/);
+  refuse({ mode: 'any', mints: '' }, /mode/);
+  refuse({ noList: '1' }, /does not use/);
   refuse({ agent: 'nope' }, /agent/);
   for (const k of ['agent', 'salt', 'amount', 'mints', 'mode']) {
     const p = goodLink();
@@ -284,10 +286,10 @@ test('buildOpenSetup: the link\'s salt, agent, mints and mode, the refund addres
   assert.throws(() => S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.agent, network }), /different/);
 });
 
-test('a link for a vault without a token list: the same bytes as the kit, and the summary says what is given up', () => {
-  const link = S.parseOpenLink(goodLink({ mints: '', mode: 'any' }), { programId: PROGRAM });
+test('the owner\'s choice of no token list: the same bytes as the kit, without the link\'s tokens, and the summary says what is given up', () => {
+  const link = S.parseOpenLink(goodLink(), { programId: PROGRAM });
   const network = address('a local network');
-  const bytes = S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.refundKey, network });
+  const bytes = S.buildOpenSetup({ link, noList: true, passkey: PASSKEY, refundAddress: KEYS.refundKey, network });
   const kit = buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(PASSKEY), tokens: [], anyToken: true });
   assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
   const s = readPageSetup({ programId: PROGRAM, bytes });

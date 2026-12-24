@@ -80,8 +80,13 @@ function showWalletOpen(link) {
     $('wo-proof').textContent = '';
     $('wo-message').textContent = '';
     $('wo-copy-status').textContent = '';
+    $('wo-no-list').hidden = true;
+    $('wo-no-list-box').checked = false;
     $('wo-sign').disabled = false;
   };
+  $('wo-no-list-box').addEventListener('change', () => {
+    if (document.body.dataset.state === 'review') $('wo-sign').disabled = !$('wo-no-list-box').checked;
+  });
 
   if (link.setup) {
     $('wo-settings').value = ['vault-settings-v2', PROGRAM_ID, V.base64urlEncode(link.setup)].join('.');
@@ -114,6 +119,10 @@ function showWalletOpen(link) {
       $('wo-values').textContent = S.walletOpenSummary({
         ...prepared, now, networks: NETWORKS, tokens: TOKENS,
       }).join('\n');
+      // Settings can come from a link: without a token list, the owner must say so before the passkey is asked.
+      const noList = prepared.setup.config.sleeves.some((x) => !x.strict);
+      $('wo-no-list').hidden = !noList;
+      $('wo-sign').disabled = noList;
       $('wo-review').hidden = false;
       setState('review');
     } catch (err) {
@@ -160,7 +169,7 @@ function showWalletOpen(link) {
     }).catch((err) => {
       if (prepared !== p) return setState('ready');
       if (inAppStop(err)) return;
-      $('wo-sign').disabled = false;
+      $('wo-sign').disabled = !$('wo-no-list').hidden && !$('wo-no-list-box').checked;
       $('wo-message').textContent = err?.name === 'NotAllowedError' || err?.name === 'AbortError'
         ? 'No proof was signed (you cancelled or it timed out).'
         : (err?.message || 'No proof was signed.');

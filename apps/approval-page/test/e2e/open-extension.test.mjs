@@ -104,7 +104,7 @@ test('opens a vault through an extension', async () => {
   assert.deepEqual(device.csp, []);
 });
 
-test('a link without a token list: every step says what is given up, and an ordinary link says nothing of it', async () => {
+test('no token list: a link cannot ask for it; the owner ticks it in step 1, and every step then says what is given up', async () => {
   const { page } = await newDevice();
   const wallet = newWallet();
   await env.fund(wallet.address, AMOUNT + 1_000_000_000n);
@@ -114,10 +114,25 @@ test('a link without a token list: every step says what is given up, and an ordi
     assert.equal(await warning.isVisible(), true);
     assert.match(await warning.textContent(), /^NO TOKEN LIST: /);
   };
-  assert.equal(await go(page, invitation({ mode: 'any' }).url), 'open-passkey', await textOf(page, 'main'));
+  assert.equal(await go(page, invitation({ mode: 'any' }).url), 'bad-link', await textOf(page, 'main'));
+  const box = page.locator('#open-no-list-box');
+  assert.equal(await go(page, invitation().url), 'open-passkey', await textOf(page, 'main'));
+  await page.click('#open-details > summary');
+  assert.equal(await box.isChecked(), false);
+  assert.equal(await warning.isVisible(), false);
+  await box.check();
+  await warned();
+  assert.match(await textOf(page, '#open-lines'), /It has no token list/);
+  await box.uncheck();
+  assert.equal(await warning.isVisible(), false);
+  assert.doesNotMatch(await textOf(page, '#open-lines'), /It has no token list/);
+  await box.check();
+  await page.reload();
+  assert.equal(await waitState(page, ['open-passkey', 'error', 'failed']), 'open-passkey');
   await warned();
   assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
   await warned();
+  assert.equal(await box.isVisible(), false, 'the choice is made with the passkey');
   assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
   await warned();
   const vault = await flowVault(page);

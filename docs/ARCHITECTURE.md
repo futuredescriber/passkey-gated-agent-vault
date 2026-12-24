@@ -228,8 +228,9 @@ an approved trade of it there can still run; a request that waits for approval
 is cancelled instead, so the agent cannot block a removal. Lockdown and exit
 disable both.
 
-The third mode, `any` in links and the kit, opens a sleeve with no list. It is
-never the default. That sleeve may trade any token that passes the program's
+The third mode opens a sleeve with no list. It is never the default, and no link
+can ask for it: the owner ticks it on the setup page, or passes
+`--token-list any` to the kit and then ticks it on the page that signs. That sleeve may trade any token that passes the program's
 mint checks, which refuse, for example, a mint whose tokens cannot be transferred
 or whose issuer can take them back. They say nothing about what a token is
 worth. What is given up: with a list, a misled or hostile agent can only ask for

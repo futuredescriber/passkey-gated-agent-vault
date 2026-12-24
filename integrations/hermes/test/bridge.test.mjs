@@ -239,8 +239,8 @@ test('invite refuses', async (t) => {
   assert.match((await ask({ amount_sol: '0.05' })).error, /at least 0\.06 SOL/);
   assert.match((await ask({ amount_sol: '0.1.5' })).error, /decimal/);
   assert.match((await ask({ amount_sol: 0.1 })).error, /decimal/);
-  assert.match((await ask({ token_list: 'open' })).error, /fixed, expandable or any/);
-  assert.match((await ask({ token_list: 'any' })).error, /no starter mints/);
+  assert.match((await ask({ token_list: 'open' })).error, /fixed or expandable/);
+  assert.match((await ask({ token_list: 'any', starter_mints: [] })).error, /fixed or expandable/);
   assert.match((await ask({ starter_mints: [] })).error, /starting token/);
   // A release that does not match its pin: refused, and no file.
   const bad = await ask({}, { release: releaseDir(manifest, 'ab'.repeat(32)), chain: network() });
@@ -411,11 +411,11 @@ test('find: finds its own vault, marks the invitation used and tops up the refun
   assert.equal(status.result?.state, 'confirmed', status.error);
 });
 
-test('find: a vault without a token list, when the invitation offered one', async () => {
+test('find: a vault whose owner chose no token list on the page, and says so', async () => {
   const dir = dataDir();
-  const mine = phoneSetup(issue(dir, { mints: [], mode: 'any' }), { mints: [], mode: 'any' });
+  const mine = phoneSetup(issue(dir), { mints: [], mode: 'any' });
   const { result, error } = await find(finder([mine]), dir);
-  assert.deepEqual(result?.found.map((x) => x.vault), [mine.vault], error);
+  assert.deepEqual(result?.found.map((x) => [x.vault, x.tokenList]), [[mine.vault, 'none']], error);
 });
 
 test('find: ignores openings that name this agent but did not come from its own unused invitations', async () => {
@@ -425,7 +425,6 @@ test('find: ignores openings that name this agent but did not come from its own 
     phoneSetup(issue(dir), { agent: keyAddress('another agent') }), // names another agent
     phoneSetup(issue(dir, { mints: [MEME] }), { mints: [MINT2] }), // other mints
     phoneSetup(issue(dir, { mode: 'fixed' }), { mode: 'expandable' }), // other mode
-    phoneSetup(issue(dir, { mints: [], mode: 'expandable' }), { mints: [], mode: 'any' }), // no list, never offered
     phoneSetup(issue(dir), { perTradeCap: DEFAULTS.perTradeCap + 1n }), // a cap above the default
     phoneSetup(issue(dir), { agentFee: DEFAULTS.agentFee - 1n }), // a different agent fee (the default is the program's cap)
     phoneSetup(issue(dir, { used: true })), // used
@@ -437,7 +436,7 @@ test('find: ignores openings that name this agent but did not come from its own 
   assert.deepEqual(result.found, []);
   assert.deepEqual(chain.transfers, []);
   assert.equal(chain.lamports(agent.address), before);
-  assert.equal(result.pendingInvitations, 6); // another agent, other mints, other mode, no list, cap, fee: still unused and unexpired
+  assert.equal(result.pendingInvitations, 5); // another agent, other mints, other mode, cap, fee: still unused and unexpired
   assert.ok(!fs.existsSync(path.join(dir, 'vaults')) || fs.readdirSync(path.join(dir, 'vaults')).length === 0);
   // Each is a vault the kit would confirm: only the invitation rules refused them.
   const confirmed = await call('status', { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(strangers[0].bytes)}`, open_signature: strangers[0].openSignature }, { chain });
