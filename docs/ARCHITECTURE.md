@@ -130,7 +130,8 @@ sequenceDiagram
    instruction in the transaction via the instructions sysvar. Besides the
    opening instruction itself and its immediately preceding secp256r1
    precompile check (with zero account metas), it allows only `ComputeBudget`,
-   `Lighthouse` assertion guards, and `SPL Memo v2` instructions. Any other
+   `Lighthouse` instructions (meant for assertion guards; it can also create a small
+   account at the signing wallet's cost), and `SPL Memo v2` instructions. Any other
    sibling instruction—or any CPI call below the top level—is rejected
    atomically.
 4. **Exact allocations, zero protocol fee.** The funding wallet must supply at
@@ -266,7 +267,7 @@ eight times the per-trade cap even where the 24-hour cap is lower
 |---|---|---|
 | **Before opening** | Signs the kind-14 wallet-opening proof | Funding wallet signs and submits `wallet_open` (tag 29). No vault exists on-chain yet |
 | **Open (active)** | Withdraws to the source wallet (`withdraw`), closes the vault to it (`exit`), adds a mint to an expandable list or takes one off (`add_token`, `remove_token`), or locks down trading for good (`lock_down`) | Closes the vault immediately (`close_to_source`), paying only the source wallet |
-| **Closed (exiting)** | No further approvals; anyone can sweep remaining funds to the source wallet | Anyone can sweep (`sweep`, `sweep_sol`, `sweep_in`, `sweep_stray`) to the source wallet |
+| **Closed (exiting)** | No trade or move can be approved. A withdrawal to the source wallet still can; anyone can sweep remaining funds there | Anyone can sweep (`sweep`, `sweep_sol`, `sweep_in`, `sweep_stray`) to the source wallet |
 
 Closing is an exit to the source wallet. It takes effect at once, cannot be
 cancelled, and has no delay. **Once a vault is closed, it can never trade

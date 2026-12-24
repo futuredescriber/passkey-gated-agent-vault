@@ -66,10 +66,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the history check reads every commit
       - name: Leak gate tests
         run: bash scripts/test-leak-gate.sh
       - name: Leak gate
         run: bash scripts/leak-gate.sh
+      - name: Leak gate, history of this commit
+        run: bash scripts/leak-gate.sh --history HEAD
 
   vault-client:
     runs-on: ubuntu-latest

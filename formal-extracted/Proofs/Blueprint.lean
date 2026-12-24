@@ -202,7 +202,8 @@ structure Claims : Prop where
                 z.tokens m acct = s.tokens m acct - w.amount) ∨
               (∃ p, e = .executeMove p ∧ p.isMove = true ∧ p.input = m ∧
                 Vault.holding env.deployment p.sleeve m = acct ∧ p.sleeve < v.sleeve_count.val ∧
-                p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                p.toSleeve < v.sleeve_count.val ∧ p.sleeve ≠ p.toSleeve ∧
+                Vault.ApprovedBy env s.cfg p hist ∧
                 z.tokens m acct = s.tokens m acct - p.amount) ∨
               (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
                 Vault.beneficiaries env.deployment e ≠ [] ∧
@@ -224,9 +225,10 @@ structure Claims : Prop where
                   payee.owner = addr v.creator_wallet ∧
                   z.tokens m treasury = s.tokens m treasury - w.amount) ∨
                 (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧
-                  p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                  p.toSleeve ≠ 0 ∧ p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
                   z.tokens m treasury = s.tokens m treasury - p.amount) ∨
                 (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+                  Vault.beneficiaries env.deployment e ≠ [] ∧
                   ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet)
 
   -- Sale lists: up to eight sales on one passkey approval
@@ -349,6 +351,7 @@ structure Claims : Prop where
       Keys addr env.deployment →
         ProgramTrace env C addr VS hist v s W →
           Vault.Event.walletOpen o t ∈ hist →
+            o.vaultRentCharge = env.deployment.vaultRent - ((Vault.initial env).lamports env.deployment.vault).toNat ∧
             o.ataRentCharge ≤ env.deployment.ataRent - ((Vault.initial env).lamports env.deployment.wrapped).toNat ∧
             o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
               o.cfg.recovery, o.cfg.agent] ∧

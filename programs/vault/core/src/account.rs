@@ -179,8 +179,8 @@ fn extensions_allowed(data: &[u8], start: usize) -> bool {
 /// Checks mint account data of a token program (Token-2022 if
 /// `is_token_2022`): initialised (`WrongMint`), the base length or a
 /// Token-2022 mint with extensions (`WrongMint`), every extension allowed
-/// (`RefusedToken`). Returns the mint's decimals. Extensions are fixed when
-/// a mint is created and cannot be added later, so a mint that passes now
+/// (`RefusedToken`). Returns the mint's decimals. No refused
+/// extension can be added after a mint is created, so a mint that passes now
 /// passes for good.
 pub fn check_mint_data(is_token_2022: bool, data: &[u8]) -> Result<u8, Error> {
     if data.len() < MINT_LEN || data[45] != 1 {

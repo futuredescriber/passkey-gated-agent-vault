@@ -25,7 +25,6 @@ pub mod limits;
 pub mod message;
 pub mod passkey;
 pub mod pda;
-pub mod position;
 pub mod state;
 pub mod token;
 pub mod webauthn;

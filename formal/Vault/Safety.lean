@@ -130,12 +130,13 @@ theorem nothing_before_opening (r : Reach env hist s) (ho : s.opened = false)
 /-- **How an opening splits the money.** An accepted `walletOpen` uses the
     committed setup and a signer that is not zero, the intake, the vault
     account, the treasury's authority, the recovery key or the agent key. It makes
-    exactly four transfers, all from the signer: vault rent, at most the rent
+    exactly four transfers, all from the signer: the rent the vault account still lacks, at most the rent
     still missing on the wrapped-SOL account, the agent's float (0.001 to 0.01 SOL),
     and the rest, which is positive, as wrapped SOL. The four add up to `held`.
 
     This follows from the guard of the one step. -/
 theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
+    o.vaultRentCharge = env.deployment.vaultRent - (s.lamports env.deployment.vault).toNat ∧
     o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
     o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
       o.cfg.recovery, o.cfg.agent] ∧ o.cfg = env.deployment.committedSetup ∧
@@ -149,7 +150,7 @@ theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
   cases step with | commit _ g _ balance _ =>
     have ok := g.2.1
     have enough := ok.enough
-    refine ⟨balance.2.2.2.2.2, ok.signer, ok.setup, ok.floatMin, ok.floatMax, ?_, ?_, rfl⟩
+    refine ⟨balance.2.2.2.2.1, balance.2.2.2.2.2, ok.signer, ok.setup, ok.floatMin, ok.floatMax, ?_, ?_, rfl⟩
     · unfold wrapAmount; omega
     · unfold wrapAmount; omega
 
@@ -343,13 +344,6 @@ theorem lock_and_exit_final (step : Step env s e z) :
     (Trades e → s.locked = false ∧ s.exitTo = none) := by
   cases step with | commit _ g _ =>
     cases e <;> simp_all [Allowed, Active, Trades, after, controlAfter]
-
-/-- A deposit changes only the balances: every other part of the state,
-    including the opened, locked and exit flags, is as before. -/
-theorem deposit_only_balances (step : Step env s (.deposit src b n m u) z) :
-    { z with lamports := s.lamports, tokens := s.tokens } = s := by
-  cases step with | commit _ _ _ =>
-    simp [after, controlAfter]
 
 /-- **Lamports are only moved.** Along any run, the total over a set of
     accounts that holds both ends of every transfer does not change. The set

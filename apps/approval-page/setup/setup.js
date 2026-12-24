@@ -280,6 +280,8 @@ async function main() {
   if (link.action === 'enrol') return showEnrol();
   if (link.action === 'wallet-open') return showWalletOpen(link);
   const opened = readLinkSetup(link); // before anything is sent anywhere
+  // The endpoint this release pins, when it pins one: a link cannot choose another.
+  if (PAGE_RPC) link.rpc = PAGE_RPC;
   if (!link.rpc) return askEndpoint();
   allowOnly(link.rpc);
   $('loading').textContent = `Loading from ${T.clean(T.rpcOrigin(link.rpc), 120)}…`;

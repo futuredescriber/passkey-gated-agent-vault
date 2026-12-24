@@ -92,7 +92,7 @@ pub enum VaultError {
     RecoveryState = 42,
     /// The account to create already holds data or belongs to another program.
     AccountInUse = 43,
-    /// A sell of units the sleeve did not buy (see `position.rs`).
+    /// A sell of units the sleeve did not buy (see `core/src/position.rs`).
     NoPosition = 44,
     /// A wrapped-SOL sleeve account holds SOL its balance does not show yet:
     /// put a SyncNative instruction before `begin_swap`.

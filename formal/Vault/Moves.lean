@@ -101,10 +101,11 @@ def treasury_never_trades : Prop :=
 
     1. a passkey-signed `withdraw` to a token account owned by the opening
        wallet, for exactly its amount;
-    2. an `executeMove` out of the treasury into another sleeve of this
+    2. an `executeMove` out of the treasury into a trading sleeve of this
        vault, approved by an earlier passkey signature with exactly its
        terms, for exactly its amount;
-    3. a `sweep` or `stray` all of whose beneficiaries are the opening wallet.
+    3. a `sweep` or `stray` with at least one beneficiary, all of whose
+       beneficiaries are the opening wallet.
 
     No swap is among them. The limits of `sleeve_token_debit_classified` apply. -/
 def treasury_debits_to_owner_or_sleeve : Prop :=
@@ -114,10 +115,11 @@ def treasury_debits_to_owner_or_sleeve : Prop :=
     z.tokens m (treasury env.deployment m) < s.tokens m (treasury env.deployment m) →
       (∃ w to t, e = .withdraw w to t ∧ e.passkeySigned = true ∧ w.mint = m ∧ to.owner = s.creator ∧
         z.tokens m (treasury env.deployment m) = s.tokens m (treasury env.deployment m) - w.amount) ∨
-      (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧ p.toSleeve < s.cfg.count ∧
-        ApprovedBy env s.cfg p hist ∧
+      (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧
+        p.toSleeve ≠ 0 ∧ p.toSleeve < s.cfg.count ∧ ApprovedBy env s.cfg p hist ∧
         z.tokens m (treasury env.deployment m) = s.tokens m (treasury env.deployment m) - p.amount) ∨
       (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        beneficiaries env.deployment e ≠ [] ∧
         ∀ b ∈ beneficiaries env.deployment e, b = s.creator)
 
 end Claim
@@ -269,14 +271,13 @@ theorem treasury_debits_to_owner_or_sleeve : Claim.treasury_debits_to_owner_or_s
   rcases sleeve_token_debit_classified r step dec with
     ⟨signer, p, a, following, to, rfl, _, same, _⟩ |
     ⟨w, to, t, rfl, mint, _, owner, _, amt⟩ |
-    ⟨p, rfl, _, hm, same, _, tsl, auth, amt⟩ |
-    ⟨which, _, pays, _⟩
+    ⟨p, rfl, _, hm, same, _, tsl, ne, auth, amt⟩ |
+    ⟨which, some, pays, _⟩
   · exact absurd same (apart _ (begin_outside_treasury r step))
   · exact .inl ⟨w, to, t, rfl, rfl, mint, owner, amt⟩
-  · refine .inr (.inl ⟨p, rfl, ?_, hm, tsl, auth, amt⟩)
-    apply Classical.byContradiction
-    exact fun hs => apart _ hs same
-  · exact .inr (.inr ⟨which, pays⟩)
+  · have out : p.sleeve = 0 := Classical.byContradiction fun hs => apart _ hs same
+    exact .inr (.inl ⟨p, rfl, out, hm, fun h => ne (out.trans h.symm), tsl, auth, amt⟩)
+  · exact .inr (.inr ⟨which, some, pays⟩)
 
 /-! ## A move the model accepts -/
 

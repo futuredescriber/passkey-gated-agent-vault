@@ -199,3 +199,20 @@ test('associated-token-account creation (idempotent) instruction', () => {
   assert.deepEqual([...ix.data], [1]);
   assert.equal(ix.accounts[1].address, V.associatedTokenAddress(addr(2), V.USDC_MINT));
 });
+
+test('asking again about an unclear report: only an unclear one, and only a clear answer changes it', async () => {
+  const r = { signature: 'S', reported: 'no-answer', err: null, said: 'no confirmation within a minute' };
+  const answer = (st) => async (method, params) => {
+    assert.deepEqual([method, params], ['getSignatureStatuses', [['S'], { searchTransactionHistory: true }]]);
+    return { value: [st] };
+  };
+  const err = { InstructionError: [2, { Custom: 24 }] };
+  assert.equal((await N.askAgain(answer({ confirmationStatus: 'finalized', err: null }), r)).reported, 'confirmed');
+  assert.deepEqual(await N.askAgain(answer({ confirmationStatus: 'confirmed', err }), r), { ...r, reported: 'error', err, said: JSON.stringify(err) });
+  for (const st of [null, { confirmationStatus: 'processed', err: null }]) assert.equal(await N.askAgain(answer(st), r), r);
+  for (const rpc of [async () => null, async () => { throw new Error('down'); }]) assert.equal(await N.askAgain(rpc, r), r);
+  for (const reported of ['confirmed', 'error']) {
+    const clear = { ...r, reported };
+    assert.equal(await N.askAgain(() => assert.fail('asked'), clear), clear);
+  }
+});

@@ -170,6 +170,45 @@ test('RPC lies about a token\'s decimals: the page shows the lie, the program re
   assert.equal(env.balance(V.associatedTokenAddress(S.creator.address, mint)), null);
 });
 
+test('an approval the agent carried out before the page read the vault again, and a withdrawal whose tokens a second read does not show: both are reported as done', async () => {
+  const page = A.page;
+  const own = await confirmedVault(pkA, { tokens: [token] });
+  const p = await propose(own, swap());
+  const state = V.OFFSETS.vault.proposal + V.OFFSETS.proposal.state;
+  tamper.account = (address, data) => {
+    if (address !== own.vault || data[state] !== V.PROPOSAL_STATE.approved) return null;
+    const d = Uint8Array.from(data);
+    d[state] = V.PROPOSAL_STATE.none;
+    return d;
+  };
+  try {
+    assert.equal(await open(page, approveLink(own, p.seq, { rpc: PROXY })), 'ready');
+    assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+    assert.match(await page.locator('#outcome').textContent(), /was approved, and is no longer waiting: it was carried out or cancelled since\./);
+  } finally {
+    tamper.account = null;
+  }
+  assert.equal(env.vault(own.vault).proposal.state, V.PROPOSAL_STATE.approved);
+
+  const mint = await env.createMint({ decimals: 6 });
+  await H.fundSleeve(own, 0, mint, 1_000_000n);
+  const to = own.creator.address;
+  const dest = await env.ata(to, mint);
+  tamper.account = (address, data) => {
+    if (address !== dest) return null;
+    const d = Uint8Array.from(data);
+    d.set(V.u64(0n), 64);
+    return d;
+  };
+  try {
+    assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: PROXY, vault: own.vault, mint, amount: 500_000, to, fee: fee.b58 })), 'ready');
+    assert.equal(await confirmAndGo(page, 'WITHDRAW'), 'done', await textOf(page, '#status'));
+  } finally {
+    tamper.account = null;
+  }
+  assert.equal(env.balance(dest), 500_000n);
+});
+
 test('lock status that cannot be confirmed (truncated ProgramData): "could not confirm that the vault program is locked"', async () => {
   const programData = V.programDataAddress(PROGRAM_ID);
   tamper.account = (address, data) => (address === programData ? data.subarray(0, 12) : null);

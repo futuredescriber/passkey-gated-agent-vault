@@ -798,8 +798,8 @@ async function execute(ctx) {
   if (!move && p.kind === 'move') fail('The approved proposal is a move between sleeves, which takes no route. Call again without one');
   if (move) return carryOutMove({ agent, s, rpc, p, now });
   // A swap sent earlier for this proposal that may still land: nothing new is built while it can.
-  const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'vaults', `${s.vault}.json`) : null;
-  const pending = recordFile ? readJson(recordFile, null)?.pendingSwap : undefined;
+  const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'swaps', `${s.vault}.json`) : null;
+  const pending = recordFile ? readJson(recordFile, null) : null;
   if (pending && pending.seq === p.seq) {
     const { value: [status] } = await rpc('getSignatureStatuses', [[pending.signature], { searchTransactionHistory: true }]);
     const { blockHeight } = await rpc('getEpochInfo', [{ commitment: 'finalized' }]);
@@ -809,11 +809,8 @@ async function execute(ctx) {
   }
   const remember = (pendingSwap) => {
     if (!recordFile) return;
-    const record = readJson(recordFile, null);
-    if (!record) return; // only an existing vault record carries it
-    if (pendingSwap) record.pendingSwap = pendingSwap;
-    else delete record.pendingSwap;
-    writeJson(recordFile, record);
+    if (pendingSwap) writeJson(recordFile, pendingSwap);
+    else fs.rmSync(recordFile, { force: true });
   };
   if (pending) remember(null); // its blockhash has expired or it failed: it can no longer land
   // Each mint's token program is the one that owns it.

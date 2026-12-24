@@ -71,6 +71,7 @@ export function vaultProblem(data, s) {
   for (const flag of [AT.lockedDown, AT.exiting]) keep(flag, flag + 1);
   keep(AT.actionCounter, AT.exitDestination);
   keep(AT.proposal, AT.opened); // the proposal, the swap and the reserve windows
+  keep(AT.sales, V.VAULT_LEN); // the sale list, whose last entries stay after it ends
   return V.equalBytes(data, want) ? null : problem;
 }
 

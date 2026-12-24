@@ -104,6 +104,16 @@ test('close finds what a sleeve without a list bought, even if the RPC account l
   assert.ok(chain.sent.includes(`sweep ${ata(s.sleeves[1].address, JUNK)} close`));
 });
 
+test('close works after a sale list, whose entries stay in the account when it ends', async () => {
+  const chain = full();
+  const { data } = chain.accounts.get(setup.vault);
+  data.fill(7, V.OFFSETS.vault.sales + V.OFFSETS.sales.entries, V.OFFSETS.vault.sales + V.OFFSETS.sales.entries + V.SIZES.sale);
+  data.set(V.u64(3n), V.OFFSETS.vault.actionCounter);
+  const result = await close(chain);
+  assert.equal(result.closed, true);
+  assert.deepEqual(result.left, []);
+});
+
 test('close moves SOL, wrapped SOL and both kinds of token, in order, and only to the source wallet', async () => {
   const chain = full();
   const other = chain.token(JUNK, 5n, { at: address('not associated') });

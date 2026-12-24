@@ -1,7 +1,7 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **3,926 lines of Rust** at `c2c07bd` (1,686 in `src/`, 2,240
+reviewed. It is small on purpose: **3,904 lines of Rust** at `c2c07bd` (1,664 in `src/`, 2,240
 in the `core/` crate: the account layout, plain-data rules, account checks, and passkey byte checks) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
@@ -52,7 +52,7 @@ were removed and are never reused (`lib.rs`, `message.rs`).
 | Top-level execution only (`stack_height() == 1`); CPI calls are rejected | `lib.rs::process_instruction`, `ix/open.rs::wallet_transaction` |
 | Only `wallet_open`, its immediately preceding zero-meta `secp256r1` precompile instruction, and allowlisted siblings (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`) may appear in the opening transaction | `ix/open.rs::wallet_transaction` |
 | Each setup opens at most once; vault accounts are never closed | `ix/open.rs::require_not_created` |
-| A setup has `fee[7] == TAG_WALLET_OPEN (29)`, nonzero salt, `agent_fee` in `[MIN_AGENT_FEE, AGENT_FEE_CAP]`, one passkey slot, zero starting destinations, one to four sleeves, each mode 1 or 2, sleeve 0 the treasury (wrapped SOL, zero caps, mode 1, no token; `is_treasury`) and the others on wrapped SOL or USDC, one agent key (`proposer == executor != 0`), and a distinct refund key (`recovery`) | `core/src/opening.rs::read_setup`, `check_setup_shape`, `apply_starting_config` |
+| A setup has `fee[7] == TAG_WALLET_OPEN (29)`, nonzero salt, `agent_fee` in `[MIN_AGENT_FEE, AGENT_FEE_CAP]`, one passkey slot, zero starting destinations, one to four sleeves, each mode 0 (no list, so no starter token), 1 or 2, sleeve 0 the treasury (wrapped SOL, zero caps, mode 1, no token; `is_treasury`) and the others on wrapped SOL or USDC, one agent key (`proposer == executor != 0`), and a distinct refund key (`recovery`) | `core/src/opening.rs::read_setup`, `check_setup_shape`, `apply_starting_config` |
 | Each sleeve's reserve travels as a one-byte code (0 wrapped SOL, 1 USDC, else `BadConfig`) and is written back before hashing; starter mint accounts (0..8 per sleeve, sleeve by sleeve) are non-zero, not that sleeve's reserve, deduplicated within the sleeve, and validated by `token::read_mint` before reconstructing the full setup and hashing `setup_hash` | `ix/open.rs::wallet_open`, `token.rs::read_mint` |
 | Only a 6,300-byte account with the vault tag at its derived address loads as a vault; 5,593-byte, 2,272-byte and 7,062-byte accounts from earlier versions are refused | `state.rs::load_vault`, `ix/open.rs::require_not_created` |
 | `amount >= X`, `amount > costs` (vault rent shortfall + wSOL ATA rent shortfall + `agent_fee`), and the ATA CPI charges the wallet at most the ATA rent shortfall with every charged lamport landing in `wsol` | `ix/open.rs::wallet_open` |
@@ -68,7 +68,7 @@ were removed and are never reused (`lib.rs`, `message.rs`).
 | The treasury never trades: a swap proposal in sleeve 0 is refused when it is recorded, the only place a swap's sleeve is chosen; an opened treasury has zero caps and a fixed empty list, so `add_token` and `remove_token` never apply to it | `core/src/proposal.rs::check_swap`, `core/src/opening.rs::is_treasury` |
 | A move has no size cap and counts against no trading window; the passkey's approval of its exact terms is its only limit | `core/src/moves.rs` |
 | `withdraw` pays only from the treasury (sleeve 0) | `ix/transfer.rs::withdraw` |
-| A sale list is recorded only by the agent key, with one to eight entries, each a sale of a listed token out of a trading sleeve into that sleeve's reserve, with a minimum above zero; the passkey signs the count, times, base sequence number and all eight entry slots (kind 15) | `core/src/sales.rs::record`, `check_entry`, `core/src/state.rs::SaleList::signed_bytes`, `ix/sales.rs::approve_sales` |
+| A sale list is recorded only by the agent key, with one to eight entries, each a sale of a token that may be traded there out of a trading sleeve into that sleeve's reserve, with a minimum above zero; the passkey signs the count, times, base sequence number and all eight entry slots (kind 15) | `core/src/sales.rs::record`, `check_entry`, `core/src/state.rs::SaleList::signed_bytes`, `ix/sales.rs::approve_sales` |
 | Each entry goes into the proposal slot at most once, approved at the list's own approval time, only inside the list's execution window, only into an empty slot, and only by the executor; it moves nothing by itself, and `begin_swap`/`finish_swap` apply every check they apply to a single proposal | `core/src/sales.rs::check_load`, `load` |
 | A proposal and a list are never recorded over each other while one is live; `cancel_proposal`, `lock_down`, `exit` and `close_to_source` clear both | `core/src/proposal.rs::check_record`, `cancel`, `core/src/lock.rs`, `core/src/state.rs::Vault::begin_exit` |
 | A sleeve's sells in 24 hours cost at most the larger of its 24-hour cap and eight times its per-trade cap; buys keep the 24-hour cap | `core/src/trade.rs::sell_cap` |
@@ -132,7 +132,7 @@ token programs), `unit-tests/` (host), `test/validator/`, and `test/fork/`.
      `route-program-attacks.test.mjs`, `accounts.test.mjs`, `stray.test.mjs`.
 
 2. **Approval.** Every swap, sale list, move, withdrawal, passkey exit,
-   lockdown, and mint addition was approved by the enrolled passkey, for that exact payload, on
+   lockdown, and token addition or removal was approved by the enrolled passkey, for that exact payload, on
    that passkey's enrolled page origin.
    - Enforced: `passkey.rs::verify` / `verify_by` / `check_signature`
      (precompile directly before, fixed layout, enrolled key, `rpIdHash`, UP
@@ -216,8 +216,8 @@ genesis hashes.
 | Before opening | signs kind-14 opening proof | no | signs `wallet_open` (tag 29) | no | no |
 | Active vault | `withdraw`, `exit`, `lock_down`, `add_token` and `remove_token` (mode 2), `approve` (swap or move), `approve_sales` | `close_to_source` at once | `close_to_source` at once | `record_proposal` / `record_sales` / `load_sale` / `cancel_proposal` | `sweep_in`, `wrap_sol`, `sweep_stray`, `execute_move` (approved move) |
 | Proposal or sale list | via `lock_down` or `exit`; via `remove_token` one that trades the removed token and has no approval in time | via `close_to_source` | via `close_to_source` | `cancel_proposal` | expires |
-| Exit in effect | may call `exit` (switch kind 10, sole destination stays source wallet) | no | no | no | `sweep`, `sweep_sol`, `sweep_in`, `sweep_stray` |
-| Lock down in effect | no (permanent) | `close_to_source` still works | `close_to_source` still works | no | `sweep_in`, `sweep_stray` |
+| Exit in effect | `withdraw`, `exit` (switch kind 10, sole destination stays source wallet) | no | no | no | `sweep`, `sweep_sol`, `sweep_in`, `sweep_stray`, `wrap_sol` |
+| Lock down in effect (permanent) | `withdraw`, `exit` | `close_to_source` still works | `close_to_source` still works | no | `sweep_in`, `sweep_stray`, `wrap_sol` |
 
 `exit` and `close_to_source` also clear any pending proposal and sale list
 (`core/src/state.rs::Vault::begin_exit`).
@@ -262,8 +262,8 @@ costs.
 - **Wrapped SOL.** `begin_swap` and `finish_swap` refuse unsynced wSOL
   accounts (`token.rs::require_synced`).
 - **Token-account authorities.** The program never signs `Approve` or
-  `SetAuthority`; delegate and close authority are checked at `wallet_open`,
-  `begin_swap`, and `finish_swap`. Token-2022 mints are restricted to an
+  `SetAuthority`; the sleeves' associated accounts are refused if they
+  have a delegate or close authority, wherever they are used except in sweeps. Token-2022 mints are restricted to an
   extension allowlist. Outgoing transfers check the destination account's
   current owner field.
 - **Begin/finish sequencing.** `swap.open` is set only by `begin_swap` and
@@ -279,7 +279,8 @@ costs.
 
 ## Transaction sizes and compute measurements
 
-Every Solana transaction must fit in 1,232 bytes. `wallet_open` uses a v0
+Legacy and v0 transactions must fit in 1,232 bytes, v1 transactions in 4,096
+(swaps use v1, see the README). `wallet_open` uses a v0
 transaction with a per-setup address lookup table holding the 9 non-signer
 fixed accounts and up to 8 starter mints per sleeve. Each sleeve's header
 travels in 19 bytes (its reserve as a one-byte code).
@@ -300,30 +301,30 @@ each (24 mints), the last column is 1,163 bytes
 further distinct mint 1.
 
 Latest `npm run measure` snapshot (`test/results/measurements.json`, 28 rows,
-`vault.so` = 106,848 bytes, vault account = 6,300 bytes). The vault it measures
+`vault.so` = 110,616 bytes, vault account = 6,300 bytes). The vault it measures
 has a treasury and one trading sleeve unless the note says otherwise:
 
 | Instruction | Bytes | CU (LiteSVM) | Note |
 |---|---:|---:|---|
-| `wallet_open` (1 listed, v0 + ALT) | 896 | 63,114 | highest of 25 setups, short origin |
-| `wallet_open` (8 listed, v0 + ALT) | 910 | 71,137 | highest of 25 setups, short origin |
-| `wallet_open` (8 listed, v0 + ALT, Chrome + two budgets) | 1,071 | 55,789 | short origin, precompile + `wallet_open` + 2 budgets, one setup |
+| `wallet_open` (1 listed, v0 + ALT) | 896 | 58,614 | highest of 25 setups, short origin |
+| `wallet_open` (8 listed, v0 + ALT) | 910 | 62,137 | highest of 25 setups, short origin |
+| `wallet_open` (8 listed, v0 + ALT, Chrome + two budgets) | 1,071 | 52,798 | short origin, precompile + `wallet_open` + 2 budgets, one setup |
 | `sweep_in` | 370 | 10,643 | |
 | `close_to_source` | 302 | 1,801 | separate fee payer |
 | `record_proposal` / `cancel_proposal` | 395 / 302 | 2,370 / 1,778 | |
-| `approve` | 600 | 5,034 | precompile + `approve` |
-| `sync + begin_swap + route + finish_swap` (buy / sell) | 529 | 26,225 / 26,193 | wSOL synced first |
-| the same buy, three trading sleeves | 529 | 35,225 | highest of 25 setups |
-| `approve + sync + begin + route + finish` (one tx) | 897 | 31,186 | |
-| `record_proposal` / `approve` (move) | 363 / 600 | 2,294 / 5,044 | highest of 25 setups, three trading sleeves |
-| `execute_move` (wSOL / USDC) | 403 | 22,077 / 17,574 | highest of 25 setups, three trading sleeves |
-| `approve + execute_move` (one tx) | 803 | 27,106 | highest of 25 setups, three trading sleeves |
-| `withdraw` (wSOL) | 805 | 13,000 | precompile + `withdraw` |
-| `wrap_sol` / `lock_down` | 338 / 600 | 7,574 / 4,895 | |
-| `exit` / `exit` (switch) | 632 | 5,041 / 5,054 | |
-| `sweep` (token / wSOL) | 405 | 12,632 / 5,041 | |
+| `approve` | 600 | 5,031 | precompile + `approve` |
+| `sync + begin_swap + route + finish_swap` (buy / sell) | 529 | 20,225 / 20,193 | wSOL synced first |
+| the same buy, three trading sleeves | 529 | 32,225 | highest of 25 setups |
+| `approve + sync + begin + route + finish` (one tx) | 897 | 25,181 | |
+| `record_proposal` / `approve` (move) | 363 / 600 | 2,294 / 5,046 | highest of 25 setups, three trading sleeves |
+| `execute_move` (wSOL / USDC) | 403 | 19,077 / 31,074 | highest of 25 setups, three trading sleeves |
+| `approve + execute_move` (one tx) | 803 | 24,106 | highest of 25 setups, three trading sleeves |
+| `withdraw` (wSOL) | 805 | 11,497 | precompile + `withdraw` |
+| `wrap_sol` / `lock_down` | 338 / 600 | 7,574 / 4,893 | |
+| `exit` / `exit` (switch) | 632 | 5,045 / 5,050 | |
+| `sweep` (token / wSOL) | 405 | 14,132 / 5,041 | |
 | `sweep_sol` | 305 | 4,765 | |
-| `sweep_stray` (intake token / vault token / intake wSOL) | 405 / 373 / 405 | 22,833 / 18,347 / 15,445 | highest of 25 setups |
+| `sweep_stray` (intake token / vault token / intake wSOL) | 405 / 373 / 405 | 24,333 / 16,847 / 15,445 | highest of 25 setups |
 
 Compute units vary in steps of ~1,500 per PDA bump search; rows not marked
 "highest of 25 setups" come from one random setup and change between runs. All measured rows
@@ -375,7 +376,7 @@ Use the first. If an agent's provider refuses it as a possible security risk,
 use the second.
 
 > You are reviewing a Solana program meant to be locked (no upgrade authority)
-> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,926 lines).
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,904 lines).
 > Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/` (note that `formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` document which pure rules and passkey byte checks in `core/src/` are already machine-checked in Lean, so focus especially on the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` byte casts).
 > Your goal is to find any way to move funds anywhere other than the enrolled
 > funding wallet or the input of an approved swap; to open, approve, or execute
@@ -393,7 +394,7 @@ use the second.
 > run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, 3,926 lines), before we lock it (remove
+> `programs/vault/` (Rust, Pinocchio, 3,904 lines), before we lock it (remove
 > its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven
 > guarantees it must uphold (destinations, approval, swap bounds, no reuse,
 > caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/` (`formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` show what is already checked in Lean for `core/src/` including the passkey byte checks, so pay special attention to the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` casts). For

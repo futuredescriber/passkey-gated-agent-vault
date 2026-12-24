@@ -3767,7 +3767,7 @@ def state.Sleeve.lists
          payout.is_enrolled s mint
 
 /-- [vault_core::proposal::check_swap]:
-    Source: 'core/src/proposal.rs', lines 102:0-140:1
+    Source: 'core/src/proposal.rs', lines 101:0-139:1
     Visibility: public -/
 def proposal.check_swap
   (s : state.Sleeve) (t : proposal.Terms) :
@@ -3855,7 +3855,7 @@ def proposal.check_swap
               else ok (core.result.Result.Err Error.ReserveNotOnOneSide)
 
 /-- [vault_core::proposal::check_move]:
-    Source: 'core/src/proposal.rs', lines 145:0-162:1
+    Source: 'core/src/proposal.rs', lines 144:0-161:1
     Visibility: public -/
 def proposal.check_move
   (t : proposal.Terms) : Result (core.result.Result Unit Error) := do
@@ -3886,7 +3886,7 @@ def proposal.check_move
 @[global_simps, irreducible] def state.PROPOSAL_PENDING : Std.U8 := 1#u8
 
 /-- [vault_core::proposal::record]:
-    Source: 'core/src/proposal.rs', lines 168:0-197:1
+    Source: 'core/src/proposal.rs', lines 167:0-196:1
     Visibility: public -/
 def proposal.record
   (v : state.Vault) (now : Std.I64) (t : proposal.Terms) :
@@ -3989,7 +3989,7 @@ def proposal.record
       ok (r1, v)
 
 /-- [vault_core::proposal::cancel]:
-    Source: 'core/src/proposal.rs', lines 202:0-212:1
+    Source: 'core/src/proposal.rs', lines 201:0-211:1
     Visibility: public -/
 def proposal.cancel
   (v : state.Vault) (signer : Array Std.U8 32#usize) :
@@ -4023,7 +4023,7 @@ def proposal.cancel
         })
 
 /-- [vault_core::proposal::check_approve]:
-    Source: 'core/src/proposal.rs', lines 217:0-234:1
+    Source: 'core/src/proposal.rs', lines 216:0-233:1
     Visibility: public -/
 def proposal.check_approve
   (v : state.Vault) (now : Std.I64) :
@@ -4047,7 +4047,7 @@ def proposal.check_approve
           else ok (core.result.Result.Ok ())
 
 /-- [vault_core::proposal::approve]:
-    Source: 'core/src/proposal.rs', lines 238:0-241:1
+    Source: 'core/src/proposal.rs', lines 237:0-240:1
     Visibility: public -/
 def proposal.approve
   (v : state.Vault) (now : Std.I64) : Result state.Vault := do

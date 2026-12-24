@@ -44,7 +44,7 @@ pub const MAX_RECOVERY_DELAY_SECS: i64 = 7_776_000; // 90 days
 pub const MIN_EXECUTION_WINDOW_SECS: i64 = 30;
 pub const MAX_EXECUTION_WINDOW_SECS: i64 = 600; // 10 minutes
 /// Largest per-trade cap of a sleeve, per reserve asset in `CEILINGS`'
-/// order (the program's `limits::RESERVES`, checked equal there).
+/// order (the program's `limits::RESERVE_TABLE`, checked equal there).
 pub const MAX_PER_TRADE: [u64; 2] = [50_000_000, 250_000_000];
 
 /// The programs whose instructions may share an opening transaction, and

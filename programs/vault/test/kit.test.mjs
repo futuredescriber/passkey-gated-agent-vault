@@ -194,6 +194,13 @@ test('[kit] the byte-for-byte check accepts every real state of an opened vault,
   assert.equal(env.vault(ctx.vault).sleeves[1].positions.length, 1);
   accepts(ctx, 'after a swap');
 
+  // A sale list leaves its entries behind when it ends: the vault must still pass, or its owner could not close it.
+  const sale = { sleeve: 1, inputMint: token, outputMint: V.WSOL_MINT, amount: 100n, minOut: 1n };
+  await env.ok([I.recordSales({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault, entries: [sale], approveBy: env.now() + 600 })], [ctx.proposer]);
+  accepts(ctx, 'with a sale list');
+  await env.ok([I.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]);
+  accepts(ctx, 'after a cancelled sale list');
+
   await env.ok(H.act.lockDown(ctx));
   accepts(ctx, 'locked down');
   await env.ok(H.act.exit(ctx, { destination: ctx.creator.address }));

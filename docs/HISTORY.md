@@ -11,9 +11,53 @@ overtaken since. Nothing here is edited to match later code.
 
 ## Recorded test runs
 
+### A reading of the whole stack (`review/proof-wording`)
+
+**Not deployed.** Separate AI readers went over the Rust, both sets of proofs, and the
+client, kit, pages and plugin, and one tried to break the removal of a token with
+its own tests. This is not an audit. None found a way to take funds, to trade without
+the owner's approval, or to trade a removed token.
+
+What they found, now fixed:
+
+- **Kit (serious).** Once a vault had recorded a sale list, even a cancelled one, the kit's
+  check refused the vault account for good, because it expected the list's bytes to be
+  zero. `close`, `recover` and `sweep-stray` then stopped before sending anything, the
+  setup page's check and the plugin refused the vault too, and the agent key alone could cause it.
+  An exit with the passkey on the approval page does not use that check. The
+  check now leaves the list's bytes out; tests cover the bytes, a close, and the built program.
+- **Pages.** A withdrawal or an approval that had landed could be shown as "Not done"
+  when the agent was quick or a second read was late. The page now asks for the
+  transaction's own status, and says when it cannot tell. On the setup page, a link could
+  choose the endpoint of `#do=check` even when the release pins one.
+- **Plugin.** The record of a swap in flight was kept only for vaults the plugin had found
+  itself, and a refund top-up could overwrite it. It now has its own file.
+- **Proofs.** Four claims say more: where a sleeve's SOL and tokens can go, what leaves the
+  treasury, and that an opening pays exactly the vault rent still missing. A lemma nobody used is
+  gone. Two assumptions are now written down: a fixed set of tracked
+  accounts, and that Solana's rent does not fall between two steps.
+- **Rust.** A module used only by tests and two unused constants are gone, and
+  several comments were wrong. No rule changed.
+- **CI and words.** The leak gate also reads the history of the pushed commit. Several
+  descriptions were out of date.
+
+One limit was not written down before, and stays: after a cut in Solana's rent, a
+sale to SOL can bring in a little less than its minimum ([Status](STATUS.md#known-limits)).
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cargo test --workspace` in `programs/vault` | 62 and 5 passed |
+| Built program (LiteSVM) | `node --test --test-concurrency=1` in `programs/vault/test`, in two halves | 244/244; `vault.so` 110,616 bytes |
+| Fuzzer | `fuzz.mjs`, seeds 41 and 42, 25,000 steps each | 0 violations; 33 tokens taken off a list; all 21 instructions both accepted and refused |
+| Client, kit, page | `npm test` in each | 34/34, 228/228, 130/130 |
+| Hermes plugin | Node and Python tests | 90 and 41 passed |
+| Browser suite | `test/e2e/run.sh` in `apps/approval-page` | 80 of 81; the failure was the new test's own setup, and its file then passed alone (17/17) |
+| Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 55 claims, on the three standard axioms |
+@@REST@@
+
 ### Second reading of both token list changes (`feat/remove-token`)
 
-**Merged into `main` on 2026-12-24, not deployed**. Three separate AI readers went
+**Not deployed**. Three separate AI readers went
 over the removal and the sleeve without a list: the Rust, the proofs, and the
 client, kit, pages and plugin. This is not an audit. None found a way to trade or
 keep a token that the rules forbid, or a removal that strands a holding or a sale.
@@ -67,7 +111,7 @@ validator suite, the canister suite, the kit's and plugin's end-to-end runs,
 
 ### A sleeve without a token list (`feat/remove-token`)
 
-**Merged into `main` on 2026-12-24, not deployed**, on top of the removal below
+**Not deployed**, on top of the removal below
 and in commits of its own, except for the fixes above, which touch both.
 
 - New: the owner can open a vault whose first trading sleeve has no token list
@@ -104,7 +148,7 @@ validator suite, the canister suite, `clippy`, a phone, and devnet.
 
 ### Taking a token off a list (`feat/remove-token`)
 
-**Merged into `main` on 2026-12-24, not deployed**, at `053f72d`. An expandable list holds eight
+**Not deployed**, at `053f72d`. An expandable list holds eight
 tokens, and until now a token could only be added.
 
 - New: `remove_token` (tag 34, kind 16). The passkey takes one token off a

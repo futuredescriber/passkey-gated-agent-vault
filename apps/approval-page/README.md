@@ -430,7 +430,8 @@ again. Without such a wallet, the page uses Phantom's deeplinks as above.
 its network, so the agent's link cannot choose it; `null` (this checkout) asks
 the owner for one. The owner may replace it under `Details`. Pin it with
 `tools/pin.mjs ... --page-rpc <https URL>`: the URL is published with the
-pages, so a query string or user name is refused. With `PAGE_RPC` left `null`,
+pages, so a query string or user name is refused. `#do=check` always reads through a pinned
+endpoint; to compare with another, use the kit's `status`. With `PAGE_RPC` left `null`,
 the approve, overview, exit, withdraw and lockdown links each need `&rpc=<URL>`
 or the page stops with `The link is missing "rpc".`
 

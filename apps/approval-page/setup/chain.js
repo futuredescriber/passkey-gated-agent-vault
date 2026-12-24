@@ -255,6 +255,22 @@ export async function submit(rpc, feeKey, instructions) {
   return report('no-answer', null, 'no confirmation within a minute');
 }
 
+/**
+ * Asks once more about a transaction whose report was unclear, before the
+ * caller reads the vault again. Any other report, and any failure to ask,
+ * leaves the report as it was.
+ */
+export async function askAgain(rpc, r) {
+  if (r.reported !== 'no-answer') return r;
+  try {
+    const st = (await rpc('getSignatureStatuses', [[r.signature], { searchTransactionHistory: true }])).value[0];
+    if (st?.confirmationStatus !== 'confirmed' && st?.confirmationStatus !== 'finalized') return r;
+    return st.err ? { ...r, reported: 'error', err: knownError(st.err), said: JSON.stringify(st.err) } : { ...r, reported: 'confirmed', err: null, said: null };
+  } catch {
+    return r;
+  }
+}
+
 const KNOWN_STRINGS = ['InsufficientFundsForFee', 'InsufficientFundsForRent', 'BlockhashNotFound', 'AlreadyProcessed', 'AccountNotFound'];
 /** An error reported by the endpoint, kept only if it has a shape this page knows. */
 export function knownError(err) {

@@ -13,7 +13,7 @@ reached, and every older one, is in [History](HISTORY.md).
 
 | Part | What there is |
 |---|---|
-| Program, `programs/vault` | 21 instructions, 3,926 lines of Rust (1,686 in `src/`, 2,240 in the rules crate `core/`; non-blank, non-comment, without tests), `vault.so` 110,640 bytes, no keys compiled in. `wallet_open` is the only way to open a vault. A 6,300-byte account holds a treasury that never trades, up to three trading sleeves, and one list of up to eight sales. A sleeve's token list is fixed, or changed only by the passkey, or, if the owner chose so at the opening, there is none |
+| Program, `programs/vault` | 21 instructions, 3,904 lines of Rust (1,664 in `src/`, 2,240 in the rules crate `core/`; non-blank, non-comment, without tests), `vault.so` 110,616 bytes, no keys compiled in. `wallet_open` is the only way to open a vault. A 6,300-byte account holds a treasury that never trades, up to three trading sleeves, and one list of up to eight sales. A sleeve's token list is fixed, or changed only by the passkey, or, if the owner chose so at the opening, there is none |
 | Client, `packages/vault-client` | Transaction builders and account decoding, no dependencies |
 | Owner kit, `packages/kit` | A command line for setup, checking a release and an opening, closing and recovery. One dependency, `@noble/curves` |
 | Pages, `apps/approval-page` | Static setup and approval pages: opening by phone or browser extension, trades, sale lists, moves, withdrawal, exit, adding or removing a token, lockdown |
@@ -91,12 +91,19 @@ Also:
 - **A token can be frozen by its issuer.** The program's mint checks accept one
   whose issuer can freeze accounts. A frozen token cannot be sold and keeps its
   place among a sleeve's eight positions; eight of them stop new buys. This is
-  easier to meet in a sleeve without a token list.
+  easier to meet in a sleeve without a token list. It also cannot be taken off a
+  list while the sleeve holds some that it bought.
 - **A sleeve without a token list trades whatever the agent proposes and the
   owner approves,** a worthless token included. This cannot be changed after the
   opening.
 - **The agent can hold up a removal** by never asking to sell what the sleeve
-  holds of that token. The owner can refuse its requests, lock down or close.
+  holds of that token. The owner can refuse its requests, lock down or close. One
+  unit left over from a sale is enough, and may be too little to sell.
+- **A cut in Solana's rent can cost a sale to SOL a little.** After a cut, the
+  current token program can raise a wrapped-SOL account's recorded amount by the
+  difference without any SOL arriving. A dishonest agent could then deliver that much less
+  on one sale: at most about 0.002 SOL, once per account and cut. Read in the token
+  program's source, not reproduced; which version runs on mainnet was not checked.
 - **An approval covers exactly the terms the agent wrote.** With a minimum of
   one unit, ten approvals within an hour can lose 2.5 SOL at the program's
   largest limits. The pages warn about such a minimum.

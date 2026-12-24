@@ -25,6 +25,7 @@ structure Claims : Prop where
   wallet_allocations :
     ∀ {env : Vault.Env} {s : Vault.State} {o : Vault.Opening} {t : Vault.Ticket} {z : Vault.State},
       Vault.Step env s (.walletOpen o t) z →
+      o.vaultRentCharge = env.deployment.vaultRent - (s.lamports env.deployment.vault).toNat ∧
       o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
       o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
         o.cfg.recovery, o.cfg.agent] ∧ o.cfg = env.deployment.committedSetup ∧

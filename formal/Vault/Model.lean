@@ -22,6 +22,8 @@ structure Config where
   hash : Nat := 0
   network : Nat := 0
   credential : Nat := 0
+  /-- The one agent key. The account stores it twice, as proposer and executor;
+      the opening refuses a setup where they differ (`check_setup_shape`). -/
   agent : Address := 0
   recovery : Address := 0
   window : Nat := 0

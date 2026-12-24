@@ -213,6 +213,7 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   const changing = [
     usable(AT.actionCounter, 16), usable(trading + SLEEVE_AT.window, SLEEVE_AT.strict - SLEEVE_AT.window),
     usable(trading + SLEEVE_AT.positions, V.SIZES.sleeve - SLEEVE_AT.positions), usable(AT.proposal, AT.opened - AT.proposal),
+    usable(AT.sales, V.SIZES.sales), // the sale list keeps its last entries after it ends
   ];
   const good = vaultData();
   assert.equal(vaultProblem(good, s), null);

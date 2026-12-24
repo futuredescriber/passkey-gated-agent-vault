@@ -2,8 +2,8 @@
 //!
 //! Classic tokens are accepted. Token-2022 mints are accepted only if every
 //! extension they carry is on the allowlist
-//! (`vault_core::account::extension_allowed`). Extensions are fixed when a
-//! mint is created and cannot be added later, so a mint that passes now
+//! (`vault_core::account::extension_allowed`). No refused
+//! extension can be added after a mint is created, so a mint that passes now
 //! passes for good (MintCloseAuthority, which would allow closing and
 //! recreating a mint, is refused).
 //!

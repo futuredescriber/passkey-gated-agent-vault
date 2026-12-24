@@ -34,7 +34,7 @@ been exercised in throwaway Solana devnet test runs (recorded in
 
 ## Layout
 
-- `src/` the program (Pinocchio, 1,686 non-blank/non-comment lines of Rust at
+- `src/` the program (Pinocchio, 1,664 non-blank/non-comment lines of Rust at
   `9394a08`, no other runtime dependencies than its address and SHA-256 crates
   and `core/`). `lib.rs` dispatches 21 instructions; `src/ix/` holds one file
   per group of instructions; `state.rs` loads the only account type (its layout
@@ -52,7 +52,7 @@ been exercised in throwaway Solana devnet test runs (recorded in
   `webauthn.rs` and the signed message's header in `message.rs`), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
   (`../../formal-extracted/`). 2,240 non-blank/non-comment lines without its
-  tests at `c2c07bd` (3,926 total with `src/`, counted as in
+  tests at `c2c07bd` (3,904 total with `src/`, counted as in
   [STATUS](../../docs/STATUS.md#what-is-built)). The program calls
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn
@@ -89,7 +89,7 @@ fee-recipient addresses.
    ```
 
    `test/build.sh` runs `cargo-build-sbf -- --locked` and writes
-   `target/deploy/vault.so` (106,848 bytes with the passkey checks in
+   `target/deploy/vault.so` (110,616 bytes with the passkey checks in
    `core/`; 89,840 bytes at `bf29c20`).
 
 3. Host unit tests:
@@ -104,7 +104,7 @@ fee-recipient addresses.
    VAULT_LONG_TESTS=1 cargo test --release --locked
    ```
 
-   The one `unsafe` block (`vault_from_bytes_mut` in `src/state.rs`) under
+   The `unsafe` account cast (`vault_from_bytes_mut` in `src/state.rs`) under
    Miri, with the nightly Charon pins (`rustup toolchain install
    nightly-2026-11-25 --component miri`):
 

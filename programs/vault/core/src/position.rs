@@ -10,7 +10,7 @@
 //! (`held`) and what those units cost in its reserve (`cost`). A sell may
 //! only sell held units; their share of the cost, rounded up, may not exceed
 //! the per-trade cap, and is counted in the sleeve's rolling 24-hour sell
-//! window (the program's `ix/swap.rs`). Every disposal (sell, withdraw, exit sweep)
+//! window (the program's `ix/swap.rs`). Every disposal (sell, move, exit sweep)
 //! retires units and their share of the cost rounded down, so the cost per
 //! unit left never falls. A position that reaches zero units frees its slot.
 //! A token the sleeve did not buy cannot be sold from it.
@@ -115,7 +115,7 @@ pub fn record_buy(positions: &mut Positions, mint: &Key, units: u64, cost: u64) 
     Ok(())
 }
 
-/// Retires up to `units` of `mint` (sold, withdrawn or swept)
+/// Retires up to `units` of `mint` (sold, moved or swept)
 /// and their share of the cost, rounded down. Nothing to retire is not an
 /// error (the units may not have been bought).
 pub fn remove(positions: &mut Positions, mint: &Key, units: u64) -> Result<(), VaultError> {

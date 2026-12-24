@@ -107,7 +107,7 @@ environment.
   2. saves a new per-vault refund key in `refund-keys/` (`0600`, in a `0700`
      folder, never overwritten), reads it back, and verifies it matches;
   3. saves the setup record (version 3, `0600`, never overwritten) in two
-     folders (`setups/` and `backup/` or `--copy`) and reads both copies back;
+     folders (`setups/`, and the one you name with `--copy` or when asked) and reads both copies back;
   4. reads the saved setup back and runs `checkBeforeDeposit` again.
 
   Only when all four steps pass does it print the `vault-settings-v2`
@@ -209,8 +209,7 @@ environment.
   setup in `.openSignature` and reports `confirmed` along with the verified
   source wallet and the deposit (`intake`) address for later plain-SOL
   top-ups.
-- **`links [--page https://HOST]`** prints the enrolment link (`#do=enrol`)
-  and wallet-opening proof link (`#do=wallet-open`). With `--setup`, `--rpc`,
+- **`links [--page https://HOST]`** prints the enrolment link (`#do=enrol`). With `--setup`, `--rpc`,
   and `--open-signature` (or cached `.openSignature`), once verified as
   `confirmed`, it prints a `#do=check` link carrying `setup` and `openSig`
   (never your RPC URL or program ID — use a different RPC on the page so one
@@ -280,7 +279,7 @@ it holds to its source wallet (the funding wallet that signed `wallet_open`).
 It cannot pay any other wallet. In a vault with trading sleeves it sweeps
 every sleeve, treasury first, each by its own index. Closing takes effect at once, cannot be
 cancelled, and has no delay. The source wallet can also call
-`close_to_source`, though no standalone CLI for that is built yet.
+`close_to_source`: `recover --key-file FILE` accepts its key.
 
 **`close` cannot verify off-chain who controls the source wallet.** It prints
 the full address reported by its RPC. An RPC that lies could show your own

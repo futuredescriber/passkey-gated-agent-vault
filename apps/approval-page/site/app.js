@@ -178,8 +178,11 @@ const SCREENS = {
       facts: (s, d) => [...swapFacts(s, d.proposal), ...s.mintFacts, ...commonFacts(s), ...(link.name ? [[`Agent: ${link.name} (name from the link, not checked) — ${s.v.proposer}`]] : [])],
       passkeys: vaultPasskeys,
       build: (s, approval) => ({ ix: I.approve({ programId: PROGRAM_ID, vault: s.address, approval }) }),
-      landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved,
-      after: async (r, a) => `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`,
+      // The agent may carry it out before this page reads the vault again, so look at when it was approved, not at its state.
+      landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.approvedAt > 0n,
+      after: async (r, a) => (a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved
+        ? `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`
+        : `proposal number ${link.seq} was approved, and is no longer waiting: it was carried out or cancelled since.`),
       done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`,
     });
   },

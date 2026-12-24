@@ -1346,7 +1346,7 @@ theorem program_sleeve_token_debit_classified {env : Vault.Env} {C : Chain} {add
         z.tokens m acct = s.tokens m acct - w.amount) ∨
       (∃ p, e = .executeMove p ∧ p.isMove = true ∧ p.input = m ∧
         Vault.holding env.deployment p.sleeve m = acct ∧ p.sleeve < v.sleeve_count.val ∧
-        p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+        p.toSleeve < v.sleeve_count.val ∧ p.sleeve ≠ p.toSleeve ∧ Vault.ApprovedBy env s.cfg p hist ∧
         z.tokens m acct = s.tokens m acct - p.amount) ∨
       (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
         Vault.beneficiaries env.deployment e ≠ [] ∧
@@ -1363,8 +1363,8 @@ theorem program_sleeve_token_debit_classified {env : Vault.Env} {C : Chain} {add
     other sleeve's (true on chain: associated token accounts of different
     authorities), a further instruction that lowers its balance is a
     passkey-signed `withdraw` to the creator wallet's own account, a move
-    the passkey approved in the run, or a sweep that pays only the creator
-    wallet. The model's ledgers are the real balances on `VS`
+    out of it that the passkey approved in the run, or a sweep that pays
+    someone, and only the creator wallet. The model's ledgers are the real balances on `VS`
     (`program_step_balances`). -/
 theorem program_treasury_debits_to_owner_or_sleeve {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     {VS : Bytes32 → Prop} {W W1 : Bal}
@@ -1379,11 +1379,12 @@ theorem program_treasury_debits_to_owner_or_sleeve {env : Vault.Env} {C : Chain}
         payee.owner = addr v.creator_wallet ∧
         (Vault.after env.deployment now s e).tokens m (Vault.treasury env.deployment m) =
           s.tokens m (Vault.treasury env.deployment m) - w.amount) ∨
-      (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧ p.toSleeve < v.sleeve_count.val ∧
-        Vault.ApprovedBy env s.cfg p hist ∧
+      (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧
+        p.toSleeve ≠ 0 ∧ p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
         (Vault.after env.deployment now s e).tokens m (Vault.treasury env.deployment m) =
           s.tokens m (Vault.treasury env.deployment m) - p.amount) ∨
       (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+        Vault.beneficiaries env.deployment e ≠ [] ∧
         ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet) := by
   obtain ⟨hreach, hl, -⟩ := program_trace_sim hk tr
   obtain ⟨hs, -⟩ := program_step_balances hk tr st
@@ -1437,12 +1438,13 @@ theorem program_stray_scope {env : Vault.Env} {C : Chain} {addr : Bytes32 → Sp
 
 /-- `wallet_allocations` for a run: every `wallet_open` in a `ProgramTrace`
     enforces the role exclusions, fee bounds, positive wrapped remainder,
-    exact sum to `o.held`, ATA rent bound, and exact four opening moves. -/
+    exact sum to `o.held`, the vault's missing rent, ATA rent bound, and exact four opening moves. -/
 theorem program_wallet_allocations {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
     {VS : Bytes32 → Prop} {W : Bal} {hist : List Vault.Event} {v : state.Vault} {s : Vault.State}
     {o : Vault.Opening} {t : Vault.Ticket}
     (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
     (hmem : Vault.Event.walletOpen o t ∈ hist) :
+    o.vaultRentCharge = env.deployment.vaultRent - ((Vault.initial env).lamports env.deployment.vault).toNat ∧
     o.ataRentCharge ≤ env.deployment.ataRent - ((Vault.initial env).lamports env.deployment.wrapped).toNat ∧
     o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
       o.cfg.recovery, o.cfg.agent] ∧
