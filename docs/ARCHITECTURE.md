@@ -225,7 +225,9 @@ approval requirement in force. The passkey can also take a token off an
 expandable list (`remove_token`, tag 34, kind 16), which frees its slot. That
 is refused while the sleeve still holds units it bought of the token, or while
 an approved trade of it there can still run; a request that waits for approval
-is cancelled instead, so the agent cannot block a removal. Lockdown and exit
+is cancelled instead, so a request alone cannot block a removal. An agent that
+never asks to sell a token the sleeve holds can: only the agent records sales.
+The owner can then refuse its requests, lock down or close the vault. Lockdown and exit
 disable both.
 
 The third mode opens a sleeve with no list. It is never the default, and no link
@@ -233,9 +235,10 @@ can ask for it: the owner ticks it on the setup page, or passes
 `--token-list any` to the kit and then ticks it on the page that signs. That sleeve may trade any token that passes the program's
 mint checks, which refuse, for example, a mint whose tokens cannot be transferred
 or whose issuer can take them back. They say nothing about what a token is
-worth. What is given up: with a list, a misled or hostile agent can only ask for
+worth, and they accept a mint whose issuer can freeze accounts, which would stop a
+sale. A frozen token also keeps its place among the eight positions. What is given up: with a list, a misled or hostile agent can only ask for
 tokens the owner chose; without one it can ask to buy a token made to be
-worthless, and only the owner reading each request stops that. The passkey still
+worthless or impossible to sell, and only the owner reading each request stops that. The passkey still
 approves every trade, and the caps, minimums, eight positions at a time and
 single payout wallet are the same. The mode can never be changed.
 

@@ -212,6 +212,22 @@ test('add token: the signed payload names the sleeve; a sleeve in the link is 1 
   assert.throws(() => parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', sleeve: '1' })), T.LinkError, 'only a token action takes a sleeve');
 });
 
+test('remove token: an approved trade of it that is still in time stops the page before the passkey', () => {
+  const none = { state: V.PROPOSAL_STATE.none, entries: [] };
+  const trade = { state: V.PROPOSAL_STATE.approved, kind: V.PROPOSAL_KIND.swap, sleeve: 1, inputMint: V.WSOL_MINT, outputMint: OTHER, approvedAt: 100n };
+  const v = (o) => ({ executionWindow: 120n, proposal: none, sales: none, ...o });
+  const until = (o, now = 200, sleeve = 1) => C.approvedTradeUntil(v(o), sleeve, OTHER, now);
+  assert.equal(until({}), null);
+  assert.equal(until({ proposal: trade }), 220n);
+  assert.equal(until({ proposal: trade }, 220), 220n);
+  assert.equal(until({ proposal: trade }, 221), null, 'too late to start');
+  assert.equal(until({ proposal: trade }, 200, 2), null, 'another sleeve');
+  assert.equal(until({ proposal: { ...trade, state: V.PROPOSAL_STATE.pending } }), null, 'only waiting: it is cancelled');
+  const sales = (used) => ({ state: V.PROPOSAL_STATE.approved, approvedAt: 150n, entries: [{ sleeve: 1, inputMint: OTHER, outputMint: V.WSOL_MINT, used }] });
+  assert.equal(until({ sales: sales(false) }), 270n);
+  assert.equal(until({ sales: sales(true) }), null);
+});
+
 test('remove token: the signed payload names the sleeve, and the text says what is cancelled', () => {
   const d = C.describeRemoveToken(V.payloads.removeToken({ mint: OTHER, sleeve: 2 }));
   assert.equal(T.text(d.sentence), `Remove mint ${OTHER} from the trade list of Sleeve 2.`);

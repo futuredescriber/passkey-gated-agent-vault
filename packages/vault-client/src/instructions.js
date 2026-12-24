@@ -66,6 +66,7 @@ export function encodeConfig(c, { check = true } = {}) {
   parts.push(u8(c.sleeves.length));
   for (const s of c.sleeves) {
     const tokens = s.tokens ?? [];
+    if (check && typeof s.strict !== 'boolean') throw new Error('say whether each sleeve has a token list (strict: true or false)');
     parts.push(addressBytes(s.reserveMint), u64(s.perTradeCap), u64(s.dayCap), u8(s.expandable === true ? 2 : s.strict ? 1 : 0), u8(tokens.length));
     parts.push(...tokens.map(addressBytes));
   }

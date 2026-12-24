@@ -163,7 +163,7 @@ fn a_sale_list_that_still_sells_the_token_counts_like_a_proposal() {
     let mut terms = [sale(1, 0); MAX_SALES];
     terms[1] = sale(1, 1);
     sales::record(v, 100, 200, &terms, 2).unwrap();
-    // As if the units had been sold: no other instruction can do this now.
+    // As if the units had been sold (two entries may each sell the whole holding).
     v.sleeves[1].positions = Default::default();
     assert_eq!(check(v, 1, 1), Ok(()), "only asked for");
     sales::approve(v, NOW);

@@ -59,17 +59,17 @@ the tests below, which is not proof):
 
 **Latest recorded test runs.** The commits and the full details are in
 [Status](docs/STATUS.md#sale-lists-vaultsale-list), and for the Lean proofs in
-the newest entries of its log; the program has not changed since.
+the newest entries of its log.
 
 | Layer | Passed | What it covers |
 |---|---|---|
-| Program: Rust host tests | 55 and 5 | Passkey bytes, account layout, spending windows, positions, token checks |
-| Program: LiteSVM suite and fuzzer | 240 of 240, plus 100,000 longer fuzzer steps with no violation | All 20 instructions, accepted and refused |
-| Program: local validator | 6 of 6 | Opens, trades and closes vaults on a real local node |
-| Client and kit | 34 of 34, 222 of 222 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
-| Hermes plugin | 89 Node (1 skipped), 41 Python, end to end 2 of 2 | Invitations, proposals, approval watching, execution |
-| Pages | 126 unit, 78 browser | Setup, opening and approval screens, with a virtual passkey |
-| Lean proofs | 51 and 36 certified claims | See [What is proved](#what-is-proved) |
+| Program: Rust host tests | 62 and 5 | Passkey bytes, account layout, spending windows, positions, token checks |
+| Program: LiteSVM suite and fuzzer | 244 of 244, plus 50,000 longer fuzzer steps with no violation | All 21 instructions, accepted and refused |
+| Program: local validator | 6 of 6, before token removal and sleeves without a list | Opens, trades and closes vaults on a real local node |
+| Client and kit | 34 of 34, 227 of 227 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
+| Hermes plugin | 90 Node, 41 Python; end to end 2 of 2, before token removal and sleeves without a list | Invitations, proposals, approval watching, execution |
+| Pages | 129 unit, 80 browser | Setup, opening and approval screens, with a virtual passkey |
+| Lean proofs | 55 and 37 certified claims | See [What is proved](#what-is-proved) |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
 locked authorities, second-machine rebuilds, Android, and real swap routers).

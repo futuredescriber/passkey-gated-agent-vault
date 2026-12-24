@@ -218,6 +218,17 @@ export function describeAddToken(payload) {
     ['Future trades in this mint require their own approval. This action moves no funds.']);
 }
 
+/** Until when an approved trade of `mint` in a sleeve can still start, or null if there is none. The program keeps the token listed until then. */
+export function approvedTradeUntil(v, sleeve, mint, now) {
+  const window = BigInt(v.executionWindow);
+  const trades = (t) => t.sleeve === sleeve && (t.inputMint === mint || t.outputMint === mint);
+  const until = [
+    ...(v.proposal.state === V.PROPOSAL_STATE.approved && v.proposal.kind === V.PROPOSAL_KIND.swap && trades(v.proposal) ? [v.proposal.approvedAt + window] : []),
+    ...(v.sales.state === V.PROPOSAL_STATE.approved && v.sales.entries.some((e) => !e.used && trades(e)) ? [v.sales.approvedAt + window] : []),
+  ].filter((t) => BigInt(now) <= t);
+  return until.length ? until.reduce((a, b) => (a > b ? a : b)) : null;
+}
+
 /** Payload: mint (32) | sleeve (u8). */
 export function describeRemoveToken(payload) {
   if (payload.length !== 33) throw new Error('bad remove-token payload');

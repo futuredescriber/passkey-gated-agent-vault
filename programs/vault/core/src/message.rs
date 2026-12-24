@@ -37,7 +37,7 @@ pub const KIND_LOCK_DOWN: u8 = 6;
 /// payload: the new destination wallet (32) | the current one (32). Switches an exit in effect.
 pub const KIND_SWITCH_EXIT: u8 = 10;
 // Never reuse kinds 11 (`confirm_creator`) and 12 (`reject_creator`), which were removed.
-/// Permanently append the signed 32-byte mint to an expandable sleeve.
+/// payload: mint (32) | sleeve (1). Puts the mint on an expandable sleeve's list.
 pub const KIND_ADD_TOKEN: u8 = 13;
 /// payload: the setup's SHA-256 (32) | the creator wallet (32). Opens and activates a vault.
 pub const KIND_WALLET_OPEN: u8 = 14;

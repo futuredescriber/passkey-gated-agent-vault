@@ -64,11 +64,12 @@ def remove_token_reachable : Prop :=
     buy.output = 12 ∧ z.listed 1 = [13] ∧ z.slot = .empty ∧ z.counter = 3
 
 /-- **A sleeve can be opened without a list.** A run that opens a vault whose
-    trading sleeve has no list, then records and approves a buy of token 12,
-    which no list names. The buy still needs the passkey. -/
+    sleeve 1 has no list, then records and approves a swap there that buys
+    token 12, which no list names. The run stops before the swap starts. -/
 def no_list_reachable : Prop :=
   ∃ (world : Env) (o : Opening) (buy : Proposal) (z : State),
     Reach world [.approve buy Example.t1, .record 9 buy, .walletOpen o Example.t0] z ∧
+    (z.cfg.sleeve 1).anyToken = true ∧ buy.sleeve = 1 ∧ buy.isMove = false ∧
     buy.output = 12 ∧ (∀ i, z.listed i = []) ∧ z.slot = .approved buy 2
 
 end Claim
@@ -233,7 +234,8 @@ theorem no_list_reachable : Claim.no_list_reachable := by
     .commit 1 (by simp only [Allowed, Active, free, a, after, controlAfter]; decide) trivial (by trivial) (.inl rfl)
   have approve : Step world b (.approve buy t1) (after d 2 b (.approve buy t1)) :=
     .commit 2 ⟨by unfold Active; decide, rfl, by decide, by unfold verify; decide⟩ trivial (by trivial) (.inl rfl)
-  refine ⟨world, o, buy, _, ((Run.nil.next openingStep).next ask).next approve, rfl, fun i => ?_, rfl⟩
+  refine ⟨world, o, buy, _, ((Run.nil.next openingStep).next ask).next approve, rfl, rfl, rfl, rfl,
+    fun i => ?_, rfl⟩
   match i with
   | 0 | 1 => rfl
   | _ + 2 => rfl

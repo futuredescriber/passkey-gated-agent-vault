@@ -5,9 +5,9 @@ open Spec
 
 /-- One sleeve's settings, fixed at opening: its reserve asset, whether
     the passkey may add tokens to its list and remove them, whether it has no
-    list and trades any token, and its starting list. The program lets a
-    sleeve be only one of expandable and without a list; the model does not
-    need that. -/
+    list and trades any token, and its starting list. The program also
+    refuses a sleeve without a list that is expandable, names a starting
+    token or is the treasury; the model does not need that. -/
 structure SleeveCfg where
   reserve : Address := 0
   expandable : Bool := false
@@ -396,8 +396,8 @@ def reserveOf (s : State) (i : Nat) : Address := (s.cfg.sleeve i).reserve
 abbrev mayTrade (s : State) (i : Nat) (m : Address) : Prop :=
   (s.cfg.sleeve i).anyToken = true ∨ m ∈ s.listed i
 
-/-- What `record_sales` checks of one sale: a swap out of a listed token into
-    the reserve of a trading sleeve, with a minimum. -/
+/-- What `record_sales` checks of one sale: a swap out of a token the sleeve may
+    trade into the reserve of a trading sleeve, with a minimum. -/
 def saleTerms (s : State) (now : Int) (p : Proposal) : Prop :=
   p.amount > 0 ∧ p.amount ≤ max64 ∧ p.minOut > 0 ∧ p.minOut ≤ max64 ∧
   p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800 ∧

@@ -352,10 +352,10 @@ export async function closeVault({ rpc: ask, setup: s, key, feePayer }, { agreed
       // An enrollment or a trade can land between the initial read and close. Read after exit.
       const final = await readVaultAccount(rpc, s);
       if (!final.exiting || final.vault.exitDestination !== destination) throw new Error('the vault no longer shows the confirmed exit');
-      // A sleeve without a list: the tokens it bought and still holds, by the vault's own record.
-      lists = final.vault.sleeves.map((x) => (x.strict ? x.tokens : [...new Set(x.positions.map((p) => p.mint))]));
+      // The setup's tokens (one can have been removed since), the list now, and what the vault's own record says it bought and still holds.
+      lists = final.vault.sleeves.map((x, i) => [...new Set([...lists[i], ...x.tokens, ...x.positions.map((p) => p.mint)])]);
     }
-    // Each sleeve: its reserve account first (wrapped SOL is closed to SOL), then its listed tokens.
+    // Each sleeve: its reserve account first (wrapped SOL is closed to SOL), then the tokens it is known to trade.
     const known = sleeves.map((sleeve, i) => {
       const reserve = s.config.sleeves[i]?.reserveMint ?? V.WSOL_MINT;
       return [

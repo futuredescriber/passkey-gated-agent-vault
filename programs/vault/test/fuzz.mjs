@@ -598,6 +598,14 @@ function checkVaultState(w, vr, before, after) {
   v.sleeves.forEach((x, i) => {
     if (s(x.tokens) !== s(vr.expectedTokens[i])) fail('(d)', `sleeve ${i}'s token list differs from its initial list with the approved additions and removals`);
   });
+  // (d) Whatever waits or stands approved trades only what its sleeve may trade now, also after a removal.
+  const trades = [...(v.proposal.state !== V.PROPOSAL_STATE.none && v.proposal.kind === V.PROPOSAL_KIND.swap ? [v.proposal] : []),
+    ...(v.sales.state !== LIST_STATE.none ? v.sales.entries.filter((x) => !x.used) : [])];
+  for (const t of trades) {
+    const { reserve } = vr.sl[t.sleeve];
+    const token = t.inputMint === reserve ? t.outputMint : t.inputMint;
+    if (!vr.anyToken[t.sleeve] && !vr.expectedTokens[t.sleeve].includes(token)) fail('(d)', `sleeve ${t.sleeve} has a recorded trade of ${token}, which it does not list`);
+  }
   // (d) Their settings, passkey and destination never change after open.
   if (frozenAtOpen(v) !== vr.frozenOpen) fail('(d)', `vault ${vr.id}'s settings changed after open`);
   // `wallet_open` creates, confirms and activates a vault in one transaction:

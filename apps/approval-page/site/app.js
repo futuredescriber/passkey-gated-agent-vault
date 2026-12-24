@@ -87,7 +87,10 @@ function termsLines(s, p, names) {
   const lines = T.tradeTerms(p, r);
   if (!lines) return lines;
   lines.splice(lines.length - 1, 0, { parts: ['Sleeve: ', ...T.sleeveParts(p.sleeve, names)] }, ...unchecked);
-  if (p.outputMint !== r) return lines;
+  if (p.outputMint !== r) {
+    if (s.v.sleeves[p.sleeve]?.strict === false) lines.splice(lines.length - 1, 0, { parts: [T.NO_LIST_BUY], warn: true });
+    return lines;
+  }
   const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
   if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this vault far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
   return lines;
@@ -310,7 +313,7 @@ const SCREENS = {
         refuseIfStopped(s.v, 'adding tokens');
         const sleeve = s.v.sleeves[index];
         if (!sleeve) throw new Stop(`This vault has no ${V.sleeveName(index)}.`);
-        if (!sleeve.expandable) throw new Stop(`${V.sleeveName(index)} has a fixed token list.`);
+        if (!sleeve.expandable) throw new Stop(T.listNeverChanges(V.sleeveName(index), sleeve.strict));
         if (sleeve.tokens.includes(link.mint) || sleeve.reserveMint === link.mint) throw new Stop('This token is already included.');
         if (sleeve.tokens.length >= 8) throw new Stop('All eight token slots are filled.');
         return s;
@@ -337,21 +340,24 @@ const SCREENS = {
         refuseIfStopped(s.v, 'removing tokens');
         const sleeve = s.v.sleeves[index];
         if (!sleeve) throw new Stop(`This vault has no ${V.sleeveName(index)}.`);
-        if (!sleeve.expandable) throw new Stop(`${V.sleeveName(index)} has a fixed token list.`);
+        if (!sleeve.expandable) throw new Stop(T.listNeverChanges(V.sleeveName(index), sleeve.strict));
         if (!sleeve.tokens.includes(link.mint)) throw new Stop('This token is not on the list.');
         if (sleeve.positions.some((x) => x.mint === link.mint)) throw new Stop(`${V.sleeveName(index)} still holds some of this token. Sell it first.`);
+        const until = C.approvedTradeUntil(s.v, index, link.mint, s.now);
+        if (until !== null) throw new Stop(`A trade in this token that you approved can still be carried out until ${T.utcTime(until, s.now)}. Remove the token after that.`);
         return s;
       },
       payload: () => V.payloads.removeToken({ mint: link.mint, sleeve: index }),
       describe: (s, payload) => C.describeRemoveToken(payload),
-      terms: () => (link.names ? [{ parts: ['Sleeve: ', ...T.sleeveParts(index, link.names)] }, { parts: [T.NAMES_NOT_CHECKED] }] : null),
+      terms: () => [{ parts: ['Token: ', ...symbolParts(link.mint), ` ${link.mint}`] },
+        ...(link.names ? [{ parts: ['Sleeve: ', ...T.sleeveParts(index, link.names)] }, { parts: [T.NAMES_NOT_CHECKED] }] : [])],
       signed: (s) => signedFacts(s),
       facts: commonFacts,
       passkeys: vaultPasskeys,
       build: (s, approval) => ({ ix: I.removeToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, sleeve: index, approval }) }),
       landed: (a) => !a.v.sleeves[index].tokens.includes(link.mint),
       after: async () => 'the token is off the list. No trade in it can be proposed there.',
-      done: () => 'Token removed. It can no longer be traded there.',
+      done: () => `Token ${T.shortAddress(link.mint)} removed. It can no longer be traded in ${V.sleeveName(index)}.`,
     });
   },
 

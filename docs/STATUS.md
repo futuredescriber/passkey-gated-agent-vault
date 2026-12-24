@@ -21,7 +21,7 @@ keys.
 | Vault program (`programs/vault`) | Built locally (zero-config binary, 21 instructions: `execute_move` (tag 30) added with the treasury and trading sleeves, and `record_sales`, `approve_sales` and `load_sale` (tags 31 to 33) with sale lists, [SLEEVES.md](SLEEVES.md), and `remove_token` (tag 34) with removals from a token list; 3,926 Rust LOC: 1,686 in `src/` and 2,240 in `core/` for account layout, account checks, plain-data rules, and passkey byte checks, counted as the non-blank lines not starting with `//` in `.rs` files of `src/` and `core/src/`, without `#[cfg(test)] mod tests` blocks; `vault.so` = 110,640 bytes; 6,300-byte account with room for four sleeves and one sale list, of which sleeve 0, the treasury, never trades; `wallet_open` sibling allowlist for `ComputeBudget` / `Lighthouse` / `SPL Memo v2`). AI-reviewed across earlier milestones; **not independently audited** |
 | Client (`packages/vault-client`) | Built locally; zero dependencies |
 | Owner kit (`packages/kit`) | Built locally: `agent-key`, `setup` (`vault-settings-v2`, record v3), `verify-release` (with the IC page canister checks), `prepare-table`, `close-table`, `check-opening`, `sign-opening` (desktop Wallet Standard handoff), `status`, `links`, `refund-key`, `close`, `sweep-in`, `sweep-stray`, `recover`, `demo`, plus browser-safe v1 opening rules (`v1.js`, `opening-rules.js`). One dependency, `@noble/curves`, for IC certificate signatures |
-| Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `removetoken`, `lockdown`, `overview`). Also: sale lists, a move between sleeves on `approve`, the owner's own sleeve names as unchecked labels, `addtoken` by sleeve, and an open link with optional trading sleeves (unit tests 128/128; canister suite 9/9 and browser suite 78/78 at `23546dd`). Deployed and locked on a local PocketIC replica in tests; not hosted |
+| Static passkey pages (`apps/approval-page`) | Built locally: `#do=open` (phone setup with Phantom deeplinks or Wallet Standard extensions on a v1 transaction), `#do=enrol`, offline `#do=wallet-open` (`proof.json`), `#do=restore`, `#do=check` (`openSig`), and approval screens (`approve`, `withdraw`, `exit`, `addtoken`, `removetoken`, `lockdown`, `overview`). Also: sale lists, a move between sleeves on `approve`, the owner's own sleeve names as unchecked labels, `addtoken` by sleeve, and an open link with optional trading sleeves (unit tests 129/129, browser suite 80 tests, see the log; canister suite 9/9 at `23546dd`). Deployed and locked on a local PocketIC replica in tests; not hosted |
 | Hermes plugin (`integrations/hermes/agent-vault`) | Built and tested locally: 10 tools (`agent_vault_propose_move`, `agent_vault_info`, `agent_vault_invite`, `agent_vault_find_vault`, `agent_vault_prepare_invitation`, `agent_vault_status`, `agent_vault_close_table`, `agent_vault_propose_trade`, `agent_vault_trade_status`, `agent_vault_execute_trade`), generated agent key, background approval watcher (`watch.mjs`), and exact verifier copy of kit/client. Not in the Hermes catalog, no release pinned, and no trade router of its own |
 | Lean 4 formal model & extraction (`formal/`, `formal-extracted/`) | Built and checked locally and in CI on Lean 4.36.0: `formal/Blueprint.lean` certifies 55 theorems, covering several sleeves, moves, a treasury that never trades, sale lists and token lists; [CLAIMS.md](../formal/CLAIMS.md) says what each one means. The Charon/Aeneas extraction of `programs/vault/core` (all 21 instructions' plain-data rules, account checks, and passkey approval byte checks), for up to four sleeves, `execute_move` and sale lists: 37 claims in `Proofs.Blueprint.certified` and 993 theorems on the three standard axioms |
 | Reproducible build & reviewer scripts (`scripts/`, `programs/vault/Dockerfile.reproducible`) | Built locally; `reviewer-demo.mjs` runs live end-to-end (8 checks + `--ic-local`). `solana-verify` builds and the custom container build ran live in Docker on one machine and gave byte-identical binaries (see below) |
@@ -189,13 +189,69 @@ and spending money each require the project owner's approval.
 
 # Recorded test runs (chronological log)
 
+## Second reading of both token list changes (`feat/remove-token`)
+
+A local branch, **not merged and not deployed**. Three separate AI readers went
+over the removal and the sleeve without a list: the Rust, the proofs, and the
+client, kit, pages and plugin. This is not an audit. None found a way to trade or
+keep a token that the rules forbid, or a removal that strands a holding or a sale.
+What they found, now fixed:
+
+- **Pages.** The card of a buy in a sleeve without a list now says that the owner
+  never chose the token. Asking to add or remove a token there no longer
+  answers "fixed token list". Removing a token stops before the passkey while an
+  approved trade of it can still run. The setup check shows the list on Solana,
+  not the setup's.
+- **Kit.** Closing also looks for tokens that were taken off a list, even if the
+  RPC's account listing leaves them out. The client refuses a setup that does not
+  say whether a sleeve has a list.
+- **Proofs.** `no_list_reachable` now states that the sleeve has no list, which its
+  description already said. No other claim changed.
+- **Tests.** The fuzzer checks after every step that whatever waits or stands
+  approved trades only what its sleeve may trade. Two new tests: a removal
+  against an approved sale list and after adding the token again, and a sleeve
+  without a list with eight tokens, sales by a list and a ninth token.
+- **Words.** Several counts, comments and descriptions were out of date or said too
+  much.
+
+Two limits were not written down before, and stay:
+
+- An agent that never asks to sell a token the sleeve holds can hold up its
+  removal. The owner can refuse its requests, lock down or close.
+- The mint checks accept a token whose issuer can freeze accounts. A frozen token
+  cannot be sold and keeps its place among the eight positions; eight such tokens
+  stop new buys. This was already possible with a list, and is easier to reach
+  without one.
+
+An RPC that leaves out an account in both its listing and a direct read can still
+make `close` report nothing left. The tokens stay in the vault, and a later run
+through an honest RPC can move them, only to the source wallet.
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cargo test --release --locked --workspace` in `programs/vault` | 62 and 5 passed |
+| Built program (LiteSVM) | `node --test --test-concurrency=1 *.test.mjs` in `programs/vault/test` | 244/244; `vault.so` 110,640 bytes, as before |
+| Fuzzer | `fuzz.mjs`, seeds 41 and 42, 25,000 steps each | 0 violations; 33 tokens taken off a list; all 21 instructions both accepted and refused |
+| Client, kit, page | `npm test` in each | 34/34, 227/227, 129/129 |
+| Hermes plugin | Node and Python tests | 90 and 41 passed |
+| Browser suite | `npm run test:e2e` in `apps/approval-page` | 79 of 80 in the full run, while other builds kept the machine busy; the file that failed (`demo.test.mjs`) then passed alone (1/1). The cause of the failure was not looked into |
+| Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 55 claims, on the three standard axioms |
+| Extracted proofs | the same in `formal-extracted` | 37 claims, all **993** theorems on the same axioms |
+| Extraction | `extract.sh` with a local Charon and Aeneas | generated files unchanged |
+
+Not run: `scripts/check-extracted.sh` (no Docker on this machine), the local
+validator suite, the canister suite, the kit's and plugin's end-to-end runs,
+`clippy`, a phone, and devnet.
+
 ## A sleeve without a token list (`feat/remove-token`)
 
 A local branch, **not merged and not deployed**, on top of the removal below
-and in commits of its own, so that it can be dropped alone.
+and in commits of its own, except for the fixes above, which touch both.
 
 - New: the owner can open a vault whose first trading sleeve has no token list
-  (`strict` 0; `mode=any` in the setup link, `--token-list any` in the kit). The
+  (`strict` 0): a box in step 1 of the setup page, or `--token-list any` in the
+  kit. A setup link that asks for it is refused, and settings made by the kit
+  need the same box ticked on the page before the passkey is asked. The
   fixed list stays the kit's default. Such a sleeve trades any token that passes
   the program's mint checks. The treasury cannot be opened this way, a sleeve
   without a list names no starting token, and none can be added or removed.
@@ -206,7 +262,8 @@ and in commits of its own, so that it can be dropped alone.
 - Closing a vault also sweeps what such a sleeve bought, even if the RPC's
   account listing leaves it out.
 - Proved about the model: `swap_trades_listed` now holds for sleeves that have a
-  list, and `no_list_reachable` shows that a sleeve without one can trade.
+  list, and `no_list_reachable` is a run in which a buy in a sleeve without one is
+  recorded and approved (it stops before the swap).
 
 | Check | Command | Result |
 |---|---|---|
@@ -231,8 +288,8 @@ tokens, and until now a token could only be added.
 - New: `remove_token` (tag 34, kind 16). The passkey takes one token off a
   sleeve's expandable list. It is refused while the sleeve holds units it bought
   of that token, or while an approved trade of it there is still in time. A
-  request that only waits for approval is cancelled, so the agent cannot block a
-  removal. A fixed list still never changes.
+  request that only waits for approval is cancelled, so a request alone
+  cannot block a removal. A fixed list still never changes.
 - The approval page has a `removetoken` screen, and the owner kit accepts a list
   that shrank as well as one that grew.
 - Proved: `removal_leaves_nothing`, `swap_trades_listed`,

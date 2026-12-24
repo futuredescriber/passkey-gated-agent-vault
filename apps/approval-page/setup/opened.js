@@ -74,7 +74,8 @@ const settingLines = (s, v) => [
   `Agent key: ${s.agent} (it can propose trades, and carry out the ones you approve)`,
   `Agent's starting money for fees: ${sol(s.agentFee)}`,
   `Vault address: ${s.vault} (do not send money to this address)`,
-  ...sleeveLines(s.config.sleeves),
+  // An expandable list is the one on Solana now; everything else is the setup's.
+  ...sleeveLines(s.config.sleeves.map((x, i) => (x.expandable ? { ...x, tokens: v.sleeves[i].tokens } : x))),
   `These settings can never change${s.config.sleeves.some((x) => x.expandable) ? ', apart from the tokens your passkey adds or removes' : ''}.`,
 ];
 

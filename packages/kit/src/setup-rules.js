@@ -94,7 +94,7 @@ export function sleeveLines([, ...trading], token = (mint) => mint) {
 export const NEVER_TRADES = 'THIS VAULT CAN NEVER TRADE: no sleeve lists a token, and none can be added later. It can only hold SOL and pay it out.';
 
 /** What an owner gives up by opening a sleeve without a token list. */
-export const NO_LIST = 'NO TOKEN LIST: this vault can trade any token that passes the program\'s checks, not only ones you chose. Those checks do not say whether a token is worth anything. Your agent can ask to buy a token made to be worthless, and only your own reading of each request stops it. Your passkey still approves every trade, and the amount limits still hold. This can never be changed for this vault.';
+export const NO_LIST = 'NO TOKEN LIST: this vault can trade any token that passes the program\'s checks, not only ones you chose. Those checks do not say whether a token is worth anything. Your agent can ask to buy a token made to be worthless or impossible to sell, and only your own reading of each request stops it. Your passkey still approves every trade, and the amount limits still hold. This can never be changed for this vault.';
 
 export const WAIT = 'If you already sent, wait and do not send again. A transaction can take a while to finalize, so not seeing one proves nothing.';
 
