@@ -29,7 +29,7 @@ removed; their tags and message kinds are listed in `src/lib.rs` and
 
 Pre-release. Not audited. Beyond local networks and simulators, it has only
 been exercised in throwaway Solana devnet test runs (recorded in
-[STATUS.md](../../docs/STATUS.md); not a release). Read
+[HISTORY.md](../../docs/HISTORY.md); not a release). Read
 [REVIEW_GUIDE.md](REVIEW_GUIDE.md) for what it promises and how to attack it.
 
 ## Layout

@@ -173,4 +173,4 @@ Charon accepted `vault-core` as written. Aeneas required small semantics-preserv
 
 ## Results
 
-See [`docs/STATUS.md`](../docs/STATUS.md) for recorded runs, timings, and commit hashes.
+See [`docs/HISTORY.md`](../docs/HISTORY.md) for recorded runs, timings, and commit hashes.

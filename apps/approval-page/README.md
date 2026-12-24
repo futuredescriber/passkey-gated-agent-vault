@@ -37,7 +37,7 @@ the one the approval page at that address uses.
 Pre-release. Not audited. Automated suites run in headless Chromium with a
 virtual authenticator against a local validator; iOS Safari + Face ID and
 Phantom deeplinks have also been exercised in throwaway devnet test runs
-(recorded in [STATUS.md](../../docs/STATUS.md)). Android, Firefox, and other
+(recorded in [HISTORY.md](../../docs/HISTORY.md)). Android, Firefox, and other
 wallets remain untested. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md).
 
 ## Files
@@ -576,7 +576,7 @@ tokens itself (no exchange is involved). `open-phone.test.mjs` answers
 Phantom's deeplinks with a fake Phantom app; `open-extension.test.mjs`
 injects a fake Wallet Standard wallet before the page loads. The automated
 suites do not test real phones, real wallet apps/extensions, devnet, or public
-endpoints (see [STATUS.md](../../docs/STATUS.md) for the recorded manual
+endpoints (see [HISTORY.md](../../docs/HISTORY.md) for the recorded manual
 throwaway devnet runs with iOS Safari and Phantom).
 
 `npm run test:canister` runs the canister checks against a local PocketIC

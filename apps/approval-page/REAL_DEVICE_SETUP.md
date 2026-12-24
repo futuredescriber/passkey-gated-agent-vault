@@ -4,7 +4,7 @@ What is needed before [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md) can
 be run. Everything here is on a public **test** network (devnet) with
 throwaway keys and test tokens: no real funds, no mainnet. Nothing in this
 repository deploys or hosts anything by itself. Throwaway devnet runs with an
-iPhone (Safari + Phantom) are recorded in [STATUS.md](../../docs/STATUS.md);
+iPhone (Safari + Phantom) are recorded in [HISTORY.md](../../docs/HISTORY.md);
 the full cross-device checklist remains open.
 
 **Hosting the pages needs the project owner's approval first.** So does any
@@ -77,7 +77,7 @@ Use one devnet RPC for the kit and a **different** one for the pages, so one
 endpoint cannot mislead both. The page's endpoint must accept browser CORS
 requests and return finalized vault accounts and finalized tag-29 opening
 transactions with metadata. The public devnet endpoint has been exercised in
-throwaway runs (subject to rate limits; see [STATUS.md](../../docs/STATUS.md)),
+throwaway runs (subject to rate limits; see [HISTORY.md](../../docs/HISTORY.md)),
 while third-party public RPC providers have not been tested systematically.
 
 Type the page's endpoint on the page. It becomes part of the URL fragment, so

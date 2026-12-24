@@ -7,7 +7,7 @@ withdraw.
 
 **Pre-release, unaudited prototype.** Nothing is released and no pages are
 hosted. Beyond local networks and simulators, it has only been exercised in
-throwaway Solana devnet test runs (recorded in [Status](docs/STATUS.md); not a
+throwaway Solana devnet test runs (recorded in [History](docs/HISTORY.md); not a
 release). The first agent adapter, a
 [Hermes plugin](integrations/hermes/agent-vault/README.md), can propose trades
 and carry out approved ones, but it has no router of its own: the route
@@ -58,8 +58,7 @@ the tests below, which is not proof):
   rely on their RPCs.
 
 **Latest recorded test runs.** The commits and the full details are in
-[Status](docs/STATUS.md#sale-lists-vaultsale-list), and for the Lean proofs in
-the newest entries of its log; the program has not changed since.
+[Status](docs/STATUS.md#what-has-been-tested).
 
 | Layer | Passed | What it covers |
 |---|---|---|
@@ -113,8 +112,9 @@ This prototype is unaudited.
   meant to go, and why it works this way.
 - **[Review guide](programs/vault/REVIEW_GUIDE.md):** each promise of the
   program, where it is enforced and which tests attack it.
-- **[Status](docs/STATUS.md):** what has been tested, known limits, and what
-  is next.
+- **[Status](docs/STATUS.md):** what has been tested, what has not, known
+  limits, and what must happen first. [History](docs/HISTORY.md) has every
+  older test run.
 - **[Verifiable setup](docs/VERIFIABLE-SETUP.md):** release manifests, lookup
   tables, opening checks, reviewer demo, and roadmap.
 - **[Security](SECURITY.md):** how to report a problem and what is in scope.

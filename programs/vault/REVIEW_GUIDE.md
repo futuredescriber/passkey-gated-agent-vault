@@ -354,7 +354,7 @@ members ending in `}` that contain no `"type"`, `"challenge"`, `"origin"`,
 
 Tested: `unit-tests/client_data_variants.rs`, `unit-tests/webauthn_tests.rs`,
 `unit-tests/webauthn_fuzz.rs`, plus throwaway devnet runs with iOS Safari Face ID
-(recorded in `docs/STATUS.md`). Not yet tested on Android Chrome, Firefox, or
+(recorded in `docs/HISTORY.md`). Not yet tested on Android Chrome, Firefox, or
 third-party password managers.
 
 ## Out of scope
