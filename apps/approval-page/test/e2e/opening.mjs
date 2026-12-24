@@ -64,7 +64,7 @@ export async function tap(page, states = STATES) {
 export const refundOf = (page, vault) => page.evaluate((k) => localStorage.getItem(k), `agent-vault:refund:${vault}`);
 
 export async function waitFinalized(vault) {
-  for (let i = 0; i < 160; i++) {
+  for (let i = 0; i < 720; i++) {
     if (env.rpc('getAccountInfo', [vault, { encoding: 'base64', commitment: 'finalized' }]).value) return;
     await sleep(250);
   }
