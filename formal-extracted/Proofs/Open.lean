@@ -21,8 +21,10 @@ namespace Proofs
 
 /-! ## The setup's shape -/
 
-/-- A sleeve is fixed (`strict` 1) or expandable (2). -/
-def ModeOK (sl : state.Sleeve) : Prop := sl.strict = 1#u8 ∨ sl.strict = 2#u8
+/-- A sleeve is fixed (`strict` 1), expandable (2), or without a list (0),
+    and then names no token. -/
+def ModeOK (sl : state.Sleeve) : Prop :=
+  sl.strict = 1#u8 ∨ sl.strict = 2#u8 ∨ (sl.strict = 0#u8 ∧ sl.token_count = 0#u8)
 
 /-- `modes_ok` never fails on a vault with at most four sleeves and
     returns whether every sleeve below the count is `ModeOK`. -/
@@ -56,15 +58,29 @@ theorem modes_ok_spec (v : state.Vault) (hb : v.sleeve_count.val ≤ 4) :
         · split
           · rename_i h1 h2
             step as ⟨ i2, hi2 ⟩
-            refine ⟨by scalar_tac, fun j hj => hnext (Or.inr h2) j (by scalar_tac), by scalar_tac⟩
+            refine ⟨by scalar_tac, fun j hj => hnext (Or.inr (Or.inl h2)) j (by scalar_tac), by scalar_tac⟩
           · rename_i h1 h2
-            simp only [WP.spec_ok, Bool.false_eq_true, false_iff]
-            intro hall
-            have := hall i.val hlt'
-            rw [← hs'] at this
-            rcases this with h | h
-            · exact h1 h
-            · exact h2 h
+            have refuse : ¬(s.strict = 0#u8 ∧ s.token_count = 0#u8) →
+                ¬∀ j, j < v.sleeve_count.val → ModeOK (sleeveAt v j) := by
+              intro h0 hall
+              have := hall i.val hlt'
+              rw [← hs'] at this
+              rcases this with h | h | h
+              · exact h1 h
+              · exact h2 h
+              · exact h0 h
+            split
+            · rename_i h3
+              split
+              · rename_i h4
+                step as ⟨ i2, hi2 ⟩
+                refine ⟨by scalar_tac, fun j hj => hnext (Or.inr (Or.inr ⟨h3, h4⟩)) j (by scalar_tac), by scalar_tac⟩
+              · rename_i h4
+                simp only [WP.spec_ok, Bool.false_eq_true, false_iff]
+                exact refuse fun h => h4 h.2
+            · rename_i h3
+              simp only [WP.spec_ok, Bool.false_eq_true, false_iff]
+              exact refuse fun h => h3 h.1
       · exfalso; scalar_tac
     · simp only [WP.spec_ok, true_iff]
       intro j hj; exact hprev j (by scalar_tac)
@@ -683,7 +699,9 @@ structure CfgRead (addr : Bytes32 → Spec.Address) (v : state.Vault) (c : Vault
   window : c.window = (i64 v.execution_window).toNat
   count : c.count = v.sleeve_count.val
   reserve : ∀ i, i < v.sleeve_count.val → (c.sleeve i).reserve = addr (sleeveAt v i).reserve_mint
-  expandable : ∀ i, i < v.sleeve_count.val → ((c.sleeve i).expandable = true ↔ (sleeveAt v i).strict = 2#u8)
+  mode : ∀ i, i < v.sleeve_count.val →
+    ((c.sleeve i).expandable = true ↔ (sleeveAt v i).strict = 2#u8) ∧
+    ((c.sleeve i).anyToken = true ↔ (sleeveAt v i).strict = 0#u8)
   tokens : ∀ i, i < v.sleeve_count.val → (c.sleeve i).starterTokens = (listedOf v i).map addr
 
 /-- What the wrapper checks and is assumed here: the lamport amounts of the
@@ -798,7 +816,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
       Aeneas.Std.Array.set_val_eq]
     rw [List.take_one_of_length_one (by simp)]; simp
   · simpa [Vault.controlAfter] using hcfg.window
-  · simpa [Vault.controlAfter] using hcfg.expandable
+  · simpa [Vault.controlAfter] using hcfg.mode
   · simpa [Vault.controlAfter] using hcfg.tokens
   · simp [Vault.controlAfter, SwapLinked, hfr.2.2.2.2.2.1, hz.swap]
   · simpa [Vault.controlAfter] using hcfg.count
@@ -806,7 +824,9 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   · simp [Vault.controlAfter, salesOf, hfr.2.2.2.2.2.2.2.2, hz.sales]
   · simp [Vault.controlAfter, CounterLinked, hctr]
   · simp [Opened]
-  · exact ⟨hs7.1, hs8.symm, hs6, by have := hca.windowLo; simp only at this ⊢; omega, ⟨hs4, hs5⟩⟩
+  · exact ⟨hs7.1, hs8.symm, fun i hi => by
+      show (sleeveAt v1 i).strict.val ≤ 2
+      rcases hs6 i hi with h | h | ⟨h, -⟩ <;> rw [h] <;> decide, by have := hca.windowLo; simp only at this ⊢; omega, ⟨hs4, hs5⟩⟩
   · simp [WellFormed, SalesOK, hfr.2.2.1, hfr.2.2.2.1, hz.proposal, hfr.2.2.2.2.2.2.2.2, hz.sales]
   · simp only [destinationsOf, show (1#u8).val = 1 from rfl, Nat.min_self, Aeneas.Std.Array.set_val_eq]
     rw [List.take_one_of_length_one (by simp)]; simp
@@ -840,7 +860,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
     · rw [hcR, ← hzero]; exact fun e => hrec (hinj e)
     · rw [hcRes 0 (by omega), hs7.1, hwsol]
     · refine ⟨by rw [hT 0 (by omega)]; simp [listedOf, hs7.2.2.2], ?_⟩
-      have := hcfg.expandable 0 (by simp only; omega)
+      have := (hcfg.mode 0 (by simp only; omega)).1
       rw [Bool.eq_false_iff]; intro e
       have h2 := this.mp e
       simp only [sleeveAt] at h2 hs7

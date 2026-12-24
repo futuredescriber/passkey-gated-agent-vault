@@ -153,7 +153,7 @@ test('pages don\'t use removed actions', () => {
 });
 
 test('known fields only; the refund key is pasted only into the restore box, and nothing signs with it', () => {
-  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-sleeve', 'manual-vault', 'rpc-own', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-rpc', 'restore-key', 'restore-rpc', 'wo-amount', 'wo-settings', 'wo-unit', 'wo-wallet'] };
+  const fields = { site: ['confirm', 'fee-key', 'manual-do', 'manual-mint', 'manual-rpc', 'manual-sleeve', 'manual-vault', 'rpc-own', 'to-'], setup: ['endpoint-rpc', 'fee-key', 'open-no-list-box', 'open-rpc', 'restore-key', 'restore-rpc', 'wo-amount', 'wo-no-list-box', 'wo-settings', 'wo-unit', 'wo-wallet'] };
   for (const [page, dir] of Object.entries(PAGES)) {
     const own = siteFiles(dir).filter((f) => !f.startsWith('vault-client/') && !f.startsWith('vendor/') && !f.endsWith('.css'));
     const code = own.map((f) => read(dir, f)).join('\n');
@@ -232,9 +232,7 @@ test('no URL outside the page except the connect-src placeholders and Phantom; n
   }
   assert.deepEqual(read(PAGES.site, 'app.js').match(/.*localStorage.*/g).map((l) => l.trim()), [
     'const key = loadRefundKey(localStorage, vault);',
-    'const url = localStorage.getItem(OWN_RPC);',
-    'if (url) localStorage.setItem(OWN_RPC, url);',
-    'else localStorage.removeItem(OWN_RPC);',
+    'const pageStorage = () => localStorage;',
   ]);
 });
 

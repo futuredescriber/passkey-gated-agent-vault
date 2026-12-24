@@ -260,11 +260,15 @@ test('execute, "jupiter": a route may open the agent\'s own account for a third 
 // ---------------------------------------------------------------- a swap still in flight
 
 const SENT_BEFORE = '1'.repeat(64); // a signature-shaped placeholder
-function dataDir(record = { agentName: 'test' }) {
+/** A data folder holding `swap` as the last swap sent, or none. No vault record is needed. */
+function dataDir(swap) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-data-'));
-  fs.mkdirSync(path.join(dir, 'vaults'));
-  fs.writeFileSync(path.join(dir, 'vaults', `${s.vault}.json`), JSON.stringify(record));
-  return { dir, read: () => JSON.parse(fs.readFileSync(path.join(dir, 'vaults', `${s.vault}.json`), 'utf8')) };
+  const file = path.join(dir, 'swaps', `${s.vault}.json`);
+  if (swap) {
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, JSON.stringify(swap));
+  }
+  return { dir, read: () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null) };
 }
 
 test('execute: the pending swap is recorded before it is sent and cleared once it finalizes', async () => {
@@ -273,7 +277,7 @@ test('execute: the pending swap is recorded before it is sent and cleared once i
   const send = chain.override;
   const recorded = [];
   chain.override = (method, params, next) => {
-    if (method === 'sendTransaction') recorded.push(data.read().pendingSwap);
+    if (method === 'sendTransaction') recorded.push(data.read());
     return send(method, params, next);
   };
   const { result, error } = await execute([routeIx()], { chain, config: { data_dir: data.dir } });
@@ -282,19 +286,20 @@ test('execute: the pending swap is recorded before it is sent and cleared once i
   assert.equal(recorded[0].signature, result.signature);
   assert.equal(recorded[0].seq, '7');
   assert.ok(Number.isSafeInteger(recorded[0].lastValidBlockHeight));
-  assert.deepEqual(data.read(), { agentName: 'test' }, 'cleared, and nothing else changed (no key is ever written)');
+  assert.deepEqual(Object.keys(recorded[0]).sort(), ['lastValidBlockHeight', 'seq', 'signature'], 'no key is ever written');
+  assert.equal(data.read(), null, 'cleared');
 });
 
 test('execute: a swap for the same proposal that may still land means nothing new is sent', async () => {
   const chain = withAgentSol(network());
-  const data = dataDir({ agentName: 'test', pendingSwap: { signature: SENT_BEFORE, seq: '7', lastValidBlockHeight: chain.height + 1_000_000 } });
+  const data = dataDir({ signature: SENT_BEFORE, seq: '7', lastValidBlockHeight: chain.height + 1_000_000 });
   const { result, error } = await execute([routeIx()], { chain, config: { data_dir: data.dir } });
   assert.equal(error, undefined);
   assert.equal(result.pending, true);
   assert.equal(result.signature, SENT_BEFORE);
   assert.match(result.message, /still pending and may land, so nothing new was sent/);
   assert.equal(chain.transactions.length, 0);
-  assert.equal(data.read().pendingSwap.signature, SENT_BEFORE);
+  assert.equal(data.read().signature, SENT_BEFORE);
   // Landed without error but the vault not yet showing it: still nothing new.
   chain.landed.set(SENT_BEFORE, { confirmationStatus: 'confirmed', err: null });
   const again = await execute([routeIx()], { chain, config: { data_dir: data.dir } });
@@ -304,15 +309,15 @@ test('execute: a swap for the same proposal that may still land means nothing ne
 
 test('execute: once the pending swap\'s block height has passed with no landing, the record is cleared and a new swap is sent', async () => {
   const chain = withAgentSol(network());
-  const data = dataDir({ agentName: 'test', pendingSwap: { signature: SENT_BEFORE, seq: '7', lastValidBlockHeight: chain.height - 1 } });
+  const data = dataDir({ signature: SENT_BEFORE, seq: '7', lastValidBlockHeight: chain.height - 1 });
   const { result, error } = await execute([routeIx()], { chain, config: { data_dir: data.dir } });
   assert.equal(error, undefined);
   assert.equal(result.pending, undefined);
   assert.equal(chain.transactions.length, 1);
-  assert.equal(data.read().pendingSwap, undefined);
+  assert.equal(data.read(), null);
   // A record for another proposal is cleared too.
-  const other = dataDir({ agentName: 'test', pendingSwap: { signature: SENT_BEFORE, seq: '6', lastValidBlockHeight: chain.height + 1_000_000 } });
+  const other = dataDir({ signature: SENT_BEFORE, seq: '6', lastValidBlockHeight: chain.height + 1_000_000 });
   const next = await execute([routeIx()], { chain: withAgentSol(network()), config: { data_dir: other.dir } });
   assert.equal(next.error, undefined);
-  assert.equal(other.read().pendingSwap, undefined);
+  assert.equal(other.read(), null);
 });

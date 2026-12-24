@@ -51,6 +51,8 @@ START_FROM=(
   vault_core::moves::execute
   vault_core::listing::check_add_token
   vault_core::listing::add_token
+  vault_core::listing::check_remove_token
+  vault_core::listing::remove_token
   vault_core::trade::check_begin
   vault_core::trade::charge
   vault_core::trade::open

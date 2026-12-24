@@ -234,7 +234,8 @@ export async function submit(rpc, feeKey, instructions) {
   try {
     signature = await rpc('sendTransaction', [b64(tx), { encoding: 'base64', preflightCommitment: 'confirmed' }]);
   } catch (e) {
-    if (e instanceof RpcError) return report('error', e.data?.err, [e.said, e.data?.err && JSON.stringify(e.data.err)].filter(Boolean).join(' | ') || e.kind);
+    // Only a named error says that it was refused. A timeout, an error page or "already processed" does not: it may have landed.
+    if (e instanceof RpcError) return report(e.data?.err && e.data.err !== 'AlreadyProcessed' ? 'error' : 'no-answer', e.data?.err, [e.said, e.data?.err && JSON.stringify(e.data.err)].filter(Boolean).join(' | ') || e.kind);
     throw e;
   }
   if (signature !== own) return report('no-answer', null, 'an unexpected answer to sendTransaction');
@@ -255,6 +256,22 @@ export async function submit(rpc, feeKey, instructions) {
   return report('no-answer', null, 'no confirmation within a minute');
 }
 
+/**
+ * Asks once more about a transaction whose report was unclear, before the
+ * caller reads the vault again. Any other report, and any failure to ask,
+ * leaves the report as it was.
+ */
+export async function askAgain(rpc, r) {
+  if (r.reported !== 'no-answer') return r;
+  try {
+    const st = (await rpc('getSignatureStatuses', [[r.signature], { searchTransactionHistory: true }])).value[0];
+    if (st?.confirmationStatus !== 'confirmed' && st?.confirmationStatus !== 'finalized') return r;
+    return st.err ? { ...r, reported: 'error', err: knownError(st.err), said: JSON.stringify(st.err) } : { ...r, reported: 'confirmed', err: null, said: null };
+  } catch {
+    return r;
+  }
+}
+
 const KNOWN_STRINGS = ['InsufficientFundsForFee', 'InsufficientFundsForRent', 'BlockhashNotFound', 'AlreadyProcessed', 'AccountNotFound'];
 /** An error reported by the endpoint, kept only if it has a shape this page knows. */
 export function knownError(err) {
@@ -273,9 +290,11 @@ const PLAIN = {
   20: "the approval's validity ran out before it reached Solana",
   21: 'the vault is locked down',
   22: 'the vault is exiting',
-  23: 'another proposal is pending',
+  23: 'another proposal is pending, or an approved trade can still be carried out',
   24: 'the proposal is no longer waiting for approval (approved, cancelled or replaced)',
   25: "the proposal's approve-by time has passed",
+  30: 'the token is not on the list of that sleeve',
+  58: 'the sleeve still holds some of that token',
   35: 'that wallet is not the source wallet',
   7: 'that key is not allowed to do this',
   45: 'a wrapped-SOL account of the sleeve was not synced',

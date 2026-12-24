@@ -25,7 +25,6 @@ pub mod limits;
 pub mod message;
 pub mod passkey;
 pub mod pda;
-pub mod position;
 pub mod state;
 pub mod token;
 pub mod webauthn;
@@ -76,6 +75,7 @@ pub const TAG_EXECUTE_MOVE: u8 = 30;
 pub const TAG_RECORD_SALES: u8 = 31;
 pub const TAG_APPROVE_SALES: u8 = 32;
 pub const TAG_LOAD_SALE: u8 = 33;
+pub const TAG_REMOVE_TOKEN: u8 = 34;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
@@ -116,6 +116,7 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
         TAG_SWEEP => exit::sweep(program_id, accounts, rest),
         TAG_SWEEP_SOL => exit::sweep_sol(program_id, accounts, rest),
         TAG_ADD_TOKEN => settings::add_token(program_id, accounts, rest),
+        TAG_REMOVE_TOKEN => settings::remove_token(program_id, accounts, rest),
         TAG_LOCK_DOWN => settings::lock_down(program_id, accounts, rest),
         TAG_WRAP_SOL => housekeeping::wrap_sol(program_id, accounts, rest),
         TAG_WALLET_OPEN => open::wallet_open(program_id, accounts, rest),

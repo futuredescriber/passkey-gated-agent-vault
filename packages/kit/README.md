@@ -41,7 +41,10 @@ validator provides test mints at those addresses. On devnet use `--token MINT`
 with the intended devnet addresses. Choose `--token-list fixed` (default) or
 `--token-list expandable` at creation. To enroll another mint in an expandable
 vault, open the approval page, choose **Add trade token**, and review the full
-mint address before signing.
+mint address before signing. `--token-list any` opens the first trading sleeve
+without a list: it can trade any token that passes the program's checks, takes no
+`--token`, and can never be changed. The summary says what that gives up; see
+[the architecture](../../docs/ARCHITECTURE.md).
 
 A vault has a treasury (sleeve 0), where the opening and deposits land and
 withdrawals leave, and one to three trading sleeves. The treasury never
@@ -104,7 +107,7 @@ environment.
   2. saves a new per-vault refund key in `refund-keys/` (`0600`, in a `0700`
      folder, never overwritten), reads it back, and verifies it matches;
   3. saves the setup record (version 3, `0600`, never overwritten) in two
-     folders (`setups/` and `backup/` or `--copy`) and reads both copies back;
+     folders (`setups/`, and the one you name with `--copy` or when asked) and reads both copies back;
   4. reads the saved setup back and runs `checkBeforeDeposit` again.
 
   Only when all four steps pass does it print the `vault-settings-v2`
@@ -206,12 +209,11 @@ environment.
   setup in `.openSignature` and reports `confirmed` along with the verified
   source wallet and the deposit (`intake`) address for later plain-SOL
   top-ups.
-- **`links [--page https://HOST]`** prints the enrolment link (`#do=enrol`)
-  and wallet-opening proof link (`#do=wallet-open`). With `--setup`, `--rpc`,
+- **`links [--page https://HOST]`** prints the enrolment link (`#do=enrol`). With `--setup`, `--rpc`,
   and `--open-signature` (or cached `.openSignature`), once verified as
   `confirmed`, it prints a `#do=check` link carrying `setup` and `openSig`
-  (never your RPC URL or program ID — use a different RPC on the page so one
-  endpoint cannot mislead both).
+  (never your RPC URL or program ID — a page that pins no endpoint asks for one: use a
+  different RPC there, so one endpoint cannot mislead both).
 - **`refund-key [--setup FILE] --rpc URL [--open-signature SIG]`** shows the
   vault's refund key only at your terminal (never in stdout, refuses `--json`)
   after verifying the finalized vault and tag-29 opening receipt. Keep it off
@@ -277,7 +279,7 @@ it holds to its source wallet (the funding wallet that signed `wallet_open`).
 It cannot pay any other wallet. In a vault with trading sleeves it sweeps
 every sleeve, treasury first, each by its own index. Closing takes effect at once, cannot be
 cancelled, and has no delay. The source wallet can also call
-`close_to_source`, though no standalone CLI for that is built yet.
+`close_to_source`: `recover --key-file FILE` accepts its key.
 
 **`close` cannot verify off-chain who controls the source wallet.** It prints
 the full address reported by its RPC. An RPC that lies could show your own
@@ -392,7 +394,7 @@ The defaults (`DEFAULTS` in `src/setup.js`) are devnet placeholders: 0.01 SOL
 per trade, 0.05 SOL per 24 hours, 0.01 SOL for `agentFee`, 2 minutes
 execution window (`--execution-window`, 30 to 600 seconds, fixed once the vault
 opens; every sale of a sale list shares it), and an empty `fixed` token list. **A fixed vault with no
-listed tokens can never trade**; pass `--token` or `--token-list expandable`.
+listed tokens can never trade**; pass `--token`, `--token-list expandable` or `--token-list any`.
 
 ## Vault verification (`checkVault`)
 

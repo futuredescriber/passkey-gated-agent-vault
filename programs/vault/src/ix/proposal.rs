@@ -23,8 +23,8 @@ use vault_core::proposal;
 ///
 /// The checks on the vault and the terms are `vault_core::proposal`'s
 /// `check_record`, `check_terms` and `record` (a swap with the sleeve's
-/// reserve on one side, within the per-trade cap for a buy, of a listed
-/// token). Both mints must pass the token checks; their decimals are read
+/// reserve on one side, within the per-trade cap for a buy, of a token the
+/// sleeve may trade). Both mints must pass the token checks; their decimals are read
 /// from the mints and become part of what the passkey signs.
 pub fn record_proposal(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [proposer, vault_acc, input_mint, output_mint] = accounts else {

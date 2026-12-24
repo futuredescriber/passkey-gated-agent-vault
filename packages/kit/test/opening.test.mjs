@@ -71,7 +71,7 @@ test('a supplied transaction returns its exact message and shows each cap above 
   assert.equal(result.settings.wrappedRemainder, String(V.X - BigInt(result.settings.agentFee)
     - BigInt(f.chain.getMinimumBalanceForRentExemption(V.VAULT_LEN)) - BigInt(f.chain.getMinimumBalanceForRentExemption(165))));
   assert.equal(result.settings.sleeves.length, 3);
-  assert.match(result.settings.sleeves[1], /^Sleeve 1: .* can grow to eight/);
+  assert.match(result.settings.sleeves[1], /^Sleeve 1: .* holds up to eight/);
   for (const token of tokens) assert.ok(result.settings.sleeves[1].includes(token));
   assert.deepEqual(result.warnings, [
     'agentFee is 10000000 lamports. The release default is 0.',

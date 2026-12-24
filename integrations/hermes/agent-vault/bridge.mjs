@@ -282,7 +282,7 @@ async function invite({ args, config, releaseDir, env, allowMainnet }) {
   const { manifest, fingerprint } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const lamports = lamportsOf(args.amount_sol);
-  if (args.token_list !== 'fixed' && args.token_list !== 'expandable') fail('token_list must be fixed or expandable');
+  if (!['fixed', 'expandable'].includes(args.token_list)) fail('token_list must be fixed or expandable');
   const mode = args.token_list;
   const mints = starterMints(args.starter_mints, mode);
   const agentName = agentNameOf(args.agent_name);
@@ -798,8 +798,8 @@ async function execute(ctx) {
   if (!move && p.kind === 'move') fail('The approved proposal is a move between sleeves, which takes no route. Call again without one');
   if (move) return carryOutMove({ agent, s, rpc, p, now });
   // A swap sent earlier for this proposal that may still land: nothing new is built while it can.
-  const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'vaults', `${s.vault}.json`) : null;
-  const pending = recordFile ? readJson(recordFile, null)?.pendingSwap : undefined;
+  const recordFile = typeof config.data_dir === 'string' && config.data_dir ? path.join(config.data_dir, 'swaps', `${s.vault}.json`) : null;
+  const pending = recordFile ? readJson(recordFile, null) : null;
   if (pending && pending.seq === p.seq) {
     const { value: [status] } = await rpc('getSignatureStatuses', [[pending.signature], { searchTransactionHistory: true }]);
     const { blockHeight } = await rpc('getEpochInfo', [{ commitment: 'finalized' }]);
@@ -809,11 +809,8 @@ async function execute(ctx) {
   }
   const remember = (pendingSwap) => {
     if (!recordFile) return;
-    const record = readJson(recordFile, null);
-    if (!record) return; // only an existing vault record carries it
-    if (pendingSwap) record.pendingSwap = pendingSwap;
-    else delete record.pendingSwap;
-    writeJson(recordFile, record);
+    if (pendingSwap) writeJson(recordFile, pendingSwap);
+    else fs.rmSync(recordFile, { force: true });
   };
   if (pending) remember(null); // its blockhash has expired or it failed: it can no longer land
   // Each mint's token program is the one that owns it.
@@ -977,7 +974,8 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   // A passkey made on another page is not adopted, and its invitation stays unused.
   if (typeof manifest.origin !== 'string' || !V.equalBytes(s.config.passkeys[0].originHash, V.sha256(V.utf8(manifest.origin)))) return null;
   if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
-  if ((sleeve.expandable === true) !== (invitation.mode === 'expandable') || !sameList(sleeve.tokens, invitation.mints)) return null;
+  // The owner may choose no token list on the page, whatever the invitation says (no link can).
+  if (sleeve.strict && ((sleeve.expandable ? 'expandable' : 'fixed') !== invitation.mode || !sameList(sleeve.tokens, invitation.mints))) return null;
   if (sleeve.perTradeCap !== defaults.perTradeCap || sleeve.dayCap !== defaults.dayCap || s.agentFee !== defaults.agentFee) return null;
   const checked = await checkVault({ rpc, setup: { network: s.network, programId: s.programId, bytes: s.bytes, openSignature: signature } });
   if (checked.state === 'waiting') return 'later';
@@ -987,7 +985,7 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   const record = path.join(dir, 'vaults', `${s.vault}.json`);
   if (readJson(record, null) === null) writeJson(record, { settings, openSignature: signature, refundKey: s.refundKey, lastTopUpAt: null, ...(invitation.agentName && { agentName: invitation.agentName }) });
   writeJson(file, { ...invitation, used: true, vault: s.vault });
-  return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator };
+  return { vault: s.vault, settings, openSignature: signature, sourceWallet: checked.creator, ...(!sleeve.strict && { tokenList: 'none' }) };
 }
 
 const transfer = (from, to, lamports) => ({

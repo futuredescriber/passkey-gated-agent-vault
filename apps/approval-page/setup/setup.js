@@ -10,7 +10,7 @@ import * as N from './chain.js';
 import * as S from './setup-core.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, DEPLOYMENTS, NETWORKS, TOKENS } from './config.js';
-import { allowOnly, openEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
+import { allowOnly, openEndpoint, pinnedEndpoint, restoreBox, resumeOpen, startOpen } from './open.js';
 import { openedVault, readLinkSetup } from './opened.js';
 import { $, Stop, el, fail, holdTopOnDetails, inAppStop, leaveInAppBrowser, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
@@ -80,8 +80,13 @@ function showWalletOpen(link) {
     $('wo-proof').textContent = '';
     $('wo-message').textContent = '';
     $('wo-copy-status').textContent = '';
+    $('wo-no-list').hidden = true;
+    $('wo-no-list-box').checked = false;
     $('wo-sign').disabled = false;
   };
+  $('wo-no-list-box').addEventListener('change', () => {
+    if (document.body.dataset.state === 'review') $('wo-sign').disabled = !$('wo-no-list-box').checked;
+  });
 
   if (link.setup) {
     $('wo-settings').value = ['vault-settings-v2', PROGRAM_ID, V.base64urlEncode(link.setup)].join('.');
@@ -114,6 +119,10 @@ function showWalletOpen(link) {
       $('wo-values').textContent = S.walletOpenSummary({
         ...prepared, now, networks: NETWORKS, tokens: TOKENS,
       }).join('\n');
+      // Settings can come from a link: without a token list, the owner must say so before the passkey is asked.
+      const noList = prepared.setup.config.sleeves.some((x) => !x.strict);
+      $('wo-no-list').hidden = !noList;
+      $('wo-sign').disabled = noList;
       $('wo-review').hidden = false;
       setState('review');
     } catch (err) {
@@ -160,7 +169,7 @@ function showWalletOpen(link) {
     }).catch((err) => {
       if (prepared !== p) return setState('ready');
       if (inAppStop(err)) return;
-      $('wo-sign').disabled = false;
+      $('wo-sign').disabled = !$('wo-no-list').hidden && !$('wo-no-list-box').checked;
       $('wo-message').textContent = err?.name === 'NotAllowedError' || err?.name === 'AbortError'
         ? 'No proof was signed (you cancelled or it timed out).'
         : (err?.message || 'No proof was signed.');
@@ -271,6 +280,7 @@ async function main() {
   if (link.action === 'enrol') return showEnrol();
   if (link.action === 'wallet-open') return showWalletOpen(link);
   const opened = readLinkSetup(link); // before anything is sent anywhere
+  link.rpc = pinnedEndpoint() ?? link.rpc; // a link cannot replace a pinned endpoint
   if (!link.rpc) return askEndpoint();
   allowOnly(link.rpc);
   $('loading').textContent = `Loading from ${T.clean(T.rpcOrigin(link.rpc), 120)}…`;

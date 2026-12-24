@@ -234,8 +234,8 @@ test('removed instruction numbers, message kinds and proposal kinds are gone, an
   const removedTags = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
   const tags = Object.values(V.TAG);
   assert.deepEqual(tags.filter((t) => removedTags.includes(t)), []);
-  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29, 30, 31, 32, 33]);
-  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14, 15]);
+  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29, 30, 31, 32, 33, 34]);
+  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14, 15, 16]);
   // Kind 2, the earlier move, is not reused: the move is kind 3, carried out by tag 30.
   assert.deepEqual(V.PROPOSAL_KIND, { swap: 1, move: 3 });
   assert.equal(V.TAG.executeMove, 30);
@@ -293,7 +293,7 @@ test('decodeConfig inverts encodeConfig; configMatchesVault and slotMatches; the
   V.instructions.encodeConfig({ ...c, recovery: key(), passkeys: [p1] });
 });
 
-test('a move proposal, its execution and add_token name their sleeves', () => {
+test('a move proposal, its execution, add_token and remove_token name their sleeves', () => {
   const programId = V.TOKEN_PROGRAM, vault = V.WSOL_MINT, proposer = V.USDC_MINT;
   const p = V.instructions.recordMove({ programId, proposer, vault, from: 0, to: 2, mint: V.USDC_MINT, amount: 9n, approveBy: 7 });
   // kind 3, from 0, to 2, amount 9, minimum 0, approve-by 7; the mint twice.
@@ -315,6 +315,13 @@ test('a move proposal, its execution and add_token name their sleeves', () => {
   assert.deepEqual(add.data, V.concat(Uint8Array.of(28, 0), V.i64(5), Uint8Array.of(3), V.utf8('{}')));
   assert.deepEqual(V.payloads.addToken({ mint: V.USDC_MINT, sleeve: 3 }), V.concat(V.addressBytes(V.USDC_MINT), Uint8Array.of(3)));
   assert.throws(() => V.payloads.addToken({ mint: V.USDC_MINT }), /sleeve number/);
+
+  // A removal carries the mint in its data: the mint's account is not read.
+  const remove = V.instructions.removeToken({ programId, vault, mint: V.USDC_MINT, sleeve: 3, approval });
+  assert.deepEqual(remove.data, V.concat(Uint8Array.of(34, 0), V.i64(5), Uint8Array.of(3), V.addressBytes(V.USDC_MINT), V.utf8('{}')));
+  assert.deepEqual(remove.accounts.map((x) => [x.address, x.signer, x.writable]), [[vault, false, true], [V.INSTRUCTIONS_SYSVAR, false, false]]);
+  assert.deepEqual(V.payloads.removeToken({ mint: V.USDC_MINT, sleeve: 3 }), V.concat(V.addressBytes(V.USDC_MINT), Uint8Array.of(3)));
+  assert.throws(() => V.payloads.removeToken({ mint: V.USDC_MINT }), /sleeve number/);
 });
 
 test('sleeve names are labels beside the number: defaults, what a name may be, and a link\'s list', () => {

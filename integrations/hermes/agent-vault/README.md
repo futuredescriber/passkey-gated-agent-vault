@@ -10,7 +10,7 @@ repository, so one commit covers the plugin, its verifier, the program and
 the proofs.
 
 **Pre-release and not audited. Devnet and local networks only; the kit's code
-refuses mainnet and testnet. Use throwaway keys and test funds.** It is not
+refuses testnet, and mainnet unless `allow_mainnet` is on. Use throwaway keys and test funds.** It is not
 listed in the Hermes catalog.
 
 ## What the agent can do, and what only the owner can do
@@ -121,7 +121,9 @@ key's public address, in its result.
   string of SOL (like `"0.1"`, converted exactly to lamports, at least the
   vault's minimum opening amount); `starter_mints` are at most 8 distinct
   addresses, never wrapped SOL (a fixed list needs at least one);
-  `token_list` is `fixed` or `expandable` (the link's `mode`). `agent_name` is
+  `token_list` is `fixed` or `expandable` (the link's `mode`). Only the owner can
+  choose no token list, on the page; `agent_vault_find_vault` then reports
+  `tokenList: "none"`. `agent_name` is
   the agent's own name as the owner knows it (1 to 24 letters, digits, spaces
   and `. - _ '`, checked by the same `checkAgentName` the pages use; anything
   else fails the tool; empty or only spaces counts as not given). It is added last to the link as `name`, only when given,
@@ -293,8 +295,8 @@ key's public address, in its result.
   that differs from what lands, are not covered.
 
   **A swap still in flight.** Before a swap is sent, its signature, the
-  proposal's number and its last valid block height are written to the
-  vault's record in the data folder (never a key). A later execute for the
+  proposal's number and its last valid block height are written to
+  `swaps/<vault>.json` in the data folder (never a key). A later execute for the
   same proposal that finds it checks that signature: while it may still land,
   the result is `{pending: true, signature, message}` and nothing new is sent;
   once its block height has passed with no landing, or it failed, the record
@@ -383,11 +385,15 @@ cannot tell).
   `agent_vault_find_vault` reads the agent's own address history and its transactions): `getGenesisHash`, `getMultipleAccounts`, `getSignaturesForAddress`,
   `getTransaction`, `getSignatureStatuses`, `getEpochInfo`, `getSlot`,
   `getLatestBlockhash`, `getMinimumBalanceForRentExemption`,
-  `getTokenAccountsByOwner`, `getFeeForMessage`. Sends (`sendTransaction`),
+  `getTokenAccountsByOwner`, `getFeeForMessage`, `simulateTransaction` (before
+  every swap). Sends (`sendTransaction`),
   signed by the agent key: the lookup table's create, extend, deactivate and
   close; `record_proposal`; token account creation; the swap transaction;
   System Program transfers of `refund_topup_lamports` to a found vault's
   refund key (once per matched invitation, then at most one refill a day).
+- **Jupiter** (`https://api.jup.ag`): `agent_vault_execute_trade` with `route: "jupiter"`, and
+  the mainnet price check of `agent_vault_propose_trade`. It sees the tokens,
+  the amount and the agent's address, and the API key if one is set.
 - **The release's page origin** (`agent_vault_invite`, `agent_vault_prepare_invitation` and `agent_vault_propose_trade`):
   `GET` of every page file in the manifest and of `/` and `/setup/`.
 - **Internet Computer** (`agent_vault_invite`, `agent_vault_prepare_invitation` and `agent_vault_propose_trade`, when the
@@ -396,8 +402,9 @@ cannot tell).
   `ic_url` (default `https://icp-api.io`); only certificate-checked answers are
   used.
 - **Subprocess:** each tool call runs `node bridge.mjs` once in this folder,
-  with an environment holding only `PATH` and, for tools that sign or check
-  the agent, `AGENT_VAULT_AGENT_KEY`. It is stopped after 300 seconds. On
+  with an environment holding only `PATH`, for tools that sign or check
+  the agent `AGENT_VAULT_AGENT_KEY`, and for the two that ask Jupiter
+  `JUPITER_API_KEY` if one is set. It is stopped after 300 seconds. On
   first use, one more run (`new_key`, environment `PATH` only) makes the
   agent key.
 - **Stored data:** Hermes stores the agent key in the profile's `.env` (a key
@@ -409,7 +416,9 @@ cannot tell).
   link, kept after they expire (marked used, with the vault, once found);
   `vaults/<vault>.json` (the vault's settings code, opening signature, refund
   key, last top-up time, the agent's name if the invitation had one and, while one is in flight, the signed top-up
-  transaction); `seen.json` (signatures the finder has read); `later.json`
+  transaction); `swaps/<vault>.json` (the last swap sent, while it may still land: its signature, proposal
+  number and last valid block height); `watches/<vault>-<number>.json` (what the approval watcher reads,
+  including the `rpc` URL with any key in it); `seen.json` (signatures the finder has read); `later.json`
   (signatures to read again); `finder.json` (when the finder last ran); and lookup-table progress files (setup hash, table address,
   transaction signature; no keys) in its Hermes data directory, under
   `tables/`, so a retried `prepare` resumes safely; closing a table removes

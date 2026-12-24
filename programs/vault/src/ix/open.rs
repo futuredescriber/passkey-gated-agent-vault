@@ -129,9 +129,10 @@ fn verify_opening(program_id: &Address, vault_key: &Key, v: &mut Vault, instruct
 /// Checks the opening transaction's shape and returns the passkey public key
 /// the preceding secp256r1 instruction verified. Allowed: this opening, the
 /// secp256r1 instruction directly before it, and anywhere else only
-/// ComputeBudget, Lighthouse (assertions) and SPL Memo v2 instructions. So no
-/// second opening, no second secp256r1 instruction, and nothing that could
-/// move the wallet's or the new vault's funds can share the transaction.
+/// ComputeBudget, Lighthouse and SPL Memo v2 instructions. So no second
+/// opening, no second secp256r1 instruction, and nothing that could move the
+/// new vault's funds can share the transaction. Lighthouse is for assertions,
+/// but can also create an account of its own at the signing wallet's cost.
 fn wallet_transaction(program_id: &Address, instructions: &AccountView) -> Result<[u8; 33], ProgramError> {
     use pinocchio::sysvars::instructions::{Instructions, INSTRUCTIONS_ID};
     require_key(instructions, INSTRUCTIONS_ID.as_array())?;
@@ -265,7 +266,7 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let before = wallet.lamports();
     let bump_bytes = [bump];
     let seeds = [Seed::from(b"vault"), Seed::from(&hash), Seed::from(&bump_bytes)];
-    create_vault_account(wallet, &[], vault, program_id, VAULT_LEN, rent.try_minimum_balance(VAULT_LEN)?, &seeds)?;
+    create_vault_account(wallet, vault, program_id, VAULT_LEN, rent.try_minimum_balance(VAULT_LEN)?, &seeds)?;
     {
         let mut bytes = vault.try_borrow_mut()?;
         let v = vault_from_bytes_mut(&mut bytes)?;
@@ -279,7 +280,7 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     }
     let ata_before = wsol.lamports();
     let payer_before = wallet.lamports();
-    create_wsol_account(wallet, wsol, sleeve, mint, system, token, &[])?;
+    create_wsol_account(wallet, wsol, sleeve, mint, system, token)?;
     let charged = payer_before.checked_sub(wallet.lamports()).ok_or(VaultError::Overflow)?;
     require!(charged <= rent.try_minimum_balance(TOKEN_ACCOUNT_LEN)?.saturating_sub(ata_before), VaultError::WrongProgramAccount);
     require!(wsol.lamports().saturating_sub(ata_before) >= charged, VaultError::WrongProgramAccount);

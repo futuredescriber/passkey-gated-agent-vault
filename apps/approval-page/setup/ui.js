@@ -277,7 +277,7 @@ export async function loadVault(rpc, address) {
   } catch {
     throw new Stop('This address does not hold a vault.');
   }
-  // Only vaults opened by a first transfer: the older type (made with `create_vault`) is refused before any action shows.
+  // Only vaults opened with `wallet_open`: the older type (made with `create_vault`) is refused before any action shows.
   if (!v.opened) throw new Stop(OLDER_VAULT, 'older');
   if (!clock || clock.data.length < 40) throw new N.RpcError('malformed', { method: 'getMultipleAccounts' });
   if (V.toAddress(v.network) !== genesis) {
@@ -657,8 +657,9 @@ export async function runAction({ rpc, fee }, spec) {
 
   /**
    * What happened, decided only by reading the vault again: done (the vault
-   * changed as this action changes it), not done (it can no longer happen),
-   * or unknown. The endpoint's own report is shown only in the labelled box.
+   * changed as this action changes it, or its action number moved and the
+   * endpoint reports this very transaction as accepted), not done (it can no
+   * longer happen), or unclear. The endpoint's own report is shown only in the labelled box.
    */
   /** The result: one short sentence on the card, every word of it under Details. */
   function outcome(short, full) {
@@ -667,7 +668,8 @@ export async function runAction({ rpc, fee }, spec) {
     $('outcome').textContent = full;
   }
 
-  async function settle(r, p, before, where) {
+  async function settle(sent, p, before, where) {
+    const r = await N.askAgain(rpc, sent);
     const reported = r.reported === 'confirmed' ? 'reports that Solana accepted it' : r.reported === 'error' ? `reports that ${N.explainError(r.err, where)}` : 'gave no clear answer';
     const box = r.said ? [outsideBox('The network endpoint said', r.said)] : [];
     // Read the vault a few times: a transaction can land a moment after the endpoint's reply.
@@ -678,8 +680,11 @@ export async function runAction({ rpc, fee }, spec) {
       if (i) await new Promise((res) => setTimeout(res, 1500));
       try {
         after = await loadVault(rpc, before.address);
-        landed = await test(after, before);
-        if (!landed && after.v.actionCounter !== p.counter) break;
+        const moved = after.v.actionCounter > p.counter; // lower: an older node answered
+        // The action's own change can already be gone again (a trade carried out, tokens spent), or a
+        // second read can come from an older node: then the endpoint's report on this transaction counts.
+        landed = (await test(after, before)) || (moved && r.reported === 'confirmed');
+        if (!landed && moved && r.reported === 'error') break;
       } catch {
         after = null;
       }
@@ -691,7 +696,20 @@ export async function runAction({ rpc, fee }, spec) {
       $('after').prepend(...box);
       return setState('done');
     }
-    if (after && after.v.actionCounter !== p.counter) {
+    const again = () => {
+      const check = el('button', { id: 'check-again', type: 'button' }, 'Check again');
+      check.addEventListener('click', () => {
+        check.disabled = true;
+        settle(r, p, before, where).catch((e) => fail(e, rpc.url));
+      });
+      return check;
+    };
+    if (after && after.v.actionCounter > p.counter && r.reported !== 'error') {
+      outcome('Not clear whether this went through. Do not sign it again before you have looked at the vault and at your wallet.', `Unknown — the vault's action number moved on, so either this action went through or another one did, and this signature can no longer be used. The network endpoint ${reported}. Tap "Check again", or look at the vault overview and your wallet, before you sign this again.`);
+      $('after').replaceChildren(again(), ...box);
+      return setState('unknown');
+    }
+    if (after && after.v.actionCounter > p.counter) {
       outcome('Not done: this signature can no longer be used. Open the link again if you still want this.', `Not done — confirmed on Solana: the vault's action number moved on without this action, so this signature can no longer be used. The network endpoint ${reported}. Open the link again if you still want this.`);
       $('after').replaceChildren(...box);
       return setState('not-done');
@@ -702,12 +720,7 @@ export async function runAction({ rpc, fee }, spec) {
       return setState('not-done');
     }
     outcome(`Not confirmed yet. Do not sign again before ${utcTime(p.expiresAt, before.now)}; then tap "Check again".`, `Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt, before.now)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
-    const check = el('button', { id: 'check-again', type: 'button' }, 'Check again');
-    check.addEventListener('click', () => {
-      check.disabled = true;
-      settle(r, p, before, where).catch((e) => fail(e, rpc.url));
-    });
-    $('after').replaceChildren(check, ...box);
+    $('after').replaceChildren(again(), ...box);
     setState('unknown');
   }
 }

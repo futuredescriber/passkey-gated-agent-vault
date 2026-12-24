@@ -213,6 +213,7 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   const changing = [
     usable(AT.actionCounter, 16), usable(trading + SLEEVE_AT.window, SLEEVE_AT.strict - SLEEVE_AT.window),
     usable(trading + SLEEVE_AT.positions, V.SIZES.sleeve - SLEEVE_AT.positions), usable(AT.proposal, AT.opened - AT.proposal),
+    usable(AT.sales, V.SIZES.sales), // the sale list keeps its last entries after it ends
   ];
   const good = vaultData();
   assert.equal(vaultProblem(good, s), null);
@@ -236,6 +237,38 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   // The passkey must be the setup's.
   const wrongPasskey = vaultData({ change: (d) => (d[AT.passkeys + PASSKEY_AT.pubkey + 5] ^= 1) });
   await stop({ data: wrongPasskey }, /does not match/);
+});
+
+test('an expandable list may differ from the setup\'s once the passkey has acted, a fixed one never', async () => {
+  const [one, two, added] = ['token', 'token two', 'added token'].map((n) => address(n));
+  const at = AT.sleeves + V.SIZES.sleeve; // sleeve 1
+  const problem = (expandable, tokens, actionCounter) => {
+    const x = readSetup({ programId: PROGRAM, bytes: buildSetup({ network: NETWORK, agent, refundKey, passkeyCode: CODE, tokens: [one, two], expandable }) });
+    return vaultProblem(fixture(x).vaultData({ actionCounter, change: (d) => {
+      d[at + SLEEVE_AT.tokenCount] = tokens.length;
+      d.fill(0, at + SLEEVE_AT.tokens, at + SLEEVE_AT.tokens + 8 * 32);
+      d.set(V.concat(...tokens.map(V.addressBytes)), at + SLEEVE_AT.tokens);
+    } }), x);
+  };
+  assert.equal(problem(true, [one, two], 1n), null);
+  for (const tokens of [[two], [], [two, added], [one, two, added]]) {
+    assert.equal(problem(true, tokens, 5n), null, `${tokens.length} tokens`);
+    assert.match(problem(true, tokens, 1n), /does not match/, 'the passkey has not acted since the opening');
+    assert.match(problem(false, tokens, 5n), /does not match/, 'a fixed list never changes');
+  }
+  assert.match(problem(true, [two, two], 5n), /does not match/, 'a token listed twice');
+});
+
+test('without a token list, the vault account must say so and list nothing', () => {
+  const at = AT.sleeves + V.SIZES.sleeve;
+  const x = readSetup({ programId: PROGRAM, bytes: buildSetup({ network: NETWORK, agent, refundKey, passkeyCode: CODE, tokens: [], anyToken: true }) });
+  const problem = (change) => vaultProblem(fixture(x).vaultData({ actionCounter: 5n, change }), x);
+  assert.equal(problem(() => {}), null);
+  assert.match(problem((d) => (d[at + SLEEVE_AT.strict] = 1)), /does not match/);
+  assert.match(problem((d) => {
+    d[at + SLEEVE_AT.tokenCount] = 1;
+    d.set(V.addressBytes(address('token')), at + SLEEVE_AT.tokens);
+  }), /does not match/);
 });
 
 test('stop: a vault account of the old size, 7,062 bytes, with the right tag and bump', async () => {

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { saveFlow, loadFlow, dropFlow, newFlowId } from '../../setup/flow-store.js';
+import { ownRpc, setOwnRpc } from '../../setup/endpoint-store.js';
 import { savePendingRefundKey, promoteRefundKey, loadRefundKey, restoreRefundKey, RefundKeyTaken } from '../../setup/refund-store.js';
 
 globalThis.self ??= globalThis;
@@ -85,4 +86,19 @@ test('dropping a flow also removes its Phantom session keys', () => {
   P.newSession(s, 'other');
   dropFlow(s, 'abc');
   assert.deepEqual(s.keys().sort(), ['agent-vault:flow:other', 'agent-vault:phantom:other']);
+});
+
+test('the endpoint the owner chose: kept, dropped, refused if it is not a usable address, and never an error when storage is refused', () => {
+  const m = new Map();
+  const storage = () => ({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) });
+  assert.equal(ownRpc(storage), null);
+  setOwnRpc(storage, 'https://rpc.example');
+  assert.equal(ownRpc(storage), 'https://rpc.example');
+  m.set('agent-vault:rpc', 'javascript:1');
+  assert.equal(ownRpc(storage), null);
+  setOwnRpc(storage, null);
+  assert.equal(m.size, 0);
+  const refused = () => { throw new Error('refused'); };
+  setOwnRpc(refused, 'https://rpc.example');
+  assert.equal(ownRpc(refused), null);
 });

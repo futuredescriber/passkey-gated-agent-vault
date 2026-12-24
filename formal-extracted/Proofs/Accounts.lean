@@ -350,6 +350,14 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     rw [h, WP.spec_ok] at hc
     have hfr := add_token_frame (sleeveAt v i) mint (.Ok ()) sl' hc
     exact seeds_setSleeve (by omega) (by rw [hfr])
+  | removeToken _ sleeve hix mint h =>
+    have := hi.bound; unfold SleeveBound at this
+    have h4 : sleeve.val < 4 := by omega
+    have hc := remove_token_spec v sleeve mint h4
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨sl', rfl, hot, -⟩ := hc
+    unfold OnlyTokens at hot
+    exact seeds_setSleeve (v := dropTrades v sleeve mint) h4 (by rw [hot]; rfl)
   | record _ now t h =>
     have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc
@@ -630,8 +638,8 @@ theorem withdraw_treasury {C : Chain} {addr : Bytes32 → Spec.Address} {d : Vau
   obtain ⟨-, -, -, -, -, hlt, -, -, -, -, hsa, -⟩ := withdraw_accounts h hb
   rw [hsa, hm]; exact hd.holding 0#u8 hlt _
 
-/-- `exit` (8), `approve` (3) and `lock_down` (13): `load_vault`; (the
-    instruction's check); in `passkey::verify`, the instructions sysvar. -/
+/-- `exit` (8), `approve` (3), `lock_down` (13) and `remove_token` (34):
+    `load_vault`; (the instruction's check); in `passkey::verify`, the instructions sysvar. -/
 structure PasskeyAccounts (C : Chain) (v : state.Vault) (vault ixs : Acct) : Prop where
   load : LoadVault C vault v
   sysvar : account.require_key ixs.key C.instructions = ok (.Ok ())

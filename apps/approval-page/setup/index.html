@@ -44,6 +44,7 @@
     </ul>
   </div>
   <div id="open-progress" class="progress" hidden><span class="dial" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span><span id="open-progress-text"></span></div>
+  <p id="open-no-list" class="warnings" hidden></p>
   <p id="open-step"></p>
   <div class="wait" aria-hidden="true"><span class="spin"></span></div>
   <p id="open-note" class="small"></p>
@@ -53,6 +54,7 @@
     <summary>Details</summary>
     <ul id="open-lines" class="config addr"></ul>
     <ul id="open-warnings" class="warnings"></ul>
+    <p id="open-choose-no-list" class="small" hidden><label class="choice"><input id="open-no-list-box" type="checkbox" autocomplete="off"><span>Open without a token list: your agent may ask for any token. Leave this off unless you decided it yourself.</span></label></p>
     <p id="open-checked" class="small"></p>
     <div id="open-done-details" hidden>
       <p><a id="open-check">Check this vault on Solana</a></p>
@@ -113,6 +115,7 @@
     <h3>Review what your passkey will authorize</h3>
     <div class="outside"><pre id="wo-values" class="addr"></pre></div>
     <p class="warn">Compare every character of the funding wallet address, agent key, refund key, caps and token list. Once opened, the funding wallet is the only payout wallet and cannot be changed.</p>
+    <p id="wo-no-list" class="warn" hidden><label class="choice"><input id="wo-no-list-box" type="checkbox" autocomplete="off"><span>I chose to have no token list, and I know what that gives up.</span></label></p>
     <button id="wo-sign" type="button">Sign wallet-opening proof</button>
   </div>
   <div id="wo-done" hidden>

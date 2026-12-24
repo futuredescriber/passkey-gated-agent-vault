@@ -56,8 +56,9 @@ export function vaultProblem(data, s) {
     const tokens = sleeve.expandable ? v.sleeves[i].tokens : sleeve.tokens;
     if (tokens.length > 8 || new Set(tokens).size !== tokens.length ||
         tokens.includes(sleeve.reserveMint) || tokens.includes(V.SYSTEM_PROGRAM) ||
-        sleeve.tokens.some((mint, j) => tokens[j] !== mint)) return problem;
-    put(at + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(tokens.length), V.u8(s.sleeves[i].bump));
+        // The passkey can add and remove tokens, starting ones included; before its first action after the opening the list is the setup's.
+        (v.actionCounter === 1n && String(tokens) !== String(sleeve.tokens))) return problem;
+    put(at + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : sleeve.strict ? 1 : 0), V.u8(tokens.length), V.u8(s.sleeves[i].bump));
     put(at + SLEEVE.tokens, ...tokens.map(V.addressBytes));
     if (i === 0) continue; // the treasury never trades, so its windows and positions stay zero
     keep(at + SLEEVE.window, at + SLEEVE.strict);
@@ -70,6 +71,7 @@ export function vaultProblem(data, s) {
   for (const flag of [AT.lockedDown, AT.exiting]) keep(flag, flag + 1);
   keep(AT.actionCounter, AT.exitDestination);
   keep(AT.proposal, AT.opened); // the proposal, the swap and the reserve windows
+  keep(AT.sales, V.VAULT_LEN); // the sale list, whose last entries stay after it ends
   return V.equalBytes(data, want) ? null : problem;
 }
 

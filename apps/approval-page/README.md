@@ -37,7 +37,7 @@ the one the approval page at that address uses.
 Pre-release. Not audited. Automated suites run in headless Chromium with a
 virtual authenticator against a local validator; iOS Safari + Face ID and
 Phantom deeplinks have also been exercised in throwaway devnet test runs
-(recorded in [STATUS.md](../../docs/STATUS.md)). Android, Firefox, and other
+(recorded in [HISTORY.md](../../docs/HISTORY.md)). Android, Firefox, and other
 wallets remain untested. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md).
 
 ## Files
@@ -55,6 +55,7 @@ wallets remain untested. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md
   and refusing older links), `open.js` (the phone flow, `#do=open`, and the
   `Restore a refund key` screen), `phantom.js` (Phantom's encrypted deeplinks),
 `extension.js` (a Wallet Standard browser extension: discovery, connect, sign),
+  `endpoint-store.js` (the endpoint the owner chose, shared by both pages),
   `flow-store.js` and `refund-store.js` (what the phone flow keeps in the
   browser), `vendor/` (tweetnacl 1.0.3, pinned by SHA-256 in `VENDOR.json`,
   for the deeplinks' encryption), `setup-core.js` (links, enrolment codes,
@@ -268,6 +269,7 @@ Approval page (`<origin>/#…`):
 | `withdraw` | `vault`, `mint`, `amount` (base units), `to` |
 | `exit` | `vault`, `to` optional (only the source wallet). Refused once an exit is in effect |
 | `addtoken` | `vault`, `mint`, `sleeve` optional (`1` to `3`, default `1`; the treasury never trades and has no list): adds one trade mint to that trading sleeve's expandable list. The passkey signs the mint and the sleeve. `names` optional (below) |
+| `removetoken` | `vault`, `mint`, `sleeve` and `names` as for `addtoken`: takes the mint off that sleeve's expandable list. Refused while the sleeve holds the token, or an approved trade of it there is still in time; a trade of it still waiting for approval is cancelled |
 | `lockdown` | `vault` |
 | `overview` | `vault` (used to sweep after an exit). `names` optional (below) |
 
@@ -283,8 +285,8 @@ page refuses a link with a longer or other name, one that starts with
 Every approval-page link may also carry `rpc` and `fee`. `rpc` is required
 only when the page pins no endpoint (`PAGE_RPC` is `null`). A page that pins
 one uses it and ignores the link's, unless the owner chose another on the
-page: under `Details` (on every screen a link opens, including an error) or
-in the start screen's endpoint field. That choice is kept at this page
+page: under `Details` (on every screen a link opens, including an error), in
+the start screen's endpoint field, or under `Details` of the phone setup. That choice is kept at this page
 address (`agent-vault:rpc` in `localStorage`) until the owner taps `Use this
 page's own endpoint`; nothing in a link can set it. On a page that pins none,
 `Details` replaces the link's `rpc`.
@@ -296,7 +298,7 @@ Setup page (`<origin>/setup/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; default one `sol`; the first takes `mints` and `mode`, the others open with an empty expandable list, and each has the kit's default caps for its reserve): the phone flow (below). No endpoint and no caps |
+| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`; a link cannot ask for no token list, which only the owner can tick under Details in step 1, and the page then says above every step until the vault is open what is given up), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; default one `sol`; the first takes `mints` and `mode`, the others open with an empty expandable list, and each has the kit's default caps for its reserve): the phone flow (below). No endpoint and no caps |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
 | `restore` | none: the `Restore a refund key` screen, the same as the setup start screen's button |
@@ -338,8 +340,8 @@ to connect and to sign. No page reads an injected provider (`window.solana`,
 `agent-vault links` (see `packages/kit/README.md`) prints `#do=enrol`,
 `#do=wallet-open`, and—once verified—`#do=check` links. Links never carry an
 RPC URL or program ID, and the page refuses links containing `program` or
-`helper`. Without `rpc`, the owner types an endpoint (use a different RPC than
-the kit's so one endpoint cannot mislead both).
+`helper`. The page uses its pinned endpoint, or asks the owner for one (use a
+different RPC than the kit's so one endpoint cannot mislead both).
 
 ## Phone setup (`#do=open`)
 
@@ -429,7 +431,8 @@ again. Without such a wallet, the page uses Phantom's deeplinks as above.
 its network, so the agent's link cannot choose it; `null` (this checkout) asks
 the owner for one. The owner may replace it under `Details`. Pin it with
 `tools/pin.mjs ... --page-rpc <https URL>`: the URL is published with the
-pages, so a query string or user name is refused. With `PAGE_RPC` left `null`,
+pages, so a query string or user name is refused. `#do=check` reads through the
+pinned endpoint too, or the one the owner put in its place. With `PAGE_RPC` left `null`,
 the approve, overview, exit, withdraw and lockdown links each need `&rpc=<URL>`
 or the page stops with `The link is missing "rpc".`
 
@@ -576,7 +579,7 @@ tokens itself (no exchange is involved). `open-phone.test.mjs` answers
 Phantom's deeplinks with a fake Phantom app; `open-extension.test.mjs`
 injects a fake Wallet Standard wallet before the page loads. The automated
 suites do not test real phones, real wallet apps/extensions, devnet, or public
-endpoints (see [STATUS.md](../../docs/STATUS.md) for the recorded manual
+endpoints (see [HISTORY.md](../../docs/HISTORY.md) for the recorded manual
 throwaway devnet runs with iOS Safari and Phantom).
 
 `npm run test:canister` runs the canister checks against a local PocketIC

@@ -57,6 +57,7 @@ private theorem reachable_modes (r : Reach env hist s) :
       case loadSale =>
         obtain ⟨_, _, _, _, _, _, hs, _⟩ := g
         exact ⟨ih.1, fun hc => by simp [ih.2 hc] at hs⟩
+      case unlist => exact ⟨ih.1, fun hc => by simp [g.1.2.1] at hc⟩
       case exit => exact ⟨enrolled_active prev g.1, (destination_is_opening_wallet prev _ g.1).1⟩
       case close => exact g.2.1
 
@@ -129,12 +130,13 @@ theorem nothing_before_opening (r : Reach env hist s) (ho : s.opened = false)
 /-- **How an opening splits the money.** An accepted `walletOpen` uses the
     committed setup and a signer that is not zero, the intake, the vault
     account, the treasury's authority, the recovery key or the agent key. It makes
-    exactly four transfers, all from the signer: vault rent, at most the rent
+    exactly four transfers, all from the signer: the rent the vault account still lacks, at most the rent
     still missing on the wrapped-SOL account, the agent's float (0.001 to 0.01 SOL),
     and the rest, which is positive, as wrapped SOL. The four add up to `held`.
 
     This follows from the guard of the one step. -/
 theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
+    o.vaultRentCharge = env.deployment.vaultRent - (s.lamports env.deployment.vault).toNat ∧
     o.ataRentCharge ≤ env.deployment.ataRent - (s.lamports env.deployment.wrapped).toNat ∧
     o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
       o.cfg.recovery, o.cfg.agent] ∧ o.cfg = env.deployment.committedSetup ∧
@@ -148,7 +150,7 @@ theorem wallet_allocations (step : Step env s (.walletOpen o t) z) :
   cases step with | commit _ g _ balance _ =>
     have ok := g.2.1
     have enough := ok.enough
-    refine ⟨balance.2.2.2.2.2, ok.signer, ok.setup, ok.floatMin, ok.floatMax, ?_, ?_, rfl⟩
+    refine ⟨balance.2.2.2.2.1, balance.2.2.2.2.2, ok.signer, ok.setup, ok.floatMin, ok.floatMax, ?_, ?_, rfl⟩
     · unfold wrapAmount; omega
     · unfold wrapAmount; omega
 
@@ -244,6 +246,14 @@ theorem approval_window (r : Reach env hist s) :
         · exact keep p tm (.inl h)
         · cases eq
           exact ⟨t, .inr ⟨qs, mem, .head _, g.2.2.2.1⟩, g.2.2.1 p mem, g.2.2.2.2.2.2.1⟩
+      case unlist i m t =>
+        rcases h with h | ⟨ps, h, mem⟩
+        · rcases s.slot.unlist_or i m with e | e <;> rw [e] at h
+          · exact keep p tm (.inl h)
+          · cases h
+        · rcases s.sales.unlist_or i m with e | e <;> rw [e] at h
+          · exact keep p tm (.inr ⟨ps, h, mem⟩)
+          · cases h
       case loadSale signer q =>
         obtain ⟨_, _, _, _, ps, tm', hs, mem, _⟩ := g
         rw [hs] at h
@@ -334,13 +344,6 @@ theorem lock_and_exit_final (step : Step env s e z) :
     (Trades e → s.locked = false ∧ s.exitTo = none) := by
   cases step with | commit _ g _ =>
     cases e <;> simp_all [Allowed, Active, Trades, after, controlAfter]
-
-/-- A deposit changes only the balances: every other part of the state,
-    including the opened, locked and exit flags, is as before. -/
-theorem deposit_only_balances (step : Step env s (.deposit src b n m u) z) :
-    { z with lamports := s.lamports, tokens := s.tokens } = s := by
-  cases step with | commit _ _ _ =>
-    simp [after, controlAfter]
 
 /-- **Lamports are only moved.** Along any run, the total over a set of
     accounts that holds both ends of every transfer does not change. The set

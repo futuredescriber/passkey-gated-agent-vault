@@ -35,7 +35,7 @@ test.before(async () => {
 });
 test.after(teardown);
 
-test('owner reviews and enrolls a mint with a separate passkey action', async () => {
+test('owner reviews and enrolls a mint with a separate passkey action, and takes it off the same way', async () => {
   const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, perTradeCap: 10_000_000n,
     dayCap: 50_000_000n, strict: true, expandable: true, tokens: [] }] });
   const address = link(PORT_A, { do: 'addtoken', rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 });
@@ -43,6 +43,22 @@ test('owner reviews and enrolls a mint with a separate passkey action', async ()
   assert.ok((await textOf(A.page, '#sentence')).includes(token));
   assert.equal(await confirmAndGo(A.page, 'ADD'), 'done');
   assert.deepEqual(env.vault(ctx.vault).sleeves[1].tokens, [token]);
+  assert.equal(await open(A.page, link(PORT_A, { do: 'removetoken', rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 })), 'ready');
+  assert.equal(await textOf(A.page, '#sentence'), `Remove mint ${token} from the trade list of Sleeve 1.`);
+  assert.equal(await confirmAndGo(A.page, 'REMOVE'), 'done');
+  assert.deepEqual(env.vault(ctx.vault).sleeves[1].tokens, []);
+});
+
+test('a sleeve without a token list: the card of a buy says so, and there is no list to change', async () => {
+  const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, perTradeCap: 50_000_000n,
+    dayCap: 50_000_000n, strict: false, tokens: [] }] });
+  const { seq } = await propose(ctx, swap());
+  assert.equal(await open(A.page, approveLink(ctx, seq)), 'ready');
+  assert.match(await textOf(A.page, 'body'), /This sleeve has no token list.*You never chose this token/);
+  for (const action of ['addtoken', 'removetoken']) {
+    await open(A.page, link(PORT_A, { do: action, rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 }));
+    assert.match(await textOf(A.page, '#error-text'), /has no token list.*It can trade any token/);
+  }
 });
 
 async function clearProposal(ctx) {
@@ -152,6 +168,45 @@ test('RPC lies about a token\'s decimals: the page shows the lie, the program re
     tamper.account = null;
   }
   assert.equal(env.balance(V.associatedTokenAddress(S.creator.address, mint)), null);
+});
+
+test('an approval the agent carried out before the page read the vault again, and a withdrawal whose tokens a second read does not show: both are reported as done', async () => {
+  const page = A.page;
+  const own = await confirmedVault(pkA, { tokens: [token] });
+  const p = await propose(own, swap());
+  const state = V.OFFSETS.vault.proposal + V.OFFSETS.proposal.state;
+  tamper.account = (address, data) => {
+    if (address !== own.vault || data[state] !== V.PROPOSAL_STATE.approved) return null;
+    const d = Uint8Array.from(data);
+    d[state] = V.PROPOSAL_STATE.none;
+    return d;
+  };
+  try {
+    assert.equal(await open(page, approveLink(own, p.seq, { rpc: PROXY })), 'ready');
+    assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+    assert.match(await page.locator('#outcome').textContent(), /was approved, and is no longer waiting: it was carried out or cancelled since\./);
+  } finally {
+    tamper.account = null;
+  }
+  assert.equal(env.vault(own.vault).proposal.state, V.PROPOSAL_STATE.approved);
+
+  const mint = await env.createMint({ decimals: 6 });
+  await H.fundSleeve(own, 0, mint, 1_000_000n);
+  const to = own.creator.address;
+  const dest = await env.ata(to, mint);
+  tamper.account = (address, data) => {
+    if (address !== dest) return null;
+    const d = Uint8Array.from(data);
+    d.set(V.u64(0n), 64);
+    return d;
+  };
+  try {
+    assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: PROXY, vault: own.vault, mint, amount: 500_000, to, fee: fee.b58 })), 'ready');
+    assert.equal(await confirmAndGo(page, 'WITHDRAW'), 'done', await textOf(page, '#status'));
+  } finally {
+    tamper.account = null;
+  }
+  assert.equal(env.balance(dest), 500_000n);
 });
 
 test('lock status that cannot be confirmed (truncated ProgramData): "could not confirm that the vault program is locked"', async () => {

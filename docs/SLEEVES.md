@@ -28,7 +28,7 @@ rent is never returned: (6,300 + 128) × 5,080 = 32,654,240 lamports
 (0.033 SOL) at mainnet's 2026-12-01 rate, up from 0.012 SOL.
 
 Every trading sleeve has its own reserve, caps, buy and sell windows, token
-list (fixed or expandable) and positions.
+list (fixed, expandable, or none) and positions.
 
 ## The treasury never trades
 
@@ -62,7 +62,7 @@ several tokens with one tap. A list only sells.
 - **What it is.** The agent records the list (`record_sales`, tag 31): each
   entry names a trading sleeve, a token it holds, an exact amount and its own
   minimum, and pays into that sleeve's reserve. A buy, a move, the treasury or
-  an unlisted token is refused.
+  an unlisted token (in a sleeve with a list) is refused.
 - **What the passkey signs.** Every entry, all eight slots, in one message
   (`approve_sales`, tag 32, kind 15). The approval page shows the total
   minimum first, then every sale.
@@ -109,7 +109,7 @@ kind 3, and for sale lists tags 31 to 33 and message kind 15.
 
 | Tag | Instruction | Change |
 |---|---|---|
-| 29 | `wallet_open` | The setup may name 1–4 sleeves. Sleeve 0 must be the treasury (wrapped SOL, zero caps, a fixed empty list); the others' reserves are wrapped SOL or USDC. Each sleeve is fixed or expandable and carries its own starter token list (at most 8 each), passed as mint accounts in sleeve order. In the instruction data each sleeve's reserve is a one-byte code (0 wrapped SOL, 1 USDC) that the program writes back as the mint before hashing, so the opening fits in one transaction with four sleeves. The opening funds land in sleeve 0 |
+| 29 | `wallet_open` | The setup may name 1–4 sleeves. Sleeve 0 must be the treasury (wrapped SOL, zero caps, a fixed empty list); the others' reserves are wrapped SOL or USDC. Each trading sleeve is fixed, expandable or without a list, and one with a list carries its own starter tokens (at most 8 each), passed as mint accounts in sleeve order. In the instruction data each sleeve's reserve is a one-byte code (0 wrapped SOL, 1 USDC) that the program writes back as the mint before hashing, so the opening fits in one transaction with four sleeves. The opening funds land in sleeve 0 |
 | 1 | `record_proposal` | Refuses a swap in sleeve 0. Also records a move (kind 3): from sleeve, to sleeve (different, both opened), one mint that is a reserve asset (wrapped SOL or USDC), amount above zero, minimum 0 |
 | 2, 3 | `cancel_proposal`, `approve` | Unchanged. The passkey signs the move's exact terms: kind, from sleeve, to sleeve, mint (twice), decimals, sequence, amount, times |
 | 30 | `execute_move` (new) | Anyone carries out an approved move once, inside the execution window: exactly the approved amount, from the from-sleeve's token account to the to-sleeve's, both the sleeves' associated accounts for the approved mint. Clears the proposal |
@@ -122,6 +122,7 @@ kind 3, and for sale lists tags 31 to 33 and message kind 15.
 | 11, 12, 17 | `sweep`, `sweep_sol`, `wrap_sol` | Unchanged: they already take a sleeve number, so exit sweeps work per sleeve |
 | 23, 27 | `sweep_in`, `sweep_stray` | Unchanged: deposits land in sleeve 0 |
 | 28 | `add_token` | Takes a sleeve number; that sleeve must be expandable, which the treasury never is. The passkey signs mint (32) and sleeve (1) |
+| 34 | `remove_token` (new) | Takes a mint off that sleeve's expandable list. Refused while the sleeve holds bought units of it or an approved trade of it there is in time; cancels a request or list that waits for approval and trades it there. The passkey signs mint (32) and sleeve (1), kind 16 |
 | 13 | `lock_down` | Also clears a sale list, as `cancel_proposal`, `exit` and `close_to_source` do |
 
 A move retires the moved units from the source sleeve's positions, as a
@@ -145,7 +146,7 @@ only ever shifts one reserve asset between two sleeves of the same vault.
 
 1. **Token lists:** the opening carries a token list per sleeve (the setup
    format already allowed it), so the owner does not tap once per token later.
-   Each sleeve is fixed or expandable on its own.
+   Each trading sleeve is fixed, expandable or without a list on its own.
 2. **Hard ceilings:** kept as they are, per reserve asset and shared across
    all sleeves (USDC 250 per day, SOL 1.25 per day, summed over the sleeves'
    24-hour caps at opening and counted across all sleeves' buys).

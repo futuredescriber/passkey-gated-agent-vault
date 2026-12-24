@@ -382,8 +382,10 @@ class World {
     const salt = vr.badSetup === 'zero salt' ? new Uint8Array(32) : seedBytes(this.seed, `vault ${n} salt`);
     // One to four sleeves: the treasury, then trading sleeves, one of them on USDC.
     const plan = SLEEVE_PLAN.slice(0, [4, 1, 2, 3][n % 4]);
-    vr.expectedTokens = plan.map((_, i) => (i === 0 ? [] : [this.TOK]));
-    const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: true, expandable: i > 0 && (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
+    // Some trading sleeves have no list at all.
+    vr.anyToken = plan.map((_, i) => i > 0 && (n + i) % 5 === 0);
+    vr.expectedTokens = plan.map((_, i) => (i === 0 || vr.anyToken[i] ? [] : [this.TOK]));
+    const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: !vr.anyToken[i], expandable: i > 0 && !vr.anyToken[i] && (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
     if (vr.badSetup === 'treasury with caps') Object.assign(settings.sleeves[0], { perTradeCap: 1n, dayCap: 1n });
     if (vr.badSetup === 'treasury with a token') settings.sleeves[0].tokens = [this.TOK];
     if (vr.badSetup === 'treasury with a growing list') settings.sleeves[0].expandable = true;
@@ -594,8 +596,16 @@ function checkVaultState(w, vr, before, after) {
   if (v.sleeves[0].positions.length || (v.proposal.state !== V.PROPOSAL_STATE.none && v.proposal.kind === V.PROPOSAL_KIND.swap && v.proposal.sleeve === 0)) fail('(h)', `vault ${vr.id}'s treasury has a swap or a position`);
   if (v.sleeves.length !== vr.sl.length) fail('(d)', `vault ${vr.id} has ${v.sleeves.length} sleeves, opened with ${vr.sl.length}`);
   v.sleeves.forEach((x, i) => {
-    if (s(x.tokens) !== s(vr.expectedTokens[i])) fail('(d)', `sleeve ${i}'s token list differs from its initial list plus approved additions`);
+    if (s(x.tokens) !== s(vr.expectedTokens[i])) fail('(d)', `sleeve ${i}'s token list differs from its initial list with the approved additions and removals`);
   });
+  // (d) Whatever waits or stands approved trades only what its sleeve may trade now, also after a removal.
+  const trades = [...(v.proposal.state !== V.PROPOSAL_STATE.none && v.proposal.kind === V.PROPOSAL_KIND.swap ? [v.proposal] : []),
+    ...(v.sales.state !== LIST_STATE.none ? v.sales.entries.filter((x) => !x.used) : [])];
+  for (const t of trades) {
+    const { reserve } = vr.sl[t.sleeve];
+    const token = t.inputMint === reserve ? t.outputMint : t.inputMint;
+    if (!vr.anyToken[t.sleeve] && !vr.expectedTokens[t.sleeve].includes(token)) fail('(d)', `sleeve ${t.sleeve} has a recorded trade of ${token}, which it does not list`);
+  }
   // (d) Their settings, passkey and destination never change after open.
   if (frozenAtOpen(v) !== vr.frozenOpen) fail('(d)', `vault ${vr.id}'s settings changed after open`);
   // `wallet_open` creates, confirms and activates a vault in one transaction:
@@ -731,6 +741,36 @@ const ACTIONS = {
     if (result?.r.ok) vr.expectedTokens[sleeve].push(mint);
   },
 
+  async delist(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const r = w.r;
+    const v = w.vaultOf(vr);
+    const variant = r.weighted([['valid', 8], ['signed for another sleeve', 1], ['no such sleeve', 1]]);
+    const sleeve = variant === 'no such sleeve' ? vr.sl.length + r.int(2) : r.int(vr.sl.length);
+    const signed = variant === 'signed for another sleeve' ? (sleeve + 1 + r.int(3)) % 4 : sleeve;
+    const mint = r.pick([w.TOK, w.T22]);
+    const pv = r.weighted(PASSKEY_VARIANTS);
+    const payload = V.payloads.removeToken({ mint, sleeve: signed });
+    const tamper = () => ({ kind: r.chance(0.5) ? V.MESSAGE.addToken : V.MESSAGE.removeToken, payload: V.payloads.removeToken({ mint: w.adversaries[0].address, sleeve: signed }) });
+    const ixs = passkeyIxs(w, vr, { kind: V.MESSAGE.removeToken, payload, tamper, variant: pv,
+      build: (approval) => I.removeToken({ programId: PROGRAM_ID, vault: vr.vault, mint, sleeve, approval }) });
+    const now = BigInt(w.now());
+    const trades = (x) => x.sleeve === sleeve && (x.inputMint === mint || x.outputMint === mint);
+    const waits = { slot: v.proposal.state !== V.PROPOSAL_STATE.none && v.proposal.kind === V.PROPOSAL_KIND.swap && trades(v.proposal),
+      list: v.sales.state !== LIST_STATE.none && v.sales.entries.some((x) => !x.used && trades(x)) };
+    const inTime = (x) => x.state === V.PROPOSAL_STATE.approved && now <= x.approvedAt + v.executionWindow;
+    const mustFail = variant !== 'valid' ? variant : v.lockedDown || v.exiting ? 'stopped' : !v.sleeves[sleeve].expandable ? 'a fixed list'
+      : !vr.expectedTokens[sleeve].includes(mint) ? 'not on the list' : v.sleeves[sleeve].positions.some((x) => x.mint === mint) ? 'the sleeve holds it'
+        : (waits.slot && inTime(v.proposal)) || (waits.list && inTime(v.sales)) ? 'an approved trade of it is in time' : null;
+    const res = await passkeyStep(w, vr, `remove_token/${variant}`, pv, ixs, { mustFail });
+    if (!res?.r.ok) return;
+    vr.expectedTokens[sleeve] = vr.expectedTokens[sleeve].filter((x) => x !== mint);
+    const after = w.vaultOf(vr);
+    if ((after.proposal.state === V.PROPOSAL_STATE.none) !== (waits.slot || v.proposal.state === V.PROPOSAL_STATE.none)) fail('(d)', 'remove_token cancelled the wrong proposal, or kept one that trades the token');
+    if ((after.sales.state === LIST_STATE.none) !== (waits.list || v.sales.state === LIST_STATE.none)) fail('(d)', 'remove_token cancelled the wrong sale list, or kept one that sells the token');
+    w.stats.delisted = (w.stats.delisted ?? 0) + 1;
+  },
+
   async deposit(w, vr) {
     const r = w.r;
     const amount = r.weighted([[r.big(V.X, V.X + 1_500_000_000n), 8], [r.big(V.MIN_HELLO, V.X - 1n), 1], [V.X - 1n, 1], [V.X, 1]]);
@@ -804,7 +844,7 @@ const ACTIONS = {
     const ix_ = I.recordProposal({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, kind: V.PROPOSAL_KIND.swap, sleeve: index, inputMint, outputMint, amount, minOut, approveBy });
     const mustFail = signerVariant !== 'agent' ? 'only the agent proposes' : !vr.opened ? 'not opened'
       : !v.creatorConfirmed ? 'not active' : v.lockedDown ? 'locked down' : v.exiting ? 'exiting'
-        : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
+        : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' && !vr.anyToken[index] ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
     const res = await w.step(vr, `record_proposal/${index === 0 ? 'treasury ' : ''}${side}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
     if (res.r.ok) (vr.m.approval = null), (vr.m.list = null); // a new proposal replaces any approval
   },
@@ -1230,7 +1270,7 @@ function choose(w, vr) {
   if (v.exiting) return r.weighted([['sweep', sweepable ? 6 : 0.5], ['sweepSol', 2], ['sweepStray', 2], ['sweepIn', 1], ['withdraw', 1], ['exit', 1], ['swap', 1], ['propose', 1], ['executeMove', 1], ['strayIn', 1], ['wait', 1]]);
   return r.weighted([
     ['propose', 6], ['approve', 6], ['swap', 7], ['moveFunds', vr.sl.length > 1 ? 6 : 1], ['recordSales', vr.sl.length > 1 ? 3 : 0.5], ['approveSales', v.sales.state !== LIST_STATE.none ? 6 : 0.5], ['loadSale', v.sales.state !== LIST_STATE.none ? 6 : 0.5], ['cancel', 1], ['withdraw', 3], ['wait', 3], ['sweepIn', 1], ['strayIn', 1], ['straySol', 1],
-    ['enroll', 2], ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
+    ['enroll', 2], ['delist', 1.5], ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
   ]);
 }
 
@@ -1296,7 +1336,7 @@ export const traceHash = (trace) => crypto.createHash('sha256').update(trace.joi
 export function summary(res) {
   const tags = Object.entries(res.stats.tags).sort().map(([k, t]) => `${k} ${t.ok}/${t.tries}`).join(', ');
   return `seed ${res.seed}: ${res.steps} steps in ${res.seconds.toFixed(1)} s, ${res.stats.checks} vault checks, 0 violations\n` +
-    `vaults: ${s(res.stats.vaults)}, moves carried out: ${res.stats.moves ?? 0}, listed sales loaded: ${res.stats.salesLoaded ?? 0}, sold: ${res.stats.salesDone ?? 0}\ninstructions (ok/tries): ${tags}\n` +
+    `vaults: ${s(res.stats.vaults)}, moves carried out: ${res.stats.moves ?? 0}, listed sales loaded: ${res.stats.salesLoaded ?? 0}, sold: ${res.stats.salesDone ?? 0}, tokens taken off a list: ${res.stats.delisted ?? 0}\ninstructions (ok/tries): ${tags}\n` +
     (res.missing.length ? `not both accepted and refused at least once: ${res.missing.join(', ')}` : `all ${Object.keys(TAG).length} instructions were both accepted and refused`);
 }
 

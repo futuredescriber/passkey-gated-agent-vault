@@ -74,9 +74,6 @@ const fn same_key(a: &[u8; 32], b: &[u8; 32]) -> bool {
     true
 }
 
-/// The rolling windows count spending in hourly buckets (`window.rs`).
-pub use crate::window::{BUCKETS as WINDOW_BUCKETS, BUCKET_SECS as WINDOW_BUCKET_SECS};
-
 // ---- time limits, in seconds ----
 
 /// A proposal's approve-by time is at most this far after it is recorded.

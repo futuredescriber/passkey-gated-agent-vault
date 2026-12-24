@@ -92,7 +92,7 @@ pub enum VaultError {
     RecoveryState = 42,
     /// The account to create already holds data or belongs to another program.
     AccountInUse = 43,
-    /// A sell of units the sleeve did not buy (see `position.rs`).
+    /// A sell of units the sleeve did not buy (see `core/src/position.rs`).
     NoPosition = 44,
     /// A wrapped-SOL sleeve account holds SOL its balance does not show yet:
     /// put a SyncNative instruction before `begin_swap`.
@@ -126,6 +126,9 @@ pub enum VaultError {
     /// closed to its creator, have tokens added, or have stray tokens swept.
     /// `wallet_open` sets it on every vault.
     CreatorNotConfirmed = 57,
+    /// The sleeve still holds units of this token that it bought, so it cannot
+    /// come off the list.
+    TokenHeld = 58,
 }
 
 impl From<vault_core::Error> for VaultError {
@@ -176,6 +179,7 @@ impl From<vault_core::Error> for VaultError {
             E::UserNotVerified => VaultError::UserNotVerified,
             E::ClientDataHash => VaultError::ClientDataHash,
             E::ClientDataRejected => VaultError::ClientDataRejected,
+            E::TokenHeld => VaultError::TokenHeld,
         }
     }
 }

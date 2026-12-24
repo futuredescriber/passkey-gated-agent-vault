@@ -358,6 +358,13 @@ export function tradeTerms(p, reserveMint) {
   return lines;
 }
 
+/** On the card of a buy in a sleeve that has no token list, as Solana shows it. */
+export const NO_LIST_BUY = 'This sleeve has no token list, according to the network endpoint. You never chose this token: the agent did. It may be worthless or impossible to sell.';
+
+/** Why the passkey cannot add or remove a token there. */
+export const listNeverChanges = (sleeve, strict) => (strict ? `${sleeve} has a fixed token list.`
+  : `${sleeve} has no token list, so there is nothing to change. It can trade any token that passes the program's checks. To keep a token out, refuse the requests to buy it.`);
+
 export const APPROVE_BUTTON = 'Approve with Face ID';
 
 /** The fee key, in one sentence where the owner must do something. */

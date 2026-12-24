@@ -46,7 +46,7 @@ export function fixture(s) {
     for (const [i, sleeve] of s.config.sleeves.entries()) {
       const at = AT.sleeves + i * V.SIZES.sleeve;
       put(at, V.addressBytes(sleeve.reserveMint), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
-      put(at + SLEEVE_AT.strict, V.u8(sleeve.expandable ? 2 : 1), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, i)[1]), ...sleeve.tokens.map(V.addressBytes));
+      put(at + SLEEVE_AT.strict, V.u8(sleeve.expandable ? 2 : sleeve.strict ? 1 : 0), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, i)[1]), ...sleeve.tokens.map(V.addressBytes));
     }
     put(AT.opened, V.u8(1), V.addressBytes(creator), V.u8(confirmed ? 1 : 0));
     change(d);

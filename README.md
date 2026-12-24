@@ -7,7 +7,7 @@ withdraw.
 
 **Pre-release, unaudited prototype.** Nothing is released and no pages are
 hosted. Beyond local networks and simulators, it has only been exercised in
-throwaway Solana devnet test runs (recorded in [Status](docs/STATUS.md); not a
+throwaway Solana devnet test runs (recorded in [History](docs/HISTORY.md); not a
 release). The first agent adapter, a
 [Hermes plugin](integrations/hermes/agent-vault/README.md), can propose trades
 and carry out approved ones, but it has no router of its own: the route
@@ -58,18 +58,17 @@ the tests below, which is not proof):
   rely on their RPCs.
 
 **Latest recorded test runs.** The commits and the full details are in
-[Status](docs/STATUS.md#sale-lists-vaultsale-list), and for the Lean proofs in
-the newest entries of its log; the program has not changed since.
+[Status](docs/STATUS.md#what-has-been-tested).
 
 | Layer | Passed | What it covers |
 |---|---|---|
-| Program: Rust host tests | 55 and 5 | Passkey bytes, account layout, spending windows, positions, token checks |
-| Program: LiteSVM suite and fuzzer | 240 of 240, plus 100,000 longer fuzzer steps with no violation | All 20 instructions, accepted and refused |
-| Program: local validator | 6 of 6 | Opens, trades and closes vaults on a real local node |
-| Client and kit | 34 of 34, 222 of 222 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
-| Hermes plugin | 89 Node (1 skipped), 41 Python, end to end 2 of 2 | Invitations, proposals, approval watching, execution |
-| Pages | 126 unit, 78 browser | Setup, opening and approval screens, with a virtual passkey |
-| Lean proofs | 51 and 36 certified claims | See [What is proved](#what-is-proved) |
+| Program: Rust host tests | 62 and 5 | Passkey bytes, account layout, spending windows, positions, token checks |
+| Program: LiteSVM suite and fuzzer | 244 of 244, plus 50,000 longer fuzzer steps with no violation | All 21 instructions, accepted and refused |
+| Program: local validator | 6 of 6, before token removal and sleeves without a list | Opens, trades and closes vaults on a real local node |
+| Client and kit | 34 of 34, 227 of 227 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
+| Hermes plugin | 90 Node, 41 Python; end to end 2 of 2, before token removal and sleeves without a list | Invitations, proposals, approval watching, execution |
+| Pages | 129 unit, 80 browser | Setup, opening and approval screens, with a virtual passkey |
+| Lean proofs | 55 and 37 certified claims | See [What is proved](#what-is-proved) |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
 locked authorities, second-machine rebuilds, Android, and real swap routers).
@@ -80,9 +79,9 @@ locked authorities, second-machine rebuilds, Android, and real swap routers).
 it covers, its limits and the command that checks it. Agents reviewing this
 repository should start there.
 
-Lean 4 checks 51 model claims about a hand-written model of the vault: where
+Lean 4 checks 55 model claims about a hand-written model of the vault: where
 money can go, what needs the owner's passkey, that no approval works twice, and
-what the agent key can do alone. Another 36 extracted claims are about the Rust
+what the agent key can do alone. Another 37 extracted claims are about the Rust
 rules themselves, translated with Charon and Aeneas. Most of them carry the
 model's results over to those rules.
 
@@ -113,8 +112,9 @@ This prototype is unaudited.
   meant to go, and why it works this way.
 - **[Review guide](programs/vault/REVIEW_GUIDE.md):** each promise of the
   program, where it is enforced and which tests attack it.
-- **[Status](docs/STATUS.md):** what has been tested, known limits, and what
-  is next.
+- **[Status](docs/STATUS.md):** what has been tested, what has not, known
+  limits, and what must happen first. [History](docs/HISTORY.md) has every
+  older test run.
 - **[Verifiable setup](docs/VERIFIABLE-SETUP.md):** release manifests, lookup
   tables, opening checks, reviewer demo, and roadmap.
 - **[Security](SECURITY.md):** how to report a problem and what is in scope.
@@ -140,12 +140,13 @@ This prototype is unaudited.
   (tag 23) or `agent-vault sweep-in`.
 - **A treasury that never trades:** Sleeve 0 only receives, holds, moves and
   pays out money; the program refuses any swap in it. Trading happens in up to
-  three other sleeves, each with its own token list and caps, funded by moves
+  three other sleeves, each with its own token list (or none, if the owner chose that) and caps, funded by moves
   that the passkey approves one by one ([design](docs/SLEEVES.md)).
 - **Passkey-approved trading:** An agent can propose trades in a trading
   sleeve and execute approved ones within fixed per-trade and rolling 24-hour
   caps, and cannot approve trades or withdraw. Expandable sleeves also allow
-  passkey-approved mint additions (`add_token`, tag 28).
+  passkey-approved mint additions (`add_token`, tag 28) and removals
+  (`remove_token`, tag 34).
 - **Immediate exit to source wallet:** The passkey (`exit`), the source
   wallet, or the per-vault refund key created by the kit (`close_to_source` /
   `agent-vault close`) can close the vault immediately and sweep all tokens
@@ -155,13 +156,13 @@ This prototype is unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (3,833 lines of Rust at `9394a08`: 1,663 in `src/` and 2,170 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (3,904 lines of Rust at `96896b3`: 1,664 in `src/` and 2,240 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=open`, `#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
 | `integrations/hermes` | The Hermes agent plugin (`agent-vault/`), verifier copy script, and Node/Python/local-validator tests |
 | `formal` | Machine-checked Lean 4 specification, and the [index of every claim](formal/CLAIMS.md) |
-| `formal-extracted` | The plain-data rules of all 20 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
+| `formal-extracted` | The plain-data rules of all 21 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
 | `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |
 
 The earlier receipt/helper/Fueler prototype is preserved on the

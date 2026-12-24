@@ -240,6 +240,7 @@ test('invite refuses', async (t) => {
   assert.match((await ask({ amount_sol: '0.1.5' })).error, /decimal/);
   assert.match((await ask({ amount_sol: 0.1 })).error, /decimal/);
   assert.match((await ask({ token_list: 'open' })).error, /fixed or expandable/);
+  assert.match((await ask({ token_list: 'any', starter_mints: [] })).error, /fixed or expandable/);
   assert.match((await ask({ starter_mints: [] })).error, /starting token/);
   // A release that does not match its pin: refused, and no file.
   const bad = await ask({}, { release: releaseDir(manifest, 'ab'.repeat(32)), chain: network() });
@@ -303,7 +304,7 @@ function issue(dir, { mints = [MEME], mode = 'fixed', issuedAt = NOW() - 60, exp
 
 /** The setup the phone page builds from an invitation's link: its salt, mints and mode, the release defaults, a fresh refund key. */
 function phoneSetup(id, { mints = [MEME], mode = 'fixed', ...options } = {}) {
-  const b = buildSetup({ network: NETWORK, agent: agent.address, refundKey: keyAddress(`refund ${id}`), passkeyCode: CODE, tokens: mints, expandable: mode === 'expandable', ...options });
+  const b = buildSetup({ network: NETWORK, agent: agent.address, refundKey: keyAddress(`refund ${id}`), passkeyCode: CODE, tokens: mints, expandable: mode === 'expandable', anyToken: mode === 'any', ...options });
   b.set(Buffer.from(id, 'hex'), b.length - 32);
   return readSetup({ programId: PROGRAM, bytes: b });
 }
@@ -408,6 +409,13 @@ test('find: finds its own vault, marks the invitation used and tops up the refun
   // The found settings work with the trade tools.
   const status = await call('status', { settings: found.settings, open_signature: found.openSignature }, { chain });
   assert.equal(status.result?.state, 'confirmed', status.error);
+});
+
+test('find: a vault whose owner chose no token list on the page, and says so', async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir), { mints: [], mode: 'any' });
+  const { result, error } = await find(finder([mine]), dir);
+  assert.deepEqual(result?.found.map((x) => [x.vault, x.tokenList]), [[mine.vault, 'none']], error);
 });
 
 test('find: ignores openings that name this agent but did not come from its own unused invitations', async () => {

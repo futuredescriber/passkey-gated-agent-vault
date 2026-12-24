@@ -29,9 +29,9 @@
 </section>
 
 <section id="start" hidden>
-  <p>Open this page from a link the desk sends. To create a passkey, or to check and turn on a vault, use the <a href="setup/">setup page</a>. If a link opened inside a chat app, open it in Safari or Chrome instead.</p>
+  <p>Open this page from a link your agent sends. To create a passkey, or to check and turn on a vault, use the <a href="setup/">setup page</a>. If a link opened inside a chat app, open it in Safari or Chrome instead.</p>
   <h2>Open a vault without a link</h2>
-  <p>For when no link is coming, for example to exit after the desk is gone. You may need to paste a fee key on the next screen.</p>
+  <p>For when no link is coming, for example to exit after your agent is gone. You may need to paste a fee key on the next screen.</p>
   <form id="manual">
     <label for="manual-rpc">Network endpoint (https)</label>
     <input id="manual-rpc" type="url" autocomplete="off" spellcheck="false" required>
@@ -42,9 +42,10 @@
       <option value="overview">See the vault</option>
       <option value="exit">Exit (permanent)</option>
       <option value="addtoken">Add trade token</option>
+      <option value="removetoken">Remove trade token</option>
       <option value="lockdown">Lock down (permanent)</option>
     </select>
-    <label for="manual-mint" hidden>Mint to add</label>
+    <label for="manual-mint" hidden>Token's mint address</label>
     <input id="manual-mint" hidden autocomplete="off" spellcheck="false">
     <label for="manual-sleeve" hidden>Trading sleeve</label>
     <select id="manual-sleeve" hidden><option>1</option><option>2</option><option>3</option></select>

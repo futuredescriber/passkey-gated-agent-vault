@@ -22,7 +22,7 @@ use crate::state::{Sleeve, Vault, KIND_SWAP, MAX_SALES, PROPOSAL_APPROVED, PROPO
 use crate::{Error, Key, LeU64};
 
 /// A reserve asset's mint and the hard ceiling on the buys of all sleeves
-/// with that reserve in any 24 hours (the program's `limits::RESERVES`,
+/// with that reserve in any 24 hours (the program's `limits::RESERVE_TABLE`,
 /// checked equal there).
 pub struct Ceiling {
     pub mint: Key,

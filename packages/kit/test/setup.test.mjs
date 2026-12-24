@@ -9,6 +9,7 @@ import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import * as Page from '../../../apps/approval-page/setup/setup-core.js';
 import { DEFAULTS, LIMITS, OlderSetup, SOURCE_WALLET, buildSetup, forbiddenCreators, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, WAIT } from '../src/setup.js';
+import { NO_LIST } from '../src/setup-rules.js';
 import { requireTestNetwork, DEVNET } from '../src/rpc.js';
 import { FakeRpc, SYSTEM, account, address } from './fake-rpc.mjs';
 import { CODE, KEYS, OLDER, PASSKEY, olderSetup } from './sample.mjs';
@@ -80,6 +81,7 @@ test('each rule the program enforces is checked on the exact bytes', () => {
     'equal caps': config({}, { perTradeCap: 5n, dayCap: 5n }),
     'eight tokens': config({}, { tokens: tokens.slice(0, 8) }),
     'no tokens': config({}, { tokens: [] }),
+    'no token list': config({}, { strict: false, tokens: [] }),
   };
   for (const [name, c] of Object.entries(good)) assert.doesNotThrow(() => check(bytes(c)), name);
   const bad = {
@@ -101,7 +103,8 @@ test('each rule the program enforces is checked on the exact bytes', () => {
     'a treasury with a cap': [config({ sleeves: [{ ...I.TREASURY, dayCap: 1n }] }), /never trades/],
     'a treasury with a token': [config({ sleeves: [{ ...I.TREASURY, tokens: [tokens[0]] }] }), /never trades/],
     'an expandable treasury': [config({ sleeves: [{ ...I.TREASURY, expandable: true }] }), /never trades/],
-    'not strict': [config({}, { strict: false }), /fixed or expandable/],
+    'a treasury without a list': [config({ sleeves: [{ ...I.TREASURY, strict: false }] }), /never trades/],
+    'a token named without a list': [config({}, { strict: false, tokens: [tokens[0]] }), /cannot name a token/],
     'five sleeves': [config({ sleeves: [0, 1, 2, 3, 4].map(() => I.TREASURY) }), /one to 4 sleeves/],
     'a trading sleeve on another reserve': [config({}, { reserveMint: V.SYSTEM_PROGRAM }), /wrapped SOL or USDC/],
     'SOL sleeves over the ceiling together': [config({ sleeves: [I.TREASURY, ...[0, 1].map(() => ({ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: L.MAX_DAY / 2n + 1n, strict: true, tokens: [] }))] }), /together/],
@@ -396,4 +399,23 @@ test('the treasury, then the trading sleeves: the options are the first one\'s, 
   assert.doesNotMatch(text, /NEVER TRADE/);
   assert.throws(() => buildSetup({ ...input, sleeves: ['sol', 'sol', 'sol', 'sol'] }), /at most 3 trading sleeves/);
   assert.throws(() => buildSetup({ ...input, sleeves: ['btc'] }), /must be sol or usdc/);
+});
+
+test('without a token list: only when asked for, and the summary says what is given up', () => {
+  const summary = (options) => {
+    const s = readSetup({ ...ON, bytes: buildSetup({ ...input, ...options }) });
+    return [s, describeSetup(s, { origin: 'https://x.test', pubkey: new Uint8Array(33) }).join('\n')];
+  };
+  const [open, text] = summary({ tokens: [], anyToken: true });
+  assert.deepEqual([open.config.sleeves[1].strict, open.config.sleeves[1].tokens], [false, []]);
+  assert.match(text, /It has no token list, so it can trade any token/);
+  assert.ok(text.includes(NO_LIST));
+  assert.doesNotMatch(text, /NEVER TRADE/);
+  for (const options of [{ tokens: [V.USDC_MINT] }, { tokens: [], expandable: true }]) {
+    const [s, words] = summary(options);
+    assert.equal(s.config.sleeves[1].strict, true);
+    assert.ok(!words.includes('NO TOKEN LIST'));
+  }
+  assert.throws(() => buildSetup({ ...input, tokens: [V.USDC_MINT], anyToken: true }), /cannot name a token/);
+  assert.throws(() => buildSetup({ ...input, tokens: [], anyToken: true, expandable: true }), /cannot name a token or add one/);
 });

@@ -199,3 +199,37 @@ test('associated-token-account creation (idempotent) instruction', () => {
   assert.deepEqual([...ix.data], [1]);
   assert.equal(ix.accounts[1].address, V.associatedTokenAddress(addr(2), V.USDC_MINT));
 });
+
+test('asking again about an unclear report: only an unclear one, and only a clear answer changes it', async () => {
+  const r = { signature: 'S', reported: 'no-answer', err: null, said: 'no confirmation within a minute' };
+  const answer = (st) => async (method, params) => {
+    assert.deepEqual([method, params], ['getSignatureStatuses', [['S'], { searchTransactionHistory: true }]]);
+    return { value: [st] };
+  };
+  const err = { InstructionError: [2, { Custom: 24 }] };
+  assert.equal((await N.askAgain(answer({ confirmationStatus: 'finalized', err: null }), r)).reported, 'confirmed');
+  assert.deepEqual(await N.askAgain(answer({ confirmationStatus: 'confirmed', err }), r), { ...r, reported: 'error', err, said: JSON.stringify(err) });
+  for (const st of [null, { confirmationStatus: 'processed', err: null }]) assert.equal(await N.askAgain(answer(st), r), r);
+  for (const rpc of [async () => null, async () => { throw new Error('down'); }]) assert.equal(await N.askAgain(rpc, r), r);
+  for (const reported of ['confirmed', 'error']) {
+    const clear = { ...r, reported };
+    assert.equal(await N.askAgain(() => assert.fail('asked'), clear), clear);
+  }
+});
+
+test('sending: only a named refusal is an error; a timeout, an error page or "already processed" leaves it open, and is asked about again', async () => {
+  const { secret } = nodeKey();
+  const key = await N.importFeeKey(secret);
+  const send = (error) => N.submit(async (method) => {
+    if (method === 'getLatestBlockhash') return { value: { blockhash: addr(7) } };
+    throw error;
+  }, key, []);
+  const err = { InstructionError: [1, { Custom: 24 }] };
+  assert.equal((await send(new N.RpcError('error', { data: { err } }))).reported, 'error');
+  for (const e of [new N.RpcError('timeout'), new N.RpcError('http', { code: 502 }), new N.RpcError('unreachable'), new N.RpcError('error', { data: { err: 'AlreadyProcessed' } })]) {
+    const r = await send(e);
+    assert.equal(r.reported, 'no-answer');
+    const landed = { value: [{ confirmationStatus: 'finalized', err: null }] };
+    assert.equal((await N.askAgain(async () => landed, r)).reported, 'confirmed');
+  }
+});

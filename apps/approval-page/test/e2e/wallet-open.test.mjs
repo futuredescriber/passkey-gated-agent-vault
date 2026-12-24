@@ -24,7 +24,7 @@ let passkey;
 let passkeyCode;
 
 async function waitFinalized(sig) {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 720; i++) {
     if (env.rpc('getSignatureStatuses', [[sig]]).value[0]?.confirmationStatus === 'finalized') return;
     await sleep(250);
   }
@@ -33,7 +33,7 @@ async function waitFinalized(sig) {
 
 async function fundFinalized(address, lamports) {
   await env.fund(address, lamports);
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 720; i++) {
     if (BigInt(env.rpc('getBalance', [address, { commitment: 'finalized' }]).value) >= lamports) return;
     await sleep(250);
   }
@@ -109,6 +109,20 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
   await page.click('#wo-review-btn');
   assert.match(await textOf(page, '#wo-message'), /at least/);
 
+  // Settings without a token list may come from a link: nothing is signed until the owner says so.
+  const noList = buildSetup({ network, agent: agent.address, refundKey: refundKey.address, passkeyCode, anyToken: true });
+  await page.fill('#wo-settings', ['vault-settings-v2', PROGRAM_ID, V.base64urlEncode(noList)].join('.'));
+  await page.fill('#wo-amount', '0.06');
+  await page.click('#wo-review-btn');
+  assert.equal(await waitState(page, ['review', 'ready']), 'review');
+  assert.match(await textOf(page, '#wo-values'), /NO TOKEN LIST: /);
+  assert.equal(await page.locator('#wo-sign').isDisabled(), true);
+  await page.check('#wo-no-list-box');
+  assert.equal(await page.locator('#wo-sign').isDisabled(), false);
+  await page.uncheck('#wo-no-list-box');
+  assert.equal(await page.locator('#wo-sign').isDisabled(), true);
+  await page.fill('#wo-settings', settingsCode);
+
   // Valid review + passkey signing (zero RPC requests during wallet-open!)
   const reqBefore = device.requests.length;
   await page.fill('#wo-amount', '0.06');
@@ -120,6 +134,7 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
   await page.fill('#wo-wallet', wallet.address);
   await page.click('#wo-review-btn');
   assert.equal(await waitState(page, ['review', 'ready']), 'review');
+  assert.equal(await page.locator('#wo-no-list').isVisible(), false);
   const summary = await textOf(page, '#wo-values');
   assert.ok(summary.includes(wallet.address));
   assert.ok(summary.includes(agent.address));
@@ -143,7 +158,7 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
   const { table } = await createLookupTable(opening.accounts.filter((a) => !a.signer).map((a) => a.address));
   // Wait for ALT extension slot to finalize so checkOpening (which reads finalized) sees it active
   const extendedAt = V.readU64(env.account(table).data, 12);
-  for (let i = 0; i < 120 && BigInt(env.rpc('getSlot', [{ commitment: 'finalized' }])) <= extendedAt; i++) await sleep(250);
+  for (let i = 0; i < 720 && BigInt(env.rpc('getSlot', [{ commitment: 'finalized' }])) <= extendedAt; i++) await sleep(250);
 
   const manifest = {
     programId: PROGRAM_ID,
@@ -184,7 +199,7 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
   // Close the vault with the refund key, wait for finalization, verify #do=check shows check-closed
   await fundFinalized(refundKey.address, 10_000_000n);
   await env.ok([V.instructions.closeToSource({ programId: PROGRAM_ID, authority: refundKey.address, vault: s.vault })], [refundSigner]);
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 720; i++) {
     const raw = env.rpc('getAccountInfo', [s.vault, { encoding: 'base64', commitment: 'finalized' }]).value;
     if (raw && V.decodeVault(Buffer.from(raw.data[0], 'base64')).exiting) break;
     await sleep(250);

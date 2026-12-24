@@ -11,6 +11,7 @@ import * as N from './chain.js';
 import * as T from './text.js';
 import { PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { loadRefundKey } from './refund-store.js';
+import { ownRpc, setOwnRpc } from './endpoint-store.js';
 import { $, Stop, aboutRow, el, fail, holdTopOnDetails, leaveInAppBrowser, li, loadVault, partNodes, programLine, renderFee, runAction, setState, show, showAddress, showMainnetWarning, showWhere, stop } from './ui.js';
 
 const I = V.instructions;
@@ -87,7 +88,10 @@ function termsLines(s, p, names) {
   const lines = T.tradeTerms(p, r);
   if (!lines) return lines;
   lines.splice(lines.length - 1, 0, { parts: ['Sleeve: ', ...T.sleeveParts(p.sleeve, names)] }, ...unchecked);
-  if (p.outputMint !== r) return lines;
+  if (p.outputMint !== r) {
+    if (s.v.sleeves[p.sleeve]?.strict === false) lines.splice(lines.length - 1, 0, { parts: [T.NO_LIST_BUY], warn: true });
+    return lines;
+  }
   const pct = C.minPctOfCost(p, s.v.sleeves[p.sleeve].positions.find((x) => x.mint === p.inputMint));
   if (pct !== null && pct < 50n) lines.splice(lines.length - 1, 0, { parts: [`WARNING: according to the network endpoint, these tokens cost this vault far more: the minimum is ${pct}% of their recorded purchase cost.`], warn: true });
   return lines;
@@ -175,9 +179,14 @@ const SCREENS = {
       facts: (s, d) => [...swapFacts(s, d.proposal), ...s.mintFacts, ...commonFacts(s), ...(link.name ? [[`Agent: ${link.name} (name from the link, not checked) — ${s.v.proposer}`]] : [])],
       passkeys: vaultPasskeys,
       build: (s, approval) => ({ ix: I.approve({ programId: PROGRAM_ID, vault: s.address, approval }) }),
-      landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved,
-      after: async (r, a) => `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`,
-      done: (a) => `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`,
+      // The agent may carry it out before this page reads the vault again, so look at when it was approved, not at its state.
+      landed: (a) => a.v.proposal.seq === link.seq && a.v.proposal.approvedAt > 0n,
+      after: async (r, a) => (a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved
+        ? `proposal number ${link.seq} is approved. It must be carried out within ${T.duration(a.v.executionWindow)}.`
+        : `proposal number ${link.seq} was approved, and is no longer waiting: it was carried out or cancelled since.`),
+      done: (a) => (a.v.proposal.seq === link.seq && a.v.proposal.state === V.PROPOSAL_STATE.approved
+        ? `Approved. ${link.name ?? 'Your agent'} has ${T.duration(a.v.executionWindow)} to carry it out.`
+        : 'Approved. It is no longer waiting: it was carried out or cancelled since.'),
     });
   },
 
@@ -310,7 +319,7 @@ const SCREENS = {
         refuseIfStopped(s.v, 'adding tokens');
         const sleeve = s.v.sleeves[index];
         if (!sleeve) throw new Stop(`This vault has no ${V.sleeveName(index)}.`);
-        if (!sleeve.expandable) throw new Stop(`${V.sleeveName(index)} has a fixed token list.`);
+        if (!sleeve.expandable) throw new Stop(T.listNeverChanges(V.sleeveName(index), sleeve.strict));
         if (sleeve.tokens.includes(link.mint) || sleeve.reserveMint === link.mint) throw new Stop('This token is already included.');
         if (sleeve.tokens.length >= 8) throw new Stop('All eight token slots are filled.');
         return s;
@@ -325,6 +334,36 @@ const SCREENS = {
       landed: (a) => a.v.sleeves[index].tokens.includes(link.mint),
       after: async () => 'the token is listed. Each trade still requires approval.',
       done: () => 'Token added. Each trade still needs your approval.',
+    });
+  },
+
+  async removetoken({ link, rpc, fee }) {
+    const index = link.sleeve ?? 1;
+    return runAction({ rpc, fee }, {
+      verb: 'Remove token with passkey',
+      load: async () => {
+        const s = await loadForAction(rpc, link.vault);
+        refuseIfStopped(s.v, 'removing tokens');
+        const sleeve = s.v.sleeves[index];
+        if (!sleeve) throw new Stop(`This vault has no ${V.sleeveName(index)}.`);
+        if (!sleeve.expandable) throw new Stop(T.listNeverChanges(V.sleeveName(index), sleeve.strict));
+        if (!sleeve.tokens.includes(link.mint)) throw new Stop('This token is not on the list.');
+        if (sleeve.positions.some((x) => x.mint === link.mint)) throw new Stop(`${V.sleeveName(index)} still holds some of this token. Sell it first.`);
+        const until = C.approvedTradeUntil(s.v, index, link.mint, s.now);
+        if (until !== null) throw new Stop(`A trade in this token that you approved can still be carried out until ${T.utcTime(until, s.now)}. Remove the token after that.`);
+        return s;
+      },
+      payload: () => V.payloads.removeToken({ mint: link.mint, sleeve: index }),
+      describe: (s, payload) => C.describeRemoveToken(payload),
+      terms: () => [{ parts: ['Token: ', ...symbolParts(link.mint), ` ${link.mint}`] },
+        ...(link.names ? [{ parts: ['Sleeve: ', ...T.sleeveParts(index, link.names)] }, { parts: [T.NAMES_NOT_CHECKED] }] : [])],
+      signed: (s) => signedFacts(s),
+      facts: commonFacts,
+      passkeys: vaultPasskeys,
+      build: (s, approval) => ({ ix: I.removeToken({ programId: PROGRAM_ID, vault: s.address, mint: link.mint, sleeve: index, approval }) }),
+      landed: (a) => !a.v.sleeves[index].tokens.includes(link.mint),
+      after: async () => 'the token is off the list. No trade in it can be proposed there.',
+      done: () => `Token ${T.shortAddress(link.mint)} removed. It can no longer be traded in ${V.sleeveName(index)}.`,
     });
   },
 
@@ -382,7 +421,7 @@ const SCREENS = {
             li(['Caps: ', ...reserveAmt(sl.perTradeCap, r), ' per trade, ', ...reserveAmt(sl.dayCap, r), ' of buys per 24 hours']),
             li(['Bought in the last 24 hours: ', ...reserveAmt(used, r), ' of ', ...reserveAmt(sl.dayCap, r), ' (', ...reserveAmt(left, r), ' left)'], { 'data-k': 'window' }),
             li(['Sold in the last 24 hours, counted at purchase cost: ', ...reserveAmt(C.windowUsed(sl.sellWindow, now), r), ' of ', ...reserveAmt(V.sellCap(sl), r)], { 'data-k': 'sell-window' }),
-            li([`Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used`]),
+            li([sl.strict ? `Token list: ${sl.expandable ? 'expandable by passkey' : 'fixed'}, ${sl.tokens.length} of 8 slots used` : 'Token list: none, and none can be added']),
             li([sl.strict ? `Trades only listed tokens: ${sl.tokens.join(', ') || 'none yet'}` : "Trades any token that passes the program's checks"]),
             ...sl.positions.map((ps) => li(['Bought and still held: ', ...amountOf(ps.held, decimals[ps.mint] ?? 0, ps.mint), ` (${ps.mint}), which cost `, ...reserveAmt(ps.cost, r)], { 'data-k': 'position' })),
           ]),
@@ -485,53 +524,35 @@ function storedRefundKey(vault) {
 
 // ---------------------------------------------------------------- start
 
+/** The actions on a sleeve's token list: their links name a mint and a sleeve. */
+const LISTING = ['addtoken', 'removetoken'];
+
 function showStart() {
   show('start');
   // A release that pins its endpoint fills it in; what the owner types here is the owner's choice.
   if (PAGE_RPC) {
     $('manual-rpc').required = false;
-    $('manual-rpc').value = ownRpc() ?? PAGE_RPC;
+    $('manual-rpc').value = ownRpc(pageStorage) ?? PAGE_RPC;
   }
   $('manual-do').addEventListener('change', () => {
-    const adding = $('manual-do').value === 'addtoken';
-    $('manual-mint').hidden = !adding;
-    $('manual-mint').required = adding;
-    for (const id of ['manual-mint', 'manual-sleeve']) document.querySelector(`label[for="${id}"]`).hidden = !adding;
-    $('manual-sleeve').hidden = !adding;
+    const listing = LISTING.includes($('manual-do').value);
+    $('manual-mint').hidden = !listing;
+    $('manual-mint').required = listing;
+    for (const id of ['manual-mint', 'manual-sleeve']) document.querySelector(`label[for="${id}"]`).hidden = !listing;
+    $('manual-sleeve').hidden = !listing;
   });
   $('manual').addEventListener('submit', (e) => {
     e.preventDefault();
     const typed = $('manual-rpc').value.trim();
-    if (PAGE_RPC) setOwnRpc(typed && typed !== PAGE_RPC ? typed : null);
-    location.hash = new URLSearchParams({ do: $('manual-do').value, ...($('manual-do').value === 'addtoken' && { mint: $('manual-mint').value.trim(), sleeve: $('manual-sleeve').value }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
+    if (PAGE_RPC) setOwnRpc(pageStorage, typed && typed !== PAGE_RPC ? typed : null);
+    location.hash = new URLSearchParams({ do: $('manual-do').value, ...(LISTING.includes($('manual-do').value) && { mint: $('manual-mint').value.trim(), sleeve: $('manual-sleeve').value }), ...(!PAGE_RPC && { rpc: typed }), vault: $('manual-vault').value.trim() }).toString();
   });
   setState('ready');
 }
 
 // ---------------------------------------------------------------- the network endpoint
 
-/**
- * An endpoint the owner chose on this page in place of the release's
- * (`PAGE_RPC`), kept at this page address. Only the owner sets it (under
- * Details, or on the start screen); nothing in a link can.
- */
-const OWN_RPC = 'agent-vault:rpc';
-function ownRpc() {
-  try {
-    const url = localStorage.getItem(OWN_RPC);
-    return url === null ? null : T.checkRpc(url);
-  } catch {
-    return null;
-  }
-}
-function setOwnRpc(url) {
-  try {
-    if (url) localStorage.setItem(OWN_RPC, url);
-    else localStorage.removeItem(OWN_RPC);
-  } catch {
-    // Storage refused: the release's endpoint stays in use.
-  }
-}
+const pageStorage = () => localStorage;
 
 /** The endpoint in use and a box to replace it, for Details. */
 function endpointBox(url, from) {
@@ -548,7 +569,7 @@ function endpointBox(url, from) {
       return;
     }
     if (PAGE_RPC) {
-      setOwnRpc(typed === PAGE_RPC ? null : typed);
+      setOwnRpc(pageStorage, typed === PAGE_RPC ? null : typed);
       return location.reload();
     }
     const params = new URLSearchParams(location.hash.slice(1));
@@ -564,7 +585,7 @@ function endpointBox(url, from) {
   if (from === 'own') {
     const back = el('button', { id: 'rpc-release', type: 'button' }, "Use this page's own endpoint");
     back.addEventListener('click', () => {
-      setOwnRpc(null);
+      setOwnRpc(pageStorage, null);
       location.reload();
     });
     parts.push(back);
@@ -608,7 +629,7 @@ async function main() {
   if (link.action === 'start') return showStart();
   // The endpoint this release pins for its network, unless the owner chose another on this page;
   // the link's only when the release pins none.
-  const own = PAGE_RPC ? ownRpc() : null;
+  const own = PAGE_RPC ? ownRpc(pageStorage) : null;
   const url = own ?? PAGE_RPC ?? link.rpc;
   const box = endpointBox(url, own ? 'own' : PAGE_RPC ? 'page' : 'link');
   if (!url) {

@@ -33,7 +33,7 @@ open vault_core
 namespace Proofs
 namespace Blueprint
 
-/-- Fixes the exact proposition types of the 36 end-to-end extracted claims. -/
+/-- Fixes the exact proposition types of the 37 end-to-end extracted claims. -/
 structure Claims : Prop where
   -- Whole-run simulation and safety
 
@@ -202,7 +202,8 @@ structure Claims : Prop where
                 z.tokens m acct = s.tokens m acct - w.amount) ∨
               (∃ p, e = .executeMove p ∧ p.isMove = true ∧ p.input = m ∧
                 Vault.holding env.deployment p.sleeve m = acct ∧ p.sleeve < v.sleeve_count.val ∧
-                p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                p.toSleeve < v.sleeve_count.val ∧ p.sleeve ≠ p.toSleeve ∧
+                Vault.ApprovedBy env s.cfg p hist ∧
                 z.tokens m acct = s.tokens m acct - p.amount) ∨
               (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
                 Vault.beneficiaries env.deployment e ≠ [] ∧
@@ -224,9 +225,10 @@ structure Claims : Prop where
                   payee.owner = addr v.creator_wallet ∧
                   z.tokens m treasury = s.tokens m treasury - w.amount) ∨
                 (∃ p, e = .executeMove p ∧ p.sleeve = 0 ∧ p.input = m ∧
-                  p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
+                  p.toSleeve ≠ 0 ∧ p.toSleeve < v.sleeve_count.val ∧ Vault.ApprovedBy env s.cfg p hist ∧
                   z.tokens m treasury = s.tokens m treasury - p.amount) ∨
                 (((∃ w, e = .sweep w) ∨ ∃ kind w, e = .stray kind w) ∧
+                  Vault.beneficiaries env.deployment e ≠ [] ∧
                   ∀ b ∈ Vault.beneficiaries env.deployment e, b = addr v.creator_wallet)
 
   -- Sale lists: up to eight sales on one passkey approval
@@ -275,6 +277,21 @@ structure Claims : Prop where
               (Vault.Trades e → v.locked_down = 0#u8 ∧ v.exiting ≠ 1#u8) ∧
               (Vault.after env.deployment now s e).cfg = s.cfg ∧
               addr v'.creator_wallet = addr v.creator_wallet
+
+  program_removal_holds_none :
+    ∀ {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address} {VS : Bytes32 → Prop}
+      {W W1 : Bal} {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State}
+      {now : Int} {i : Nat} {m : Spec.Address} {t : Vault.Ticket},
+      Keys addr env.deployment →
+        ProgramTrace env C addr VS hist v s W →
+          ProgramStep env C addr VS now v s (.unlist i m t) v' W W1 →
+            ∃ (sleeve : U8) (mint : Bytes32), i = sleeve.val ∧ m = addr mint ∧
+              i < v.sleeve_count.val ∧ (sleeveAt v i).strict = 2#u8 ∧ mint ∈ listedOf v i ∧
+              HoldsNone (sleeveAt v i) mint ∧ ¬ ApprovedToTrade v now sleeve mint ∧
+              listedOf v' i = (listedOf v i).filter (· ≠ mint) ∧
+              (v'.proposal.state = 0#u8 ∨ ¬ ProposalTrades v'.proposal sleeve mint) ∧
+              (v'.sales.status = 0#u8 ∨ ¬ SalesTrade v'.sales sleeve mint) ∧
+              ∀ j, j < 4 → j ≠ i → sleeveAt v' j = sleeveAt v j
 
   -- Real-balance ledger theorems, opening allocations, and CPI spec satisfiability
 
@@ -334,6 +351,7 @@ structure Claims : Prop where
       Keys addr env.deployment →
         ProgramTrace env C addr VS hist v s W →
           Vault.Event.walletOpen o t ∈ hist →
+            o.vaultRentCharge = env.deployment.vaultRent - ((Vault.initial env).lamports env.deployment.vault).toNat ∧
             o.ataRentCharge ≤ env.deployment.ataRent - ((Vault.initial env).lamports env.deployment.wrapped).toNat ∧
             o.signer ∉ [0, env.deployment.intake, env.deployment.vault, env.deployment.sleeve,
               o.cfg.recovery, o.cfg.agent] ∧
@@ -449,6 +467,7 @@ theorem certified : Claims where
   program_loaded_sale_authorized := @Proofs.program_loaded_sale_authorized
   program_sales_loaded_once := @Proofs.program_sales_loaded_once
   program_lock_and_exit_final := @Proofs.program_lock_and_exit_final
+  program_removal_holds_none := @Proofs.program_removal_holds_none
   program_step_balances := @Proofs.program_step_balances
   program_lamports_conserved := @Proofs.program_lamports_conserved
   program_wrap_scope := @Proofs.program_wrap_scope

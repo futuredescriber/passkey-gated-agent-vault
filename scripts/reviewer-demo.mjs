@@ -67,7 +67,7 @@ const COLD = {
   rebuild: 'image 1.27 GB compressed download (registry manifest of the pinned digest), 5.0 GB on disk; pull time not measured; plus solana-verify 0.6.1 built from source with cargo: 427 crates, 44 MB download, 5.3 min (empty Cargo home, Rust 1.100.1 already installed), measured 2026-12-07 at bf29c20',
   kitDeps: 'about 1 MB download (@noble/curves and @noble/hashes, 2.4 MB installed): npm ci in packages/kit',
   icLocal: 'PocketIC 16.1.0 server: 52 MB download (x86_64 macOS; 50-53 MB on other platforms), asset canister Wasm 0.48 MB, both checked against canister/asset-canister.json',
-  extracted: 'about 1.1 GB download and 11.5 minutes (image build 651 s, check 39 s), 8.07 GB image: carried over from docs/STATUS.md, measured at f68e4ad; the Dockerfile has changed since',
+  extracted: 'about 1.1 GB download and 11.5 minutes (image build 651 s, check 39 s), 8.07 GB image: carried over from docs/HISTORY.md, measured at f68e4ad; the Dockerfile has changed since',
 };
 
 const PATH_EXTRA = [path.join(os.homedir(), '.elan/bin'), path.join(os.homedir(), '.cargo/bin')];

@@ -4,7 +4,8 @@
 //! remove, as finish_swap does), withdraw (remove), sweep (remove of the
 //! whole balance), deposit (balance only), cap change.
 use super::rng::Rng;
-use crate::position::*;
+use vault_core::position::*;
+use vault_core::Error;
 use crate::state::*;
 use crate::window::Window;
 
@@ -40,24 +41,24 @@ fn position_invariants() {
                 0 | 1 => { // buy: units actually delivered, cost <= cap
                     let units = amt(&mut r).max(1); let cost = amt(&mut r).min(s.per_trade_cap.get());
                     if bal[k] + units as u128 > u64::MAX as u128 { continue; }
-                    let saved = s; if record_buy(&mut s, &m, units, cost).is_ok() { bal[k] += units as u128; } else { s = saved; }
+                    let saved = s; if record_buy(&mut s.positions, &m, units, cost).is_ok() { bal[k] += units as u128; } else { s = saved; }
                 }
                 2 | 3 => { // sell of `units`
                     let units = if r.below(2) == 0 { amt(&mut r) } else { h0.max(1) };
                     if (units as u128) > bal[k] { continue; } // the transfer would fail
-                    if let Ok(cost) = check_sell(&s, &m, units) {
+                    if let Ok(cost) = check_sell(&s.positions, s.per_trade_cap.get(), &m, units) {
                         sells += 1;
                         assert!(cost <= s.per_trade_cap.get());
                         // exact proportional cost of the units sold never exceeds the cap
                         assert!((c0 as u128) * (units as u128) <= (cost as u128) * (h0 as u128));
                         if units == h0 { big_sells += 1; }
-                        remove(&mut s, &m, units).expect("remove never fails");
+                        remove(&mut s.positions, &m, units).expect("remove never fails");
                         bal[k] -= units as u128;
                     }
                 }
                 4 | 6 => { // withdraw of any amount up to balance
                     let units = (amt(&mut r) as u128).min(bal[k]) as u64;
-                    remove(&mut s, &m, units).expect("remove never fails");
+                    remove(&mut s.positions, &m, units).expect("remove never fails");
                     bal[k] -= units as u128;
                 }
                 5 => { // unsolicited deposit (no position)
@@ -66,7 +67,7 @@ fn position_invariants() {
                 }
                 _ => { // exit sweep of the whole account
                     let units = bal[k] as u64;
-                    remove(&mut s, &m, units).expect("remove never fails");
+                    remove(&mut s.positions, &m, units).expect("remove never fails");
                     bal[k] = 0;
                 }
             }
@@ -80,7 +81,7 @@ fn position_invariants() {
             // and never leaves more cost than before
             if h1 < h0 { assert!(c1 <= c0); }
             // a held position can always be disposed of by a non-sell path
-            if h1 > 0 { let mut t = s; remove(&mut t, &m, h1).unwrap(); assert_eq!(pos(&t, &m), (0, 0)); }
+            if h1 > 0 { let mut t = s; remove(&mut t.positions, &m, h1).unwrap(); assert_eq!(pos(&t, &m), (0, 0)); }
         }
     }
     println!("ops {ops_total}, sells {sells}, whole-position sells {big_sells}");
@@ -93,15 +94,15 @@ fn position_invariants() {
 fn rounding_drift() {
     let mut s = sleeve(50_000_000);
     let m = [9u8; 32];
-    record_buy(&mut s, &m, 3_000_000, 50_000_000).unwrap();
+    record_buy(&mut s.positions, &m, 3_000_000, 50_000_000).unwrap();
     let mut retired_exact_num: u128 = 0; // sum of exact proportional cost, scaled
     for _ in 0..100_000 {
         let (h, c) = pos(&s, &m);
         let units = 1;
-        let cost = check_sell(&s, &m, units).unwrap();
+        let cost = check_sell(&s.positions, s.per_trade_cap.get(), &m, units).unwrap();
         assert!(cost as u128 * h as u128 >= c as u128 * units as u128);
         retired_exact_num += 1;
-        remove(&mut s, &m, units).unwrap();
+        remove(&mut s.positions, &m, units).unwrap();
     }
     let (h, c) = pos(&s, &m);
     println!("after 100k 1-unit sells: held {h}, cost {c} (proportional would be {})", 50_000_000u128 * h as u128 / 3_000_000);
@@ -119,16 +120,16 @@ fn a_ninth_position_is_refused() {
     let mints: Vec<[u8; 32]> = (0..crate::limits::MAX_POSITIONS_PER_SLEEVE as u8).map(|i| [10 + i; 32]).collect();
     assert_eq!(mints.len(), 8);
     for (i, m) in mints.iter().enumerate() {
-        assert!(has_room(&s, m));
-        record_buy(&mut s, m, 100 + i as u64, 1_000 + i as u64).unwrap();
+        assert!(has_room(&s.positions, m));
+        record_buy(&mut s.positions, m, 100 + i as u64, 1_000 + i as u64).unwrap();
     }
     let ninth = [99u8; 32];
-    assert!(!has_room(&s, &ninth), "no free slot for a ninth mint");
+    assert!(!has_room(&s.positions, &ninth), "no free slot for a ninth mint");
     for m in &mints {
-        assert!(has_room(&s, m), "a held mint can still be added to");
+        assert!(has_room(&s.positions, m), "a held mint can still be added to");
     }
     let before = s;
-    assert!(matches!(record_buy(&mut s, &ninth, 1, 1), Err(crate::error::VaultError::ListFull)));
+    assert!(matches!(record_buy(&mut s.positions, &ninth, 1, 1), Err(Error::ListFull)));
     for (i, m) in mints.iter().enumerate() {
         assert_eq!(pos(&s, m), (100 + i as u64, 1_000 + i as u64), "position {i} unchanged");
         assert_eq!(s.positions[i].mint, before.positions[i].mint);

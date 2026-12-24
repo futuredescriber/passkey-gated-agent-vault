@@ -33,7 +33,7 @@ pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 pub const MAX_POSITIONS_PER_SLEEVE: usize = MAX_POSITIONS;
 /// Longest page address (WebAuthn origin) a passkey can be enrolled for.
 pub const MAX_ORIGIN_LEN: usize = 96;
-/// Reserve assets (the program's `limits::RESERVES`), each with a rolling
+/// Reserve assets (the program's `limits::RESERVE_TABLE`), each with a rolling
 /// window across all sleeves.
 pub const RESERVE_COUNT: usize = 2;
 
@@ -55,7 +55,7 @@ pub struct Passkey {
     /// The page's origin, exactly as the browser reports it, padded with zeros.
     pub origin: [u8; MAX_ORIGIN_LEN],
     /// 1 once this passkey has produced a valid signature for this vault.
-    /// Only proven passkeys count toward `config::check_way_out`.
+    /// Only proven passkeys count toward `opening::check_way_out`.
     pub proven: u8,
     /// 0: the only passkey is the starting one. (It ordered passkeys enrolled
     /// by a settings change against recovery exits, both removed.)
@@ -100,8 +100,8 @@ pub struct Sleeve {
     pub window: Window,
     /// Sells of the last 25 hours, by hour (purchase cost of the units sold).
     pub sell_window: Window,
-    /// 1: trades only `tokens`. 0: trades any token that passes the token checks.
-    /// Opening accepts 1 (fixed) or 2 (passkey-expandable). Both enforce membership.
+    /// 1 (fixed) and 2 (the passkey may add and remove tokens): trades only `tokens`.
+    /// 0: no list, trades any token that passes the token checks.
     pub strict: u8,
     pub token_count: u8,
     /// Bump of the sleeve's program address.
@@ -319,7 +319,7 @@ pub struct Vault {
     pub proposal: Proposal,
     pub swap: SwapState,
     /// Buys across all sleeves, per reserve asset (index into
-    /// `limits::RESERVES`): the reserve's hard ceiling holds over any 24
+    /// `limits::RESERVE_TABLE`): the reserve's hard ceiling holds over any 24
     /// hours whatever the sleeves' caps were at the time.
     pub reserve_windows: [Window; RESERVE_COUNT],
     /// 1: `wallet_open` made this vault (the only way to make one). Its

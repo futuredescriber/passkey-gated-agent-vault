@@ -129,7 +129,7 @@ test('wallet-open prepares kind-14 challenge, rejects invalid inputs and v1 code
   assert.match(summary, new RegExp(KEYS.owner));
   assert.match(summary, new RegExp(KEYS.agent));
   assert.match(summary, new RegExp(KEYS.refundKey));
-  assert.match(summary, /can grow to eight, each added by your passkey/);
+  assert.match(summary, /holds up to eight, and only your passkey adds or removes one/);
   assert.match(summary, new RegExp(token));
   assert.match(summary, /Funding amount \(your wallet signs this, not the passkey\): /);
 
@@ -239,6 +239,9 @@ test('parseOpenLink refuses a bad salt, a small amount, too many or repeated min
   refuse({ mints: `${MINTS[0]},${V.WSOL_MINT}` }, /SOL/);
   refuse({ mints: `${MINTS[0]},nope` }, /mint/);
   refuse({ mode: 'open' }, /mode/);
+  refuse({ mode: 'any' }, /mode/);
+  refuse({ mode: 'any', mints: '' }, /mode/);
+  refuse({ noList: '1' }, /does not use/);
   refuse({ agent: 'nope' }, /agent/);
   for (const k of ['agent', 'salt', 'amount', 'mints', 'mode']) {
     const p = goodLink();
@@ -283,6 +286,19 @@ test('buildOpenSetup: the link\'s salt, agent, mints and mode, the refund addres
   assert.throws(() => S.buildOpenSetup({ link, passkey: PASSKEY, refundAddress: KEYS.agent, network }), /different/);
 });
 
+test('the owner\'s choice of no token list: the same bytes as the kit, without the link\'s tokens, and the summary says what is given up', () => {
+  const link = S.parseOpenLink(goodLink(), { programId: PROGRAM });
+  const network = address('a local network');
+  const bytes = S.buildOpenSetup({ link, noList: true, passkey: PASSKEY, refundAddress: KEYS.refundKey, network });
+  const kit = buildSetup({ network, agent: KEYS.agent, refundKey: KEYS.refundKey, passkeyCode: passkeyCode(PASSKEY), tokens: [], anyToken: true });
+  assert.deepEqual(bytes, V.concat(kit.subarray(0, -32), SALT));
+  const s = readPageSetup({ programId: PROGRAM, bytes });
+  assert.equal(s.config.sleeves[1].strict, false);
+  const summary = S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).join('\n');
+  assert.match(summary, /It has no token list, so it can trade any token/);
+  assert.match(summary, /NO TOKEN LIST: .*made to be worthless.*can never be changed/);
+});
+
 test('the open link may name trading sleeves: the same bytes as the kit, each named in the summary; anything else refuses the link', () => {
   const link = S.parseOpenLink(goodLink({ mode: 'expandable', sleeves: 'sol,sol,usdc' }), { programId: PROGRAM });
   assert.deepEqual(link.sleeves, ['sol', 'sol', 'usdc']);
@@ -294,7 +310,7 @@ test('the open link may name trading sleeves: the same bytes as the kit, each na
   assert.deepEqual(s.config.sleeves.map((x) => x.reserveMint), [V.WSOL_MINT, V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT]);
   const summary = S.walletOpenSummary({ setup: s, wallet: 'w', amount: 1n, now: 0 }).join('\n');
   assert.match(summary, /^Treasury: .*It never trades\.$/m);
-  assert.match(summary, /Sleeve 1: trades against SOL, at most 0\.01 SOL a trade and 0\.05 SOL in 24 hours\. Its token list can grow to eight, each added by your passkey\. Tokens now: /);
+  assert.match(summary, /Sleeve 1: trades against SOL, at most 0\.01 SOL a trade and 0\.05 SOL in 24 hours\. Its token list holds up to eight, and only your passkey adds or removes one\. Tokens now: /);
   assert.match(summary, /Sleeve 2: .*No tokens yet\./);
   assert.match(summary, /Sleeve 3: trades against USDC, at most 5\.00 USDC a trade and 25\.00 USDC in 24 hours/);
   assert.match(summary, /only when your passkey approves each move/);

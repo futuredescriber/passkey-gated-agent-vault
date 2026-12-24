@@ -31,7 +31,7 @@ export const networkLabel = (genesisHash) => addressBytes(genesisHash);
  * same configuration and action counter. Deploying the program under a
  * different id on each network removes that, and this table pins which
  * network each id belongs to (program id -> genesis hash, base58). The page
- * and the desk both use it; a challenge is built only for a program id in it
+ * and the kit both use it; a challenge is built only for a program id in it
  * and only when the endpoint's genesis hash is the pinned one.
  *
  * PLACEHOLDERS: no deployment exists yet. Replace each entry with the real

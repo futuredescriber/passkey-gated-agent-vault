@@ -190,7 +190,6 @@ pub fn transfer_sol(from: &AccountView, to: &AccountView, lamports: u64, signers
 /// account, with `payer` paying what its rent still needs. SOL already at
 /// the address does not block it. An account that already exists is left as
 /// it is, so the caller must check it (`token::read_sleeve_account`).
-/// `signers` is empty when `payer` signed the transaction itself.
 pub fn create_wsol_account(
     payer: &AccountView,
     wsol_account: &AccountView,
@@ -198,7 +197,6 @@ pub fn create_wsol_account(
     wsol_mint: &AccountView,
     system_program: &AccountView,
     token_program: &AccountView,
-    signers: &[Signer],
 ) -> ProgramResult {
     let (system, token) = (Address::new_from_array(SYSTEM_PROGRAM), Address::new_from_array(TOKEN_PROGRAM));
     let accounts = [
@@ -213,17 +211,15 @@ pub fn create_wsol_account(
     invoke_signed(
         &ix,
         &[payer, wsol_account, sleeve, wsol_mint, system_program, token_program],
-        signers,
+        &[],
     )
 }
 
 /// Creates the vault account at its derived address, owned by this program.
 /// Works even if someone sent lamports to the address beforehand (which
 /// would make `CreateAccount` fail): then it tops up, allocates and assigns.
-/// `payer_seeds` is empty when the payer signed the transaction itself.
 pub fn create_vault_account(
     payer: &AccountView,
-    payer_seeds: &[Seed],
     vault: &AccountView,
     program_id: &Address,
     space: usize,
@@ -231,10 +227,7 @@ pub fn create_vault_account(
     vault_seeds: &[Seed],
 ) -> ProgramResult {
     let system = Address::new_from_array(SYSTEM_PROGRAM);
-    // A payer that signed the transaction is left out, not added with no seeds.
-    let all = [Signer::from(vault_seeds), Signer::from(payer_seeds)];
-    let signers = &all[..if payer_seeds.is_empty() { 1 } else { 2 }];
-    let (vault_signer, payer_signer) = signers.split_at(1);
+    let vault_signer = &[Signer::from(vault_seeds)];
     let existing = vault.lamports();
     if existing == 0 {
         let mut data = [0u8; 52];
@@ -244,10 +237,10 @@ pub fn create_vault_account(
         data[20..52].copy_from_slice(program_id.as_ref());
         let accounts = [InstructionAccount::writable_signer(payer.address()), InstructionAccount::writable_signer(vault.address())];
         let ix = InstructionView { program_id: &system, data: &data, accounts: &accounts };
-        return invoke_signed(&ix, &[payer, vault], signers);
+        return invoke_signed(&ix, &[payer, vault], vault_signer);
     }
     if existing < rent_lamports {
-        transfer_sol(payer, vault, rent_lamports - existing, payer_signer)?;
+        transfer_sol(payer, vault, rent_lamports - existing, &[])?;
     }
     let mut data = [0u8; 12];
     data[0] = 8; // Allocate
