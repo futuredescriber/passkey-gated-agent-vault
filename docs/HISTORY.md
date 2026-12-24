@@ -25,7 +25,7 @@ What they found, now fixed:
   zero. `close`, `recover` and `sweep-stray` then stopped before sending anything, the
   setup page's check and the plugin refused the vault too, and the agent key alone could cause it.
   An exit with the passkey on the approval page does not use that check. The
-  check now leaves the list's bytes out; tests cover the bytes, a close, and the built program.
+  check now leaves the list's bytes out; tests cover the bytes, all three commands, and the built program.
 - **Pages.** A withdrawal or an approval that had landed could be shown as "Not done"
   when the agent was quick or a second read was late. The page now asks for the
   transaction's own status, and says when it cannot tell. On the setup page, a link could
@@ -51,11 +51,11 @@ sale to SOL can bring in a little less than its minimum ([Status](STATUS.md#know
 | Rust host tests | `cargo test --workspace` in `programs/vault` | 62 and 5 passed |
 | Built program (LiteSVM) | `node --test --test-concurrency=1` in `programs/vault/test`, in two halves | 244/244; `vault.so` 110,616 bytes |
 | Fuzzer | `fuzz.mjs`, seeds 41 and 42, 25,000 steps each | 0 violations; 33 tokens taken off a list; all 21 instructions both accepted and refused |
-| Client, kit, page | `npm test` in each | 34/34, 228/228, 132/132 (the page at `3e710e9`) |
+| Client, kit, page | `npm test` in each | 34/34, 230/230 (at `034dcfd`), 132/132 (at `3e710e9`) |
 | Hermes plugin | Node and Python tests | 90 and 41 passed |
 | Browser suite | `test/e2e/run.sh` in `apps/approval-page` | At `3e710e9`, 80 of 81 on a busy machine: one test that waits for a transaction to expire ran out of time. Its file then passed alone (17/17). Two earlier full runs also ended at 80 of 81, each for a fault in a test, now corrected |
 | Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 55 claims, on the three standard axioms |
-| Extracted rules | `extract.sh --check`, `lake build`, `AxiomsCheck.lean` on a Mac, then `scripts/check-extracted.sh` in its container | Generated files match; 37 claims, 993 theorems, on the same axioms |
+| Extracted rules | `extract.sh --check`, `lake build`, `AxiomsCheck.lean` on a Mac, then `scripts/check-extracted.sh` in its container, run by the reviewer demo below | Generated files match; 37 claims, 993 theorems, on the same axioms |
 | Local validator | `npm run test:validator` in `programs/vault/test` | 6/6 |
 | Kit and plugin, end to end | `test/e2e/run.sh` in each, on Agave 4.5.0-alpha.4 | 2/2 each |
 | Reviewer demo | `node scripts/reviewer-demo.mjs --record-build --ic-local` | 7 passed, 0 failed, 7 not checked; the new build is recorded |
