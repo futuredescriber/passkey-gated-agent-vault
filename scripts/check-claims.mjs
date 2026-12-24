@@ -57,7 +57,7 @@ for (const [doc, base] of [['formal/CLAIMS.md', 'programs/vault'], ['formal/READ
   for (const [ref] of read(doc).matchAll(/`[\w./-]+\.(?:rs|lean):\d+[^`]*`/g)) problems.push(`${doc}: ${ref} is a line number, which goes stale; use file::name`);
 }
 
-// Counts. docs/STATUS.md is a log of past results, so its numbers stay as they were.
+// Counts. docs/HISTORY.md is a log of past results, so its numbers stay as they were.
 const count = (file, pattern, expected) => {
   const found = [...read(file).matchAll(pattern)].map((m) => Number(m[1]));
   if (!found.length) problems.push(`${file}: no count matching ${pattern}`);
@@ -69,6 +69,8 @@ for (const [, m, e] of read('README.md').matchAll(/\b(\d+) and (\d+) certified c
   if (Number(m) !== model.length || Number(e) !== extracted.length) problems.push(`README.md: says ${m} and ${e} certified claims, the certificates have ${model.length} and ${extracted.length}`);
 }
 count('formal-extracted/README.md', /\*\*(\d+)\*\* end-to-end extracted claims/g, extracted.length);
+count('docs/STATUS.md', /\b(\d+) claims about a hand-written model\b/g, model.length);
+count('docs/STATUS.md', /\b(\d+) about the Rust rules\b/g, extracted.length);
 count('formal/README.md', /\*\*(\d+) public theorems\*\*/g, model.length);
 count('formal-extracted/README.md', /\((\d+) certified claims\)/g, extracted.length);
 

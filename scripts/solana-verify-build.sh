@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-# Pinned tool and image. Change all three together, and say why in docs/STATUS.md.
+# Pinned tool and image. Change all three together, and say why in docs/HISTORY.md.
 SOLANA_VERIFY_VERSION="0.6.1"
 # solana-verify 0.6.1 maps Solana/Agave 4.3.0 to this digest (cargo-build-sbf
 # 4.3.0, platform-tools v1.57). It is the newest image the tool knows.

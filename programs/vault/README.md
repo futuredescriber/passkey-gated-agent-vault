@@ -29,12 +29,12 @@ removed; their tags and message kinds are listed in `src/lib.rs` and
 
 Pre-release. Not audited. Beyond local networks and simulators, it has only
 been exercised in throwaway Solana devnet test runs (recorded in
-[STATUS.md](../../docs/STATUS.md); not a release). Read
+[HISTORY.md](../../docs/HISTORY.md); not a release). Read
 [REVIEW_GUIDE.md](REVIEW_GUIDE.md) for what it promises and how to attack it.
 
 ## Layout
 
-- `src/` the program (Pinocchio, 1,663 non-blank/non-comment lines of Rust at
+- `src/` the program (Pinocchio, 1,686 non-blank/non-comment lines of Rust at
   `9394a08`, no other runtime dependencies than its address and SHA-256 crates
   and `core/`). `lib.rs` dispatches 21 instructions; `src/ix/` holds one file
   per group of instructions; `state.rs` loads the only account type (its layout
@@ -51,8 +51,8 @@ been exercised in throwaway Solana devnet test runs (recorded in
   and mints, and the byte checks of every passkey approval in
   `webauthn.rs` and the signed message's header in `message.rs`), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
-  (`../../formal-extracted/`). 2,170 non-blank/non-comment lines without its
-  tests at `9394a08` (3,833 total with `src/`, counted as in
+  (`../../formal-extracted/`). 2,240 non-blank/non-comment lines without its
+  tests at `c2c07bd` (3,926 total with `src/`, counted as in
   [STATUS](../../docs/STATUS.md#what-is-built)). The program calls
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn

@@ -2,7 +2,7 @@
 
 This is a pre-release, unaudited prototype. Nothing is released and no pages
 are hosted. Beyond local networks and simulators, it has only been exercised in
-throwaway Solana devnet test runs (recorded in [docs/STATUS.md](docs/STATUS.md);
+throwaway Solana devnet test runs (recorded in [docs/HISTORY.md](docs/HISTORY.md);
 not a release). **Do not use it with real money**, and do not build a deployment
 that holds real money from it.
 

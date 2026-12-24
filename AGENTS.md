@@ -10,7 +10,7 @@ vault" is a working name; commands and settings still say "agent-vault".
 A Solana vault designed for any AI trading agent to plug into. The first
 adapter is a Hermes plugin (`integrations/hermes/agent-vault`). Nothing is
 released and no pages are hosted (only throwaway devnet test runs recorded in
-`docs/STATUS.md` exist). The vault does not
+`docs/HISTORY.md` exist). The vault does not
 exist until its owner funds and opens it directly (`wallet_open`, tag 29) in
 one transaction signed by both the funding wallet and the owner's passkey. The
 funding wallet becomes the vault's sole payout wallet, and the owner's passkey
@@ -27,8 +27,12 @@ code or tests, trust the code and tests, and report the difference.
 - `docs/ARCHITECTURE.md` says how it works. Change "What is built" only when
   the code changes, and "Where it is meant to go" only when the owner decides
   something. Never describe a goal as if it were built.
-- `docs/STATUS.md` says what has been tested, with the commit for each result.
-  Update it when a task ends. Never list a test that was not run.
+- `docs/STATUS.md` is the current state, and stays short: the latest result of
+  each check with its commit, what is not tested, and every open limit. Update
+  it in place when a task ends. Remove a limit only when it no longer holds.
+  Never list a test that was not run.
+- `docs/HISTORY.md` is the record. Add an entry at the top of its test runs when
+  a task ends (commands, results, what was not run), and never rewrite old ones.
 - Folder README files have the exact rules and commands. Link to them
   instead of repeating them.
 - `SECURITY.md` says how to report a problem. `LICENSE` is MIT.

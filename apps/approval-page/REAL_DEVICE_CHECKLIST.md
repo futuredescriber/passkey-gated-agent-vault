@@ -1,7 +1,7 @@
 # Real-device checklist
 
 An iPhone (Safari + Face ID + Phantom) has been exercised on devnet in
-throwaway test runs (recorded in [STATUS.md](../../docs/STATUS.md)), but the
+throwaway test runs (recorded in [HISTORY.md](../../docs/HISTORY.md)), but the
 full cross-device checklist below has not been completed. Run this list before
 the approval page is locked, on devnet with throwaway vaults and no real funds,
 prepared as [REAL_DEVICE_SETUP.md](REAL_DEVICE_SETUP.md) describes. The pages

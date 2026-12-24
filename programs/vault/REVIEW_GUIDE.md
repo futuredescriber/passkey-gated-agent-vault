@@ -1,7 +1,7 @@
 # Review guide
 
 This program is meant to be locked (its upgrade authority removed) once
-reviewed. It is small on purpose: **3,833 lines of Rust** at `9394a08` (1,663 in `src/`, 2,170
+reviewed. It is small on purpose: **3,926 lines of Rust** at `c2c07bd` (1,686 in `src/`, 2,240
 in the `core/` crate: the account layout, plain-data rules, account checks, and passkey byte checks) without comments, blank lines or tests, one account type, no framework macros, zero compile-time key
 configuration, and every account an instruction takes is checked in the
 instruction's own handler. Please try to break it. AI reviews have been
@@ -356,7 +356,7 @@ members ending in `}` that contain no `"type"`, `"challenge"`, `"origin"`,
 
 Tested: `unit-tests/client_data_variants.rs`, `unit-tests/webauthn_tests.rs`,
 `unit-tests/webauthn_fuzz.rs`, plus throwaway devnet runs with iOS Safari Face ID
-(recorded in `docs/STATUS.md`). Not yet tested on Android Chrome, Firefox, or
+(recorded in `docs/HISTORY.md`). Not yet tested on Android Chrome, Firefox, or
 third-party password managers.
 
 ## Out of scope
@@ -375,7 +375,7 @@ Use the first. If an agent's provider refuses it as a possible security risk,
 use the second.
 
 > You are reviewing a Solana program meant to be locked (no upgrade authority)
-> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,833 lines).
+> and to hold real funds one day. It is in `programs/vault/` (Rust, Pinocchio, 3,926 lines).
 > Read `programs/vault/REVIEW_GUIDE.md`, then all of `programs/vault/src/` and `programs/vault/core/src/` (note that `formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` document which pure rules and passkey byte checks in `core/src/` are already machine-checked in Lean, so focus especially on the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` byte casts).
 > Your goal is to find any way to move funds anywhere other than the enrolled
 > funding wallet or the input of an approved swap; to open, approve, or execute
@@ -393,7 +393,7 @@ use the second.
 > run them). Do not report style.
 
 > This is a pre-deployment correctness review of our own Solana program,
-> `programs/vault/` (Rust, Pinocchio, 3,833 lines), before we lock it (remove
+> `programs/vault/` (Rust, Pinocchio, 3,926 lines), before we lock it (remove
 > its upgrade authority). `programs/vault/REVIEW_GUIDE.md` states seven
 > guarantees it must uphold (destinations, approval, swap bounds, no reuse,
 > caps, exit, locked). Read the guide, then all of `programs/vault/src/` and `core/src/` (`formal-extracted/Proofs/Blueprint.lean` and `formal-extracted/README.md#trust-boundary-and-assumptions` show what is already checked in Lean for `core/src/` including the passkey byte checks, so pay special attention to the unproven `src/` wrappers, CPIs, `src/passkey.rs` / `src/webauthn.rs` glue, syscalls, and `unsafe` casts). For

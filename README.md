@@ -7,7 +7,7 @@ withdraw.
 
 **Pre-release, unaudited prototype.** Nothing is released and no pages are
 hosted. Beyond local networks and simulators, it has only been exercised in
-throwaway Solana devnet test runs (recorded in [Status](docs/STATUS.md); not a
+throwaway Solana devnet test runs (recorded in [History](docs/HISTORY.md); not a
 release). The first agent adapter, a
 [Hermes plugin](integrations/hermes/agent-vault/README.md), can propose trades
 and carry out approved ones, but it has no router of its own: the route
@@ -58,8 +58,7 @@ the tests below, which is not proof):
   rely on their RPCs.
 
 **Latest recorded test runs.** The commits and the full details are in
-[Status](docs/STATUS.md#sale-lists-vaultsale-list), and for the Lean proofs in
-the newest entries of its log.
+[Status](docs/STATUS.md#what-has-been-tested).
 
 | Layer | Passed | What it covers |
 |---|---|---|
@@ -113,8 +112,9 @@ This prototype is unaudited.
   meant to go, and why it works this way.
 - **[Review guide](programs/vault/REVIEW_GUIDE.md):** each promise of the
   program, where it is enforced and which tests attack it.
-- **[Status](docs/STATUS.md):** what has been tested, known limits, and what
-  is next.
+- **[Status](docs/STATUS.md):** what has been tested, what has not, known
+  limits, and what must happen first. [History](docs/HISTORY.md) has every
+  older test run.
 - **[Verifiable setup](docs/VERIFIABLE-SETUP.md):** release manifests, lookup
   tables, opening checks, reviewer demo, and roadmap.
 - **[Security](SECURITY.md):** how to report a problem and what is in scope.
@@ -156,7 +156,7 @@ This prototype is unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (3,833 lines of Rust at `9394a08`: 1,663 in `src/` and 2,170 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (3,926 lines of Rust at `c2c07bd`: 1,686 in `src/` and 2,240 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=open`, `#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
