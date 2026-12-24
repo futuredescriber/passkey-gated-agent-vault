@@ -23,7 +23,8 @@ A vault does not exist on-chain until the owner opens and funds it directly
 (`wallet_open`, tag 29) in one transaction signed by both the funding wallet
 and the owner's passkey. Each vault has one passkey, one payout wallet, a
 treasury and up to three trading sleeves. Opening fixes the spending caps and token-list mode. Only
-an expandable vault permits later passkey-approved mint additions.
+an expandable vault permits later passkey-approved mint additions. An owner may
+also open a sleeve without any list (below).
 **The funding wallet that signs `wallet_open` is the only wallet that
 withdrawals and closing can pay.** Opening pays only Solana account rent
 shortfalls and the agent's starting fee balance, and wraps the remainder as
@@ -225,7 +226,19 @@ expandable list (`remove_token`, tag 34, kind 16), which frees its slot. That
 is refused while the sleeve still holds units it bought of the token, or while
 an approved trade of it there can still run; a request that waits for approval
 is cancelled instead, so the agent cannot block a removal. Lockdown and exit
-disable both. An empty
+disable both.
+
+The third mode, `any` in links and the kit, opens a sleeve with no list. It is
+never the default. That sleeve may trade any token that passes the program's
+mint checks, which refuse, for example, a mint whose tokens cannot be transferred
+or whose issuer can take them back. They say nothing about what a token is
+worth. What is given up: with a list, a misled or hostile agent can only ask for
+tokens the owner chose; without one it can ask to buy a token made to be
+worthless, and only the owner reading each request stops that. The passkey still
+approves every trade, and the caps, minimums, eight positions at a time and
+single payout wallet are the same. The mode can never be changed.
+
+An empty
 fixed vault can never trade. There are spending limits per trade and per
 rolling 24 hours. A vault can sell only tokens it bought and still holds, and
 sells have their own limits based on purchase cost. Those rules are in the

@@ -80,7 +80,7 @@ locked authorities, second-machine rebuilds, Android, and real swap routers).
 it covers, its limits and the command that checks it. Agents reviewing this
 repository should start there.
 
-Lean 4 checks 54 model claims about a hand-written model of the vault: where
+Lean 4 checks 55 model claims about a hand-written model of the vault: where
 money can go, what needs the owner's passkey, that no approval works twice, and
 what the agent key can do alone. Another 37 extracted claims are about the Rust
 rules themselves, translated with Charon and Aeneas. Most of them carry the
@@ -140,7 +140,7 @@ This prototype is unaudited.
   (tag 23) or `agent-vault sweep-in`.
 - **A treasury that never trades:** Sleeve 0 only receives, holds, moves and
   pays out money; the program refuses any swap in it. Trading happens in up to
-  three other sleeves, each with its own token list and caps, funded by moves
+  three other sleeves, each with its own token list (or none, if the owner chose that) and caps, funded by moves
   that the passkey approves one by one ([design](docs/SLEEVES.md)).
 - **Passkey-approved trading:** An agent can propose trades in a trading
   sleeve and execute approved ones within fixed per-trade and rolling 24-hour

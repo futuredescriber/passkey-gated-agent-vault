@@ -376,7 +376,9 @@ The configuration must have exactly one passkey slot, zero starting
 destinations (with `singleDestinationOk` set), a refund key (stored in the
 `recovery` field), and one to four sleeves: the treasury first (wrapped SOL,
 zero caps, mode 1, no token), then up to three trading sleeves (wrapped SOL or
-USDC, mode 1 fixed or mode 2 expandable). The proposer and executor must be the same agent key, which
+USDC, mode 1 fixed, mode 2 expandable, or mode 0 without a list and then
+without a starting token). A mode 0 sleeve trades any mint `read_mint` accepts,
+under the same caps, approvals and eight positions. The proposer and executor must be the same agent key, which
 cannot equal the refund key. The salt cannot be all zeros, and `fee[7]` must
 be `TAG_WALLET_OPEN` (`29`). Older backup-wallet setups and legacy receipt-mode
 setups (`fee[7] == 0`) are refused.

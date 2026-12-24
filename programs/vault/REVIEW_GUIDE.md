@@ -36,8 +36,8 @@ Every vault has one passkey, one destination (the funding wallet), and one to
 four sleeves ([sleeves design](../../docs/SLEEVES.md)): sleeve 0, the treasury
 (wrapped-SOL reserve, never trades), and trading sleeves (wrapped-SOL or USDC
 reserve), each with up to 8 listed tokens and 8 held positions. Each sleeve's creation-time
-mode (`strict = 1` fixed or `strict = 2` expandable) fixes its starting list
-or permits passkey-authorized changes (`add_token`, tag 28, and `remove_token`,
+mode (`strict = 1` fixed, `strict = 2` expandable, `strict = 0` no list) fixes
+its starting list, lets it trade any mint that passes `read_mint`, or permits passkey-authorized changes (`add_token`, tag 28, and `remove_token`,
 tag 34, which sign the sleeve number). Value moves between sleeves only by an approved move
 (`record_proposal` kind 3, `execute_move` tag 30). One approval can cover a
 list of up to eight sales (tags 31 to 33). The account is 6,300 bytes.
