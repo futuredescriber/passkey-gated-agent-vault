@@ -395,6 +395,10 @@ export const exit = ({ programId, vault, destination, approval }) =>
 export const addToken = ({ programId, vault, mint, sleeve, approval }) =>
   ix(programId, [rw(vault), ro(mint), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.addToken), approvalHead(approval), u8(sleeve), approval.clientDataJSON);
 
+/** `remove_token` (passkey): takes `mint` off expandable trading sleeve `sleeve`'s list (signed with `payloads.removeToken`). */
+export const removeToken = ({ programId, vault, mint, sleeve, approval }) =>
+  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.removeToken), approvalHead(approval), u8(sleeve), addressBytes(mint), approval.clientDataJSON);
+
 export const lockDown = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.lockDown), approvalHead(approval), approval.clientDataJSON);
 

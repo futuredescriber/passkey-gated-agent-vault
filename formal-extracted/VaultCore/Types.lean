@@ -21,7 +21,7 @@ set_option maxRecDepth 2048
 namespace vault_core
 
 /-- [vault_core::Error]
-    Source: 'core/src/lib.rs', lines 81:0-126:1
+    Source: 'core/src/lib.rs', lines 81:0-127:1
     Visibility: public -/
 @[discriminant isize]
 inductive Error where
@@ -69,6 +69,7 @@ inductive Error where
 | UserNotVerified : Error
 | ClientDataHash : Error
 | ClientDataRejected : Error
+| TokenHeld : Error
 
 /-- [vault_core::LeU64]
     Source: 'core/src/lib.rs', lines 55:0-55:30

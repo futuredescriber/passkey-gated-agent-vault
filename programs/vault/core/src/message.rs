@@ -43,6 +43,8 @@ pub const KIND_ADD_TOKEN: u8 = 13;
 pub const KIND_WALLET_OPEN: u8 = 14;
 /// payload: `SaleList::signed_bytes()` of the pending sale list.
 pub const KIND_APPROVE_SALES: u8 = 15;
+/// payload: mint (32) | sleeve (1). Takes the mint off an expandable sleeve's list.
+pub const KIND_REMOVE_TOKEN: u8 = 16;
 
 /// Copies `bytes` into `out` at `at`; returns the index after them.
 fn put(out: &mut [u8; HEADER_LEN], at: usize, bytes: &[u8]) -> usize {

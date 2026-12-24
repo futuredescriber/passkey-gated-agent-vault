@@ -63,6 +63,7 @@ test('close reads appended mints even if the RPC account listing omits one', asy
   const offset = V.OFFSETS.vault.sleeves + V.SIZES.sleeve; // sleeve 1
   data[offset + V.OFFSETS.sleeve.tokenCount] = 2;
   data.set(V.addressBytes(JUNK), offset + V.OFFSETS.sleeve.tokens + 32);
+  data.set(V.u64(2n), V.OFFSETS.vault.actionCounter); // the passkey added it
   chain.token(JUNK, 7n, { owner: s.sleeves[1].address });
   chain.getTokenAccountsByOwner = () => ({ context: { slot: chain.slot }, value: [] });
   const result = await closeVault({ rpc: chain.rpc, setup: withSig(chain, s), key }, { pollMs: 1 });

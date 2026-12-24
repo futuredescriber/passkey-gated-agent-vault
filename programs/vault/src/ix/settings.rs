@@ -1,6 +1,6 @@
-//! Lock down.
+//! The token lists, and lock down.
 //!
-//! The creation-time mode permits only mint additions on expandable vaults.
+//! The creation-time mode permits only adding and removing mints on expandable sleeves.
 //! General settings changes were removed (never
 //! reuse their instruction numbers, 14, 15, 16 and 20, or their message
 //! kinds, 7 and 8). Lock down refuses proposals, approvals and swaps for
@@ -40,6 +40,37 @@ pub fn add_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]
     payload[32] = sleeve;
     passkey::verify(program_id, &vault_key, &mut v, instructions, now()?, crate::message::KIND_ADD_TOKEN, &approval(header, r.rest()), &payload)?;
     vault_core::listing::add_token(v.sleeve_mut(sleeve)?, &mint).map_err(VaultError::from)?;
+    Ok(())
+}
+
+/// `remove_token` (passkey): takes one mint off an expandable sleeve's list,
+/// while not locked down or exiting, if the sleeve holds none it bought and no
+/// approval to trade it is in time. The checks are
+/// `vault_core::listing::check_remove_token`; the effect,
+/// `vault_core::listing::remove_token`, also cancels a request to trade it.
+/// Moves no funds. The mint is data, not an account, so nothing about it is
+/// checked.
+///
+/// Accounts: vault (writable), instructions sysvar.
+/// Data: signer (u8) | expires_at (i64) | sleeve (u8) | mint (32) | clientDataJSON.
+/// Signed payload: the mint (32) | the sleeve (1), as kind 16.
+pub fn remove_token(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
+    let [vault_acc, instructions] = accounts else {
+        return Err(VaultError::WrongAccountCount.into());
+    };
+    let mut r = Reader::new(data);
+    let header = read_approval_header(&mut r)?;
+    let sleeve = r.u8()?;
+    let mint: crate::Key = r.array()?;
+    let vault_key = key(vault_acc);
+    let mut v = load_vault(program_id, vault_acc)?;
+    let now = now()?;
+    vault_core::listing::check_remove_token(&v, now, sleeve, &mint).map_err(VaultError::from)?;
+    let mut payload = [0u8; 33];
+    payload[..32].copy_from_slice(&mint);
+    payload[32] = sleeve;
+    passkey::verify(program_id, &vault_key, &mut v, instructions, now, crate::message::KIND_REMOVE_TOKEN, &approval(header, r.rest()), &payload)?;
+    vault_core::listing::remove_token(&mut v, sleeve, &mint);
     Ok(())
 }
 

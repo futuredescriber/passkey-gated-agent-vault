@@ -254,7 +254,7 @@ test('the constants, tags, message kinds and errors match the program\'s source'
   assert.equal(V.DEFAULT_AGENT_FEE, 10_000_000n);
   assert.equal(V.MIN_HELLO, 1_000_000n);
 
-  const tags = { sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29, recordSales: 31, approveSales: 32, loadSale: 33 };
+  const tags = { sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29, recordSales: 31, approveSales: 32, loadSale: 33, removeToken: 34 };
   for (const [name, n] of Object.entries(tags)) {
     const rust = name.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase();
     assert.equal(V.TAG[name], n);
@@ -263,6 +263,7 @@ test('the constants, tags, message kinds and errors match the program\'s source'
   assert.match(src('message'), /pub use vault_core::message::\*;/);
   assert.match(coreSrc('message'), /pub const KIND_WALLET_OPEN: u8 = 14;/);
   assert.match(coreSrc('message'), /pub const KIND_APPROVE_SALES: u8 = 15;/);
+  assert.match(coreSrc('message'), /pub const KIND_REMOVE_TOKEN: u8 = 16;/);
   assert.match(coreSrc('state'), new RegExp(`pub const MAX_SALES: usize = ${V.MAX_SALES};`));
   const errors = Object.fromEntries([...src('error').matchAll(/^ {4}([A-Za-z0-9]+) = (\d+),$/gm)].map((m) => [m[2], m[1]]));
   assert.deepEqual(V.ERRORS, errors);

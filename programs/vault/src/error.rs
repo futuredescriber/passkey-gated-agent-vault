@@ -126,6 +126,9 @@ pub enum VaultError {
     /// closed to its creator, have tokens added, or have stray tokens swept.
     /// `wallet_open` sets it on every vault.
     CreatorNotConfirmed = 57,
+    /// The sleeve still holds units of this token that it bought, so it cannot
+    /// come off the list.
+    TokenHeld = 58,
 }
 
 impl From<vault_core::Error> for VaultError {
@@ -176,6 +179,7 @@ impl From<vault_core::Error> for VaultError {
             E::UserNotVerified => VaultError::UserNotVerified,
             E::ClientDataHash => VaultError::ClientDataHash,
             E::ClientDataRejected => VaultError::ClientDataRejected,
+            E::TokenHeld => VaultError::TokenHeld,
         }
     }
 }

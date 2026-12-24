@@ -89,6 +89,11 @@ fn free_slot(positions: &Positions) -> Option<usize> {
     None
 }
 
+/// Whether the sleeve holds units of `mint` that it bought.
+pub fn holds(positions: &Positions, mint: &Key) -> bool {
+    find(positions, mint).is_some()
+}
+
 /// A buy of `mint` needs its position or a free slot.
 pub fn has_room(positions: &Positions, mint: &Key) -> bool {
     find(positions, mint).is_some() || free_slot(positions).is_some()

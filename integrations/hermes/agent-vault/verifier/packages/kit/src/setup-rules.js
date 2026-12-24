@@ -77,7 +77,7 @@ export function sleeveLines([, ...trading], token = (mint) => mint) {
     ...trading.map((x, i) => {
       const unit = CEILINGS[x.reserveMint].name;
       const amount = unit === 'SOL' ? sol : usdc;
-      const list = x.expandable ? 'can grow to eight, each added by your passkey' : 'is fixed for good';
+      const list = x.expandable ? 'holds up to eight, and only your passkey adds or removes one' : 'is fixed for good';
       return `${V.sleeveName(i + 1)}: trades against ${unit}, at most ${amount(x.perTradeCap)} a trade and ${amount(x.dayCap)} in 24 hours. Its token list ${list}. ${x.tokens.length ? `Tokens now: ${x.tokens.map(token).join(', ')}.` : 'No tokens yet.'}`;
     }),
     ...(trading.length ? ['Money moves between sleeves only when your passkey approves each move, of any amount. A move never leaves the vault.'] : []),

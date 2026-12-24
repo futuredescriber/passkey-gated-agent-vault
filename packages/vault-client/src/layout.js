@@ -45,11 +45,11 @@ export const MIN_HELLO = 1_000_000n;
 export const TAG = {
   recordProposal: 1, cancelProposal: 2, approve: 3, beginSwap: 4, finishSwap: 5, withdraw: 7, exit: 8, sweep: 11,
   sweepSol: 12, lockDown: 13, wrapSol: 17, sweepIn: 23, closeToSource: 26, sweepStray: 27, addToken: 28, walletOpen: 29, executeMove: 30,
-  recordSales: 31, approveSales: 32, loadSale: 33,
+  recordSales: 31, approveSales: 32, loadSale: 33, removeToken: 34,
 };
 
 /** Kinds of passkey message (`message.rs`). Never reuse 5, 7, 8, 9, 11 or 12: they were removed. */
-export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, addToken: 13, walletOpen: 14, approveSales: 15 };
+export const MESSAGE = { approve: 2, withdraw: 3, exit: 4, lockDown: 6, switchExit: 10, addToken: 13, walletOpen: 14, approveSales: 15, removeToken: 16 };
 
 /** The states of a proposal, and of a sale list. */
 export const PROPOSAL_STATE = { none: 0, pending: 1, approved: 2 };
@@ -69,7 +69,7 @@ export const ERRORS = {
   44: 'NoPosition', 45: 'NotSynced', 46: 'PasskeyTooNew', 47: 'Inactive', 48: 'ChangeStale',
   49: 'DepositTooSmall', 50: 'HelperRefundTooLarge', 51: 'BadCreator', 52: 'VaultOpened', 53: 'VaultNotOpened',
   54: 'CreatorConfirmed', 56: 'WrongSetupAccount',
-  57: 'CreatorNotConfirmed',
+  57: 'CreatorNotConfirmed', 58: 'TokenHeld',
 };
 export const ERROR_CODE = Object.fromEntries(Object.entries(ERRORS).map(([k, v]) => [v, Number(k)]));
 
