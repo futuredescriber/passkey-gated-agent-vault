@@ -207,6 +207,12 @@ private theorem treasury_quiet (r : Reach env hist s) :
           have := g.2.2.1
           rw [fixed] at this; cases this
         exact ⟨fixed, by simp [after, controlAfter, apart, none], swaps⟩
+      case unlist i m t =>
+        refine ⟨fixed, by simp [after, controlAfter, none], fun p h => swaps p ?_⟩
+        simp only [after, controlAfter, Slot.unlist] at h
+        split at h
+        · simp at h
+        · exact h
       case record signer q =>
         refine ⟨fixed, none, fun p h hm => ?_⟩
         have : q = p := by simpa [after, controlAfter] using h

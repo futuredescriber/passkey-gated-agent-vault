@@ -79,6 +79,11 @@ private theorem pending_nonempty (r : Reach env hist s) : s.sales ≠ .pending [
     cases step with | commit now g runtime funds seq =>
       cases ‹Event›
       case recordSales => simpa [after, controlAfter] using g.2.2.2.1
+      case unlist i m t =>
+        intro bad
+        rcases SaleList.unlist_or i m _ with h | h
+        · exact ih (h.symm.trans bad)
+        · cases h.symm.trans bad
       case loadSale =>
         obtain ⟨_, _, _, _, ps, tm, hs, _⟩ := g
         simp only [after, controlAfter, hs, SaleList.without]
@@ -139,6 +144,10 @@ private theorem list_signed (r : Reach env hist s) :
         obtain ⟨_, _, _, _, qs, tm', hs, _⟩ := g
         rw [hs] at h
         exact later (ih qs tm' hs p ((without_sub h).2 p inl))
+      case unlist i m t =>
+        rcases s.sales.unlist_or i m with e | e <;> rw [e] at h
+        · exact later (ih ps tm h p inl)
+        · cases h
       all_goals first
         | (cases h; done)
         | exact later (ih ps tm h p inl)
@@ -162,7 +171,7 @@ theorem sales_loaded_once : Claim.sales_loaded_once := by
   intro env hist s r
   refine (used_once r Event.loaded (fun s => s.sales.held.map Proposal.seq) rfl ?_).1
   intro a e b step once
-  cases step with | commit now g =>
+  cases step with | commit now g runtime funds seq =>
     cases e <;> simp only [Event.loaded, after, controlAfter, Option.toList] at once ⊢
     case walletOpen o t => simp [g.1.2.2.1, SaleList.held]
     case record signer p => simp [g.2.2.2.1, SaleList.held]
@@ -171,6 +180,10 @@ theorem sales_loaded_once : Claim.sales_loaded_once := by
       refine ⟨List.nodup_range' .., by omega, .inr ⟨trivial, fun n h => ?_⟩⟩
       have := List.mem_range'_1.1 h
       omega
+    case unlist i m t =>
+      rcases a.sales.unlist_or i m with h | h <;> rw [h]
+      · exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩
+      · exact ⟨by simp [SaleList.held], Nat.le_refl _, .inl (by simp [SaleList.held])⟩
     case approveSales ps t =>
       rw [g.2.1] at once ⊢
       exact ⟨once, Nat.le_refl _, .inl fun _ h => h⟩

@@ -26,7 +26,7 @@ instruction is one model event: the instructions that only check
 it was, and their model events change only the ledgers, which `Links` does
 not read.
 
-The passkey instructions (`add_token`, `approve`, `approve_sales`,
+The passkey instructions (`add_token`, `remove_token`, `approve`, `approve_sales`,
 `withdraw`, `exit`, `lock_down`) take the passkey check's hypotheses: that `passkey::verify`
 succeeding means the model's `Vault.verify` for the instruction's kind,
 ticket and payload on the model state before the instruction, and that it
@@ -111,6 +111,15 @@ inductive Exec (env : Vault.Env) (C : Chain) (addr : Bytes32 → Spec.Address) (
       (h2 : listing.add_token (sleeveAt (passkeyWrite v c ps) sleeve.val) mint = ok (.Ok (), sl')) (W : Bal) :
       Exec env C addr VS now v s (.enroll sleeve.val (addr mint) t)
         (setSleeve (passkeyWrite v c ps) sleeve.val sl') W W
+  /-- `remove_token` (34): `check_remove_token` for sleeve `sleeve`, the
+      passkey check, `remove_token`. -/
+  | removeToken (now : I64) (v : state.Vault) (s : Vault.State) (t : Vault.Ticket) (sleeve : U8) (mint : Bytes32)
+      (c : LeU64) (ps : Array state.Passkey 1#usize) (v' : state.Vault)
+      (h1 : listing.check_remove_token v now sleeve mint = ok (.Ok ()))
+      (passkey : Vault.verify env.deployment env.signed s now.val 16 t (.removeMint (addr mint) sleeve.val))
+      (hctr : u64 c = u64 v.action_counter + 1)
+      (h2 : listing.remove_token (passkeyWrite v c ps) sleeve mint = ok v') (W : Bal) :
+      Exec env C addr VS now.val v s (.unlist sleeve.val (addr mint) t) v' W W
   /-- `record_proposal` (1): `check_record`, `check_terms`, `record`. -/
   | record (now : I64) (v : state.Vault) (s : Vault.State) (signer : Bytes32) (t : proposal.Terms)
       (v' : state.Vault)
@@ -472,6 +481,22 @@ theorem exec_sim {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
         (seeds_step hr (.passkey v c ps))⟩
     show s.counter + 1 = u64 c
     rw [hc, hctr]
+  | removeToken now v s t sleeve mint c ps v' h1 pk hctr h2 =>
+    have hrp : Reachable (passkeyWrite v c ps) := .step hr (.passkey v c ps)
+    have hlt : sleeve.val < v.sleeve_count.val := by
+      have hs := check_add_token_spec v sleeve hb
+      rw [((check_remove_token_ok hb).mp h1).1, WP.spec_ok] at hs
+      by_contra hn
+      simp [hn] at hs
+    have h := remove_token_refines_model_reach addr env.deployment env.signed now s t (passkeyWrite v c ps) sleeve mint
+      (links_passkey c ps hl) hrp hk.inj
+      ((check_remove_token_ok (v := passkeyWrite v c ps) hb).mpr ((check_remove_token_ok hb).mp h1))
+    rw [h2, WP.spec_ok] at h
+    obtain ⟨ha, hl', hac⟩ := h
+    refine ⟨ha pk, hl', ?_, .step hrp (.removeToken _ v' sleeve hlt mint h2),
+      (seeds_step hrp (.removeToken _ v' sleeve hlt mint h2)).trans (seeds_step hr (.passkey v c ps))⟩
+    show s.counter + 1 = u64 v'.action_counter
+    rw [hac, hc, hctr]
   | record now v s signer t v' h1 h2 h3 =>
     have h := record_refines_model_reach addr env.deployment env.signed now s v signer t hl hr hk.inj hk.wsol hk.usdc
       h1 h2
@@ -688,6 +713,7 @@ theorem exec_ledger {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Addre
   have hb := (reachable_inv hr).bound
   cases ex with
   | addToken => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
+  | removeToken => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | record => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | cancel => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
   | approve => exact ⟨⟨trivial, trivial, trivial, trivial⟩, quiet_linked rfl (by funext m a; rfl) inv⟩
@@ -960,6 +986,54 @@ theorem program_passkey_events_signed {env : Vault.Env} {C : Chain} {addr : Byte
   · obtain ⟨-, -, -, -, hcount, -⟩ := Vault.unsigned_step_keeps_routing hs h
     have hcount : (Vault.controlAfter now s e).counter = s.counter := hcount
     rw [← hc', ← hc, hcount]
+
+/-- A further `remove_token` takes exactly one token off one sleeve's list,
+    and only where that leaves nothing behind: the sleeve is expandable and
+    listed the token, none of its positions holds units of it, and no approval to trade
+    it there was in time. Afterwards the sleeve lists the other tokens, in
+    the same order, no proposal or sale list trades the token there, and the
+    other sleeves are as they were. That the passkey signed this mint and sleeve is
+    `program_passkey_events_signed`. -/
+theorem program_removal_holds_none {env : Vault.Env} {C : Chain} {addr : Bytes32 → Spec.Address}
+    {VS : Bytes32 → Prop} {W W1 : Bal}
+    {hist : List Vault.Event} {v v' : state.Vault} {s : Vault.State} {now : Int}
+    {i : Nat} {m : Spec.Address} {t : Vault.Ticket}
+    (hk : Keys addr env.deployment) (tr : ProgramTrace env C addr VS hist v s W)
+    (st : ProgramStep env C addr VS now v s (.unlist i m t) v' W W1) :
+    ∃ (sleeve : U8) (mint : Bytes32), i = sleeve.val ∧ m = addr mint ∧
+      i < v.sleeve_count.val ∧ (sleeveAt v i).strict = 2#u8 ∧ mint ∈ listedOf v i ∧
+      HoldsNone (sleeveAt v i) mint ∧ ¬ ApprovedToTrade v now sleeve mint ∧
+      listedOf v' i = (listedOf v i).filter (· ≠ mint) ∧
+      (v'.proposal.state = 0#u8 ∨ ¬ ProposalTrades v'.proposal sleeve mint) ∧
+      (v'.sales.status = 0#u8 ∨ ¬ SalesTrade v'.sales sleeve mint) ∧
+      ∀ j, j < 4 → j ≠ i → sleeveAt v' j = sleeveAt v j := by
+  obtain ⟨-, -, -, hr, -⟩ := program_trace_sim hk tr
+  have hb := (reachable_inv hr).bound
+  cases st.exec with
+  | removeToken now _ _ _ sleeve mint c ps _ h1 passkey hctr h2 =>
+    obtain ⟨hadd, hm, hn, ha⟩ := (check_remove_token_ok hb).mp h1
+    have hc := check_add_token_spec v sleeve hb
+    rw [hadd] at hc
+    simp only [WP.spec_ok] at hc
+    have hlt : sleeve.val < v.sleeve_count.val := by
+      by_contra h; simp [h] at hc
+    have h4 : sleeve.val < 4 := by unfold SleeveBound at hb; omega
+    have hconf : v.creator_confirmed = 1#u8 ∧ (sleeveAt v sleeve.val).strict = 2#u8 := by
+      by_contra h; simp [hlt, h] at hc
+    have hrm := remove_token_spec (passkeyWrite v c ps) sleeve mint h4
+    rw [h2, WP.spec_ok] at hrm
+    obtain ⟨sl', rfl, -, hls⟩ := hrm
+    refine ⟨sleeve, mint, rfl, rfl, hlt, hconf.2, hm, hn, ha, ?_, ?_, ?_, fun j hj hji => ?_⟩
+    · rw [listedOf_eq, sleeveAt_set_same _ h4]; exact hls
+    · by_cases h : ProposalTrades v.proposal sleeve mint
+      · left; simp [setSleeve, dropTrades, h]
+      · right; simp [setSleeve, dropTrades, h]
+    · by_cases h : SalesTrade v.sales sleeve mint
+      · left; simp [setSleeve, dropTrades, h]
+      · right; simp [setSleeve, dropTrades, h]
+    · rw [sleeveAt_set _ h4 hj]
+      simp only [hji, ↓reduceIte]
+      rfl
 
 /-- `withdrawal_authorized`: a further `withdraw` passed the model's passkey
     check for its exact terms at its own time `now`, and pays the creator

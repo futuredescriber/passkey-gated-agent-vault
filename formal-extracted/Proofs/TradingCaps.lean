@@ -198,6 +198,17 @@ theorem quiet_step_keeps_windows {v v' : state.Vault} (hs : Step v v') (hi : Inv
     split
     · rename_i e; subst e; rw [hfr]; exact ⟨rfl, rfl, rfl, rfl⟩
     · exact ⟨rfl, rfl, rfl, rfl⟩
+  | removeToken _ sleeve hix mint h =>
+    unfold SleeveBound at hb
+    have hc := remove_token_spec v sleeve mint (by omega)
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨sl', rfl, hot, -⟩ := hc
+    unfold OnlyTokens at hot
+    refine ⟨fun j hj => ?_, rfl⟩
+    rw [sleeveAt_set (dropTrades v sleeve mint) (by omega) hj]
+    split
+    · rename_i e; subst e; rw [hot]; exact ⟨rfl, rfl, rfl, rfl⟩
+    · exact ⟨rfl, rfl, rfl, rfl⟩
   | record _ now t h =>
     have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc

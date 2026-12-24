@@ -57,6 +57,7 @@ private theorem reachable_modes (r : Reach env hist s) :
       case loadSale =>
         obtain ⟨_, _, _, _, _, _, hs, _⟩ := g
         exact ⟨ih.1, fun hc => by simp [ih.2 hc] at hs⟩
+      case unlist => exact ⟨ih.1, fun hc => by simp [g.1.2.1] at hc⟩
       case exit => exact ⟨enrolled_active prev g.1, (destination_is_opening_wallet prev _ g.1).1⟩
       case close => exact g.2.1
 
@@ -244,6 +245,14 @@ theorem approval_window (r : Reach env hist s) :
         · exact keep p tm (.inl h)
         · cases eq
           exact ⟨t, .inr ⟨qs, mem, .head _, g.2.2.2.1⟩, g.2.2.1 p mem, g.2.2.2.2.2.2.1⟩
+      case unlist i m t =>
+        rcases h with h | ⟨ps, h, mem⟩
+        · rcases s.slot.unlist_or i m with e | e <;> rw [e] at h
+          · exact keep p tm (.inl h)
+          · cases h
+        · rcases s.sales.unlist_or i m with e | e <;> rw [e] at h
+          · exact keep p tm (.inr ⟨ps, h, mem⟩)
+          · cases h
       case loadSale signer q =>
         obtain ⟨_, _, _, _, ps, tm', hs, mem, _⟩ := g
         rw [hs] at h
