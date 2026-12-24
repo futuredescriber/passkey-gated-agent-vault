@@ -156,7 +156,7 @@ This prototype is unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (3,904 lines of Rust at `c2c07bd`: 1,664 in `src/` and 2,240 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (3,904 lines of Rust at `96896b3`: 1,664 in `src/` and 2,240 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=open`, `#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |

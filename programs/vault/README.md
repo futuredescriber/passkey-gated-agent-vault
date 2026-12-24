@@ -52,7 +52,7 @@ been exercised in throwaway Solana devnet test runs (recorded in
   `webauthn.rs` and the signed message's header in `message.rs`), with no
   dependencies, so that Charon and Aeneas can translate them to Lean
   (`../../formal-extracted/`). 2,240 non-blank/non-comment lines without its
-  tests at `c2c07bd` (3,904 total with `src/`, counted as in
+  tests at `96896b3` (3,904 total with `src/`, counted as in
   [STATUS](../../docs/STATUS.md#what-is-built)). The program calls
   them; `cargo test` here runs its tests too.
 - `unit-tests/` host tests of the pure modules (`cargo test`): WebAuthn

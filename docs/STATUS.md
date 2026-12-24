@@ -28,19 +28,20 @@ fork tests (a local copy of mainnet state) and the devnet runs.
 
 | Check | Result | At |
 |---|---|---|
-| Rust host tests | 62 and 5 passed | `c2c07bd` |
-| Client, kit | 34 of 34, 227 of 227 | `c2c07bd` |
-| Plugin | 90 Node, 41 Python | `c2c07bd` |
-| Page unit tests and file hashes | 129 of 129; hashes match | `c2c07bd` |
-| Hand-written model | 55 claims, on Lean's three standard axioms | `c2c07bd` |
-| Extracted rules | Generated files match; 37 claims, 993 theorems, on the same axioms | `c2c07bd` |
-| Built program (LiteSVM), and its fuzzer | 244 of 244; 50,000 longer fuzzer steps, no violation | `c2c07bd` |
-| Pages in a browser | 79 of 80 with a virtual passkey, on a busy machine; the failed file then passed alone | `c2c07bd` |
-| Reproducible build | REPRO | REPROAT |
-| Local validator | 6 of 6; none of them uses a sale list | Older program, [sale lists](HISTORY.md#sale-lists-vaultsale-list) |
-| Page canister, on a local replica | 9 of 9 | Same |
+| Rust host tests | 62 and 5 passed | `96896b3` |
+| Client, kit | 34 of 34, 228 of 228 | `96896b3` |
+| Plugin | 90 Node, 41 Python | `96896b3` |
+| Page unit tests and file hashes | 130 of 130; hashes match | `96896b3` |
+| Hand-written model | 55 claims, on Lean's three standard axioms | `96896b3` |
+| Extracted rules | Generated files match; 37 claims, 993 theorems, on the same axioms | `96896b3` |
+| Built program (LiteSVM), and its fuzzer | 244 of 244; 50,000 longer fuzzer steps, no violation | `96896b3` |
+| Pages in a browser | 80 of 81 with a virtual passkey; the failure was a new test's own setup, and its file then passed alone | `96896b3` |
+| Reproducible build | Built with `solana-verify` on one computer and [recorded](../scripts/expected-build.json) | `96896b3` |
+| Local validator | 6 of 6; none of them uses a sale list | `96896b3` |
+| Page canister, on a local replica | The reviewer demo's checks passed | `96896b3` |
+| Page canister test file | 9 of 9 | Older program, [sale lists](HISTORY.md#sale-lists-vaultsale-list) |
 | Mainnet fork with Jupiter routes | 4 of 4 | Older program, `0827d9f` |
-| Kit and plugin, end to end | 2 of 2 each | Older program, `0827d9f` |
+| Kit and plugin, end to end | 2 of 2 each | `96896b3` |
 | Devnet, with Phantom | A first run, a Chrome rehearsal, two iPhone runs (Safari, Face ID) | Before sleeves and sale lists |
 
 "Older program" means before a token could be removed from a list and before

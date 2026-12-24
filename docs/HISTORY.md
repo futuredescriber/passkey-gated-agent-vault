@@ -53,7 +53,13 @@ sale to SOL can bring in a little less than its minimum ([Status](STATUS.md#know
 | Hermes plugin | Node and Python tests | 90 and 41 passed |
 | Browser suite | `test/e2e/run.sh` in `apps/approval-page` | 80 of 81; the failure was the new test's own setup, and its file then passed alone (17/17) |
 | Hand-written model | `lake build`, `AxiomsCheck.lean` in `formal`, on a Mac | 55 claims, on the three standard axioms |
-@@REST@@
+| Extracted rules | `extract.sh --check`, `lake build`, `AxiomsCheck.lean` on a Mac, then `scripts/check-extracted.sh` in its container | Generated files match; 37 claims, 993 theorems, on the same axioms |
+| Local validator | `npm run test:validator` in `programs/vault/test` | 6/6 |
+| Kit and plugin, end to end | `test/e2e/run.sh` in each, on Agave 4.5.0-alpha.4 | 2/2 each |
+| Reviewer demo | `node scripts/reviewer-demo.mjs --record-build --ic-local` | 7 passed, 0 failed, 7 not checked; the new build is recorded |
+
+At `96896b3`. Not run: Clippy, the page canister's own test file, the mainnet fork
+tests, a phone, devnet, Miri, a second computer.
 
 ### Second reading of both token list changes (`feat/remove-token`)
 
