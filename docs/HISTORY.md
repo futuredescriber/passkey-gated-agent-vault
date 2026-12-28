@@ -11,6 +11,62 @@ overtaken since. Nothing here is edited to match later code.
 
 ## Recorded test runs
 
+### One daily limit in place of the caps (`daily-limit`)
+
+**Not deployed.** The per-trade cap, each sleeve's 24-hour caps, the cap on sales and the
+program's own ceilings are gone. A vault has one daily limit for SOL and one for USDC, for all
+its sleeves together, on what buys spend less what sales bring back in any 24 hours.
+
+- **Opening.** The owner chooses a limit and a maximum for each. Nothing can change the maximum.
+- **Changing it.** The new `set_day_limit` (tag 35, message kind 17) needs the passkey. Lowering
+  works at once; raising starts 24 hours later, and the passkey can cancel it until then.
+- **Sales have no limit.** An approved sale with a bad minimum can lose what the position is worth,
+  and one approved buy can use the whole daily limit. The pages and guides say so.
+- **Dollars.** The pages take US dollars and show the exact SOL or USDC the passkey signs. They
+  read the SOL price from Pyth's public account; the owner can type another. The program knows no price.
+- **Account.** 4,628 bytes instead of 6,300. The unused `settings_delay` field is gone. Vaults and
+  settings of the older layout are refused.
+- **Proofs.** The claims about the old caps are replaced: net buys stay within the limit and the
+  maximum in any 24 hours, a raise waits a day, and only the passkey changes a limit.
+- **Signed direction.** The passkey signs whether a change is a raise, and the program refuses a
+  change whose signed direction is not the vault's own (`LimitDirection`).
+- **Recovery.** `agent-vault recover` always needs `--program-id`, shows it, and has the source
+  wallet sign only `close_to_source`. Another key pays the fees.
+- **Invitations.** The plugin's setup link is made for one payout wallet, and the plugin adopts
+  only a vault which that wallet opened.
+- **Clocks.** The pages refuse an endpoint whose clock is more than five minutes ahead of the
+  device's, say "expired" only if both clocks agree, and always print the date.
+- **Release.** `release-manifest.mjs` refuses pages that pin no endpoint, except for a local network.
+- **Layout.** The vault account's tag is `vault/v2`, and a test ties each layout to its own tag.
+  The client refuses a token-list mode it does not know.
+- **Sweeps and withdrawals.** Classic wrapped SOL always arrives as SOL after a close. A withdrawal needs
+  an account with no delegate and no close authority.
+- **Buying.** `begin_swap` takes only a receiving account with no extension but `ImmutableOwner`.
+- **Finished screen.** It shows the program's address and asks the owner to save it.
+- **Tests.** New ones cover the program of the passkey instruction and a move's receiving sleeve.
+  Seven single checks were removed from copies of the program, one at a time, and a test failed each time.
+- **Reading.** Separate AI readers read it at four stages. This is not an audit. None found a way past the
+  daily limit or a way to lose funds, and the points they raised are
+  corrected or listed as limits in [Status](STATUS.md).
+
+| Check | Command | Result |
+|---|---|---|
+| Rust host tests | `cargo test --workspace` in `programs/vault` | 76 and 5 passed |
+| Built program (LiteSVM) | `node --test` in `programs/vault/test` | 250/250; `vault.so` 113,064 bytes |
+| Fuzzer | `fuzz.mjs`, seed 20261227, 50,000 steps | 0 violations; 398 limits raised; all 22 instructions both accepted and refused |
+| Client, kit, page | `npm test` in each | 36/36, 233/233, 139/139 |
+| Hermes plugin | Node and Python tests | 92 and 41 passed |
+| Browser suite | `test/e2e/run.sh` in `apps/approval-page` | 84/84; the phone page test 1/1 |
+| Local validator | `npm run test:validator` in `programs/vault/test` | 6/6 |
+| Kit and plugin, end to end | `test/e2e/run.sh` in each; the kit on Agave 4.5.0-alpha.4 | 2/2 each |
+| Page canister test file | `npm run test:canister` in `apps/approval-page` | 9/9 |
+| Mainnet fork | `npm run test:fork` in `programs/vault/test` | 4/4 with fresh Jupiter routes on Agave 4.5.0-alpha.4, one of them buying and selling a Token-2022 token; that case needed a second route after a stale one also failed without the vault |
+| Reviewer demo | `node scripts/reviewer-demo.mjs --record-build --ic-local` | 7 passed, 0 failed, 7 not checked (nothing is deployed or released). It rebuilt and recorded the program, checked the 55 model claims, and ran the extraction and proof check in its container: 37 claims, 1,005 theorems, on the three standard axioms |
+
+All at `a239dbe`, except the mainnet fork, which ran just before the last changes to comments and page
+wording, on a build with the same recorded program hash. Not run: Clippy (not installed there), a phone, devnet, Miri, a second computer,
+and a read of Pyth's account through a real endpoint.
+
 ### A reading of the whole stack (`review/proof-wording`)
 
 **Not deployed.** Separate AI readers went over the Rust, both sets of proofs, and the

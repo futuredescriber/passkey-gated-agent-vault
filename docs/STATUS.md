@@ -5,7 +5,7 @@ Nothing is released, no page is hosted, nothing is locked, and nobody
 independent has audited the code. A throwaway program was deployed to devnet
 for the runs listed below; it is older than this code.
 
-This page is the state of `main` on 2026-12-24. How each result was
+This page is the state on 2026-12-28, with the daily limit. How each result was
 reached, and every older one, is in [History](HISTORY.md).
 [Architecture](ARCHITECTURE.md) explains how the vault works.
 
@@ -13,10 +13,10 @@ reached, and every older one, is in [History](HISTORY.md).
 
 | Part | What there is |
 |---|---|
-| Program, `programs/vault` | 21 instructions, 3,904 lines of Rust (1,664 in `src/`, 2,240 in the rules crate `core/`; non-blank, non-comment, without tests), `vault.so` 110,616 bytes, no keys compiled in. `wallet_open` is the only way to open a vault. A 6,300-byte account holds a treasury that never trades, up to three trading sleeves, and one list of up to eight sales. A sleeve's token list is fixed, or changed only by the passkey, or, if the owner chose so at the opening, there is none |
+| Program, `programs/vault` | 22 instructions, 3,968 lines of Rust (1,681 in `src/`, 2,287 in the rules crate `core/`; non-blank, non-comment, without tests), `vault.so` 113,064 bytes, no keys compiled in. `wallet_open` is the only way to open a vault. A 4,628-byte account holds a treasury that never trades, up to three trading sleeves, one list of up to eight sales, and one daily limit on buys less sales for SOL and one for USDC, under maximums that never change. One trade and sales have no limit. A sleeve's token list is fixed, or changed only by the passkey, or, if the owner chose so at the opening, there is none |
 | Client, `packages/vault-client` | Transaction builders and account decoding, no dependencies |
 | Owner kit, `packages/kit` | A command line for setup, checking a release and an opening, closing and recovery. One dependency, `@noble/curves` |
-| Pages, `apps/approval-page` | Static setup and approval pages: opening by phone or browser extension, trades, sale lists, moves, withdrawal, exit, adding or removing a token, lockdown |
+| Pages, `apps/approval-page` | Static setup and approval pages: opening by phone or browser extension, trades, sale lists, moves, withdrawal, exit, adding or removing a token, changing the daily limit, lockdown. Limits are typed in US dollars |
 | Hermes plugin, `integrations/hermes` | 10 tools and an approval watcher. It has no tool for sale lists and finds no trades of its own |
 | Proofs, `formal` and `formal-extracted` | 55 claims about a hand-written model and 37 about the Rust rules, each [explained in plain words](../formal/CLAIMS.md) |
 | Release checks, `scripts` | A reproducible build and a one-command [reviewer demo](VERIFIABLE-SETUP.md#measure-for-the-loop) |
@@ -28,32 +28,33 @@ fork tests (a local copy of mainnet state) and the devnet runs.
 
 | Check | Result | At |
 |---|---|---|
-| Rust host tests | 62 and 5 passed | `96896b3` |
-| Client, kit | 34 of 34, 230 of 230 | `034dcfd` |
-| Plugin | 90 Node, 41 Python | `96896b3` |
-| Page unit tests and file hashes | 132 of 132; hashes match | `3e710e9` |
-| Hand-written model | 55 claims, on Lean's three standard axioms | `96896b3` |
-| Extracted rules | Generated files match; 37 claims, 993 theorems, on the same axioms | `96896b3` |
-| Built program (LiteSVM), and its fuzzer | 244 of 244; 50,000 longer fuzzer steps, no violation | `96896b3` |
-| Pages in a browser | 80 of 81 with a virtual passkey, on a busy machine; the failed file then passed alone | `3e710e9` |
-| Reproducible build | Built with `solana-verify` on one computer and [recorded](../scripts/expected-build.json) | `96896b3` |
-| Local validator | 6 of 6; none of them uses a sale list | `96896b3` |
-| Page canister, on a local replica | The reviewer demo's checks passed | `96896b3` |
-| Page canister test file | 9 of 9 | Older program, [sale lists](HISTORY.md#sale-lists-vaultsale-list) |
-| Mainnet fork with Jupiter routes | 4 of 4 | Older program, `0827d9f` |
-| Kit and plugin, end to end | 2 of 2 each | `96896b3` |
+| Rust host tests | 76 and 5 passed | `a239dbe` |
+| Client, kit | 36 of 36, 233 of 233 | `a239dbe` |
+| Plugin | 92 Node, 41 Python | `a239dbe` |
+| Page unit tests and file hashes | 139 of 139; hashes match | `a239dbe` |
+| Hand-written model | 55 claims, on Lean's three standard axioms | `a239dbe` |
+| Extracted rules | Generated files match; 37 claims, 1,005 theorems, on the same axioms | `a239dbe` |
+| Built program (LiteSVM), and its fuzzer | 250 of 250; 50,000 fuzzer steps, no violation | `a239dbe` |
+| Pages in a browser | 84 of 84, with a virtual passkey | `a239dbe` |
+| Reproducible build | Built with `solana-verify` on one computer and [recorded](../scripts/expected-build.json) | `a239dbe` |
+| Local validator | 6 of 6; none of them uses a sale list or changes a daily limit | `a239dbe` |
+| Page canister, on a local replica | The reviewer demo's checks passed | `a239dbe` |
+| Page canister test file | 9 of 9 | `a239dbe` |
+| Mainnet fork with Jupiter routes | 4 of 4 | Just before `a239dbe`, on a build with the same program hash |
+| Kit and plugin, end to end | 2 of 2 each | `a239dbe` |
 | Devnet, with Phantom | A first run, a Chrome rehearsal, two iPhone runs (Safari, Face ID) | Before sleeves and sale lists |
 
-"Older program" means before a token could be removed from a list and before
-sleeves without a list. CI repeats the first six on every push.
+CI repeats the first six on every push.
 
 ## What has not been tested
 
 - **Devnet or a phone with the current program.** The devnet runs used an older
-  one, without sleeves, moves, sale lists, token removal or sleeves without a
-  list. No phone has opened the screens for those, the kit's screens, or the links that reopen a page in Safari or Chrome.
+  one, without sleeves, moves, sale lists, token removal, sleeves without a
+  list or the daily limit. No phone has opened the screens for those, the kit's screens, or the links that reopen a page in Safari or Chrome.
 - **Mainnet.** Nothing has run there. It is not known whether mainnet RPC
   providers accept the v1 transactions that swaps and the opening use.
+- **The SOL price from the live network.** The page tests use a copy of Pyth's price
+  account on a local validator. A page whose endpoint gives no price asks the owner to type it.
 - **Other devices and wallets.** Android, Firefox, browsers without CSS
   `:has()`, third-party passkey managers, Solflare, Backpack and Android wallet
   handoff. Browser tests use a virtual passkey.
@@ -67,7 +68,9 @@ sleeves without a list. CI repeats the first six on every push.
   worker configuration, or on Windows.
 - **The plugin with a real trade route.** The fork tests send v1 transactions
   and the plugin sends v0, where some routes do not fit and are refused.
-- **`agent-vault recover` against the real program,** the typed `close` prompt
+- **`agent-vault recover` with the refund key or from a settings code against the real
+  program** (the source wallet's key and an opening signature were, on a local
+  validator, without the command line), the typed `close` prompt
   against a real validator, and `sweep-stray` and `sweep-in` on devnet.
 - **`host-local.mjs`** as root or with Tailscale, a mainnet-pinned page in a
   browser, and `close_to_source` signed by the source wallet on devnet.
@@ -84,11 +87,20 @@ Also:
 
 **Money**
 
-- **The vault's rent never comes back:** 0.032654 SOL at mainnet's 2026-12-01 rate.
+- **The vault's rent never comes back:** 0.024160 SOL at mainnet's 2026-12-01 rate.
 - **SOL sent to the deposit address before the opening** is stuck unless that
   vault is opened later and `sweep_in` is called.
-- **Selling limits count what a token cost, not what it is worth.** One bad
-  approved sale of a token that has risen can lose more than the buy limit.
+- **Sales have no limit.** One approved sale with a bad minimum can lose all that
+  the position is worth, and one approved list covers eight sales.
+- **One approved buy can use the whole daily limit,** and a new limit starts to free up
+  as each buy turns 24 hours old. It limits what goes in, not what is lost over time.
+- **The daily limit counts buys with a reserve asset, not all of it that leaves.** A USDC sleeve
+  that sells SOL it bought is not counted against the SOL limit.
+- **A SOL limit is an amount of SOL.** The pages convert dollars once, at the price they
+  read or the owner types; its dollar value then moves with SOL's price.
+- **The SOL price comes from the page's network endpoint.** A dishonest one can make a maximum far
+  too high. The page shows the price and the amounts and asks the owner to compare the price elsewhere.
+- **A maximum daily limit can never be changed.** The program takes any, however large.
 - **A token can be frozen by its issuer.** The program's mint checks accept one
   whose issuer can freeze accounts. A frozen token cannot be sold and keeps its
   place among a sleeve's eight positions; eight of them stop new buys. This is
@@ -106,8 +118,7 @@ Also:
   on one sale: at most about 0.002 SOL, once per account and cut. Read in the token
   program's source, not reproduced; which version runs on mainnet was not checked.
 - **An approval covers exactly the terms the agent wrote.** With a minimum of
-  one unit, ten approvals within an hour can lose 2.5 SOL at the program's
-  largest limits. The pages warn about such a minimum.
+  one unit, one approved buy can lose the whole day's limit. The pages warn about such a minimum.
 - **A list's sales share one window,** 120 seconds unless set otherwise at
   setup. By arithmetic, a list of eight needs about 300 if each sale waits to
   be final.
@@ -122,14 +133,21 @@ Also:
   `close` report nothing left. The tokens stay in the vault, and a later run
   through an honest RPC can move them, only to the source wallet.
 - Tokens that cannot be transferred, or that need a transfer hook, stay put.
+- A withdrawal is refused while the owner's own account for that token has a delegate or
+  a close authority. Sweeps after a close still pay such an account, except classic
+  wrapped SOL, which arrives as SOL. Token-2022's own wrapped SOL arrives as that token.
+- The layout test compares the place of every field and the size of every struct. A change
+  only to a field's number type or meaning needs a new tag too, and no test notices it.
 - The pages cannot sweep SOL at the deposit address or stray tokens. That needs
   the kit, and a vault opened by phone has no kit setup file.
-- A program replaced in place by a version with another account size refuses its
+- A program replaced in place by a version with another account layout refuses its
   own older vaults, closing included: close them first. Vaults and settings of
   the older prototypes are refused.
 
 **The agent key and RPCs**
 
+- The plugin adopts only a vault opened by the payout wallet named when the setup link was
+  made. An owner who opens it from another wallet has a working vault that the plugin does not find.
 - The plugin's checks stop a mistaken agent that uses its tools, not someone who
   holds the agent key. They also miss tokens in the agent's other accounts, a
   difference between the simulation and what lands, and the fee of a failed swap.
@@ -142,6 +160,8 @@ Also:
 
 **Pages and wallets**
 
+- A phone whose clock is more than five minutes behind Solana's is refused by the
+  approval page until it is set right, whatever the owner wants to do.
 - An RPC address typed into a page stays in browser history. Never use one that
   contains a private key.
 - Setup started in a private Safari tab, or in another browser than the one that
@@ -178,7 +198,7 @@ These were seen in earlier runs and have not been reproduced since.
 ## Not built
 
 - Closing with the source wallet from a wallet app. `agent-vault recover` needs
-  that wallet's key file.
+  that wallet's key file, and another key to pay the fees.
 - Mobile wallets other than Phantom on iOS.
 - Sweeping the deposit address and stray tokens from the pages.
 - A trade router, or a way to cancel a proposal from the plugin.
@@ -190,7 +210,8 @@ These were seen in earlier runs and have not been reproduced since.
 2. With the owner's approval, deploy under a new program ID, host the pinned
    pages over HTTPS, and run the
    [real-device checklist](../apps/approval-page/REAL_DEVICE_CHECKLIST.md) with
-   throwaway keys.
+   throwaway keys. Pin an endpoint in the pages
+   ([why](../apps/approval-page/README.md#releases-must-pin-an-endpoint)).
 3. Check rent and the token programs again. On 2026-12-01 devnet's Token-2022
    and Lighthouse could still be upgraded; mainnet's Lighthouse could not.
 
