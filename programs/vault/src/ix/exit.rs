@@ -82,8 +82,9 @@ pub fn close_to_source(program_id: &Address, accounts: &mut [AccountView], data:
 
 /// `sweep` (anyone, while exiting): empties one token account of a sleeve
 /// into the exit destination's associated token account and, if `close` is
-/// 1, closes it so its rent goes to the destination wallet. Wrapped SOL with
-/// `close` = 1 is unwrapped: the account is closed straight to the wallet.
+/// 1, closes it so its rent goes to the destination wallet. Wrapped SOL is
+/// always unwrapped: the account is closed straight to the wallet, whatever
+/// `close` says.
 /// Accepts any token account the sleeve owns, not only associated ones, and
 /// any mint (the token checks do not apply on the way out).
 ///

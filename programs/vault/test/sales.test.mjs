@@ -8,15 +8,16 @@ import assert from 'node:assert/strict';
 import { Env, PROGRAM_ID, V, act, confirmedVault, fundSleeve, newPasskey, passkeyAction, propose, sleeveOf, swapIxs } from './harness.mjs';
 
 const I = V.instructions;
-const CAP = 100_000_000n; // 0.1 SOL a trade
-const UNITS = 1_000_000n; // bought of each token for one cap
+const windowOf = (v) => v.reserveWindows.find((w) => w.mint === V.WSOL_MINT).spent.reduce((a, b) => a + b, 0n);
+const CAP = 100_000_000n; // 0.1 SOL a buy
+const UNITS = 1_000_000n; // bought of each token in one buy
 
-/** A vault whose sleeve 1 holds `n` tokens, each bought for the per-trade cap; the 24-hour cap is five trades. */
+/** A vault whose sleeve 1 holds `n` tokens, each bought for `CAP`; the daily limit is five buys. */
 async function market(n, options = {}) {
   const env = await Env.create();
   const tokens = [];
   for (let i = 0; i < n; i++) tokens.push(await env.createMint());
-  const sleeves = [I.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: CAP, dayCap: 5n * CAP, strict: true, tokens, ...options }];
+  const sleeves = [I.TREASURY, { reserveMint: V.WSOL_MINT, strict: true, tokens, ...options }];
   const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves }, trading: BigInt(n) * CAP });
   await env.mintTo(V.WSOL_MINT, await env.ata(ctx.executor.address, V.WSOL_MINT), 3_000_000_000n);
   for (const [i, t] of tokens.entries()) {
@@ -102,7 +103,8 @@ test('eight tokens sell from one tap, in one day, though the 24-hour cap is five
   const v = env.vault(ctx.vault);
   assert.deepEqual([v.sales.state, v.sales.left, v.proposal.state], [0, 0, 0]);
   assert.deepEqual(v.sleeves[1].positions, []);
-  assert.equal(v.sleeves[1].sellWindow.spent.reduce((a, b) => a + b, 0n), 8n * CAP);
+  // Nothing recent was counted, so what the sales brought back makes no room beyond the limit.
+  assert.equal(windowOf(v), 0n);
   t.diagnostic(`record: ${recorded.bytes} bytes, ${recorded.cu} CU; approve: ${tap.bytes} bytes, ${tap.cu} CU; sales with a stand-in route: ${cus.join(', ')} CU`);
   // The vault is free for the next proposal at once.
   await env.mintTo(V.WSOL_MINT, m.wsol, 1n);

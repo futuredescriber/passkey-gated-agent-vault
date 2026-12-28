@@ -253,17 +253,17 @@ able to change them, and do not rely on this setup.
 page still cannot move money by itself:
 
 - Every approval needs your passkey tap on your phone.
-- The program enforces the per-trade cap and the 24-hour caps.
+- The program enforces the daily limit on buys, under its fixed maximum.
 - Withdrawals and closing pay only the funding wallet.
 
 A replaced page could still trick you into approving a bad trade, or adding
-a bad token on an expandable vault, inside those caps, again and again. The
-caps do not limit total loss over time
+a bad token on an expandable vault, again and again: buys within the daily
+limit, sales without one. The limit does not cap total loss over time
 ([architecture](../../docs/ARCHITECTURE.md#what-must-be-trusted)). It could
 make you sign a lock down or an exit, which are permanent. It can read the
 refund key your phone keeps for that address and close the vault, which
 pays only the funding wallet. And a replaced **setup** page, used when the
-vault is opened, could open it with other caps, tokens or agent than it
+vault is opened, could open it with other limits, tokens or agent than it
 shows. Check a new vault with the kit before you fund it further.
 
 ### Who can read the pages

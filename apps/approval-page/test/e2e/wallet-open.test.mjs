@@ -10,12 +10,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildSetup, readSetup } from '../../../../packages/kit/src/setup.js';
+import { reserveAmount } from '../../../../packages/kit/src/setup-rules.js';
 import { checkOpening } from '../../../../packages/kit/src/opening.js';
 import { createRpc } from '../../../../packages/kit/src/rpc.js';
 import { keyFile } from '../../../../programs/vault/test/rpc-env.mjs';
 import {
   H, ORIGIN_A, PORT_A, PROGRAM_ID, RPC, S, T, V,
-  createLookupTable, enrol, env, feeKey, genesis, hostOf, newDevice, noRequestBeforePrompt, open, setup, sleep, teardown, textOf, waitState,
+  confirmAndGo, createLookupTable, enrol, env, feeKey, genesis, hostOf, newDevice, noRequestBeforePrompt, open, setup, sleep, teardown, textOf, waitState,
 } from './env.mjs';
 
 const OLDER = T.OLDER_VAULT;
@@ -164,7 +165,7 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
     programId: PROGRAM_ID,
     network,
     origin: ORIGIN_A,
-    defaults: { agentFee: 5_000_000, perTradeCap: 10_000_000, dayCap: 50_000_000 },
+    defaults: { agentFee: 5_000_000 },
   };
   const checked = await checkOpening({
     rpc: createRpc(RPC),
@@ -190,6 +191,28 @@ test('wallet-open refuses v1 settings, bad inputs, and signs a kind-14 proof tha
   assert.equal(await waitState(page, ['check-confirmed', 'check-waiting', 'check-stop', 'error', 'failed']), 'check-confirmed', await textOf(page, 'main'));
   assert.equal(await textOf(page, '#check-creator'), wallet.address);
   assert.match(await textOf(page, '#check'), /Everything on Solana matches your setup/);
+
+  // The check shows the daily limits on Solana now, not the setup's: here after a cut and then a raise that waits.
+  const settingsShown = async () => {
+    assert.equal(await open(page, `${ORIGIN_A}/setup/#${checkHash}&${new URLSearchParams({ rpc: RPC })}`), 'check-confirmed');
+    return page.locator('#check-settings').textContent();
+  };
+  const spend = (n) => `can spend at most ${reserveAmount(n, V.WSOL_MINT)} more on buys`;
+  const limitFee = await feeKey();
+  const changeLimit = async (dollars, word) => {
+    assert.equal(await open(page, `${ORIGIN_A}/#${new URLSearchParams({ do: 'daylimit', vault: s.vault, rpc: RPC, fee: limitFee.b58 })}`), 'ready');
+    await page.fill('#usd-price', '100');
+    await page.fill('#usd-limit', dollars);
+    assert.equal(await confirmAndGo(page, word), 'done', await textOf(page, '#status'));
+  };
+  const first = V.dayLimitFor(env.vault(s.vault), V.WSOL_MINT);
+  assert.ok((await settingsShown()).includes(spend(first.limit)));
+  await changeLimit('1', null);
+  await changeLimit('2', 'RAISE');
+  const shown = await settingsShown();
+  assert.ok(shown.includes(spend(10_000_000n)), shown);
+  assert.ok(shown.includes(`Maximum daily limit, fixed for good: ${reserveAmount(first.maximum, V.WSOL_MINT)}`), shown);
+  assert.match(shown, /A raise to 0\.02 SOL is waiting\. It starts at /);
 
   // #do=check with a bad openSig stops or waits (never confirms)
   const wrongSig = V.base58Encode(new Uint8Array(64).fill(9));

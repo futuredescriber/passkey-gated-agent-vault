@@ -5,13 +5,14 @@
 use crate::bytes::Reader;
 use crate::common::*;
 use crate::cpi::transfer_checked;
-use crate::error::VaultError;
+use crate::error::{core, VaultError};
 use crate::message::KIND_WITHDRAW;
 use crate::passkey;
 use crate::state::*;
 use crate::token::{read_destination_account, read_mint, read_mint_base, read_sleeve_account};
 use crate::require;
 use pinocchio::{AccountView, Address, ProgramResult};
+use vault_core::account::check_no_other_authority;
 
 /// `execute_move` (anyone): carries out the approved move between two sleeves
 /// of the vault once, inside the execution window: exactly the approved
@@ -62,7 +63,7 @@ pub fn execute_move(program_id: &Address, accounts: &mut [AccountView], data: &[
 /// (u64) | clientDataJSON.
 /// Signed payload: mint (32) | amount (u64) | decimals (u8) | destination wallet (32).
 /// The destination's token account must exist, be initialised, and still be
-/// owned by the destination wallet.
+/// owned by the destination wallet, with no delegate and no close authority.
 pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8]) -> ProgramResult {
     let [vault_acc, treasury, treasury_account, destination_account, mint, token_program, instructions] = accounts
     else {
@@ -96,6 +97,9 @@ pub fn withdraw(program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         amount,
     )
     .map_err(VaultError::from)?;
+
+    // Nobody but the destination wallet can take what arrives.
+    core(check_no_other_authority(&t))?;
 
     // The decimals are signed too, so the amount reads the same on every page.
     let mut payload = [0u8; 73];

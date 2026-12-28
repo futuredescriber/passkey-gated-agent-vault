@@ -165,16 +165,13 @@ test('sweep_stray unwraps wrapped SOL straight to the source wallet (both addres
     assert.equal(env.lamports(ctx.creator.address) - sol, all);
     assert.equal(env.account(a), null);
     assert.equal(env.balance(wsolDest), 0n);
-    // close = 0: the balance moves as wrapped SOL to the wallet's associated account.
+    // close = 0 pays the same way, never as wrapped SOL.
     const b = await stray(env, owner, V.WSOL_MINT, 3_000_000n);
+    const [allB, solB] = [env.lamports(b), env.lamports(ctx.creator.address)];
     await env.ok([strayIx(ctx, { authority, account: b, mint: V.WSOL_MINT, close: false })]);
-    assert.equal(env.balance(wsolDest), 3_000_000n);
-    assert.equal(env.balance(b), 0n);
-    await env.ok([strayIx(ctx, { authority, account: b, mint: V.WSOL_MINT })]);
+    assert.equal(env.lamports(ctx.creator.address) - solB, allB);
     assert.equal(env.account(b), null);
-    // Unwrap the wallet's wrapped SOL again, so the next round starts at 0.
-    await env.ok([{ programAddress: V.TOKEN_PROGRAM, accounts: [{ address: wsolDest, signer: false, writable: true }, { address: ctx.creator.address, signer: false, writable: true }, { address: ctx.creator.address, signer: true, writable: false }], data: V.u8(9) }], [ctx.creator]);
-    await env.ata(ctx.creator.address, V.WSOL_MINT);
+    assert.equal(env.balance(wsolDest), 0n);
   }
 });
 

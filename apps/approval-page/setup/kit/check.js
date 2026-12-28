@@ -6,13 +6,24 @@ import { readReceipts } from './receipts.js';
 import { WrongNetwork, checkNetwork, plain } from './reads.js';
 import { OlderSetup, forbiddenCreators, readSetup } from './setup-rules.js';
 
-const { vault: AT, sleeve: SLEEVE, passkey: PASSKEY } = V.OFFSETS;
+const { vault: AT, sleeve: SLEEVE, dayLimit: DAY_LIMIT, passkey: PASSKEY } = V.OFFSETS;
 
 /** Whether these bytes of a vault are the passkey that `slot` names. They can hold anything, so this only compares hashes. */
 function isPasskey(wire, slot) {
   const length = wire[PASSKEY.originLen];
   return length <= V.MAX_ORIGIN_LEN && V.equalBytes(V.sha256(wire.subarray(PASSKEY.origin, PASSKEY.origin + length)), slot.originHash)
     && V.equalBytes(V.sha256(wire), slot.wireHash);
+}
+
+/**
+ * Whether a daily limit, and a raise if it holds one, are some that the
+ * passkey could have set (`set_day_limit`): within the setup's maximum. Before
+ * the passkey's first action after the opening, they are the setup's.
+ */
+function limitFits(v, i, { maximum, limit }) {
+  const now = v.dayLimits[i];
+  if (v.actionCounter === 1n) return now.limit === limit && now.raise === null;
+  return now.limit <= maximum && (now.raise === null || now.raise.limit <= maximum);
 }
 
 /**
@@ -45,14 +56,14 @@ export function vaultProblem(data, s) {
   put(AT.tag, V.utf8(V.VAULT_TAG), V.u8(s.vaultBump));
   put(AT.passkeyCount, ...[1, 1, s.config.sleeves.length, 1, 1, 0].map(V.u8)); // passkeyCount..unprovenCount
   put(AT.configHash, V.setupHash(s.bytes), creator, s.config.network, ...[s.agent, s.agent, s.refundKey].map(V.addressBytes));
-  put(AT.settingsDelay, V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
+  put(AT.recoveryDelay, V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow));
   put(AT.passkeys, passkey, V.u8(1), V.u64(0));
   put(AT.destinations, creator);
   if (v.exiting) put(AT.exitDestination, creator);
   if (v.sleeves.length !== s.config.sleeves.length) return problem;
   for (const [i, sleeve] of s.config.sleeves.entries()) {
     const at = AT.sleeves + i * V.SIZES.sleeve;
-    put(at, V.addressBytes(sleeve.reserveMint), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
+    put(at, V.addressBytes(sleeve.reserveMint));
     const tokens = sleeve.expandable ? v.sleeves[i].tokens : sleeve.tokens;
     if (tokens.length > 8 || new Set(tokens).size !== tokens.length ||
         tokens.includes(sleeve.reserveMint) || tokens.includes(V.SYSTEM_PROGRAM) ||
@@ -60,9 +71,14 @@ export function vaultProblem(data, s) {
         (v.actionCounter === 1n && String(tokens) !== String(sleeve.tokens))) return problem;
     put(at + SLEEVE.strict, V.u8(sleeve.expandable ? 2 : sleeve.strict ? 1 : 0), V.u8(tokens.length), V.u8(s.sleeves[i].bump));
     put(at + SLEEVE.tokens, ...tokens.map(V.addressBytes));
-    if (i === 0) continue; // the treasury never trades, so its windows and positions stay zero
-    keep(at + SLEEVE.window, at + SLEEVE.strict);
+    if (i === 0) continue; // the treasury never trades, so its positions stay zero
     keep(at + SLEEVE.positions, at + V.SIZES.sleeve);
+  }
+  for (const [i, limit] of s.config.dayLimits.entries()) {
+    if (!limitFits(v, i, limit)) return problem;
+    const at = AT.dayLimits + i * V.SIZES.dayLimit;
+    put(at, V.u64(limit.maximum));
+    keep(at + DAY_LIMIT.current, v.dayLimits[i].raise ? at + V.SIZES.dayLimit : at + DAY_LIMIT.raise);
   }
   put(AT.opened, V.u8(1));
   put(AT.creatorConfirmed, V.u8(1));
@@ -71,7 +87,7 @@ export function vaultProblem(data, s) {
   for (const flag of [AT.lockedDown, AT.exiting]) keep(flag, flag + 1);
   keep(AT.actionCounter, AT.exitDestination);
   keep(AT.proposal, AT.opened); // the proposal, the swap and the reserve windows
-  keep(AT.sales, V.VAULT_LEN); // the sale list, whose last entries stay after it ends
+  keep(AT.sales, AT.dayLimits); // the sale list, whose last entries stay after it ends
   return V.equalBytes(data, want) ? null : problem;
 }
 

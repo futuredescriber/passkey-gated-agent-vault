@@ -11,8 +11,8 @@ proposition `Claim.foo`.
 
 Events are sorted by what their guard (`Allowed`) demands:
 
-* passkey-signed (`Event.passkeySigned`): `walletOpen`, `enroll`, `unlist`, `approve`,
-  `approveSales`, `withdraw`, `exit`, `lock`. Their guard contains `verify`, which asks the
+* passkey-signed (`Event.passkeySigned`): `walletOpen`, `enroll`, `unlist`,
+  `setDayLimit`, `approve`, `approveSales`, `withdraw`, `exit`, `lock`. Their guard contains `verify`, which asks the
   environment's signature relation for a message under the committed
   credential and consumes one action counter.
 * agent-signed: `record`, `recordSales`, `cancel`, `loadSale`, `beginSwap` (the guard compares the
@@ -30,7 +30,7 @@ open Spec
 
 /-- The events whose guard demands a passkey signature (`verify`). -/
 def Event.passkeySigned : Event → Bool
-  | .walletOpen .. | .enroll .. | .unlist .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => true
+  | .walletOpen .. | .enroll .. | .unlist .. | .setDayLimit .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => true
   | _ => false
 
 /-- What a passkey-signed event has the passkey sign: the kind of action, the
@@ -40,6 +40,7 @@ def Event.request (s : State) : Event → Option (Nat × Ticket × Payload)
   | .walletOpen o t => some (14, t, .confirm o.cfg.hash o.signer)
   | .enroll i m t => some (13, t, .addMint m i)
   | .unlist i m t => some (16, t, .removeMint m i)
+  | .setDayLimit m n r t => some (17, t, .dayLimit m n r)
   | .approve p t => some (2, t, .approve p)
   | .approveSales ps t => some (15, t, .approveSales ps)
   | .withdraw w _ t => some (3, t, .withdraw w)
@@ -51,7 +52,7 @@ def Event.request (s : State) : Event → Option (Nat × Ticket × Payload)
     wallet's or recovery key's signature: the agent's own instructions and
     the ones anyone can submit. -/
 def Event.agentOrAnyone : Event → Bool
-  | .walletOpen .. | .enroll .. | .unlist .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => false
+  | .walletOpen .. | .enroll .. | .unlist .. | .setDayLimit .. | .approve .. | .approveSales .. | .withdraw .. | .exit .. | .lock _ => false
   | .close _ => false
   | _ => true
 
@@ -154,6 +155,7 @@ theorem signed_request (g : Allowed d sig now s e) (h : e.passkeySigned = true) 
   case walletOpen o t => exact ⟨14, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
   case enroll i m t => exact ⟨13, t, _, rfl, g.2.2.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.2.2.1.symm⟩
   case unlist i m t => exact ⟨16, t, _, rfl, g.2.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.2.1.symm⟩
+  case setDayLimit m n r t => exact ⟨17, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
   case approve p t => exact ⟨2, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
   case approveSales ps t => exact ⟨15, t, _, rfl, g.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.1.symm⟩
   case withdraw w to t => exact ⟨3, t, _, rfl, g.2.2.2.2, rfl, congrArg (· + 1) g.2.2.2.2.2.1.symm⟩

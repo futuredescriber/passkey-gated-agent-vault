@@ -36,6 +36,11 @@ pub fn process(_program_id: &Address, accounts: &mut [AccountView], data: &[u8])
         let ix = InstructionView { program_id: accounts[4].address(), data: &transfer, accounts: &metas };
         return invoke_with_bounds::<2, _>(&ix, &[&accounts[0], &accounts[1]]);
     }
+    // With no accounts it accepts any data, as a stand-in for a precompile that
+    // never checked a signature (`webauthn.test.mjs`).
+    if accounts.is_empty() {
+        return Ok(());
+    }
     let (target, rest) = accounts.split_first().ok_or(ProgramError::NotEnoughAccountKeys)?;
     let (&count, data) = data.split_first().ok_or(ProgramError::InvalidInstructionData)?;
     let count = count as usize;

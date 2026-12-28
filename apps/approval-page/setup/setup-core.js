@@ -3,7 +3,8 @@
 import * as V from './vault-client/index.js';
 import { verifyP256 } from './chain.js';
 import { MAINNET_BUILD, MAINNET_GENESIS, TESTNET_GENESIS } from './config.js';
-import { DEFAULTS, forbiddenCreators, readSetup, rule, setupSleeves, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
+import { DEFAULTS, TRADING_RESERVES, dayLimitLines, forbiddenCreators, readSetup, rule, setupSleeves, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
+import { centsToUnits, parseDollars } from './dollars.js';
 import { recoverP256 } from './recover-key.js';
 import { LinkError, clean, duration, isCanonicalOrigin, utcTime } from './text.js';
 
@@ -162,12 +163,12 @@ export function prepareWalletOpen({ settings, wallet, amount, programId, deploym
 export const agentRow = (name, key) => (name ? `Agent: ${name} (name from the link, not checked) — ${key}` : `Agent: ${key}`);
 
 /** Human-readable review lines for a wallet-opening proof. */
-export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, networks = {}, tokens = {}, agentName = null }) {
+export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, networks = {}, tokens = {}, agentName = null }) {
   return [
     `Funding wallet (sole payout wallet): ${wallet}`,
     // The passkey signs the settings and the funding wallet; the amount is what the wallet itself signs.
     `Funding amount (your wallet signs this, not the passkey): ${sol(amount)} (${amount} lamports)`,
-    ...(expiresAt === undefined ? [] : [`Proof valid until: ${utcTime(expiresAt, now)} (Unix ${expiresAt})`]),
+    ...(expiresAt === undefined ? [] : [`Proof valid until: ${utcTime(expiresAt)} (Unix ${expiresAt})`]),
     `Network: ${networks[s.network] ?? 'Local test network'} (genesis ${s.network})`,
     `Program: ${s.programId}`,
     `Vault address: ${s.vault}`,
@@ -175,6 +176,7 @@ export function walletOpenSummary({ setup: s, wallet, amount, expiresAt, now, ne
     `Refund key: ${s.refundKey}`,
     `Agent fee: ${sol(s.agentFee)}`,
     `Execution window: ${duration(s.config.executionWindow)}`,
+    ...dayLimitLines(s.config),
     ...sleeveLines(s.config.sleeves, (mint) => (tokens[mint] ? `${tokens[mint].symbol} (${mint})` : mint)),
   ];
 }
@@ -230,7 +232,7 @@ const MAX_STARTER_MINTS = 8;
  * Reads the agent's setup link: `#do=open&agent&salt&amount&mints&mode`, then an optional `&name`
  * (a label, never checked) and an optional `&sleeves` (the trading sleeves after
  * the treasury, each `sol` or `usdc`, comma-separated, at most three; `sol`
- * when absent). `mints` and `mode` are the first trading sleeve's. Only the owner can choose no token list, on the page: a link that asks for it is refused. It carries public values only (no endpoint, no caps); the page shows them all
+ * when absent). `mints` and `mode` are the first trading sleeve's. Only the owner can choose no token list, on the page: a link that asks for it is refused. It carries public values only (no endpoint, no daily limits: the owner types those on the page); the page shows them all
  * before anything is signed. Throws a LinkError, never echoing a value.
  */
 export function parseOpenLink(params, { programId }) {
@@ -286,21 +288,46 @@ export function parseOpenLink(params, { programId }) {
       bad(`sleeves is not one to ${V.MAX_SLEEVES - 1} of sol or usdc`);
     }
   }
-  if (mints.includes(setupSleeves(sleeves)[1].reserveMint)) bad('mints list what the first trading sleeve trades against');
+  if (mints.includes(setupSleeves(sleeves).sleeves[1].reserveMint)) bad('mints list what the first trading sleeve trades against');
   return { agent, salt, amount, mints, mode, name, sleeves };
 }
 
-/** The sleeves a phone link asks for: the treasury, then its trading sleeves. */
-/** `noList` is the owner's own choice on the page: the first trading sleeve then has no token list, whatever the link says. */
-export const linkSleeves = (link, noList = false) => setupSleeves(link.sleeves, noList ? { anyToken: true } : { tokens: link.mints, expandable: link.mode === 'expandable' });
+/**
+ * The sleeves a phone link asks for (the treasury, then its trading sleeves)
+ * and the vault's daily limits. `noList` and `dayLimits` are the owner's own
+ * choices on the page, never the link's: without a list, the first trading
+ * sleeve has none, whatever the link says.
+ */
+export const linkSleeves = (link, { noList = false, dayLimits } = {}) =>
+  setupSleeves(link.sleeves, noList ? { anyToken: true } : { tokens: link.mints, expandable: link.mode === 'expandable' }, dayLimits);
+
+/** What the page fills in, in US dollars, for each reserve asset. The owner can change both. */
+export const SUGGESTED_DOLLARS = Object.freeze({ limit: '500', maximum: '2500' });
+
+/**
+ * The daily limits an owner typed in dollars, as `setupSleeves` takes them:
+ * `typed` is `{ [reserve]: { limit, maximum }, price }`, all as typed.
+ * Throws a sentence for the owner.
+ */
+export function typedDayLimits(typed, reserves) {
+  const price = reserves.includes('sol') ? parseDollars(typed.price) : null;
+  return Object.fromEntries(reserves.map((name) => {
+    const { mint } = TRADING_RESERVES[name];
+    const [limit, maximum] = [typed[name].limit, typed[name].maximum].map((t) => centsToUnits(parseDollars(t), mint, price));
+    if (maximum === 0n) throw new Error('The maximum cannot be zero: the vault could never buy anything.');
+    if (limit > maximum) throw new Error('The daily limit cannot be above the maximum.');
+    return [name, { limit, maximum }];
+  }));
+}
 
 /**
  * The setup for a phone opening: as the kit's `buildSetup` with the release
  * defaults, the link's agent, mints and mode, the new passkey and refund key,
- * and the link's salt (the agent's invitation id, by which it finds the vault).
+ * the daily limits the owner chose (`typedDayLimits`), and the link's salt (the agent's invitation id, by which it finds the vault).
  * `noList`: see `linkSleeves`.
  */
-export function buildOpenSetup({ link, noList = false, passkey, refundAddress, network }) {
+export function buildOpenSetup({ link, noList = false, dayLimits, passkey, refundAddress, network }) {
+  rule(link.sleeves.every((r) => dayLimits?.[r]), 'the owner chooses a daily limit for every reserve asset');
   const addresses = [signingAddress(link.agent, 'the agent key'), signingAddress(refundAddress, 'the refund key')];
   rule(new Set(addresses).size === 2, 'the agent and the refund key must be different');
   if (!(link.salt instanceof Uint8Array) || link.salt.length !== 32) throw new Error('the salt must be 32 bytes');
@@ -309,13 +336,12 @@ export function buildOpenSetup({ link, noList = false, passkey, refundAddress, n
     proposer: link.agent,
     executor: link.agent,
     recovery: refundAddress,
-    settingsDelay: DEFAULTS.settingsDelay,
     recoveryDelay: DEFAULTS.recoveryDelay,
     executionWindow: DEFAULTS.executionWindow,
     passkeys: [{ pubkey: passkey.pubkey, rpIdHash: passkey.rpIdHash, origin: passkey.origin }],
     destinations: [], // the opening wallet becomes the only destination
     singleDestinationOk: true,
-    sleeves: linkSleeves(link, noList),
+    ...linkSleeves(link, { noList, dayLimits }),
   });
   return V.instructions.encodeSetup({ config, agentFee: DEFAULTS.agentFee, salt: link.salt });
 }

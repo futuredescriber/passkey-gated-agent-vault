@@ -1,7 +1,7 @@
 // Getting the money out of a vault that has no saved kit setup, such as one
 // opened from the phone (the setup page's `#do=open`). It needs only what the
 // owner can keep offline: the settings code or the opening transaction's
-// signature, and the refund key or the source wallet's key.
+// signature, the program's address, and the refund key or the source wallet's key.
 //
 // Everything it shows as a destination comes from the vault on chain, never
 // from an option. The steps are those of `closeVault` (close.js), which reads
@@ -39,22 +39,24 @@ async function openingSetup(rpc, programId, signature) {
 /**
  * Works out the setup from `settings` (a vault-settings-v2 code), or from
  * `openSignature` (the opening transaction), or from `vault` (its oldest
- * finalized transactions, which hold the opening). Checks the network before
+ * finalized transactions, which hold the opening). `programId` is always the
+ * owner's own copy of the program's address: a settings code
+ * that names another program is refused. Checks the network before
  * anything else is read: with a settings code, before any read at all.
  * Returns what `readSetup` returns, with `openSignature` if known.
  */
 export async function findSetup(rpc, { programId, settings, openSignature, vault, urls = [], allowMainnet = false }) {
   if (!settings && !openSignature && !vault) throw new Error('name the vault: --settings CODE, --open-signature SIG or --vault ADDRESS');
   if (openSignature !== undefined && !isSignature(openSignature)) throw new Error('invalid --open-signature');
+  if (!programId) throw new Error('--program-id is missing: the program address you saved when you opened the vault. Do not take it from the settings code');
+  V.addressBytes(programId);
   let s;
   if (settings) {
     s = invitationSetup(settings);
-    if (programId && programId !== s.programId) throw new Error('--program-id is not the program in the settings code');
+    if (programId !== s.programId) throw new Error(`the settings code is for the program ${s.programId}, not ${plain(programId)} (--program-id)`);
     requireTestNetwork(s.network, urls, { allowMainnet });
     await checkNetwork(rpc, s.network);
   } else {
-    if (!programId) throw new Error('--program-id is missing. Pass it, or put programId in config.json');
-    V.addressBytes(programId);
     requireTestNetwork(await rpc('getGenesisHash'), urls, { allowMainnet });
     let bytes = openSignature ? await openingSetup(rpc, programId, openSignature) : null;
     if (openSignature && !bytes) throw new Error('that signature is not a finalized, successful vault opening of this program');
@@ -93,14 +95,17 @@ export async function readRecoverable(rpc, s) {
   return v;
 }
 
-/** Simulates one signed transaction, signatures checked. Returns `{ ok, error }`. */
+/** Zeros in place of a key's signature. */
+const unsigned = ({ address }) => ({ address, sign: () => new Uint8Array(64) });
+
+/** Simulates one transaction with nothing signed. Returns `{ ok, error }`. */
 async function simulate(rpc, { payer, signers, instructions }) {
   const { blockhash } = await getBlockhash(rpc);
-  const { bytes } = buildTransaction({ payer, signers, instructions, blockhash });
+  const { bytes } = buildTransaction({ payer: unsigned(payer), signers: signers.map(unsigned), instructions, blockhash });
   const r = await rpc('simulateTransaction', [Buffer.from(bytes).toString('base64'),
     // The blockhash is read at confirmed (getBlockhash), so the simulation must look there too:
     // at finalized a node does not know it yet and answers BlockhashNotFound.
-    { encoding: 'base64', sigVerify: true, commitment: 'confirmed', replaceRecentBlockhash: false }]);
+    { encoding: 'base64', sigVerify: false, commitment: 'confirmed', replaceRecentBlockhash: false }]);
   const err = r?.value?.err;
   return err == null ? { ok: true, error: null } : { ok: false, error: plain(JSON.stringify(err)) };
 }
@@ -145,12 +150,16 @@ async function dryRun(rpc, s, { vault, exiting }, key, payer) {
  * Closes the vault, if it is not closed, and moves everything to its source
  * wallet, as `closeVault` does. `key` is the refund key or the source wallet's
  * key, and any other key is refused before anything is sent. `feePayer` (a
- * key, optional) pays the fees and rent instead. With `dryRun`, nothing is
- * sent. `agreed` is what the owner was shown, `{ destination, exiting }`.
+ * key) pays the fees and rent instead. The source wallet's key needs one, so
+ * that it signs `close_to_source` and nothing else. With `dryRun`, nothing is
+ * signed or sent. `agreed` is what the owner was shown, `{ destination, exiting }`.
  */
 export async function recoverVault({ rpc, setup: s, key, feePayer }, { dryRun: dry = false, agreed, notes = [], pollMs } = {}) {
   const v = await readRecoverable(rpc, s);
   const role = keyRole(s, v.vault, key);
+  if (role === 'source wallet' && (!feePayer || feePayer.address === key.address)) {
+    throw new Error('the source wallet\'s key signs only the close. Pass another key with a little SOL as --fee-payer-file FILE, to pay the fees');
+  }
   const payer = feePayer ?? key;
   const base = { vault: s.vault, destination: v.vault.creatorWallet, role, signer: key.address, feePayer: payer.address,
     openingChecked: !!s.openSignature, exiting: v.exiting };

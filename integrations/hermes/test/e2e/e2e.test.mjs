@@ -290,7 +290,8 @@ test('[e2e] the plugin invites, finds the vault the owner opened with a v1 trans
 
   // 1. The agent's setup link.
   const meme = await env.createMint();
-  const invited = tool('agent_vault_invite', { amount_sol: '0.1', starter_mints: [meme], token_list: 'fixed' });
+  const owner = parseKeyFile(newKey().text, 'owner');
+  const invited = tool('agent_vault_invite', { payout_wallet: owner.address, amount_sol: '0.1', starter_mints: [meme], token_list: 'fixed' });
   assert.equal(invited.ok, true, invited.error);
   const q = new URLSearchParams(invited.result.link.split('#')[1]);
   assert.equal(q.get('agent'), agent.address);
@@ -301,11 +302,9 @@ test('[e2e] the plugin invites, finds the vault the owner opened with a v1 trans
   const passkey = H.newPasskey(origin);
   const refundKey = newKey().address;
   const bytes = buildSetup({ network, agent: q.get('agent'), refundKey, passkeyCode: passkeyCode(passkey), tokens: q.get('mints').split(','),
-    expandable: q.get('mode') === 'expandable', perTradeCap: BigInt(manifest.defaults.perTradeCap), dayCap: BigInt(manifest.defaults.dayCap),
-    agentFee: BigInt(manifest.defaults.agentFee) });
+    expandable: q.get('mode') === 'expandable', agentFee: BigInt(manifest.defaults.agentFee) });
   bytes.set(V.base64urlDecode(q.get('salt')), bytes.length - 32);
   const s = readSetup({ programId: PROGRAM, bytes });
-  const owner = parseKeyFile(newKey().text, 'owner');
   await env.fund(owner.address, 1_000_000_000n);
   await until('the owner wallet funding to finalize', () => env.rpc('getBalance', [owner.address, { commitment: 'finalized' }]).value >= 1_000_000_000);
   const expiresAt = env.now() + 300;

@@ -19,11 +19,13 @@ import * as S from './setup-core.js';
 import * as T from './text.js';
 import * as P from './phantom.js';
 import * as X from './extension.js';
+import { dollarsText, noPrice, priceTooOld, readSolPrice } from './dollars.js';
+import { chosenLimits, limitFields, suggestedLimits } from './limits.js';
 import { ownRpc, setOwnRpc } from './endpoint-store.js';
 import { dropFlow, loadFlow, newFlowId, saveFlow } from './flow-store.js';
 import { NoPendingRefundKey, RefundKeyTaken, loadRefundKey, promoteRefundKey, restoreRefundKey, savePendingRefundKey } from './refund-store.js';
 import { buildOpening, checkOpeningMessage, checkSignedOpening } from './kit/opening-rules.js';
-import { DEFAULTS, NEVER_TRADES, NO_LIST, forbiddenCreators, readSetup, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
+import { DEFAULTS, NEVER_TRADES, NO_LIST, TRADING_RESERVES, forbiddenCreators, readSetup, signingAddress, sleeveLines, sol } from './kit/setup-rules.js';
 import { DEPLOYMENTS, NETWORKS, PAGE_RPC, PROGRAM_ID, TOKENS } from './config.js';
 import { $, Stop, checkNetwork, endpointProblem, fail, inAppStop, li, setState, show, showAddress, stop } from './ui.js';
 
@@ -89,7 +91,7 @@ export async function startOpen(params) {
   let flow = flowId ? loadFlow(store, flowId) : null;
   if (!flow) {
     flowId = newFlowId();
-    flow = { step: 'passkey', link, rpc: PAGE_RPC };
+    flow = { step: 'passkey', link, rpc: PAGE_RPC, limits: suggestedLimits([...new Set(link.sleeves)]) };
     saveFlow(store, flowId, flow);
     store.setItem(linkKey(link.salt), JSON.stringify({ flowId }));
   }
@@ -120,6 +122,7 @@ function progress(state) {
   $('open-no-list').hidden = !(n && state !== 'open-done' && $('open-no-list').textContent); // empty unless the owner chose no token list
   $('open-choose-no-list').hidden = n !== 1; // the setup is made in step 1
   $('open-intro').hidden = n !== 1; // the short welcome, on step 1 only
+  $('open-limits').hidden = !n || state === 'open-done';
 }
 
 const readJson = (s) => {
@@ -207,6 +210,21 @@ async function run(flowId, flow, reply) {
     return fail(e, flow.rpc);
   }
 
+  // The daily limits are the owner's own choice, never the link's: typed here, then shown until the vault is open.
+  const reserves = [...new Set(flow.link.sleeves)];
+  const price = noPrice(); // of this visit only: reopening an unfinished setup never brings back an old one
+  let setPrice = null;
+  const newPrice = () => reserves.includes('sol') && readSolPrice(rpc).then((cents) => cents && flow.step === 'passkey' && setPrice(dollarsText(cents)));
+  if (flow.step === 'passkey') {
+    setPrice = limitFields($('open-limits'), reserves, flow.limits, price, save);
+    newPrice();
+  }
+  const showLimits = () => {
+    const { config } = readSetup({ programId: PROGRAM_ID, bytes: flow.setup });
+    const limits = Object.fromEntries(reserves.map((r) => [r, V.dayLimitFor(config, TRADING_RESERVES[r].mint)]));
+    $('open-limits').replaceChildren(Object.assign(document.createElement('p'), { className: 'small', id: 'limits-exact', textContent: chosenLimits(limits) }));
+  };
+
   // The owner's own choice, never the link's: no token list. Only until the setup is made.
   $('open-no-list-box').onchange = () => {
     if (flow.step !== 'passkey' || button.disabled) return showNoList();
@@ -218,6 +236,7 @@ async function run(flowId, flow, reply) {
   };
 
   const render = async () => {
+    if (flow.setup) showLimits();
     details(flow, flow.setup ? readSetup({ programId: PROGRAM_ID, bytes: flow.setup }) : null, { save, flowId });
     try {
       if (flow.step === 'passkey') return say(passkeySentence(flow.link, solAmount(flow.link.amount)), C.passkeyButton, createPasskey, 'open-passkey');
@@ -254,6 +273,18 @@ async function run(flowId, flow, reply) {
 
   function createPasskey() {
     if (inAppStop()) return; // no passkeys in this browser: say how to leave it
+    if (priceTooOld(price)) {
+      price.own = false;
+      setPrice('');
+      newPrice();
+      return msg('The SOL price here was more than ten minutes old. Check the new one, or type it, and tap again.');
+    }
+    let dayLimits;
+    try {
+      dayLimits = S.typedDayLimits({ ...flow.limits, price: price.text }, reserves);
+    } catch (e) {
+      return msg(e.message);
+    }
     const undo = busy('open-creating');
     const creating = navigator.credentials.create(S.newPasskeyOptions(location.host)); // nothing asynchronous before this call
     creating.then(async (cred) => {
@@ -263,7 +294,7 @@ async function run(flowId, flow, reply) {
       if (!V.equalBytes(rpIdHash, V.rpIdHash(location.hostname))) throw new Error("The passkey's relying party is not this page's host.");
       const passkey = { pubkey: V.compressP256(new Uint8Array(res.getPublicKey())), rpIdHash, origin: location.origin };
       const refund = await newRefundKey();
-      const setup = S.buildOpenSetup({ link: flow.link, noList: flow.noList === true, passkey, refundAddress: refund.address, network: DEPLOYMENTS[PROGRAM_ID] });
+      const setup = S.buildOpenSetup({ link: flow.link, noList: flow.noList === true, dayLimits, passkey, refundAddress: refund.address, network: DEPLOYMENTS[PROGRAM_ID] });
       readSetup({ programId: PROGRAM_ID, bytes: setup });
       // Kept before anything leaves the page: the refund key belongs to these exact settings.
       savePendingRefundKey(store, V.hexEncode(V.setupHash(setup)), refund.secret);
@@ -559,12 +590,12 @@ function askEndpoint(flow, save) {
 
 function details(flow, s, { save, flowId }) {
   const lines = s
-    ? S.walletOpenSummary({ setup: s, wallet: flow.wallet ?? 'not connected yet', agentName: flow.link.name, amount: flow.link.amount, expiresAt: flow.expiresAt ?? undefined, now: Math.floor(Date.now() / 1000), networks: NETWORKS, tokens: TOKENS })
+    ? S.walletOpenSummary({ setup: s, wallet: flow.wallet ?? 'not connected yet', agentName: flow.link.name, amount: flow.link.amount, expiresAt: flow.expiresAt ?? undefined, networks: NETWORKS, tokens: TOKENS })
     : [
       S.agentRow(flow.link.name, flow.link.agent),
       `Funding amount: ${sol(flow.link.amount)} (${flow.link.amount} lamports)`,
       `Agent fee: ${sol(DEFAULTS.agentFee)}`,
-      ...sleeveLines(S.linkSleeves(flow.link, flow.noList === true)),
+      ...sleeveLines(S.linkSleeves(flow.link, { noList: flow.noList === true }).sleeves),
       `Program: ${PROGRAM_ID}`,
     ];
   $('open-lines').replaceChildren(...[...lines, `Network endpoint: ${flow.rpc ? T.clean(flow.rpc, 120) : 'none yet'}`].map((l) => li(l)));
@@ -630,7 +661,9 @@ function showOpened(record, { already, name = null }) {
   $('open-step').textContent = already ? C.already : (key ? C.done : C.doneNoKey).replace('Vault open', () => (name ? `Vault open for ${name}` : 'Vault open'));
   $('open-go').hidden = true;
   $('open-go').onclick = null;
-  $('open-lines').replaceChildren(...(name ? [li(`Agent name: ${name} (name from the link, not checked)`)] : []), li(`Vault address: ${record.vault}`), li(`Opening transaction: ${record.openSig}`));
+  $('open-lines').replaceChildren(...(name ? [li(`Agent name: ${name} (name from the link, not checked)`)] : []), li(`Vault address: ${record.vault}`), li(`Program address: ${PROGRAM_ID}`), li(`Opening transaction: ${record.openSig}`));
+  $('open-save').textContent = C.save(!!key);
+  $('open-save').hidden = false;
   $('open-warnings').replaceChildren(li(T.SOURCE_LIMITS));
   $('open-checked').textContent = '';
   $('open-rpc-form').hidden = true;

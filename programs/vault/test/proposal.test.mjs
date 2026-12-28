@@ -20,7 +20,7 @@ async function openFresh(opts = {}) {
 }
 const cancelIx = (ctx) => I.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault });
 
-test('[P5][BC-Q3] the sleeve reserve must be on one side of every swap; buys above the per-trade cap are refused at once (opened vault)', async () => {
+test('[P5][BC-Q3] the sleeve reserve must be on one side of every swap; buys above the daily limit are refused at once (opened vault)', async () => {
   const env = await Env.create();
   const [meme, meme2] = [await env.createMint({ decimals: 5 }), await env.createMint()];
   const ctx = await confirmedVault(env, { tokens: [meme, meme2] });
@@ -28,10 +28,10 @@ test('[P5][BC-Q3] the sleeve reserve must be on one side of every swap; buys abo
   await env.fails([propose(ctx, { inputMint: meme2, outputMint: meme, amount: 1n })], [ctx.proposer], 'ReserveNotOnOneSide');
   await env.fails([propose(ctx, { inputMint: V.USDC_MINT, outputMint: meme, amount: 1n })], [ctx.proposer], 'ReserveNotOnOneSide');
   await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: V.WSOL_MINT, amount: 1n })], [ctx.proposer], 'WrongMint');
-  await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 100_000_001n })], [ctx.proposer], 'TradeCap');
-  await env.ok([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 100_000_000n })], [ctx.proposer]);
+  await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 500_000_001n })], [ctx.proposer], 'WindowCap');
+  await env.ok([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 500_000_000n })], [ctx.proposer]);
   await env.ok([cancelIx(ctx)], [ctx.proposer]);
-  // A sell needs units the sleeve bought (see sell-cost-cap.test.mjs).
+  // A sell needs units the sleeve bought (see bought-units.test.mjs).
   await env.fails([propose(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, amount: 10n ** 15n })], [ctx.proposer], 'NoPosition');
   // A swap's two sleeves must be the same one, which must exist.
   await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 1n, sleeve: 2, toSleeve: 2 })], [ctx.proposer], 'InvalidInstruction');

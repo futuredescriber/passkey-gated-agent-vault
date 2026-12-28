@@ -86,6 +86,10 @@ L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95
 MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
 JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4
 SysvarRent111111111111111111111111111111111
+# Pyth's public SOL/USD price account and the program that owns it, read by the
+# setup and approval pages.
+7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE
+rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ
 # Public genesis hashes (mainnet-beta, devnet, testnet), pinned in the vault
 # client and used by the approval page to name networks.
 5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d

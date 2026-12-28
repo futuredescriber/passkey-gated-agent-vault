@@ -9,7 +9,7 @@ import path from 'node:path';
 import * as V from '../../vault-client/src/index.js';
 import * as Page from '../../../apps/approval-page/setup/setup-core.js';
 import { DEFAULTS, LIMITS, OlderSetup, SOURCE_WALLET, buildSetup, forbiddenCreators, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, WAIT } from '../src/setup.js';
-import { NO_LIST } from '../src/setup-rules.js';
+import { MAXIMUM_FIXED, NOT_LIMITED, NO_LIST, parseReserveAmount, setupSleeves } from '../src/setup-rules.js';
 import { requireTestNetwork, DEVNET } from '../src/rpc.js';
 import { FakeRpc, SYSTEM, account, address } from './fake-rpc.mjs';
 import { CODE, KEYS, OLDER, PASSKEY, olderSetup } from './sample.mjs';
@@ -34,13 +34,11 @@ test('every limit is the one in the program source', () => {
     assert.ok(m, name);
     return m[1].split('*').reduce((n, f) => n * BigInt(f.replaceAll('_', '').trim()), 1n);
   };
-  for (const name of ['MIN_SETTINGS_DELAY_SECS', 'MAX_SETTINGS_DELAY_SECS', 'MIN_RECOVERY_DELAY_SECS', 'MAX_RECOVERY_DELAY_SECS', 'MIN_EXECUTION_WINDOW_SECS', 'MAX_EXECUTION_WINDOW_SECS']) {
+  for (const name of ['MIN_RECOVERY_DELAY_SECS', 'MAX_RECOVERY_DELAY_SECS', 'MIN_EXECUTION_WINDOW_SECS', 'MAX_EXECUTION_WINDOW_SECS']) {
     assert.equal(LIMITS[name], value(name), name);
   }
   for (const name of ['X', 'MIN_AGENT_FEE', 'AGENT_FEE_CAP']) assert.equal(V[name], value(name), name);
   for (const name of ['MAX_TOKENS_PER_SLEEVE', 'MAX_ORIGIN_LEN']) assert.equal(BigInt(V[name]), value(name), name);
-  const wsol = /mint: WSOL_MINT, max_per_trade: ([0-9_]+), max_day_total: ([0-9_]+)/.exec(source);
-  assert.deepEqual([LIMITS.MAX_PER_TRADE, LIMITS.MAX_DAY], wsol.slice(1).map((n) => BigInt(n.replaceAll('_', ''))));
 });
 
 test('a setup from the defaults: exact values, a fresh salt each time, and nothing silent', () => {
@@ -51,7 +49,8 @@ test('a setup from the defaults: exact values, a fresh salt each time, and nothi
   assert.throws(() => buildSetup({ ...input, backup: REFUND }), /unknown setting: backup/);
   assert.equal(s.agentFee, V.DEFAULT_AGENT_FEE);
   assert.equal(V.toAddress(s.config.network), NETWORK);
-  assert.deepEqual(s.config.sleeves, [I.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: DEFAULTS.perTradeCap, dayCap: DEFAULTS.dayCap, strict: true, tokens: [] }]);
+  assert.deepEqual(s.config.dayLimits, [{ mint: V.USDC_MINT, maximum: 0n, limit: 0n }, { mint: V.WSOL_MINT, maximum: 1_250_000_000n, limit: 1_250_000_000n }]);
+  assert.deepEqual(s.config.sleeves, [I.TREASURY, { reserveMint: V.WSOL_MINT, strict: true, tokens: [] }]);
   assert.ok(I.slotMatches(s.config.passkeys[0], PASSKEY));
   assert.equal(s.deposit, V.intakeAddress(PROGRAM, bytes)[0]);
   assert.equal(s.vault, V.setupVaultAddress(PROGRAM, bytes)[0]);
@@ -75,40 +74,37 @@ test('each rule the program enforces is checked on the exact bytes', () => {
   const check = (b) => readSetup({ ...ON, bytes: b });
   const L = LIMITS;
   const good = {
-    'smallest delays': config({ settingsDelay: L.MIN_SETTINGS_DELAY_SECS, recoveryDelay: L.MIN_RECOVERY_DELAY_SECS, executionWindow: L.MIN_EXECUTION_WINDOW_SECS }),
-    'largest delays': config({ settingsDelay: L.MAX_SETTINGS_DELAY_SECS, recoveryDelay: L.MAX_RECOVERY_DELAY_SECS, executionWindow: L.MAX_EXECUTION_WINDOW_SECS }),
-    'largest caps': config({}, { perTradeCap: L.MAX_PER_TRADE, dayCap: L.MAX_DAY }),
-    'equal caps': config({}, { perTradeCap: 5n, dayCap: 5n }),
+    'smallest delays': config({ recoveryDelay: L.MIN_RECOVERY_DELAY_SECS, executionWindow: L.MIN_EXECUTION_WINDOW_SECS }),
+    'largest delays': config({ recoveryDelay: L.MAX_RECOVERY_DELAY_SECS, executionWindow: L.MAX_EXECUTION_WINDOW_SECS }),
+    'a limit below the maximum': config({ dayLimits: [{ mint: V.WSOL_MINT, maximum: 9n, limit: 5n }] }),
+    'zero limits': config({ dayLimits: [] }),
+    'the largest limits': config({ dayLimits: [V.USDC_MINT, V.WSOL_MINT].map((mint) => ({ mint, maximum: (1n << 64n) - 1n, limit: (1n << 64n) - 1n })) }),
     'eight tokens': config({}, { tokens: tokens.slice(0, 8) }),
     'no tokens': config({}, { tokens: [] }),
+    'two sleeves on one reserve': config({ sleeves: [I.TREASURY, ...[0, 1].map(() => I.decodeConfig(base.config).sleeves[1])] }),
     'no token list': config({}, { strict: false, tokens: [] }),
   };
   for (const [name, c] of Object.entries(good)) assert.doesNotThrow(() => check(bytes(c)), name);
   const bad = {
-    'settings delay too short': [config({ settingsDelay: L.MIN_SETTINGS_DELAY_SECS - 1n }), /settings delay/],
-    'settings delay too long': [config({ settingsDelay: L.MAX_SETTINGS_DELAY_SECS + 1n }), /settings delay/],
     'recovery delay too short': [config({ recoveryDelay: L.MIN_RECOVERY_DELAY_SECS - 1n }), /recovery delay/],
     'recovery delay too long': [config({ recoveryDelay: L.MAX_RECOVERY_DELAY_SECS + 1n }), /recovery delay/],
     'execution window too short': [config({ executionWindow: L.MIN_EXECUTION_WINDOW_SECS - 1n }), /execution window/],
     'execution window too long': [config({ executionWindow: L.MAX_EXECUTION_WINDOW_SECS + 1n }), /execution window/],
-    'negative delay': [config({ settingsDelay: -1n }), /settings delay/],
-    'per-trade cap over the ceiling': [config({}, { perTradeCap: L.MAX_PER_TRADE + 1n, dayCap: L.MAX_DAY }), /per-trade cap/],
-    'per-trade cap over the 24-hour cap': [config({}, { perTradeCap: 6n, dayCap: 5n }), /per-trade cap/],
-    '24-hour cap over the ceiling': [config({}, { dayCap: L.MAX_DAY + 1n }), /24-hour cap/],
+    'negative delay': [config({ recoveryDelay: -1n }), /recovery delay/],
+    'a daily limit over its maximum': [config({ dayLimits: [{ mint: V.WSOL_MINT, maximum: 5n, limit: 6n }] }), /daily limit is above its maximum/],
+    'the same for a reserve no sleeve uses': [config({ dayLimits: [{ mint: V.USDC_MINT, maximum: 0n, limit: 1n }] }), /daily limit is above its maximum/],
     'nine tokens': [config({}, { tokens }), /tokens/],
     'a repeated token': [config({}, { tokens: [tokens[0], tokens[0]] }), /twice/],
     'wrapped SOL as a token': [config({}, { tokens: [V.WSOL_MINT] }), /token/],
     'a zero token': [config({}, { tokens: [SYSTEM] }), /token/],
     'a USDC treasury': [config({ sleeves: [{ ...I.TREASURY, reserveMint: V.USDC_MINT }] }), /wrapped SOL/],
-    'a treasury with a cap': [config({ sleeves: [{ ...I.TREASURY, dayCap: 1n }] }), /never trades/],
     'a treasury with a token': [config({ sleeves: [{ ...I.TREASURY, tokens: [tokens[0]] }] }), /never trades/],
     'an expandable treasury': [config({ sleeves: [{ ...I.TREASURY, expandable: true }] }), /never trades/],
     'a treasury without a list': [config({ sleeves: [{ ...I.TREASURY, strict: false }] }), /never trades/],
     'a token named without a list': [config({}, { strict: false, tokens: [tokens[0]] }), /cannot name a token/],
     'five sleeves': [config({ sleeves: [0, 1, 2, 3, 4].map(() => I.TREASURY) }), /one to 4 sleeves/],
     'a trading sleeve on another reserve': [config({}, { reserveMint: V.SYSTEM_PROGRAM }), /wrapped SOL or USDC/],
-    'SOL sleeves over the ceiling together': [config({ sleeves: [I.TREASURY, ...[0, 1].map(() => ({ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: L.MAX_DAY / 2n + 1n, strict: true, tokens: [] }))] }), /together/],
-    'a USDC sleeve listing USDC': [config({}, { reserveMint: V.USDC_MINT, perTradeCap: 1n, dayCap: 1n, tokens: [V.USDC_MINT] }), /reserve cannot be listed/],
+    'a USDC sleeve listing USDC': [config({}, { reserveMint: V.USDC_MINT, tokens: [V.USDC_MINT] }), /reserve cannot be listed/],
     'no refund key': [config({ recovery: null }), /refund key/],
     'two destinations': [config({ destinations: [REFUND, AGENT] }), /no destination/],
     'the single destination was not accepted': [config({ singleDestinationOk: false }), /accepted/],
@@ -133,7 +129,7 @@ test('each rule the program enforces is checked on the exact bytes', () => {
   receiptMode[receiptMode.length - 33] = 0;
   assert.throws(() => check(receiptMode), /unknown opening mode/);
   // Flags that are neither 0 nor 1 decode as false, so they are refused too.
-  const accepted = 4 * 32 + 3 * 8;
+  const accepted = 4 * 32 + 2 * 8;
   const flag = good2.slice();
   assert.equal(flag[accepted], 1);
   flag[accepted] = 2;
@@ -208,16 +204,30 @@ test('passkey codes: the same answers as the page, or stricter', () => {
 test('every fixed setting is shown, with a plain warning when no token can be traded', () => {
   const tokens = [address('token a'), address('token b')];
   const describe = (over) => describeSetup(readSetup({ ...ON, bytes: buildSetup({ ...input, ...over }) }), parsePasskeyCode(CODE)).join('\n');
-  const text = describe({ tokens, perTradeCap: 1_234_567n, dayCap: 1_000_000_000n, agentFee: 1_000_001n });
+  const text = describe({ tokens, agentFee: 1_000_001n, dayLimits: { sol: { maximum: 7_000_000_000n, limit: 1_234_567n } } });
   for (const part of [
     NETWORK, PROGRAM, AGENT, REFUND, SOURCE_WALLET, ...tokens, 'https://vault.example', V.hexEncode(PASSKEY.pubkey).slice(0, 16),
-    '0.001234567 SOL', '1 SOL', '0.001000001 SOL', '3 days', '2 minutes', 'fixed for good',
+    'can spend at most 0.001234567 SOL more on buys than their sales bring back', 'fixed for good: 7 SOL', MAXIMUM_FIXED, NOT_LIMITED, '0.001000001 SOL', '3 days', '2 minutes', 'fixed for good',
     'the funding wallet signs the opening transaction',
   ]) assert.ok(text.includes(part), part);
   assert.doesNotMatch(text, /NEVER TRADE/);
   assert.doesNotMatch(text, /backup wallet|cycles recipient|helper/i);
   assert.match(describe({}), /NEVER TRADE/);
   assert.match(describe({ sleeves: [] }), /NEVER TRADE/, 'the treasury alone holds and pays out');
+});
+
+test('a daily limit starts at its maximum, a reserve no sleeve uses has none, and typed amounts are exact', () => {
+  const at = (sleeves, dayLimits) => {
+    const { dayLimits: all } = setupSleeves(sleeves, {}, dayLimits);
+    return Object.fromEntries([['sol', V.WSOL_MINT], ['usdc', V.USDC_MINT]].map(([name, mint]) => [name, all.filter((l) => l.mint === mint).flatMap((l) => [l.maximum, l.limit])]));
+  };
+  assert.deepEqual(at(['sol', 'usdc']), { sol: [1_250_000_000n, 1_250_000_000n], usdc: [250_000_000n, 250_000_000n] });
+  assert.deepEqual(at(['usdc'], { usdc: { maximum: 7n } }), { sol: [0n, 0n], usdc: [7n, 7n] });
+  assert.deepEqual(at(['sol'], { sol: { limit: 9n } }), { sol: [1_250_000_000n, 9n], usdc: [0n, 0n] });
+  assert.deepEqual(at([]), { sol: [0n, 0n], usdc: [0n, 0n] });
+  assert.throws(() => at(['sol'], { eth: {} }), /sol or usdc/);
+  assert.deepEqual([parseReserveAmount('0.25', V.WSOL_MINT), parseReserveAmount(' 12 ', V.USDC_MINT), parseReserveAmount('0.000001', V.USDC_MINT)], [250_000_000n, 12_000_000n, 1n]);
+  for (const bad of ['', '-1', '1e3', '1,5', '.5', '0.0000001']) assert.throws(() => parseReserveAmount(bad, V.USDC_MINT), /amount such as/);
 });
 
 // ---------------------------------------------------------------- before a setup is used
@@ -258,17 +268,17 @@ test('before a deposit: the live costs, what is left to wrap, and the slot histo
 });
 
 test('before a deposit: refused when the fixed costs leave nothing at X, to the lamport', async () => {
-  // At 8,000 lamports a byte, vaultRent + tokenRent = 8,000 * (6,428 + 293) = 53,768,000.
-  // So X - 53,768,000 = 6,232,000 is the exact agentFee that leaves 0.
+  // At 10,000 lamports a byte, vaultRent + tokenRent = 10,000 * (4,756 + 293) = 50,490,000.
+  // So X - 50,490,000 = 9,510,000 is the exact agentFee that leaves 0.
   const fee = (agentFee) => {
     const r = ready({ bytes: buildSetup({ ...input, agentFee }) });
-    r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 8_000;
+    r.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 10_000;
     return r.check();
   };
-  assert.equal((await fee(6_231_999n)).left, 1n);
+  assert.equal((await fee(9_509_999n)).left, 1n);
   // Someone may already have sent to it, so waiting comes before any new setup.
   const waitFirst = (more) => (e) => e.message.startsWith(`${WAIT} `) && more.test(e.message) && e.message.indexOf('new setup') > WAIT.length;
-  await assert.rejects(fee(6_232_000n), waitFirst(/nothing/));
+  await assert.rejects(fee(9_510_000n), waitFirst(/nothing/));
   const { fake, check } = ready();
   fake.getMinimumBalanceForRentExemption = (size) => (size === 0 ? 10_000_001 : 1);
   await assert.rejects(check(), waitFirst(/agent/));
@@ -386,15 +396,15 @@ test('a saved setup reads back exactly, and anything else is refused', () => {
     && /older helper and cycles-recipient version/.test(e.message) && /do not send again/.test(e.message) && /run setup again/.test(e.message));
 });
 
-test('the treasury, then the trading sleeves: the options are the first one\'s, the others start from the defaults, at most three', () => {
-  const s = readSetup({ ...ON, bytes: buildSetup({ ...input, tokens: [V.USDC_MINT], perTradeCap: 7n, dayCap: 9n, sleeves: ['sol', 'usdc', { reserve: 'sol', expandable: false }] }) });
+test('the treasury, then the trading sleeves: the options are the first one\'s, the others start empty, at most three', () => {
+  const s = readSetup({ ...ON, bytes: buildSetup({ ...input, tokens: [V.USDC_MINT], sleeves: ['sol', 'usdc', { reserve: 'sol', expandable: false }] }) });
   assert.deepEqual(s.config.sleeves[0], I.TREASURY);
-  assert.deepEqual(s.config.sleeves.slice(1).map((x) => [x.reserveMint, x.perTradeCap, x.dayCap, x.expandable === true, x.tokens]), [
-    [V.WSOL_MINT, 7n, 9n, false, [V.USDC_MINT]], [V.USDC_MINT, 5_000_000n, 25_000_000n, true, []], [V.WSOL_MINT, 10_000_000n, 50_000_000n, false, []]]);
+  assert.deepEqual(s.config.sleeves.slice(1).map((x) => [x.reserveMint, x.expandable === true, x.tokens]), [
+    [V.WSOL_MINT, false, [V.USDC_MINT]], [V.USDC_MINT, true, []], [V.WSOL_MINT, false, []]]);
   assert.equal(s.sleeves.length, 4);
   const text = describeSetup(s, { origin: 'https://x.test', pubkey: new Uint8Array(33) }).join('\n');
   assert.match(text, /Treasury: the opening and every deposit land here, .* It never trades\./);
-  assert.match(text, /Sleeve 2: trades against USDC, at most 5\.00 USDC a trade and 25\.00 USDC in 24 hours\./);
+  assert.match(text, /Sleeve 2: trades against USDC\. Its token list holds up to eight/);
   assert.match(text, /only when your passkey approves each move, of any amount/);
   assert.doesNotMatch(text, /NEVER TRADE/);
   assert.throws(() => buildSetup({ ...input, sleeves: ['sol', 'sol', 'sol', 'sol'] }), /at most 3 trading sleeves/);

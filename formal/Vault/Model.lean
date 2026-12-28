@@ -164,6 +164,9 @@ inductive Payload
   | confirm (hash wallet : Nat)
   | addMint (mint : Address) (sleeve : Nat)
   | removeMint (mint : Address) (sleeve : Nat)
+  /-- A new daily limit for a reserve asset, in its base units, and 1 if the
+      owner was shown a raise, else 0. -/
+  | dayLimit (mint : Address) (limit : Nat) (raise : Nat)
   | approve (proposal : Proposal)
   /-- A whole sale list: every sale in it, with all its terms. -/
   | approveSales (sales : List Proposal)
@@ -277,6 +280,10 @@ inductive Event
   | enroll (sleeve : Nat) (mint : Address) (t : Ticket)
   /-- Takes `mint` off sleeve `sleeve`'s list. -/
   | unlist (sleeve : Nat) (mint : Address) (t : Ticket)
+  /-- Changes the daily limit for the reserve asset `mint` (tag 35). The model
+      holds no limits, so it says only who asked for what: the extracted
+      rules' own claims say what a limit does. -/
+  | setDayLimit (mint : Address) (limit : Nat) (raise : Nat) (t : Ticket)
   | record (signer : Address) (p : Proposal)
   | cancel (signer : Address)
   | approve (p : Proposal) (t : Ticket)
@@ -308,6 +315,7 @@ inductive Event
 
 def Event.tags : Event → List Nat
   | .walletOpen .. => [29] | .enroll .. => [28] | .unlist .. => [34]
+  | .setDayLimit .. => [35]
   | .record .. => [1] | .cancel _ => [2]
   | .recordSales .. => [31] | .approveSales .. => [32] | .loadSale .. => [33]
   | .approve .. => [3] | .beginSwap .. => [4] | .finishSwap .. => [5] | .withdraw .. => [7] | .exit .. => [8]
@@ -416,6 +424,8 @@ def Allowed (d : Deployment) (sig : Signatures) (now : Int) (s : State) : Event 
       mint ∉ s.listed i ∧ (s.listed i).length < 8 ∧ verify d sig s now 13 t (.addMint mint i)
   | .unlist i mint t => Active s ∧ i < s.cfg.count ∧ (s.cfg.sleeve i).expandable ∧
       mint ∈ s.listed i ∧ ¬approvedToTrade s now i mint ∧ verify d sig s now 16 t (.removeMint mint i)
+  | .setDayLimit mint limit raise t => Active s ∧ isReserve d mint ∧ limit ≤ max64 ∧
+      verify d sig s now 17 t (.dayLimit mint limit raise)
   | .record signer p => Active s ∧ signer = s.cfg.agent ∧ free s now ∧
       p.seq = s.seq+1 ∧ p.seq ≤ max64 ∧ p.amount > 0 ∧
       p.amount ≤ max64 ∧ p.minOut ≤ max64 ∧ p.recordedAt = now ∧ now < p.approveBy ∧ p.approveBy - now ≤ 1800 ∧
@@ -489,6 +499,7 @@ def controlAfter (now : Int) (s : State) : Event → State
   | .unlist i m _ => { s with listed := fun j => if j = i then (s.listed j).filter (· != m) else s.listed j,
                                slot := s.slot.unlist i m, sales := s.sales.unlist i m,
                                counter := s.counter+1 }
+  | .setDayLimit .. => { s with counter := s.counter+1 }
   | .record _ p => { s with seq := p.seq, slot := .pending p, sales := .empty }
   | .recordSales _ ps => { s with seq := s.seq + ps.length, slot := .empty, sales := .pending ps }
   | .approveSales ps _ => { s with sales := .approved ps now, counter := s.counter+1 }
@@ -505,7 +516,7 @@ def controlAfter (now : Int) (s : State) : Event → State
   | _ => s
 
 def Event.counterUsed : Event → Option Nat
-  | .walletOpen _ t | .enroll _ _ t | .unlist _ _ t | .approve _ t | .approveSales _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
+  | .walletOpen _ t | .enroll _ _ t | .unlist _ _ t | .setDayLimit _ _ _ t | .approve _ t | .approveSales _ t | .withdraw _ _ t | .exit _ t | .lock t => some t.counter
   | _ => none
 def Event.executed : Event → Option Nat
   | .finishSwap p .. => some p.seq
@@ -643,7 +654,7 @@ def after (d : Deployment) (now : Int) (s : State) (e : Event) : State :=
     lamports := applyMoves s.lamports (moves d e)
     tokens := tokenAfter d s e }
 
-/-- The remaining decoder, signer-meta, account, position, cap and successful
+/-- The remaining decoder, signer-meta, account, position, daily-limit and successful
     CPI checks may reject any input. The universal safety results allow every
     interpretation of these checks. -/
 structure Env where

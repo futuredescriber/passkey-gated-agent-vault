@@ -50,6 +50,13 @@ export function showMainnetWarning() {
 }
 export const partNodes = (parts) => parts.map((p) => (typeof p === 'string' || p instanceof Node ? p : p.addr ? el('span', { class: 'addr' }, p.addr) : el('span', { class: 'label' }, p.label)));
 export const li = (parts, attrs = {}) => el('li', attrs, ...partNodes(Array.isArray(parts) ? parts : [parts]));
+/** A field for US dollars, with its label: `[label, input]`; `changed` gets what is typed. */
+export function dollarField(name, words, value, changed) {
+  const input = el('input', { id: `usd-${name}`, inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' });
+  input.value = value;
+  input.addEventListener('input', () => changed(input.value));
+  return [el('label', { for: input.id }, words), input];
+}
 export const status = (msg) => {
   $('status').replaceChildren(...(typeof msg === 'string' ? [msg] : msg));
 };
@@ -265,6 +272,24 @@ export function fail(e, rpc) {
 
 // ---------------------------------------------------------------- the vault as read from Solana
 
+/**
+ * How far Solana's clock, as the endpoint reports it, may be ahead of this
+ * phone's (seconds). What the passkey signs is dated by it. A clock that is
+ * behind only shortens a signature's life, so it is never a reason to refuse.
+ */
+const CLOCK_AHEAD_SECS = 300;
+const phoneNow = () => Math.floor(Date.now() / 1000);
+
+/** Past `t` by the endpoint's clock (`now`) and by this phone's too: only then does a page say "expired". */
+export const hasExpired = (t, now) => now > Number(t) && phoneNow() > Number(t);
+
+/** Stops an approval whose time is over. Where the two clocks disagree, it says so, and does not say "expired". */
+export function refuseIfExpired(what, t, now) {
+  if (now <= Number(t)) return;
+  if (hasExpired(t, now)) throw new Stop(`This ${what} expired at ${utcTime(t)}. It can no longer be approved.`, 'expired');
+  throw new Stop(`This ${what} must be approved by ${utcTime(t)}. The network endpoint says that time is over, but this phone's clock does not. Nothing was sent. Check this phone's date and time, or open the link again in a few minutes.`);
+}
+
 export async function loadVault(rpc, address) {
   const genesis = await N.genesisHash(rpc);
   checkNetwork(genesis);
@@ -284,6 +309,9 @@ export async function loadVault(rpc, address) {
     throw new Stop(`This network endpoint serves a different network (genesis hash ${genesis}) from the one this vault was created for (${V.toAddress(v.network)}). Use an endpoint of the vault's network.`, 'wrong-network');
   }
   const now = Number(V.readI64(clock.data, 32));
+  if (now > phoneNow() + CLOCK_AHEAD_SECS) {
+    throw new Stop(`The network endpoint's clock says ${utcTime(now)}, more than ${CLOCK_AHEAD_SECS / 60} minutes ahead of this phone's. Nothing was sent. If this phone's clock is slow, set its date and time to automatic in its settings, then open the link again. If it is right, use another endpoint.`);
+  }
   return { address, data: acc.data, v, genesis, program: N.programState(PROGRAM_ID, prog, progData), now };
 }
 
@@ -476,7 +504,7 @@ export async function runAction({ rpc, fee }, spec) {
   /** From the tap until the owner may tap again, the choice must stay the one that is signed. */
   const setBusy = (on) => {
     busy = on;
-    for (const control of $('choose').querySelectorAll('input, button')) control.disabled = on;
+    for (const control of $('choose').querySelectorAll('input, button, select')) control.disabled = on;
     update();
   };
 
@@ -489,7 +517,7 @@ export async function runAction({ rpc, fee }, spec) {
       counter: state.v.actionCounter,
       challenge: V.actionChallenge({ programId: PROGRAM_ID, vaultAddress: state.address, vault: state.v, kind, expiresAt, payload, genesisHash: state.genesis, deployments: DEPLOYMENTS }),
     };
-    $('valid-until').textContent = `${utcTime(expiresAt, state.now)} (renewed every minute while this screen is open)`;
+    $('valid-until').textContent = `${utcTime(expiresAt)} (renewed every minute while this screen is open)`;
     update();
   }
 
@@ -714,12 +742,12 @@ export async function runAction({ rpc, fee }, spec) {
       $('after').replaceChildren(...box);
       return setState('not-done');
     }
-    if (after && after.now > p.expiresAt) {
-      outcome('Not done: the signature expired unused. Open the link again if you still want this.', `Not done — confirmed on Solana that nothing changed: this signature expired at ${utcTime(p.expiresAt, after.now)} unused. The network endpoint ${reported}. Open the link again if you still want this.`);
+    if (after && hasExpired(p.expiresAt, after.now)) {
+      outcome('Not done: the signature expired unused. Open the link again if you still want this.', `Not done — confirmed on Solana that nothing changed: this signature expired at ${utcTime(p.expiresAt)} unused. The network endpoint ${reported}. Open the link again if you still want this.`);
       $('after').replaceChildren(...box);
       return setState('not-done');
     }
-    outcome(`Not confirmed yet. Do not sign again before ${utcTime(p.expiresAt, before.now)}; then tap "Check again".`, `Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt, before.now)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
+    outcome(`Not confirmed yet. Do not sign again before ${utcTime(p.expiresAt)}; then tap "Check again".`, `Unknown — could not confirm. The network endpoint ${reported}, but Solana does not show this action yet. This signature stays usable until ${utcTime(p.expiresAt)}: do not sign again before then. After that, tap "Check again": if the vault's action number is still ${T_group(p.counter)}, nothing happened. You can also look at the vault overview.`);
     $('after').replaceChildren(again(), ...box);
     setState('unknown');
   }

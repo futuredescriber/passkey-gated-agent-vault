@@ -173,7 +173,7 @@ test('enrolled phone signs a vault-settings-v2 wallet-opening proof offline and 
       programId: PROGRAM_ID,
       network,
       origin,
-      defaults: { agentFee: 5_000_000, perTradeCap: 10_000_000, dayCap: 50_000_000 },
+      defaults: { agentFee: 5_000_000 },
     };
     const checked = await checkOpening({
       rpc: chain.rpc,

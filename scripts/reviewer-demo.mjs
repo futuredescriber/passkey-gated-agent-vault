@@ -538,11 +538,11 @@ const CLAIMS = [
     assumptions: ['Keys', 'Derived', 'Exec', 'ProgramStep', 'ProgramTrace', 'VaultLinked', 'Outside', 'RouteSpec', 'Op'],
   },
   {
-    claim: 'Total spending accepted by the rolling window in any 24-hour interval never exceeds the configured cap.',
+    claim: 'In any 24 hours, buys paid in one reserve asset spend at most the daily limit more than sales bring back. Sales have no limit.',
     modelTheorem: null,
-    extractedTheorem: 'Proofs.Blueprint.Claims.window_24h_cap',
-    litesvmTest: 'programs/vault/test/sell-cost-cap.test.mjs',
-    assumptions: ['WindowTrace'],
+    extractedTheorem: 'Proofs.Blueprint.Claims.net_buys_within_limit',
+    litesvmTest: 'programs/vault/test/day-limit.test.mjs',
+    assumptions: ['Life'],
   },
   {
     claim: 'An opening transaction contains only the secp256r1 precompile (zero account metas), this program instruction, and ComputeBudget/Lighthouse/Memo siblings.',

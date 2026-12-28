@@ -105,8 +105,8 @@ add('close_to_source', await env.ok([I.closeToSource({ programId: PROGRAM_ID, au
 // which searches that address's bump (about 1,500 units for each try), so
 // these rows are the highest of OPENS setups.
 {
-  const sleeve = (reserveMint, perTradeCap, dayCap) => ({ reserveMint, perTradeCap, dayCap, strict: true, expandable: false, tokens: [] });
-  const sleeves = [I.TREASURY, sleeve(V.WSOL_MINT, 10_000_000n, 50_000_000n), sleeve(V.USDC_MINT, 5_000_000n, 25_000_000n)];
+  const sleeve = (reserveMint) => ({ reserveMint, strict: true, expandable: false, tokens: [] });
+  const sleeves = [I.TREASURY, sleeve(V.WSOL_MINT), sleeve(V.USDC_MINT)];
   const token = await env.createMint();
   const highest = {};
   const keep = (name, r, note) => { if (!highest[name] || r.cu > highest[name].r.cu) highest[name] = { r, note }; };

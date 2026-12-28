@@ -76,12 +76,12 @@ theorem find_spec (ps : Array position.Position 8#usize) (mint : Bytes32) :
       exact hprev j hj (by scalar_tac)
   · simp
 
-/-- `share(p, units, false)`: for units held, the cost of `units`, rounded
+/-- `share(p, units)`: for units held, the cost of `units`, rounded
     down, which is at most the position's cost. -/
 @[step]
-theorem share_down_spec (p : position.Position) (units : U64)
+theorem share_spec (p : position.Position) (units : U64)
     (hu : units.val ≤ (held p).val) (hh : 0 < (held p).val) :
-    position.share p units false ⦃ r =>
+    position.share p units ⦃ r =>
       ∃ v, r = .Ok v ∧ v.val = (cost p).val * units.val / (held p).val ∧ v.val ≤ (cost p).val ⦄ := by
   unfold position.share
   simp only [LeU64.get, bind_ok]
@@ -94,7 +94,6 @@ theorem share_down_spec (p : position.Position) (units : U64)
     · step as ⟨ c128, hc128 ⟩
       step as ⟨ u128', hu128' ⟩
       step as ⟨ scaled, hscaled ⟩
-      simp only [Bool.false_eq_true, ↓reduceIte]
       step as ⟨ q, hq ⟩
       step as ⟨ m, hm ⟩
       have hle : (cost p).val * units.val / (held p).val ≤ (cost p).val :=
@@ -157,7 +156,7 @@ theorem remove_spec (ps : Array position.Position 8#usize) (mint : Bytes32) (uni
     have hH := hp'.1
     have htv : t.val = min units.val (held p).val := by simp [ht, held]
     have htle : t.val ≤ (held p).val := by rw [htv]; exact Nat.min_le_right _ _
-    step with share_down_spec as ⟨ r, v, hrv, hv, hvle ⟩
+    step with share_spec as ⟨ r, v, hrv, hv, hvle ⟩
     simp only [hrv, core.result.Result.Insts.CoreOpsTry.branch, bind_ok]
     step as ⟨ h1, hh1 ⟩
     split

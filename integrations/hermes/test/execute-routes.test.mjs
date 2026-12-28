@@ -41,7 +41,7 @@ const bytes = buildSetup({ network: NETWORK, agent: agent.address, refundKey: KE
 const settings = `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(bytes)}`;
 const s = readSetup({ programId: PROGRAM, bytes });
 const manifest = { bundle: 'release', network: NETWORK, programId: PROGRAM, origin: 'https://vault.example', upgradeAuthority: null, programHash: '00'.repeat(32), programLength: 1, pages: {}, canister: null,
-  defaults: { agentFee: Number(DEFAULTS.agentFee), perTradeCap: Number(DEFAULTS.perTradeCap), dayCap: Number(DEFAULTS.dayCap) } };
+  defaults: { agentFee: Number(DEFAULTS.agentFee) } };
 function releaseDir(m = manifest) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-release-'));
   fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(m));

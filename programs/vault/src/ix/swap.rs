@@ -23,7 +23,7 @@ use crate::cpi::transfer_checked;
 use crate::error::{core, VaultError};
 use vault_core::account;
 use crate::state::*;
-use crate::token::{read_mint, read_sleeve_account, read_token_account, require_synced};
+use crate::token::{read_mint, read_sleeve_account, read_token_account, require_plain, require_synced};
 use crate::{pda, require, Key, TAG_FINISH_SWAP};
 use vault_core::trade;
 use pinocchio::{
@@ -92,6 +92,7 @@ pub fn begin_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     require_key(token_program, &in_program)?;
     let tin = read_sleeve_account(sleeve_in, &sleeve_key, &p.input_mint, &in_program)?;
     let tout = read_sleeve_account(sleeve_out, &sleeve_key, &p.output_mint, &out_program)?;
+    require_plain(sleeve_out)?;
     // Wrapped SOL must be synced before the snapshot, so SOL already in an
     // account can never be counted as delivered.
     require_synced(sleeve_in, &tin)?;
@@ -101,9 +102,8 @@ pub fn begin_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u8
     core(account::check_holder(&te, &v.executor, &p.input_mint))?;
 
     let amount = p.amount.get();
-    // A buy counts the reserve spent against the sleeve's caps and the
-    // reserve's ceiling across all sleeves; a sell only bought units, their
-    // cost against the per-trade cap and the sleeve's sell window.
+    // A buy is counted against the vault's daily limit for the reserve; a
+    // sale needs bought units.
     trade::charge(&mut v, now).map_err(VaultError::from)?;
 
     require_finish_next(instructions, program_id, &vault_key, &key(sleeve_in), &key(sleeve_out))?;
@@ -140,7 +140,8 @@ pub fn finish_swap(program_id: &Address, accounts: &mut [AccountView], data: &[u
     require_synced(sleeve_out, &tout)?;
 
     // The input fell by exactly the amount, the output rose by at least the
-    // minimum; then the positions, and the swap and proposal are cleared.
+    // minimum; then the position, a sale's proceeds come off the daily count,
+    // and the swap and proposal are cleared.
     trade::finish(&mut v, tin.amount, tout.amount).map_err(VaultError::from)?;
     Ok(())
 }

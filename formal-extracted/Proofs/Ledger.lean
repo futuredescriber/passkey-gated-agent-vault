@@ -959,9 +959,11 @@ def sweptLam (W : Bal) (acct : Bytes32) (native close : Bool) (amount : Nat) : N
   if close then W.lam acct else if native then amount else 0
 
 /-- What a sweep's calls do to the swept account: it ends empty, having
-    lost `sweptLam`. -/
+    lost `sweptLam`. `close` says whether the account is closed, so it is true
+    for an unwrap (`hcl`). -/
 theorem sweep_effect {W W' : Bal} {mint program acct dst wallet : Bytes32} {amount : U64} {close : Bool}
     {native : Bool} {fee : Vault.TransferFee}
+    (hcl : closes mint program close = close)
     (hda : acct ≠ dst) (hwa : acct ≠ wallet) (hamt : W.amt acct = amount.val)
     (ops : Runs (sweepOps (planOf mint program amount close) native fee acct dst wallet)
       W W') :
@@ -971,7 +973,7 @@ theorem sweep_effect {W W' : Bal} {mint program acct dst wallet : Bytes32} {amou
   unfold sweepOps planOf at ops
   split at ops
   · rename_i hu
-    obtain ⟨-, -, hc⟩ := hu
+    have hc : close = true := by rw [← hcl]; simp [closes, hu]
     have sp : CloseAccountSpec _ acct wallet W W' := ops.single
     have hl := sp.lam acct
     simp only [moved, hwa, ↓reduceIte, zero_sub] at hl
@@ -1089,6 +1091,7 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
     {acct dst wallet mint program : Bytes32} {amount : U64}
     (hwal : w.wallet = addr wallet) (hacct : w.tokenAccount = addr acct) (hdst : w.dest = addr dst)
     (hmint : w.mint = addr mint) (htok : w.tokens = amount.val)
+    (hcl : closes mint program w.close = w.close)
     (hrent : w.close = true → w.rent + (if Vault.isNative d w.mint then w.tokens else 0) = W.lam acct)
     (vacct : VS acct) (ndst : ¬ VS dst) (nwal : ¬ VS wallet) (hsm : W.mint acct = mint)
     (hamt : W.amt acct = amount.val)
@@ -1106,7 +1109,7 @@ theorem sweep_ledger {VS : Bytes32 → Prop} {addr : Bytes32 → Spec.Address} (
   have hnat : isNativeKey mint = true ↔ Vault.isNative d w.mint := by
     rw [hmint]; exact hnk.iff inj
   have hdec : isNativeKey mint = decide (Vault.isNative d w.mint) := by rw [Bool.eq_iff_iff, hnat, decide_eq_true_eq]
-  obtain ⟨ea, el, ele⟩ := sweep_effect hda hwa hamt ops
+  obtain ⟨ea, el, ele⟩ := sweep_effect hcl hda hwa hamt ops
   rw [hdec] at el ele
   have pm := ops.mint
   obtain ⟨il, it⟩ := inv acct vacct

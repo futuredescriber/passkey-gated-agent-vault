@@ -2,17 +2,14 @@
 //! Model: one sleeve, 3 mints. Real per-mint ATA balance tracked separately.
 //! Ops: buy (record_buy with adversarial units/cost), sell (check_sell then
 //! remove, as finish_swap does), withdraw (remove), sweep (remove of the
-//! whole balance), deposit (balance only), cap change.
+//! whole balance), deposit (balance only).
 use super::rng::Rng;
 use vault_core::position::*;
 use vault_core::Error;
 use crate::state::*;
-use crate::window::Window;
 
-fn sleeve(cap: u64) -> Sleeve {
-    let w = Window { hour: LeU64::default(), spent: Default::default() };
-    Sleeve { reserve_mint: [1; 32], per_trade_cap: LeU64(cap.to_le_bytes()), day_cap: LeU64(cap.to_le_bytes()),
-        window: w, sell_window: w, strict: 0, token_count: 0, bump: 0, tokens: Default::default(), positions: Default::default() }
+fn sleeve() -> Sleeve {
+    Sleeve { reserve_mint: [1; 32], strict: 0, token_count: 0, bump: 0, tokens: Default::default(), positions: Default::default() }
 }
 fn pos(s: &Sleeve, m: &[u8; 32]) -> (u64, u64) {
     s.positions.iter().find(|p| p.held.get() > 0 && &p.mint == m).map(|p| (p.held.get(), p.cost.get())).unwrap_or((0, 0))
@@ -29,8 +26,8 @@ fn position_invariants() {
     let seeds = if std::env::var("VAULT_LONG_TESTS").is_ok() { 4000u64 } else { 400 };
     for seed in 1..=seeds {
         let mut r = Rng::new(seed * 7919);
-        let cap = amt(&mut r);
-        let mut s = sleeve(cap);
+        let most = amt(&mut r);
+        let mut s = sleeve();
         let mut bal = [0u128; 3];
         for _ in 0..300 {
             ops_total += 1;
@@ -38,19 +35,18 @@ fn position_invariants() {
             let m = mints[k];
             let (h0, c0) = pos(&s, &m);
             match r.below(8) {
-                0 | 1 => { // buy: units actually delivered, cost <= cap
-                    let units = amt(&mut r).max(1); let cost = amt(&mut r).min(s.per_trade_cap.get());
+                0 | 1 => { // buy: units actually delivered, cost <= most
+                    let units = amt(&mut r).max(1); let cost = amt(&mut r).min(most);
                     if bal[k] + units as u128 > u64::MAX as u128 { continue; }
                     let saved = s; if record_buy(&mut s.positions, &m, units, cost).is_ok() { bal[k] += units as u128; } else { s = saved; }
                 }
                 2 | 3 => { // sell of `units`
                     let units = if r.below(2) == 0 { amt(&mut r) } else { h0.max(1) };
                     if (units as u128) > bal[k] { continue; } // the transfer would fail
-                    if let Ok(cost) = check_sell(&s.positions, s.per_trade_cap.get(), &m, units) {
+                    let ok = check_sell(&s.positions, &m, units).is_ok();
+                    assert_eq!(ok, h0 > 0 && units <= h0);
+                    if ok {
                         sells += 1;
-                        assert!(cost <= s.per_trade_cap.get());
-                        // exact proportional cost of the units sold never exceeds the cap
-                        assert!((c0 as u128) * (units as u128) <= (cost as u128) * (h0 as u128));
                         if units == h0 { big_sells += 1; }
                         remove(&mut s.positions, &m, units).expect("remove never fails");
                         bal[k] -= units as u128;
@@ -89,25 +85,19 @@ fn position_invariants() {
 }
 
 /// Rounding drift: many tiny disposals at the worst ratio. Cost per unit only
-/// rises (owner-unfavourable for sellability, never attacker-favourable).
+/// rises.
 #[test]
 fn rounding_drift() {
-    let mut s = sleeve(50_000_000);
+    let mut s = sleeve();
     let m = [9u8; 32];
     record_buy(&mut s.positions, &m, 3_000_000, 50_000_000).unwrap();
-    let mut retired_exact_num: u128 = 0; // sum of exact proportional cost, scaled
     for _ in 0..100_000 {
-        let (h, c) = pos(&s, &m);
-        let units = 1;
-        let cost = check_sell(&s.positions, s.per_trade_cap.get(), &m, units).unwrap();
-        assert!(cost as u128 * h as u128 >= c as u128 * units as u128);
-        retired_exact_num += 1;
-        remove(&mut s.positions, &m, units).unwrap();
+        check_sell(&s.positions, &m, 1).unwrap();
+        remove(&mut s.positions, &m, 1).unwrap();
     }
     let (h, c) = pos(&s, &m);
     println!("after 100k 1-unit sells: held {h}, cost {c} (proportional would be {})", 50_000_000u128 * h as u128 / 3_000_000);
     assert!(c as u128 * 3_000_000 >= 50_000_000u128 * h as u128);
-    let _ = retired_exact_num;
 }
 
 /// An opened vault lists at most 8 tokens, so it can hold at most 8
@@ -116,7 +106,7 @@ fn rounding_drift() {
 /// fields are not touched either.)
 #[test]
 fn a_ninth_position_is_refused() {
-    let mut s = sleeve(1_000_000);
+    let mut s = sleeve();
     let mints: Vec<[u8; 32]> = (0..crate::limits::MAX_POSITIONS_PER_SLEEVE as u8).map(|i| [10 + i; 32]).collect();
     assert_eq!(mints.len(), 8);
     for (i, m) in mints.iter().enumerate() {
@@ -135,5 +125,5 @@ fn a_ninth_position_is_refused() {
         assert_eq!(s.positions[i].mint, before.positions[i].mint);
     }
     assert_eq!(pos(&s, &ninth), (0, 0));
-    assert_eq!((s.per_trade_cap.get(), s.day_cap.get(), s.token_count), (before.per_trade_cap.get(), before.day_cap.get(), before.token_count));
+    assert_eq!(s.token_count, before.token_count);
 }

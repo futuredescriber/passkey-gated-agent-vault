@@ -11,6 +11,7 @@ import Proofs.Open
 import Proofs.Move
 import Proofs.Sales
 import Proofs.RemoveToken
+import Proofs.DayLimit
 
 /-!
 # The account invariants over a run of the program
@@ -39,7 +40,8 @@ are then restated for reachable accounts (the `*_reach` corollaries).
   `i` (`sleeve_mut(index)` in `ix/exit.rs`);
 - `add_token`, which returns sleeve `i` (`sleeve_mut(sleeve)` in
   `ix/settings.rs`);
-- `remove_token`, which returns the account (`ix/settings.rs`).
+- `remove_token` and `set_day_limit`, which return the account
+  (`ix/settings.rs`).
 
 `sleeve_mut(i)` (`programs/vault/src/state.rs`) refuses an index at or past
 the sleeve count, so those steps name a sleeve below the count. Instructions
@@ -155,6 +157,9 @@ inductive Step : state.Vault → state.Vault → Prop
       Step v (setSleeve v i sl')
   | removeToken (v v' : state.Vault) (sleeve : U8) (hi : sleeve.val < v.sleeve_count.val) (mint : Bytes32)
       (h : listing.remove_token v sleeve mint = ok v') : Step v v'
+  | setDayLimit (v v' : state.Vault) (now : I64) (mint : Bytes32) (limit : U64) (raise : U8)
+      (hc : day_limit.check_set_day_limit v mint limit = ok (.Ok ()))
+      (h : day_limit.set_day_limit v now mint limit raise = ok (.Ok (), v')) : Step v v'
   | record (v v' : state.Vault) (now : I64) (t : proposal.Terms)
       (h : proposal.record v now t = ok (.Ok (), v')) : Step v v'
   | charge (v v' : state.Vault) (now : I64)
@@ -244,6 +249,11 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     have hwf := dropTrades_wf hi.wf sleeve mint
     exact inv_of_frame hi ⟨hf.opened, hf.confirmed, hf.active, hf.executor, hf.proposer, hf.window, hf.count,
       hf.sleeves, hf.dests, hf.dcount, hf.creator⟩ hwf.1 hwf.2.1 hwf.2.2
+  | setDayLimit _ now mint limit raise _ h =>
+    have hc := set_day_limit_spec v now mint limit raise
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨⟨dl, rfl⟩, -⟩ := hc
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2.1 hi.wf.2.2
   | record _ now t h =>
     have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc
@@ -268,10 +278,9 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     have hc := charge_spec v now hi.bound
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
-    obtain ⟨-, ⟨sl, rw, hv', hsame⟩, -⟩ := hc
+    obtain ⟨-, ⟨rw, hv'⟩, -⟩ := hc
     subst hv'
-    exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      fun j hj => keeps_of_same (hsame j hj).1 (hsame j hj).2, rfl, rfl, rfl⟩ hi.wf.1 hi.wf.2.1 hi.wf.2.2
+    exact inv_of_frame hi (by constructor <;> first | rfl | exact fun _ _ => keeps_refl _) hi.wf.1 hi.wf.2.1 hi.wf.2.2
   | openSwap _ ia oa ib ob h =>
     have hc := open_spec v ia oa ib ob
     rw [h, WP.spec_ok] at hc
@@ -285,7 +294,7 @@ theorem step_inv {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : Inv v' := 
     | some e => rw [he] at hc; simp at hc
     | none =>
       rw [he] at hc
-      obtain ⟨ps', -, hcl⟩ := hc
+      obtain ⟨ps', rw', hcl, -⟩ := hc
       obtain ⟨sl, -, -, hsl, rfl⟩ := hcl (by simp)
       exact inv_of_frame hi ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl,
         fun j hj => keeps_of_same (hsl j hj).1 (hsl j hj).2, rfl, rfl, rfl⟩ hi.wf.1 (by simp) hi.wf.2.2
@@ -453,14 +462,17 @@ theorem sweep_refines_model_reach
     sweep.take ps a sleeve mint program close ⦃ r ps' => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
       Vault.Allowed d sig now s
-        (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val)) ∧
+        (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent (closes mint program close) dest fee
+              index.val)) ∧
       index.val < v.sleeve_count.val ∧
         Links addr (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
           (Vault.controlAfter now s
-            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ∧
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent (closes mint program close) dest fee
+              index.val))) ∧
         CounterLinked (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
           (Vault.controlAfter now s
-            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ⦄ :=
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent (closes mint program close) dest fee
+              index.val))) ⦄ :=
   sweep_refines_model addr d sig now s v index bump wallet sleeve account mint program a rent close ps dacc
     dest fee hl hc (reachable_inv hr).bound hw hsleeve h1 h2 h3
 
@@ -503,6 +515,18 @@ theorem remove_token_refines_model_reach
       v'.action_counter = v.action_counter ⦄ :=
   remove_token_refines_model addr d sig now s t v sleeve mint hl (reachable_inv hr).opened
     (reachable_inv hr).bound (reachable_inv hr).wf.2.2 (reachable_inv hr).setup.window hinj h1
+
+theorem set_day_limit_refines_model_reach
+    (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)
+    (s : Vault.State) (t : Vault.Ticket) (v : state.Vault) (mint : Bytes32) (limit : U64) (raise : U8)
+    (hl : Links addr v s) (hr : Reachable v) (hw : addr sweep.WSOL_MINT = d.nativeMint)
+    (hu : addr usdcMint = d.usdcMint)
+    (h1 : day_limit.check_set_day_limit v mint limit = ok (.Ok ())) :
+    day_limit.set_day_limit v now mint limit raise ⦃ res v' => res = .Ok () →
+      (Vault.verify d sig s now.val 17 t (.dayLimit (addr mint) limit.val raise.val) →
+        Vault.Allowed d sig now.val s (.setDayLimit (addr mint) limit.val raise.val t)) ∧
+      Links addr v' (Vault.controlAfter now.val s (.setDayLimit (addr mint) limit.val raise.val t)) ⦄ :=
+  set_day_limit_refines_model addr d sig now s t v mint limit raise hl (reachable_inv hr).opened hw hu h1
 
 theorem record_refines_model_reach
     (addr : Bytes32 → Spec.Address) (d : Vault.Deployment) (sig : Vault.Signatures) (now : I64)

@@ -62,12 +62,12 @@ the tests below, which is not proof):
 
 | Layer | Passed | What it covers |
 |---|---|---|
-| Program: Rust host tests | 62 and 5 | Passkey bytes, account layout, spending windows, positions, token checks |
-| Program: LiteSVM suite and fuzzer | 244 of 244, plus 50,000 longer fuzzer steps with no violation | All 21 instructions, accepted and refused |
-| Program: local validator | 6 of 6, before token removal and sleeves without a list | Opens, trades and closes vaults on a real local node |
-| Client and kit | 34 of 34, 227 of 227 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
-| Hermes plugin | 90 Node, 41 Python; end to end 2 of 2, before token removal and sleeves without a list | Invitations, proposals, approval watching, execution |
-| Pages | 129 unit, 80 browser | Setup, opening and approval screens, with a virtual passkey |
+| Program: Rust host tests | 76 and 5 | Passkey bytes, account layout, the daily limit, positions, token checks |
+| Program: LiteSVM suite and fuzzer | 250 of 250, plus 50,000 fuzzer steps with no violation | All 22 instructions, accepted and refused |
+| Program: local validator | 6 of 6 | Opens, trades and closes vaults on a real local node |
+| Client and kit | 36 of 36, 233 of 233 | Transaction builders, release and opening checks, close and sweeps, against a simulated network |
+| Hermes plugin | 92 Node, 41 Python; end to end 2 of 2 | Invitations, proposals, approval watching, execution |
+| Pages | 139 unit, 84 browser | Setup, opening and approval screens, with a virtual passkey |
 | Lean proofs | 55 and 37 certified claims | See [What is proved](#what-is-proved) |
 
 [Status](docs/STATUS.md) lists everything tested and not yet tested (mainnet,
@@ -98,8 +98,8 @@ Not proved:
 - that a swap's route never pays from the vault's own account for the token
   being bought. This is assumed, because only the vault program can sign for
   that account;
-- the limits on a single trade and on positions over a whole vault's life. The
-  24-hour limits on buying and selling are proved;
+- that a sleeve sells only what it bought, over a whole vault's life. The daily
+  limit on buys is proved; one trade and sales have no limit;
 - anything about prices or whether a trade is a good one.
 
 This prototype is unaudited.
@@ -140,13 +140,17 @@ This prototype is unaudited.
   (tag 23) or `agent-vault sweep-in`.
 - **A treasury that never trades:** Sleeve 0 only receives, holds, moves and
   pays out money; the program refuses any swap in it. Trading happens in up to
-  three other sleeves, each with its own token list (or none, if the owner chose that) and caps, funded by moves
+  three other sleeves, each with its own token list (or none, if the owner chose that), funded by moves
   that the passkey approves one by one ([design](docs/SLEEVES.md)).
 - **Passkey-approved trading:** An agent can propose trades in a trading
-  sleeve and execute approved ones within fixed per-trade and rolling 24-hour
-  caps, and cannot approve trades or withdraw. Expandable sleeves also allow
+  sleeve and execute approved ones, and cannot approve trades or withdraw. Expandable sleeves also allow
   passkey-approved mint additions (`add_token`, tag 28) and removals
   (`remove_token`, tag 34).
+- **A daily limit the owner sets:** In any 24 hours, buys can spend at most this
+  much more than sales bring back, for the whole vault, in SOL and in USDC. The
+  passkey can lower it at once or raise it a day later, never above the maximum
+  chosen at the opening. Single trades and sales have no limit
+  ([what that leaves open](docs/ARCHITECTURE.md#trading)).
 - **Immediate exit to source wallet:** The passkey (`exit`), the source
   wallet, or the per-vault refund key created by the kit (`close_to_source` /
   `agent-vault close`) can close the vault immediately and sweep all tokens
@@ -156,13 +160,13 @@ This prototype is unaudited.
 
 | Folder | What is in it |
 |---|---|
-| `programs/vault` | The Solana program (3,904 lines of Rust at `96896b3`: 1,664 in `src/` and 2,240 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
+| `programs/vault` | The Solana program (3,968 lines of Rust: 1,681 in `src/` and 2,287 in `core/`, counted as in [Status](docs/STATUS.md#what-is-built)), LiteSVM tests, 10k-step fuzzer, local validator suite, and `Dockerfile.reproducible` |
 | `packages/vault-client` | Zero-dependency instruction builders, passkey challenges, and account decoding |
 | `packages/kit` | The owner's CLI (`agent-vault`): builds setups, manages ALTs, checks releases/openings, closes vaults, sweeps top-ups and stray tokens |
 | `apps/approval-page` | The static approval and setup pages (`#do=open`, `#do=enrol`, `#do=wallet-open`, `#do=check`, approval screens) and Playwright E2E suite |
 | `integrations/hermes` | The Hermes agent plugin (`agent-vault/`), verifier copy script, and Node/Python/local-validator tests |
 | `formal` | Machine-checked Lean 4 specification, and the [index of every claim](formal/CLAIMS.md) |
-| `formal-extracted` | The plain-data rules of all 21 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
+| `formal-extracted` | The plain-data rules of all 22 instructions and the vault account's fields, extracted from the Rust with Charon and Aeneas, with proofs against the model's steps (in CI, and one command in a pinned container) |
 | `scripts` | Leak gate, release manifest generator, reviewer demo, and reproducible build/verification wrappers |
 
 The earlier receipt/helper/Fueler prototype is preserved on the

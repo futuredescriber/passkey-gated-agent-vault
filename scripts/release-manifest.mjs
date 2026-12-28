@@ -96,6 +96,7 @@ try {
     if (page.PINNED_GENESIS === SYSTEM_PROGRAM) {
       throw new Error('Release pages require deployment pins for a non-placeholder network');
     }
+    if (!page.PAGE_RPC) throw new Error('Release pages must pin an endpoint: tools/pin.mjs ... --page-rpc <https URL>');
     if (values['verified-build'] === undefined && !containerSpec && !values['allow-unverified-build']) {
       throw new Error('A release manifest requires --verified-build or --build-container (or pass --allow-unverified-build explicitly)');
     }
@@ -117,12 +118,12 @@ try {
     network: values.network, programId: values['program-id'], programHash: hash(program), programLength: program.length,
     upgradeAuthority: values['upgrade-authority'] === 'null' ? null : values['upgrade-authority'],
     origin: values.origin, pages,
-    defaults: Object.fromEntries(['agentFee', 'perTradeCap', 'dayCap'].map(k => [k, Number(DEFAULTS[k])])),
+    defaults: { agentFee: Number(DEFAULTS.agentFee) },
     claims: [
       claim('Withdrawals and closing pay only the opening wallet.', 'payout_to_confirmed_wallet', 'program_payout_to_confirmed_wallet', 'wallet-opening'),
       claim('Wallet opening pays rent and agent float.', 'wallet_allocations', 'program_wallet_allocations', 'wallet-opening'),
       claim('A trade spends its approved input and receives at least its signed minimum.', 'finish_authorized', 'program_finish_authorized', 'swap'),
-      claim('One spending counter accepts no more than its cap in any 24 hours.', null, 'window_24h_cap', 'sell-cost-cap'),
+      claim('In any 24 hours, buys spend at most the daily limit more than sales bring back. Sales have no limit.', null, 'net_buys_within_limit', 'day-limit'),
     ],
     buildContainer, verifiedBuild, canister,
     note: local ? 'Local validator binary. Page deployment pins may differ from the validator.'

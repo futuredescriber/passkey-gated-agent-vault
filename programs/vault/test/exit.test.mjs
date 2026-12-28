@@ -240,3 +240,25 @@ test('[P6] withdraw keeps working while locked down and while exiting (opened va
   await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 1n })], [ctx.proposer], 'LockedDown');
   await env.fails(swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, deliver: 0n }), [ctx.executor], 'LockedDown');
 });
+
+/** SetAuthority or Approve on `account`, signed by its `owner`, for `other`. */
+const giveAway = {
+  'a delegate': (account, owner, other) => ({ programAddress: V.TOKEN_PROGRAM, accounts: [{ address: account, signer: false, writable: true }, { address: other, signer: false, writable: false }, { address: owner, signer: true, writable: false }], data: V.concat(V.u8(4), V.u64((1n << 64n) - 1n)) }),
+  'a close authority': (account, owner, other) => ({ programAddress: V.TOKEN_PROGRAM, accounts: [{ address: account, signer: false, writable: true }, { address: owner, signer: true, writable: false }], data: V.concat(Uint8Array.of(6, 3, 1), V.addressBytes(other)) }),
+};
+
+for (const [what, give] of Object.entries(giveAway)) {
+  test(`wrapped SOL is swept as plain SOL whatever \`close\` says, and a withdrawal is refused into an account with ${what}`, async () => {
+    const env = await Env.create();
+    const ctx = await confirmedVault(env);
+    const wallet = ctx.creator.address;
+    const d = await env.ata(wallet, V.WSOL_MINT);
+    const other = await env.keypair(0);
+    await env.ok([give(d, wallet, other.address)], [ctx.creator]);
+    await env.fails(act.withdraw(ctx, { mint: V.WSOL_MINT, amount: 400n }), [], 'WrongTokenAccount');
+    await env.ok(act.exit(ctx));
+    const [all, before] = [env.lamports(ctx.wsol), env.lamports(wallet)];
+    await env.ok([sweepIx(ctx, 0, ctx.wsol, V.WSOL_MINT, V.TOKEN_PROGRAM, false)]);
+    assert.deepEqual([env.balance(d), env.lamports(wallet) - before, env.account(ctx.wsol)], [0n, all, null]);
+  });
+}

@@ -49,20 +49,22 @@ test('the account layout matches the program\'s', () => {
   assert.deepEqual(V.OFFSETS.sale, L.sale);
   const { positions, ...sleeve } = V.OFFSETS.sleeve;
   assert.deepEqual({ ...sleeve, positions }, L.sleeve);
-  assert.deepEqual([V.SIZES.passkey, V.SIZES.sleeve, V.SIZES.window, V.SIZES.proposal, V.SIZES.position, V.SIZES.sales, V.SIZES.sale],
-    [L.passkeyLen, L.sleeveLen, L.windowLen, L.proposalLen, L.positionLen, L.salesLen, L.saleLen]);
+  assert.deepEqual([V.SIZES.passkey, V.SIZES.sleeve, V.SIZES.window, V.SIZES.proposal, V.SIZES.position, V.SIZES.sales, V.SIZES.sale, V.SIZES.dayLimit],
+    [L.passkeyLen, L.sleeveLen, L.windowLen, L.proposalLen, L.positionLen, L.salesLen, L.saleLen, L.dayLimitLen]);
+  assert.deepEqual(V.OFFSETS.dayLimit, L.dayLimit);
+  assert.deepEqual(L.window, { hour: 0, spent: 8 }); // what `decodeWindow` reads
 });
 
-test('the vault is 6,300 bytes, with one passkey and destination, room for four sleeves and a sale list, and no settings-change or recovery-exit fields', () => {
-  assert.equal(V.VAULT_LEN, 6300);
+test('the vault is 4,628 bytes, with one passkey and destination, room for four sleeves, a sale list and the daily limits, and no settings-change or recovery-exit fields', () => {
+  assert.equal(V.VAULT_LEN, 4628);
   assert.deepEqual([V.MAX_PASSKEYS, V.MAX_DESTINATIONS, V.MAX_SLEEVES], [1, 1, 4]);
-  // The table in the small-vault plan (Task 4), typed in by hand, not read from the fixture.
+  // The table, typed in by hand, not read from the fixture.
   const table = {
     tag: 0, bump: 8, lockedDown: 9, exiting: 10, passkeyCount: 11, destinationCount: 12, sleeveCount: 13, hasRecovery: 14,
     active: 15, unprovenCount: 16, unproven: 17, configHash: 49, creator: 81, network: 113, proposer: 145, executor: 177,
-    recovery: 209, settingsDelay: 241, recoveryDelay: 249, executionWindow: 257, actionCounter: 265, proposalSeq: 273,
-    exitDestination: 281, passkeys: 313, destinations: 484, sleeves: 516, proposal: 4944, swap: 5062, reserveWindows: 5143,
-    opened: 5559, creatorWallet: 5560, creatorConfirmed: 5592, sales: 5593,
+    recovery: 209, recoveryDelay: 241, executionWindow: 249, actionCounter: 257, proposalSeq: 265,
+    exitDestination: 273, passkeys: 305, destinations: 476, sleeves: 508, proposal: 3208, swap: 3326, reserveWindows: 3407,
+    opened: 3823, creatorWallet: 3824, creatorConfirmed: 3856, sales: 3857, dayLimits: 4564,
   };
   assert.deepEqual(V.OFFSETS.vault, table);
   for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(V.OFFSETS.vault[gone], undefined, gone);
@@ -70,18 +72,19 @@ test('the vault is 6,300 bytes, with one passkey and destination, room for four 
   assert.equal(V.OFFSETS.pendingChange, undefined);
   assert.equal(V.SIZES.pendingChange, undefined);
 
-  const d = new Uint8Array(6300);
+  const d = new Uint8Array(4628);
   d.set(V.utf8(V.VAULT_TAG));
   const v = V.decodeVault(d);
   for (const gone of ['pending', 'recoveryExitAt', 'recoveryExitDestination', 'recoveryExitSeq']) assert.equal(gone in v, false, gone);
   // An account of the old size, 7,062 bytes, with the right tag: refused.
   const old = new Uint8Array(7062);
   old.set(d);
-  assert.throws(() => V.decodeVault(old), /7062 bytes, expected 6300/);
-  // An account of the size before sale lists, 5,593 bytes, and one of the one-sleeve size, 2,272 bytes: refused.
-  assert.throws(() => V.decodeVault(d.subarray(0, 5593)), /5593 bytes, expected 6300/);
-  assert.throws(() => V.decodeVault(d.subarray(0, 2272)), /2272 bytes, expected 6300/);
-  assert.throws(() => V.decodeVault(d.subarray(0, 6299)), /6299 bytes/);
+  assert.throws(() => V.decodeVault(old), /7062 bytes, expected 4628/);
+  // Accounts of the size before the daily limits, 6,300 bytes, of the size before sale lists, 5,593 bytes, and of the one-sleeve size, 2,272 bytes: refused.
+  assert.throws(() => V.decodeVault(old.subarray(0, 6300)), /6300 bytes, expected 4628/);
+  assert.throws(() => V.decodeVault(old.subarray(0, 5593)), /5593 bytes, expected 4628/);
+  assert.throws(() => V.decodeVault(d.subarray(0, 2272)), /2272 bytes, expected 4628/);
+  assert.throws(() => V.decodeVault(d.subarray(0, 4627)), /4627 bytes/);
 });
 
 test('decodeVault refuses a passkey, destination or unproven count above 1, and a sleeve count above 4', () => {
@@ -130,9 +133,42 @@ test('recordSales writes each sale once', () => {
   for (const n of [0, 9]) assert.throws(() => V.instructions.recordSales({ programId: id, proposer: mint, vault: id, entries: Array(n).fill(entries[0]), approveBy: 8 }), /1 to 8/);
 });
 
-test('sellCap is the day cap, or eight trades if that is more', () => {
-  assert.equal(V.sellCap({ perTradeCap: 10n, dayCap: 50n }), 80n);
-  assert.equal(V.sellCap({ perTradeCap: 10n, dayCap: 90n }), 90n);
+test('dayLimitAt gives a raise from its start on, and the stored limit before; decodeVault reads the limits, maximums and raise', () => {
+  const d = new Uint8Array(V.VAULT_LEN);
+  d.set(V.utf8(V.VAULT_TAG));
+  d.set(V.concat(V.u64(60n), V.u64(50n), V.u64(0n), V.i64(0), V.u64(80n), V.u64(70n), V.u64(75n), V.i64(1_000)), V.OFFSETS.vault.dayLimits);
+  const v = V.decodeVault(d);
+  const usdc = V.dayLimitFor(v, V.USDC_MINT), sol = V.dayLimitFor(v, V.WSOL_MINT);
+  assert.deepEqual(usdc, { mint: V.USDC_MINT, maximum: 60n, limit: 50n, raise: null });
+  assert.deepEqual(sol, { mint: V.WSOL_MINT, maximum: 80n, limit: 70n, raise: { limit: 75n, startsAt: 1_000n } });
+  assert.deepEqual([V.dayLimitAt(usdc, 1_000), V.dayLimitAt(sol, 999), V.dayLimitAt(sol, 1_000)], [50n, 70n, 75n]);
+  assert.deepEqual([V.waitingRaise(usdc, 1), V.waitingRaise(sol, 999), V.waitingRaise(sol, 1_000)], [null, sol.raise, null]);
+  assert.throws(() => V.dayLimitFor(v, V.TOKEN_PROGRAM), /not a reserve/);
+});
+
+test('windowTotal counts the current hour and the 24 before it, as the program does', () => {
+  const spent = Array(25).fill(0n);
+  const hour = 100n; // the bucket of hour h is h % 25: hours 76 to 100
+  spent[100 % 25] = 1n;
+  spent[99 % 25] = 10n;
+  spent[76 % 25] = 100n;
+  const at = (h) => V.windowTotal({ hour, spent }, h * 3600 + 5);
+  assert.deepEqual([at(100), at(101), at(123), at(124), at(125)], [111n, 11n, 11n, 1n, 0n]);
+  assert.equal(at(3), 111n, 'a clock that reads earlier frees nothing');
+  assert.equal(V.windowTotal({ hour: 0n, spent: Array(25).fill(0n) }, 1_800_000_000), 0n);
+});
+
+test('set_day_limit names the reserve asset, the limit and whether it is a raise, in the instruction and in what the passkey signs', () => {
+  const approval = { signer: 0, expiresAt: 42, clientDataJSON: V.utf8('data') };
+  for (const raise of [true, false]) {
+    const terms = V.concat(V.addressBytes(V.USDC_MINT), V.u64(5n), V.u8(raise ? 1 : 0));
+    const i = V.instructions.setDayLimit({ programId: V.TOKEN_PROGRAM, vault: V.WSOL_MINT, mint: V.USDC_MINT, limit: 5n, raise, approval });
+    assert.deepEqual(i.data, V.concat(Uint8Array.of(35, 0), V.i64(42), terms, V.utf8('data')));
+    assert.deepEqual(i.accounts.map((a) => a.address), [V.WSOL_MINT, V.INSTRUCTIONS_SYSVAR]);
+    assert.deepEqual([V.MESSAGE.setDayLimit, V.payloads.setDayLimit({ mint: V.USDC_MINT, limit: 5n, raise })], [17, terms]);
+  }
+  assert.throws(() => V.payloads.setDayLimit({ mint: V.USDC_MINT, limit: 5n }), /whether it is a raise/);
+  for (const mint of [V.TOKEN_PROGRAM, undefined]) assert.throws(() => V.payloads.setDayLimit({ mint, limit: 5n, raise: false }), /reserve asset/);
 });
 
 test('decodeVault reads each of four sleeves at its own offset', () => {
@@ -148,6 +184,14 @@ test('decodeVault reads each of four sleeves at its own offset', () => {
   const v = V.decodeVault(d);
   assert.deepEqual(v.sleeves.map((s) => [s.index, s.reserveMint, s.expandable === true, s.bump]),
     [[0, V.WSOL_MINT, false, 250], [1, V.WSOL_MINT, true, 249], [2, V.WSOL_MINT, false, 248], [3, V.USDC_MINT, true, 247]]);
+  // The list mode: 0 no list, 1 a fixed list, 2 a list the owner can add to. Anything else is refused, not read as "no list".
+  const mode = V.OFFSETS.vault.sleeves + V.OFFSETS.sleeve.strict;
+  d[mode] = 0;
+  assert.equal(V.decodeVault(d).sleeves[0].strict, false);
+  for (const unknown of [3, 255]) {
+    d[mode] = unknown;
+    assert.throws(() => V.decodeVault(d), /sleeve 0 has the unknown list mode/);
+  }
 });
 
 test('DER to low-S: real Chromium signatures (one high-S) verify after conversion; malformed DER is refused', () => {
@@ -234,8 +278,8 @@ test('removed instruction numbers, message kinds and proposal kinds are gone, an
   const removedTags = [0, 6, 9, 10, 14, 15, 16, 18, 19, 20, 21, 22, 24, 25];
   const tags = Object.values(V.TAG);
   assert.deepEqual(tags.filter((t) => removedTags.includes(t)), []);
-  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29, 30, 31, 32, 33, 34]);
-  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14, 15, 16]);
+  assert.deepEqual(tags.sort((x, y) => x - y), [1, 2, 3, 4, 5, 7, 8, 11, 12, 13, 17, 23, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]);
+  assert.deepEqual(Object.values(V.MESSAGE).sort((x, y) => x - y), [2, 3, 4, 6, 10, 13, 14, 15, 16, 17]);
   // Kind 2, the earlier move, is not reused: the move is kind 3, carried out by tag 30.
   assert.deepEqual(V.PROPOSAL_KIND, { swap: 1, move: 3 });
   assert.equal(V.TAG.executeMove, 30);
@@ -267,15 +311,16 @@ test('decodeConfig inverts encodeConfig; configMatchesVault and slotMatches; the
   const p1 = pk('https://vault.example', 'vault.example'), p2 = pk('http://localhost:5173', 'localhost');
   const c = {
     network: new Uint8Array(crypto.randomBytes(32)), proposer: key(), executor: key(), recovery: null,
-    settingsDelay: 86_400, recoveryDelay: 259_200, executionWindow: 120, singleDestinationOk: false,
+    recoveryDelay: 259_200, executionWindow: 120, singleDestinationOk: false,
     passkeys: [p1, p2], destinations: [key(), key()],
-    sleeves: [{ reserveMint: V.USDC_MINT, perTradeCap: 5n, dayCap: 10n, strict: true, tokens: [key()] }, { reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 2n, strict: false }],
+    dayLimits: [{ mint: V.USDC_MINT, maximum: 20n, limit: 5n }, { mint: V.WSOL_MINT, maximum: 2n, limit: 1n }],
+    sleeves: [{ reserveMint: V.USDC_MINT, strict: true, tokens: [key()] }, { reserveMint: V.WSOL_MINT, strict: false }],
   };
   const bytes = V.instructions.encodeConfig(c);
   const d = V.instructions.decodeConfig(bytes);
   assert.deepEqual(d.network, c.network);
-  for (const k of ['proposer', 'executor', 'recovery', 'singleDestinationOk', 'destinations']) assert.deepEqual(d[k], c[k], k);
-  assert.deepEqual([d.settingsDelay, d.recoveryDelay, d.executionWindow], [86_400n, 259_200n, 120n]);
+  for (const k of ['proposer', 'executor', 'recovery', 'singleDestinationOk', 'destinations', 'dayLimits']) assert.deepEqual(d[k], c[k], k);
+  assert.deepEqual([d.recoveryDelay, d.executionWindow], [259_200n, 120n]);
   assert.deepEqual(d.sleeves, c.sleeves.map((s) => ({ ...s, tokens: s.tokens ?? [] })));
   assert.ok(V.instructions.slotMatches(d.passkeys[0], p1) && V.instructions.slotMatches(d.passkeys[1], p2));
   assert.ok(!V.instructions.slotMatches(d.passkeys[0], p2));

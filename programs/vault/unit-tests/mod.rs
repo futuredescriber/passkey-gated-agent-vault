@@ -1,6 +1,7 @@
 //! Host unit tests of the program's pure modules (run with `cargo test`).
 //! Instruction-level tests run the compiled program in LiteSVM; see `test/`.
 
+mod day_limit_tests;
 mod layout_tests;
 mod listing_tests;
 mod move_tests;

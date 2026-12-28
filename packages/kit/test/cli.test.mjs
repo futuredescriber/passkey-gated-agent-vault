@@ -210,7 +210,7 @@ test('setup: the decision comes only from the terminal, after every setting and 
     assert.equal(rejected.json().invitationSettings, undefined);
   }
   n.use({ accounts: { [V.USDC_MINT]: account(V.TOKEN_PROGRAM, mint), [jup]: account(V.TOKEN_PROGRAM, mint) } });
-  const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Local demo pairs', 'usdc,jup'], ['Token list mode', 'expandable'], ['Type yes', 'yes']] });
+  const where = await run(['setup', '--agent-pubkey', agent, '--passkey-code', CODE, ...common(n)], { env, pty: [['second copy', tempDir()], ['Local demo pairs', 'usdc,jup'], ['Token list mode', 'expandable'], ['maximum daily limit', '3.5'], ['to start with', '2'], ['Type yes', 'yes']] });
   assert.equal(where.code, 0, where.out + where.err);
   assert.match(where.out + where.err, /holds up to eight, and only your passkey adds or removes one/);
   assert.match(where.out + where.err, /JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN/);
@@ -471,10 +471,11 @@ test('setup: no invitation settings, and no files, if anything is missing or wro
   await bad(replace('--network', '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'), /never on mainnet/);
   await bad(replace('--rpc', 'http://rpc.example.invalid'), /local/);
   await bad(replace('--copy', path.join(copy, 'missing', 'x.json')), /folder/);
-  await bad([...full, '--per-trade-cap', '250000001', '--day-cap', '250000001'], /per-trade/);
-  // At 20,000 lamports a byte, 6,140,000 is the exact fee that leaves nothing (setup.test.mjs).
-  n.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 20_000;
-  await bad([...full, '--agent-fee', '6140000'], /nothing/);
+  await bad([...full, '--day-limit', '1250000001'], /daily limit is above its maximum/);
+  await bad([...full, '--day-limit', '6', '--max-day-limit', '5'], /daily limit is above its maximum/);
+  // At 10,000 lamports a byte, 9,510,000 is the exact fee that leaves nothing (setup.test.mjs).
+  n.fake.getMinimumBalanceForRentExemption = (size) => (size + 128) * 10_000;
+  await bad([...full, '--agent-fee', '9510000'], /nothing/);
   delete n.fake.getMinimumBalanceForRentExemption;
   await bad([...full, '--agent-fee', '0.005'], /whole number/);
   await bad([...full, '--execution-window', '1.5'], /whole number of seconds/);
@@ -863,7 +864,7 @@ test('setup again requires owner statement when an earlier setup is unfinished, 
   await makeSetup(n, env2);
   const terminalOk = await run(setupArgs(n, tempDir()), {
     env: { AGENT_VAULT_HOME: env2.AGENT_VAULT_HOME },
-    pty: [['Type exactly', SAYS], ['Local demo pairs', ''], ['Token list mode', 'fixed'], ['Type yes', 'yes']],
+    pty: [['Type exactly', SAYS], ['Local demo pairs', ''], ['Token list mode', 'fixed'], ['maximum daily limit', ''], ['to start with', ''], ['Type yes', 'yes']],
   });
   assert.equal(terminalOk.code, 0, terminalOk.out + terminalOk.err);
 

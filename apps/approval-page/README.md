@@ -44,7 +44,8 @@ wallets remain untested. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md
 
 - `site/`: `index.html`, `style.css`, `app.js` (the approval screens), `core.js`
   (what each passkey action says, from the signed bytes), `text.js` (links,
-  amounts, times, text from outside), `ui.js` (screen helpers, loading a
+  amounts, times, text from outside), `dollars.js` (dollars to SOL and USDC, and
+  reading the SOL price), `ui.js` (screen helpers, loading a
   vault, the fee key, running a passkey action), `chain.js` (RPC with
   timeouts and size limits, transactions, the fee key, the local passkey
   signature check), `config.js` (program ID, genesis pin, version, token and
@@ -58,7 +59,7 @@ wallets remain untested. See [REAL_DEVICE_CHECKLIST.md](REAL_DEVICE_CHECKLIST.md
   `endpoint-store.js` (the endpoint the owner chose, shared by both pages),
   `flow-store.js` and `refund-store.js` (what the phone flow keeps in the
   browser), `vendor/` (tweetnacl 1.0.3, pinned by SHA-256 in `VENDOR.json`,
-  for the deeplinks' encryption), `setup-core.js` (links, enrolment codes,
+  for the deeplinks' encryption), `limits.js` (the daily limit fields of step 1), `setup-core.js` (links, enrolment codes,
   `vault-settings-v2` parsing, the phone flow's link and setup, and kind-14
   proof creation), `opened.js` (the
   `#do=check` verification screen for wallet-opened vaults), `recover-key.js`
@@ -270,6 +271,7 @@ Approval page (`<origin>/#…`):
 | `exit` | `vault`, `to` optional (only the source wallet). Refused once an exit is in effect |
 | `addtoken` | `vault`, `mint`, `sleeve` optional (`1` to `3`, default `1`; the treasury never trades and has no list): adds one trade mint to that trading sleeve's expandable list. The passkey signs the mint and the sleeve. `names` optional (below) |
 | `removetoken` | `vault`, `mint`, `sleeve` and `names` as for `addtoken`: takes the mint off that sleeve's expandable list. Refused while the sleeve holds the token, or an approved trade of it there is still in time; a trade of it still waiting for approval is cancelled |
+| `daylimit` | `vault`, `mint` optional (which reserve asset, wrapped SOL or USDC; the owner can also pick it on the page). The new limit is typed on the page: a link that carries an amount is refused. A lower limit works at once; a higher one asks for the word RAISE and starts 24 hours later; a raise that waits is shown with a button that cancels it |
 | `lockdown` | `vault` |
 | `overview` | `vault` (used to sweep after an exit). `names` optional (below) |
 
@@ -298,7 +300,7 @@ Setup page (`<origin>/setup/#…`):
 
 | `do=` | parameters |
 |---|---|
-| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`; a link cannot ask for no token list, which only the owner can tick under Details in step 1, and the page then says above every step until the vault is open what is given up), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; default one `sol`; the first takes `mints` and `mode`, the others open with an empty expandable list, and each has the kit's default caps for its reserve): the phone flow (below). No endpoint and no caps |
+| `open` | `agent`, `salt` (the agent's invitation id, 32 bytes base64url), `amount` (lamports), `mints` (comma list, may be empty), `mode` (`fixed` or `expandable`; a link cannot ask for no token list, which only the owner can tick under Details in step 1, and the page then says above every step until the vault is open what is given up), all required, then optional `name` and `sleeves` (the trading sleeves after the treasury, one to three of `sol` or `usdc`, comma-separated; default one `sol`; the first takes `mints` and `mode`, the others open with an empty expandable list): the phone flow (below). No endpoint and no limits: the owner chooses the daily limit and its maximum in step 1 |
 | `enrol` | none: creates a passkey bound to this page address and shows its enrolment code |
 | `wallet-open` | `setup`, `wallet`, `amount` all optional: validates a `vault-settings-v2.<programId>.<base64url>` code, funding wallet address, and funding amount offline (no wallet connection, no RPC call), signs the kind-14 passkey assertion, and outputs `proof.json` for `agent-vault check-opening --proof` |
 | `restore` | none: the `Restore a refund key` screen, the same as the setup start screen's button |
@@ -342,6 +344,29 @@ to connect and to sign. No page reads an injected provider (`window.solana`,
 RPC URL or program ID, and the page refuses links containing `program` or
 `helper`. The page uses its pinned endpoint, or asks the owner for one (use a
 different RPC than the kit's so one endpoint cannot mislead both).
+
+## Amounts in dollars
+
+The setup page (step 1) and `#do=daylimit` take the daily limit in US dollars.
+The page converts it to an exact amount of SOL or USDC, shows that amount, and
+the passkey signs only that. A SOL amount is cut down to 0.0001 SOL, so the
+limit is never above the dollars typed. One USDC counts as one dollar.
+
+The SOL price comes from Pyth's public SOL/USD account
+(`7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`), read through the network
+endpoint the page uses (pinned, typed by the owner, or, on an approval page that pins none, from the link), on mainnet and devnet. If it is missing, more than ten minutes old, or less precise
+than 2%, the field stays empty and the owner types the price. The owner can always change it. A price is
+used for ten minutes and never saved, so reopening an unfinished setup starts without one. A dishonest endpoint can give
+a wrong price, and the setup's maximum is permanent, so both pages ask the owner to compare the price with another source. The vault keeps the SOL
+amount, so its dollar value moves with SOL's price until the limit is set again.
+
+## Releases must pin an endpoint
+
+A release must set `PAGE_RPC` (`tools/pin.mjs ... --page-rpc <https URL>`) to
+an endpoint its publisher trusts. The page reads the vault's state and the SOL
+price from it, and not from an endpoint in the link.
+`scripts/release-manifest.mjs` refuses to make a release manifest for pages
+that pin none.
 
 ## Phone setup (`#do=open`)
 
@@ -395,8 +420,8 @@ are not flagged. This is best effort, with known limits:
   use a normal tab.
 
 The page builds the setup itself: the link's agent, mints, mode and salt, the
-new passkey, a new refund key (WebCrypto Ed25519), and the release defaults
-for caps and agent fee. Before the passkey signs, it checks that the wallet
+new passkey, a new refund key (WebCrypto Ed25519), the daily limits the owner
+chose in step 1 ([in dollars](#amounts-in-dollars)), and the release default for the agent fee. Before the passkey signs, it checks that the wallet
 holds the amount plus the network fee (`Your wallet needs <x> SOL more.`).
 After the passkey's kind-14 proof it builds the opening as one v1 transaction
 and checks it as `agent-vault check-opening` does; Phantom is asked only to
@@ -455,7 +480,9 @@ and opening (`agent-vault:link:<salt>`); and the vault's refund key
 (`agent-vault:refund:<vault>`, first under the setup hash until the opening
 lands; a key already kept for the vault is never replaced, and a vault that
 opened while this browser lost its key ends with `Vault open, but this
-browser no longer has its refund key.`). The refund key can only close the vault and pay the source wallet.
+browser no longer has its refund key.`). The finished screen shows the program's
+address under `Details` and asks the owner to save it: `agent-vault recover` needs it.
+The refund key can only close the vault and pay the source wallet.
 `Save a copy of the refund key` under `Details` shows it once; the `Restore
 refund key` box at the bottom of every setup page takes a copy back, only if
 a vault of this page's program records its address as its refund key (read
@@ -477,7 +504,7 @@ source wallet can still close the vault.
   funding amount (in SOL or lamports, at least 0.06 SOL). The page validates
   the setup against the pinned program and the network guard (testnet never;
   mainnet only in a build pinned for mainnet), displays
-  the full agent key, refund key, caps, token list, and funding wallet
+  the full agent key, refund key, daily limits, token list, and funding wallet
   warning, and asks the passkey to sign the kind-14 challenge. The passkey
   signs the setup and the funding wallet; the amount is shown for review but
   is signed only by the funding wallet. The proof is valid for 10 minutes; a
@@ -526,9 +553,9 @@ sentence names the token by its listed name or shortened address, and says
 sentence is the first line under `Details`.
 
 **What a dishonest approval page can do.** It can get the owner to sign one
-action other than the one shown. If that action is a swap, the cost is one
-swap inside the caps (note: selling caps track purchase cost, not current
-market value). A withdrawal or exit can pay only the source wallet. A lock
+action other than the one shown. If that action is a buy, the cost is up to
+what is left of the daily limit; if a sale, up to what the position is worth. It can
+also raise the daily limit, after 24 hours and up to the maximum, and it can show a wrong SOL price. A withdrawal or exit can pay only the source wallet. A lock
 down or exit is permanent. An expandable vault permits a signed mint
 enrollment; the program fixes the passkey and payout wallet in both modes.
 On a phone that keeps the vault's refund key, it can also read that key and

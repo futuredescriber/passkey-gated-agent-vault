@@ -209,9 +209,9 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   await stop({ data: vaultData({ actionCounter: 0n }) }, /does not match/);
   // Every byte is either checked here, or one that changes in normal use.
   const usable = (from, size) => [from, from + size];
-  const trading = AT.sleeves + V.SIZES.sleeve; // sleeve 1: the treasury's windows and positions never change
+  const trading = AT.sleeves + V.SIZES.sleeve; // sleeve 1: the treasury's positions never change
   const changing = [
-    usable(AT.actionCounter, 16), usable(trading + SLEEVE_AT.window, SLEEVE_AT.strict - SLEEVE_AT.window),
+    usable(AT.actionCounter, 16),
     usable(trading + SLEEVE_AT.positions, V.SIZES.sleeve - SLEEVE_AT.positions), usable(AT.proposal, AT.opened - AT.proposal),
     usable(AT.sales, V.SIZES.sales), // the sale list keeps its last entries after it ends
   ];
@@ -237,6 +237,17 @@ test('stop: any byte of the vault that differs from the setup', async () => {
   // The passkey must be the setup's.
   const wrongPasskey = vaultData({ change: (d) => (d[AT.passkeys + PASSKEY_AT.pubkey + 5] ^= 1) });
   await stop({ data: wrongPasskey }, /does not match/);
+});
+
+test('a daily limit may differ from the setup\'s once the passkey has acted, within the maximum, and the maximum never', () => {
+  const x = readSetup({ programId: PROGRAM, bytes: buildSetup({ network: NETWORK, agent, refundKey, passkeyCode: CODE, dayLimits: { sol: { maximum: 9n, limit: 5n } } }) });
+  const at = AT.dayLimits + V.SIZES.dayLimit; // wrapped SOL
+  const problem = (actionCounter, ...fields) => vaultProblem(fixture(x).vaultData({ actionCounter, change: (d) => d.set(V.concat(...fields), at) }), x);
+  const entry = (maximum, limit, raise = 0n, startsAt = 0) => [V.u64(maximum), V.u64(limit), V.u64(raise), V.i64(startsAt)];
+  assert.equal(problem(1n, ...entry(9n, 5n)), null);
+  for (const early of [entry(9n, 4n), entry(9n, 5n, 6n, 1)]) assert.ok(problem(1n, ...early), 'before the passkey\'s first action');
+  for (const fine of [entry(9n, 0n), entry(9n, 9n), entry(9n, 5n, 9n, 1_800_000_000)]) assert.equal(problem(2n, ...fine), null);
+  for (const bad of [entry(9n, 10n), entry(10n, 5n), entry(9n, 5n, 10n, 1), entry(9n, 5n, 6n, 0), entry(9n, 5n, 0n, -1)]) assert.ok(problem(2n, ...bad));
 });
 
 test('an expandable list may differ from the setup\'s once the passkey has acted, a fixed one never', async () => {
@@ -274,7 +285,7 @@ test('without a token list, the vault account must say so and list nothing', () 
 test('stop: a vault account of the old size, 7,062 bytes, with the right tag and bump', async () => {
   for (const options of [{}, { closed: true }]) {
     const good = vaultData(options);
-    assert.equal(good.length, 6300);
+    assert.equal(good.length, 4628);
     assert.equal(vaultProblem(good, s), null);
     const old = new Uint8Array(7062);
     old.set(good.subarray(0, 7062));

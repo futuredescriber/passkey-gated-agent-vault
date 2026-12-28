@@ -92,14 +92,14 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   assert.equal(await page.locator('#banner').isHidden(), true);
   // Everything else is under Details.
   await openDetails(page);
-  assert.equal(await textOf(page, '#full'), `Sleeve 1: sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600, env.now())}.`);
+  assert.equal(await textOf(page, '#full'), `Sleeve 1: sell exactly 0.025 SOL for at least 141.20 of an unlisted token. Sell token: ${WSOL}. Receive token: ${token}. Approve by ${utc(now + 600)}.`);
   assert.match(await textOf(page, '#full'), /UTC \((\d{4}-\d\d-\d\d )?\d\d:\d\d your time\)\.$/);
   assert.deepEqual(await page.locator('#full .label').allInnerTexts(), ['SOL']);
   assert.equal(await page.locator('#step2').isHidden(), true);
   assert.equal(await textOf(page, '#price'), 'Implied price at the minimum: you receive at least 5,648 unlisted token per SOL, that is, you pay at most 0.000177054 SOL per unlisted token. This page has no price feed: compare this with the market price yourself.');
   const f = await facts(page);
   assert.equal(f[0], `WARNING (read from Solana): the vault program is not locked; key ${deployer()} can still change it.`);
-  assert.ok(f.includes("This is a buy. It spends 0.025 SOL of this vault's per-trade cap of 0.10 SOL. Bought in the last 24 hours: 0.00 SOL of 0.50 SOL."), f.join('\n'));
+  assert.ok(f.includes('This is a buy. Daily limit: 0.50 SOL. Buys less what sales brought back, in the last 24 hours: 0.00 SOL, so 0.50 SOL is left.'), f.join('\n'));
   assert.ok(!f.some((x) => /settings|pending|recovery/i.test(x)), f.join('\n'));
   assert.match(await textOf(page, '#fee'), new RegExp(`Fee payer \\(from the link\\): ${fee.address}, holding [0-9.]+ SOL \\(read from Solana\\)\\. It pays the network fee only; it cannot approve or move anything\\.`));
   await shot(page, 'swap');
@@ -113,21 +113,19 @@ test('swap: proposal → link → exact sentence, banner, lock status → approv
   await env.ok(H.swapIxs(main, { inputMint: WSOL, outputMint: token, deliver: 150_000_000n }), [main.executor], { feePayer: main.executor });
   assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: main.vault })), 'ready');
   const s1 = page.locator('section.sleeve[data-sleeve="1"]');
-  assert.equal(await s1.locator('[data-k="window"]').innerText(), 'Bought in the last 24 hours: 0.025 SOL of 0.50 SOL (0.475 SOL left)');
+  assert.equal(await page.locator('#ov-limits [data-k="window"]').innerText(), 'Daily limit: 0.50 SOL. Buys less what sales brought back, in the last 24 hours: 0.025 SOL, so 0.475 SOL is left. Change it');
   assert.deepEqual((await s1.locator('[data-k="balance"]').allInnerTexts()).sort(), [
     `Holds 150.00 unlisted token (${token}) in account ${V.associatedTokenAddress(H.sleeveOf(main, 1), token)}`,
     `Holds ${sol(env.balance(main.tradingWsol))} SOL (${WSOL}) in account ${main.tradingWsol}`,
   ].sort());
   assert.equal(await s1.locator('[data-k="position"]').innerText(), `Bought and still held: 150.00 unlisted token (${token}), which cost 0.025 SOL`);
-  assert.equal(await s1.locator('[data-k="sell-window"]').innerText(), 'Sold in the last 24 hours, counted at purchase cost: 0.00 SOL of 0.80 SOL');
-  assert.match(await textOf(page, '#ov-keys'), /Bought by this vault in the last 24 hours: 0\.025 SOL/);
   assert.match(await textOf(page, '#ov-proposal'), /No pending proposal\./);
   await shot(page, 'overview');
   const hosts = new Set(A.requests.slice(before).map(hostOf));
   assert.deepEqual([...hosts].sort(), [ORIGIN_A, hostOf(RPC)].sort());
 });
 
-test('sell: the minimum against the recorded purchase cost, and the sell window', async () => {
+test('sell: the minimum against the recorded purchase cost, and no limit on sales', async () => {
   const p = await propose(main, { inputMint: token, outputMint: WSOL, amount: 150_000_000n, minOut: 20_000_000n });
   const page = A.page;
   assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: main.vault, seq: p.seq, fee: fee.b58 })), 'ready');
@@ -135,8 +133,7 @@ test('sell: the minimum against the recorded purchase cost, and the sell window'
   await openDetails(page);
   assert.match(await textOf(page, '#full'), /^Sleeve 1: sell exactly 150\.00 of an unlisted token for at least 0\.02 SOL\./);
   const f = await facts(page);
-  assert.ok(f.includes('This is a sell. These 150.00 of an unlisted token cost this vault 0.025 SOL on average. The minimum, 0.02 SOL, is 80% of that.'), f.join('\n'));
-  assert.ok(f.includes('Sells count at what the units cost: this one counts 0.025 SOL. Sold in the last 24 hours, counted that way: 0.00 SOL of 0.80 SOL.'), f.join('\n'));
+  assert.ok(f.includes('This is a sell. These 150.00 of an unlisted token cost this vault 0.025 SOL on average. The minimum, 0.02 SOL, is 80% of that. Sales have no limit, so the minimum is the only protection.'), f.join('\n'));
   await env.ok([V.instructions.cancelProposal({ programId: H.PROGRAM_ID, proposer: main.proposer.address, vault: main.vault })], [main.proposer]);
 });
 
@@ -157,8 +154,8 @@ test('approve link with a name: the name replaces "Your agent" in the done sente
 
 test('moves between sleeves, with the owner\'s own names in the link: labels beside the sleeve number, no swap in the treasury', async () => {
   const I = V.instructions;
-  const usdc = { reserveMint: V.USDC_MINT, perTradeCap: 5_000_000n, dayCap: 25_000_000n, strict: true, expandable: true, tokens: [] };
-  const solSleeve = { reserveMint: WSOL, perTradeCap: 10_000_000n, dayCap: 50_000_000n, strict: true, expandable: true, tokens: [] };
+  const usdc = { reserveMint: V.USDC_MINT, strict: true, expandable: true, tokens: [] };
+  const solSleeve = { reserveMint: WSOL, strict: true, expandable: true, tokens: [] };
   const v = await confirmedVault(pkA, { trading: 0n, sleeves: [I.TREASURY, { ...solSleeve, tokens: [token] }, solSleeve, usdc] });
   const page = A.page;
   const names = '0:Home base,1:Meme,3:Blue chip';
@@ -194,6 +191,79 @@ test('moves between sleeves, with the owner\'s own names in the link: labels bes
   assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: v.vault, names: '1:Treasury' })), 'bad-link');
 });
 
+test('daily limit: typed in dollars, lowered at once, raised after a day, and a waiting raise cancelled', async () => {
+  const v = await confirmedVault(pkA, { tokens: [token] }); // 0.5 SOL a day, at most 1.25 SOL
+  const page = A.page;
+  const url = link(PORT_A, { do: 'daylimit', rpc: RPC, vault: v.vault, fee: fee.b58 });
+  const now = () => { const l = V.dayLimitFor(env.vault(v.vault), WSOL); return [l.limit, l.raise?.limit ?? null]; };
+  const start = async () => {
+    assert.equal(await open(page, url), 'ready');
+    await page.waitForFunction(() => document.getElementById('usd-price').value !== '', null, { timeout: 5_000 }).catch(() => page.fill('#usd-price', '60.36'));
+  };
+  await start();
+  assert.equal(await textOf(page, '#limit-now'), 'Now 0.50 SOL (about $30). Maximum, fixed for good: 1.25 SOL (about $75).');
+  assert.equal(await page.locator('#go').isDisabled(), true, 'nothing is chosen yet');
+  await page.fill('#usd-limit', '100');
+  assert.equal(await textOf(page, '#limit-exact'), "That is above this vault's maximum of 1.25 SOL, which can never change.");
+  assert.equal(await page.locator('#go').isDisabled(), true);
+
+  // Lowering: no word to type, and it works at once.
+  await page.fill('#usd-limit', '12.072');
+  assert.match(await textOf(page, '#limit-exact'), /^Type an amount in US dollars/);
+  await page.fill('#usd-limit', '12.07');
+  assert.equal(await textOf(page, '#sentence'), 'Lower the daily limit from 0.50 SOL to 0.1999 SOL, now.');
+  assert.match(await textOf(page, '#limit-exact'), /^You will sign exactly 0\.1999 SOL\./);
+  assert.equal(await page.locator('#step2').isHidden(), true);
+  assert.equal(await textOf(page, '#go'), 'Lower with passkey');
+  await shot(page, 'limit-lower');
+  // The price's age counts at the tap itself: ten minutes and a second later nothing is signed.
+  assert.deepEqual(await page.evaluate(() => {
+    const real = Date.now.bind(Date);
+    Date.now = () => real() + 601_000;
+    const go = document.getElementById('go');
+    const before = go.disabled;
+    go.click();
+    Date.now = real;
+    return [before, go.disabled, document.body.dataset.state, document.getElementById('usd-price').value];
+  }), [false, true, 'ready', '']);
+  await start();
+  await page.fill('#usd-limit', '12.07');
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.equal(await textOf(page, '#status'), 'Done. The daily limit is 0.1999 SOL.');
+  assert.deepEqual(now(), [199_900_000n, null]);
+
+  // Raising: called a raise, with a word to type and the time it starts.
+  await start();
+  await page.fill('#usd-limit', '60.36');
+  assert.equal(await textOf(page, '#banner'), '⚠ RAISE THE DAILY LIMIT');
+  assert.equal(await textOf(page, '#sentence'), 'Raise the daily limit from 0.1999 SOL to 1.00 SOL.');
+  assert.match(await textOf(page, '#consequence'), /^It starts 24 hours after you approve it, about .* UTC .*Until then the limit stays 0\.1999 SOL, and your passkey can cancel the raise\./);
+  await shot(page, 'limit-raise');
+  assert.equal(await confirmAndGo(page, 'RAISE'), 'done', await textOf(page, '#status'));
+  assert.match(await textOf(page, '#status'), /^Approved\. The higher limit starts at /);
+  assert.deepEqual(now(), [199_900_000n, 1_000_000_000n]);
+
+  // The overview shows both, with a link that carries no amount.
+  assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: v.vault })), 'ready');
+  assert.match(await page.locator('#ov-limits [data-k="raise"]').innerText(), /^A raise to 1\.00 SOL is waiting\. It starts at /);
+  assert.equal(await page.locator('#ov-limits [data-k="maximum"]').innerText(), 'Maximum, fixed for good: 1.25 SOL');
+  const change = new URLSearchParams((await page.locator('#ov-limits a').getAttribute('href')).slice(1));
+  assert.deepEqual([...change.keys()], ['do', 'vault', 'mint', 'rpc']);
+
+  // One button cancels it.
+  await start();
+  assert.match(await textOf(page, '#limit-waiting'), /^A raise to 1\.00 SOL is waiting\. It starts at /);
+  await page.click('#limit-cancel');
+  assert.equal(await textOf(page, '#sentence'), 'Cancel the raise to 1.00 SOL. The daily limit stays 0.1999 SOL.');
+  assert.equal(await confirmAndGo(page, null), 'done', await textOf(page, '#status'));
+  assert.deepEqual(now(), [199_900_000n, null]);
+
+  // A buy that does not fit says so on the card, before the passkey.
+  const { seq } = await propose(v, { inputMint: WSOL, outputMint: token, amount: 25_000_000n, minOut: 1_000n }).catch((e) => assert.fail(e.message));
+  assert.equal(await open(page, link(PORT_A, { do: 'approve', rpc: RPC, vault: v.vault, seq, fee: fee.b58 })), 'ready');
+  assert.match(await textOf(page, '#terms'), /Daily limit: uses 0\.025 SOL of 0\.1999 SOL left\./);
+});
+
 test('a sale list: the total first, every sale with its minimum, one tap, and each sale runs on its own', async () => {
   const I = V.instructions;
   const other = await env.createMint({ decimals: 6 });
@@ -215,7 +285,7 @@ test('a sale list: the total first, every sale with its minimum, one tap, and ea
   assert.deepEqual((await page.locator('#terms .token').allInnerTexts()).map((a) => a.replaceAll(' ', '')), [token, other]);
   assert.match((await page.locator('#terms .warn').allInnerTexts())[0], /sale 2 could return as little as 40%/);
   await openDetails(page);
-  assert.ok((await facts(page)).includes('Sleeve 1: sales count at what the tokens cost. These count 0.10 SOL. Already sold in the last 24 hours, counted that way: 0.00 SOL of 0.80 SOL.'));
+  assert.ok((await facts(page)).includes('Sales have no limit, so the minimum is the only protection.'));
   await shot(page, 'sales');
   // Replaced by the agent while the screen is open: the tap signs nothing.
   await env.ok([I.cancelProposal({ programId: PROGRAM_ID, proposer: v.proposer.address, vault: v.vault })], [v.proposer]);

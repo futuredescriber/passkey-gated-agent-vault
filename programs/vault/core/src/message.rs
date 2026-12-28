@@ -45,6 +45,8 @@ pub const KIND_WALLET_OPEN: u8 = 14;
 pub const KIND_APPROVE_SALES: u8 = 15;
 /// payload: mint (32) | sleeve (1). Takes the mint off an expandable sleeve's list.
 pub const KIND_REMOVE_TOKEN: u8 = 16;
+/// payload: reserve mint (32) | limit (u64) | raise (1: 1 for a raise, else 0). Changes the vault's daily limit for that reserve asset.
+pub const KIND_SET_DAY_LIMIT: u8 = 17;
 
 /// Copies `bytes` into `out` at `at`; returns the index after them.
 fn put(out: &mut [u8; HEADER_LEN], at: usize, bytes: &[u8]) -> usize {

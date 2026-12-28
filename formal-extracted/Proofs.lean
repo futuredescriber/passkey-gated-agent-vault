@@ -15,11 +15,12 @@ import Proofs.Move
 import Proofs.Sales
 import Proofs.OpenSetup
 import Proofs.RemoveToken
+import Proofs.DayLimit
 import Proofs.Open
 import Proofs.Invariants
 import Proofs.Account
 import Proofs.Accounts
-import Proofs.TradingCaps
+import Proofs.DailyLimit
 import Proofs.Ledger
 import Proofs.Simulation
 import Proofs.WebAuthn

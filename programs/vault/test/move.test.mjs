@@ -11,9 +11,9 @@ import {
 const I = V.instructions;
 const vaultErrors = new Set(Object.values(E));
 
-/** A strict sleeve with this reserve, caps and listed tokens. */
-const sleeve = (reserveMint, tokens, { perTradeCap = 50_000_000n, dayCap = 200_000_000n, expandable = false } = {}) =>
-  ({ reserveMint, perTradeCap, dayCap, strict: true, expandable, tokens });
+/** A strict sleeve with this reserve and listed tokens. */
+const sleeve = (reserveMint, tokens, { expandable = false } = {}) =>
+  ({ reserveMint, strict: true, expandable, tokens });
 
 /**
  * A confirmed vault with a treasury and three trading sleeves (meme, alt,
@@ -29,7 +29,7 @@ async function sleevedVault({ usdc = 0n } = {}) {
     I.TREASURY,
     sleeve(V.WSOL_MINT, [meme], { expandable: true }),
     sleeve(V.WSOL_MINT, [alt]),
-    sleeve(V.USDC_MINT, [blue, V.WSOL_MINT], { perTradeCap: 20_000_000n, dayCap: 100_000_000n, expandable: true }),
+    sleeve(V.USDC_MINT, [blue, V.WSOL_MINT], { expandable: true }),
   ];
   const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves }, trading: 0n });
   assert.equal(ctx.openResult.err, null, 'the four-sleeve vault opens');
@@ -161,6 +161,9 @@ test('execute_move refuses other accounts than the approved sleeves\' own, and a
   await vaultRefuses(env, variant((a) => (a[4].address = theirs)), [], 'paying an outside account');
   await vaultRefuses(env, variant((a) => (a[4].address = m.accounts[2].usdc)), [], 'paying another sleeve');
   await vaultRefuses(env, variant((a) => (a[2].address = sleeveOf(ctx, 2))), [], 'naming another destination sleeve');
+  // The destination sleeve and its token account changed together, so the pair still fits.
+  await vaultRefuses(env, variant((a) => ([a[2].address, a[4].address] = [attacker.address, theirs])), [], 'paying an outside wallet named as the sleeve');
+  await vaultRefuses(env, variant((a) => ([a[2].address, a[4].address] = [sleeveOf(ctx, 2), m.accounts[2].usdc])), [], 'paying another sleeve, named');
   await vaultRefuses(env, variant((a) => ([a[1], a[2], a[3], a[4]] = [a[2], a[1], a[4], a[3]])), [], 'running it backwards');
   await vaultRefuses(env, [executeMove(ctx, { from: 0, to: 3, mint: V.WSOL_MINT })], [], 'another mint');
   await vaultRefuses(env, variant((a) => a.pop()), [], 'a missing account');

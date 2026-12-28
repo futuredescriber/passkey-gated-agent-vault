@@ -5,41 +5,36 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DAY, Env, PROGRAM_ID, V, confirmedVault, newPasskey, newSetup } from './harness.mjs';
+import { DAY, Env, PROGRAM_ID, V, confirmedVault, dayLimits, newPasskey, newSetup } from './harness.mjs';
 import { lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
 
 // ---------------------------------------------------------------- on opened vaults
 // `wallet_open` applies the configuration and passkey origin rules atomically.
 
-test('[BC-Q2] configuration rules: delays, execution window, caps within the hard ceilings, reserves, lists (opened vault)', async () => {
+test('[BC-Q2] configuration rules: delays, execution window, daily limits within their maximums, reserves, lists (opened vault)', async () => {
   const env = await Env.create();
-  const wsol = (perTradeCap, dayCap, extra = {}) => ({ reserveMint: V.WSOL_MINT, perTradeCap, dayCap, strict: true, tokens: [], ...extra });
+  const wsol = (extra = {}) => ({ reserveMint: V.WSOL_MINT, strict: true, tokens: [], ...extra });
   const treasury = V.instructions.TREASURY;
   const nineTokens = [];
   for (let i = 0; i < 9; i++) nineTokens.push(await env.createMint());
   const token = nineTokens[0];
   const cases = [
-    [{ settingsDelay: DAY - 1 }, 'BadConfig'],
-    [{ settingsDelay: 31 * DAY }, 'BadConfig'],
     [{ recoveryDelay: 3 * DAY - 1 }, 'BadConfig'],
     [{ recoveryDelay: 91 * DAY }, 'BadConfig'],
     [{ executionWindow: 29 }, 'BadConfig'],
     [{ executionWindow: 601 }, 'BadConfig'],
-    [{ sleeves: [treasury, wsol(250_000_001n, 1_000_000_000n)] }, 'CeilingExceeded'],
-    [{ sleeves: [treasury, wsol(1n, 1_250_000_001n)] }, 'CeilingExceeded'],
-    [{ sleeves: [treasury, wsol(2n, 1n)] }, 'BadConfig'], // per-trade above the 24-hour cap
-    [{ sleeves: [treasury, { reserveMint: PROGRAM_ID, perTradeCap: 1n, dayCap: 1n, strict: true }] }, 'BadConfig'], // reserve not in the table
+    [{ dayLimits: dayLimits({ sol: [1n, 2n] }) }, 'CeilingExceeded'], // a starting limit above its maximum
+    [{ dayLimits: dayLimits({ usdc: [0n, 1n] }) }, 'CeilingExceeded'],
+    [{ sleeves: [treasury, { reserveMint: PROGRAM_ID, strict: true }] }, 'BadConfig'], // reserve not in the table
     [{ sleeves: [] }, 'BadConfig'],
-    // The first sleeve is the treasury: wrapped SOL, no caps, and a fixed empty list.
-    [{ sleeves: [wsol(0n, 1n)] }, 'BadConfig'],
-    [{ sleeves: [wsol(1n, 1n)] }, 'BadConfig'],
+    // The first sleeve is the treasury: wrapped SOL, and a fixed empty list.
     [{ sleeves: [{ ...treasury, expandable: true }] }, 'BadConfig'],
     [{ sleeves: [{ ...treasury, tokens: [token] }] }, 'BadConfig'],
     [{ sleeves: [{ ...treasury, strict: false }] }, 'BadConfig'],
     [{ sleeves: [{ ...treasury, reserveMint: V.USDC_MINT }] }, 'BadConfig'],
-    [{ sleeves: [treasury, wsol(1n, 1n, { tokens: [V.WSOL_MINT] })] }, 'BadConfig'], // reserve listed as a token
-    [{ sleeves: [treasury, wsol(1n, 1n, { tokens: [token, token] })] }, 'BadConfig'], // a token listed twice
-    [{ sleeves: [treasury, wsol(1n, 1n, { tokens: nineTokens })] }, 'ListFull'], // a ninth token
+    [{ sleeves: [treasury, wsol({ tokens: [V.WSOL_MINT] })] }, 'BadConfig'], // reserve listed as a token
+    [{ sleeves: [treasury, wsol({ tokens: [token, token] })] }, 'BadConfig'], // a token listed twice
+    [{ sleeves: [treasury, wsol({ tokens: nineTokens })] }, 'ListFull'], // a ninth token
   ];
   for (const [settings, err] of cases) {
     const ctx = await newSetup(env, { settings });
@@ -49,12 +44,14 @@ test('[BC-Q2] configuration rules: delays, execution window, caps within the har
     assert.equal(r.code, V.ERROR_CODE[err], `${JSON.stringify(settings, (_, v) => (typeof v === 'bigint' ? String(v) : v))}: ${r.err}`);
     assert.equal(env.account(ctx.vault), null);
   }
-  // Up to the ceilings and limits exactly is fine, and so is a treasury alone.
+  // Up to the limits exactly is fine, and so is a treasury alone.
   for (const settings of [
     { sleeves: [treasury] },
-    { sleeves: [treasury, wsol(250_000_000n, 1_250_000_000n, { tokens: nineTokens.slice(0, 8) })] },
-    { settingsDelay: 30 * DAY, recoveryDelay: 90 * DAY, executionWindow: 600 },
-    { settingsDelay: DAY, recoveryDelay: 3 * DAY, executionWindow: 30 },
+    { sleeves: [treasury, wsol({ tokens: nineTokens.slice(0, 8) })] },
+    { dayLimits: dayLimits({ sol: [7n, 7n], usdc: [0n, 0n] }) },
+    { dayLimits: dayLimits({ sol: [2n ** 64n - 1n, 2n ** 64n - 1n], usdc: [2n ** 64n - 1n, 0n] }) }, // the program sets no ceiling of its own
+    { recoveryDelay: 90 * DAY, executionWindow: 600 },
+    { recoveryDelay: 3 * DAY, executionWindow: 30 },
   ]) {
     await confirmedVault(env, { settings });
   }

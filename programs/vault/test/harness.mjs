@@ -443,16 +443,20 @@ export async function newSetup(env, { tokens = [], settings = {}, agentFee = V.D
   };
 }
 
+/** A setup's daily limits per reserve asset, each `[maximum, starting limit]`. */
+export const dayLimits = ({ sol = [1_250_000_000n, 500_000_000n], usdc = [250_000_000n, 100_000_000n] } = {}) =>
+  [[V.USDC_MINT, usdc], [V.WSOL_MINT, sol]].map(([mint, [maximum, limit]]) => ({ mint, maximum, limit }));
+
 /**
  * A setup's bytes and addresses from its parts, with no account touched (so
  * a caller can know the vault's addresses first). `newSetup` uses it.
  */
 export function setupOf({ tokens = [], settings = {}, agentFee = V.DEFAULT_AGENT_FEE, salt, passkey, agent, refundKey }) {
   const config = {
-    network: NETWORK, proposer: agent.address, executor: agent.address, recovery: refundKey.address, settingsDelay: DAY,
+    network: NETWORK, proposer: agent.address, executor: agent.address, recovery: refundKey.address,
     recoveryDelay: 3 * DAY, executionWindow: 120, passkeys: [passkeyEntry(passkey)], destinations: [],
-    singleDestinationOk: true,
-    sleeves: [I.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 500_000_000n, strict: true, tokens }],
+    singleDestinationOk: true, dayLimits: dayLimits(),
+    sleeves: [I.TREASURY, { reserveMint: V.WSOL_MINT, strict: true, tokens }],
     ...settings,
   };
   const encoded = I.encodeConfig(config, { check: false }); // the program's own checks are under test
@@ -540,6 +544,10 @@ export const act = {
     passkeyAction(ctx, { kind: V.MESSAGE.withdraw, payload: V.payloads.withdraw({ mint, amount, destination, decimals: decimals ?? mintDecimals(ctx.env, mint) }), build: (approval) => I.withdraw({ programId: PROGRAM_ID, vault: ctx.vault, mint, amount, destination, tokenProgram, approval }), ...o }),
   exit: (ctx, { destination = ctx.destination.address, kind, current, ...o } = {}) =>
     passkeyAction(ctx, { kind: kind ?? V.exitKind(ctx.env.vault(ctx.vault)), payload: V.payloads.exit({ destination, current: current !== undefined ? current : ctx.env.vault(ctx.vault).exitDestination }), build: (approval) => I.exit({ programId: PROGRAM_ID, vault: ctx.vault, destination, approval }), ...o }),
+  setDayLimit: (ctx, { mint = V.WSOL_MINT, limit, raise, signed = {}, ...o }) => {
+    const terms = { mint, limit, raise: raise ?? limit > V.dayLimitAt(V.dayLimitFor(ctx.env.vault(ctx.vault), mint), ctx.env.now()) };
+    return passkeyAction(ctx, { kind: V.MESSAGE.setDayLimit, payload: V.payloads.setDayLimit({ ...terms, ...signed }), build: (approval) => I.setDayLimit({ programId: PROGRAM_ID, vault: ctx.vault, ...terms, approval }), ...o });
+  },
   lockDown: (ctx, o = {}) =>
     passkeyAction(ctx, { kind: V.MESSAGE.lockDown, payload: new Uint8Array(0), build: (approval) => I.lockDown({ programId: PROGRAM_ID, vault: ctx.vault, approval }), ...o }),
 };

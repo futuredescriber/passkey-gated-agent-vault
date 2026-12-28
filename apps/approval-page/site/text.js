@@ -187,19 +187,16 @@ export function ratio(num, den, sig = 6, mode = 'half') {
 const iso = (t) => new Date(Number(t) * 1000).toISOString();
 const two = (n) => String(n).padStart(2, '0');
 /**
- * "14:32 UTC (23:32 your time)": UTC, with the date when it is not today
- * (by `now`), and the device's own clock time, which a link or endpoint
- * cannot change.
+ * "2026-11-30 14:32 UTC (23:32 your time)": UTC, always with the date, and
+ * the device's own clock time, with its date when that differs.
  */
-export function utcTime(t, now) {
+export function utcTime(t) {
   const a = iso(t);
-  const time = `${a.slice(11, 16)} UTC`;
+  const date = a.slice(0, 10);
   const d = new Date(Number(t) * 1000);
   const localDate = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-  const shownDate = a.slice(0, 10) === iso(now).slice(0, 10) ? iso(now).slice(0, 10) : a.slice(0, 10);
-  // The device's own date is added whenever it differs from the UTC date the reader would assume.
-  const local = `${localDate === shownDate ? '' : `${localDate} `}${two(d.getHours())}:${two(d.getMinutes())} your time`;
-  return `${a.slice(0, 10) === iso(now).slice(0, 10) ? time : `${a.slice(0, 10)} ${time}`} (${local})`;
+  const local = `${localDate === date ? '' : `${localDate} `}${two(d.getHours())}:${two(d.getMinutes())} your time`;
+  return `${date} ${a.slice(11, 16)} UTC (${local})`;
 }
 
 export function duration(secs) {
@@ -400,6 +397,7 @@ export const OPEN = Object.freeze({
   walletGone: 'The wallet is not in this browser any more. Connect the wallet that pays.',
   done: 'Vault open. You can go back to the chat.',
   doneNoKey: 'Vault open, but this browser no longer has its refund key. You can go back to the chat.',
+  save: (key) => `So you can still close this vault if this page is gone, save what is under Details: the program address${key ? ', the opening transaction and a copy of the refund key' : ' and the opening transaction'}.`,
   elsewhere: 'This vault is being opened in another tab, so this setup cannot be started over. You can close this tab.',
   otherTab: 'You can close the other tab.',
   already: 'This vault is already open.',

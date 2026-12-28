@@ -191,7 +191,7 @@ test('demo: from a new passkey to an approved practice swap (direct wallet openi
   assert.equal(await open(page, link(PORT_A, { do: 'overview', rpc: RPC, vault: s.vault })), 'ready');
   const overview = await textOf(page, '#overview');
   assert.ok(overview.includes(`Token list: ${tokenList === 'expandable' ? 'expandable by passkey' : 'fixed'}`));
-  assert.ok(overview.includes('The spending caps and payout wallet are fixed.'));
+  assert.ok(overview.includes('The maximum daily limit and the payout wallet are fixed.'));
   assert.deepEqual([...new Set(device.requests.map(hostOf))].sort(), [ORIGIN_A, hostOf(RPC)].sort());
   assert.deepEqual([device.csp, device.errors], [[], []]);
 });

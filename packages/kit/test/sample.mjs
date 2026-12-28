@@ -21,7 +21,7 @@ export const CODE = passkeyCode(PASSKEY);
 export const OLDER = 'this setup is from the older backup-wallet version. It cannot be used here. If you may have sent anything to its deposit address, do not send again, move this file or run setup again. Only if you are sure that nothing was ever sent to it: keep the file, move it out of the setups folder, then run setup again';
 /** The same setup as the older version made it: with one destination, the backup wallet, which was also its recovery key. */
 export function olderSetup(bytes) {
-  const at = 4 * 32 + 3 * 8 + 2 + 64; // the number of destinations
+  const at = 4 * 32 + 2 * 8 + 2 + 64; // the number of destinations
   return V.concat(bytes.slice(0, at), V.u8(1), bytes.slice(3 * 32, 4 * 32), bytes.slice(at + 1));
 }
 
@@ -39,15 +39,16 @@ export function fixture(s) {
     put(AT.exiting, V.u8(closed ? 1 : 0), on, on, V.u8(s.config.sleeves.length), V.u8(1), on, V.u8(confirmed ? 0 : 1));
     if (!confirmed) put(AT.unproven, V.sha256(slot.originHash, slot.wireHash));
     put(AT.configHash, V.sha256(s.bytes), V.addressBytes(payer), V.addressBytes(s.network), ...[s.agent, s.agent, s.refundKey].map(V.addressBytes),
-      V.i64(s.config.settingsDelay), V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow), V.u64(actionCounter));
+      V.i64(s.config.recoveryDelay), V.i64(s.config.executionWindow), V.u64(actionCounter));
     if (confirmed) put(AT.passkeys, V.instructions.passkeyWire(PASSKEY), V.u8(1));
     if (confirmed) put(AT.destinations, V.addressBytes(creator));
     if (closed) put(AT.exitDestination, V.addressBytes(creator));
     for (const [i, sleeve] of s.config.sleeves.entries()) {
       const at = AT.sleeves + i * V.SIZES.sleeve;
-      put(at, V.addressBytes(sleeve.reserveMint), V.u64(sleeve.perTradeCap), V.u64(sleeve.dayCap));
+      put(at, V.addressBytes(sleeve.reserveMint));
       put(at + SLEEVE_AT.strict, V.u8(sleeve.expandable ? 2 : sleeve.strict ? 1 : 0), V.u8(sleeve.tokens.length), V.u8(V.sleeveAddress(s.programId, s.vault, i)[1]), ...sleeve.tokens.map(V.addressBytes));
     }
+    for (const [i, l] of s.config.dayLimits.entries()) put(AT.dayLimits + i * V.SIZES.dayLimit, V.u64(l.maximum), V.u64(l.limit));
     put(AT.opened, V.u8(1), V.addressBytes(creator), V.u8(confirmed ? 1 : 0));
     change(d);
     return d;

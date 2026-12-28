@@ -11,6 +11,7 @@ import { Rent } from 'litesvm';
 import {
   DAY, E, Env, ORIGIN, PROGRAM_ID, V, act, approvedSwap, confirmedVault, fundSleeve, newPasskey, newSetup, propose,
   swapIxs, systemTransfer,
+  dayLimits,
 } from './harness.mjs';
 import { lookupTable, sendWalletOpen, walletProof } from './wallet-opening.mjs';
 import { OLD, REMOVED_KINDS, REMOVED_PROPOSAL_KIND, REMOVED_TAGS, changeData, everyRemoved } from './removed.mjs';
@@ -94,17 +95,17 @@ for (const [name, amount] of [['exactly X', V.X], ['well above X', 25n * V.X]]) 
     assert.deepEqual([v.proposer, v.executor, v.recovery], [ctx.agent.address, ctx.agent.address, ctx.refundKey.address]);
     assert.equal(v.creator, ctx.creator.address);
     assert.equal(v.actionCounter, 1n);
-    assert.deepEqual(v.sleeves.map((x) => [x.reserveMint, x.strict, x.perTradeCap]), [[V.WSOL_MINT, true, 0n], [V.WSOL_MINT, true, 100_000_000n]]);
+    assert.deepEqual(v.sleeves.map((x) => [x.reserveMint, x.strict]), [[V.WSOL_MINT, true], [V.WSOL_MINT, true]]);
   });
 }
 
-test('an opened vault pays rent for 6,316 bytes', async () => {
+test('an opened vault pays rent for its 4,628 bytes', async () => {
   const env = await Env.create();
   const ctx = await newSetup(env);
   const amount = 3n * V.X;
   assert.equal((await sendWalletOpen(ctx, {}, [], { amount })).err, null);
-  const vaultRent = env.svm.minimumBalanceForRentExemption(6300n);
-  assert.equal(env.account(ctx.vault).data.length, 6300);
+  const vaultRent = env.svm.minimumBalanceForRentExemption(BigInt(V.VAULT_LEN));
+  assert.equal(env.account(ctx.vault).data.length, V.VAULT_LEN);
   assert.equal(env.lamports(ctx.vault), vaultRent);
   const costs = vaultRent + env.svm.minimumBalanceForRentExemption(BigInt(TOKEN_LEN)) + ctx.agentFee;
   assert.equal(env.balance(ctx.wsol), amount - costs, 'the wrapped SOL is the deposit minus the costs');
@@ -112,7 +113,7 @@ test('an opened vault pays rent for 6,316 bytes', async () => {
 
 test('setups with extra slots are refused: two passkeys, five sleeves or a starting destination, and nothing moves but the fee', async () => {
   const env = await Env.create();
-  const wsol = { reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [] };
+  const wsol = { reserveMint: V.WSOL_MINT, strict: true, tokens: [] };
   const entry = (p) => ({ pubkey: p.pubkey, rpIdHash: p.rpIdHash, origin: p.origin });
   const stranger = (await env.keypair(0)).address;
   const cases = {
@@ -157,8 +158,8 @@ test('wallet_open one lamport below X is refused and changes nothing; X makes it
 
 test('wallet_open is refused when nothing would be left to wrap; with one lamport left it opens', async () => {
   const env = await Env.create();
-  env.svm.setRent(new Rent(8_500n, 1, 50));
-  assert.equal(env.rent(V.VAULT_LEN), 8_500n * BigInt(128 + V.VAULT_LEN));
+  env.svm.setRent(new Rent(10_900n, 1, 50));
+  assert.equal(env.rent(V.VAULT_LEN), 10_900n * BigInt(128 + V.VAULT_LEN));
   const agentFee = V.X - fixedCosts(env);
   assert.ok(agentFee - 1n >= V.MIN_AGENT_FEE && agentFee <= V.AGENT_FEE_CAP, `the test needs an allowed fee, got ${agentFee}`);
   const none = await newSetup(env, { agentFee });
@@ -170,7 +171,7 @@ test('wallet_open is refused when nothing would be left to wrap; with one lampor
   assert.equal(env.balance(one.wsol), 1n);
 
   // Rent alone above X: still refused, and more SOL makes it open.
-  env.svm.setRent(new Rent(12_000n, 1, 50));
+  env.svm.setRent(new Rent(13_000n, 1, 50));
   assert.ok(env.rent(V.VAULT_LEN) > V.X);
   const costly = await newSetup(env);
   assert.notEqual((await sendWalletOpen(costly)).err, null);
@@ -283,8 +284,8 @@ test('wallet_open refuses an existing token account that is not exactly the expe
 test('wallet_open refuses every wrong setup shape, and nothing leaves the wallet apart from the network fee', async () => {
   const env = await Env.create();
   const stranger = (await env.keypair(0)).address;
-  const usdc = { reserveMint: V.USDC_MINT, perTradeCap: 1n, dayCap: 1n, strict: true };
-  const wsol = { reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true };
+  const usdc = { reserveMint: V.USDC_MINT, strict: true };
+  const wsol = { reserveMint: V.WSOL_MINT, strict: true };
   const second = newPasskey('http://localhost:5173');
   const entry = (p) => ({ pubkey: p.pubkey, rpIdHash: p.rpIdHash, origin: p.origin });
   const refundKey = await env.keypair();
@@ -296,7 +297,7 @@ test('wallet_open refuses every wrong setup shape, and nothing leaves the wallet
     'two destinations': { settings: { destinations: [refundKey.address, stranger] } },
     'a single destination not accepted': { settings: { singleDestinationOk: false } },
     'five sleeves': { settings: { sleeves: [I.TREASURY, wsol, wsol, wsol, wsol] } },
-    'a treasury that could trade': { settings: { sleeves: [wsol, wsol] } },
+    'a treasury that lists a token': { settings: { sleeves: [{ ...I.TREASURY, tokens: [V.USDC_MINT] }, wsol] } },
     'a USDC treasury': { settings: { sleeves: [{ ...I.TREASURY, reserveMint: V.USDC_MINT }] } },
     'a USDC treasury before a wrapped-SOL sleeve': { settings: { sleeves: [{ ...I.TREASURY, reserveMint: V.USDC_MINT }, wsol, usdc] } },
     'a trading sleeve with another reserve': { settings: { sleeves: [I.TREASURY, { ...wsol, reserveMint: stranger }] } },
@@ -317,7 +318,8 @@ test('wallet_open refuses every wrong setup shape, and nothing leaves the wallet
     await env.fails([oldRefundIx(ctx)], [refundKey], 'InvalidInstruction');
   }
   const zero = { address: V.SYSTEM_PROGRAM };
-  for (const [opts, code] of [[{ agent: zero }, 'NotWritable'], [{ settings: { recovery: null } }, 'WouldStrand']]) {
+  for (const [opts, code] of [[{ agent: zero }, 'NotWritable'], [{ settings: { recovery: null } }, 'WouldStrand'],
+    [{ settings: { dayLimits: dayLimits({ sol: [1n, 2n] }) } }, 'CeilingExceeded']]) {
     const ctx = await newSetup(env, { ...shared, ...opts });
     failed(await sendWalletOpen(ctx, {}, [], { check: false }), code);
     assert.equal(env.account(ctx.vault), null);

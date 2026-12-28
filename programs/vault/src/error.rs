@@ -58,9 +58,9 @@ pub enum VaultError {
     ProposalExpired = 25,
     /// The approved proposal's execution window has closed.
     ApprovalLapsed = 26,
-    /// A buy exceeds the sleeve's per-trade cap.
+    /// No longer raised: the limit on one trade was removed. Never reuse.
     TradeCap = 27,
-    /// A buy exceeds the sleeve's rolling 24-hour cap.
+    /// A buy exceeds what is left of the vault's daily limit for its reserve asset.
     WindowCap = 28,
     /// Neither side of the swap is the sleeve's reserve asset.
     ReserveNotOnOneSide = 29,
@@ -80,7 +80,7 @@ pub enum VaultError {
     ChangeNotFound = 36,
     /// No longer raised: settings changes were removed. Never reuse.
     ChangeNotReady = 37,
-    /// A cap exceeds the hard ceiling for its reserve asset.
+    /// A daily limit exceeds the maximum the vault's setup names.
     CeilingExceeded = 38,
     /// The vault would have no way out for its owner (see `vault_core::opening`).
     WouldStrand = 39,
@@ -129,6 +129,9 @@ pub enum VaultError {
     /// The sleeve still holds units of this token that it bought, so it cannot
     /// come off the list.
     TokenHeld = 58,
+    /// The passkey signed a change of a daily limit as a raise and it is not
+    /// one, or the other way round.
+    LimitDirection = 59,
 }
 
 impl From<vault_core::Error> for VaultError {
@@ -137,7 +140,6 @@ impl From<vault_core::Error> for VaultError {
         match e {
             E::InvalidInstruction => VaultError::InvalidInstruction,
             E::WrongTokenAccount => VaultError::WrongTokenAccount,
-            E::TradeCap => VaultError::TradeCap,
             E::ListFull => VaultError::ListFull,
             E::DestinationNotEnrolled => VaultError::DestinationNotEnrolled,
             E::Overflow => VaultError::Overflow,
@@ -180,6 +182,7 @@ impl From<vault_core::Error> for VaultError {
             E::ClientDataHash => VaultError::ClientDataHash,
             E::ClientDataRejected => VaultError::ClientDataRejected,
             E::TokenHeld => VaultError::TokenHeld,
+            E::LimitDirection => VaultError::LimitDirection,
         }
     }
 }

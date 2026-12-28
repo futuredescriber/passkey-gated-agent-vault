@@ -35,14 +35,7 @@ def EntryOK (v : state.Vault) (now approve_by : I64) (t : proposal.Terms) : Prop
   t.amount.val ≠ 0 ∧ now.val < approve_by.val ∧ approve_by.val - now.val ≤ 1800 ∧
   t.sleeve.val < v.sleeve_count.val ∧ t.to_sleeve.val < v.sleeve_count.val ∧
   t.output_mint = (sleeveAt v t.sleeve.val).reserve_mint ∧
-  SwapResult (sleeveAt v t.sleeve.val) t (.Ok ())
-
-/-- `!=` on `[u8; N]` returns whether the arrays differ. -/
-@[step]
-theorem array_ne_spec {N : Usize} (a b : Array U8 N) :
-    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a b ⦃ r => r = decide (a ≠ b) ⦄ := by
-  simp only [core.array.equality.PartialEqArray.ne, bytes_eq, bind_tc_ok]
-  by_cases h : a = b <;> simp [h]
+  SwapResult v now.val t (.Ok ())
 
 /-- `check_entry` never fails on a vault with at most four sleeves, and
     returns `Ok` only for an entry that is `EntryOK`. -/
@@ -543,7 +536,7 @@ theorem record_sales_refines_model
     rw [List.mem_range] at hk
     obtain ⟨e1, e2, e3, e4, -, e6, e7⟩ := hent k hk
     obtain ⟨-, t2, -, -, t5, t6, t7, t8⟩ := hR.entries k hk
-    obtain ⟨-, hnt, -, hmo, hne, -, hlist⟩ := swap_ok_facts e7
+    obtain ⟨-, hnt, -, hmo, hne, -, hlist⟩ := swap_ok_facts rfl e7
     have hsl : (saleOf addr v'.sales k).sleeve = (termAt terms k).sleeve.val := by simp [saleOf, t2]
     have hRs : Vault.reserveOf s (termAt terms k).sleeve.val =
         addr (sleeveAt v (termAt terms k).sleeve.val).reserve_mint := hl.reserve _ e4

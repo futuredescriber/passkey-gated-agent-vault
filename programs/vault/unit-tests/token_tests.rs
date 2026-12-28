@@ -112,3 +112,26 @@ fn token_account_lengths() {
     assert_eq!(parse_token_account(true, &d).err(), Some(VaultError::WrongTokenAccount));
     assert_eq!(parse_token_account(false, &[0u8; 82]).err(), Some(VaultError::WrongTokenAccount));
 }
+
+#[test]
+fn a_receiving_account_has_no_extension_but_immutable_owner() {
+    use vault_core::{account::check_receiving_data, Error};
+    let base = token_account(false, 1, false, false);
+    let with = |tail: &[u8]| [&base[..], tail].concat();
+    assert_eq!(check_receiving_data(&base), Ok(()));
+    assert_eq!(check_receiving_data(&with(&[2, 7, 0, 0, 0])), Ok(()));
+    for tail in [
+        &[2][..],
+        &[1, 7, 0, 0, 0],
+        &[2, 13, 0, 0, 0],                // NonTransferableAccount
+        &[2, 7, 1, 0, 0],                 // another type: 7 + 256
+        &[2, 7, 0, 1, 0],
+        &[2, 7, 0, 0, 1],
+        &[2, 7, 0, 0, 0, 0],
+        &[2, 7, 0, 0, 0, 13, 0, 0, 0],    // ImmutableOwner, then NonTransferableAccount
+        &[2, 7, 0, 0, 0, 27, 0, 0, 0],    // then PausableAccount
+        &[2, 7, 0, 0, 0, 15, 0, 1, 0, 0], // then TransferHookAccount
+    ] {
+        assert_eq!(check_receiving_data(&with(tail)), Err(Error::RefusedToken), "{tail:?}");
+    }
+}

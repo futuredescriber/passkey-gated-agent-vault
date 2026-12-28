@@ -358,6 +358,11 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     obtain ⟨sl', rfl, hot, -⟩ := hc
     unfold OnlyTokens at hot
     exact seeds_setSleeve (v := dropTrades v sleeve mint) h4 (by rw [hot]; rfl)
+  | setDayLimit _ now mint limit raise _ h =>
+    have hc := set_day_limit_spec v now mint limit raise
+    rw [h, WP.spec_ok] at hc
+    obtain ⟨⟨dl, rfl⟩, -⟩ := hc
+    rfl
   | record _ now t h =>
     have hc := record_spec v now t (record_ok_bound h)
     rw [h, WP.spec_ok] at hc
@@ -380,17 +385,8 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     have hc := charge_spec v now hi.bound
     rw [h, WP.spec_ok] at hc
     simp only [WP.uncurry'_pair] at hc
-    obtain ⟨-, ⟨sl, rw, hv', -⟩, hok⟩ := hc
-    obtain ⟨hoth, hok'⟩ := hok trivial
-    have hI : (sleeveAt v' v.proposal.sleeve.val).bump = (sleeveAt v v.proposal.sleeve.val).bump := by
-      split at hok'
-      · obtain ⟨_, _, _, _, _, h0, _⟩ := hok'; rw [h0]
-      · obtain ⟨_, _, _, _, h0, _⟩ := hok'; rw [h0]
-    subst hv'
-    refine seeds_of_bumps rfl rfl rfl fun j hj => ?_
-    by_cases e : j = v.proposal.sleeve.val
-    · subst e; exact hI
-    · rw [hoth j hj e]
+    obtain ⟨-, ⟨rw, hv'⟩, -⟩ := hc
+    subst hv'; rfl
   | openSwap _ ia oa ib ob h =>
     have hc := open_spec v ia oa ib ob
     rw [h, WP.spec_ok] at hc
@@ -404,7 +400,7 @@ theorem step_seeds {v v' : state.Vault} (hs : Step v v') (hi : Inv v) : seedsOf 
     | some e => rw [he] at hc; simp at hc
     | none =>
       rw [he] at hc
-      obtain ⟨ps', -, hcl⟩ := hc
+      obtain ⟨ps', rw', hcl, -⟩ := hc
       obtain ⟨sl, hI, hoth, -, rfl⟩ := hcl (by simp)
       refine seeds_of_bumps rfl rfl rfl fun j hj => ?_
       by_cases e : j = v.proposal.sleeve.val
@@ -473,6 +469,7 @@ structure BeginSwapAccounts (C : Chain) (v : state.Vault)
   program : account.require_key tprog.key imint.owner = ok (.Ok ())
   inAcct : SleeveAccount C sin sleeve.key v.proposal.input_mint imint.owner tin
   outAcct : SleeveAccount C sout sleeve.key v.proposal.output_mint omint.owner tout
+  outPlain : account.check_receiving_data sout.data = ok (.Ok ())
   inSynced : account.check_synced tin sin.lamports = ok (.Ok ())
   outSynced : account.check_synced tout sout.lamports = ok (.Ok ())
   execOwner : account.check_owned_by ein.owner imint.owner = ok (.Ok ())
@@ -487,7 +484,8 @@ structure BeginSwapAccounts (C : Chain) (v : state.Vault)
     mint's; the input and output accounts are the sleeve's associated token
     accounts for the proposal's mints under their mints' programs, held by
     the sleeve, initialised, with no delegate or close authority, and
-    synced; the executor's account is the executor's, for the input mint,
+    synced; the output account carries no extension but ImmutableOwner
+    (`PlainAccount`); the executor's account is the executor's, for the input mint,
     under its program; and the instructions sysvar is the sysvar. -/
 theorem begin_swap_accounts {C : Chain} {v : state.Vault}
     {executor vault sleeve sin sout ein imint omint tprog ixs : Acct}
@@ -510,7 +508,7 @@ theorem begin_swap_accounts {C : Chain} {v : state.Vault}
       (tin.is_native = true → sin.lamports.val = tin.amount.val + tin.native_reserve.val) ∧
       (tout.is_native = true → sout.lamports.val = tout.amount.val + tout.native_reserve.val) ∧
       ein.owner = imint.owner ∧ te.owner = v.executor ∧ te.mint = v.proposal.input_mint ∧
-      TokenLayout ein.data.val te ∧ ixs.key = C.instructions := by
+      TokenLayout ein.data.val te ∧ ixs.key = C.instructions ∧ PlainAccount sout.data.val := by
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
   obtain ⟨hlt, hsl⟩ := h.auth.right hb hk
   obtain ⟨hik, hip, -⟩ := h.inMint.right
@@ -528,7 +526,10 @@ theorem begin_swap_accounts {C : Chain} {v : state.Vault}
   exact ⟨signer_right h.signer, writable_right h.inWritable, writable_right h.execWritable, hw, ho, hk, hlt, hsl,
     hik, hok, hip, hop, hd.1, hd.2, key_right h.program, hia, hio, hif, hil, hoa, hoo, hof, hol,
     check_synced_ok _ _ h.inSynced, check_synced_ok _ _ h.outSynced, owned_by_right h.execOwner,
-    hh.1, hh.2, hel, key_right h.sysvar⟩
+    hh.1, hh.2, hel, key_right h.sysvar, by
+      have hp := check_receiving_data_spec sout.data
+      rw [h.outPlain, WP.spec_ok] at hp
+      exact (check_ok_iff _ _).mp hp.symm⟩
 
 /-- With `Derived`, and each mint account owned by the program `Chain`
     names for its address, `begin_swap`'s input and output accounts are the
@@ -603,6 +604,7 @@ structure WithdrawAccounts (C : Chain) (v : state.Vault) (vault treasury src dst
   program : account.require_key tprog.key mint.owner = ok (.Ok ())
   source : SleeveAccount C src treasury.key mint.key mint.owner ts
   destination : DestAccount C dst dest mint.key mint.owner td
+  destinationAlone : account.check_no_other_authority td = ok (.Ok ())
   sysvar : account.require_key ixs.key C.instructions = ok (.Ok ())
 
 theorem withdraw_accounts {C : Chain} {v : state.Vault} {vault treasury src dst mint tprog ixs : Acct}
@@ -616,7 +618,10 @@ theorem withdraw_accounts {C : Chain} {v : state.Vault} {vault treasury src dst 
       src.key = C.ata (C.sleeveOf v) mint.key mint.owner ∧ src.owner = mint.owner ∧
       SleeveFields ts (C.sleeveOf v) mint.key ∧ TokenLayout src.data.val ts ∧
       dst.key = C.ata dest mint.key mint.owner ∧ dst.owner = mint.owner ∧ TokenLayout dst.data.val td ∧
-      ixs.key = C.instructions := by
+      td.has_delegate = false ∧ td.has_close_authority = false ∧ ixs.key = C.instructions := by
+  have hal := h.destinationAlone
+  rw [check_no_other_authority_eq] at hal
+  simp only [ok.injEq, check_ok_iff] at hal
   obtain ⟨hw, ho, -, hk⟩ := h.load.right
   obtain ⟨hlt, hsl⟩ := h.auth.right hb hk
   obtain ⟨hmp, hmb⟩ := h.readMint.right
@@ -624,7 +629,7 @@ theorem withdraw_accounts {C : Chain} {v : state.Vault} {vault treasury src dst 
   obtain ⟨hdo, hda, -, hdl⟩ := h.destination.right
   rw [hsl] at hsa hsf
   exact ⟨writable_right h.srcWritable, writable_right h.dstWritable, hw, ho, hk, hlt, hsl, hmp, hmb,
-    key_right h.program, hsa, hso, hsf, hsl', hda, hdo, hdl, key_right h.sysvar⟩
+    key_right h.program, hsa, hso, hsf, hsl', hda, hdo, hdl, hal.1, hal.2, key_right h.sysvar⟩
 
 /-- With `Derived`, and the mint account owned by the program `Chain` names
     for its address, `withdraw`'s source is the model's treasury account
@@ -638,8 +643,8 @@ theorem withdraw_treasury {C : Chain} {addr : Bytes32 → Spec.Address} {d : Vau
   obtain ⟨-, -, -, -, -, hlt, -, -, -, -, hsa, -⟩ := withdraw_accounts h hb
   rw [hsa, hm]; exact hd.holding 0#u8 hlt _
 
-/-- `exit` (8), `approve` (3), `lock_down` (13) and `remove_token` (34):
-    `load_vault`; (the instruction's check); in `passkey::verify`, the instructions sysvar. -/
+/-- `exit` (8), `approve` (3), `lock_down` (13), `remove_token` (34)
+    and `set_day_limit` (35): `load_vault`; (the instruction's check); in `passkey::verify`, the instructions sysvar. -/
 structure PasskeyAccounts (C : Chain) (v : state.Vault) (vault ixs : Acct) : Prop where
   load : LoadVault C vault v
   sysvar : account.require_key ixs.key C.instructions = ok (.Ok ())

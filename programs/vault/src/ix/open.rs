@@ -201,14 +201,14 @@ pub fn wallet_open(program_id: &Address, accounts: &mut [AccountView], data: &[u
     let amount = r.u64()?;
     require!(amount >= X, VaultError::DepositTooSmall);
     let len = r.u16()? as usize;
-    // One passkey slot and no destinations: 219 config bytes before the
-    // sleeve count. Then per sleeve 19 bytes: a reserve code (0 wrapped SOL,
-    // 1 USDC) in place of its 32-byte mint, the caps, mode and token count;
+    // One passkey slot and no destinations: 243 config bytes before the
+    // sleeve count. Then per sleeve 3 bytes: a reserve code (0 wrapped SOL,
+    // 1 USDC) in place of its 32-byte mint, the mode and token count;
     // the reserve mint and the token mints (from `starters`) are spliced back
     // in, so the setup hashed and signed is the full one.
-    const HEAD: usize = 219;
-    const SLEEVE_HEAD: usize = 19;
-    const FULL_SLEEVE_HEAD: usize = 50;
+    const HEAD: usize = 243;
+    const SLEEVE_HEAD: usize = 3;
+    const FULL_SLEEVE_HEAD: usize = 34;
     require!(len >= HEAD + 1 + SLEEVE_HEAD + SETUP_TAIL_LEN, VaultError::BadConfig);
     require!(len <= HEAD + 1 + SLEEVE_HEAD * MAX_SLEEVES + SETUP_TAIL_LEN, VaultError::BadConfig);
     let compact = r.take(len)?;

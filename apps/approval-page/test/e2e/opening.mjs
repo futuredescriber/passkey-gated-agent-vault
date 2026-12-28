@@ -53,7 +53,14 @@ export function sends(device) {
 export async function go(page, url) {
   await page.goto('about:blank');
   await page.goto(url);
-  return waitState(page, STATES.filter((s) => s !== 'open-sending'), 90_000);
+  const state = await waitState(page, STATES.filter((s) => s !== 'open-sending'), 90_000);
+  if (state === 'open-passkey') await priced(page);
+  return state;
+}
+
+/** Step 1 has its SOL price: from the validator's price account, or typed once that is over ten minutes old. */
+export async function priced(page) {
+  await page.waitForFunction(() => document.getElementById('usd-price').value !== '', null, { timeout: 5_000 }).catch(() => page.fill('#usd-price', '60.36'));
 }
 
 export async function tap(page, states = STATES) {

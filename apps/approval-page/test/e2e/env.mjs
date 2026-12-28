@@ -457,6 +457,6 @@ export async function shot(page, name) {
   await page.setViewportSize(size);
 }
 
-/** Hours:minutes in UTC, with the date when it is not today (the page's rule). */
-export const utc = (t, now) => T.utcTime(t, now);
+/** A time as the page writes it. */
+export const utc = (t) => T.utcTime(t);
 export const hostOf = (url) => new URL(url).origin;

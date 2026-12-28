@@ -24,7 +24,7 @@ import { readRunningVault, sweepInVault } from '../src/sweep-in.js';
 import { createKeyFile, newKey, parseKeyFile, readKeyFile, refundKeyFile } from '../src/keys.js';
 import { DEVNET, MAINNET, MAINNET_WARNING, checkNetwork, checkUrl, createRpc, getAccounts, mainnetAllowed, notCreated, plain, requireTestNetwork } from '../src/rpc.js';
 import {
-  DEFAULTS, OlderSetup, SOL_ONLY, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, readSetup, recordText, signingAddress, sol,
+  DEFAULTS, MAXIMUM_FIXED, OlderSetup, SOL_ONLY, TRADING_RESERVES, WAIT, buildSetup, checkBeforeDeposit, describeSetup, parsePasskeyCode, parseRecord, parseReserveAmount, readSetup, recordText, reserveAmount, signingAddress, sol,
 } from '../src/setup.js';
 import { kitHome, privateDir, readPrivate, writeBoth, writeNew } from '../src/store.js';
 
@@ -46,11 +46,14 @@ const USAGE = `Usage: agent-vault <command> [options]
                 (same flags as check-opening, plus [--port PORT] [--no-open])
   setup       build a wallet-opening setup and show its invitation settings
                 --agent-pubkey ADDRESS --passkey-code CODE [--copy PATH]
-                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable|any] [--per-trade-cap N] [--day-cap N] [--agent-fee N]
+                [--token MINT]... [--starter-pairs usdc,usdt,jup] [--token-list fixed|expandable|any] [--agent-fee N]
+                [--day-limit N] [--max-day-limit N] [--day-limit-usdc N] [--max-day-limit-usdc N]
+                (how much more all sleeves may spend on buys than their sales bring back, in any 24 hours, in lamports or USDC base units.
+                Your passkey can change the limit later, up to the maximum. Nobody can ever change the maximum.
+                Suggested maximums: 1.25 SOL and 250 USDC. The limit starts at the maximum unless given)
                 [--execution-window SECONDS]  (how long an approval may be carried out after the tap: 30 to 600, 120 unless given)
                 [--sleeves sol,sol,usdc]  (the trading sleeves after the treasury, by what each trades against; sol unless given.
-                The token and cap options are for the first one, N in lamports, or USDC base units if it is usdc.
-                The others start with default caps and an empty expandable token list)
+                The token options are for the first one. The others start with an empty expandable token list)
                 --program-id ID --network devnet|GENESIS_HASH --rpc URL
                 If an earlier setup is not finished, it asks whether you have sent
                 anything. With --json, pass --i-have-not-sent-anything if you have not.
@@ -64,8 +67,9 @@ const USAGE = `Usage: agent-vault <command> [options]
   recover     close a vault that has no saved setup here (such as one opened from the phone),
               and move everything to its source wallet. Never do this if that is not your own wallet.
                 --rpc URL --key-file FILE (the refund key, or the source wallet's key)
-                (--settings CODE | --open-signature SIG | --vault ADDRESS) [--program-id ID]
-                [--fee-payer-file FILE] [--dry-run]
+                (--settings CODE | --open-signature SIG | --vault ADDRESS)
+                --program-id ID (the address you saved yourself: it is never taken from the code or config.json)
+                [--fee-payer-file FILE] (needed with the source wallet's key, which signs only the close) [--dry-run]
   sweep-stray move tokens sent to a vault's deposit address or its own address to its
               source wallet. Never do this if that is not your own wallet.
                 [--setup FILE] --rpc URL [--key-file FILE] [--open-signature SIG]
@@ -294,7 +298,10 @@ async function setup(options) {
     if (!/^[0-9]{1,18}$/.test(options[flag])) throw new Error(`--${flag} must be a whole number of base units (lamports)`);
     return BigInt(options[flag]);
   };
-  const amounts = { perTradeCap: amount('per-trade-cap'), dayCap: amount('day-cap'), agentFee: amount('agent-fee') };
+  const dayLimits = {
+    sol: { maximum: amount('max-day-limit'), limit: amount('day-limit') },
+    usdc: { maximum: amount('max-day-limit-usdc'), limit: amount('day-limit-usdc') },
+  };
   const window = options['execution-window'];
   if (window !== undefined && !/^[0-9]{1,3}$/.test(window)) throw new Error('--execution-window must be a whole number of seconds');
 
@@ -329,9 +336,22 @@ async function setup(options) {
   const mode = tokenListMode(options['token-list'] ?? (terminal && !options.json
     ? terminal.ask('Token list mode (fixed, expandable, or any for no list; default fixed): ').trim() || 'fixed' : 'fixed'));
 
-  const refundKey = newKey(); // only in memory until the owner says yes
   const sleeves = options.sleeves?.split(',');
-  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, ...amounts, executionWindow: window === undefined ? undefined : BigInt(window), tokens, expandable: mode === 'expandable', anyToken: mode === 'any', sleeves });
+  if (terminal && !options.json) {
+    const asks = Object.entries(TRADING_RESERVES).filter(([name]) => (sleeves ?? ['sol']).includes(name));
+    if (asks.length) terminal.show(`\nThe daily limit is how much more all sleeves may spend on buys than their sales bring back, in any 24 hours. Your passkey can change it later, up to its maximum. ${MAXIMUM_FIXED}\n`);
+    for (const [name, r] of asks) {
+      const ask = (words, otherwise) => {
+        const typed = terminal.ask(`${words}, in ${r.name} (empty for ${reserveAmount(otherwise, r.mint)}): `).trim();
+        return typed ? parseReserveAmount(typed, r.mint) : otherwise;
+      };
+      dayLimits[name].maximum ??= ask('The maximum daily limit, fixed for good', r.maximum);
+      dayLimits[name].limit ??= ask('The daily limit to start with', dayLimits[name].maximum);
+    }
+  }
+
+  const refundKey = newKey(); // only in memory until the owner says yes
+  const bytes = buildSetup({ network, agent, refundKey: refundKey.address, passkeyCode, agentFee: amount('agent-fee'), executionWindow: window === undefined ? undefined : BigInt(window), tokens, expandable: mode === 'expandable', anyToken: mode === 'any', sleeves, dayLimits });
   const s = readSetup({ programId, bytes });
   const costs = await checkBeforeDeposit(rpc, s);
   const settings = [
@@ -563,7 +583,7 @@ async function recover(options) {
   const url = required(options, 'rpc');
   const rpc = createRpc(url);
   const s = await findSetup(rpc, {
-    programId: setting(options, 'programId'), settings: options.settings, openSignature: options['open-signature'], vault: options.vault,
+    programId: options['program-id'], settings: options.settings, openSignature: options['open-signature'], vault: options.vault,
     urls: [url], allowMainnet: allowsMainnet(options),
   });
   warnIfMainnet(options, s.network);
@@ -581,6 +601,9 @@ async function recover(options) {
       'Everything in the vault goes to this wallet, read from the vault itself, and it cannot go anywhere else:',
       `  ${destination}`,
       'If that is not your own wallet, stop now: do not type close. This command cannot check whose it is.',
+      'The vault belongs to this program, from your --program-id:',
+      `  ${s.programId}`,
+      'If that is not the program address you saved when you opened the vault, stop now.',
       `Signing with the ${role} ${key.address}. ${feePayer ? `The fee payer ${feePayer.address}` : 'It'} pays the network fees, and the rent of any new accounts.`,
       ...(s.openSignature ? [] : ['The opening transaction was not checked (no --open-signature): only the vault account was.']),
       '',
@@ -603,6 +626,7 @@ async function recover(options) {
     notes,
     text: () => [
       meaning(),
+      `Program: ${s.programId}.`,
       `Vault: ${r.vault}. Signer: ${r.role} ${r.signer}. Fee payer: ${r.feePayer}.`,
       ...(r.steps ?? []).map((x) => `Step ${x.step} (${x.accounts.join(', ')}): ${x.simulated === true ? 'simulated, would succeed' : x.simulated === false ? `simulated, would FAIL: ${x.error}` : x.error}`),
       ...(r.swept ?? []).map((a) => `Moved: ${a}`),
@@ -868,7 +892,7 @@ const COMMANDS = {
   'prepare-table': [tableCommand, ['invitation', 'rpc', 'state-dir'], [MAINNET_SWITCH]],
   'close-table': [closeTableCommand, ['invitation', 'lookup-table', 'state-dir', 'agent-key', 'rpc'], [MAINNET_SWITCH]],
   'agent-key': [agentKey, []],
-  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'sleeves', 'per-trade-cap', 'day-cap', 'agent-fee', 'execution-window', ...NETWORK_FLAGS], [STATED, 'unattended', MAINNET_SWITCH]],
+  setup: [setup, ['agent-pubkey', 'passkey-code', 'copy', 'token', 'starter-pairs', 'token-list', 'sleeves', 'day-limit', 'max-day-limit', 'day-limit-usdc', 'max-day-limit-usdc', 'agent-fee', 'execution-window', ...NETWORK_FLAGS], [STATED, 'unattended', MAINNET_SWITCH]],
   status: [status, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],
   links: [links, ['setup', 'rpc', 'page', 'open-signature'], [MAINNET_SWITCH]],
   'refund-key': [refundKey, ['setup', 'rpc', 'open-signature'], [MAINNET_SWITCH]],

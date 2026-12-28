@@ -7,9 +7,10 @@
 //! carries out a swap by "hand over, then check", or
 //! anyone carries out an approved move between two of its sleeves. Every
 //! vault is made by `wallet_open`: the funding wallet and the owner's passkey
-//! open and activate it in one transaction, it pays only that wallet, and its
-//! settings never change (`ix/open.rs`). The owner's passkey alone can
-//! withdraw to that wallet, exit and lock down.
+//! open and activate it in one transaction, it pays only that wallet, and the
+//! highest daily limits its setup names never change (`ix/open.rs`). The
+//! owner's passkey alone can withdraw to that wallet, change the daily limits
+//! up to those, exit and lock down.
 //!
 //! Every instruction must be a top-level instruction of its transaction:
 //! the program refuses to be called by another program.
@@ -76,6 +77,7 @@ pub const TAG_RECORD_SALES: u8 = 31;
 pub const TAG_APPROVE_SALES: u8 = 32;
 pub const TAG_LOAD_SALE: u8 = 33;
 pub const TAG_REMOVE_TOKEN: u8 = 34;
+pub const TAG_SET_DAY_LIMIT: u8 = 35;
 
 #[cfg(not(feature = "no-entrypoint"))]
 mod entrypoint {
@@ -117,6 +119,7 @@ pub fn process_instruction(program_id: &Address, accounts: &mut [AccountView], d
         TAG_SWEEP_SOL => exit::sweep_sol(program_id, accounts, rest),
         TAG_ADD_TOKEN => settings::add_token(program_id, accounts, rest),
         TAG_REMOVE_TOKEN => settings::remove_token(program_id, accounts, rest),
+        TAG_SET_DAY_LIMIT => settings::set_day_limit(program_id, accounts, rest),
         TAG_LOCK_DOWN => settings::lock_down(program_id, accounts, rest),
         TAG_WRAP_SOL => housekeeping::wrap_sol(program_id, accounts, rest),
         TAG_WALLET_OPEN => open::wallet_open(program_id, accounts, rest),

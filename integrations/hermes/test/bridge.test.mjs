@@ -36,7 +36,7 @@ const bytes = setupFor(agent.address);
 const settings = settingsCode(bytes);
 const s = readSetup({ programId: PROGRAM, bytes });
 const manifest = { bundle: 'release', network: NETWORK, programId: PROGRAM, origin: ORIGIN, upgradeAuthority: null, programHash: '00'.repeat(32), programLength: 1, pages: {}, canister: null,
-  defaults: { agentFee: Number(DEFAULTS.agentFee), perTradeCap: Number(DEFAULTS.perTradeCap), dayCap: Number(DEFAULTS.dayCap) } };
+  defaults: { agentFee: Number(DEFAULTS.agentFee) } };
 
 function releaseDir(m = manifest, fingerprint = fingerprintOf(m)) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-release-'));
@@ -169,7 +169,7 @@ const MINT2 = V.toAddress(V.sha256(V.utf8('plugin test mint two')));
 test('invite makes a link and records the invitation', async (t) => {
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
-  const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME, MINT2], token_list: 'fixed' }, { chain, release, config: { data_dir: dir } });
+  const { result, error } = await call('invite', { payout_wallet: KEYS.owner, amount_sol: '0.1', starter_mints: [MEME, MINT2], token_list: 'fixed' }, { chain, release, config: { data_dir: dir } });
   assert.ok(result, error);
   const [base, fragment] = result.link.split('#');
   assert.equal(base, `${ORIGIN}/setup/`);
@@ -182,13 +182,14 @@ test('invite makes a link and records the invitation', async (t) => {
   assert.deepEqual(invitationFiles(dir), [`${id}.json`]);
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'invitations', `${id}.json`), 'utf8'));
   assert.equal(file.expiresAt - file.issuedAt, 86400);
-  assert.deepEqual({ ...file, issuedAt: 0, expiresAt: 0 }, { salt: id, agent: agent.address, mints: [MEME, MINT2], mode: 'fixed', amount: '100000000', issuedAt: 0, expiresAt: 0, used: false });
+  assert.deepEqual({ ...file, issuedAt: 0, expiresAt: 0 }, { salt: id, agent: agent.address, payoutWallet: KEYS.owner, mints: [MEME, MINT2], mode: 'fixed', amount: '100000000', issuedAt: 0, expiresAt: 0, used: false });
   assert.deepEqual(result.invitation, { id, expiresAt: file.expiresAt });
+  assert.equal(result.payoutWallet, KEYS.owner);
   assert.equal(result.pageAddress, ORIGIN);
   assert.deepEqual(result.followUp, { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' });
-  assert.ok(![...q.keys()].some((k) => /rpc|cap|fee/i.test(k)), 'no RPC and no caps in the link');
+  assert.ok(![...q.keys()].some((k) => /rpc|limit|maximum|fee/i.test(k)), 'no RPC and no daily limit in the link');
   // Two invitations never share an id.
-  const again = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'expandable' }, { chain, release, config: { data_dir: dir } });
+  const again = await call('invite', { payout_wallet: KEYS.owner, amount_sol: '0.1', starter_mints: [MEME], token_list: 'expandable' }, { chain, release, config: { data_dir: dir } });
   assert.notEqual(again.result.invitation.id, id);
   assert.equal(invitationFiles(dir).length, 2);
 });
@@ -196,7 +197,7 @@ test('invite makes a link and records the invitation', async (t) => {
 test('invite link ends with &name=Robin when agent_name is given', async (t) => {
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
-  const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', agent_name: ' Robin ' }, { chain, release, config: { data_dir: dir } });
+  const { result, error } = await call('invite', { payout_wallet: KEYS.owner, amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', agent_name: ' Robin ' }, { chain, release, config: { data_dir: dir } });
   assert.ok(result, error);
   assert.ok(result.link.endsWith('&name=Robin'), result.link);
   const q = new URLSearchParams(result.link.split('#')[1]);
@@ -209,7 +210,7 @@ test('invite has no name parameter when not given, or given empty', async (t) =>
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
   for (const name of [{}, { agent_name: '' }, { agent_name: '   ' }, { agent_name: null }]) {
-    const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', ...name }, { chain, release, config: { data_dir: dir } });
+    const { result, error } = await call('invite', { payout_wallet: KEYS.owner, amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', ...name }, { chain, release, config: { data_dir: dir } });
     assert.ok(result, error);
     assert.ok(!new URLSearchParams(result.link.split('#')[1]).has('name'), JSON.stringify(name));
     assert.ok(!('agentName' in readJson(path.join(dir, 'invitations', `${result.invitation.id}.json`))));
@@ -220,7 +221,7 @@ test('invalid agent_name fails the tool with the checker\'s message', async (t) 
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
   for (const agent_name of ['<b>x</b>', 'a'.repeat(25), 'a\u202Eb', 'a  b', 7]) {
-    const { result, error } = await call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', agent_name }, { chain, release, config: { data_dir: dir } });
+    const { result, error } = await call('invite', { payout_wallet: KEYS.owner, amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', agent_name }, { chain, release, config: { data_dir: dir } });
     assert.equal(result, undefined);
     assert.match(error, /The agent name/);
   }
@@ -230,12 +231,15 @@ test('invalid agent_name fails the tool with the checker\'s message', async (t) 
 test('invite refuses', async (t) => {
   const { chain, release } = passingRelease(t);
   const dir = dataDir();
-  const ask = (args, options = {}) => call('invite', { amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', ...args }, { chain, release, config: { data_dir: dir }, ...options });
+  const ask = (args, options = {}) => call('invite', { payout_wallet: KEYS.owner, amount_sol: '0.1', starter_mints: [MEME], token_list: 'fixed', ...args }, { chain, release, config: { data_dir: dir }, ...options });
   const many = Array.from({ length: 9 }, (_, i) => V.toAddress(V.sha256(V.utf8(`mint ${i}`))));
   assert.match((await ask({ starter_mints: many })).error, /at most 8/i);
   assert.match((await ask({ starter_mints: [V.WSOL_MINT] })).error, /Wrapped SOL/);
   assert.match((await ask({ starter_mints: [MEME, MEME] })).error, /twice|duplicate/i);
   assert.match((await ask({ starter_mints: ['x'] })).error, /not an address/);
+  assert.match((await ask({ payout_wallet: undefined })).error, /payout_wallet is missing/);
+  assert.match((await ask({ payout_wallet: `${KEYS.owner.slice(0, 4)}...${KEYS.owner.slice(-4)}` })).error, /payout_wallet must be .* whole address/);
+  assert.match((await ask({ payout_wallet: agent.address })).error, /the agent's own key/);
   assert.match((await ask({ amount_sol: '0.05' })).error, /at least 0\.06 SOL/);
   assert.match((await ask({ amount_sol: '0.1.5' })).error, /decimal/);
   assert.match((await ask({ amount_sol: 0.1 })).error, /decimal/);
@@ -295,10 +299,10 @@ const FEE = 5_000n;
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 /** An invitation file as `invite` writes it; returns its id (the salt, in hex). */
-function issue(dir, { mints = [MEME], mode = 'fixed', issuedAt = NOW() - 60, expiresAt = issuedAt + 86_400, used = false } = {}) {
+function issue(dir, { mints = [MEME], mode = 'fixed', issuedAt = NOW() - 60, expiresAt = issuedAt + 86_400, used = false, payoutWallet = KEYS.owner } = {}) {
   const id = randomBytes(32).toString('hex');
   fs.mkdirSync(path.join(dir, 'invitations'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'invitations', `${id}.json`), JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: '100000000', issuedAt, expiresAt, used }));
+  fs.writeFileSync(path.join(dir, 'invitations', `${id}.json`), JSON.stringify({ salt: id, agent: agent.address, payoutWallet, mints, mode, amount: '100000000', issuedAt, expiresAt, used }));
   return id;
 }
 
@@ -339,8 +343,10 @@ function finder(openings, { failSends = 0 } = {}) {
     // `s2.passkey`: the opening was made with another page's passkey, and the vault holds that one.
     const passkey = s2.passkey ?? PASSKEY;
     const change = (d) => d.set(V.instructions.passkeyWire(passkey), V.OFFSETS.vault.passkeys);
-    chain.accounts.set(s2.vault, { owner: PROGRAM, lamports: 1_000_000n, data: f.vaultData({ change }) });
-    const t = { ...f.walletOpening(200 + chain.history.length, { passkey }), version: 1 };
+    // `s2.wallet`: the wallet that funded and signed the opening, the owner's unless given.
+    const wallet = s2.wallet ?? KEYS.owner;
+    chain.accounts.set(s2.vault, { owner: PROGRAM, lamports: 1_000_000n, data: f.vaultData({ change, creator: wallet }) });
+    const t = { ...f.walletOpening(200 + chain.history.length, { passkey, wallet }), version: 1 };
     chain.raws.set(t.signature, { ...toRaw(t, s2.vault), blockTime: NOW() - 30 });
     chain.history.unshift({ signature: t.signature, slot: t.slot, err: null, blockTime: NOW() - 30, confirmationStatus: 'finalized' });
     s2.openSignature = t.signature;
@@ -418,6 +424,13 @@ test('find: a vault whose owner chose no token list on the page, and says so', a
   assert.deepEqual(result?.found.map((x) => [x.vault, x.tokenList]), [[mine.vault, 'none']], error);
 });
 
+test("find: adopts a vault whatever daily limits its owner chose", async () => {
+  const dir = dataDir();
+  const mine = phoneSetup(issue(dir), { dayLimits: { sol: { limit: 7n, maximum: 9_000_000_000_000n } } });
+  const { result, error } = await find(finder([mine]), dir);
+  assert.deepEqual(result?.found.map((x) => x.vault), [mine.vault], error);
+});
+
 test('find: ignores openings that name this agent but did not come from its own unused invitations', async () => {
   const dir = dataDir();
   const strangers = [
@@ -425,7 +438,6 @@ test('find: ignores openings that name this agent but did not come from its own 
     phoneSetup(issue(dir), { agent: keyAddress('another agent') }), // names another agent
     phoneSetup(issue(dir, { mints: [MEME] }), { mints: [MINT2] }), // other mints
     phoneSetup(issue(dir, { mode: 'fixed' }), { mode: 'expandable' }), // other mode
-    phoneSetup(issue(dir), { perTradeCap: DEFAULTS.perTradeCap + 1n }), // a cap above the default
     phoneSetup(issue(dir), { agentFee: DEFAULTS.agentFee - 1n }), // a different agent fee (the default is the program's cap)
     phoneSetup(issue(dir, { used: true })), // used
   ];
@@ -436,7 +448,7 @@ test('find: ignores openings that name this agent but did not come from its own 
   assert.deepEqual(result.found, []);
   assert.deepEqual(chain.transfers, []);
   assert.equal(chain.lamports(agent.address), before);
-  assert.equal(result.pendingInvitations, 5); // another agent, other mints, other mode, cap, fee: still unused and unexpired
+  assert.equal(result.pendingInvitations, 4); // another agent, other mints, other mode, fee: still unused and unexpired
   assert.ok(!fs.existsSync(path.join(dir, 'vaults')) || fs.readdirSync(path.join(dir, 'vaults')).length === 0);
   // Each is a vault the kit would confirm: only the invitation rules refused them.
   const confirmed = await call('status', { settings: `vault-settings-v2.${PROGRAM}.${V.base64urlEncode(strangers[0].bytes)}`, open_signature: strangers[0].openSignature }, { chain });
@@ -473,6 +485,33 @@ test('find: does not adopt a vault whose passkey was made at another page, and l
   const right = phoneSetup(id);
   assert.deepEqual((await find(finder([right]), dir)).result?.found.map((f) => f.vault), [right.vault]);
   assert.equal(readJson(path.join(dir, 'invitations', `${id}.json`)).used, true);
+});
+
+test('find: adopts only the vault opened by the payout wallet its invitation names, whichever opening comes first', async () => {
+  const other = (id) => Object.assign(phoneSetup(id, { refundKey: keyAddress(`other refund ${id}`) }), { wallet: KEYS.other });
+  for (const order of [(a, b) => [a, b], (a, b) => [b, a]]) {
+    const dir = dataDir();
+    const id = issue(dir);
+    const mine = phoneSetup(id);
+    const copy = other(id);
+    const chain = finder(order(mine, copy));
+    const { result, error } = await find(chain, dir);
+    assert.deepEqual(result?.found.map((f) => [f.vault, f.sourceWallet]), [[mine.vault, KEYS.owner]], error);
+    assert.deepEqual(chain.transfers, [{ from: agent.address, to: mine.refundKey, lamports: TOPUP }]);
+    assert.ok(!JSON.stringify(result).includes(copy.vault) && !JSON.stringify(result).includes(copy.deposit));
+  }
+  // Alone, it is reported by its transaction only, and the invitation stays open for the owner's vault.
+  const dir = dataDir();
+  const id = issue(dir);
+  const copy = other(id);
+  const { result, error } = await find(finder([copy]), dir);
+  assert.deepEqual([result?.found, result?.pendingInvitations, result?.otherWallet], [[], 1, [copy.openSignature]], error);
+  assert.ok(!JSON.stringify(result).includes(copy.vault) && !JSON.stringify(result).includes(copy.deposit));
+  assert.equal(readJson(path.join(dir, 'invitations', `${id}.json`)).used, false);
+  // An invitation from before payout wallets were recorded adopts nothing.
+  const old = dataDir();
+  const unnamed = phoneSetup(issue(old, { payoutWallet: null }));
+  assert.deepEqual((await find(finder([unnamed]), old)).result?.found, []);
 });
 
 /** `n` failed transactions of the agent, newer than everything in its history so far. */

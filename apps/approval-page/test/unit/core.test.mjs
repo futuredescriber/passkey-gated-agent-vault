@@ -99,7 +99,7 @@ test('old action links stop before the passkey', () => {
   }
   // An unknown action is still refused as before, and the actions that remain are read as before.
   assert.throws(() => parse('', hash({ do: 'changes', rpc: RPC, vault: VAULT })), (e) => e.message === 'The link names no action this page knows.');
-  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['addtoken', 'approve', 'approvesales', 'exit', 'lockdown', 'overview', 'removetoken', 'withdraw']);
+  assert.deepEqual(Object.keys(C.ACTIONS).sort(), ['addtoken', 'approve', 'approvesales', 'daylimit', 'exit', 'lockdown', 'overview', 'removetoken', 'withdraw']);
 });
 
 test('outside text: control, right-to-left, zero-width and look-alike characters are escaped; length capped', () => {
@@ -132,10 +132,10 @@ test('amounts are exact, never rounded, with thousands grouped', () => {
   assert.equal(T.formatAmount(18_446_744_073_709_551_615n, 9), '18,446,744,073.709551615');
 });
 
-test('times: UTC (with the date when not today) and the device\'s own time', () => {
+test('times: UTC, always with the date, and the device\'s own time', () => {
   // npm test runs with TZ=UTC, so "your time" equals UTC here; the browser tests use another zone.
-  assert.equal(T.utcTime(T0 + 1800, T0), '14:32 UTC (14:32 your time)');
-  assert.equal(T.utcTime(T0 + 86_400, T0), '2026-12-01 14:02 UTC (14:02 your time)');
+  assert.equal(T.utcTime(T0 + 1800), '2026-11-30 14:32 UTC (14:32 your time)');
+  assert.equal(T.utcTime(T0 + 86_400), '2026-12-01 14:02 UTC (14:02 your time)');
   assert.equal(T.duration(86_400), '24 hours');
   assert.equal(T.duration(3 * 86_400), '3 days');
   assert.equal(T.duration(120), '2 minutes');
@@ -151,8 +151,8 @@ test('ratios are rounded to six significant digits', () => {
 // ---------------------------------------------------------------- proposals
 
 test('swap: the exact sentence, from the signed bytes only', () => {
-  const d = C.describeApprove(proposalBytes(), { now: T0 });
-  assert.equal(T.text(d.sentence), `Sleeve 2: sell exactly 25.00 USDC for at least 0.1412 SOL. Sell token: ${USDC}. Receive token: ${SOL}. Approve by 14:32 UTC (14:32 your time).`);
+  const d = C.describeApprove(proposalBytes());
+  assert.equal(T.text(d.sentence), `Sleeve 2: sell exactly 25.00 USDC for at least 0.1412 SOL. Sell token: ${USDC}. Receive token: ${SOL}. Approve by 2026-11-30 14:32 UTC (14:32 your time).`);
   assert.equal(d.banner, 'TRADE APPROVAL');
   assert.equal(d.danger, false);
   assert.equal(d.kind, M.approve);
@@ -161,32 +161,32 @@ test('swap: the exact sentence, from the signed bytes only', () => {
 });
 
 test('swap: unlisted tokens by address; decimals that disagree with the list are used as signed, with a warning', () => {
-  const d = C.describeApprove(proposalBytes({ sleeve: 1, toSleeve: 1, inMint: OTHER, inDec: 3, amount: 1_000_500n, outMint: USDC, outDec: 6, minOut: 3_000_000n }), { now: T0 });
+  const d = C.describeApprove(proposalBytes({ sleeve: 1, toSleeve: 1, inMint: OTHER, inDec: 3, amount: 1_000_500n, outMint: USDC, outDec: 6, minOut: 3_000_000n }));
   assert.match(T.text(d.sentence), /^Sleeve 1: sell exactly 1,000.50 of an unlisted token for at least 3.00 USDC\./);
-  const w = C.describeApprove(proposalBytes({ inDec: 9 }), { now: T0 });
+  const w = C.describeApprove(proposalBytes({ inDec: 9 }));
   assert.match(T.text(w.sentence), /sell exactly 0\.025 USDC/);
   assert.equal(w.warnings.length, 1);
 });
 
 test('a move between sleeves: one plain sentence from the signed bytes; the retired kind 2 is refused', () => {
-  const d = C.describeApprove(proposalBytes({ kind: 3, sleeve: 0, toSleeve: 2, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 });
-  assert.equal(T.text(d.sentence), `Move exactly 10.00 USDC from Treasury to Sleeve 2, inside this vault. Token: ${USDC}. Approve by 14:32 UTC (14:32 your time).`);
+  const d = C.describeApprove(proposalBytes({ kind: 3, sleeve: 0, toSleeve: 2, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }));
+  assert.equal(T.text(d.sentence), `Move exactly 10.00 USDC from Treasury to Sleeve 2, inside this vault. Token: ${USDC}. Approve by 2026-11-30 14:32 UTC (14:32 your time).`);
   assert.equal(d.banner, 'MOVE BETWEEN SLEEVES');
   assert.equal(d.kind, M.approve);
   assert.equal(d.confirmWord, null);
   assert.equal(T.text(d.consequence), 'A move sends nothing out of the vault. It can be carried out once, exactly as approved.');
   assert.equal(T.text(T.moveLine(d.proposal)), 'Move 10.00 USDC from Treasury to Sleeve 2? It stays in this vault.');
-  const sol = C.describeApprove(proposalBytes({ kind: 3, sleeve: 3, toSleeve: 0, inMint: SOL, outMint: SOL, inDec: 9, outDec: 9, amount: 1_500_000_000n, minOut: 0n }), { now: T0 });
+  const sol = C.describeApprove(proposalBytes({ kind: 3, sleeve: 3, toSleeve: 0, inMint: SOL, outMint: SOL, inDec: 9, outDec: 9, amount: 1_500_000_000n, minOut: 0n }));
   assert.match(T.text(sol.sentence), /^Move exactly 1\.50 SOL from Sleeve 3 to Treasury, inside this vault\./);
-  assert.throws(() => C.describeApprove(proposalBytes({ kind: 2, sleeve: 1, toSleeve: 0, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 }), /unknown proposal kind 2/);
-  assert.throws(() => C.describeApprove(proposalBytes().subarray(1), { now: T0 }));
+  assert.throws(() => C.describeApprove(proposalBytes({ kind: 2, sleeve: 1, toSleeve: 0, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n })), /unknown proposal kind 2/);
+  assert.throws(() => C.describeApprove(proposalBytes().subarray(1)));
 });
 
 test('sleeve names come from the link: labels beside the number, never in the signed sentence, and never able to pass for another sleeve', () => {
   const link = (names) => parse('', hash({ do: 'approve', rpc: RPC, vault: VAULT, seq: '7', names }));
   const { names } = link('0:Home base,2:Blue chip');
   assert.deepEqual(names, { 0: 'Home base', 2: 'Blue chip' });
-  const d = C.describeApprove(proposalBytes({ kind: 3, sleeve: 0, toSleeve: 2, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }), { now: T0 });
+  const d = C.describeApprove(proposalBytes({ kind: 3, sleeve: 0, toSleeve: 2, inMint: USDC, outMint: USDC, inDec: 6, outDec: 6, amount: 10_000_000n, minOut: 0n }));
   assert.doesNotMatch(T.text(d.sentence), /Home base|Blue chip/);
   const line = T.moveLine(d.proposal, names);
   assert.equal(T.text(line), 'Move 10.00 USDC from Treasury ("Home base") to Sleeve 2 ("Blue chip")? It stays in this vault.');
@@ -240,7 +240,7 @@ test('remove token: the signed payload names the sleeve, and the text says what 
   assert.throws(() => parse('', hash({ do: 'removetoken', rpc: RPC, vault: VAULT })), T.LinkError);
 });
 
-test('sell compared with the recorded purchase cost; rolling windows as the program counts them', () => {
+test('sell compared with the recorded purchase cost; the daily limit as the program counts it', () => {
   const p = C.decodeProposal(proposalBytes({ inMint: SOL, inDec: 9, outMint: USDC, outDec: 6, amount: 150_000_000n, minOut: 20_000_000n }));
   const pos = { mint: SOL, held: 150_000_000n, cost: 25_000_000n };
   assert.equal(T.text(C.costComparison(p, pos)), 'These 0.15 SOL cost this vault 25.00 USDC on average. The minimum, 20.00 USDC, is 80% of that.');
@@ -250,13 +250,49 @@ test('sell compared with the recorded purchase cost; rolling windows as the prog
   spent[(hour - 3) % 25] = 7n;
   spent[(hour - 24) % 25] = 11n;
   const w = { hour: BigInt(hour), spent };
-  assert.equal(C.windowUsed(w, T0), 23n);
-  assert.equal(C.windowUsed(w, T0 + 3600), 12n);
-  assert.equal(C.windowUsed(w, T0 + 25 * 3600), 0n);
-  assert.equal(C.windowUsed(w, T0 - 7200), 23n);
+  const day = (over = {}) => ({
+    reserveWindows: [{ mint: SOL, ...w }],
+    dayLimits: [{ mint: SOL, limit: 30n, maximum: 100n, raise: null, ...over }],
+  });
+  const at = (now, over) => { const d = C.dayLimitNow(day(over), SOL, now); return [d.limit, d.used, d.left, d.raise?.limit ?? null]; };
+  assert.deepEqual(at(T0), [30n, 23n, 7n, null]);
+  assert.deepEqual(at(T0 + 3600), [30n, 12n, 18n, null]);
+  assert.deepEqual(at(T0 + 25 * 3600), [30n, 0n, 30n, null]);
+  assert.deepEqual(at(T0, { limit: 20n }), [20n, 23n, 0n, null], 'lowered under what is used: nothing is left');
+  const raise = { limit: 50n, startsAt: BigInt(T0) + 10n };
+  assert.deepEqual(at(T0 + 9, { raise }), [30n, 23n, 7n, 50n], 'a raise waits');
+  assert.deepEqual(at(T0 + 10, { raise }), [50n, 23n, 27n, null], 'then it is the limit');
 });
 
 // ---------------------------------------------------------------- passkey-only actions
+
+test('daily limit: a raise is called a raise and needs a word; lowering and cancelling a raise do not', () => {
+  const was = { mint: SOL, limit: 5_000_000_000n, maximum: 20_000_000_000n, raise: null };
+  const say = (limit, over = {}) => C.describeSetDayLimit(V.payloads.setDayLimit({ mint: SOL, limit, raise: limit > was.limit }), { was: { ...was, ...over }, now: T0 });
+  const raise = { limit: 9_000_000_000n, startsAt: BigInt(T0) + 60n };
+
+  const up = say(8_000_000_000n);
+  assert.deepEqual([up.kind, up.danger, up.confirmWord, up.banner], [V.MESSAGE.setDayLimit, true, 'RAISE', 'RAISE THE DAILY LIMIT']);
+  assert.equal(T.text(up.sentence), 'Raise the daily limit from 5.00 SOL to 8.00 SOL.');
+  assert.ok(T.text(up.consequence).startsWith(`It starts 24 hours after you approve it, about ${T.utcTime(T0 + 86_400)}. Until then the limit stays 5.00 SOL`));
+  assert.match(T.text(say(8_000_000_000n, { raise }).consequence), /The raise to 9\.00 SOL that is waiting is cancelled/);
+
+  const down = say(1_000_000_000n, { raise });
+  assert.deepEqual([down.danger, down.confirmWord], [false, null]);
+  assert.equal(T.text(down.sentence), 'Lower the daily limit from 5.00 SOL to 1.00 SOL, now.');
+  assert.match(T.text(down.consequence), /still counts.*9\.00 SOL that is waiting is cancelled/);
+
+  assert.equal(T.text(say(5_000_000_000n, { raise }).sentence), 'Cancel the raise to 9.00 SOL. The daily limit stays 5.00 SOL.');
+  assert.throws(() => C.describeSetDayLimit(V.payloads.setDayLimit({ mint: USDC, limit: 1n, raise: false }), { was, now: T0 }), /not a reserve asset/);
+  // The signed direction is the one in the words.
+  for (const [limit, raise] of [[8_000_000_000n, false], [1_000_000_000n, true], [5_000_000_000n, true]]) assert.throws(() => C.describeSetDayLimit(V.payloads.setDayLimit({ mint: SOL, limit, raise }), { was, now: T0 }), /wrong direction/);
+  assert.throws(() => C.describeSetDayLimit(new Uint8Array(40), { was, now: T0 }), /bad day-limit payload/);
+});
+
+test('daily limit links carry no amount, so a link cannot word a change', () => {
+  assert.equal(parse('', hash({ do: 'daylimit', rpc: RPC, vault: VAULT, mint: SOL })).mint, SOL);
+  for (const extra of [{ amount: '5' }, { limit: '5' }]) assert.throws(() => parse('', hash({ do: 'daylimit', rpc: RPC, vault: VAULT, ...extra })), T.LinkError);
+});
 
 test('withdraw: the decimals are signed; base units shown too; dangerous with a typed word', () => {
   const d = C.describeWithdraw(V.payloads.withdraw({ mint: USDC, amount: 2_500_000_000n, decimals: 6, destination: WALLET }));
@@ -292,7 +328,7 @@ test('lock down: permanent, said in one sentence', () => {
 
 test('every kind but a trade approval needs the typed step; the kind is the signed message kind', () => {
   assert.deepEqual([...C.DANGEROUS_KINDS].sort(), [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken, M.removeToken].sort());
-  assert.equal(C.describeApprove(proposalBytes(), { now: T0 }).confirmWord, null);
+  assert.equal(C.describeApprove(proposalBytes()).confirmWord, null);
 });
 
 test('opened vaults: what the refund key can do is true while the vault is on and once it is closed', () => {
@@ -397,10 +433,10 @@ test('a sale list in one sentence: one token, and one token in parts', () => {
   };
   assert.equal(line([{ inMint: JUP }]), 'Sell JUP? In total you get at least 0.09 SOL.');
   assert.equal(line([{ inMint: JUP }, { inMint: JUP }]), 'Sell JUP in 2 parts? In total you get at least 0.18 SOL.');
-  const d = C.describeApproveSales(listBytes([{ inMint: JUP }, { sleeve: 2 }]), { now: T0 });
+  const d = C.describeApproveSales(listBytes([{ inMint: JUP }, { sleeve: 2 }]));
   assert.equal(d.kind, M.approveSales);
   assert.equal(d.danger, false);
-  assert.match(T.text(d.sentence), /^Approve this list of 2 sales\. \(1\) Sleeve 1: sell exactly 1\.00 JUP for at least 0\.09 SOL\. .*\(2\) Sleeve 2: sell exactly .*Approve by 14:32 UTC/);
+  assert.match(T.text(d.sentence), /^Approve this list of 2 sales\. \(1\) Sleeve 1: sell exactly 1\.00 JUP for at least 0\.09 SOL\. .*\(2\) Sleeve 2: sell exactly .*Approve by 2026-11-30 14:32 UTC/);
   assert.match(T.text(d.sentence), new RegExp(JUP));
   assert.equal(T.APPROVE_SALES_BUTTON(8), 'Approve all 8 with Face ID');
 });

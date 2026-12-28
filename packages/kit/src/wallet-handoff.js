@@ -428,6 +428,7 @@ const APP_JS = `'use strict';
       ['Vault address', s.settings.vault],
       ['Agent public key', s.settings.agent],
       ['Refund key (public)', s.settings.refundKey],
+      ['Daily limit', s.settings.dayLimits.join('\n')],
       ['Sleeves', s.settings.sleeves.join('\n')],
       ['Proof expires (UTC)', new Date(s.settings.proofExpiresAt * 1000).toISOString()],
     ];

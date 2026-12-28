@@ -50,11 +50,20 @@ A vault has a treasury (sleeve 0), where the opening and deposits land and
 withdrawals leave, and one to three trading sleeves. The treasury never
 trades: the program refuses a swap there. `--sleeves sol,sol,usdc` says what
 each trading sleeve trades against (wrapped SOL or USDC); without it there is
-one, on SOL. The caps, tokens and list mode above are the first trading
-sleeve's. The others open with an empty expandable list and the default caps
-for their reserve (`TRADING_RESERVES` in `src/setup-rules.js`). Money reaches a
+one, on SOL. The tokens and list mode above are the first trading
+sleeve's. The others open with an empty expandable list. Money reaches a
 trading sleeve only by a move the passkey approves, of any amount
 (`docs/SLEEVES.md`).
+
+The vault has one daily limit for SOL and one for USDC, for all sleeves together:
+in any 24 hours, buys can spend at most this much more than sales bring back.
+`--day-limit` and `--max-day-limit` set the SOL one, `--day-limit-usdc` and
+`--max-day-limit-usdc` the USDC one. The numbers are lamports (1 SOL is
+1000000000) and USDC base units (1 USDC is 1000000), so `--max-day-limit 5`
+would be 5 lamports, for good; `setup` shows the amounts before you confirm.
+Only the pages take dollars. The limit can be changed later with the passkey, on the approval page
+(`#do=daylimit`); the maximum never. One trade and sales have no limit
+([what that leaves open](../../docs/ARCHITECTURE.md#trading)).
 
 `node $kit help` lists every option. Every command takes `--json`, except
 `refund-key`, which refuses it. `status` exits with code 2 if the state is
@@ -84,7 +93,7 @@ devnet or a local network, and testnet stays refused. A mainnet RPC URL must
 still be `https://` (plain `http://` only on this computer). The program id
 comes from your pinned release or `--program-id`; none is built in. The other
 texts and defaults were written for test networks ("test SOL", the `devnet`
-folder name, the placeholder caps), so read them with that in mind.
+folder name, the default daily limits), so read them with that in mind.
 
 In code, `requireTestNetwork(network, urls, { allowMainnet })` in `src/rpc.js`
 is the check, `mainnetAllowed({ flag, env })` reads the two ways above, and
@@ -179,8 +188,8 @@ environment.
   `ComputeBudget` siblings: this checks the message before the wallet signs
   it, so it refuses `Lighthouse` and `SPL Memo v2`, which the program and the
   finalized receipt check still accept when a wallet adds them while
-  signing), flags any caps
-  or `agentFee` above release defaults, snapshots the vault, starter mints,
+  signing), flags an
+  `agentFee` above the release default, snapshots the vault, starter mints,
   payer, and wrapped-SOL account at one finalized slot, quotes the exact
   message fee against `--max-network-fee` (default 500,000 lamports), checks
   that the funding wallet covers funding plus fee and is left either empty or
@@ -279,7 +288,8 @@ it holds to its source wallet (the funding wallet that signed `wallet_open`).
 It cannot pay any other wallet. In a vault with trading sleeves it sweeps
 every sleeve, treasury first, each by its own index. Closing takes effect at once, cannot be
 cancelled, and has no delay. The source wallet can also call
-`close_to_source`: `recover --key-file FILE` accepts its key.
+`close_to_source`: `recover --key-file FILE` accepts its key, with another key
+as `--fee-payer-file`.
 
 **`close` cannot verify off-chain who controls the source wallet.** It prints
 the full address reported by its RPC. An RPC that lies could show your own
@@ -329,8 +339,10 @@ Known limits:
 
 ## Getting funds out of a phone-opened vault without the page
 
-This is an unaudited prototype; what follows was tested only against the
-kit's fake network (`test/recover.test.mjs`), not against the real program.
+This is an unaudited prototype; what follows was tested against the
+kit's fake network (`test/recover.test.mjs`). Against the real program, only the
+recovery of a newly opened vault with the source wallet's key was, on a local
+validator (`test/e2e`).
 
 A vault opened from the phone (the setup page's open flow) has no saved kit
 setup, so `agent-vault close` cannot run for it. If the page's origin is lost
@@ -340,14 +352,17 @@ sweeps as `close`, and needs only what you saved offline.
 
 Right after opening, save offline:
 
+- the program's address (the setup page shows it under Details after opening);
 - the vault address;
 - the signature of the opening transaction;
 - the settings code (`vault-settings-v2....`);
 - a backup of the refund key, as a key file: the text the setup page shows
   under Details after opening (base58), or a JSON list of the same 64 bytes.
 
-Either the settings code or the opening signature is enough to find the vault
-(`--program-id` is needed with the signature). `--vault ADDRESS` alone works
+Either the settings code or the opening signature is enough to find the vault.
+`--program-id` is always needed, and is your own saved copy: `recover` never
+takes it from the settings code or `config.json`, refuses a code that names
+another program, and shows the address before it asks. `--vault ADDRESS` alone works
 only if the RPC can list the vault's history back to its opening. With the
 opening signature the opening transaction is checked as `close` checks it;
 with the settings code alone only the vault account is checked.
@@ -362,7 +377,9 @@ agent-vault recover --rpc URL --open-signature SIG --program-id ID \
 `--key-file` must be the refund key or the source wallet's key; any other key
 is refused before anything is sent. `--fee-payer-file` is any key with a little
 SOL for fees and rent, because a phone-held refund key usually holds none.
-The dry run simulates what it can (signatures checked) and sends nothing. It
+The source wallet's key needs one: it signs only `close_to_source`, and the
+fee payer signs everything else.
+The dry run simulates what it can, signing and sending nothing. It
 prints `would FAIL` with the node's reason when a step would be refused; a
 `BlockhashNotFound` there means the node could not test it, not that the close
 would fail. Before the vault is closed only the first two steps can be
@@ -390,8 +407,8 @@ addresses). `checkBeforeDeposit` checks that:
   new agent account's rent minimum;
 - the network matches the setup.
 
-The defaults (`DEFAULTS` in `src/setup.js`) are devnet placeholders: 0.01 SOL
-per trade, 0.05 SOL per 24 hours, 0.01 SOL for `agentFee`, 2 minutes
+The defaults (`DEFAULTS` in `src/setup.js`) are devnet placeholders: a daily limit and maximum of
+1.25 SOL and 250 USDC, 0.01 SOL for `agentFee`, 2 minutes
 execution window (`--execution-window`, 30 to 600 seconds, fixed once the vault
 opens; every sale of a sale list shares it), and an empty `fixed` token list. **A fixed vault with no
 listed tokens can never trade**; pass `--token`, `--token-list expandable` or `--token-list any`.
@@ -404,7 +421,7 @@ and returns `state`, `creator`, `exits`, `reasons`, and `opening`:
 | State | Meaning |
 |---|---|
 | `waiting` | Vault does not exist on-chain yet, or `openSignature` is missing / not finalized yet |
-| `confirmed` | Finalized vault account (6,300 bytes) matches the setup, `opened == 1`, `creator_confirmed == 1`, sole destination is `creator_wallet`, and the finalized tag-29 receipt matches the setup, accounts, funding signer, and sibling allowlist (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`). A closed vault is also `confirmed`, with its exit in `exits` |
+| `confirmed` | Finalized vault account (4,628 bytes) matches the setup, `opened == 1`, `creator_confirmed == 1`, sole destination is `creator_wallet`, and the finalized tag-29 receipt matches the setup, accounts, funding signer, and sibling allowlist (`ComputeBudget`, `Lighthouse`, `SPL Memo v2`). A closed vault is also `confirmed`, with its exit in `exits` |
 | `stop` | Something is wrong (wrong network, program, size, setup bytes, receipt mismatch, disallowed sibling, or unexpected exit). Stop immediately |
 
 The setup page ships exact copies of `receipts.js`, `check.js`, `reads.js`,
@@ -441,7 +458,8 @@ AGAVE_BIN=DIR packages/kit/test/e2e/run.sh
 
 It opens vaults with none and eight starter mints from v1 transactions built
 by `buildOpening`, checks them with `checkVault`, and prints the compute units
-used.
+used. It then closes the first with `recoverVault` and the source wallet's key,
+after a dry run.
 
 The canister checks against a running local replica are in
 `apps/approval-page` (`npm run test:canister`, see its README).

@@ -3,12 +3,16 @@
 
 import * as V from './vault-client/index.js';
 import { TOKENS } from './config.js';
-import { amountParts, formatAmount, ratio, utcTime } from './text.js';
+import { amountParts, formatAmount, ratio, text, utcTime } from './text.js';
 
 const M = V.MESSAGE;
 const isZero = (b) => b.every((x) => x === 0);
 
-/** Every message kind needs a typed word before the passkey prompt, except a trade approval (one trade, or a list of sales). */
+/**
+ * Every message kind needs a typed word before the passkey prompt, except a
+ * trade approval (one trade, or a list of sales) and a daily limit that is
+ * not raised (`describeSetDayLimit` asks for a word for a raise).
+ */
 export const DANGEROUS_KINDS = [M.withdraw, M.exit, M.switchExit, M.lockDown, M.addToken, M.removeToken];
 
 /** The approval page's links: action → [required, optional] parameters. */
@@ -19,6 +23,7 @@ export const ACTIONS = {
   exit: [['vault'], ['rpc', 'fee', 'to']],
   addtoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve', 'names']],
   removetoken: [['vault', 'mint'], ['rpc', 'fee', 'sleeve', 'names']],
+  daylimit: [['vault'], ['rpc', 'fee', 'mint']],
   lockdown: [['vault'], ['rpc', 'fee']],
   overview: [['vault'], ['rpc', 'fee', 'names']],
 };
@@ -54,9 +59,9 @@ function decimalsWarnings(p) {
 }
 
 /** Approving the vault's pending proposal: the payload is its signed bytes. */
-export function describeApprove(bytes, { now }) {
+export function describeApprove(bytes) {
   const p = decodeProposal(bytes);
-  const by = `Approve by ${utcTime(p.approveBy, now)}.`;
+  const by = `Approve by ${utcTime(p.approveBy)}.`;
   if (p.kind === V.PROPOSAL_KIND.swap) {
     return action(M.approve, 'TRADE APPROVAL', null, [
       `${V.sleeveName(p.sleeve)}: sell exactly `, ...amountParts(p.amount, p.inputDecimals, p.inputMint),
@@ -114,14 +119,14 @@ export function totalMinimums(sales) {
 }
 
 /** Approving the vault's pending sale list: the payload is its signed bytes. */
-export function describeApproveSales(bytes, { now }) {
+export function describeApproveSales(bytes) {
   const list = decodeSaleList(bytes);
   const parts = [`Approve this list of ${list.count} ${list.count === 1 ? 'sale' : 'sales'}. `];
   list.entries.forEach((e, i) => {
     parts.push(`(${i + 1}) ${V.sleeveName(e.sleeve)}: sell exactly `, ...amountParts(e.amount, e.inputDecimals, e.inputMint), ' for at least ', ...amountParts(e.minOut, e.outputDecimals, e.outputMint),
       `. Sell token: ${e.inputMint}. Receive token: ${e.outputMint}. `);
   });
-  parts.push(`Approve by ${utcTime(list.approveBy, now)}.`);
+  parts.push(`Approve by ${utcTime(list.approveBy)}.`);
   return action(M.approveSales, 'SALE LIST APPROVAL', null, parts, [
     'Each sale runs on its own, once, and never for less than its own minimum. One that cannot get its minimum is skipped, and the rest go on.',
   ], { list, warnings: [...new Set(list.entries.flatMap(decimalsWarnings))] });
@@ -154,14 +159,16 @@ export function minPctOfCost(p, position) {
   return cost === 0n ? null : (p.minOut * 100n) / cost;
 }
 
-/** Reserve counted in a rolling window at `now`, as the program counts it. */
-export function windowUsed({ hour, spent }, now) {
-  const last = Number(hour);
-  const h0 = Math.max(Math.floor(Number(now) / 3600), last);
-  let used = 0n;
-  for (let h = Math.max(last - 24, h0 - 24); h <= last; h++) used += spent[((h % 25) + 25) % 25];
-  return used;
+/** The vault's daily limit for the reserve asset `mint` at `now`, as the program counts it: in force, used, left, fixed maximum, and a raise that waits. */
+export function dayLimitNow(v, mint, now) {
+  const entry = V.dayLimitFor(v, mint);
+  const limit = V.dayLimitAt(entry, now);
+  const used = V.windowTotal(v.reserveWindows.find((w) => w.mint === mint), now);
+  return { mint, limit, used, left: limit > used ? limit - used : 0n, maximum: entry.maximum, raise: V.waitingRaise(entry, now) };
 }
+
+/** The reserve assets that `v`'s trading sleeves use, each once. */
+export const usedReserves = (v) => [...new Set(v.sleeves.slice(1).map((x) => x.reserveMint))];
 
 // ---------------------------------------------------------------- passkey-only actions
 
@@ -235,6 +242,41 @@ export function describeRemoveToken(payload) {
   return action(M.removeToken, 'REMOVE TRADE TOKEN', 'REMOVE',
     [`Remove mint ${V.toAddress(payload.subarray(0, 32))} from the trade list of ${V.sleeveName(payload[32])}.`],
     ['A trade in this mint that waits for your approval there is cancelled, with the whole sale list if it is in one. Your passkey can add the mint again. This action moves no funds.']);
+}
+
+/** Seconds from the approval of a raise until it starts (program: `RAISE_DELAY_SECS`). */
+const RAISE_DELAY = 86_400n;
+
+/**
+ * Payload: reserve mint (32) | new daily limit (u64) | raise (1). `was` is the
+ * limit the endpoint reports now (`dayLimitNow`). The passkey signs the word
+ * shown here, raise or not, and the program refuses the change if the vault
+ * says otherwise, so an endpoint cannot pass a raise off as a cut.
+ */
+export function describeSetDayLimit(payload, { was, now }) {
+  if (payload.length !== 41) throw new Error('bad day-limit payload');
+  const mint = V.toAddress(payload.subarray(0, 32));
+  const limit = V.readU64(payload, 32);
+  if (!TOKENS[mint] || was.mint !== mint) throw new Error('not a reserve asset of this vault');
+  const amt = (units) => amountParts(units, TOKENS[mint].decimals, mint);
+  const old = (units) => ({ label: text(amt(units)) });
+  const raised = payload[40] === 1;
+  if (raised !== limit > was.limit) throw new Error('the day-limit payload has the wrong direction');
+  const drops = was.raise ? ['The raise to ', old(was.raise.limit), ' that is waiting is cancelled.'] : [];
+  if (raised) {
+    return action(M.setDayLimit, 'RAISE THE DAILY LIMIT', 'RAISE',
+      ['Raise the daily limit from ', old(was.limit), ' to ', ...amt(limit), '.'],
+      [`It starts 24 hours after you approve it, about ${utcTime(BigInt(now) + RAISE_DELAY)}. Until then the limit stays `, old(was.limit), ', and your passkey can cancel the raise. ', ...drops],
+      { danger: true, raised });
+  }
+  if (limit === was.limit) {
+    return action(M.setDayLimit, 'DAILY LIMIT', null,
+      was.raise ? ['Cancel the raise to ', old(was.raise.limit), '. The daily limit stays ', ...amt(limit), '.'] : ['The daily limit is ', ...amt(limit), '. Type a new one.'],
+      null, { raised });
+  }
+  return action(M.setDayLimit, 'LOWER THE DAILY LIMIT', null,
+    ['Lower the daily limit from ', old(was.limit), ' to ', ...amt(limit), ', now.'],
+    ['What the vault already spent in the last 24 hours still counts. ', ...drops], { raised });
 }
 
 export function describeLockDown(payload) {

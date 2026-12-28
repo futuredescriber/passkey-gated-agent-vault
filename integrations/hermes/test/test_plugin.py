@@ -179,7 +179,7 @@ class Tools(unittest.TestCase):
         bridge = Bridge({"ok": True, "result": {"link": "https://x/setup/#do=open"}})
         vault_tools, restore = make(bridge)
         self.addCleanup(restore)
-        args = {"amount_sol": "0.1", "starter_mints": [], "token_list": "expandable"}
+        args = {"payout_wallet": "1" * 32, "amount_sol": "0.1", "starter_mints": [], "token_list": "expandable"}
         answer = call(vault_tools, "agent_vault_invite", args)
         self.assertTrue(answer["ok"])
         sent = bridge.requests[0]
@@ -191,7 +191,7 @@ class Tools(unittest.TestCase):
         bridge = Bridge({"ok": True, "result": {"link": "https://x/setup/#do=open", "pageAddress": "https://x"}})
         vault_tools, restore = make(bridge)
         self.addCleanup(restore)
-        args = {"amount_sol": "0.1", "starter_mints": [], "token_list": "expandable"}
+        args = {"payout_wallet": "1" * 32, "amount_sol": "0.1", "starter_mints": [], "token_list": "expandable"}
         self.assertEqual(call(vault_tools, "agent_vault_invite", args)["result"]["pageAddress"], "https://x")
         for name in ("agent_vault_invite", "agent_vault_propose_trade"):
             self.assertIn("address bar", tools.TOOLS[name][2]["description"])

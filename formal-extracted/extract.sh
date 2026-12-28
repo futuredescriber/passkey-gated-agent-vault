@@ -53,6 +53,8 @@ START_FROM=(
   vault_core::listing::add_token
   vault_core::listing::check_remove_token
   vault_core::listing::remove_token
+  vault_core::day_limit::check_set_day_limit
+  vault_core::day_limit::set_day_limit
   vault_core::trade::check_begin
   vault_core::trade::charge
   vault_core::trade::open
@@ -87,6 +89,8 @@ START_FROM=(
   vault_core::account::check_token_address
   vault_core::account::check_holder
   vault_core::account::check_sleeve_fields
+  vault_core::account::check_no_other_authority
+  vault_core::account::check_receiving_data
   vault_core::account::require_native
   vault_core::account::check_synced
   vault_core::account::TokenAccount::destination_fields

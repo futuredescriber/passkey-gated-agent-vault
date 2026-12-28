@@ -9,6 +9,7 @@
 //! `check_approve` and `approve`. The passkey check and account reads are
 //! outside this crate.
 
+use crate::day_limit::limit_at;
 use crate::position;
 use crate::state::{Sleeve, Vault, KIND_MOVE, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, PROPOSAL_PENDING};
 use crate::sales::list_free;
@@ -92,13 +93,11 @@ pub struct Terms {
     pub output_decimals: u8,
 }
 
-/// The checks of a swap proposal on its sleeve `s`, in order: a swap in a trading sleeve, never the treasury (sleeve 0), that keeps
-/// its sleeve, a positive minimum, two different mints with the sleeve's
-/// reserve on one side, and a token it may trade (`lists`); a buy (reserve in) is
-/// within the per-trade cap and has a position slot, a sell sells bought
-/// units whose cost is within the cap. This is the only place a swap's
-/// sleeve is chosen, so no swap in the treasury is ever approved or begun.
-pub fn check_swap(s: &Sleeve, t: &Terms) -> Result<(), Error> {
+/// What a swap proposal in sleeve `s` may trade, in order: a swap in a trading
+/// sleeve, never the treasury (sleeve 0), that keeps its sleeve, a positive
+/// minimum, two different mints with the sleeve's reserve on one side, and a
+/// token it may trade (`lists`).
+fn check_pair(s: &Sleeve, t: &Terms) -> Result<(), Error> {
     if t.kind != KIND_SWAP {
         return Err(Error::InvalidInstruction);
     }
@@ -122,20 +121,31 @@ pub fn check_swap(s: &Sleeve, t: &Terms) -> Result<(), Error> {
     if !s.lists(&other) {
         return Err(Error::TokenNotListed);
     }
-    if is_buy {
-        if t.amount > s.per_trade_cap.get() {
-            return Err(Error::TradeCap);
-        }
-        if !position::has_room(&s.positions, &t.output_mint) {
-            return Err(Error::ListFull);
-        }
-        Ok(())
-    } else {
-        match position::check_sell(&s.positions, s.per_trade_cap.get(), &t.input_mint, t.amount) {
-            Ok(_) => Ok(()),
-            Err(e) => Err(e),
-        }
+    Ok(())
+}
+
+/// The checks of a swap proposal at `now`: `check_pair` on its sleeve; then a
+/// buy (reserve in) is within the vault's daily limit for the reserve now, on
+/// its own (`begin_swap` counts it with the others), and has a position slot;
+/// a sale sells bought units. This is the only place a swap's sleeve is
+/// chosen, so no swap in the treasury is ever approved or begun.
+pub fn check_swap(v: &Vault, now: i64, t: &Terms) -> Result<(), Error> {
+    let s = &v.sleeves[t.sleeve as usize];
+    check_pair(s, t)?;
+    if t.input_mint != s.reserve_mint {
+        return position::check_sell(&s.positions, &t.input_mint, t.amount);
     }
+    let r = match reserve_index(&s.reserve_mint) {
+        Some(r) => r,
+        None => return Err(Error::BadConfig),
+    };
+    if t.amount > limit_at(&v.day_limits[r], now) {
+        return Err(Error::WindowCap);
+    }
+    if !position::has_room(&s.positions, &t.output_mint) {
+        return Err(Error::ListFull);
+    }
+    Ok(())
 }
 
 /// The checks of a move proposal, in order: a move between two different
@@ -161,14 +171,14 @@ pub fn check_move(t: &Terms) -> Result<(), Error> {
 }
 
 /// The rest of `record_proposal`, after `check_terms` and the mint reads:
-/// `check_move` for a move, else `check_swap` on the proposal's sleeve; then
+/// `check_move` for a move, else `check_swap`; then
 /// the proposal is recorded as pending with the next sequence number, and an
 /// expired sale list is cleared.
 pub fn record(v: &mut Vault, now: i64, t: &Terms) -> Result<(), Error> {
     if t.kind == KIND_MOVE {
         check_move(t)?;
     } else {
-        check_swap(&v.sleeves[t.sleeve as usize], t)?;
+        check_swap(v, now, t)?;
     }
 
     let seq = match v.proposal_seq.get().checked_add(1) {

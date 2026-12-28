@@ -28,11 +28,11 @@ fn vault(data: &mut [u8]) -> &mut Vault {
     v.proposer = AGENT;
     v.executor = AGENT;
     v.proposal_seq.set(41);
+    v.day_limits[1].maximum.set(DAY);
+    v.day_limits[1].current.set(DAY);
     for s in v.sleeves[..2].iter_mut() {
         s.reserve_mint = WSOL;
         s.strict = 1;
-        s.per_trade_cap.set(CAP);
-        s.day_cap.set(DAY);
         s.token_count = 8;
         for i in 0..8 {
             s.tokens[i] = token(i as u8);
@@ -94,7 +94,7 @@ fn eight_full_size_sales_run_once_each_from_one_approval() {
         let again = sales::check_load(v, &AGENT, 270, i);
         assert_eq!(again, Err(Error::WrongProposalState));
     }
-    // All eight fit in one day although the day cap is five trades.
+    // All eight can run in one day: sales have no limit.
     assert_eq!((v.sales.status, v.proposal.state), (PROPOSAL_NONE, PROPOSAL_NONE));
     assert_eq!(proposal::check_record(v, &AGENT, 270), Ok(()));
 }
@@ -271,32 +271,4 @@ fn the_signed_bytes_fix_every_entry() {
     assert!(differs(&|m| m.count ^= 1) && differs(&|m| m.base_seq.0[0] ^= 1));
     assert!(differs(&|m| m.recorded_at.0[0] ^= 1) && differs(&|m| m.approve_by.0[0] ^= 1));
     assert!(!differs(&|m| { m.status ^= 1; m.left ^= 1; m.approved_at.0[0] ^= 1 }));
-}
-
-#[test]
-fn sells_have_room_for_a_full_list_and_buys_keep_the_day_cap() {
-    let mut data = vec![0u8; VAULT_LEN];
-    let v = vault(&mut data);
-    assert_eq!(trade::sell_cap(&v.sleeves[1]), Ok(8 * CAP));
-    v.sleeves[1].day_cap.set(9 * CAP);
-    assert_eq!(trade::sell_cap(&v.sleeves[1]), Ok(9 * CAP));
-    v.sleeves[1].per_trade_cap.set(u64::MAX);
-    assert_eq!(trade::sell_cap(&v.sleeves[1]), Err(Error::Overflow));
-
-    let v = vault(&mut data);
-    let swap = |v: &mut Vault, input: [u8; 32], output: [u8; 32], amount: u64| {
-        v.proposal.sleeve = 1;
-        v.proposal.input_mint = input;
-        v.proposal.output_mint = output;
-        v.proposal.amount.set(amount);
-        trade::charge(v, 1_000)
-    };
-    for i in 0..8 {
-        assert_eq!(swap(v, token(i), WSOL, 1_000), Ok(()));
-    }
-    assert_eq!(swap(v, token(0), WSOL, 1), Err(Error::WindowCap));
-    for _ in 0..5 {
-        assert_eq!(swap(v, WSOL, token(0), CAP), Ok(()));
-    }
-    assert_eq!(swap(v, WSOL, token(0), 1), Err(Error::WindowCap));
 }

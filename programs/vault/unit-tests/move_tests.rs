@@ -3,12 +3,12 @@
 //! opening}` on a vault built in memory.
 
 use crate::state::*;
-use vault_core::trade::CEILINGS;
+use vault_core::trade::RESERVES;
 use vault_core::{listing, moves, opening, position, proposal, Error};
 
 const WSOL: [u8; 32] = vault_core::sweep::WSOL_MINT;
 fn usdc() -> [u8; 32] {
-    CEILINGS[0].mint
+    RESERVES[0]
 }
 
 /// A vault with `n` sleeves, active, with an approved move of `amount` wrapped
@@ -79,7 +79,7 @@ fn record_takes_the_move_terms_and_check_terms_keeps_both_sleeves_in_range() {
 }
 
 /// No settings make the treasury trade: the same buy and sell that sleeve 1
-/// may propose are refused in sleeve 0, even with caps, a listed token and a
+/// may propose are refused in sleeve 0, even with a daily limit, a listed token and a
 /// position an opening would never give it.
 #[test]
 fn the_treasury_never_trades() {
@@ -87,9 +87,8 @@ fn the_treasury_never_trades() {
     let mut data = vec![0u8; VAULT_LEN];
     let v = vault(&mut data, 2, 0);
     v.proposal.state = PROPOSAL_NONE;
+    v.day_limits[1].current.set(100);
     for s in v.sleeves[..2].iter_mut() {
-        s.per_trade_cap.set(100);
-        s.day_cap.set(100);
         s.token_count = 1;
         s.tokens[0] = TOKEN;
         position::record_buy(&mut s.positions, &TOKEN, 40, 8).unwrap();
@@ -98,7 +97,7 @@ fn the_treasury_never_trades() {
         let swap = |sleeve| proposal::Terms { kind: KIND_SWAP, min_out: 1, input_mint, output_mint, ..terms(sleeve, sleeve, WSOL) };
         assert_eq!(proposal::record(v, 100, &swap(0)), Err(Error::InvalidInstruction));
         assert_eq!((v.proposal.state, v.proposal_seq.get()), (PROPOSAL_NONE, 0));
-        assert_eq!(proposal::check_swap(&v.sleeves[1], &swap(1)), Ok(()));
+        assert_eq!(proposal::check_swap(v, 100, &swap(1)), Ok(()));
     }
 }
 
@@ -187,8 +186,8 @@ fn the_opening_shape_allows_a_treasury_that_cannot_trade_and_up_to_three_trading
     v.sleeve_count = 4;
     // The treasury: wrapped SOL, and none of what a sleeve trades with.
     let treasury = v.sleeves[0];
-    let changes: [fn(&mut Sleeve); 5] =
-        [|s| s.reserve_mint = usdc(), |s| s.day_cap.set(1), |s| s.strict = 2, |s| s.strict = 0, |s| s.token_count = 1];
+    let changes: [fn(&mut Sleeve); 4] =
+        [|s| s.reserve_mint = usdc(), |s| s.strict = 2, |s| s.strict = 0, |s| s.token_count = 1];
     for change in changes {
         change(&mut v.sleeves[0]);
         assert_eq!(opening::check_setup_shape(v), Err(Error::BadConfig));

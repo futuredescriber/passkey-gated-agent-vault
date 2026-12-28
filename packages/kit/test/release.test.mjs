@@ -142,10 +142,16 @@ test('manifest generation checks the checkout, deployment pins, copies, hashes a
   let pins = fs.readFileSync(config, 'utf8');
   for (const [name, label] of [['PROGRAM_ID', 'program'], ['PINNED_GENESIS', 'genesis']])
     pins = pins.replace(new RegExp(`export const ${name} = '[^']+';`), `export const ${name} = '${address(label)}';`);
-  fs.writeFileSync(config, pins);
-  for (const action of ['copy', 'hashes']) execFileSync(process.execPath, ['apps/approval-page/scripts/page.mjs', action], { cwd: root });
-  execFileSync(process.execPath, ['integrations/hermes/scripts/verifier.mjs', 'copy'], { cwd: root });
-  commit();
+  const pinned = () => {
+    fs.writeFileSync(config, pins);
+    for (const action of ['copy', 'hashes']) execFileSync(process.execPath, ['apps/approval-page/scripts/page.mjs', action], { cwd: root });
+    execFileSync(process.execPath, ['integrations/hermes/scripts/verifier.mjs', 'copy'], { cwd: root });
+    commit();
+  };
+  pinned();
+  assert.match(run('--allow-unverified-build').stderr, /must pin an endpoint/);
+  pins = pins.replace('export const PAGE_RPC = null;', "export const PAGE_RPC = 'https://rpc.example';");
+  pinned();
   assert.match(run().stderr, /requires --verified-build or --build-container/);
   const normal = run('--allow-unverified-build');
   assert.equal(normal.status, 0, normal.stderr);

@@ -116,8 +116,9 @@ key's public address, in its result.
 - **`agent_vault_info`**: the agent's public key, the pinned release (fingerprint,
   program, network, page origin), the page where the owner makes a passkey
   (`/setup/#do=enrol`), and the kit `setup` command for the owner. No network.
-- **`agent_vault_invite`** (`amount_sol`, `starter_mints`, `token_list`, optional `agent_name`): makes
-  the one link the owner opens on their phone. `amount_sol` is a decimal
+- **`agent_vault_invite`** (`payout_wallet`, `amount_sol`, `starter_mints`, `token_list`, optional `agent_name`): makes
+  the one link the owner opens on their phone. `payout_wallet` is the whole address of the wallet
+  the owner will open the vault from, which becomes its only payout wallet: ask the owner for it. `amount_sol` is a decimal
   string of SOL (like `"0.1"`, converted exactly to lamports, at least the
   vault's minimum opening amount); `starter_mints` are at most 8 distinct
   addresses, never wrapped SOL (a fixed list needs at least one);
@@ -130,12 +131,12 @@ key's public address, in its result.
   and the pages show it as a label from the link, next to the agent's key: it is
   never signed and never checked. It runs the
   same release check as `prepare`; if any check fails there is no link and no
-  file. Otherwise it writes `invitations/<id>.json` (agent, mints, mode,
+  file. Otherwise it writes `invitations/<id>.json` (agent, payout wallet, mints, mode,
   amount in lamports, issue and expiry times 24 hours apart, `used: false`,
   and `agentName` when one was given; public values only) and returns the link
   (`<origin>/setup/#do=open&agent=...&salt=...&amount=...&mints=...&mode=...`, then `&name=...` when named),
-  the invitation (`id`, `expiresAt`) and a `followUp`. The id is the setup's
-  32-byte salt. The link carries no RPC and no caps. Returns at once.
+  the invitation (`id`, `expiresAt`), the `payoutWallet` and a `followUp`. The id is the setup's
+  32-byte salt. The link carries no RPC and no limits: the owner chooses those on the page. Returns at once.
 
   **After sending a setup link,** schedule the finder once, as `followUp`
   says: a Hermes cron job (the `cronjob` tool; from a shell,
@@ -156,17 +157,21 @@ key's public address, in its result.
   pinned program it rebuilds the setup and accepts the vault only if its
   salt is one of this agent's unused invitations (also one that expired
   before the owner opened the link: the owner has funded that vault, so it
-  is adopted like any other), it names this agent, its mints and mode are the invitation's, its caps and
-  agent fee are the release defaults (`defaults` in the pinned manifest), its
+  is adopted like any other), it names this agent, its mints and mode are the invitation's, its
+  agent fee is the release default (`defaults` in the pinned manifest; the daily limits are the owner's choice), its
   first passkey was made at the pinned release's page origin (a vault made on
   another page is skipped and its invitation stays unused), and
-  the kit's `checkVault` says `confirmed`. Anyone can open a vault that names
+  the kit's `checkVault` says `confirmed`, with the invitation's payout wallet as the
+  wallet that opened it. An opening from any other wallet is not adopted, and its
+  invitation stays unused: `otherWallet` lists its signature, without the vault's
+  addresses. An invitation with no payout wallet (made before it was recorded)
+  adopts nothing: make a new one. Anyone can open a vault that names
   the agent's key; any other vault gets nothing. `vaults/<vault>.json`
   records the found vault's settings code, opening signature, refund key,
   last top-up time and the invitation's `agentName` (when it had one), then its invitation is marked used (with the vault), and the agent key
   sends `refund_topup_lamports` to the refund key once. Returns
   `{found: [{vault, settings, openSignature, sourceWallet, toppedUp}],
-  pendingInvitations, topUpRetries}` (`pendingInvitations` counts the unused,
+  pendingInvitations, topUpRetries, otherWallet?}` (`pendingInvitations` counts the unused,
   unexpired ones); `settings` and `openSignature` are what
   the trade tools take. A top-up that did not land is reported
   (`topUpError`) and tried again on the next call (`topUpRetries`): the signed
@@ -232,9 +237,9 @@ key's public address, in its result.
   `to_sleeve`, `asset`, `SOL` or `USDC`, `amount`, optional
   `approve_within_seconds`): proposes a move between two sleeves of the vault.
   The owner's money arrives in the treasury (sleeve 0), which never trades, so
-  a new vault's first proposal is a move to its trading sleeve. A move has no
-  cap and leaves the vault's total unchanged; the owner's approval is its only
-  limit. It refuses an amount the sending sleeve does not hold. Checks,
+  a new vault's first proposal is a move to its trading sleeve. The daily limit
+  does not count moves, and a move leaves the vault's total unchanged; the owner's
+  approval is its only check. It refuses an amount the sending sleeve does not hold. Checks,
   result, link and watch file are the same as `agent_vault_propose_trade`'s.
 - **`agent_vault_trade_status`** (`settings`, `open_signature`, optional
   `wait_seconds`): the current proposal: `none`, `pending` (with its
@@ -411,7 +416,7 @@ cannot tell).
   the plugin made is saved there with `save_env_value_secure`). The plugin
   keeps an empty `agent-key.lock` and, once it has made a key, `agent-key.json`
   (that key's public address only) in its Hermes data directory. The
-  plugin writes `invitations/<id>.json` (public values: agent address, mints,
+  plugin writes `invitations/<id>.json` (public values: agent address, payout wallet, mints,
   mode, amount, times, used flag, the agent's name if given) in its Hermes data directory, one per setup
   link, kept after they expire (marked used, with the vault, once found);
   `vaults/<vault>.json` (the vault's settings code, opening signature, refund

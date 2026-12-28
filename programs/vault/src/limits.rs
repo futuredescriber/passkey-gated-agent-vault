@@ -22,9 +22,7 @@ pub const MAX_SLEEVES: usize = 4;
 pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 /// Tokens a sleeve can hold bought positions in at the same time.
 pub const MAX_POSITIONS_PER_SLEEVE: usize = 8;
-/// Most sales one passkey approval can cover (`ix/sales.rs`). A sleeve's sells
-/// may total this many times its per-trade cap in 24 hours, or its 24-hour cap
-/// if that is more (`vault_core::trade::sell_cap`).
+/// Most sales one passkey approval can cover (`ix/sales.rs`).
 pub const MAX_SALES: usize = 8;
 /// Longest page address (WebAuthn origin) a passkey can be enrolled for.
 pub const MAX_ORIGIN_LEN: usize = 96;
@@ -42,21 +40,19 @@ const _: () = {
     // The account checks' copies of Token-2022 and the system program.
     assert!(same_key(&crate::token::TOKEN_2022_PROGRAM, &vault_core::account::TOKEN_2022_PROGRAM));
     assert!(same_key(&crate::cpi::SYSTEM_PROGRAM, &vault_core::account::SYSTEM_PROGRAM));
-    // The swap and proposal rules' copies of the reserve ceilings and the
+    // The swap and proposal rules' copies of the reserve mints and the
     // approve-by limit.
     assert!(MAX_APPROVE_BY_SECS == vault_core::proposal::MAX_APPROVE_BY_SECS);
     let mut i = 0;
     while i < RESERVE_COUNT {
-        let (ours, core) = (&RESERVE_TABLE[i], &vault_core::trade::CEILINGS[i]);
-        assert!(same_key(ours.mint.as_array(), &core.mint) && ours.max_day_total == core.max_day_total);
-        assert!(ours.max_per_trade == vault_core::opening::MAX_PER_TRADE[i]);
+        assert!(same_key(RESERVE_MINTS[i].as_array(), &vault_core::trade::RESERVES[i]));
         i += 1;
     }
     // The opening rules' copies of the setup bounds.
     {
         use vault_core::opening as o;
         assert!(MIN_AGENT_FEE == o::MIN_AGENT_FEE && AGENT_FEE_CAP == o::AGENT_FEE_CAP);
-        assert!(MIN_SETTINGS_DELAY_SECS == o::MIN_SETTINGS_DELAY_SECS && MAX_SETTINGS_DELAY_SECS == o::MAX_SETTINGS_DELAY_SECS);
+        assert!(RAISE_DELAY_SECS == vault_core::day_limit::RAISE_DELAY_SECS);
         assert!(MIN_RECOVERY_DELAY_SECS == o::MIN_RECOVERY_DELAY_SECS && MAX_RECOVERY_DELAY_SECS == o::MAX_RECOVERY_DELAY_SECS);
         assert!(MIN_EXECUTION_WINDOW_SECS == o::MIN_EXECUTION_WINDOW_SECS);
         assert!(MAX_EXECUTION_WINDOW_SECS == o::MAX_EXECUTION_WINDOW_SECS);
@@ -85,9 +81,8 @@ pub const MAX_PASSKEY_MESSAGE_TTL_SECS: i64 = 15 * 60;
 /// can be executed. The client's default is 120 seconds.
 pub const MIN_EXECUTION_WINDOW_SECS: i64 = 30;
 pub const MAX_EXECUTION_WINDOW_SECS: i64 = 10 * 60;
-/// Bounds for the setup's settings delay (checked, but nothing uses it now).
-pub const MIN_SETTINGS_DELAY_SECS: i64 = 24 * 3600;
-pub const MAX_SETTINGS_DELAY_SECS: i64 = 30 * 24 * 3600;
+/// How long after its approval a raise of a daily limit starts.
+pub const RAISE_DELAY_SECS: i64 = 24 * 3600;
 /// Bounds for the setup's recovery delay (checked, but nothing uses it now).
 pub const MIN_RECOVERY_DELAY_SECS: i64 = 72 * 3600;
 pub const MAX_RECOVERY_DELAY_SECS: i64 = 90 * 24 * 3600;
@@ -101,29 +96,16 @@ pub const X: u64 = 60_000_000;
 pub const MIN_AGENT_FEE: u64 = 1_000_000;
 pub const AGENT_FEE_CAP: u64 = 10_000_000;
 
-// ---- caps ----
-
-/// A sleeve's reserve asset must be one of these. Caps are counted in the
-/// reserve's base units, and the ceilings hold per reserve asset across all
-/// of a vault's sleeves, so adding sleeves cannot multiply them.
-pub struct Reserve {
-    pub mint: Address,
-    /// Largest per-trade cap any sleeve with this reserve may have.
-    pub max_per_trade: u64,
-    /// Largest sum of the 24-hour caps of all sleeves with this reserve.
-    pub max_day_total: u64,
-}
+// ---- reserve assets ----
 
 pub const USDC_MINT: Address = address!("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 /// Wrapped SOL (the classic token program's native mint).
 pub const WSOL_MINT: Address = address!("So11111111111111111111111111111111111111112");
 
 pub const RESERVE_COUNT: usize = 2;
-/// `vault-core` keeps its own copies (`trade::CEILINGS` and
-/// `opening::MAX_PER_TRADE`), checked equal above.
-const RESERVE_TABLE: [Reserve; RESERVE_COUNT] = [
-    // USDC, 6 decimals: 50 USDC per trade, 250 USDC per 24 hours in total.
-    Reserve { mint: USDC_MINT, max_per_trade: 50_000_000, max_day_total: 250_000_000 },
-    // SOL, 9 decimals: 0.25 SOL per trade, 1.25 SOL per 24 hours in total.
-    Reserve { mint: WSOL_MINT, max_per_trade: 250_000_000, max_day_total: 1_250_000_000 },
-];
+/// A sleeve's reserve asset must be one of these. A vault has one daily limit
+/// for each, in its base units, across all of its sleeves, so adding sleeves
+/// cannot multiply it. The program sets no ceiling on them: each vault's setup
+/// names its own (`vault_core::day_limit`).
+/// `vault-core` keeps its own copy (`trade::RESERVES`), checked equal above.
+const RESERVE_MINTS: [Address; RESERVE_COUNT] = [USDC_MINT, WSOL_MINT];

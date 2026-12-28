@@ -12,7 +12,7 @@
 //! `sales.rs`,
 //! `add_token` (28) and `remove_token` (34) in `listing.rs`, `begin_swap` (4) and `finish_swap` (5)
 //! in `trade.rs`,
-//! `lock_down` (13) in `lock.rs`,
+//! `lock_down` (13) in `lock.rs`, `set_day_limit` (35) in `day_limit.rs`,
 //! `exit` (8) and `close_to_source` (26) in `exit.rs`, and the vault-data
 //! checks of `sweep` (11), `sweep_sol` (12), `sweep_stray` (27) and
 //! `sweep_in` (23) in `sweep.rs` and of every sleeve address
@@ -29,6 +29,7 @@
 
 pub mod account;
 pub mod bytes;
+pub mod day_limit;
 pub mod exit;
 pub mod listing;
 pub mod lock;
@@ -81,7 +82,6 @@ impl LeI64 {
 pub enum Error {
     InvalidInstruction,
     WrongTokenAccount,
-    TradeCap,
     ListFull,
     DestinationNotEnrolled,
     Overflow,
@@ -124,4 +124,5 @@ pub enum Error {
     ClientDataHash,
     ClientDataRejected,
     TokenHeld,
+    LimitDirection,
 }

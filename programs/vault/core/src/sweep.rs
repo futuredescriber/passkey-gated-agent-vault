@@ -47,9 +47,11 @@ pub struct Plan {
 }
 
 /// The plan for emptying an account of `mint` (of token program `program`)
-/// that holds `amount` units, closing it if `close`.
+/// that holds `amount` units, closing it if `close`. Wrapped SOL is always
+/// unwrapped, whatever `close` says, so it reaches the wallet as plain SOL,
+/// with no token account in between.
 pub fn plan(mint: &Key, program: &Key, amount: u64, close: bool) -> Plan {
-    if mint == &WSOL_MINT && program == &TOKEN_PROGRAM && close {
+    if mint == &WSOL_MINT && program == &TOKEN_PROGRAM {
         return Plan { unwrap: true, transfer: 0, close: false };
     }
     Plan { unwrap: false, transfer: amount, close }
@@ -158,10 +160,10 @@ mod tests {
     const SLEEVE: Key = [5; 32];
 
     #[test]
-    fn plan_unwraps_only_closed_wrapped_sol_of_the_classic_program() {
+    fn plan_always_unwraps_wrapped_sol_of_the_classic_program() {
         let unwrap = Plan { unwrap: true, transfer: 0, close: false };
         assert_eq!(plan(&WSOL_MINT, &TOKEN_PROGRAM, 7, true), unwrap);
-        assert_eq!(plan(&WSOL_MINT, &TOKEN_PROGRAM, 7, false), Plan { unwrap: false, transfer: 7, close: false });
+        assert_eq!(plan(&WSOL_MINT, &TOKEN_PROGRAM, 7, false), unwrap);
         assert_eq!(plan(&WSOL_MINT, &[1; 32], 7, true), Plan { unwrap: false, transfer: 7, close: true });
         assert_eq!(plan(&MINT, &TOKEN_PROGRAM, 0, true), Plan { unwrap: false, transfer: 0, close: true });
     }

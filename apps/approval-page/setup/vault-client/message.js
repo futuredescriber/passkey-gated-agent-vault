@@ -2,7 +2,7 @@
 // payloads of each kind.
 
 import { addressBytes, concat, i64, sha256, u64, u8, utf8 } from './bytes.js';
-import { MESSAGE } from './layout.js';
+import { MESSAGE, RESERVE_ORDER } from './layout.js';
 
 export const DOMAIN = concat(utf8('solana-vault/v1'), Uint8Array.of(0));
 
@@ -49,6 +49,16 @@ export const payloads = {
   addToken: ({ mint, sleeve }) => mintInSleeve('addToken', mint, sleeve),
   /** `MESSAGE.removeToken`: the mint and the sleeve it is removed from. */
   removeToken: ({ mint, sleeve }) => mintInSleeve('removeToken', mint, sleeve),
+  /**
+   * `MESSAGE.setDayLimit`: a reserve asset, its new daily limit in its base
+   * units, and whether that raises the limit in force (`dayLimitAt`). The
+   * program refuses if `raise` is wrong.
+   */
+  setDayLimit: ({ mint, limit, raise }) => {
+    if (!RESERVE_ORDER.includes(mint)) throw new Error('payloads.setDayLimit needs a reserve asset');
+    if (typeof raise !== 'boolean') throw new Error('payloads.setDayLimit needs to say whether it is a raise');
+    return concat(addressBytes(mint), u64(limit), u8(raise ? 1 : 0));
+  },
   /** `MESSAGE.walletOpen`: the setup's hash (`setupHash`) and the opening wallet (`creator`). */
   creator: ({ setupHash, creator }) => {
     if (setupHash.length !== 32) throw new Error('the setup hash must be 32 bytes');

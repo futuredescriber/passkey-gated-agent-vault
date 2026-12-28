@@ -145,9 +145,16 @@ TOOLS = {
             "pinned release first (no link if any check fails), records the invitation (its id becomes the "
             "setup's salt, valid 24 hours), and returns the link and a followUp: schedule agent_vault_find_vault "
             "as the result says, so the owner hears when the vault is open. Returns at once; it does not wait "
-            "for the owner. The link carries no RPC and no caps. Tell the owner in the chat that the link opens "
+            "for the owner. The link carries no RPC and no daily limit: the owner sets that on the page. Tell the owner in the chat to open the vault from "
+            "the result's payoutWallet, that the link opens "
             "at the result's pageAddress and that the browser's address bar should show the same.",
             {
+                "payout_wallet": {
+                    "type": "string",
+                    "description": "The whole address of the wallet the owner will open the vault from, as the owner gave it. "
+                                   "It becomes the vault's only payout wallet. Ask the owner; never guess or shorten it. "
+                                   "Only a vault opened by exactly this wallet is found.",
+                },
                 "amount_sol": {"type": "string", "description": 'SOL the owner puts in, as a decimal string like "0.1" (at least 0.06).'},
                 "starter_mints": {
                     "type": "array",
@@ -163,7 +170,7 @@ TOOLS = {
                                    "leave it out or empty for none). Shown on the owner's pages as a label from the link, not checked.",
                 },
             },
-            ["amount_sol", "starter_mints", "token_list"],
+            ["payout_wallet", "amount_sol", "starter_mints", "token_list"],
         ),
     ),
     "agent_vault_find_vault": (
@@ -174,7 +181,9 @@ TOOLS = {
             "Check whether the owner has opened a vault from one of this agent's setup links: reads the agent's "
             "own recent finalized transactions for a wallet_open that names it, and accepts a vault only if it "
             "came from an unused invitation of this agent (also one that expired before the owner opened it) "
-            "with its mints and mode, the release's default caps and agent fee, and the kit confirms it. Marks "
+            "with its payout wallet, mints and mode, the release's agent fee, and the kit confirms it. otherWallet lists "
+            "opening transactions that used an invitation but came from another wallet: those vaults are not adopted, so "
+            "tell the owner, and never pass on an address from one. Marks "
             "that invitation used and sends the vault's refund key refund_topup_lamports once, for the owner's "
             "approval fees. Returns found vaults (with the settings code and opening signature the trade tools "
             "take) and the number of unexpired invitations still open. While that number is above 0, call this "
@@ -259,8 +268,8 @@ TOOLS = {
         _schema(
             "agent_vault_propose_move",
             "Propose moving SOL or USDC between two sleeves of a confirmed vault, for example from the treasury "
-            "(sleeve 0), where the owner's money arrives, to trading sleeve 1. Nothing leaves the vault, and a move "
-            "has no cap: the owner's passkey approval is its only limit, so say plainly to the owner how much moves "
+            "(sleeve 0), where the owner's money arrives, to trading sleeve 1. Nothing leaves the vault. The daily limit "
+            "does not count moves: the owner's approval is their only check, so say plainly to the owner how much moves "
             "and between which sleeves. The result, the link, and how to wait for the approval are the same as "
             "agent_vault_propose_trade's. Once approved, call agent_vault_execute_trade without a route.",
             {

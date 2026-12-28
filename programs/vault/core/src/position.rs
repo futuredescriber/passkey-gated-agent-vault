@@ -1,19 +1,19 @@
 //! Positions: what a sleeve bought, so that it can sell only that.
 //!
-//! Caps count the reserve a buy spends. Without positions a sell would be
-//! limited only by what the sleeve holds, so one sell approved through a
-//! dishonest page with a worthless minimum could take a holding that was
-//! never bought under the caps (deposited), or a position built
-//! up over many capped buys.
+//! Without positions a sale would be limited only by what the sleeve holds,
+//! so one approved through a dishonest page could take tokens the vault never
+//! bought (deposited ones).
 //!
 //! So each sleeve records, per token, the units it bought and still holds
-//! (`held`) and what those units cost in its reserve (`cost`). A sell may
-//! only sell held units; their share of the cost, rounded up, may not exceed
-//! the per-trade cap, and is counted in the sleeve's rolling 24-hour sell
-//! window (the program's `ix/swap.rs`). Every disposal (sell, move, exit sweep)
-//! retires units and their share of the cost rounded down, so the cost per
-//! unit left never falls. A position that reaches zero units frees its slot.
-//! A token the sleeve did not buy cannot be sold from it.
+//! (`held`) and what those units cost in its reserve (`cost`). A sale may
+//! only sell held units: a token the sleeve did not buy cannot be sold from
+//! it. Nothing else limits a sale: no rule reads the cost. It is there for
+//! the approval page, which warns the owner when a sale's minimum is far
+//! below it.
+//!
+//! Every disposal (sale, move, exit sweep) retires units and their share of
+//! the cost rounded down, so the cost per unit left never falls. A position
+//! that reaches zero units frees its slot.
 
 use crate::{Error as VaultError, Key, LeU64};
 
@@ -46,14 +46,13 @@ fn find(positions: &Positions, mint: &Key) -> Option<usize> {
     None
 }
 
-/// cost * units / held, rounded up or down. Requires units <= held, held > 0.
-fn share(p: &Position, units: u64, round_up: bool) -> Result<u64, VaultError> {
+/// `cost * units / held`, rounded down. Requires `units <= held`, `held > 0`.
+fn share(p: &Position, units: u64) -> Result<u64, VaultError> {
     let held = p.held.get() as u128;
     if units as u128 > held || held == 0 {
         return Err(VaultError::NoPosition);
     }
-    let scaled = p.cost.get() as u128 * units as u128; // < 2^128: no overflow
-    let share = if round_up { scaled.div_ceil(held) } else { scaled / held };
+    let share = p.cost.get() as u128 * units as u128 / held; // the product is < 2^128: no overflow
     // share <= cost <= u64::MAX. (A range check and cast rather than
     // `u64::try_from`, which Aeneas has no model of.)
     if share > u64::MAX as u128 {
@@ -62,18 +61,16 @@ fn share(p: &Position, units: u64, round_up: bool) -> Result<u64, VaultError> {
     Ok(share as u64)
 }
 
-/// A sell of `units` of `mint`: the units are held, and their purchase cost
-/// (rounded up) is within the per-trade cap. Returns that cost, which the
-/// caller counts in the sleeve's sell window.
-// Kept out of line: `record_proposal` and `begin_swap` both call it.
-#[inline(never)]
-pub fn check_sell(positions: &Positions, per_trade_cap: u64, mint: &Key, units: u64) -> Result<u64, VaultError> {
-    let p = &positions[find(positions, mint).ok_or(VaultError::NoPosition)?];
-    let cost = share(p, units, true)?;
-    if cost > per_trade_cap {
-        return Err(VaultError::TradeCap);
+/// A sale of `units` of `mint` needs that many bought units still held.
+pub fn check_sell(positions: &Positions, mint: &Key, units: u64) -> Result<(), VaultError> {
+    let i = match find(positions, mint) {
+        Some(i) => i,
+        None => return Err(VaultError::NoPosition),
+    };
+    if units > positions[i].held.get() {
+        return Err(VaultError::NoPosition);
     }
-    Ok(cost)
+    Ok(())
 }
 
 /// The first free slot (holding no units), if any. (An index loop rather
@@ -122,7 +119,7 @@ pub fn remove(positions: &mut Positions, mint: &Key, units: u64) -> Result<(), V
     let Some(i) = find(positions, mint) else { return Ok(()) };
     let p = &mut positions[i];
     let taken = units.min(p.held.get());
-    let retired = share(p, taken, false)?;
+    let retired = share(p, taken)?;
     let held = p.held.get() - taken; // taken <= held
     if held == 0 {
         *p = Position::default();

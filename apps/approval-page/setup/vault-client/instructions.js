@@ -9,7 +9,7 @@ import {
   intakeAddress, setupVaultAddress, sleeveAddress,
 } from './addresses.js';
 import { addressBytes, concat, equalBytes, i64, readI64, readU64, sha256, toAddress, u16, u64, u8, utf8 } from './bytes.js';
-import { AGENT_FEE_CAP, MIN_AGENT_FEE, MAX_SALES, MAX_SLEEVES, MAX_TOKENS_PER_SLEEVE, PROPOSAL_KIND, X, TAG } from './layout.js';
+import { AGENT_FEE_CAP, MIN_AGENT_FEE, MAX_SALES, MAX_SLEEVES, MAX_TOKENS_PER_SLEEVE, PROPOSAL_KIND, RESERVE_ORDER, X, TAG } from './layout.js';
 
 const ro = (address) => ({ address, signer: false, writable: false });
 const rw = (address) => ({ address, signer: false, writable: true });
@@ -40,7 +40,9 @@ export const passkeySlot = (p) => ({ originHash: sha256(utf8(p.origin)), wireHas
  *   written as `passkeySlot`; a setup has one, which is enrolled when it signs `wallet_open`.
  * destinations: none (`encodeSetup`): the opening wallet becomes the only one.
  * singleDestinationOk: required (true).
- * sleeves: [{ reserveMint, perTradeCap, dayCap, strict, expandable?, tokens: [mint] }]
+ * dayLimits: [{ mint, maximum, limit }] for each reserve asset: the starting daily
+ *   limit, and the highest it can ever be, fixed for good. One left out is 0.
+ * sleeves: [{ reserveMint, strict, expandable?, tokens: [mint] }]
  * (`strict: false` is a sleeve without a token list, which names no token)
  * Throws, as the program refuses, without a recovery key unless the
  * passkeys are on at least two different page addresses (`check: false`
@@ -55,7 +57,6 @@ export function encodeConfig(c, { check = true } = {}) {
     addressBytes(c.proposer),
     addressBytes(c.executor),
     c.recovery ? addressBytes(c.recovery) : new Uint8Array(32),
-    i64(c.settingsDelay),
     i64(c.recoveryDelay),
     i64(c.executionWindow),
     u8(c.singleDestinationOk ? 1 : 0),
@@ -63,11 +64,15 @@ export function encodeConfig(c, { check = true } = {}) {
     ...c.passkeys.flatMap((p) => Object.values(passkeySlot(p))),
   ];
   parts.push(u8(c.destinations.length), ...c.destinations.map(addressBytes));
+  for (const mint of RESERVE_ORDER) {
+    const l = c.dayLimits.find((x) => x.mint === mint) ?? { maximum: 0n, limit: 0n };
+    parts.push(u64(l.maximum), u64(l.limit));
+  }
   parts.push(u8(c.sleeves.length));
   for (const s of c.sleeves) {
     const tokens = s.tokens ?? [];
     if (check && typeof s.strict !== 'boolean') throw new Error('say whether each sleeve has a token list (strict: true or false)');
-    parts.push(addressBytes(s.reserveMint), u64(s.perTradeCap), u64(s.dayCap), u8(s.expandable === true ? 2 : s.strict ? 1 : 0), u8(tokens.length));
+    parts.push(addressBytes(s.reserveMint), u8(s.expandable === true ? 2 : s.strict ? 1 : 0), u8(tokens.length));
     parts.push(...tokens.map(addressBytes));
   }
   return concat(...parts);
@@ -89,18 +94,19 @@ export function decodeConfig(bytes, { check = true } = {}) {
   const n64 = (signed) => (signed ? readI64 : readU64)(take(8), 0);
   const addr = () => toAddress(take(32));
   const network = take(32), proposer = addr(), executor = addr(), recoveryBytes = take(32);
-  const settingsDelay = n64(true), recoveryDelay = n64(true), executionWindow = n64(true);
+  const recoveryDelay = n64(true), executionWindow = n64(true);
   const singleDestinationOk = n8() === 1;
   const passkeys = Array.from({ length: n8() }, () => ({ originHash: take(32), wireHash: take(32) }));
   const destinations = Array.from({ length: n8() }, addr);
+  const dayLimits = RESERVE_ORDER.map((mint) => ({ mint, maximum: n64(), limit: n64() }));
   const sleeves = Array.from({ length: n8() }, () => {
-    const reserveMint = addr(), perTradeCap = n64(), dayCap = n64(), mode = n8();
+    const reserveMint = addr(), mode = n8();
     if (check && mode > 2) throw new Error('unknown token list mode');
-    return { reserveMint, perTradeCap, dayCap, strict: mode === 1 || mode === 2, ...(mode === 2 && { expandable: true }), tokens: Array.from({ length: n8() }, addr) };
+    return { reserveMint, strict: mode === 1 || mode === 2, ...(mode === 2 && { expandable: true }), tokens: Array.from({ length: n8() }, addr) };
   });
   if (o !== bytes.length) throw new Error('trailing bytes after the configuration');
   const recovery = recoveryBytes.some((b) => b !== 0) ? toAddress(recoveryBytes) : null;
-  return { network, proposer, executor, recovery, settingsDelay, recoveryDelay, executionWindow, singleDestinationOk, passkeys, destinations, sleeves };
+  return { network, proposer, executor, recovery, recoveryDelay, executionWindow, singleDestinationOk, passkeys, destinations, dayLimits, sleeves };
 }
 
 /** True when `passkey` ({ pubkey, rpIdHash, origin }) is the one a decoded slot names. */
@@ -115,9 +121,9 @@ export const configMatchesVault = (bytes, vault) => equalBytes(sha256(bytes), va
 /**
  * The treasury's settings, the first of every setup's `sleeves`: it holds
  * wrapped SOL, pays out and funds the trading sleeves by approved moves, and
- * never trades, so it has no caps and no tokens.
+ * never trades, so it has no tokens.
  */
-export const TREASURY = Object.freeze({ reserveMint: WSOL_MINT, perTradeCap: 0n, dayCap: 0n, strict: true, tokens: Object.freeze([]) });
+export const TREASURY = Object.freeze({ reserveMint: WSOL_MINT, strict: true, tokens: Object.freeze([]) });
 
 /** Solana's transaction size limit. */
 export const MAX_TRANSACTION_BYTES = 1232;
@@ -141,7 +147,8 @@ function checkSetup({ config, agentFee, salt }) {
   rule(c.sleeves.length >= 1 && c.sleeves.length <= MAX_SLEEVES, `it needs one to ${MAX_SLEEVES} sleeves`);
   const [t] = c.sleeves;
   rule(t.reserveMint === WSOL_MINT, 'the treasury\'s (sleeve 0\'s) reserve must be wrapped SOL');
-  rule(t.dayCap === 0n && t.strict && !t.expandable && t.tokens.length === 0, 'the treasury (sleeve 0) never trades: its caps must be 0 and its token list fixed and empty');
+  rule(t.strict && !t.expandable && t.tokens.length === 0, 'the treasury (sleeve 0) never trades: its token list must be fixed and empty');
+  rule(c.dayLimits.every((l) => l.limit <= l.maximum), 'a daily limit is above its maximum');
   rule(c.sleeves.every((s) => s.reserveMint === WSOL_MINT || s.reserveMint === USDC_MINT), 'each sleeve\'s reserve must be wrapped SOL or USDC');
   rule(c.sleeves.every((s) => s.strict || s.tokens.length === 0), 'a sleeve without a token list cannot name a token');
   rule(c.proposer === c.executor && c.proposer !== SYSTEM_PROGRAM, 'the proposer and the executor must both be the agent key');
@@ -187,14 +194,14 @@ export function decodeSetup(bytes) {
 export function compactSetup(setup) {
   const config = setup.subarray(0, -SETUP_TAIL_LEN);
   const { sleeves } = decodeConfig(config, { check: false }); // the mode bytes go as they are
-  const sleevesAt = config.length - sleeves.reduce((n, s) => n + 50 + 32 * s.tokens.length, 0);
+  const sleevesAt = config.length - sleeves.reduce((n, s) => n + 34 + 32 * s.tokens.length, 0);
   const parts = [config.subarray(0, sleevesAt)];
   let o = sleevesAt;
   for (const s of sleeves) {
     // The reserve mint goes as a one-byte code (0 wrapped SOL, 1 USDC); the program writes the mint back before hashing.
     const code = s.reserveMint === WSOL_MINT ? 0 : s.reserveMint === USDC_MINT ? 1 : 255;
-    parts.push(u8(code), config.subarray(o + 32, o + 50));
-    o += 50 + 32 * s.tokens.length;
+    parts.push(u8(code), config.subarray(o + 32, o + 34));
+    o += 34 + 32 * s.tokens.length;
   }
   return { compact: concat(...parts, setup.subarray(-SETUP_TAIL_LEN)), mints: sleeves.flatMap((s) => s.tokens) };
 }
@@ -206,7 +213,7 @@ export function compactSetup(setup) {
  * malformed compact setup.
  */
 export function expandSetup(compact, mints) {
-  const HEAD = 219, SLEEVE_HEAD = 19;
+  const HEAD = 243, SLEEVE_HEAD = 3;
   const count = compact[HEAD];
   if (!(count >= 1 && count <= MAX_SLEEVES) || compact.length !== HEAD + 1 + SLEEVE_HEAD * count + SETUP_TAIL_LEN)
     throw new Error('the opening holds no whole setup');
@@ -403,6 +410,16 @@ export const addToken = ({ programId, vault, mint, sleeve, approval }) =>
 export const removeToken = ({ programId, vault, mint, sleeve, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.removeToken), approvalHead(approval), u8(sleeve), addressBytes(mint), approval.clientDataJSON);
 
+/**
+ * `set_day_limit` (passkey): changes the vault's daily limit for the reserve
+ * asset `mint`, up to its maximum (signed with `payloads.setDayLimit`, with
+ * the same `raise`).
+ * Lowering works at once; a raise starts 24 hours later unless another
+ * `set_day_limit` replaces it first.
+ */
+export const setDayLimit = ({ programId, vault, mint, limit, raise, approval }) =>
+  ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.setDayLimit), approvalHead(approval), addressBytes(mint), u64(limit), u8(raise ? 1 : 0), approval.clientDataJSON);
+
 export const lockDown = ({ programId, vault, approval }) =>
   ix(programId, [rw(vault), ro(INSTRUCTIONS_SYSVAR)], u8(TAG.lockDown), approvalHead(approval), approval.clientDataJSON);
 
@@ -426,7 +443,7 @@ export function createTokenAccountIdempotent({ payer, owner, mint, tokenProgram 
 
 // ---- exit and housekeeping (anyone) ----
 
-/** Empties one token account of a sleeve to the exit destination; `close` also closes it (unwrapping wrapped SOL). */
+/** Empties one token account of a sleeve to the exit destination; `close` also closes it. Wrapped SOL is always unwrapped, and its account closed. */
 export function sweep({ programId, vault, sleeveIndex, account, mint, tokenProgram = TOKEN_PROGRAM, destination, close = true }) {
   const [sleeve] = sleeveAddress(programId, vault, sleeveIndex);
   return ix(

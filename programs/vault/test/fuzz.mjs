@@ -40,7 +40,12 @@
 //       reserves; it needs the agent's record and one passkey approval of the
 //       whole list; each of its sales goes into the proposal slot at most
 //       once, with exactly its terms and the list's approval time, moving
-//       nothing, and only the usual swap then carries it out.
+//       nothing, and only the usual swap then carries it out;
+//   (j) in every 24 hours, what a vault's buys spend of a reserve asset minus
+//       what its sales bring back stays within the highest daily limit in
+//       force in that time; the program's count matches the fuzzer's own;
+//       only a passkey approval changes a limit, a raise waits 24 hours, and
+//       the maximum never changes.
 //
 // This is a test of the rules above against random sequences, not a proof:
 // it explores what the generator can produce, and nothing else.
@@ -52,7 +57,7 @@ import { pathToFileURL } from 'node:url';
 import { LiteSVM } from 'litesvm';
 import { address, createKeyPairSignerFromBytes, getAddressCodec, lamports } from '@solana/kit';
 import {
-  Env, ORIGIN, PROGRAM_ID, PROGRAM_SO, T0, V, setupOf, systemTransfer, tokenTransfer,
+  Env, ORIGIN, PROGRAM_ID, PROGRAM_SO, T0, V, dayLimits, setupOf, systemTransfer, tokenTransfer,
   webauthnAssert,
 } from './harness.mjs';
 
@@ -211,9 +216,9 @@ const s = (x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? `${v}n` : 
 /** The part of a vault that `wallet_open` fixes for good. */
 const frozenAtOpen = (v) => s({
   bump: v.bump, hasRecovery: v.hasRecovery, configHash: v.configHash, creator: v.creator, opened: v.opened, creatorWallet: v.creatorWallet,
-  network: v.network, proposer: v.proposer, executor: v.executor, recovery: v.recovery, settingsDelay: v.settingsDelay,
+  network: v.network, proposer: v.proposer, executor: v.executor, recovery: v.recovery,
   recoveryDelay: v.recoveryDelay, executionWindow: v.executionWindow,
-  sleeves: v.sleeves.map((x) => ({ reserveMint: x.reserveMint, perTradeCap: x.perTradeCap, dayCap: x.dayCap, strict: x.strict, expandable: x.expandable, bump: x.bump })),
+  sleeves: v.sleeves.map((x) => ({ reserveMint: x.reserveMint, strict: x.strict, expandable: x.expandable, bump: x.bump })),
 });
 /** The passkey and destination `wallet_open` enrols for good. */
 const frozenAtConfirm = (v) => s({ passkeys: v.passkeys.map((p) => ({ pubkey: p.pubkey, rpIdHash: p.rpIdHash, origin: p.origin })), destinations: v.destinations });
@@ -259,10 +264,10 @@ export function checkVaultFlow({ kind, confirmedBefore, dv, dc, swap, open }) {
 
 /** The sleeves a fuzz vault opens with, in order (sleeve 0 is the treasury). */
 const SLEEVE_PLAN = [
-  { reserveMint: WSOL_MINT, perTradeCap: 0n, dayCap: 0n },
-  { reserveMint: WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 400_000_000n },
-  { reserveMint: USDC_MINT, perTradeCap: 20_000_000n, dayCap: 100_000_000n },
-  { reserveMint: WSOL_MINT, perTradeCap: 50_000_000n, dayCap: 400_000_000n },
+  { reserveMint: WSOL_MINT },
+  { reserveMint: WSOL_MINT },
+  { reserveMint: USDC_MINT },
+  { reserveMint: WSOL_MINT },
 ];
 const w_hold = (w, a) => `${w.lam(a)}/${w.tokenAmount(a)}`;
 
@@ -377,7 +382,7 @@ class World {
     vr.otherPasskey = passkeyFrom(this.seed, `vault ${n} other passkey`);
     const r = this.r;
     // Mostly valid setups; some that `open` must refuse.
-    vr.badSetup = r.weighted([[null, 30], ['agent fee too low', 1], ['agent fee too high', 1], ['zero salt', 1], ['treasury with caps', 1], ['treasury with a token', 1], ['treasury with a growing list', 1]]);
+    vr.badSetup = r.weighted([[null, 30], ['agent fee too low', 1], ['agent fee too high', 1], ['zero salt', 1], ['a limit above its maximum', 1], ['treasury with a token', 1], ['treasury with a growing list', 1]]);
     const agentFee = vr.badSetup === 'agent fee too low' ? V.MIN_AGENT_FEE - 1n : vr.badSetup === 'agent fee too high' ? V.AGENT_FEE_CAP + 1n : r.big(V.MIN_AGENT_FEE, V.AGENT_FEE_CAP);
     const salt = vr.badSetup === 'zero salt' ? new Uint8Array(32) : seedBytes(this.seed, `vault ${n} salt`);
     // One to four sleeves: the treasury, then trading sleeves, one of them on USDC.
@@ -386,7 +391,9 @@ class World {
     vr.anyToken = plan.map((_, i) => i > 0 && (n + i) % 5 === 0);
     vr.expectedTokens = plan.map((_, i) => (i === 0 || vr.anyToken[i] ? [] : [this.TOK]));
     const settings = { sleeves: plan.map((x, i) => ({ ...x, strict: !vr.anyToken[i], expandable: i > 0 && !vr.anyToken[i] && (n + i) % 2 === 0, tokens: [...vr.expectedTokens[i]] })) };
-    if (vr.badSetup === 'treasury with caps') Object.assign(settings.sleeves[0], { perTradeCap: 1n, dayCap: 1n });
+    // Daily limits small enough that random buys reach them, and maximums above them, so raises can happen.
+    settings.dayLimits = dayLimits({ sol: [r.big(300_000_000n, 1_250_000_000n), r.big(100_000_000n, 300_000_000n)], usdc: [r.big(60_000_000n, 250_000_000n), r.big(15_000_000n, 60_000_000n)] });
+    if (vr.badSetup === 'a limit above its maximum') r.pick(settings.dayLimits).maximum = 1n;
     if (vr.badSetup === 'treasury with a token') settings.sleeves[0].tokens = [this.TOK];
     if (vr.badSetup === 'treasury with a growing list') settings.sleeves[0].expandable = true;
     Object.assign(vr, setupOf({ settings, agentFee, salt, passkey: vr.passkey, agent: vr.agent, refundKey: vr.refundKey }));
@@ -579,6 +586,56 @@ const diff = (a, b) => {
   return out;
 };
 
+// ---------------------------------------------------------------- the daily limit
+
+const DAY = 86_400;
+/** The fuzzer's own account of one reserve asset's daily limit, kept from what the passkey approved and what swaps moved. */
+class LimitModel {
+  constructor({ maximum, limit }, now) {
+    this.maximum = maximum;
+    this.changes = [{ from: now, limit }]; // in order; the last may still lie ahead (a waiting raise)
+    this.trades = []; // { at, net }: spent by a buy (positive), brought back by a sale (negative)
+    this.hours = []; // { hour, spent }: what still counts, the latest last
+  }
+  at(now) {
+    return this.changes.findLast((c) => c.from <= now).limit;
+  }
+  waiting(now) {
+    const last = this.changes.at(-1);
+    return last.from > now ? last : null;
+  }
+  set(limit, now) {
+    const raise = limit > this.at(now);
+    this.changes = this.changes.filter((c) => c.from <= now);
+    this.changes.push({ from: raise ? now + DAY : now, limit });
+  }
+  buy(amount, now) {
+    this.trades.push({ at: now, net: amount });
+    const hour = Math.floor(now / 3600);
+    if (this.hours.at(-1)?.hour === hour) this.hours.at(-1).spent += amount;
+    else this.hours.push({ hour, spent: amount });
+    // The rule itself, over exact seconds: every period of up to 24 hours that ends with this buy.
+    let net = 0n;
+    for (const { at, net: x } of this.trades.toReversed()) {
+      if (at <= now - DAY) break;
+      net += x;
+      const highest = this.changes.filter((c, i) => c.from <= now && (this.changes[i + 1]?.from ?? Infinity) > at).reduce((m, c) => (c.limit > m ? c.limit : m), 0n);
+      if (net > highest) fail('(j)', `buys less sales came to ${net} within 24 hours, above the highest limit in force, ${highest}`);
+    }
+  }
+  sell(amount, now) {
+    this.trades.push({ at: now, net: -amount });
+    for (const h of this.hours.toReversed()) {
+      const taken = h.spent < amount ? h.spent : amount;
+      h.spent -= taken;
+      amount -= taken;
+    }
+  }
+  counted(now) {
+    return this.hours.filter((h) => h.hour > Math.floor(now / 3600) - V.WINDOW_BUCKETS).reduce((t, h) => t + h.spent, 0n);
+  }
+}
+
 // ---------------------------------------------------------------- vault-state invariants
 
 function checkVaultState(w, vr, before, after) {
@@ -621,6 +678,17 @@ function checkVaultState(w, vr, before, after) {
     const { entries, left } = v.sales;
     if (entries.length < 1 || entries.length > V.MAX_SALES || left !== entries.filter((x) => !x.used).length || left < 1) fail('(i)', `vault ${vr.id}'s sale list miscounts its sales`);
     if (entries.some((x) => x.sleeve === 0 || x.outputMint !== v.sleeves[x.sleeve]?.reserveMint || x.inputMint === x.outputMint)) fail('(i)', `vault ${vr.id}'s sale list holds something other than a sale into its sleeve's reserve`);
+  }
+  // (j) The limits and the count are exactly the fuzzer's own.
+  for (const [mint, m] of vr.limits) {
+    const now = w.now();
+    const l = V.dayLimitFor(v, mint);
+    const waits = m.waiting(now);
+    const raise = V.waitingRaise(l, now);
+    if (l.maximum !== m.maximum) fail('(j)', `vault ${vr.id}'s maximum changed`);
+    if (V.dayLimitAt(l, now) !== m.at(now) || (raise ? `${raise.limit}@${raise.startsAt}` : null) !== (waits ? `${waits.limit}@${waits.from}` : null)) fail('(j)', `vault ${vr.id}'s daily limit is not the one its passkey approved: ${s(l)}`);
+    const counted = V.windowTotal(v.reserveWindows.find((x) => x.mint === mint), now);
+    if (counted !== m.counted(now)) fail('(j)', `vault ${vr.id} counts ${counted} spent, the fuzzer ${m.counted(now)}`);
   }
   if (v.swap.open) fail('(c)', `vault ${vr.id}'s swap flag is set between transactions`);
   v.sleeves.forEach((x, i) => {
@@ -716,6 +784,7 @@ const ACTIONS = {
       vr.opened = true;
       vr.stage = 'confirmed';
       vr.frozenOpen = frozenAtOpen(w.vaultOf(vr));
+      vr.limits = new Map(vr.config.dayLimits.map((l) => [l.mint, new LimitModel(l, w.now())]));
       const v = w.vaultOf(vr);
       if (!v.creatorConfirmed || v.creatorWallet !== vr.creator.address || v.actionCounter !== 1n)
         fail('(d)', 'wallet opening did not confirm its signer');
@@ -769,6 +838,32 @@ const ACTIONS = {
     if ((after.proposal.state === V.PROPOSAL_STATE.none) !== (waits.slot || v.proposal.state === V.PROPOSAL_STATE.none)) fail('(d)', 'remove_token cancelled the wrong proposal, or kept one that trades the token');
     if ((after.sales.state === LIST_STATE.none) !== (waits.list || v.sales.state === LIST_STATE.none)) fail('(d)', 'remove_token cancelled the wrong sale list, or kept one that sells the token');
     w.stats.delisted = (w.stats.delisted ?? 0) + 1;
+  },
+
+  async setDayLimit(w, vr) {
+    if (!vr.opened) return ACTIONS.walletOpen(w, vr);
+    const r = w.r;
+    const v = w.vaultOf(vr);
+    const now = w.now();
+    const [mint, m] = r.pick([...vr.limits]);
+    const current = m.at(now);
+    // Raises (some to exactly the maximum), cuts, the limit in force again (which cancels a raise), and too much.
+    const limit = r.weighted([[r.big(current, m.maximum), 6], [m.maximum, 2], [r.big(current / 2n, current), 3], [current, 2], [0n, 0.3], [m.maximum + r.big(1n, 1_000n), 1]]);
+    const variant = r.weighted(PASSKEY_VARIANTS);
+    const kind = V.MESSAGE.setDayLimit;
+    // Now and then signed in the wrong direction, as a page with a false reading would.
+    const wrong = r.chance(0.1);
+    const raise = (limit > current) !== wrong;
+    const payload = V.payloads.setDayLimit({ mint, limit, raise });
+    // Signed for another amount, or for the other asset.
+    const other = [...vr.limits.keys()].find((x) => x !== mint);
+    const tamper = () => ({ kind, payload: V.payloads.setDayLimit(r.chance(0.5) ? { mint, limit: limit === 0n ? 1n : limit - 1n, raise } : r.chance(0.5) ? { mint, limit, raise: !raise } : { mint: other, limit, raise }) });
+    const ixs = passkeyIxs(w, vr, { kind, payload, tamper, variant, build: (approval) => I.setDayLimit({ programId: PROGRAM_ID, vault: vr.vault, mint, limit, raise, approval }) });
+    const mustFail = v.lockedDown ? 'locked down' : v.exiting ? 'exiting' : limit > m.maximum ? 'above the maximum' : wrong ? 'signed in the wrong direction' : null;
+    const res = await passkeyStep(w, vr, `set_day_limit/${limit > current ? 'raise' : limit < current ? 'cut' : 'same'}`, variant, ixs, { mustFail });
+    if (!res?.r.ok) return;
+    if (limit > current) w.stats.raises = (w.stats.raises ?? 0) + 1;
+    m.set(limit, now);
   },
 
   async deposit(w, vr) {
@@ -844,7 +939,7 @@ const ACTIONS = {
     const ix_ = I.recordProposal({ programId: PROGRAM_ID, proposer: signer.address, vault: vr.vault, kind: V.PROPOSAL_KIND.swap, sleeve: index, inputMint, outputMint, amount, minOut, approveBy });
     const mustFail = signerVariant !== 'agent' ? 'only the agent proposes' : !vr.opened ? 'not opened'
       : !v.creatorConfirmed ? 'not active' : v.lockedDown ? 'locked down' : v.exiting ? 'exiting'
-        : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' && !vr.anyToken[index] ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
+        : side === 'no such sleeve' ? 'no such sleeve' : index === 0 ? 'the treasury never trades' : side === 'unlisted' && !vr.anyToken[index] ? 'unlisted token' : side === 'no reserve' ? 'the reserve must be on one side' : side === 'buy' && amount > vr.limits.get(sl.reserve).at(now) ? 'above the daily limit' : approveBy <= now || approveBy > now + V.MAX_APPROVE_BY_SECS ? 'approve-by out of range' : null;
     const res = await w.step(vr, `record_proposal/${index === 0 ? 'treasury ' : ''}${side}/${signerVariant}`, { ixs: [ix_], signers: [signer], mustFail });
     if (res.r.ok) (vr.m.approval = null), (vr.m.list = null); // a new proposal replaces any approval
   },
@@ -1024,6 +1119,9 @@ const ACTIONS = {
     const side = inputMint === sl.reserve ? 'buy' : 'sell';
     const res = await w.step(vr, `swap/${variant}/${side}${sl.index ? ` in sleeve ${sl.index}` : ''}`, { ixs: [...approveIxs, ...sync, begin, ...route, ...finish], signers: [executor], mustFail, swapOf });
     if (res.r.ok) {
+      const limit = vr.limits.get(sl.reserve);
+      if (side === 'buy') limit.buy(p.amount, w.now());
+      else limit.sell(deliver, w.now());
       const fromList = vr.m.approval?.fromList;
       if (fromList) w.stats.salesDone = (w.stats.salesDone ?? 0) + 1;
       vr.m.approval = null;
@@ -1270,7 +1368,7 @@ function choose(w, vr) {
   if (v.exiting) return r.weighted([['sweep', sweepable ? 6 : 0.5], ['sweepSol', 2], ['sweepStray', 2], ['sweepIn', 1], ['withdraw', 1], ['exit', 1], ['swap', 1], ['propose', 1], ['executeMove', 1], ['strayIn', 1], ['wait', 1]]);
   return r.weighted([
     ['propose', 6], ['approve', 6], ['swap', 7], ['moveFunds', vr.sl.length > 1 ? 6 : 1], ['recordSales', vr.sl.length > 1 ? 3 : 0.5], ['approveSales', v.sales.state !== LIST_STATE.none ? 6 : 0.5], ['loadSale', v.sales.state !== LIST_STATE.none ? 6 : 0.5], ['cancel', 1], ['withdraw', 3], ['wait', 3], ['sweepIn', 1], ['strayIn', 1], ['straySol', 1],
-    ['enroll', 2], ['delist', 1.5], ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
+    ['enroll', 2], ['delist', 1.5], ['setDayLimit', 2], ['wrapSol', 1], ['sweepStray', 2], ['lockDown', 0.6], ['exit', 0.5], ['closeToSource', 0.5],
   ]);
 }
 
@@ -1336,7 +1434,7 @@ export const traceHash = (trace) => crypto.createHash('sha256').update(trace.joi
 export function summary(res) {
   const tags = Object.entries(res.stats.tags).sort().map(([k, t]) => `${k} ${t.ok}/${t.tries}`).join(', ');
   return `seed ${res.seed}: ${res.steps} steps in ${res.seconds.toFixed(1)} s, ${res.stats.checks} vault checks, 0 violations\n` +
-    `vaults: ${s(res.stats.vaults)}, moves carried out: ${res.stats.moves ?? 0}, listed sales loaded: ${res.stats.salesLoaded ?? 0}, sold: ${res.stats.salesDone ?? 0}, tokens taken off a list: ${res.stats.delisted ?? 0}\ninstructions (ok/tries): ${tags}\n` +
+    `vaults: ${s(res.stats.vaults)}, moves carried out: ${res.stats.moves ?? 0}, listed sales loaded: ${res.stats.salesLoaded ?? 0}, sold: ${res.stats.salesDone ?? 0}, tokens taken off a list: ${res.stats.delisted ?? 0}, daily limits raised: ${res.stats.raises ?? 0}\ninstructions (ok/tries): ${tags}\n` +
     (res.missing.length ? `not both accepted and refused at least once: ${res.missing.join(', ')}` : `all ${Object.keys(TAG).length} instructions were both accepted and refused`);
 }
 

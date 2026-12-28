@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DAY, Env, PROGRAM_ID, V, act, approvedSwap, confirmedVault, ext, fundSleeve, propose, swapIxs, tokenTransfer,
+  dayLimits,
 } from './harness.mjs';
 
 const I = V.instructions;
@@ -17,20 +18,17 @@ const asExecutor = (m) => [[m.ctx.executor], { feePayer: m.ctx.executor }];
 // The same rules on a vault made by `wallet_open`: a treasury and one strict wrapped-SOL trading sleeve, the
 // agent as proposer and executor. Wrapped-SOL swaps start with a sync.
 
-/** A strict wrapped-SOL sleeve with these caps and listed tokens. */
-const wsolSleeve = (perTradeCap, dayCap, tokens) => ({ reserveMint: V.WSOL_MINT, perTradeCap, dayCap, strict: true, tokens });
-
 /**
  * A confirmed opened vault with `amount` wrapped in sleeve 1, a listed meme
  * token, and an agent holding the meme token and wrapped SOL to deliver into
- * routes. `caps` = [perTradeCap, dayCap] overrides the setup's caps.
+ * routes. `limit` overrides the setup's wrapped-SOL daily limit.
  */
 async function openMarket(opts = {}) {
   const env = await Env.create();
   const meme = await env.createMint({ decimals: 6, ...(opts.memeMint ?? {}) });
   const memeProgram = opts.memeMint?.program ?? V.TOKEN_PROGRAM;
   const tokens = [meme, ...(opts.tokens ?? [])];
-  const settings = opts.caps ? { sleeves: [I.TREASURY, wsolSleeve(...opts.caps, tokens)] } : {};
+  const settings = opts.limit ? { dayLimits: dayLimits({ sol: [opts.limit, opts.limit] }) } : {};
   const ctx = await confirmedVault(env, { agent: await env.keypair(), tokens, settings, trading: opts.amount ?? 1_000_000_000n });
   const sleeveWsol = ctx.tradingWsol;
   const sleeveMeme = await fundSleeve(ctx, 1, meme, 0n, memeProgram);
@@ -161,25 +159,31 @@ test('[INV2] sleeve token accounts with a delegate or a close authority are refu
   }
 });
 
-test('[P5][INV5][I3][M2] buys count against the per-trade cap and a rolling 24-hour cap that midnight cannot double; sells do not (opened vault)', async () => {
-  // Caps: 0.05 SOL per trade, 0.1 SOL per 24 hours. Start just before midnight UTC.
-  const m = await openMarket({ caps: [50_000_000n, 100_000_000n] });
+test('[P5][INV5][I3][M2] buys count against a rolling 24-hour limit that midnight cannot double; a sale is never refused by it (opened vault)', async () => {
+  // The daily limit is 0.1 SOL. Start just before midnight UTC.
+  const m = await openMarket({ limit: 100_000_000n });
   const midnight = (Math.floor(m.env.now() / DAY) + 1) * DAY;
   m.env.setTime(midnight - 600);
   for (let i = 0; i < 2; i++) {
     await oBuy(m, { amount: 50_000_000n });
     await m.env.ok(oBuyIxs(m), ...asExecutor(m));
   }
-  await m.env.fails([propose(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 50_000_001n })], [m.ctx.proposer], 'TradeCap');
-  // The window is full. After midnight it is still full (the spike's calendar day reset here).
+  // A single buy above the whole limit cannot even be proposed.
+  await m.env.fails([propose(m.ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount: 100_000_001n })], [m.ctx.proposer], 'WindowCap');
+  // The window is full. After midnight it is still full.
   m.env.setTime(midnight + 60);
-  await oBuy(m, { amount: 1n });
+  await oBuy(m, { amount: 2n });
   await m.env.fails(oBuyIxs(m), [m.ctx.executor], 'WindowCap', { feePayer: m.ctx.executor });
-  // A sell is not counted in the buy window: it goes through while that window is full.
+  // A sale goes through while the window is full, and what it brings back (1 lamport) makes room for as much.
   m.env.advance(121);
   await approvedSwap(m.ctx, { inputMint: m.meme, outputMint: V.WSOL_MINT, amount: 1_000n, minOut: 1n });
   await m.env.ok(oSellIxs(m), ...asExecutor(m));
-  // 25 hours after the buys, the window is free again.
+  await oBuy(m, { amount: 2n });
+  await m.env.fails(oBuyIxs(m), [m.ctx.executor], 'WindowCap', { feePayer: m.ctx.executor });
+  m.env.advance(121);
+  await oBuy(m, { amount: 1n });
+  await m.env.ok(oBuyIxs(m), ...asExecutor(m));
+  // 25 hours after the first buys, their room is free again.
   m.env.setTime(midnight - 600 + 25 * 3600);
   await oBuy(m, { amount: 50_000_000n });
   await m.env.ok(oBuyIxs(m), ...asExecutor(m));
@@ -296,89 +300,61 @@ test('all 8 listed tokens can be held at once', async () => {
   const positions = env.vault(ctx.vault).sleeves[1].positions;
   assert.deepEqual(new Map(positions.map((p) => [p.mint, [p.units, p.cost]])), held);
   assert.deepEqual(fixed(), start);
-  afterSleeve(seq0 + 9n, spent); // a sell counts in the sleeve's sell window, not the reserve's
+  afterSleeve(seq0 + 9n, spent - 1n); // the one lamport the sale brought back no longer counts
 });
 
-for (const side of ['buys', 'sells']) {
-  test(`buys and sells count for 24 hours, in every bucket: ${side}`, async () => {
-    // Caps: 0.03125 SOL per trade, 0.25 SOL per 24 hours: 25 trades of 0.01 SOL fill the window.
-    // (Eight trades at the per-trade cap are 0.25 SOL too, so sells have the same cap; `trade::sell_cap`.)
-    const m = await openMarket({ caps: [31_250_000n, 250_000_000n], amount: 2_000_000_000n });
-    const { env, ctx } = m;
-    const HOUR = 3600;
-    const step = 10_000_000n;
-    const buying = side === 'buys';
-    const ex = asExecutor(m);
-    const trade = async (amount, code) => {
-      const fields = buying
-        ? { inputMint: V.WSOL_MINT, outputMint: m.meme, amount, minOut: 1n }
-        : { inputMint: m.meme, outputMint: V.WSOL_MINT, amount, minOut: 1n };
-      await approvedSwap(ctx, fields);
-      const ixs = buying ? oBuyIxs(m, { deliver: 1n }) : oSellIxs(m, { deliver: 1n });
-      if (code) {
-        await env.fails(ixs, ...ex.slice(0, 1), code, ex[1]);
-        await env.ok([I.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]);
-      } else {
-        await env.ok(ixs, ...ex);
-      }
-    };
-    // Sells need a position. Two days of capped buys build one of 500,000 units costing 0.5 SOL (1,000 lamports each).
-    if (!buying) {
-      for (let day = 0; day < 2; day++) {
-        for (const amount of Array(10).fill(25_000_000n)) {
-          await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount, minOut: 1n });
-          await env.ok(oBuyIxs(m, { deliver: amount / 1_000n }), ...ex);
-        }
-        env.advance(25 * HOUR);
-      }
-      assert.deepEqual(env.vault(ctx.vault).sleeves[1].positions.map((p) => [p.units, p.cost]), [[500_000n, 500_000_000n]]);
-    }
-    // A sell's amount is in units; its cost (1,000 lamports a unit) is what its window counts.
-    const units = (lamports) => (buying ? lamports : lamports / 1_000n);
-    const windowOf = (v) => (buying ? { hour: v.sleeves[1].windowHour, spent: v.sleeves[1].window } : v.sleeves[1].sellWindow);
-    const others = (v) => ({
-      other: buying ? v.sleeves[1].sellWindow : { hour: v.sleeves[1].windowHour, spent: v.sleeves[1].window },
-      reserve: buying ? null : v.reserveWindows,
-    });
-    // Start at the beginning of an hour, so each step below is in the next hour.
-    env.setTime((Math.floor(env.now() / HOUR) + 1) * HOUR);
-    const first = BigInt(Math.floor(env.now() / HOUR));
-    const before = env.vault(ctx.vault);
-    const untouched = others(before);
-    for (let i = 0n; i < 25n; i++) {
-      if (i > 0n) env.setTime(Number(first + i) * HOUR + 5);
-      const seq = env.vault(ctx.vault).proposal.seq;
-      await trade(units(step));
-      const v = env.vault(ctx.vault);
-      const w = windowOf(v);
-      const hour = first + i;
-      assert.equal(w.hour, hour, `hour ${i}`);
-      // Every bucket of the last 25 hours holds one step; the rest are empty.
-      const expected = Array.from({ length: 25 }, (_, b) => ((BigInt(b) - first) % 25n + 25n) % 25n <= i ? step : 0n);
-      assert.deepEqual(w.spent, expected, `buckets after hour ${i}`);
-      assert.equal(w.spent[Number(hour % 25n)], step);
-      if (buying) {
-        // The reserve's window counts every buy too, in the same bucket.
-        const r = v.reserveWindows.find((x) => x.mint === V.WSOL_MINT);
-        assert.equal(r.hour, hour);
-        assert.deepEqual(r.spent, w.spent, `reserve window after hour ${i}`);
-      }
-      assert.deepEqual(others(v), untouched, `the other window after hour ${i}`);
-      const p = v.proposal;
-      assert.deepEqual([p.state, p.kind, p.sleeve, p.seq, p.amount], [V.PROPOSAL_STATE.none, V.PROPOSAL_KIND.swap, 1, seq + 1n, units(step)]);
-      assert.deepEqual([p.inputMint, p.outputMint], buying ? [V.WSOL_MINT, m.meme] : [m.meme, V.WSOL_MINT]);
-    }
-    // The window holds the 24-hour cap: one more lamport's worth is refused, and the earlier trades still count.
-    const full = env.vault(ctx.vault);
-    await trade(units(1_000n), 'WindowCap');
-    assert.deepEqual(windowOf(env.vault(ctx.vault)), windowOf(full));
-    // The next hour, the first hour's bucket has expired: one step fits again, and no more.
-    env.setTime(Number(first + 25n) * HOUR + 5);
-    await trade(units(step + 1_000n), 'WindowCap');
-    await trade(units(step));
-    const w = windowOf(env.vault(ctx.vault));
-    assert.equal(w.hour, first + 25n);
-    assert.deepEqual(w.spent, Array(25).fill(step));
-    assert.deepEqual(others(env.vault(ctx.vault)), untouched);
-  });
-}
+test('buys count for 24 hours in every bucket, and sales take back the latest first', async () => {
+  // The daily limit is 0.25 SOL: 25 buys of 0.01 SOL, one an hour, fill the window.
+  const m = await openMarket({ limit: 250_000_000n, amount: 2_000_000_000n });
+  const { env, ctx } = m;
+  const HOUR = 3600;
+  const step = 10_000_000n;
+  const ex = asExecutor(m);
+  const run = async (ixs, code) => {
+    if (!code) return env.ok(ixs, ...ex);
+    await env.fails(ixs, ...ex.slice(0, 1), code, ex[1]);
+    await env.ok([I.cancelProposal({ programId: PROGRAM_ID, proposer: ctx.proposer.address, vault: ctx.vault })], [ctx.proposer]);
+  };
+  const buy = async (amount, code) => {
+    await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: m.meme, amount, minOut: 1n });
+    await run(oBuyIxs(m, { deliver: 1_000n }), code);
+  };
+  const sell = async (deliver) => {
+    await approvedSwap(ctx, { inputMint: m.meme, outputMint: V.WSOL_MINT, amount: 1_000n, minOut: 1n });
+    await run(oSellIxs(m, { deliver }));
+  };
+  const windows = () => env.vault(ctx.vault).reserveWindows;
+  const wsol = () => windows().find((w) => w.mint === V.WSOL_MINT);
+  // Start at the beginning of an hour, so each step below is in the next hour.
+  env.setTime((Math.floor(env.now() / HOUR) + 1) * HOUR);
+  const first = BigInt(Math.floor(env.now() / HOUR));
+  const usdc = windows().find((w) => w.mint === V.USDC_MINT);
+  for (let i = 0n; i < 25n; i++) {
+    if (i > 0n) env.setTime(Number(first + i) * HOUR + 5);
+    await buy(step);
+    // Every bucket of the last 25 hours holds one step; the rest are empty.
+    const expected = Array.from({ length: 25 }, (_, b) => (((BigInt(b) - first) % 25n + 25n) % 25n <= i ? step : 0n));
+    assert.deepEqual([wsol().hour, wsol().spent], [first + i, expected], `after hour ${i}`);
+  }
+  // The window holds the whole limit: one more lamport is refused.
+  const full = wsol();
+  await buy(1n, 'WindowCap');
+  assert.deepEqual(wsol(), full);
+  // The next hour, the first hour's bucket has expired: one step fits again, and no more.
+  env.setTime(Number(first + 25n) * HOUR + 5);
+  await buy(step + 1n, 'WindowCap');
+  await buy(step);
+  assert.deepEqual([wsol().hour, wsol().spent], [first + 25n, Array(25).fill(step)]);
+  // A sale that brings back 0.025 SOL empties the two latest hours and half of the third.
+  await sell(25_000_000n);
+  const at = (h) => wsol().spent[Number(h % 25n)];
+  assert.deepEqual([25n, 24n, 23n, 22n].map((k) => at(first + k)), [0n, 0n, step / 2n, step]);
+  await buy(25_000_001n, 'WindowCap');
+  await buy(25_000_000n);
+  // One that brings back more than everything counted empties the window, and the rest is not saved up.
+  await sell(300_000_000n);
+  assert.deepEqual(wsol().spent, Array(25).fill(0n));
+  await buy(250_000_000n);
+  await buy(1n, 'WindowCap');
+  assert.deepEqual(windows().find((w) => w.mint === V.USDC_MINT), usdc, 'the USDC window is separate');
+});

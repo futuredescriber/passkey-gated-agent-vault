@@ -16,38 +16,27 @@
 //! accounts for the proposal's two mints and synced, and reads their
 //! balances; and calls `finish` with those balances.
 
+use crate::day_limit::limit_at;
 use crate::position;
-use crate::spend_window::Window;
-use crate::state::{Sleeve, Vault, KIND_SWAP, MAX_SALES, PROPOSAL_APPROVED, PROPOSAL_NONE, RESERVE_COUNT};
+use crate::state::{Vault, KIND_SWAP, PROPOSAL_APPROVED, PROPOSAL_NONE, RESERVE_COUNT};
 use crate::{Error, Key, LeU64};
 
-/// A reserve asset's mint and the hard ceiling on the buys of all sleeves
-/// with that reserve in any 24 hours (the program's `limits::RESERVE_TABLE`,
-/// checked equal there).
-pub struct Ceiling {
-    pub mint: Key,
-    pub max_day_total: u64,
-}
-
-pub const CEILINGS: [Ceiling; RESERVE_COUNT] = [
-    // USDC
-    Ceiling {
-        mint: [
-            198, 250, 122, 243, 190, 219, 173, 58, 61, 101, 243, 106, 171, 201, 116, 49, 177, 187, 228, 194, 210, 246,
-            224, 228, 124, 166, 2, 3, 69, 47, 93, 97,
-        ],
-        max_day_total: 250_000_000,
-    },
-    // Wrapped SOL
-    Ceiling { mint: crate::sweep::WSOL_MINT, max_day_total: 1_250_000_000 },
+/// The reserve assets' mints: USDC, then wrapped SOL (the program's
+/// `limits::RESERVE_MINTS`, checked equal there).
+pub const RESERVES: [Key; RESERVE_COUNT] = [
+    [
+        198, 250, 122, 243, 190, 219, 173, 58, 61, 101, 243, 106, 171, 201, 116, 49, 177, 187, 228, 194, 210, 246,
+        224, 228, 124, 166, 2, 3, 69, 47, 93, 97,
+    ],
+    crate::sweep::WSOL_MINT,
 ];
 
-/// Index of a reserve asset in `CEILINGS`. (An index loop rather than
+/// Index of a reserve asset in `RESERVES`. (An index loop rather than
 /// `iter().position(..)`, which Aeneas has no model of.)
 pub fn reserve_index(mint: &Key) -> Option<usize> {
     let mut i = 0;
     while i < RESERVE_COUNT {
-        if &CEILINGS[i].mint == mint {
+        if &RESERVES[i] == mint {
             return Some(i);
         }
         i += 1;
@@ -85,66 +74,33 @@ pub fn check_begin(v: &Vault, executor: &Key, now: i64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Counts `amount` in `window` at `now` if it stays within `cap`, else
-/// `WindowCap`.
-// Kept out of line: called three times (smaller program).
-#[inline(never)]
-fn spend(window: &mut Window, now: i64, amount: u64, cap: u64) -> Result<(), Error> {
-    if window.try_spend(now, amount, cap) {
-        Ok(())
-    } else {
-        Err(Error::WindowCap)
-    }
-}
-
-/// Largest total cost of a sleeve's sells in any 24 hours: its 24-hour cap,
-/// or `MAX_SALES` sells at its per-trade cap if that is more, so that a full
-/// sale list always fits. Buys keep the 24-hour cap.
-pub fn sell_cap(s: &Sleeve) -> Result<u64, Error> {
-    let day = s.day_cap.get();
-    let list = match s.per_trade_cap.get().checked_mul(MAX_SALES as u64) {
-        Some(n) => n,
-        None => return Err(Error::Overflow),
-    };
-    if list > day {
-        Ok(list)
-    } else {
-        Ok(day)
-    }
-}
-
-/// Counts the approved swap against the sleeve's caps, after the account
-/// checks. A buy (the reserve in): in order, within the per-trade cap, a
-/// position slot for the output, within the sleeve's 24-hour cap, and
-/// within the reserve's ceiling across all sleeves. A sell: bought units
-/// whose cost (rounded up) is within the per-trade cap, and that cost within
-/// the sleeve's 24-hour sell window (`sell_cap`).
+/// Checks the approved swap against the limits, after the account checks. A
+/// buy (the reserve in) needs a position slot for the output, and is counted
+/// against the vault's daily limit for the reserve, in force now, across all
+/// sleeves (`WindowCap`). A sale needs the bought units it sells, and no
+/// limit holds it back.
 pub fn charge(v: &mut Vault, now: i64) -> Result<(), Error> {
     let p = v.proposal;
     let amount = p.amount.get();
     if p.sleeve >= v.sleeve_count {
         return Err(Error::InvalidInstruction);
     }
-    let s = &mut v.sleeves[p.sleeve as usize];
-    let reserve = s.reserve_mint;
-    if p.input_mint == reserve {
-        if amount > s.per_trade_cap.get() {
-            return Err(Error::TradeCap);
-        }
-        if !position::has_room(&s.positions, &p.output_mint) {
-            return Err(Error::ListFull);
-        }
-        let cap = s.day_cap.get();
-        spend(&mut s.window, now, amount, cap)?;
-        let r = match reserve_index(&reserve) {
-            Some(r) => r,
-            None => return Err(Error::BadConfig),
-        };
-        spend(&mut v.reserve_windows[r], now, amount, CEILINGS[r].max_day_total)
+    let s = &v.sleeves[p.sleeve as usize];
+    if p.input_mint != s.reserve_mint {
+        return position::check_sell(&s.positions, &p.input_mint, amount);
+    }
+    if !position::has_room(&s.positions, &p.output_mint) {
+        return Err(Error::ListFull);
+    }
+    let r = match reserve_index(&p.input_mint) {
+        Some(r) => r,
+        None => return Err(Error::BadConfig),
+    };
+    let limit = limit_at(&v.day_limits[r], now);
+    if v.reserve_windows[r].try_spend(now, amount, limit) {
+        Ok(())
     } else {
-        let cost = position::check_sell(&s.positions, s.per_trade_cap.get(), &p.input_mint, amount)?;
-        let cap = sell_cap(s)?;
-        spend(&mut s.sell_window, now, cost, cap)
+        Err(Error::WindowCap)
     }
 }
 
@@ -185,8 +141,8 @@ pub fn check_finish(v: &Vault, input_account: &Key, output_account: &Key) -> Res
 /// the input fell by exactly the approved amount, the output rose by at
 /// least the approved minimum, the sleeve index is in range; then a buy
 /// (the reserve in) adds what was received and its cost to the output's
-/// position, a sell retires the units sold; the swap and the proposal are
-/// cleared.
+/// position; a sale retires the units sold and takes what was received
+/// out of the reserve's daily count (`Window::credit`); the swap and the proposal are cleared.
 #[inline(always)]
 pub fn finish(v: &mut Vault, input_after: u64, output_after: u64) -> Result<(), Error> {
     let p = v.proposal;
@@ -213,6 +169,11 @@ pub fn finish(v: &mut Vault, input_after: u64, output_after: u64) -> Result<(), 
         position::record_buy(&mut s.positions, &p.output_mint, received, amount)?;
     } else {
         position::remove(&mut s.positions, &p.input_mint, amount)?;
+        let r = match reserve_index(&s.reserve_mint) {
+            Some(r) => r,
+            None => return Err(Error::BadConfig),
+        };
+        v.reserve_windows[r].credit(received);
     }
     v.swap.open = 0;
     v.proposal.state = PROPOSAL_NONE;

@@ -19,6 +19,7 @@ import {
 import {
   AMOUNT, STATES, go, invitation, newWallet, refundOf, sends, short, step, tap, waitFinalized, withTransfer,
 } from './opening.mjs';
+import { SOL_PRICE_ACCOUNT } from '../../site/dollars.js';
 
 globalThis.self ??= globalThis;
 vm.runInThisContext(fs.readFileSync(new URL('../../setup/vendor/nacl-fast.min.js', import.meta.url), 'utf8'));
@@ -89,6 +90,36 @@ function handOff(s) {
 
 let opened = null; // the vault of the first test: { device, page, link, vault, setup, wallet, refundSecret }
 
+test('reopening an unfinished setup never brings back an old SOL price', async () => {
+  const device = await newDevice();
+  const { page } = device;
+  const link = invitation({ mints: [await env.createMint({ decimals: 6 })], mode: 'fixed' });
+  const price = page.locator('#usd-price');
+  assert.equal(await go(page, link.url), 'open-passkey', await textOf(page, 'main'));
+  await price.fill('200');
+  await page.locator('#usd-limit-sol').fill('250');
+  assert.match(await textOf(page, '#limits-exact'), /^Daily limit: 1\.25 SOL\. Maximum, fixed for good: 12\.5 SOL\./);
+  assert.match(await textOf(page, '#price-compare'), /Compare it with another source before you sign\. It sets your SOL maximum for good\.$/);
+  // The endpoint gives no price this time: the dollars are kept, the price is not.
+  const noPriceAccount = (route) => (route.request().postData()?.includes(SOL_PRICE_ACCOUNT) ? route.abort() : route.fallback());
+  await device.context.route('**/*', noPriceAccount);
+  await page.reload();
+  await page.waitForFunction(() => document.body.dataset.state === 'open-passkey');
+  await page.waitForTimeout(500);
+  assert.deepEqual([await price.inputValue(), await page.locator('#usd-limit-sol').inputValue()], ['', '250']);
+  assert.match(await textOf(page, '#limits-exact'), /^Type an amount in US dollars/);
+  await page.click('#open-go');
+  assert.equal(await noRequestBeforePrompt(page), 0, 'no passkey is asked for without a price');
+  // A price left on the page for more than ten minutes goes too, typed or read.
+  await price.fill('200');
+  await page.evaluate(() => { const real = Date.now; Date.now = () => real() + 601_000; });
+  await page.click('#open-go');
+  assert.match(await textOf(page, '#open-msg'), /^The SOL price here was more than ten minutes old\./);
+  assert.equal(await price.inputValue(), '');
+  assert.equal(await noRequestBeforePrompt(page), 0);
+  await device.context.close();
+});
+
 test('opens a vault in five steps', async () => {
   const device = await newDevice();
   const { page } = device;
@@ -104,11 +135,23 @@ test('opens a vault in five steps', async () => {
   assert.equal(await textOf(page, '#open-progress'), '1 of 5');
   assert.equal(await textOf(page, '#open-intro h2'), 'Set up your agent vault');
   assert.equal(await page.locator('#open-intro li').count(), 3);
+  // The daily limit: suggested dollars, the SOL price from Solana, and the exact amounts they come to.
+  const field = (name) => page.locator(`#usd-${name}`);
+  assert.deepEqual([await field('limit-sol').inputValue(), await field('maximum-sol').inputValue(), await field('price').inputValue()], ['500', '2500', '60.36']);
+  assert.match(await textOf(page, '#limits-exact'), /^Daily limit: 8\.2836 SOL\. Maximum, fixed for good: 41\.4181 SOL\. The vault holds the SOL amount, not the dollars\./);
+  await field('limit-sol').fill('3000');
+  assert.equal(await textOf(page, '#limits-exact'), 'The daily limit cannot be above the maximum.');
+  await page.click('#open-go');
+  assert.equal(await textOf(page, '#open-msg'), 'The daily limit cannot be above the maximum.');
+  assert.equal(await noRequestBeforePrompt(page), 0, 'no passkey is asked for with a limit that cannot be used');
+  await field('limit-sol').fill('250');
   assert.equal(await textOf(page, '#address-text'), `${new URL(ORIGIN_A).host}, the address your agent sent`);
   assert.equal(await page.locator('#restore-open').isVisible(), false, 'no restore button in the flow');
   assert.equal(await tap(page), 'open-connect', await textOf(page, 'main'));
   assert.equal(await textOf(page, '#open-progress'), '2 of 5');
   assert.equal(await page.locator('#open-intro').isHidden(), true, 'the welcome is on step 1 only');
+  assert.equal(await page.locator('#usd-limit-sol').count(), 0, 'the limits are chosen on step 1 only');
+  assert.equal(await textOf(page, '#limits-exact'), 'Daily limit: 4.1418 SOL. Maximum, fixed for good: 41.4181 SOL.');
   assert.equal(await noRequestBeforePrompt(page), 1, 'the passkey is made straight after the tap');
   assert.deepEqual(await step(page), { text: 'Passkey ready. Now connect the wallet that pays.', button: 'Connect Phantom' });
   assert.equal(await tap(page), 'open-sign', await textOf(page, 'main'));
@@ -117,7 +160,7 @@ test('opens a vault in five steps', async () => {
   assert.equal(new URL(page.url()).search, `?flow=${new URL(page.url()).searchParams.get('flow')}`, 'the reply is taken out of the address');
   // Details: every value, before the passkey signs.
   const details = await page.locator('#open-lines').textContent();
-  for (const v of [wallet.address, link.agent, mint, '0.1 SOL']) assert.ok(details.includes(v), v);
+  for (const v of [wallet.address, link.agent, mint, '0.1 SOL', 'spend at most 4.1418 SOL more on buys', 'fixed for good: 41.4181 SOL']) assert.ok(details.includes(v), v);
   assert.equal(await tap(page), 'open-phantom', await textOf(page, 'main'));
   assert.equal(await noRequestBeforePrompt(page), 1, 'Face ID is asked straight after the tap');
   assert.deepEqual(await step(page), { text: 'Approve the transaction in Phantom.', button: 'Open Phantom' });
@@ -154,6 +197,10 @@ test('opens a vault in five steps', async () => {
   // The flow is gone: no Phantom session or flow state is left.
   const keys = await page.evaluate(() => Object.keys(localStorage));
   assert.deepEqual(keys.filter((k) => /^agent-vault:(flow|phantom|refund-pending):/.test(k)), []);
+  // What a recovery without the page needs: a visible line, and the program's address under Details.
+  assert.match(await textOf(page, '#open-save'), /save what is under Details: the program address, the opening transaction and a copy of the refund key\.$/);
+  assert.equal(await page.locator('#open-save').isVisible(), true);
+  assert.ok((await page.locator('#open-lines').textContent()).includes(`Program address: ${PROGRAM_ID}`));
   // Save a copy: under Details, shown on request.
   await page.click('#open-details summary');
   await page.click('#open-save-key');

@@ -107,7 +107,7 @@ test('card: a sell far under its recorded cost (read from Solana)', () => {
 test('card: showing the terms changes nothing the passkey signs', () => {
   const bytes = V.concat(Uint8Array.of(1, 2, 2, 9, 6), V.u64(7n), V.addressBytes(SOL), V.addressBytes(OTHER), V.u64(10_000_000n), V.u64(1n), V.i64(T0), V.i64(T0 + 1800n));
   const before = Uint8Array.from(bytes);
-  const d = C.describeApprove(bytes, { now: Number(T0) });
+  const d = C.describeApprove(bytes);
   T.tradeLine(d.proposal, SOL);
   T.tradeTerms(d.proposal, SOL);
   C.minPctOfCost(d.proposal, { held: 1n, cost: 1n });

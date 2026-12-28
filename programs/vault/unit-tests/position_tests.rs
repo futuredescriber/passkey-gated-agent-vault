@@ -1,21 +1,13 @@
-//! Positions: a sell takes only held bought units, at most the per-trade
-//! cap's worth of what those units cost; disposals never lower the cost per
-//! unit left.
+//! Positions: a sale takes only held bought units; disposals never lower the cost per unit left.
 
 use super::rng::Rng;
 use vault_core::position::*;
 use vault_core::Error;
 use crate::state::*;
-use crate::window::Window;
 
-fn sleeve(cap: u64) -> Sleeve {
-    let w = Window { hour: LeU64::default(), spent: Default::default() };
+fn sleeve() -> Sleeve {
     Sleeve {
         reserve_mint: [1; 32],
-        per_trade_cap: LeU64(cap.to_le_bytes()),
-        day_cap: LeU64(cap.to_le_bytes()),
-        window: w,
-        sell_window: w,
         strict: 0,
         token_count: 0,
         bump: 0,
@@ -26,13 +18,13 @@ fn sleeve(cap: u64) -> Sleeve {
 
 #[test]
 fn unbought_tokens_cannot_be_sold() {
-    let s = sleeve(100);
-    assert_eq!(check_sell(&s.positions, s.per_trade_cap.get(), &[2; 32], 1), Err(Error::NoPosition));
+    let s = sleeve();
+    assert_eq!(check_sell(&s.positions, &[2; 32], 1), Err(Error::NoPosition));
 }
 
 #[test]
 fn slots_fill_and_free() {
-    let mut s = sleeve(100);
+    let mut s = sleeve();
     for m in 0..8u8 {
         record_buy(&mut s.positions, &[m + 2; 32], 10, 5).unwrap();
     }
@@ -43,37 +35,24 @@ fn slots_fill_and_free() {
 }
 
 #[test]
-fn a_zero_cap_refuses_every_sell() {
-    let mut s = sleeve(100);
-    record_buy(&mut s.positions, &[2; 32], 1_000, 100).unwrap();
-    s.per_trade_cap.set(0);
-    assert_eq!(check_sell(&s.positions, s.per_trade_cap.get(), &[2; 32], 1), Err(Error::TradeCap));
-}
-
-#[test]
-fn old_cheap_units_do_not_dilute_new_expensive_ones() {
-    // The first review's R-I3: buy 1,000,000 units for 50, sell all but one,
-    // then buy 10,000 units for 500. One sell of everything must be refused.
-    let mut s = sleeve(50);
+fn a_sale_takes_any_part_of_what_is_held_and_no_more() {
+    let mut s = sleeve();
     let m = [9; 32];
-    record_buy(&mut s.positions, &m, 1_000_000, 50).unwrap();
-    remove(&mut s.positions, &m, 999_999).unwrap();
-    for _ in 0..10 {
-        record_buy(&mut s.positions, &m, 1_000, 50).unwrap();
+    record_buy(&mut s.positions, &m, 1_000, 500).unwrap();
+    for units in [1, 999, 1_000] {
+        assert_eq!(check_sell(&s.positions, &m, units), Ok(()));
     }
-    assert_eq!(check_sell(&s.positions, s.per_trade_cap.get(), &m, 10_001), Err(Error::TradeCap));
-    assert!(check_sell(&s.positions, s.per_trade_cap.get(), &m, 990).is_ok()); // 990 units cost 49.6, rounded up to 50
+    assert_eq!(check_sell(&s.positions, &m, 1_001), Err(Error::NoPosition));
 }
 
-/// Random buys, sells and disposals: every accepted sell's units cost (in
-/// proportion, rounded up) at most the cap; held units never exceed units
+/// Random buys, sales and disposals: held units never exceed units
 /// bought minus units disposed; the cost per unit held never falls.
 #[test]
-fn property_sells_stay_within_the_cap_and_disposals_never_loosen_it() {
+fn property_held_units_add_up_and_disposals_never_lower_the_cost_per_unit() {
     let mut rng = Rng::new(9);
     for _ in 0..2_000 {
         let cap = 1 + rng.below(1_000_000);
-        let mut s = sleeve(cap);
+        let mut s = sleeve();
         let mint = [7u8; 32];
         let mut net_units = 0u128;
         for _ in 0..50 {
@@ -88,9 +67,11 @@ fn property_sells_stay_within_the_cap_and_disposals_never_loosen_it() {
                     let u = 1 + rng.below(20_000);
                     let is_sell = rng.below(2) == 0;
                     if is_sell {
-                        let Ok(cost) = check_sell(&s.positions, s.per_trade_cap.get(), &mint, u) else { continue };
-                        let (held, total) = held_before.unwrap();
-                        assert!(cost <= cap && cost as u128 * held as u128 >= total as u128 * u as u128);
+                        let ok = check_sell(&s.positions, &mint, u).is_ok();
+                        assert_eq!(ok, held_before.is_some_and(|(held, _)| u <= held));
+                        if !ok {
+                            continue;
+                        }
                     }
                     remove(&mut s.positions, &mint, u).unwrap();
                     net_units = net_units.saturating_sub(u as u128);
@@ -108,8 +89,7 @@ fn property_sells_stay_within_the_cap_and_disposals_never_loosen_it() {
 
 /// The sleeves sit back to back and the last one ends where the proposal
 /// starts. Filling all 8 position slots of one sleeve through the real
-/// position functions, and its windows through the real window, must leave
-/// every byte outside that sleeve as it was, for each of the four sleeves.
+/// position functions must leave every byte outside that sleeve as it was, for each of the four sleeves.
 #[test]
 fn a_full_sleeve_writes_nothing_past_its_last_position() {
     use crate::limits::{MAX_POSITIONS_PER_SLEEVE, MAX_SLEEVES};
@@ -128,14 +108,6 @@ fn a_full_sleeve_writes_nothing_past_its_last_position() {
             let mint = [10 + i; 32];
             assert!(has_room(&s.positions, &mint));
             record_buy(&mut s.positions, &mint, u64::MAX - 1, u64::MAX - 2).unwrap();
-            // The last bucket of both windows, in the hour that uses it.
-            let now = 24 * 3600 + i64::from(i) * 25 * 3600;
-            s.window.hour.set(0);
-            s.window.spent = Default::default();
-            s.sell_window.hour.set(0);
-            s.sell_window.spent = Default::default();
-            assert!(s.window.try_spend(now, u64::MAX, u64::MAX));
-            assert!(s.sell_window.try_spend(now, u64::MAX, u64::MAX));
         }
         assert!(!has_room(&s.positions, &[0xff; 32]));
         assert_eq!(record_buy(&mut s.positions, &[0xff; 32], 1, 1), Err(Error::ListFull));

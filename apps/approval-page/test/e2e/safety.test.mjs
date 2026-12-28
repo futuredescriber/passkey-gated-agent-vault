@@ -36,8 +36,7 @@ test.before(async () => {
 test.after(teardown);
 
 test('owner reviews and enrolls a mint with a separate passkey action, and takes it off the same way', async () => {
-  const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, perTradeCap: 10_000_000n,
-    dayCap: 50_000_000n, strict: true, expandable: true, tokens: [] }] });
+  const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, strict: true, expandable: true, tokens: [] }] });
   const address = link(PORT_A, { do: 'addtoken', rpc: RPC, vault: ctx.vault, mint: token, fee: fee.b58 });
   assert.equal(await open(A.page, address), 'ready');
   assert.ok((await textOf(A.page, '#sentence')).includes(token));
@@ -50,8 +49,7 @@ test('owner reviews and enrolls a mint with a separate passkey action, and takes
 });
 
 test('a sleeve without a token list: the card of a buy says so, and there is no list to change', async () => {
-  const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, perTradeCap: 50_000_000n,
-    dayCap: 50_000_000n, strict: false, tokens: [] }] });
+  const ctx = await confirmedVault(pkA, { sleeves: [V.instructions.TREASURY, { reserveMint: WSOL, strict: false, tokens: [] }] });
   const { seq } = await propose(ctx, swap());
   assert.equal(await open(A.page, approveLink(ctx, seq)), 'ready');
   assert.match(await textOf(A.page, 'body'), /This sleeve has no token list.*You never chose this token/);
@@ -114,10 +112,53 @@ test('an expired proposal is shown as expired and cannot be approved', async () 
   // Give the proposal time to land before testing its expired state on the page.
   const approveBy = env.now() + 10;
   const p = await propose(S, swap({ approveBy }));
-  while (env.now() <= approveBy) await sleep(500);
+  while (Math.min(env.now(), Date.now() / 1000 - 1) <= approveBy) await sleep(500);
   assert.equal(await open(A.page, approveLink(S, p.seq)), 'expired');
-  assert.match(await textOf(A.page, '#error-text'), /^This proposal expired at .* \(by Solana's clock\)\. It can no longer be approved\.$/);
+  assert.match(await textOf(A.page, '#error-text'), /^This proposal expired at \d{4}-\d\d-\d\d .*\. It can no longer be approved\.$/);
   assert.equal(await A.page.locator('#go').isVisible(), false);
+});
+
+test("an endpoint's clock: over five minutes ahead of the phone's nothing can be signed, 'expired' needs both clocks, and one that is behind stops nothing", async () => {
+  const page = A.page;
+  const own = await confirmedVault(pkA, { tokens: [token] });
+  const p = await propose(own, swap({ approveBy: env.now() + 120 }));
+  const lockUrl = link(PORT_A, { do: 'lockdown', rpc: PROXY, vault: own.vault, fee: fee.b58 });
+  let ahead = 0;
+  tamper.account = (address, data) => {
+    if (address !== 'SysvarC1ock11111111111111111111111111111111') return null;
+    const d = Uint8Array.from(data);
+    d.set(V.i64(V.readI64(d, 32) + BigInt(ahead)), 32);
+    return d;
+  };
+  try {
+    ahead = 30 * 86_400;
+    for (const url of [lockUrl, approveLink(own, p.seq, { rpc: PROXY })]) {
+      assert.equal(await open(page, url), 'error');
+      assert.match(await textOf(page, '#error-text'), /^The network endpoint's clock says \d{4}-\d\d-\d\d .* more than 5 minutes ahead of this phone's\. Nothing was sent\. If this phone's clock is slow, set its date and time to automatic/);
+    }
+    // Ahead by less: past the proposal's time for the endpoint, not for the phone.
+    ahead = 240;
+    assert.equal(await open(page, approveLink(own, p.seq, { rpc: PROXY })), 'error');
+    assert.match(await textOf(page, '#error-text'), /says that time is over, but this phone's clock does not\. Nothing was sent\./);
+    ahead = -86_400;
+    assert.equal(await open(page, lockUrl), 'ready');
+    // Signed, and kept by an endpoint whose clock then jumps past the signature's time: never "expired".
+    ahead = 0;
+    assert.equal(await open(page, lockUrl), 'ready');
+    await openDetails(page);
+    assert.match(await textOf(page, '#valid-until'), /^\d{4}-\d\d-\d\d \d\d:\d\d UTC /);
+    tamper.call = (method, params, forward) => {
+      if (method !== 'sendTransaction') return forward();
+      ahead = 3600;
+      throw new Error('kept');
+    };
+    assert.equal(await confirmAndGo(page, 'LOCK'), 'unknown');
+    assert.match(await textOf(page, '#status'), /^Not confirmed yet\. Do not sign again before \d{4}-\d\d-\d\d /);
+    assert.doesNotMatch(await page.locator('#outcome').textContent(), /expired/);
+  } finally {
+    tamper.account = null;
+    tamper.call = null;
+  }
 });
 
 test('RPC lies about a signed field (the minimum): the page shows the lie, the program refuses the approval', async () => {
@@ -203,6 +244,12 @@ test('an approval the agent carried out before the page read the vault again, an
   try {
     assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: PROXY, vault: own.vault, mint, amount: 500_000, to, fee: fee.b58 })), 'ready');
     assert.equal(await confirmAndGo(page, 'WITHDRAW'), 'done', await textOf(page, '#status'));
+    // The program refuses to pay an account that another key may spend from or close, so the page says it first.
+    for (const at of [72, 129]) {
+      tamper.account = (address, data) => (address === dest ? data.with(at, 1) : null);
+      assert.equal(await open(page, link(PORT_A, { do: 'withdraw', rpc: PROXY, vault: own.vault, mint, amount: 500_000, to, fee: fee.b58 })), 'error');
+      assert.match(await textOf(page, '#error-text'), /^Your wallet's account for this token lets another key spend from it or close it/);
+    }
   } finally {
     tamper.account = null;
   }

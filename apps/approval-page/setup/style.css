@@ -396,6 +396,7 @@ body:is([data-state="done"], [data-state="not-done"], [data-state="unknown"], [d
 .warnings { margin: 1rem 0; border-left: 4px solid var(--danger); padding: .25rem .75rem .25rem 1.75rem; }
 .warn { color: var(--danger); font-weight: 650; }
 .terms { margin: .75rem 0; }
+#open-limits { margin-bottom: 1rem; }
 .terms p { margin: .35rem 0; }
 .terms .addr { word-break: normal; overflow-wrap: anywhere; }
 /* A sale list: the total first, then each sale with its token's address close under it. */

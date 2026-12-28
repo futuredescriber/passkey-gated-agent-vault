@@ -6,7 +6,7 @@ import * as V from './client.js';
 import { expect, hash } from './release.js';
 import { CLOCK, FINALIZED, checkNetwork, getAccounts, getRent, isCount, lamports, notCreated, readTokenAccount, requireTestNetwork } from './rpc.js';
 import { parsePasskeyCode } from './setup.js';
-import { TRADING_RESERVES, forbiddenCreators, readSetup, signingAddress, sleeveLines } from './setup-rules.js';
+import { forbiddenCreators, dayLimitLines, readSetup, signingAddress, sleeveLines } from './setup-rules.js';
 import { checkOpeningInstructions, fixedAccounts, passkeyOf } from './opening-rules.js';
 import { kitHome, privateDir, readPrivate, writeOnce } from './store.js';
 import { buildTransaction, decodeV0Message, encodeV0Message, getBlockhash, sendAndFinalize } from './transaction.js';
@@ -397,15 +397,10 @@ export async function checkOpening({ manifest, fingerprint, invitation, passkeyC
   }
   const wrappedRemainder = amount - vaultRentCharge - ataRentCharge - s.agentFee;
   if (wrappedRemainder <= 0n) throw new Error('Opening costs leave no wrapped SOL remainder');
-  // Each limit above the release's default (a USDC sleeve's: the kit's own, in USDC base units).
-  const { agentFee, ...caps } = manifest.defaults;
-  const limits = [['agentFee', s.agentFee, agentFee, 'lamports'], ...s.config.sleeves.slice(1).flatMap((x, i) => {
-    const [d, unit] = x.reserveMint === V.WSOL_MINT ? [caps, 'lamports'] : [TRADING_RESERVES.usdc, 'USDC base units'];
-    return ['perTradeCap', 'dayCap'].map((k) => [`${V.sleeveName(i + 1)} ${k}`, x[k], d[k], unit]);
-  })];
-  const warnings = limits.filter(([, v, d]) => v > BigInt(d)).map(([k, v, d, unit]) => `${k} is ${v} ${unit}. The release default is ${d}.`);
+  const { agentFee } = manifest.defaults;
+  const warnings = s.agentFee > BigInt(agentFee) ? [`agentFee is ${s.agentFee} lamports. The release default is ${agentFee}.`] : [];
   const settings = { vault: s.vault, sleeve: s.sleeve, agent: s.agent, refundKey: s.refundKey, payoutWallet: wallet, passkey: b64(passkey.pubkey),
-    origin: passkey.origin, agentFee: Number(s.agentFee), sleeves: sleeveLines(s.config.sleeves),
+    origin: passkey.origin, agentFee: Number(s.agentFee), dayLimits: dayLimitLines(s.config), sleeves: sleeveLines(s.config.sleeves),
     amount: String(amount),
     executionWindowSeconds: Number(s.config.executionWindow), proofExpiresAt: proof.expiresAt, budget,
     networkFee: String(networkFee), totalDebit: String(totalDebit), maxNetworkFee: String(maxNetworkFee), preflightSlot: slot,

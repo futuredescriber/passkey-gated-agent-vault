@@ -86,11 +86,10 @@ theorem modes_ok_spec (v : state.Vault) (hb : v.sleeve_count.val ≤ 4) :
       intro j hj; exact hprev j (by scalar_tac)
   · simp
 
-/-- The treasury's settings (`is_treasury`): wrapped SOL as its reserve, a
-    zero 24-hour cap (so a zero per-trade cap, `check_caps`), and a fixed,
-    empty token list. -/
+/-- The treasury's settings (`is_treasury`): wrapped SOL as its reserve, and
+    a fixed, empty token list. -/
 def TreasuryOK (s : state.Sleeve) : Prop :=
-  s.reserve_mint = sweep.WSOL_MINT ∧ u64 s.day_cap = 0 ∧ s.strict = 1#u8 ∧ s.token_count = 0#u8
+  s.reserve_mint = sweep.WSOL_MINT ∧ s.strict = 1#u8 ∧ s.token_count = 0#u8
 
 instance (s : state.Sleeve) : Decidable (TreasuryOK s) := by unfold TreasuryOK; infer_instance
 
@@ -98,14 +97,8 @@ instance (s : state.Sleeve) : Decidable (TreasuryOK s) := by unfold TreasuryOK; 
 theorem is_treasury_spec (s : state.Sleeve) :
     opening.is_treasury s ⦃ b => b = true ↔ TreasuryOK s ⦄ := by
   unfold opening.is_treasury TreasuryOK
-  simp only [bytes_eq, bind_ok, LeU64.get]
-  by_cases h1 : s.reserve_mint = sweep.WSOL_MINT <;> simp only [h1, decide_true, decide_false,
-    Bool.false_eq_true, ↓reduceIte, WP.spec_ok, true_and, false_and]
-  by_cases h2 : core.num.U64.from_le_bytes s.day_cap = 0#u64
-  · have : u64 s.day_cap = 0 := by simp [u64, h2]
-    by_cases h3 : s.strict = 1#u8 <;> simp [h2, h3, this]
-  · have : u64 s.day_cap ≠ 0 := by simp only [u64]; intro e; exact h2 (UScalar.eq_of_val_eq (by simpa using e))
-    simp [h2, this]
+  simp only [bytes_eq, bind_ok]
+  by_cases h1 : s.reserve_mint = sweep.WSOL_MINT <;> by_cases h3 : s.strict = 1#u8 <;> simp [h1, h3]
 
 /-- The rules `check_setup_shape` checks. -/
 def ShapeOK (v : state.Vault) : Prop :=
@@ -688,7 +681,7 @@ structure Zeroed (v : state.Vault) : Prop where
   seq : u64 v.proposal_seq = 0
   swap : v.swap.open = 0#u8
   sales : v.sales.status = 0#u8
-  sells : ∀ i, i < 4 → NewWindow (sleeveAt v i).sell_window
+  raises : ∀ r : Fin 2, i64 (dayLimit v r).raise_at = 0 ∧ u64 (dayLimit v r).raise = 0
   reserves : ∀ r : Fin 2, NewWindow (reserveWindow v r)
 
 /-- The model's configuration is the one the account holds (the model's
@@ -769,7 +762,7 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
   have hshape : ShapeOK v1 := by by_contra hc; simp [hc] at hr1
   have hag : agent = v1.proposer := by by_contra hc; simp [hshape, hc] at hr1
   -- fields `apply_starting_config` does not write
-  obtain ⟨net, pr, ex, rc, hrc, sd, rd, ew, u1, uc, ds, dc, sls, sc, hv1⟩ := hca.frame
+  obtain ⟨net, pr, ex, rc, hrc, rd, ew, u1, uc, ds, dc, dl, sls, sc, hv1⟩ := hca.frame
   have hfr : v1.passkey_count = 0#u8 ∧ v1.locked_down = 0#u8 ∧ v1.exiting = 0#u8 ∧
       v1.proposal = v0.proposal ∧ v1.proposal_seq = v0.proposal_seq ∧ v1.swap = v0.swap ∧
       v1.action_counter = v0.action_counter ∧ v1.active = v0.active ∧ v1.sales = v0.sales := by
@@ -859,12 +852,12 @@ theorem wallet_open_refines_model {H : Type} (Hi : opening.Host H) (h : H) (hh :
       simpa [hcR, hcA, hzero] using this
     · rw [hcR, ← hzero]; exact fun e => hrec (hinj e)
     · rw [hcRes 0 (by omega), hs7.1, hwsol]
-    · refine ⟨by rw [hT 0 (by omega)]; simp [listedOf, hs7.2.2.2], ?_⟩
+    · refine ⟨by rw [hT 0 (by omega)]; simp [listedOf, hs7.2.2], ?_⟩
       have := (hcfg.mode 0 (by simp only; omega)).1
       rw [Bool.eq_false_iff]; intro e
       have h2 := this.mp e
       simp only [sleeveAt] at h2 hs7
-      rw [hs7.2.2.1] at h2; exact absurd h2 (by decide)
+      rw [hs7.2.1] at h2; exact absurd h2 (by decide)
     · intro c hc
       obtain ⟨i, hi, rfl⟩ := hmem c hc
       rw [hcRes i hi]

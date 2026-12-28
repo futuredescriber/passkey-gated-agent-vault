@@ -570,10 +570,78 @@ def SleeveFields (t : account.TokenAccount) (sleeve mint : Bytes32) : Prop :=
 instance (t : account.TokenAccount) (sleeve mint : Bytes32) : Decidable (SleeveFields t sleeve mint) := by
   unfold SleeveFields; infer_instance
 
+/-- `withdraw`'s destination account and every sleeve's: no delegate and no
+    close authority (`WrongTokenAccount`). -/
+theorem check_no_other_authority_eq (t : account.TokenAccount) :
+    account.check_no_other_authority t =
+      ok (check (t.has_delegate = false ∧ t.has_close_authority = false) .WrongTokenAccount) := by
+  unfold account.check_no_other_authority
+  by_cases hd : t.has_delegate = true <;> by_cases hc : t.has_close_authority = true <;> asimp [hd, hc]
+
+/-- A token account with no extension but ImmutableOwner: the base length, or
+    the account type (2) and one entry of type 7 and length 0. -/
+def PlainAccount (l : List U8) : Prop :=
+  l.length = 165 ∨ l.length = 170 ∧ byteAt l 165 = 2#u8 ∧ byteAt l 166 = 7#u8 ∧ byteAt l 167 = 0#u8 ∧
+    byteAt l 168 = 0#u8 ∧ byteAt l 169 = 0#u8
+
+instance (l : List U8) : Decidable (PlainAccount l) := by unfold PlainAccount; infer_instance
+
+/-- `begin_swap`'s receiving account: exactly `PlainAccount`
+    (`RefusedToken`). -/
+theorem check_receiving_data_spec (data : Slice U8) :
+    account.check_receiving_data data ⦃ r => r = check (PlainAccount data.val) .RefusedToken ⦄ := by
+  unfold account.check_receiving_data check
+  simp only [Slice.len, account.TOKEN_ACCOUNT_LEN, account.RECEIVING_ACCOUNT_LEN, account.ACCOUNT_TYPE_OFFSET,
+    account.ACCOUNT_TYPE_ACCOUNT, account.IMMUTABLE_OWNER]
+  split
+  · have h : data.val.length = 165 := by scalar_tac
+    have hp : PlainAccount data.val := .inl h
+    rw [ite_eq_left hp]; simp
+  · have h165 : data.val.length ≠ 165 := by scalar_tac
+    split
+    · have h170 : data.val.length = 170 := by scalar_tac
+      have B : ∀ (i : Nat) (b : U8) (hi : i < data.length), b = data.val[i] → byteAt data.val i = b :=
+        fun i b hi e => by rw [slice_getD hi, e]
+      step as ⟨ b0, e0 ⟩
+      have g0 := B 165 b0 (by scalar_tac) e0
+      split
+      · rename_i c0
+        step as ⟨ b1, e1 ⟩
+        have g1 := B 166 b1 (by scalar_tac) e1
+        split
+        · rename_i c1
+          step as ⟨ b2, e2 ⟩
+          have g2 := B 167 b2 (by scalar_tac) e2
+          split
+          · rename_i c2
+            step as ⟨ b3, e3 ⟩
+            have g3 := B 168 b3 (by scalar_tac) e3
+            split
+            · rename_i c3
+              step as ⟨ b4, e4 ⟩
+              have g4 := B 169 b4 (by scalar_tac) e4
+              split
+              · rename_i c4
+                have hp : PlainAccount data.val :=
+                  .inr ⟨h170, g0.trans c0, g1.trans c1, g2.trans c2, g3.trans c3, g4.trans c4⟩
+                rw [ite_eq_left hp]; simp
+              · rename_i c4
+                rw [ite_eq_right (by rintro (h | ⟨-, -, -, -, -, h⟩); exacts [h165 h, c4 (g4.symm.trans h)])]; simp
+            · rename_i c3
+              rw [ite_eq_right (by rintro (h | ⟨-, -, -, -, h, -⟩); exacts [h165 h, c3 (g3.symm.trans h)])]; simp
+          · rename_i c2
+            rw [ite_eq_right (by rintro (h | ⟨-, -, -, h, -⟩); exacts [h165 h, c2 (g2.symm.trans h)])]; simp
+        · rename_i c1
+          rw [ite_eq_right (by rintro (h | ⟨-, -, h, -⟩); exacts [h165 h, c1 (g1.symm.trans h)])]; simp
+      · rename_i c0
+        rw [ite_eq_right (by rintro (h | ⟨-, h, -⟩); exacts [h165 h, c0 (g0.symm.trans h)])]; simp
+    · have h170 : data.val.length ≠ 170 := by scalar_tac
+      rw [ite_eq_right (by rintro (h | ⟨h, -⟩); exacts [h165 h, h170 h])]; simp
+
 theorem check_sleeve_fields_eq (t : account.TokenAccount) (sleeve mint : Bytes32) :
     account.check_sleeve_fields t sleeve mint = ok (check (SleeveFields t sleeve mint) .WrongTokenAccount) := by
   unfold account.check_sleeve_fields SleeveFields
-  rw [check_holder_eq]
+  simp only [check_holder_eq, check_no_other_authority_eq]
   by_cases h1 : t.owner = sleeve ∧ t.mint = mint
   · obtain ⟨h1, h2⟩ := h1
     by_cases h3 : t.state = 1#u8 <;> by_cases hd : t.has_delegate = true <;>

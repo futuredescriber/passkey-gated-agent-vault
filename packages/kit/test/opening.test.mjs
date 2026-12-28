@@ -21,7 +21,7 @@ function fixture(agent = KEYS.agent) {
   const passkey = { origin, rpIdHash: V.rpIdHash(new URL(origin).hostname),
     pubkey: V.compressP256(publicKey.export({ type: 'spki', format: 'der' })) };
   const manifest = { programId: address('local vault'), network: chain.genesis,
-    origin: passkey.origin, defaults: { agentFee: 0, perTradeCap: 1, dayCap: 2 } };
+    origin: passkey.origin, defaults: { agentFee: 0 } };
   const makeSettings = () => {
     const bytes = buildSetup({ network: manifest.network, agent, refundKey: KEYS.refundKey,
       passkeyCode: passkeyCode(passkey), expandable: true, tokens });
@@ -75,8 +75,6 @@ test('a supplied transaction returns its exact message and shows each cap above 
   for (const token of tokens) assert.ok(result.settings.sleeves[1].includes(token));
   assert.deepEqual(result.warnings, [
     'agentFee is 10000000 lamports. The release default is 0.',
-    'Sleeve 1 perTradeCap is 10000000 lamports. The release default is 1.',
-    'Sleeve 1 dayCap is 50000000 lamports. The release default is 2.',
   ]);
   assert.equal(f.chain.count('getLatestBlockhash'), 1);
 });

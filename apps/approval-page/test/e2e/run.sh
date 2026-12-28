@@ -42,6 +42,7 @@ node "$prog/test/validator/usdc-account.mjs" "$("$keygen" pubkey "$local_dir/min
 test_authority=$("$keygen" pubkey "$local_dir/mint-authority.json")
 node "$prog/test/validator/usdc-account.mjs" "$test_authority" Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB > "$local_dir/usdt.json"
 node "$prog/test/validator/usdc-account.mjs" "$test_authority" JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN > "$local_dir/jup.json"
+node "$here/price-account.mjs" > "$local_dir/sol-price.json"
 program_id=$(cd "$app" && node --input-type=module -e "import('./site/config.js').then((m) => console.log(m.PROGRAM_ID))")
 
 # The program is loaded upgradeable, with the test deployer as its upgrade
@@ -53,6 +54,7 @@ program_id=$(cd "$app" && node --input-type=module -e "import('./site/config.js'
   --upgradeable-program "$program_id" "$program_so" "$local_dir/deployer.json" \
   --account Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB "$local_dir/usdt.json" \
   --account JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN "$local_dir/jup.json" \
+  --account 7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE "$local_dir/sol-price.json" \
   --account EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v "$local_dir/usdc.json" > "$local_dir/validator.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2> /dev/null || true' EXIT

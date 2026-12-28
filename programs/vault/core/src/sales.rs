@@ -39,11 +39,10 @@ pub fn list_free(v: &Vault, now: i64) -> bool {
 /// which refuses the treasury as a seller.
 pub fn check_entry(v: &Vault, now: i64, t: &Terms, approve_by: i64) -> Result<(), Error> {
     check_terms(v, now, t.sleeve, t.to_sleeve, t.amount, approve_by)?;
-    let s = &v.sleeves[t.sleeve as usize];
-    if t.output_mint != s.reserve_mint {
+    if t.output_mint != v.sleeves[t.sleeve as usize].reserve_mint {
         return Err(Error::ReserveNotOnOneSide);
     }
-    check_swap(s, t)
+    check_swap(v, now, t)
 }
 
 /// `record_sales` after `proposal::check_record` and the mint reads: one to

@@ -83,11 +83,10 @@ test('a compromised executor cannot fill an honest buy with the vault\'s own str
   assert.deepEqual(position(m), []);
 });
 
-test('old cheap units no longer dilute new ones: one sell takes at most the per-trade cap of what the units held cost (opened vault)', async () => {
+test('selling out clears a position, so old cheap units no longer dilute the cost of new ones; the whole position sells at once (opened vault)', async () => {
   const env = await Env.create();
   const meme = await env.createMint();
-  // Caps: 0.1 SOL per trade, 0.2 SOL per 24 hours.
-  const sleeves = [V.instructions.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: 100_000_000n, dayCap: 200_000_000n, strict: true, tokens: [meme] }];
+  const sleeves = [V.instructions.TREASURY, { reserveMint: V.WSOL_MINT, strict: true, tokens: [meme] }];
   const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves }, trading: 2_500_000_000n });
   await fundSleeve(ctx, 1, meme, 0n);
   await env.ata(ctx.executor.address, V.WSOL_MINT);
@@ -110,15 +109,8 @@ test('old cheap units no longer dilute new ones: one sell takes at most the per-
   }
   const pos = env.vault(ctx.vault).sleeves[1].positions[0];
   assert.deepEqual([pos.units, pos.cost], [10_001n, 1_000_000_100n]);
-  await env.fails([propose(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, amount: 10_001n, minOut: 1n })], [ctx.proposer], 'TradeCap');
-  // A cap's worth goes through; the sell window then bounds repeats within 24 hours (eight
-  // trades at the per-trade cap, since that is more than the 0.2 SOL day cap).
-  for (let i = 0; i < 8; i++) {
-    await sell(990n);
-    env.advance(121);
-  }
-  await approvedSwap(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, amount: 990n, minOut: 1n });
-  await env.fails(swapIxs(ctx, { inputMint: meme, outputMint: V.WSOL_MINT, deliver: 1n }), [ctx.executor], 'WindowCap', { feePayer: ctx.executor });
+  await sell(10_001n);
+  assert.deepEqual(env.vault(ctx.vault).sleeves[1].positions, []);
 });
 
 test('a position slot frees itself when its units are sold, also with a frozen token beside it; a withdrawal from the treasury never touches positions (opened vault)', async () => {

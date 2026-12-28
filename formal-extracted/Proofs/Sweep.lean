@@ -28,11 +28,11 @@ namespace Proofs
 
 /-! ## The plan: unwrap, transfer, close -/
 
-/-- What `plan` returns: unwrap (close straight to the wallet) a wrapped-SOL
-    account of the classic token program that is being closed; otherwise
-    transfer all its units and close it if asked. -/
+/-- What `plan` returns: always unwrap (close straight to the wallet) a
+    wrapped-SOL account of the classic token program, whatever `close` says;
+    otherwise transfer all its units and close it if asked. -/
 def planOf (mint program : Bytes32) (amount : U64) (close : Bool) : sweep.Plan :=
-  if mint = sweep.WSOL_MINT ∧ program = sweep.TOKEN_PROGRAM ∧ close = true then
+  if mint = sweep.WSOL_MINT ∧ program = sweep.TOKEN_PROGRAM then
     { unwrap := true, transfer := 0#u64, close := false }
   else { unwrap := false, transfer := amount, close }
 
@@ -43,6 +43,23 @@ theorem plan_spec (mint program : Bytes32) (amount : U64) (close : Bool) :
   simp only [bytes_eq, bind_ok]
   by_cases hm : mint = sweep.WSOL_MINT <;> by_cases hp : program = sweep.TOKEN_PROGRAM <;>
     cases close <;> simp [hm, hp]
+
+/-- Whether the sweep closes the account: it is asked to, or it unwraps. This
+    is the `close` of the model's sweep. -/
+def closes (mint program : Bytes32) (close : Bool) : Bool :=
+  close || decide (mint = sweep.WSOL_MINT ∧ program = sweep.TOKEN_PROGRAM)
+
+theorem closes_idem (mint program : Bytes32) (close : Bool) :
+    closes mint program (closes mint program close) = closes mint program close := by
+  simp [closes]
+
+/-- The plan is the same whether an unwrapping sweep was asked to close or not. -/
+theorem planOf_closes (mint program : Bytes32) (amount : U64) (close : Bool) :
+    planOf mint program amount (closes mint program close) = planOf mint program amount close := by
+  unfold planOf closes
+  split
+  · rfl
+  · rename_i h; simp [h]
 
 /-- The model's `Sweep` record for a sweep of a token account with fields
     `a` (owner, mint, units) at address `account`, by the authority
@@ -68,7 +85,7 @@ def sweepOf (addr : Bytes32 → Spec.Address) (wallet authority account ataOwner
 
 /-- The plan pays only the wallet (the model's `tokenTarget`): tokens are
     transferred, to a token account that must then be owned by the wallet,
-    unless the account is wrapped SOL being closed. Assumes the program's
+    unless the account is wrapped SOL, which is unwrapped. Assumes the program's
     wrapped-SOL mint is the model's `nativeMint`. -/
 theorem plan_tokenTarget (addr : Bytes32 → Spec.Address) (d : Vault.Deployment)
     (hw : addr sweep.WSOL_MINT = d.nativeMint)
@@ -76,11 +93,12 @@ theorem plan_tokenTarget (addr : Bytes32 → Spec.Address) (d : Vault.Deployment
     (dacc : payout.DestinationAccount) (dest : Spec.Address) (fee : Vault.TransferFee) (idx : Nat)
     (hdest : (planOf mint program a.amount close).transfer.val ≠ 0 →
       payout.check_destination_fields dacc wallet mint = ok (.Ok ())) :
-    Vault.tokenTarget d (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee idx) := by
+    Vault.tokenTarget d (sweepOf addr wallet authority account dacc.owner mint a rent (closes mint program close)
+      dest fee idx) := by
   intro hpos hnot
   simp only [sweepOf] at hpos hnot ⊢
-  by_cases hu : mint = sweep.WSOL_MINT ∧ program = sweep.TOKEN_PROGRAM ∧ close = true
-  · exact absurd ⟨hu.2.2, by rw [hu.1, hw]⟩ hnot
+  by_cases hu : mint = sweep.WSOL_MINT ∧ program = sweep.TOKEN_PROGRAM
+  · exact absurd ⟨by simp [closes, hu], by rw [hu.1, hw]⟩ hnot
   · have ht : (planOf mint program a.amount close).transfer.val ≠ 0 := by
       simp only [planOf, hu, ↓reduceIte]; omega
     have hc := hdest ht
@@ -178,14 +196,17 @@ theorem sweep_refines_model
     sweep.take ps a sleeve mint program close ⦃ r ps' => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
       Vault.Allowed d sig now s
-        (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val)) ∧
+        (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent (closes mint program close) dest fee
+              index.val)) ∧
       index.val < v.sleeve_count.val ∧
         Links addr (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
           (Vault.controlAfter now s
-            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ∧
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent (closes mint program close) dest fee
+              index.val))) ∧
         CounterLinked (setSleeve v index.val { sleeveAt v index.val with positions := ps' })
           (Vault.controlAfter now s
-            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent close dest fee index.val))) ⦄ := by
+            (.sweep (sweepOf addr wallet sleeve account dacc.owner mint a rent (closes mint program close) dest fee
+              index.val))) ⦄ := by
   have he : v.exiting = 1#u8 := by
     have := check_exiting_spec v; rw [h1] at this
     by_cases h : v.exiting = 1#u8 <;> simp_all
@@ -309,11 +330,14 @@ theorem sweep_stray_refines_model
     (h1 : sweep.check_stray v wallet = ok (.Ok ())) :
     sweep.check_stray_account a authority mint program close ⦃ r => ∀ plan, r = .Ok plan →
       (plan.transfer.val ≠ 0 → payout.check_destination_fields dacc wallet mint = ok (.Ok ())) →
-      Vault.Allowed d sig now s (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee)) ∧
+      Vault.Allowed d sig now s (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent
+        (closes mint program close) dest fee)) ∧
       Links addr v (Vault.controlAfter now s
-        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee))) ∧
+        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent
+        (closes mint program close) dest fee))) ∧
       CounterLinked v (Vault.controlAfter now s
-        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent close dest fee))) ⦄ := by
+        (.stray kind (sweepOf addr wallet authority account dacc.owner mint a rent
+        (closes mint program close) dest fee))) ⦄ := by
   have hs := check_stray_spec v wallet
   rw [h1] at hs
   simp only [WP.spec_ok] at hs
@@ -348,7 +372,7 @@ theorem sweep_stray_refines_model
       · simp only [sweepOf]
         cases close
         · left; simp at hz; omega
-        · right; rfl
+        · right; simp [closes]
   · simp [hok] at h
 
 /-! ## `wrap_sol` and `sweep_in` -/

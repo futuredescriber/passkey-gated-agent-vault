@@ -77,8 +77,18 @@ class RecoverChain extends FakeChain {
     this.closers = [...(this.closers ?? []), { authority, payer: tx.payer }];
     return tx.signature;
   }
-  simulateTransaction(text) {
+  /** A dry run hands over no signature, and asks for none to be checked. This signs, so the rest runs as when sent. */
+  simulateTransaction(text, { sigVerify } = {}) {
     this.simulated = (this.simulated ?? 0) + 1;
+    const bytes = new Uint8Array(Buffer.from(text, 'base64'));
+    const message = bytes.subarray(1 + 64 * bytes[0]);
+    assert.ok(bytes.subarray(1, 1 + 64 * bytes[0]).every((b) => b === 0), 'nothing is signed');
+    assert.equal(sigVerify, false);
+    for (let i = 0; i < bytes[0]; i++) {
+      const signer = V.toAddress(message.subarray(4 + 32 * i, 36 + 32 * i));
+      bytes.set([refund, feePayer].find((k) => k.address === signer).sign(message), 1 + 64 * i);
+    }
+    text = Buffer.from(bytes).toString('base64');
     const before = this.snapshot();
     const lengths = [this.sent.length, this.tried.length];
     let err = null;
@@ -105,7 +115,7 @@ function full(options) {
 }
 const sends = (chain) => chain.count('sendTransaction');
 const URLS = ['http://127.0.0.1:8899'];
-const find = (chain, more) => findSetup(chain.rpc, { urls: URLS, ...more });
+const find = (chain, more) => findSetup(chain.rpc, { urls: URLS, programId: setup.programId, ...more });
 /** Everything that left the vault is now the source wallet's, and nothing is left. */
 function allAtSource(chain) {
   for (const a of [setup.deposit, setup.sleeve, ata(setup.sleeve, V.WSOL_MINT)]) assert.equal(chain.lamports(a), 0n, a);
@@ -126,7 +136,19 @@ test('recover finds the vault from a settings code, the opening signature, or th
   assert.deepEqual([byVault.deposit, byVault.openSignature], [setup.deposit, chain.openSignature]);
   await assert.rejects(find(chain, {}), /name the vault/);
   await assert.rejects(find(chain, { settings, vault: address('another vault') }), /not /);
-  await assert.rejects(find(chain, { openSignature: chain.openSignature }), /--program-id is missing/);
+  for (const named of [{ settings }, { openSignature: chain.openSignature }, { vault: setup.vault }]) {
+    await assert.rejects(find(chain, { ...named, programId: undefined }), /--program-id is missing/);
+  }
+});
+
+test('recover takes the program from the owner, never from a settings code: a code that names another program is refused before any read', async () => {
+  const chain = full();
+  const other = address('another program');
+  const code = ['vault-settings-v2', other, V.base64urlEncode(setup.bytes)].join('.');
+  const n = chain.calls.length;
+  await assert.rejects(find(chain, { settings: code, programId: undefined }), /--program-id is missing/);
+  await assert.rejects(find(chain, { settings: code }), new RegExp(`settings code is for the program ${other}, not ${setup.programId}`));
+  assert.equal(chain.calls.length, n);
 });
 
 test('recover: mainnet is refused before any read without the opt-in', async () => {
@@ -173,19 +195,35 @@ test('recover works after a sale list, whose entries stay in the account when it
   assert.deepEqual(r.left, []);
 });
 
-test('recover with the source wallet\'s own key, from a settings code alone', async () => {
+test('recover with the source wallet\'s own key: another key pays, and it signs only close_to_source', async () => {
   const owner = keyOf();
   const chain = new RecoverChain(setup, { creator: owner.address });
   chain.give(owner.address, 1_000_000_000n);
   chain.give(setup.sleeve, 2_000_000n);
   const s = await find(chain, { settings });
-  const r = await recoverVault({ rpc: chain.rpc, setup: s, key: owner }, { pollMs: 1 });
+  for (const pays of [undefined, owner]) {
+    for (const dryRun of [true, false]) {
+      await assert.rejects(recoverVault({ rpc: chain.rpc, setup: s, key: owner, feePayer: pays }, { pollMs: 1, dryRun }), /--fee-payer-file/);
+    }
+  }
+  assert.equal(sends(chain), 0);
+  assert.equal(chain.simulated, undefined);
+  const signed = [];
+  const rpc = (method, params) => {
+    if (method === 'sendTransaction') signed.push(decodeAny(new Uint8Array(Buffer.from(params[0], 'base64'))));
+    return chain.rpc(method, params);
+  };
+  const r = await recoverVault({ rpc, setup: s, key: owner, feePayer }, { pollMs: 1 });
   assert.deepEqual([r.role, r.closed, r.left, r.destination, r.openingChecked], ['source wallet', true, [], owner.address, false]);
-  assert.deepEqual(chain.closers, [{ authority: owner.address, payer: owner.address }]);
+  assert.deepEqual(chain.closers, [{ authority: owner.address, payer: feePayer.address }]);
+  const byOwner = signed.filter((t) => t.signers.includes(owner.address));
+  assert.deepEqual(byOwner.map((t) => t.instructions.map((ix) => [ix.programAddress, [...ix.data], ix.accounts])),
+    [[[setup.programId, [V.TAG.closeToSource], [owner.address, setup.vault]]]]);
+  assert.ok(signed.length > byOwner.length);
   assert.equal(chain.lamports(setup.sleeve), 0n);
 });
 
-test('recover dry run simulates with signatures checked and sends nothing', async () => {
+test('recover dry run simulates, and signs and sends nothing', async () => {
   const chain = full();
   const s = await find(chain, { settings });
   const asked = [];

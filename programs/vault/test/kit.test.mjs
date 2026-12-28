@@ -14,7 +14,7 @@ import { OLD, changeData } from './removed.mjs';
 const { E, PROGRAM_ID, V } = H;
 const I = V.instructions;
 const key = () => V.toAddress(new Uint8Array(crypto.randomBytes(32)));
-const sleeve = (over = {}) => [{ reserveMint: V.WSOL_MINT, perTradeCap: 1n, dayCap: 1n, strict: true, tokens: [], ...over }];
+const sleeve = (over = {}) => [{ reserveMint: V.WSOL_MINT, strict: true, tokens: [], ...over }];
 const usdc = (over = {}) => sleeve({ reserveMint: V.USDC_MINT, ...over });
 
 let env;
@@ -48,22 +48,17 @@ const T = I.TREASURY;
 const accepted = () => ({
   'expandable strict list': { settings: { sleeves: [T, ...sleeve({ expandable: true })] } },
   'no token list': { settings: { sleeves: [T, ...sleeve({ strict: false }), ...usdc({ strict: false }), ...sleeve({ expandable: true })] } },
-  'smallest delays and window': { settings: { settingsDelay: DAY, recoveryDelay: 3 * DAY, executionWindow: 30 } },
-  'largest delays and window': { settings: { settingsDelay: 30 * DAY, recoveryDelay: 90 * DAY, executionWindow: 600 } },
-  'largest caps': { settings: { sleeves: [T, ...sleeve({ perTradeCap: 250_000_000n, dayCap: 1_250_000_000n })] } },
+  'smallest delays and window': { settings: { recoveryDelay: 3 * DAY, executionWindow: 30 } },
+  'largest delays and window': { settings: { recoveryDelay: 90 * DAY, executionWindow: 600 } },
+  'daily limits at their maximums': { settings: { dayLimits: H.dayLimits({ sol: [1_250_000_000n, 1_250_000_000n], usdc: [250_000_000n, 250_000_000n] }) } },
+  'daily limits of zero': { settings: { dayLimits: H.dayLimits({ sol: [1n, 0n], usdc: [0n, 0n] }) } },
+  'the largest numbers as daily limits': { settings: { dayLimits: H.dayLimits({ sol: [2n ** 64n - 1n, 2n ** 64n - 1n], usdc: [2n ** 64n - 1n, 1n] }) } },
   'no tokens': {},
   'eight tokens': { tokens: mints.slice(0, 8) },
   'a treasury and three trading sleeves, with tokens in each': () => ({ settings: { sleeves: [
     T, ...sleeve({ expandable: true, tokens: mints.slice(2, 4) }),
     ...sleeve({ tokens: [mints[0]] }), ...usdc({ tokens: [mints[4], V.WSOL_MINT] }),
   ] } }),
-  'the largest SOL and USDC caps, shared across sleeves': { settings: { sleeves: [
-    T, ...sleeve({ perTradeCap: 250_000_000n, dayCap: 1_000_000_000n }), ...sleeve({ perTradeCap: 250_000_000n, dayCap: 250_000_000n }),
-    ...usdc({ perTradeCap: 50_000_000n, dayCap: 250_000_000n }),
-  ] } },
-  'the USDC ceiling, shared across sleeves': { settings: { sleeves: [
-    T, ...usdc({ perTradeCap: 50_000_000n, dayCap: 150_000_000n }), ...usdc({ perTradeCap: 50_000_000n, dayCap: 100_000_000n }),
-  ] } },
   'a treasury alone': { settings: { sleeves: [T] } },
   'eight tokens in each of three trading sleeves': () => ({ settings: { sleeves: [
     T, ...sleeve({ tokens: mints.slice(0, 8) }), ...sleeve({ tokens: mints.slice(1, 9) }),
@@ -73,22 +68,17 @@ const accepted = () => ({
   'largest agent fee': { agentFee: V.AGENT_FEE_CAP },
 });
 const refused = () => ({
-  'settings delay too short': { settings: { settingsDelay: DAY - 1 } },
-  'settings delay too long': { settings: { settingsDelay: 30 * DAY + 1 } },
   'recovery delay too short': { settings: { recoveryDelay: 3 * DAY - 1 } },
   'recovery delay too long': { settings: { recoveryDelay: 90 * DAY + 1 } },
   'execution window too short': { settings: { executionWindow: 29 } },
   'execution window too long': { settings: { executionWindow: 601 } },
   'negative delay': { settings: { recoveryDelay: -1 } },
-  'per-trade cap over its ceiling': { settings: { sleeves: [T, ...sleeve({ perTradeCap: 250_000_001n, dayCap: 300_000_000n })] } },
-  'per-trade cap over the 24-hour cap': { settings: { sleeves: [T, ...sleeve({ perTradeCap: 2n })] } },
-  '24-hour cap over its ceiling': { settings: { sleeves: [T, ...sleeve({ dayCap: 1_250_000_001n })] } },
+  'a SOL daily limit over its maximum': { settings: { dayLimits: H.dayLimits({ sol: [1n, 2n] }) } },
+  'a USDC daily limit over its maximum': { settings: { dayLimits: H.dayLimits({ usdc: [0n, 1n] }) } },
   'nine tokens': { tokens: mints },
   'a repeated token': { tokens: [mints[0], mints[0]] },
   'wrapped SOL as a token': { tokens: [V.WSOL_MINT] },
   'a zero token': { tokens: [V.SYSTEM_PROGRAM] },
-  'a treasury with caps': { settings: { sleeves: sleeve() } },
-  'a treasury with a 24-hour cap only': { settings: { sleeves: [{ ...T, dayCap: 1n }, ...sleeve()] } },
   'a treasury that lists a token': () => ({ settings: { sleeves: [{ ...T, tokens: [mints[0]] }, ...sleeve()] } }),
   'a treasury with an expandable list': { settings: { sleeves: [{ ...T, expandable: true }, ...sleeve()] } },
   'a treasury that is not strict': { settings: { sleeves: [{ ...T, strict: false }, ...sleeve()] } },
@@ -96,13 +86,6 @@ const refused = () => ({
   'another reserve on a trading sleeve': { settings: { sleeves: [T, ...sleeve({ reserveMint: V.TOKEN_PROGRAM })] } },
   'a sleeve without a list that names a token': () => ({ settings: { sleeves: [T, ...sleeve({ strict: false, tokens: [mints[0]] })] } }),
   'five sleeves': { settings: { sleeves: [T, ...sleeve(), ...sleeve(), ...sleeve(), ...sleeve()] } },
-  'the SOL sleeves\' 24-hour caps over the ceiling together': { settings: { sleeves: [
-    T, ...sleeve({ dayCap: 1_000_000_000n }), ...sleeve({ dayCap: 250_000_001n }),
-  ] } },
-  'the USDC sleeves\' 24-hour caps over the ceiling together': { settings: { sleeves: [
-    T, ...usdc({ dayCap: 200_000_000n }), ...usdc({ dayCap: 50_000_001n }),
-  ] } },
-  'a USDC per-trade cap over its ceiling': { settings: { sleeves: [T, ...usdc({ perTradeCap: 50_000_001n, dayCap: 60_000_000n })] } },
   'a USDC sleeve listing USDC': { settings: { sleeves: [T, ...usdc({ tokens: [V.USDC_MINT] })] } },
   'a repeated token in a trading sleeve': () => ({ settings: { sleeves: [T, ...sleeve({ tokens: [mints[1], mints[1]] })] } }),
   'nine tokens in a trading sleeve': () => ({ settings: { sleeves: [T, ...usdc({ tokens: mints })] } }),
@@ -143,7 +126,7 @@ test('[kit] both refuse every invalid setup shape', async (t) => {
 test('[kit] both refuse an unknown flag value, legacy fee tail, and agent as refund key', async () => {
   const ctx = await H.newSetup(env);
   const strictAt = ctx.setup.length - 40 - 2;
-  const flags = { 'single destination accepted': 4 * 32 + 3 * 8, strict: strictAt, 'opening domain': ctx.setup.length - 33 };
+  const flags = { 'single destination accepted': 4 * 32 + 2 * 8, strict: strictAt, 'opening domain': ctx.setup.length - 33 };
   for (const [name, at] of Object.entries(flags)) {
     const setup = ctx.setup.slice();
     // The byte really is the flag: 1, or the wallet-open domain byte (29).

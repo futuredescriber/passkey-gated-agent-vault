@@ -51,7 +51,7 @@ function world(network = NETWORKS.MAINNET) {
   body[0] = 3;
   const manifest = { bundle: 'release', network, programId: PROGRAM, origin: ORIGIN, upgradeAuthority: null, programHash: sha(body.subarray(45)), programLength: 8,
     pages: Object.fromEntries(Object.entries(pages).map(([k, v]) => [k, sha(v)])), canister: null,
-    defaults: { agentFee: Number(DEFAULTS.agentFee), perTradeCap: Number(DEFAULTS.perTradeCap), dayCap: Number(DEFAULTS.dayCap) } };
+    defaults: { agentFee: Number(DEFAULTS.agentFee) } };
   const release = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-vault-release-'));
   fs.writeFileSync(path.join(release, 'manifest.json'), JSON.stringify(manifest));
   fs.writeFileSync(path.join(release, 'fingerprint'), `${fingerprintOf(manifest)}\n`);

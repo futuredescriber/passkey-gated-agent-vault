@@ -29,6 +29,9 @@ pub const TOKEN_ACCOUNT_LEN: usize = 165;
 const ACCOUNT_TYPE_OFFSET: usize = 165;
 const ACCOUNT_TYPE_MINT: u8 = 1;
 const ACCOUNT_TYPE_ACCOUNT: u8 = 2;
+/// A Token-2022 account whose only extension is ImmutableOwner (type 7, no value).
+const RECEIVING_ACCOUNT_LEN: usize = 170;
+const IMMUTABLE_OWNER: u8 = 7;
 
 // ---- signers, writability and fixed addresses ----
 
@@ -305,6 +308,29 @@ pub fn parse_token_account(is_token_2022: bool, data: &[u8]) -> Result<TokenAcco
     }
 }
 
+/// `begin_swap`, on the data of the sleeve account that receives: no token
+/// account extension except ImmutableOwner (7), which every associated
+/// Token-2022 account has and which cannot stop a transfer (`RefusedToken`).
+/// The account's own extensions are read, not only its mint's, so a sleeve
+/// can move out what it buys.
+/// The base length, or the account type and one entry: type 7
+/// and length 0, both u16 LE.
+pub fn check_receiving_data(data: &[u8]) -> Result<(), Error> {
+    if data.len() == TOKEN_ACCOUNT_LEN {
+        return Ok(());
+    }
+    if data.len() == RECEIVING_ACCOUNT_LEN
+        && data[ACCOUNT_TYPE_OFFSET] == ACCOUNT_TYPE_ACCOUNT
+        && data[166] == IMMUTABLE_OWNER
+        && data[167] == 0
+        && data[168] == 0
+        && data[169] == 0
+    {
+        return Ok(());
+    }
+    Err(Error::RefusedToken)
+}
+
 /// `token::read_token_account` before reading the data: the account belongs
 /// to a token program (`WrongTokenAccount`). Returns whether it is
 /// Token-2022.
@@ -350,6 +376,12 @@ pub fn check_sleeve_fields(t: &TokenAccount, sleeve: &Key, mint: &Key) -> Result
     if t.state != 1 {
         return Err(Error::WrongTokenAccount);
     }
+    check_no_other_authority(t)
+}
+
+/// The token account has no delegate and no close authority, so only its
+/// owner can take what is in it (`WrongTokenAccount`).
+pub fn check_no_other_authority(t: &TokenAccount) -> Result<(), Error> {
     if t.has_delegate || t.has_close_authority {
         return Err(Error::WrongTokenAccount);
     }

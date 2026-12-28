@@ -6,12 +6,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import {
   GENESIS, Env, ORIGIN, ORIGIN_2, PROGRAM_ID, V, act, confirmedVault, newPasskey, newSetup, passkeyAction, passkeyEntry, propose, webauthnAssert,
 } from './harness.mjs';
 import { lookupTable, sendWalletOpen } from './wallet-opening.mjs';
 
 const I = V.instructions;
+const EVIL_SO = path.resolve(import.meta.dirname, 'evil/target/deploy/evil_relay.so');
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/webauthn-chromium.json', import.meta.url)));
 
 /** The P-256 public key in a registration's authenticatorData (COSE key, x at -2, y at -3). */
@@ -156,6 +158,11 @@ test('[INV7][I4] the precompile instruction: directly before, one signature, dat
   const preB = { ...pre, data: Uint8Array.from(pre.data) };
   for (const off of [4, 8, 14]) new DataView(preB.data.buffer).setUint16(off, 0, true);
   await env.fails([preA, preB, ix], [], 'BadPrecompile');
+  // The same bytes sent to another program that accepts anything: no signature was checked.
+  const anything = 'AcceptsAnything1111111111111111111111111111';
+  env.svm.addProgramFromFile(anything, EVIL_SO); // with no accounts, it accepts any data
+  await env.ok([{ ...pre, programAddress: anything }]);
+  await env.fails([{ ...pre, programAddress: anything }, ix], [], 'BadPrecompile');
   // Two signatures in one precompile instruction.
   const two = Uint8Array.from(pre.data);
   two[0] = 2;

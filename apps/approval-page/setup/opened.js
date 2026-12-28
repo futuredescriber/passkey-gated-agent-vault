@@ -9,7 +9,7 @@ import * as T from './text.js';
 import { DEPLOYMENTS, PROGRAM_ID } from './config.js';
 import { checkVault, vaultProblem } from './kit/check.js';
 import { getAccounts, notCreated } from './kit/reads.js';
-import { OlderSetup, readSetup, sleeveLines, sol } from './kit/setup-rules.js';
+import { OlderSetup, dayLimitLines, readSetup, reserveAmount, sleeveLines, sol } from './kit/setup-rules.js';
 import { $, REFUND_KEY_IN_LINK, Stop, checkNetwork, el, endpointProblem, li, loadVault, programLine, setState, show, showAddress } from './ui.js';
 
 /** A reason from the checks, as a whole sentence. It is never shortened. */
@@ -66,17 +66,27 @@ const sameAsFinal = ({ data, v }, s, r) => !vaultProblem(data, s) && v.creatorWa
 
 // ---------------------------------------------------------------- what the owner reads
 
+/** The daily limits on Solana now: the passkey may have changed the setup's. */
+const limitLines = (s, v, now) => [
+  ...dayLimitLines({ sleeves: s.config.sleeves, dayLimits: v.dayLimits.map((d) => ({ ...d, limit: V.dayLimitAt(d, now) })) }),
+  ...v.dayLimits.flatMap((d) => {
+    const raise = V.waitingRaise(d, now);
+    return raise ? [`A raise to ${reserveAmount(raise.limit, d.mint)} is waiting. It starts at ${T.utcTime(raise.startsAt)}.`] : [];
+  }),
+];
+
 /** The fixed settings, from the setup whose hash the passkey signs. */
-const settingLines = (s, v) => [
+const settingLines = (s, { v, now }) => [
   T.SOURCE_LIMITS,
   `Refund key (public address): ${s.refundKey}. ${T.openedRecoveryPowers(v)}`,
   `An approved trade or move must be carried out within: ${T.duration(s.config.executionWindow)}`,
   `Agent key: ${s.agent} (it can propose trades, and carry out the ones you approve)`,
   `Agent's starting money for fees: ${sol(s.agentFee)}`,
   `Vault address: ${s.vault} (do not send money to this address)`,
-  // An expandable list is the one on Solana now; everything else is the setup's.
+  // The daily limits and an expandable list are the ones on Solana now; everything else is the setup's.
+  ...limitLines(s, v, now),
   ...sleeveLines(s.config.sleeves.map((x, i) => (x.expandable ? { ...x, tokens: v.sleeves[i].tokens } : x))),
-  `These settings can never change${s.config.sleeves.some((x) => x.expandable) ? ', apart from the tokens your passkey adds or removes' : ''}.`,
+  `These settings can never change, apart from the daily limit${s.config.sleeves.some((x) => x.expandable) ? ' and the tokens your passkey adds or removes' : ''}.`,
 ];
 
 const warningLines = (r) => r.reasons.map(asSentence);
@@ -121,7 +131,7 @@ async function showCheck({ link, rpc }, s, r) {
   parts.push(again);
   if (matches && !changing) {
     parts.push(el('details', { id: 'check-details' }, el('summary', {}, 'Details'),
-      el('h3', {}, 'Your setup'), ...list('check-settings', settingLines(s, newest.v), { class: 'config' }),
+      el('h3', {}, 'Your setup'), ...list('check-settings', settingLines(s, newest), { class: 'config' }),
       ...(newest.program.state === 'final' ? [el('p', { class: 'small' }, ...programLine(newest.program))] : []),
       el('p', { class: 'small' }, `Read from Solana through ${T.clean(T.rpcOrigin(rpc.url), 120)}. Nothing on this screen is signed.`)));
   }

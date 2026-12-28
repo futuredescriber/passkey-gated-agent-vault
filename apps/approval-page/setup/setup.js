@@ -117,7 +117,7 @@ function showWalletOpen(link) {
         now,
       });
       $('wo-values').textContent = S.walletOpenSummary({
-        ...prepared, now, networks: NETWORKS, tokens: TOKENS,
+        ...prepared, networks: NETWORKS, tokens: TOKENS,
       }).join('\n');
       // Settings can come from a link: without a token list, the owner must say so before the passkey is asked.
       const noList = prepared.setup.config.sleeves.some((x) => !x.strict);

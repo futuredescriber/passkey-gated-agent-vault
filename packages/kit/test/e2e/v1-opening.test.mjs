@@ -1,7 +1,8 @@
 // The phone opening on a real local validator (started by run.sh): built by
 // `buildOpening`, checked, signed by a throwaway wallet, checked again, sent
 // as a v1 transaction, and read back by `checkVault`. Also measures the
-// compute units the opening uses, against `OPENING_CONFIG`'s limit.
+// compute units the opening uses, against `OPENING_CONFIG`'s limit. One vault
+// is then closed and emptied by `recoverVault`, after a dry run.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import * as V from '../../src/client.js';
 import { checkVault } from '../../src/check.js';
 import { OPENING_CONFIG, buildOpening, checkOpeningMessage, checkSignedOpening } from '../../src/opening-rules.js';
+import { findSetup, recoverVault } from '../../src/recover.js';
 import { createRpc } from '../../src/rpc.js';
 import { buildSetup, readSetup } from '../../src/setup.js';
 import { buildTransaction } from '../../src/transaction.js';
@@ -122,5 +124,14 @@ for (const count of [0, 8]) {
 
     const r = await checkVault({ rpc, setup: { network, programId: PROGRAM, historyFrom: 0, bytes, passkeyCode: code, openSignature: signature } });
     assert.deepEqual([r.state, r.creator, r.reasons], ['confirmed', wallet.address, []]);
+    if (count) return;
+
+    // Recovery with the source wallet's key, from the opening's signature alone. The dry run changes nothing.
+    const found = await findSetup(rpc, { programId: PROGRAM, openSignature: signature, urls: [RPC] });
+    const keys = { rpc, setup: found, key: wallet, feePayer: payer };
+    const dry = await recoverVault(keys, { dryRun: true });
+    assert.deepEqual([dry.steps[0].step, dry.steps[0].simulated, dry.steps[0].error], ['close_to_source', true, null]);
+    const done = await recoverVault(keys);
+    assert.deepEqual([done.exiting, done.closed, done.swept.length, done.left, done.destination], [false, true, 1, [], wallet.address]);
   });
 }

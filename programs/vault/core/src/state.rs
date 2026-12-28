@@ -2,9 +2,9 @@
 //!
 //! Everything the program knows about a vault lives in one account at the
 //! address derived from `["vault", config_hash]`: its passkeys,
-//! destinations, roles, delays, sleeves (with their caps and rolling
-//! windows), the one pending proposal, the one sale list, and the
-//! state of a swap while it runs. Sleeves own their token accounts through
+//! destinations, roles, delays, sleeves, daily limits and rolling windows,
+//! the one pending proposal, the one sale list, and the state of a swap
+//! while it runs. Sleeves own their token accounts through
 //! data-less program addresses derived from `["sleeve", vault, index]`.
 //!
 //! The layout is the `Vault` struct below, byte for byte. Every field is a
@@ -33,15 +33,18 @@ pub const MAX_TOKENS_PER_SLEEVE: usize = 8;
 pub const MAX_POSITIONS_PER_SLEEVE: usize = MAX_POSITIONS;
 /// Longest page address (WebAuthn origin) a passkey can be enrolled for.
 pub const MAX_ORIGIN_LEN: usize = 96;
-/// Reserve assets (the program's `limits::RESERVE_TABLE`), each with a rolling
+/// Reserve assets (`trade::RESERVES`), each with a daily limit and a rolling
 /// window across all sleeves.
 pub const RESERVE_COUNT: usize = 2;
 
 /// Most sales one passkey approval can cover (`sales.rs`).
 pub const MAX_SALES: usize = 8;
 
-/// First bytes of every vault account.
-pub const VAULT_TAG: [u8; 8] = *b"vault/v1";
+/// First bytes of every vault account. They name this layout: any change to
+/// what the bytes of a vault mean needs a new tag, never one used before, so
+/// that a program never reads a vault another version wrote
+/// (`unit-tests/layout_tests.rs` pins the tag to the layout).
+pub const VAULT_TAG: [u8; 8] = *b"vault/v2";
 
 /// One enrolled passkey and the page address (WebAuthn origin) it approves on.
 #[repr(C)]
@@ -86,20 +89,26 @@ impl Passkey {
     }
 }
 
+/// One reserve asset's daily limit, in its base units (`day_limit.rs`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DayLimit {
+    /// The highest the limit can ever be. The setup names it and nothing
+    /// changes it.
+    pub maximum: LeU64,
+    /// The limit until `raise` starts. Read it through `day_limit::limit_at`.
+    pub current: LeU64,
+    /// A higher limit the passkey approved, in force from `raise_at` (unix
+    /// time; 0: none).
+    pub raise: LeU64,
+    pub raise_at: LeI64,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Sleeve {
-    /// The asset caps are counted in; one side of every swap.
+    /// The asset the sleeve trades against: one side of every swap.
     pub reserve_mint: Key,
-    /// Largest buy (reserve spent) in one trade.
-    pub per_trade_cap: LeU64,
-    /// Largest total of buys in any 24 hours.
-    pub day_cap: LeU64,
-    /// Buys of the last 25 hours, by hour (reserve spent).
-    pub window: Window,
-    /// Sells of the last 25 hours, by hour (purchase cost of the units sold).
-    pub sell_window: Window,
     /// 1 (fixed) and 2 (the passkey may add and remove tokens): trades only `tokens`.
     /// 0: no list, trades any token that passes the token checks.
     pub strict: u8,
@@ -303,7 +312,6 @@ pub struct Vault {
     pub executor: Key,
     /// The setup's refund key, which can only call `close_to_source`.
     pub recovery: Key,
-    pub settings_delay: LeI64,
     pub recovery_delay: LeI64,
     pub execution_window: LeI64,
     /// Bound into every passkey message; goes up with every passkey action.
@@ -318,9 +326,8 @@ pub struct Vault {
     pub sleeves: [Sleeve; MAX_SLEEVES],
     pub proposal: Proposal,
     pub swap: SwapState,
-    /// Buys across all sleeves, per reserve asset (index into
-    /// `limits::RESERVE_TABLE`): the reserve's hard ceiling holds over any 24
-    /// hours whatever the sleeves' caps were at the time.
+    /// Net buys across all sleeves in the last 25 hours, per reserve asset
+    /// (index into `trade::RESERVES`), held within `day_limits`.
     pub reserve_windows: [Window; RESERVE_COUNT],
     /// 1: `wallet_open` made this vault (the only way to make one). Its
     /// settings are fixed, and only `creator_wallet` can be paid
@@ -335,6 +342,9 @@ pub struct Vault {
     pub creator_confirmed: u8,
     /// The sales the owner approves, or approved, with one signature.
     pub sales: SaleList,
+    /// The vault's daily limits, per reserve asset (index into
+    /// `trade::RESERVES`).
+    pub day_limits: [DayLimit; RESERVE_COUNT],
 }
 
 pub const VAULT_LEN: usize = size_of::<Vault>();
@@ -348,9 +358,6 @@ impl Vault {
     }
     pub fn destinations(&self) -> &[Key] {
         &self.destinations[..(self.destination_count as usize).min(MAX_DESTINATIONS)]
-    }
-    pub fn sleeves(&self) -> &[Sleeve] {
-        &self.sleeves[..(self.sleeve_count as usize).min(MAX_SLEEVES)]
     }
     pub fn is_destination(&self, wallet: &Key) -> bool {
         crate::payout::is_enrolled(self.destinations(), wallet)

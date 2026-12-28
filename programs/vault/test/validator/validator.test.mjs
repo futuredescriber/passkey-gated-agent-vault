@@ -99,7 +99,7 @@ test('[validator] wallet opening uses a warmed lookup table and funds the confir
   const bytes = kit.getTransactionEncoder().encode(signed).length;
   const result = await env.submit(signed, bytes);
   assert.equal(result.err, null, result.logs.join('\n'));
-  assert.equal(bytes, 1093); // as in wallet-opening.test.mjs: each sleeve's reserve is a one-byte code
+  assert.equal(bytes, 1085); // as in wallet-opening.test.mjs: each sleeve's reserve is a one-byte code
   const v = env.vault(ctx.vault);
   assert.deepEqual([v.active, v.creatorConfirmed, v.destinations, v.sleeves[1].tokens], [true, true, [ctx.creator.address], tokens]);
   assert.equal(env.balance(ctx.wsol), V.X - env.rent(V.VAULT_LEN) - env.rent(165) - ctx.agentFee);
@@ -287,8 +287,8 @@ test('[P7] the client reads whether the program is final; it is not until the up
 
 test('[validator] a vault with a treasury and two trading sleeves: SOL and USDC moved with a passkey approval, then a withdrawal from the treasury', async () => {
   const I = V.instructions;
-  const sleeve = (reserveMint, perTradeCap, dayCap) => ({ reserveMint, perTradeCap, dayCap, strict: true, expandable: false, tokens: [] });
-  const sleeves = [I.TREASURY, sleeve(V.WSOL_MINT, 10_000_000n, 50_000_000n), sleeve(V.USDC_MINT, 5_000_000n, 25_000_000n)];
+  const sleeve = (reserveMint) => ({ reserveMint, strict: true, expandable: false, tokens: [] });
+  const sleeves = [I.TREASURY, sleeve(V.WSOL_MINT), sleeve(V.USDC_MINT)];
   const ctx = await H.confirmedVault(env, { agent: await env.keypair(), trading: 0n, settings: { sleeves } });
   const v = env.vault(ctx.vault);
   assert.deepEqual(v.sleeves.map((s) => s.reserveMint), [V.WSOL_MINT, V.WSOL_MINT, V.USDC_MINT]);

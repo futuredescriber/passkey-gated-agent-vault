@@ -254,7 +254,8 @@ test('second step: the typed word does not survive another link, back or forward
   await p.setViewportSize({ width: 375, height: 812 });
   assert.deepEqual((({ position, visible }) => ({ position, visible }))(await goLayout(p)), { position: 'fixed', visible: true });
   // The content is centred; opening Details does not move its top.
-  const top = () => p.locator('#action').evaluate((a) => a.getBoundingClientRect().top);
+  // Measured on the page, not the screen: this card is a little taller than the screen, so the field focused below scrolls it.
+  const top = () => p.locator('#action').evaluate((a) => a.getBoundingClientRect().top + window.scrollY);
   const closedTop = await top();
   await openDetails(p);
   assert.ok(Math.abs((await top()) - closedTop) < 1, 'Details opens downward');

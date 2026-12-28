@@ -46,8 +46,10 @@
   <div id="open-progress" class="progress" hidden><span class="dial" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span><span id="open-progress-text"></span></div>
   <p id="open-no-list" class="warnings" hidden></p>
   <p id="open-step"></p>
+  <div id="open-limits" hidden></div>
   <div class="wait" aria-hidden="true"><span class="spin"></span></div>
   <p id="open-note" class="small"></p>
+  <p id="open-save" class="small" hidden></p>
   <button id="open-go" type="button" hidden></button>
   <p id="open-msg" role="status"></p>
   <details id="open-details">
@@ -114,7 +116,7 @@
   <div id="wo-review" hidden>
     <h3>Review what your passkey will authorize</h3>
     <div class="outside"><pre id="wo-values" class="addr"></pre></div>
-    <p class="warn">Compare every character of the funding wallet address, agent key, refund key, caps and token list. Once opened, the funding wallet is the only payout wallet and cannot be changed.</p>
+    <p class="warn">Compare every character of the funding wallet address, agent key, refund key, daily limits and token list. Once opened, the funding wallet is the only payout wallet and cannot be changed.</p>
     <p id="wo-no-list" class="warn" hidden><label class="choice"><input id="wo-no-list-box" type="checkbox" autocomplete="off"><span>I chose to have no token list, and I know what that gives up.</span></label></p>
     <button id="wo-sign" type="button">Sign wallet-opening proof</button>
   </div>

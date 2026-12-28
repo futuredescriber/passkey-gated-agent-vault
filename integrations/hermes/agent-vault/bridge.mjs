@@ -244,6 +244,16 @@ function lamportsOf(value) {
   return lamports;
 }
 
+/** The wallet the owner will open the vault from, which becomes its only payout wallet: a whole address, never a shortened one. */
+function payoutWalletOf(value, agent) {
+  const wallet = text(value, 'payout_wallet');
+  let whole;
+  try { whole = V.toAddress(V.addressBytes(wallet)) === wallet; } catch { whole = false; }
+  if (!whole) fail(`payout_wallet must be the owner's whole address, not ${plain(wallet)}`);
+  if (wallet === agent.address) fail('payout_wallet is the agent\'s own key. Ask the owner for the wallet they will open the vault from');
+  return wallet;
+}
+
 /** The starter mints: distinct 32-byte addresses, not wrapped SOL, at most 8. */
 function starterMints(value, mode) {
   if (!Array.isArray(value)) fail('starter_mints must be a list of mint addresses');
@@ -275,12 +285,13 @@ function agentNameOf(value) {
  * Checks the pinned release as `prepare` does, then makes the owner's one
  * setup link and records the invitation. The invitation's 32-byte id becomes
  * the setup's salt; the finder accepts a vault only if its salt is one of
- * these. Public values only, in the plugin's data folder. Any failed check
+ * these and the payout wallet recorded with it opened the vault. Public values only, in the plugin's data folder. Any failed check
  * returns its reason and no link.
  */
 async function invite({ args, config, releaseDir, env, allowMainnet }) {
   const { manifest, fingerprint } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
+  const payoutWallet = payoutWalletOf(args.payout_wallet, agent);
   const lamports = lamportsOf(args.amount_sol);
   if (!['fixed', 'expandable'].includes(args.token_list)) fail('token_list must be fixed or expandable');
   const mode = args.token_list;
@@ -299,10 +310,11 @@ async function invite({ args, config, releaseDir, env, allowMainnet }) {
   const expiresAt = issuedAt + INVITATION_SECONDS;
   const dir = path.join(config.data_dir, 'invitations');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false, ...(agentName && { agentName }) })}\n`, { flag: 'wx' });
+  fs.writeFileSync(path.join(dir, `${id}.json`), `${JSON.stringify({ salt: id, agent: agent.address, payoutWallet, mints, mode, amount: String(lamports), issuedAt, expiresAt, used: false, ...(agentName && { agentName }) })}\n`, { flag: 'wx' });
   return {
     link: pageLink(manifest.origin, '/setup/', { do: 'open', agent: agent.address, salt: V.base64urlEncode(salt), amount: String(lamports), mints: mints.join(','), mode, ...(agentName && { name: agentName }) }),
     invitation: { id, expiresAt },
+    payoutWallet,
     pageAddress: manifest.origin,
     followUp: { tool: 'agent_vault_find_vault', everySeconds: 60, forMinutes: 30, message: 'Your vault is open.' },
     report,
@@ -917,12 +929,11 @@ async function locked(dir, busy, work) {
   }
 }
 
-/** The release's default caps and agent fee, which every vault from an invitation must have. */
-function releaseDefaults(manifest) {
-  const d = manifest.defaults;
-  const ok = (v) => Number.isSafeInteger(v) && v >= 0;
-  if (!d || !['agentFee', 'perTradeCap', 'dayCap'].every((k) => ok(d[k]))) fail('The pinned manifest has no release defaults (agentFee, perTradeCap, dayCap)');
-  return { agentFee: BigInt(d.agentFee), perTradeCap: BigInt(d.perTradeCap), dayCap: BigInt(d.dayCap) };
+/** The release's agent fee, which every vault from an invitation must have. The daily limits are the owner's own. */
+function releaseAgentFee(manifest) {
+  const fee = manifest.defaults?.agentFee;
+  if (!Number.isSafeInteger(fee) || fee < 0) fail('The pinned manifest has no agent fee (defaults.agentFee)');
+  return BigInt(fee);
 }
 
 /** The top-up amount: at least the rent-exempt minimum plus 30,000, or a new key could not hold it or would be low at once. */
@@ -953,11 +964,12 @@ const sameList = (a, b) => Array.isArray(b) && a.length === b.length && a.every(
 /**
  * One opening in the agent's history. Returns the vault it found, null if
  * the opening is not from one of this agent's own invitations (or that
- * invitation is used or has other terms), or 'later' if the kit cannot
- * confirm the vault yet. An invitation that expired unused still counts: the
+ * invitation is used or has other terms), 'later' if the kit cannot
+ * confirm the vault yet, or 'other wallet' if a wallet other than the
+ * invitation's payout wallet opened it. An invitation that expired unused still counts: the
  * owner has already funded that vault (Ruling F).
  */
-async function consider(open, { signature, dir, manifest, agent, defaults, rpc }) {
+async function consider(open, { signature, dir, manifest, agent, agentFee, rpc }) {
   let s;
   try {
     s = readSetup({ programId: manifest.programId, bytes: setupBytesFromOpening(open) });
@@ -976,10 +988,11 @@ async function consider(open, { signature, dir, manifest, agent, defaults, rpc }
   if (s.network !== manifest.network || s.agent !== agent.address || s.config.executor !== agent.address) return null;
   // The owner may choose no token list on the page, whatever the invitation says (no link can).
   if (sleeve.strict && ((sleeve.expandable ? 'expandable' : 'fixed') !== invitation.mode || !sameList(sleeve.tokens, invitation.mints))) return null;
-  if (sleeve.perTradeCap !== defaults.perTradeCap || sleeve.dayCap !== defaults.dayCap || s.agentFee !== defaults.agentFee) return null;
+  if (s.agentFee !== agentFee) return null;
   const checked = await checkVault({ rpc, setup: { network: s.network, programId: s.programId, bytes: s.bytes, openSignature: signature } });
   if (checked.state === 'waiting') return 'later';
   if (checked.state !== 'confirmed') return null;
+  if (checked.creator !== invitation.payoutWallet) return 'other wallet';
   const settings = settingsCode(s);
   // The vault's record first: a run stopped between the two writes finds it again next time.
   const record = path.join(dir, 'vaults', `${s.vault}.json`);
@@ -1074,7 +1087,7 @@ async function findPass({ config, releaseDir, env, allowMainnet }, busy) {
   const { manifest } = pinnedRelease(releaseDir);
   const agent = agentKey(env);
   const dir = dataDirOf(config);
-  const defaults = releaseDefaults(manifest);
+  const agentFee = releaseAgentFee(manifest);
   const { url, rpc } = rpcOf(config);
   requireTestNetwork(manifest.network, [url], { allowMainnet });
   const lamports = topUpAmount(config, await getRent(rpc, 0));
@@ -1088,6 +1101,7 @@ async function findPass({ config, releaseDir, env, allowMainnet }, busy) {
     if (!Array.isArray(later)) fail('later.json in the plugin\'s data folder is not a list');
     const open = openInvitations(dir, agent);
     const found = [];
+    const otherWallet = [];
     const done = [];
     const again = [];
     if (open.length) {
@@ -1108,8 +1122,9 @@ async function findPass({ config, releaseDir, env, allowMainnet }, busy) {
         let final = Boolean(t);
         if (t && t.meta?.err == null) {
           for (const opening of openingsIn(t, manifest.programId)) {
-            const vault = await consider(opening, { signature, dir, manifest, agent, defaults, rpc });
+            const vault = await consider(opening, { signature, dir, manifest, agent, agentFee, rpc });
             if (vault === 'later') final = false;
+            else if (vault === 'other wallet') otherWallet.push(signature);
             else if (vault) found.push(vault);
           }
         }
@@ -1134,7 +1149,7 @@ async function findPass({ config, releaseDir, env, allowMainnet }, busy) {
       else topUpRetries.push({ vault, ...entry });
     }
     const pendingInvitations = openInvitations(dir, agent).filter((i) => now() <= i.expiresAt).length;
-    return { found, pendingInvitations, topUpRetries };
+    return { found, pendingInvitations, topUpRetries, ...(otherWallet.length && { otherWallet }) };
   });
 }
 

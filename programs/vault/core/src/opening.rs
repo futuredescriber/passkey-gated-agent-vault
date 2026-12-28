@@ -21,10 +21,9 @@
 
 use crate::bytes::Reader;
 use crate::payout::is_enrolled;
-use crate::spend_window::Window;
-use crate::state::{Passkey, Sleeve, Vault, MAX_DESTINATIONS, MAX_PASSKEYS, MAX_SLEEVES, MAX_TOKENS_PER_SLEEVE, VAULT_TAG};
+use crate::state::{Passkey, Sleeve, Vault, MAX_DESTINATIONS, MAX_PASSKEYS, MAX_SLEEVES, MAX_TOKENS_PER_SLEEVE, RESERVE_COUNT, VAULT_TAG};
 use crate::sweep::WSOL_MINT;
-use crate::trade::{reserve_index, CEILINGS};
+use crate::trade::reserve_index;
 use crate::{Error, Key};
 
 /// The agent fee (8 bytes) and the salt (32), after the configuration in a
@@ -37,15 +36,10 @@ pub const MIN_AGENT_FEE: u64 = 1_000_000;
 pub const AGENT_FEE_CAP: u64 = 10_000_000;
 /// Bounds of the setup's delays and execution window, in seconds (the
 /// program's `limits.rs`, checked equal there).
-pub const MIN_SETTINGS_DELAY_SECS: i64 = 86_400; // 24 hours
-pub const MAX_SETTINGS_DELAY_SECS: i64 = 2_592_000; // 30 days
 pub const MIN_RECOVERY_DELAY_SECS: i64 = 259_200; // 72 hours
 pub const MAX_RECOVERY_DELAY_SECS: i64 = 7_776_000; // 90 days
 pub const MIN_EXECUTION_WINDOW_SECS: i64 = 30;
 pub const MAX_EXECUTION_WINDOW_SECS: i64 = 600; // 10 minutes
-/// Largest per-trade cap of a sleeve, per reserve asset in `CEILINGS`'
-/// order (the program's `limits::RESERVE_TABLE`, checked equal there).
-pub const MAX_PER_TRADE: [u64; 2] = [50_000_000, 250_000_000];
 
 /// The programs whose instructions may share an opening transaction, and
 /// the secp256r1 precompile (the program's addresses, checked equal in
@@ -133,56 +127,7 @@ fn add_destination(v: &mut Vault, wallet: &Key) -> Result<(), Error> {
     Ok(())
 }
 
-/// `day_cap` plus the 24-hour caps of the sleeves with `reserve_mint`, or
-/// none if that passes `u64`.
-fn day_total(sleeves: &[Sleeve], reserve_mint: &Key, day_cap: u64) -> Option<u64> {
-    let mut total = day_cap;
-    let mut i = 0;
-    while i < sleeves.len() {
-        if &sleeves[i].reserve_mint == reserve_mint {
-            total = match total.checked_add(sleeves[i].day_cap.get()) {
-                Some(t) => t,
-                None => return None,
-            };
-        }
-        i += 1;
-    }
-    Some(total)
-}
-
-/// Checks a new sleeve's caps against the hard ceilings of its reserve
-/// asset: in order, a known reserve, the per-trade cap within the 24-hour
-/// cap, the per-trade ceiling, and the 24-hour caps of all sleeves with
-/// that reserve within its ceiling.
-fn check_caps(v: &Vault, reserve_mint: &Key, per_trade: u64, day_cap: u64) -> Result<(), Error> {
-    let r = match reserve_index(reserve_mint) {
-        Some(r) => r,
-        None => return Err(Error::BadConfig),
-    };
-    if per_trade > day_cap {
-        return Err(Error::BadConfig);
-    }
-    if per_trade > MAX_PER_TRADE[r] {
-        return Err(Error::CeilingExceeded);
-    }
-    let total = match day_total(v.sleeves(), reserve_mint, day_cap) {
-        Some(t) => t,
-        None => return Err(Error::Overflow),
-    };
-    if total > CEILINGS[r].max_day_total {
-        return Err(Error::CeilingExceeded);
-    }
-    Ok(())
-}
-
-fn add_sleeve<H: Host>(
-    host: &H,
-    v: &mut Vault,
-    reserve_mint: Key,
-    per_trade: u64,
-    day_cap: u64,
-    strict: u8,
-) -> Result<(), Error> {
+fn add_sleeve<H: Host>(host: &H, v: &mut Vault, reserve_mint: Key, strict: u8) -> Result<(), Error> {
     let n = v.sleeve_count as usize;
     if n >= MAX_SLEEVES {
         return Err(Error::ListFull);
@@ -190,13 +135,12 @@ fn add_sleeve<H: Host>(
     if strict > 2 {
         return Err(Error::BadConfig);
     }
-    check_caps(v, &reserve_mint, per_trade, day_cap)?;
+    if reserve_index(&reserve_mint).is_none() {
+        return Err(Error::BadConfig);
+    }
     let bump = host.sleeve_bump(n as u8);
     let s = &mut v.sleeves[n];
     s.reserve_mint = reserve_mint;
-    s.per_trade_cap.set(per_trade);
-    s.day_cap.set(day_cap);
-    s.window = Window { hour: Default::default(), spent: Default::default() };
     s.strict = strict;
     s.token_count = 0;
     s.bump = bump;
@@ -273,20 +217,45 @@ fn read_destinations(r: &mut Reader, v: &mut Vault) -> Result<(), Error> {
     result
 }
 
+/// The daily limit of reserve asset `i`: its maximum, then the starting
+/// limit, which is within it (`CeilingExceeded`).
+fn read_day_limit(r: &mut Reader, v: &mut Vault, i: usize) -> Result<(), Error> {
+    let maximum = r.u64()?;
+    let current = r.u64()?;
+    if current > maximum {
+        return Err(Error::CeilingExceeded);
+    }
+    v.day_limits[i].maximum.set(maximum);
+    v.day_limits[i].current.set(current);
+    Ok(())
+}
+
+/// The daily limits, one per reserve asset in `RESERVES`' order.
+fn read_day_limits(r: &mut Reader, v: &mut Vault) -> Result<(), Error> {
+    let mut i = 0;
+    let mut result = Ok(());
+    while i < RESERVE_COUNT {
+        if let Err(e) = read_day_limit(r, v, i) {
+            result = Err(e);
+            break;
+        }
+        i += 1;
+    }
+    result
+}
+
 /// One token mint of sleeve `i`.
 fn read_token(r: &mut Reader, v: &mut Vault, i: u8) -> Result<(), Error> {
     let mint: [u8; 32] = r.array()?;
     crate::listing::add_token(&mut v.sleeves[i as usize], &mint)
 }
 
-/// Sleeve `i`: its reserve mint, caps and mode, then a count byte and that
+/// Sleeve `i`: its reserve mint and mode, then a count byte and that
 /// many token mints.
 fn read_sleeve<H: Host>(host: &H, r: &mut Reader, v: &mut Vault, i: u8) -> Result<(), Error> {
     let reserve_mint: [u8; 32] = r.array()?;
-    let per_trade = r.u64()?;
-    let day_cap = r.u64()?;
     let strict = r.u8()?;
-    add_sleeve(host, v, reserve_mint, per_trade, day_cap, strict)?;
+    add_sleeve(host, v, reserve_mint, strict)?;
     let tokens = r.u8()?;
     let mut j = 0;
     let mut result = Ok(());
@@ -327,10 +296,8 @@ pub fn apply_starting_config<H: Host>(host: &H, v: &mut Vault, config: &[u8]) ->
     v.executor = r.array()?;
     v.recovery = r.array()?;
     v.has_recovery = (v.recovery != [0; 32]) as u8;
-    v.settings_delay.set(r.i64()?);
     v.recovery_delay.set(r.i64()?);
     v.execution_window.set(r.i64()?);
-    check_range(v.settings_delay.get(), MIN_SETTINGS_DELAY_SECS, MAX_SETTINGS_DELAY_SECS)?;
     check_range(v.recovery_delay.get(), MIN_RECOVERY_DELAY_SECS, MAX_RECOVERY_DELAY_SECS)?;
     check_range(v.execution_window.get(), MIN_EXECUTION_WINDOW_SECS, MAX_EXECUTION_WINDOW_SECS)?;
     let single_destination_accepted = r.u8()?;
@@ -350,6 +317,7 @@ pub fn apply_starting_config<H: Host>(host: &H, v: &mut Vault, config: &[u8]) ->
     if !(v.destination_count == 0 && single_destination_accepted == 1) {
         return Err(Error::BadConfig);
     }
+    read_day_limits(&mut r, v)?;
     read_sleeves(host, &mut r, v)?;
     r.finish()?;
     if v.sleeve_count < 1 {
@@ -382,17 +350,16 @@ fn modes_ok(v: &Vault) -> bool {
 
 /// Whether a sleeve has the treasury's settings: wrapped SOL as its reserve,
 /// and nothing to trade with, since the treasury never trades
-/// (`proposal::check_swap`): zero caps (the per-trade cap is at most the
-/// 24-hour cap, `check_caps`) and a fixed, empty token list.
+/// (`proposal::check_swap`): a fixed, empty token list.
 fn is_treasury(s: &Sleeve) -> bool {
-    s.reserve_mint == WSOL_MINT && s.day_cap.get() == 0 && s.strict == 1 && s.token_count == 0
+    s.reserve_mint == WSOL_MINT && s.strict == 1 && s.token_count == 0
 }
 
 /// The rules a setup's configuration keeps besides those of every
 /// configuration, in order: one starting passkey; no destination and a
 /// refund key (stored as the recovery key); one to `MAX_SLEEVES` sleeves,
 /// each fixed, expandable or without a list (`modes_ok`); sleeve 0 the treasury (`is_treasury`; the
-/// others' reserves are known reserve assets, `check_caps`); one agent key,
+/// others' reserves are known reserve assets, `add_sleeve`); one agent key,
 /// not zero; and the agent key is not the refund key.
 pub fn check_setup_shape(v: &Vault) -> Result<(), Error> {
     if v.unproven_count != 1 {

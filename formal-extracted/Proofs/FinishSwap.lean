@@ -197,37 +197,43 @@ def FinishError (v : state.Vault) (ia oa : U64) : Option vault_core.Error :=
 
 /-- The vault after `finish` closed the swap: the proposal's sleeve's
     positions are `ps'` (no other sleeve changes, and every sleeve keeps its
-    listing and reserve), the
-    swap is closed and the proposal slot is empty; nothing else changes. -/
-def Closed (v : state.Vault) (ps' : Array position.Position 8#usize) (v' : state.Vault) : Prop :=
+    listing and reserve), the reserve windows are `rw`, the swap is closed and
+    the proposal slot is empty; nothing else changes. -/
+def Closed (v : state.Vault) (ps' : Array position.Position 8#usize)
+    (rw : Array spend_window.Window 2#usize) (v' : state.Vault) : Prop :=
   ∃ sl : Array state.Sleeve 4#usize,
     sleeveAt { v with sleeves := sl } v.proposal.sleeve.val =
       { sleeveAt v v.proposal.sleeve.val with positions := ps' } ∧
     (∀ j, j < 4 → j ≠ v.proposal.sleeve.val → sleeveAt { v with sleeves := sl } j = sleeveAt v j) ∧
     (∀ j, j < 4 → SameListing (sleeveAt { v with sleeves := sl } j) (sleeveAt v j) ∧
       (sleeveAt { v with sleeves := sl } j).reserve_mint = (sleeveAt v j).reserve_mint) ∧
-    v' = { v with sleeves := sl, swap := { v.swap with «open» := 0#u8 },
+    v' = { v with sleeves := sl, reserve_windows := rw, swap := { v.swap with «open» := 0#u8 },
                   proposal := { v.proposal with state := 0#u8 } }
 
 /-- `finish` never fails on a vault with at most four sleeves. It returns
     `FinishError`'s error, if any, leaving the vault unchanged. Otherwise a
     buy (the input is the sleeve's reserve) returns `record_buy`'s result
     for the output mint, the units received (the output's rise) and the
-    amount as cost; a sell returns `Ok` and retires the amount of the input
-    mint (`Removed`), both in the proposal's sleeve. On `Ok` the vault is
-    `Closed` with those positions. -/
+    amount as cost, and leaves the windows alone. A sale retires the amount
+    of the input mint (`Removed`) and gives what was received to `credit` on
+    the window of the sleeve's reserve asset (`BadConfig` if it is none). On
+    `Ok` the vault is `Closed` with those positions and windows. -/
 @[step]
 theorem finish_spec (v : state.Vault) (ia oa : U64) (hb : SleeveBound v) :
     trade.finish v ia oa ⦃ r v' =>
       match FinishError v ia oa with
       | some e => r = .Err e ∧ v' = v
-      | none => ∃ ps',
-          (if v.proposal.input_mint = (sleeveAt v v.proposal.sleeve.val).reserve_mint then
+      | none => ∃ ps' rw, (r = .Ok () → Closed v ps' rw v') ∧
+          if v.proposal.input_mint = (sleeveAt v v.proposal.sleeve.val).reserve_mint then
             Bought (sleeveAt v v.proposal.sleeve.val).positions v.proposal.output_mint
-              (oa.val - u64 v.swap.output_before) (u64 v.proposal.amount) r ps'
-          else r = .Ok () ∧ Removed (sleeveAt v v.proposal.sleeve.val).positions v.proposal.input_mint
-              (core.num.U64.from_le_bytes v.proposal.amount) ps') ∧
-          (r = .Ok () → Closed v ps' v') ⦄ := by
+              (oa.val - u64 v.swap.output_before) (u64 v.proposal.amount) r ps' ∧ rw = v.reserve_windows
+          else Removed (sleeveAt v v.proposal.sleeve.val).positions v.proposal.input_mint
+              (core.num.U64.from_le_bytes v.proposal.amount) ps' ∧
+            (((∀ q, reserveMint q ≠ (sleeveAt v v.proposal.sleeve.val).reserve_mint) ∧ r = .Err .BadConfig) ∨
+              r = .Ok () ∧ ∃ q a w, reserveMint q = (sleeveAt v v.proposal.sleeve.val).reserve_mint ∧
+                a.val = oa.val - u64 v.swap.output_before ∧
+                spend_window.Window.credit (reserveWindow v q) a = ok w ∧
+                WindowSet v q w { v with reserve_windows := rw }) ⦄ := by
   unfold trade.finish FinishError
   simp only [LeU64.get, lift, bind_ok]
   have hs1 := U64.checked_sub_bv_spec (core.num.U64.from_le_bytes v.swap.input_before) ia
@@ -297,22 +303,39 @@ theorem finish_spec (v : state.Vault) (ia oa : U64) (hb : SleeveBound v) :
               cases r with
               | Ok u =>
                 cases u
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, WP.spec_ok, WP.uncurry']
-                exact ⟨ps', hbought, fun _ => ⟨_, hb0 _, hbo _, hsame _ ⟨rfl, rfl, rfl⟩ rfl,
-                  by simp [hbuy, state.PROPOSAL_NONE]⟩⟩
+                qsimp
+                simp only [WP.uncurry']
+                exact ⟨ps', _, fun _ => ⟨_, hb0 _, hbo _, hsame _ ⟨rfl, rfl, rfl⟩ rfl,
+                  by simp [hbuy, state.PROPOSAL_NONE]⟩, hbought, rfl⟩
               | Err e =>
-                simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-                  core.convert.FromSame.from, bind_tc_ok, WP.spec_ok, WP.uncurry']
-                exact ⟨ps', hbought, by simp⟩
+                qsimp
+                simp only [WP.uncurry']
+                exact ⟨ps', _, by simp, hbought, rfl⟩
             · have : b = false := by simp [hbb, hbuy]
               subst this
               simp only [hbuy, ↓reduceIte, Bool.false_eq_true]
               step as ⟨ r, ps', hr, hrem ⟩
               subst hr
-              simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok, WP.spec_ok, WP.uncurry']
-              exact ⟨ps', trivial, hrem, fun _ => ⟨_, hb0 _, hbo _, hsame _ ⟨rfl, rfl, rfl⟩ rfl,
-                by simp [state.PROPOSAL_NONE]⟩⟩
+              qsimp
+              step as ⟨ o, ho ⟩
+              cases o with
+              | none =>
+                simp only [WP.spec_ok, WP.uncurry']
+                exact ⟨ps', v.reserve_windows, by simp, hrem, .inl ⟨ho, trivial⟩⟩
+              | some k =>
+                obtain ⟨q, hk, hq⟩ := ho
+                have := q.isLt
+                simp only
+                step as ⟨ w, back1, hw, hback1 ⟩
+                have hw' : w = reserveWindow v q := by simp only [hw, reserveWindow, hk]
+                subst hw'
+                have hcr := credit_spec (reserveWindow v q) y
+                obtain ⟨w1, hc, -⟩ := run_of_spec hcr
+                · rw [hc]
+                  simp only [bind_ok, WP.spec_ok, WP.uncurry']
+                  exact ⟨ps', back1 w1, fun _ => ⟨_, hb0 _, hbo _, hsame _ ⟨rfl, rfl, rfl⟩ rfl,
+                    by simp [state.PROPOSAL_NONE]⟩, hrem, .inr ⟨trivial, q, y, w1, hq, rfl, hc, by
+                      rw [hback1]; exact windowSet_set v hk w1⟩⟩
     · have hsp' : u64 v.swap.input_before - ia.val ≠ u64 v.proposal.amount := by
         simp only [u64, ← hx]; intro h; apply hsp; scalar_tac
       have : (x != core.num.U64.from_le_bytes v.proposal.amount) = true := by simp [hsp]
@@ -408,7 +431,7 @@ theorem finish_swap_refines_model
   | some e => rw [hfe] at h; simp at h
   | none =>
   rw [hfe] at h
-  obtain ⟨ps', -, hcl⟩ := h
+  obtain ⟨ps', rw', hcl, -⟩ := h
   obtain ⟨sl, -, -, hsl, hv'⟩ := hcl trivial
   subst hv'
   simp only [FinishError] at hfe
@@ -422,7 +445,7 @@ theorem finish_swap_refines_model
     rw [hwv, hwi, hwo, hia, hoa]
   · simp only [proposalOf]; rw [hwib, hib]; simp only [u64] at hin ⊢; omega
   · simp only [proposalOf]; rw [hob, hwob]; simp only [u64] at hout ⊢; omega
-  · have hl' := links_sleeves' (rw := v.reserve_windows) sl
+  · have hl' := links_sleeves' (rw := rw') sl
       (fun j hj => hsl j (by unfold SleeveBound at hb; omega)) hl
     obtain ⟨l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11, l12, l13, -, l15, l16, l17⟩ := hl'
     exact ⟨l1, l2, l3, l4, by simp [slotOf, Vault.controlAfter], l6, l7, l8, l9, l10, l11, l12, l13,

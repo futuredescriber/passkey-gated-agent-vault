@@ -29,7 +29,8 @@ pub const STRAY_VAULT: u8 = 1;
 /// the vault's deposit address or by the vault's address to the source
 /// wallet's associated token account for that mint and token program. With
 /// `close` = 1 it then closes the account, so its rent goes to the source
-/// wallet; wrapped SOL is unwrapped straight to it. Any mint of either token
+/// wallet. Wrapped SOL is always unwrapped straight to the wallet, whatever
+/// `close` says. Any mint of either token
 /// program: one the token program will not move (a transfer hook,
 /// non-transferable) or close (withheld transfer fees) fails only this call.
 /// An empty account with `close` = 0 is refused.

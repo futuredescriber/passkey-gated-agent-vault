@@ -22,7 +22,7 @@ checks that approval itself.**
 A vault does not exist on-chain until the owner opens and funds it directly
 (`wallet_open`, tag 29) in one transaction signed by both the funding wallet
 and the owner's passkey. Each vault has one passkey, one payout wallet, a
-treasury and up to three trading sleeves. Opening fixes the spending caps and token-list mode. Only
+treasury and up to three trading sleeves. Opening fixes the maximum daily limits and token-list mode. Only
 an expandable vault permits later passkey-approved mint additions. An owner may
 also open a sleeve without any list (below).
 **The funding wallet that signs `wallet_open` is the only wallet that
@@ -35,8 +35,8 @@ first adapter is a Hermes plugin (`integrations/hermes/agent-vault`); it has
 no strategy and no router of its own.
 
 **Not everything the program supports has a tool yet.** Only the kit's
-`agent-vault recover`, given the source wallet's key file, can close a vault
-with the source wallet (tested on a simulated network only); no wallet app can
+`agent-vault recover`, given the source wallet's key file and another key to pay the fees, can close a vault
+with the source wallet (tested on local networks only); no wallet app can
 yet. Mobile wallet handoff
 (Android MWA and iOS Safari Universal Links) is not built yet. The kit's
 `sign-opening` command connects desktop Wallet Standard browser extensions
@@ -58,7 +58,7 @@ but only along a route it is given. The sections below say where this matters.
 | **Kit** (`packages/kit`) | Runs on the owner's computer. Builds `vault-settings-v2` wallet-opening setups, saves the vault's refund key, checks pinned releases (`verify-release`, including the IC page canister's module hash, controllers, asset permissions and page hashes from certified state), prepares and closes setup lookup tables (`prepare-table`, `close-table`), verifies a wallet-opening transaction before signing (`check-opening`), hands the verified v0 message to a desktop Wallet Standard browser extension on localhost (`sign-opening`), checks finalized vaults (`status`, `links`), shows the refund key (`refund-key`), closes a vault (`close`), wraps later plain-SOL top-ups (`sweep-in`), and sweeps stray tokens (`sweep-stray`) | Approve trades or withdraw. It cannot pay any wallet but the source wallet. Its `setup` command needs only the agent's public key |
 | **Passkey pages** (`apps/approval-page`) | The setup page opens a vault on the owner's phone from the agent's link (`#do=open`: passkey, Phantom deeplinks or a Wallet Standard browser extension, a v1 `wallet_open` transaction), makes passkeys (`#do=enrol`), signs offline kind-14 wallet-opening proofs (`#do=wallet-open`), and verifies opened vaults (`#do=check`). The approval page shows a trade as one sentence and one button with every detail folded under Details, and shows withdrawals, exits, lockdowns, and mint additions. When the agent's link carries a name, both pages show it as plain text, as a label from the link that is never signed or checked: on the setup page it sits next to the agent's key in the first step, replaces "your agent" in the address row and "How you're protected", and appears in the opened sentence; on the approval page it replaces "your agent" in the done sentence; on both pages it sits next to the agent's key under Details, marked "name from the link, not checked". On the phone that opened the vault, both pages keep its refund key in the page address's browser storage; the approval page uses it only as the fee payer of passkey actions, and falls back to a pasted fee key when the phone has none. Both read through the endpoint the release pins (`PAGE_RPC`) when it pins one, and the owner can replace it under Details; a link cannot | Change the program's rules. A dishonest page can mislead the owner about what they are signing, and on the phone it holds the refund key. The only wallet a page talks to is the one that pays in the phone setup (the Phantom app, or a browser wallet extension), only to connect and sign. A pasted or linked refund key is refused |
 | **Agent key** | A key, not an app. Whatever uses it can create/close the setup lookup table, suggest trades, carry out approved ones, and pay small fees. The Hermes plugin uses it | Approve or withdraw. If stolen, it can take some value from approved trades (see "What must be trusted") |
-| **Hermes plugin** (`integrations/hermes/agent-vault`) | Gives a Hermes agent tools to show its public key, make the owner's phone setup link from a recorded invitation (`agent_vault_invite`), find the vault the owner opened from it in the agent's own finalized history (`agent_vault_find_vault`, also run by the other vault tools while an invitation is unused), check the release pinned at the plugin's commit and the owner's settings, create and close the setup lookup table for the kit path, read back the opened vault, record trade proposals, and carry out approved ones (`begin_swap`, a given route, `finish_swap`). For a vault found from its own invitation, the agent key sends the phone's refund key a fixed top-up once, and refills it at most once a day when it runs low. It runs exact copies of the kit's checks, with an agent key it makes on first use and saves through Hermes's secret settings (or one the user sets). It makes a key only when it can read Hermes's settings and finds none there, and no record in its data folder (which holds only the public address) says it already made one; otherwise the tool fails and asks for a new session. `agent_vault_invite` can take a short agent name (an empty one counts as none), which the plugin appends to the setup and approval links as a label. [README](../integrations/hermes/agent-vault/README.md) | Approve, withdraw, open a vault, or find a route. It never holds a refund key: the owner's phone or kit makes it. It sends nothing to a vault that did not come from its own invitation |
+| **Hermes plugin** (`integrations/hermes/agent-vault`) | Gives a Hermes agent tools to show its public key, make the owner's phone setup link from a recorded invitation (`agent_vault_invite`), find the vault the owner opened from it in the agent's own finalized history (`agent_vault_find_vault`, also run by the other vault tools while an invitation is unused), check the release pinned at the plugin's commit and the owner's settings, create and close the setup lookup table for the kit path, read back the opened vault, record trade proposals, and carry out approved ones (`begin_swap`, a given route, `finish_swap`). For a vault found from its own invitation, the agent key sends the phone's refund key a fixed top-up once, and refills it at most once a day when it runs low. It runs exact copies of the kit's checks, with an agent key it makes on first use and saves through Hermes's secret settings (or one the user sets). It makes a key only when it can read Hermes's settings and finds none there, and no record in its data folder (which holds only the public address) says it already made one; otherwise the tool fails and asks for a new session. `agent_vault_invite` can take a short agent name (an empty one counts as none), which the plugin appends to the setup and approval links as a label. [README](../integrations/hermes/agent-vault/README.md) | Approve, withdraw, open a vault, or find a route. It never holds a refund key: the owner's phone or kit makes it. It sends nothing to a vault that did not come from its own invitation, or that a wallet other than the payout wallet named in the invitation opened |
 | **Refund key** | A key that the kit makes for each vault, or that the setup page makes and keeps on the phone for a vault opened there. Once the vault is open, it can close it at once (`close_to_source`), which pays only the source wallet. On the phone it also pays the network fee of the owner's passkey actions | Choose where money goes, approve, trade, or lock down |
 | **Source wallet** (funding and payout wallet) | The wallet that signed and funded `wallet_open`. It is enrolled as the sole payout wallet at opening and can also close the vault | Approve trades. **No standalone tool for closing with it exists yet** |
 
@@ -67,9 +67,9 @@ The vault account's layout and the program's rules that need only plain data
 and the rules of `withdraw`, `cancel_proposal`, `approve`, `lock_down`,
 `exit`, `close_to_source`, `sweep`, `sweep_sol`, `sweep_stray`, `sweep_in`,
 `add_token`, `remove_token`, `record_proposal`, `record_sales`, `approve_sales`, `load_sale`,
-`begin_swap`, `finish_swap`, `execute_move` and `wallet_open`) are in a separate crate,
+`begin_swap`, `finish_swap`, `execute_move`, `set_day_limit` and `wallet_open`) are in a separate crate,
 `programs/vault/core`, with no Solana dependencies, so that Charon and
-Aeneas can translate them to Lean (all 21 instructions,
+Aeneas can translate them to Lean (all 22 instructions,
 [`formal-extracted`](../formal-extracted/README.md), with the assumptions
 listed there; `wrap_sol`'s only such rule is the sleeve index check).
 `wallet_open` reaches SHA-256, the passkey check and the sleeve address
@@ -204,15 +204,15 @@ Each vault has one to four sleeves, fixed at opening
 ([sleeves design](SLEEVES.md)). Sleeve 0 is the treasury: its reserve is
 wrapped SOL, and the opening, later deposits and withdrawals all use it. It
 never trades: the program refuses a swap proposal that names it, and refuses
-to open a vault whose treasury has caps or a token list. The other sleeves are
+to open a vault whose treasury has a token list. The other sleeves are
 trading sleeves whose reserve is wrapped SOL or USDC. Each trading
-sleeve has its own caps and a list of up to 8 tokens it can trade; the hard
-ceilings per reserve asset are shared by all sleeves with that reserve. Money
+sleeve has its own list of up to 8 tokens it can trade; the daily
+limit per reserve asset is shared by all sleeves. Money
 moves between sleeves of one vault only by a move (`record_proposal` kind 3):
 the agent records it, the passkey approves its exact terms (from, to, mint,
 amount), and anyone may carry it out once with `execute_move` (tag 30) inside
 the execution window. Only wrapped SOL and USDC can be moved. A move needs only
-that approval: it has no size cap, counts against no trading cap, and stays
+that approval: it has no size limit, does not count against the daily limit, and stays
 inside the vault. The first trade therefore needs one approved move out of the
 treasury first. Sleeves are numbers on chain; pages show "Treasury" and
 "Sleeve 1" to "Sleeve 3", with an owner's own name beside the number only as an
@@ -221,7 +221,7 @@ trading sleeve.
 `fixed` is the default. `expandable` lets the owner approve one additional mint
 at a time for that sleeve with the passkey (`add_token`, tag 28, kind 13,
 which signs the sleeve number). Enrollment checks
-the mint's extensions and consumes one slot while keeping the trade caps and
+the mint's extensions and consumes one slot while keeping the daily limit and
 approval requirement in force. The passkey can also take a token off an
 expandable list (`remove_token`, tag 34, kind 16), which frees its slot. That
 is refused while the sleeve still holds units it bought of the token, or while
@@ -240,14 +240,29 @@ worth, and they accept a mint whose issuer can freeze accounts, which would stop
 sale. A frozen token also keeps its place among the eight positions. What is given up: with a list, a misled or hostile agent can only ask for
 tokens the owner chose; without one it can ask to buy a token made to be
 worthless or impossible to sell, and only the owner reading each request stops that. The passkey still
-approves every trade, and the caps, minimums, eight positions at a time and
+approves every trade, and the daily limit, minimums, eight positions at a time and
 single payout wallet are the same. The mode can never be changed.
 
 An empty
-fixed vault can never trade. There are spending limits per trade and per
-rolling 24 hours. A vault can sell only tokens it bought and still holds, and
-sells have their own limits based on purchase cost. Those rules are in the
-[review guide](../programs/vault/REVIEW_GUIDE.md).
+fixed vault can never trade. A vault can sell only tokens it bought and still holds.
+
+**The daily limit.** Each reserve asset (wrapped SOL, USDC) has one limit for
+the whole vault: in any 24 hours, what buys spend less what sales bring back
+stays within it. At the opening the owner chooses it and a maximum for it. Nothing can
+change the maximum. The passkey can change the limit under it
+(`set_day_limit`, tag 35, kind 17): lowering works at once, raising starts 24
+hours later, and until then the passkey can cancel it. The passkey signs whether the
+change is a raise, and the program refuses it if the vault says otherwise, so a
+false reading cannot pass a raise off as a cut. The pages take these
+amounts in US dollars and convert them at the current SOL price; the passkey signs, and
+the vault keeps, amounts of SOL and USDC, so a SOL limit's dollar value drifts
+until the owner sets it again. The program reads no price.
+
+What the limit does not do: it does not limit one trade, so one approved buy can use the whole
+day's limit. It does not limit sales, so a sale approved with a bad minimum
+can lose all the position is worth. It counts buys with a reserve asset, not everything
+that leaves in that asset: a USDC sleeve that sells SOL it bought is making a sale.
+The exact rules are in the [review guide](../programs/vault/REVIEW_GUIDE.md).
 
 Several sales can share one approval. The agent records a list of up to eight
 sales (`record_sales`), the passkey signs all of them at once
@@ -255,9 +270,7 @@ sales (`record_sales`), the passkey signs all of them at once
 one entry in the proposal slot and the usual swap runs it, in its own
 transaction, against its own minimum. A list only sells, into each sleeve's own
 reserve, and its sales share one execution window. The page shows the total
-minimum and then every sale. So that a full list fits in a day, sells may reach
-eight times the per-trade cap even where the 24-hour cap is lower
-([sale lists](SLEEVES.md#sale-lists)).
+minimum and then every sale ([sale lists](SLEEVES.md#sale-lists)).
 
 ### Getting money out
 
@@ -284,7 +297,8 @@ amount of SOL.
 
 **The source wallet can close an open vault too.** `agent-vault recover` does it
 with the wallet's key file, or with the refund key, when the saved setup is
-gone. There is no way yet to do it from a wallet app.
+gone. It asks for the program's address, never takes it from a settings code,
+and has the source wallet sign only `close_to_source`; another key pays. There is no way yet to do it from a wallet app.
 
 ### Where money can get stuck or be lost
 
@@ -299,11 +313,11 @@ These are accepted for test networks.
 | The source wallet's key is stolen after opening | The thief can close the vault and take everything |
 | Non-SOL tokens are sent to the deposit address or the vault's address | After opening, `sweep_stray` moves them to the source wallet, except tokens the token program will not move (transfer hooks, non-transferable) |
 
-**The vault's rent is never returned.** Opening pays rent for the 6,300-byte
+**The vault's rent is never returned.** Opening pays rent for the 4,628-byte
 vault account (room for four sleeves and a sale list, whatever is used), and vault
 accounts are never closed, so closing a vault leaves that rent behind. At
-mainnet's rate on 2026-12-01, that is (6,300 + 128) × 5,080 = 32,654,240
-lamports (0.032654240 SOL). Rent can change.
+mainnet's rate on 2026-12-01, that is (4,628 + 128) × 5,080 = 24,160,480
+lamports (0.024160480 SOL). Rent can change.
 
 ### What must be trusted
 
@@ -323,9 +337,9 @@ lamports (0.032654240 SOL). Rent can change.
   with a second RPC before typing `close`.**
 - **The agent.** If compromised, it can take the difference between a fair
   price and the approved minimum on each approved trade. If the owner also
-  approves a bad proposal, the loss can be much larger. **Trade limits do not
-  cap total value lost**: selling limits count purchase cost rather than
-  current market value, and buying and selling have separate 24-hour windows.
+  approves a bad proposal, the loss can be much larger. **The daily limit does
+  not cap total value lost**: it counts only what buys spend beyond what sales bring back, a new
+  day brings a new limit, and sales have none.
   One approval of a sale list covers up to eight sales, so a careless tap on a
   list can cost up to eight times as much as one on a single sale.
 - **Whoever can update the program.** Until the upgrade authority is removed,
@@ -333,16 +347,23 @@ lamports (0.032654240 SOL). Rent can change.
 
 ### Versions
 
-This version's vault account is 6,300 bytes. The program, client, kit, and
-pages refuse any other size, including the 5,593-byte accounts from before sale
+This version's vault account is 4,628 bytes. The program, client, kit, and
+pages refuse any other size, including the 6,300-byte accounts from before the
+daily limit, the 5,593-byte accounts from before sale
 lists, the 2,272-byte one-sleeve accounts and
 the 7,062-byte accounts of earlier versions. Setup records use version 3 and settings codes use `vault-settings-v2`;
 older backup-wallet setups, `vault-settings-v1` codes, and legacy receipt-mode
 setups (tags 21 and 24) are refused with clear messages. There is no migration
 code: deploy each incompatible version under a new program ID.
 
-**Close every vault before replacing a program in place with a version whose
-account size differs.** The new program refuses the old account in every
+Every vault account starts with a tag that names its layout (`vault/v2`; `vault/v1`
+before it). Any change to the layout needs a new tag. A test fails if a field's
+place or a struct's size changes under the old tag, but not if only a number type or a
+meaning does (`programs/vault/unit-tests/layout_tests.rs`). The program refuses an account with
+another tag, even one of the same size.
+
+**Close every vault before replacing a program in place,** whatever changed. A
+new program with another layout refuses the old account in every
 instruction, closing included, so whatever is still inside cannot leave until
 the old program is deployed at that address again.
 
@@ -380,7 +401,7 @@ the old program is deployed at that address again.
   the source wallet to sign, from a wallet app, `close_to_source` and sweep funds back if
   both the passkey and refund key are lost.
 - **Sweeping `intake` SOL and stray tokens from the pages.** Vault accounts are
-  never closed and their rent (0.032654 SOL at mainnet's 2026-12-01 rate;
+  never closed and their rent (0.024160 SOL at mainnet's 2026-12-01 rate;
   about half that on devnet) is never returned, even by `agent-vault close`.
   However, after an exit and `Send everything` on the approval page, any plain
   SOL still sitting at the deposit (`intake`) address or stray tokens on
@@ -400,6 +421,9 @@ the old program is deployed at that address again.
 - **Optional token discovery.** Owners or agents could pick starter or
   expandable mints from configurable token directories or paste mints directly,
   with the setup committing to exact mint addresses.
+- **More limits to choose from at the opening.** A limit per trade, per sleeve,
+  or on sales or losses could be offered as options when a vault is created. The vault
+  has only the daily limit today.
 - **v2 standing limit orders and oracle-triggered stop-losses.** In v1, every
   trade requires a fresh passkey approval within a short execution window. A
   future v2 program (deployed under a new program ID) could allow a single
@@ -420,14 +444,14 @@ the old program is deployed at that address again.
   should be checkable by an outsider at low cost, with what is proven, checked,
   and assumed stated separately. The largest open link is Rust-to-model
   correspondence beyond the extracted pure rules: the Charon/Aeneas extraction
-  covers the plain-data rules of all 21 instructions, the account-check
+  covers the plain-data rules of all 22 instructions, the account-check
   decisions, and the passkey approval byte checks (`webauthn.rs`, `message.rs`),
   while assuming the wrappers, syscalls (including SHA-256 and the secp256r1
   precompile), and `unsafe` byte cast. See the
   [verification roadmap](VERIFIABLE-SETUP.md#verification-roadmap).
 - **Independent human security audit.** Lean 4 checks theorems about a
   hand-written model: payouts, approvals, replay, the agent key's limits, and
-  leaving the vault ([every claim](../formal/CLAIMS.md)). The plain-data rules of all 21 instructions, the account-check
+  leaving the vault ([every claim](../formal/CLAIMS.md)). The plain-data rules of all 22 instructions, the account-check
   decisions, and the passkey approval byte checks are extracted from the Rust
   and proven against that model; the
   wrappers' account handling, CPIs, syscalls (including SHA-256 and the
@@ -452,10 +476,11 @@ before real money.
 | **Passkey checked by the program** | Trusting a hosted service to approve | No server holds the owner's approval key | The owner must trust the page, and the passkey depends on its origin |
 | **Direct wallet + passkey opening (`wallet_open`)** | A helper canister scanning deposit receipts | Zero helper dependency, zero protocol fee, zero compile-time keys, no stranded first-deposit race, and no unconfirmed limbo state | Opening requires a wallet signature and a per-setup lookup table (plain SOL still works for later top-ups via `intake` + `sweep_in`) |
 | **Sibling allowlist (`ComputeBudget`, `Lighthouse`, `Memo v2`)** | Blocking all extra instructions or allowing arbitrary ones | Lets wallets attach priority fees, simulation guards, and memos while still blocking piggybacked transfers or CPIs | Wallets that inject unlisted programs cannot submit `wallet_open` directly |
-| **Passkey, payout wallet, caps, and list mode fixed after opening** | Changing settings after a delay | Eliminates setting-change attack surfaces and keeps the vault small (6,300 bytes with room for four sleeves and a sale list) | Changing caps or keys means opening a new vault and moving funds |
+| **Passkey, payout wallet, maximum daily limits, and list mode fixed after opening** | Changing any setting after a delay | Few settings can be attacked, and the vault stays small (4,628 bytes with room for four sleeves and a sale list) | Changing a maximum or a key means opening a new vault and moving funds |
+| **One daily limit on buys less sales, for the whole vault** | Limits per trade, per sleeve and on sales | One number the owner can understand and change; money that trades back and forth is not counted twice, and no sale is ever blocked | One bad approval can use a whole day's limit, or lose a whole position in a sale |
 | **Only the funding wallet can be paid** | A backup wallet or a page-generated recovery phrase | One payout wallet is simpler to verify, and a fake page cannot steal a recovery phrase | A lost or stolen funding wallet means lost money |
 | **Closing at once, with no delay** | A delayed exit that can be cancelled | With one payout wallet, a delay cannot send money anywhere safer | A stolen refund key can stop trading for good, though it can pay only the source wallet |
-| **Approval for every trade, for now** | Letting the agent trade autonomously within caps | Every trade requires explicit owner consent | Slower execution and no autonomous stop-losses |
+| **Approval for every trade, for now** | Letting the agent trade autonomously within limits | Every trade requires explicit owner consent | Slower execution and no autonomous stop-losses |
 | **Only vaults and approvals** | A full trading app | Any trading agent can plug in its own strategy | Needs an adapter before use with a specific trader |
 
 ## Read next

@@ -189,7 +189,7 @@ test('[I3] withdraw is not capped, by design, but needs the passkey and goes onl
   await m.env.fails([propose(m.ctx, { kind: 3, inputMint: V.WSOL_MINT, outputMint: V.WSOL_MINT, amount: 1n })], [m.ctx.proposer], 'InvalidInstruction');
   const held = m.env.balance(m.ctx.wsol); // the treasury's
   await m.env.fails(act.withdraw(m.ctx, { mint: V.WSOL_MINT, amount: held, destination: m.attacker.address }), [], 'DestinationNotEnrolled');
-  assert.ok(held > m.env.vault(m.ctx.vault).sleeves[1].perTradeCap, 'more than a trade could take');
+  assert.ok(held > m.env.vault(m.ctx.vault).dayLimits.find((l) => l.mint === V.WSOL_MINT).limit, 'more than the daily limit');
   await m.env.ok(act.withdraw(m.ctx, { mint: V.WSOL_MINT, amount: held }));
   assert.equal(m.env.balance(m.ctx.wsol), 0n);
   assert.equal(m.env.balance(paid), held);

@@ -73,7 +73,7 @@ const KEEPER_AMMS = 'BisonFi,Scorch,HumidiFi,SolFi,SolFi V2,TesseraV,GoonFi V2,Z
 /**
  * Each case: a buy in the vault's trading sleeve (wrapped SOL as reserve, the
  * token listed) and (optionally) the sell of what it bought. Amounts stay
- * inside the program's hard ceilings (0.25 SOL per trade).
+ * inside the setup's daily limit (0.5 SOL).
  */
 export const CASES = {
   'classic-buy-sell': { sleeve: 1, reserve: MINT.SOL, token: MINT.JUP, amount: 100_000_000n, sell: true, params: { excludeDexes: KEEPER_AMMS } },
@@ -98,7 +98,7 @@ const passkey = H.newPasskey(H.ORIGIN);
 const salt = new Uint8Array(crypto.randomBytes(32));
 const setupOpts = (c) => ({
   passkey, salt, agent: executor, refundKey,
-  settings: { sleeves: [V.instructions.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: 250_000_000n, dayCap: 1_250_000_000n, strict: true, tokens: [c.token] }] },
+  settings: { sleeves: [V.instructions.TREASURY, { reserveMint: V.WSOL_MINT, strict: true, tokens: [c.token] }] },
 });
 const setupFor = (c) => H.setupOf(setupOpts(c));
 

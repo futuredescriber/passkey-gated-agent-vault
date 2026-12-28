@@ -68,6 +68,36 @@ theorem bytes_eq_spec {N : Usize} (a b : Array U8 N) :
     core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 a b ⦃ r => r = decide (a = b) ⦄ := by
   rw [bytes_eq]; simp
 
+/-! ## Tactics and lemmas for the generated code -/
+
+/-- The `?` operator on a known result. -/
+macro "qsimp" : tactic => `(tactic| simp only [core.result.Result.Insts.CoreOpsTry.branch,
+  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
+  core.convert.FromSame, core.convert.FromSame.from, bind_ok, bind_tc_ok, WP.spec_ok])
+
+theorem itePos {c : Prop} [Decidable c] (h : c) {α : Sort _} (a b : α) :
+    (if c then a else b) = a := by simp [h]
+theorem iteNeg {c : Prop} [Decidable c] (h : ¬ c) {α : Sort _} (a b : α) :
+    (if c then a else b) = b := by simp [h]
+
+/-- `!=` on `[u8; N]` returns whether the arrays differ. -/
+@[step]
+theorem array_ne_spec {N : Usize} (a b : Array U8 N) :
+    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a b ⦃ r => r = decide (a ≠ b) ⦄ := by
+  simp only [core.array.equality.PartialEqArray.ne, bytes_eq, bind_tc_ok]
+  by_cases h : a = b <;> simp [h]
+
+/-! ## Runs
+
+Every specification here says that a call returns. -/
+
+/-- A call that meets a specification returns a value that meets it. -/
+theorem run_of_spec {α : Type} {m : Result α} {p : α → Prop} (h : WP.spec m p) : ∃ x, m = ok x ∧ p x := by
+  cases m with
+  | ret x => exact ⟨x, rfl, (WP.spec_ok x).1 h⟩
+  | vis e k => exact absurd h (by simp)
+  | div => exact absurd h (by simp)
+
 /-! ## Enrolled destinations -/
 
 /-- A 32-byte key (`[u8; 32]`). Stating membership directly on

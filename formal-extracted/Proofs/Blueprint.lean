@@ -1,5 +1,5 @@
 import Proofs.Simulation
-import Proofs.TradingCaps
+import Proofs.DailyLimit
 import Proofs.WebAuthn
 import Proofs.Message
 
@@ -372,40 +372,37 @@ structure Claims : Prop where
       (hist : List Vault.Event) (v : state.Vault) (s : Vault.State) (W : Bal),
       Keys addr env.deployment ∧ ProgramTrace env C addr VS hist v s W
 
-  -- The 24-hour trading limits, over a vault's life and for one window; the opening transaction
+  -- The daily limits, over a vault's life; the opening transaction
 
-  caps_never_change :
+  maximum_never_changes :
     ∀ {v v' : state.Vault},
-      Reachable v →
-        Step v v' →
-          ∀ i, i < v.sleeve_count.val →
-            (sleeveAt v' i).day_cap = (sleeveAt v i).day_cap ∧
-              (sleeveAt v' i).per_trade_cap = (sleeveAt v i).per_trade_cap
+      Reachable v → Step v v' → ∀ (r : Fin 2), (dayLimit v' r).maximum = (dayLimit v r).maximum
 
-  buys_within_day_cap :
+  limit_within_maximum :
+    ∀ {v : state.Vault},
+      Reachable v → ∀ (r : Fin 2) (at_ : Int), limitAt (dayLimit v r) at_ ≤ u64 (dayLimit v r).maximum
+
+  raise_waits_a_day :
+    ∀ {v v' : state.Vault},
+      Reachable v → Step v v' → ∀ (r : Fin 2) (at_ : Int),
+        limitAt (dayLimit v r) at_ < limitAt (dayLimit v' r) at_ →
+          ∃ now limit raise, day_limit.check_set_day_limit v (reserveMint r) limit = ok (.Ok ()) ∧
+            day_limit.set_day_limit v now (reserveMint r) limit raise = ok (.Ok (), v') ∧
+            (now.val + 86400 ≤ at_ ∧ raise = 1#u8 ∨ at_ < now.val)
+
+  net_buys_within_limit :
     ∀ {trades : List Trade} {v : state.Vault},
       Life trades v →
-        ∀ i, i < v.sleeve_count.val →
-          ∀ (t0 : Int), countedWithinDay trades (buysOf i) t0 ≤ u64 (sleeveAt v i).day_cap
+        ∀ (r : Fin 2) (t0 : Int) (most : Nat),
+          (∀ t ∈ trades, t.reserve = reserveMint r → t.sells = false →
+            t0 ≤ t.time.val → t.time.val ≤ t0 + 86400 → t.limit ≤ most) →
+          netWithinDay (tradesIn (reserveMint r) trades) t0 ≤ most
 
-  sells_within_day_cap :
-    ∀ {trades : List Trade} {v : state.Vault},
-      Life trades v →
-        ∀ i, i < v.sleeve_count.val →
-          ∀ (t0 : Int), countedWithinDay trades (sellsOf i) t0 ≤
-            max (u64 (sleeveAt v i).day_cap) (u64 (sleeveAt v i).per_trade_cap * 8)
-
-  reserve_buys_within_ceiling :
+  net_buys_within_maximum :
     ∀ {trades : List Trade} {v : state.Vault},
       Life trades v →
         ∀ (r : Fin 2) (t0 : Int),
-          countedWithinDay trades (buysWith (ceiling r).mint) t0 ≤ (ceiling r).max_day_total.val
-
-  window_24h_cap :
-    ∀ {cap : U64} {hist : List (I64 × Nat)} {w : spend_window.Window},
-      WindowTrace cap hist w →
-        ∀ (t0 : Int),
-          ((hist.filter fun e => t0 ≤ e.1.val ∧ e.1.val ≤ t0 + 86400).map Prod.snd).sum ≤ cap.val
+          netWithinDay (tradesIn (reserveMint r) trades) t0 ≤ u64 (dayLimit v r).maximum
 
   opening_transaction_allowed :
     ∀ (ids : List Bytes32) (current : Usize) (program : Bytes32) (metas : Usize),
@@ -475,11 +472,11 @@ theorem certified : Claims where
   program_wallet_allocations := @Proofs.program_wallet_allocations
   op_spec_satisfiable := Proofs.Op.spec_satisfiable
   program_trace_inhabited := Proofs.program_trace_inhabited
-  caps_never_change := @Proofs.caps_never_change
-  buys_within_day_cap := @Proofs.buys_within_day_cap
-  sells_within_day_cap := @Proofs.sells_within_day_cap
-  reserve_buys_within_ceiling := @Proofs.reserve_buys_within_ceiling
-  window_24h_cap := @Proofs.window_24h_cap
+  maximum_never_changes := @Proofs.maximum_never_changes
+  limit_within_maximum := @Proofs.limit_within_maximum
+  raise_waits_a_day := @Proofs.raise_waits_a_day
+  net_buys_within_limit := @Proofs.net_buys_within_limit
+  net_buys_within_maximum := @Proofs.net_buys_within_maximum
   opening_transaction_allowed := Proofs.opening_transaction_allowed
   passkey_assertion_accepted := Proofs.passkey_assertion_accepted
   client_data_binds_challenge := Proofs.client_data_binds_challenge

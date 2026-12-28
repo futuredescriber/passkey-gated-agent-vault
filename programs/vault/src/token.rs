@@ -89,6 +89,12 @@ pub fn read_sleeve_account(
     Ok(t)
 }
 
+/// The sleeve account a swap pays into carries no extension that could keep
+/// tokens in it (`account::check_receiving_data`).
+pub fn require_plain(token: &AccountView) -> Result<(), ProgramError> {
+    core(account::check_receiving_data(&token.try_borrow()?))
+}
+
 /// A wrapped-SOL account's balance must match its lamports (minus the rent
 /// reserve): otherwise SOL that arrived without a SyncNative could be
 /// counted as a delivery. Other accounts pass.

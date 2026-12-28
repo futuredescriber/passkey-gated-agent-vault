@@ -9,6 +9,7 @@ import { vaultProblem } from '../../../packages/kit/src/check.js';
 import assert from 'node:assert/strict';
 import {
   Env, ORIGIN, PROGRAM_ID, RP_ID, V, act, approvedSwap, confirmedVault, ext, fundSleeve, newPasskey, passkeyAction, propose, swapIxs,
+  dayLimits,
 } from './harness.mjs';
 import { OLD } from './removed.mjs';
 
@@ -35,8 +36,8 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
   const setup = readSetup({ programId: PROGRAM_ID, bytes: ctx.setup });
   assert.equal(vaultProblem(Uint8Array.from(env.account(ctx.vault).data), setup), null);
   assert.deepEqual(env.vault(ctx.vault).sleeves[1].tokens, [mint]);
-  const overCap = ctx.config.sleeves[1].perTradeCap + 1n;
-  await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, amount: overCap })], [ctx.proposer], 'TradeCap');
+  const over = V.dayLimitFor(env.vault(ctx.vault), V.WSOL_MINT).limit + 1n;
+  await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: mint, amount: over })], [ctx.proposer], 'WindowCap');
   await env.ok([proposal], [ctx.proposer]);
   assert.equal(env.vault(ctx.vault).proposal.state, V.PROPOSAL_STATE.pending);
   await fundSleeve(ctx, 1, mint, 0n);
@@ -62,7 +63,7 @@ test('only an opted-in active vault can append the exact owner-approved mint', a
 test('a token comes off an expandable list with the passkey, only while the sleeve holds none of it and no approval to trade it is in time', async () => {
   const env = await Env.create();
   const [a, b, c] = [await env.createMint(), await env.createMint(), await env.createMint()];
-  const sleeve = (o = {}) => ({ reserveMint: V.WSOL_MINT, perTradeCap: 50_000_000n, dayCap: 500_000_000n, strict: true, expandable: true, tokens: [a, b], ...o });
+  const sleeve = (o = {}) => ({ reserveMint: V.WSOL_MINT, strict: true, expandable: true, tokens: [a, b], ...o });
   const remove = (ctx, mint, { signed = mint, sleeve = 1, signedSleeve = sleeve } = {}) => passkeyAction(ctx, {
     kind: V.MESSAGE.removeToken, payload: V.payloads.removeToken({ mint: signed, sleeve: signedSleeve }),
     build: (approval) => V.instructions.removeToken({ programId: PROGRAM_ID, vault: ctx.vault, mint, sleeve, approval }),
@@ -122,17 +123,17 @@ test('a token comes off an expandable list with the passkey, only while the slee
   await env.fails(remove(ctx, a, { sleeve: 2 }), [], 'LockedDown');
 });
 
-test('a sleeve without a list trades any token that passes the mint checks, with the passkey and within its caps', async () => {
+test('a sleeve without a list trades any token that passes the mint checks, with the passkey and within the daily limit', async () => {
   const env = await Env.create();
   const mint = await env.createMint();
-  const sleeve = { reserveMint: V.WSOL_MINT, perTradeCap: 50_000_000n, dayCap: 60_000_000n, strict: false, tokens: [] };
+  const sleeve = { reserveMint: V.WSOL_MINT, strict: false, tokens: [] };
   const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves: [V.instructions.TREASURY, sleeve] } });
   const buy = (outputMint, amount = 1_000n) => propose(ctx, { inputMint: V.WSOL_MINT, outputMint, amount, minOut: 1n });
   for (const extensions of [[ext.nonTransferable()], [ext.permanentDelegate(ctx.executor.address)]]) {
     const bad = await env.createMint({ program: V.TOKEN_2022_PROGRAM, extensions });
     await env.fails([buy(bad)], [ctx.proposer], 'RefusedToken');
   }
-  await env.fails([buy(mint, 50_000_001n)], [ctx.proposer], 'TradeCap');
+  await env.fails([buy(mint, 500_000_001n)], [ctx.proposer], 'WindowCap');
   await env.fails([propose(ctx, { inputMint: mint, outputMint: await env.createMint(), amount: 1n })], [ctx.proposer], 'ReserveNotOnOneSide');
   // There is no list to change.
   for (const [kind, name] of [[V.MESSAGE.addToken, 'addToken'], [V.MESSAGE.removeToken, 'removeToken']]) {
@@ -155,7 +156,7 @@ test('a sleeve without a list trades any token that passes the mint checks, with
 
 // ---------------------------------------------------------------- on opened vaults
 // A vault made by `wallet_open` has no settings changes (open.test.mjs), so these
-// keep the parts about the proposal, the passkey and the caps.
+// keep the parts about the proposal, the passkey and the daily limit.
 
 test('[BC-Q1][DP] lock down: cancels every pending change and the proposal, refuses new ones for good; withdraw and exit keep working (opened vault)', async () => {
   const env = await Env.create();
@@ -194,12 +195,12 @@ test('[AG] a compromised agent (proposer and executor keys) cannot approve, with
   assert.deepEqual(Uint8Array.from(env.account(ctx.vault).data), before);
 });
 
-test('[BOTH] a dishonest page plus a compromised agent lose at most one swap at the per-trade cap (opened vault)', async () => {
+test('[BOTH] a dishonest page plus a compromised agent can spend at most the daily limit on buys in 24 hours (opened vault)', async () => {
   const env = await Env.create();
   const meme = await env.createMint();
-  // Caps: 0.05 SOL per trade, 0.1 SOL per 24 hours.
-  const sleeves = [V.instructions.TREASURY, { reserveMint: V.WSOL_MINT, perTradeCap: 50_000_000n, dayCap: 100_000_000n, strict: true, tokens: [meme] }];
-  const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves } });
+  // The daily limit is 0.1 SOL.
+  const sleeves = [V.instructions.TREASURY, { reserveMint: V.WSOL_MINT, strict: true, tokens: [meme] }];
+  const ctx = await confirmedVault(env, { agent: await env.keypair(), settings: { sleeves, dayLimits: dayLimits({ sol: [100_000_000n, 100_000_000n] }) } });
   const sleeve = ctx.tradingWsol;
   const held = env.balance(sleeve);
   const treasury = env.balance(ctx.wsol);
@@ -210,9 +211,9 @@ test('[BOTH] a dishonest page plus a compromised agent lose at most one swap at 
   const exMeme = await env.ata(ctx.executor.address, meme);
   await env.mintTo(meme, exMeme, 1n);
   await env.ok(swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, deliver: 1n }), [ctx.executor], { feePayer: ctx.executor });
-  assert.equal(held - env.balance(sleeve), 50_000_000n, 'lost: one trade at the per-trade cap (0.05 SOL)');
-  // A larger one cannot even be proposed, and the 24-hour cap bounds repeats.
-  await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 50_000_001n })], [ctx.proposer], 'TradeCap');
+  assert.equal(held - env.balance(sleeve), 50_000_000n, 'lost: the first trade');
+  // One above the limit cannot even be proposed, and the limit bounds repeats.
+  await env.fails([propose(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 100_000_001n })], [ctx.proposer], 'WindowCap');
   await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 50_000_000n, minOut: 1n });
   await env.mintTo(meme, exMeme, 1n);
   await env.ok(swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, deliver: 1n }), [ctx.executor], { feePayer: ctx.executor });
@@ -220,6 +221,6 @@ test('[BOTH] a dishonest page plus a compromised agent lose at most one swap at 
   await approvedSwap(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, amount: 1n, minOut: 1n });
   await env.mintTo(meme, exMeme, 1n);
   await env.fails(swapIxs(ctx, { inputMint: V.WSOL_MINT, outputMint: meme, deliver: 1n }), [ctx.executor], 'WindowCap', { feePayer: ctx.executor });
-  assert.equal(held - env.balance(sleeve), 100_000_000n, 'per 24 hours: at most the 24-hour cap (0.1 SOL here)');
+  assert.equal(held - env.balance(sleeve), 100_000_000n, 'per 24 hours: at most the daily limit');
   assert.equal(env.balance(ctx.wsol), treasury, 'and nothing from the treasury');
 });
